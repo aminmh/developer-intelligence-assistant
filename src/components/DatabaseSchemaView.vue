@@ -1,15 +1,29 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { AlertTriangle, ChevronDown, ChevronRight, Database, Download, Focus, KeyRound, Link2, Maximize2, Minus, PanelRightClose, PanelRightOpen, Plus, RefreshCw, Search, Sparkles, Trash2, X } from 'lucide-vue-next';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import {
+  Activity, AlertTriangle, Archive, Braces, ChevronDown, ChevronsUpDown, Download, Eraser, FileCode, FileJson, GitMerge, KeyRound,
+  Link2, Minus, PanelRightClose, PanelRightOpen, Play, RefreshCw, Search, Sparkles, Table, Table2, Trash2, X,
+  EyeOff, GitCompare, Save, ExternalLink,
+} from 'lucide-vue-next';
 import { makeRequest } from '../ui/makeRequest';
+import { useProjectScope } from '../composables/useProjectScope';
+import { toastMessage } from '../composables/useToasts';
 import { subscribeRuntimeUpdates } from '../ui/runtimeEvents';
 import type { AnalysisSession, ErdRef, ErdTable, NormalizedSchema, RuntimeProjectRecord, RuntimeSnapshotData, SchemaVisualizationResponse } from '../types';
-import { layoutSchema, normalizeSavedSchema, parseSchemaInput, schemaToDbml, schemaToJson, type SchemaInputFormat } from '../utils/erdTransformer';
+import { normalizeSavedSchema, parseSchemaInput, schemaToDbml, schemaToJson, type SchemaInputFormat } from '../utils/erdTransformer';
 import ConfirmModal from './ConfirmModal.vue';
-import ErdCanvas from './ErdCanvas.vue';
-import SchemaDraftPanel from './SchemaDraftPanel.vue';
+import SchemaDraftPanel, { type DraftStatus } from './SchemaDraftPanel.vue';
+import RuntimeSchemaLoader from './runtime/RuntimeSchemaLoader.vue';
+import OpenDrawioButton from './runtime/OpenDrawioButton.vue';
+import type { SavedSchemaDraft } from '../types';
 import RuleLinksPanel from './code-quality/RuleLinksPanel.vue';
+import type { SchemaSelection } from '../utils/drawioBridge';
+import { diffSchemas, relationshipKeys, tableChangeKey, type SchemaChanges, type TableChange } from '../utils/schemaChanges';
 
+const draftPanel = ref<InstanceType<typeof SchemaDraftPanel> | null>(null);
+const draftStatus = ref<DraftStatus>({ hasDraft: false, dirty: false, editorActive: false, busy: false, revision: 0 });
+const acceptRuntimeDraft = (draft: SavedSchemaDraft, popup: Window | null) => draftPanel.value?.acceptRuntimeDraft(draft, popup) || false;
+const canLoadRuntimeDraft = () => draftPanel.value?.canLoadRuntimeDraft() || false;
 const analyses = ref<AnalysisSession[]>([]);
 const selectedAnalysisId = ref('');
 const sourceType = ref<'saved' | SchemaInputFormat>('saved');
@@ -21,19 +35,30 @@ const search = ref('');
 const loading = ref(false);
 const loadingAnalyses = ref(false);
 const parsing = ref(false);
-const error = ref('');
+const error = toastMessage('error');
 const selectedTableId = ref('');
 const selectedRefId = ref('');
 const rightPanelOpen = ref(true);
 const warningsExpanded = ref(true);
 const deleteTarget = ref<AnalysisSession | null>(null);
 const deletingAnalysis = ref(false);
-const canvas = ref<InstanceType<typeof ErdCanvas> | null>(null);
 const runtimeProjects = ref<RuntimeProjectRecord[]>([]);
 const runtimeScope = ref('');
 const runtimeData = ref<RuntimeSnapshotData | null>(null);
 const runtimeError = ref('');
 const runtimeOptions = computed(() => runtimeProjects.value.filter((item) => item.commit_sha && item.revision_id));
+// Table usage follows the project chosen in the header switcher when it has runtime data.
+const scope = useProjectScope();
+const scopedRuntimeOption = () => {
+  if (!scope.projectId.value) return null;
+  const forProject = runtimeOptions.value.filter((item) => item.project_id === scope.projectId.value);
+  const wanted = scope.revision.value === 'latest' ? scope.resolvedRevision.value?.revision_id : scope.revision.value;
+  return forProject.find((item) => item.revision_id === wanted) || forProject[0] || null;
+};
+watch(() => [scope.projectId.value, scope.revision.value, scope.resolvedRevision.value?.revision_id] as const, () => {
+  const option = scopedRuntimeOption();
+  if (option) runtimeScope.value = `${option.project_id}:${option.revision_id}`;
+});
 const tableRuntime = computed(() => runtimeData.value?.telemetry.tables.filter((row) => row.table_name.toLowerCase() === selectedTable.value?.name.toLowerCase()) || []);
 const tableSymbols = computed(() => runtimeData.value?.telemetry.symbol_tables.filter((row) => row.table_name.toLowerCase() === selectedTable.value?.name.toLowerCase()) || []);
 // Business rules linked to the selected table or to the code that uses it.
@@ -65,7 +90,7 @@ const loadRuntime = async () => {
       const project = runtimeOptions.value.find((item) => item.project_id === params.get('project_id')
         && (params.get('revision_id')
           ? item.revision_id === params.get('revision_id')
-          : item.commit_sha === params.get('commit_sha'))) || runtimeOptions.value[0];
+          : item.commit_sha === params.get('commit_sha'))) || scopedRuntimeOption() || runtimeOptions.value[0];
       runtimeScope.value = `${project.project_id}:${project.revision_id}`;
     }
     const [projectId, revisionId] = runtimeScope.value.split(':');
@@ -81,6 +106,100 @@ const loadRuntime = async () => {
 };
 const selectedTable = computed(() => schema.value?.tables.find((table) => table.id === selectedTableId.value) || null);
 const selectedRef = computed(() => schema.value?.refs.find((item) => item.id === selectedRefId.value) || null);
+const selectedEntity = computed<SchemaSelection | null>(() => selectedTable.value ? { kind: 'table', id: selectedTable.value.id } : selectedRef.value ? { kind: 'relationship', id: selectedRef.value.id } : null);
+function selectEditorEntity(selection: SchemaSelection) {
+  if (selection.kind === 'table') {
+    const table = schema.value?.tables.find(item => item.id === selection.id);
+    if (table) selectTable(table);
+  } else {
+    const relation = schema.value?.refs.find(item => item.id === selection.id);
+    if (relation) selectRef(relation);
+  }
+  rightPanelOpen.value = true;
+}
+// ---- Changes made in Draw.io, shown on request -------------------------------
+// The draft panel streams what is in the editor. Nothing here is saved: the button only reveals the differences
+// from the original schema, and a newer edit makes the button appear again.
+const editorState = ref<{ baseline: unknown; schema: unknown } | null>(null);
+const shownChanges = ref<SchemaChanges | null>(null);
+const dismissedSignature = ref<string | null>(null);
+// Compared with the saved draft, so only what changed since it was last saved counts as new, whatever source the explorer shows.
+const pendingChanges = computed(() => (editorState.value ? diffSchemas(editorState.value.baseline as any, editorState.value.schema) : null));
+const pendingSignature = computed(() => pendingChanges.value?.signature ?? '');
+const hasNewChanges = computed(() => pendingSignature.value !== (shownChanges.value?.signature ?? '') && pendingSignature.value !== dismissedSignature.value);
+const onEditorSchema = (next: { baseline: unknown; schema: unknown } | null) => {
+  editorState.value = next;
+  if (next === null) { shownChanges.value = null; dismissedSignature.value = null; }
+};
+// With no analysis or import loaded, the explorer shows the saved draft itself, so there is a Tables section to update.
+const schemaFromDraft = ref(false);
+let draftParseRequest = 0;
+const onDraftSchema = async (next: unknown | null) => {
+  const requestId = ++draftParseRequest;
+  if (next === null) {
+    if (schemaFromDraft.value) { schema.value = null; schemaFromDraft.value = false; }
+    return;
+  }
+  if (schema.value && !schemaFromDraft.value) return;
+  try {
+    const parsed = await parseSchemaInput(next, { format: 'json', source: { kind: 'draft' } });
+    if (requestId === draftParseRequest && (!schema.value || schemaFromDraft.value)) { schema.value = parsed; schemaFromDraft.value = true; }
+  } catch { /* A draft that cannot be shown leaves the explorer as it was. */ }
+};
+// The explorer can be far below the fold, so showing the changes also brings the first one into view.
+const showNewChanges = async () => {
+  shownChanges.value = pendingChanges.value?.total ? pendingChanges.value : null; dismissedSignature.value = null;
+  if (!shownChanges.value) return;
+  const onlyRelationships = !shownChanges.value.tables.length;
+  if (onlyRelationships) relationsOpen.value = true; else tablesOpen.value = true;
+  await nextTick();
+  const first = document.querySelector<HTMLElement>(onlyRelationships ? '.sc-rel[data-change]' : '.sc-table[data-change]');
+  first?.scrollIntoView({ block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+};
+const hideChanges = () => { dismissedSignature.value = pendingSignature.value; shownChanges.value = null; };
+watch(schema, () => { shownChanges.value = null; dismissedSignature.value = null; });
+const changeSummary = computed(() => {
+  const tables = shownChanges.value?.tables ?? [];
+  const count = (status: TableChange['status']) => tables.filter((item) => item.status === status).length;
+  const relations = shownChanges.value?.relationships ?? [];
+  return [
+    count('added') && `${count('added')} new ${count('added') === 1 ? 'table' : 'tables'}`,
+    count('changed') && `${count('changed')} changed`,
+    count('removed') && `${count('removed')} removed`,
+    relations.length && `${relations.length} ${relations.length === 1 ? 'relationship' : 'relationships'}`,
+  ].filter(Boolean).join(' · ');
+});
+const CHANGE_LABEL = { added: 'new', changed: 'changed', removed: 'removed' } as const;
+const COLUMN_MARK = { added: '+', changed: '~', removed: '−' } as const;
+const MAX_CHANGE_ROWS = 4;
+type TableCard = { key: string; table: ErdTable | null; change: TableChange | null; name: string; fields: Array<{ id: string; name: string; type: string; primaryKey: boolean; foreignKey: boolean }> };
+const tableCards = computed<TableCard[]>(() => {
+  const byKey = new Map((shownChanges.value?.tables ?? []).filter((item) => item.status !== 'added').map((item) => [item.key, item]));
+  const cards: TableCard[] = visibleTables.value.map((table) => ({
+    key: table.id, table, change: byKey.get(tableChangeKey(table.schema, table.name)) ?? null, name: `${table.schema ? table.schema + '.' : ''}${table.name}`,
+    fields: table.fields.map((field) => ({ id: field.id, name: field.name, type: field.type, primaryKey: !!field.primaryKey, foreignKey: !!field.foreignKey })),
+  }));
+  const query = search.value.trim().toLowerCase();
+  const shown = new Set((schema.value?.tables ?? []).map((table) => tableChangeKey(table.schema, table.name)));
+  for (const change of shownChanges.value?.tables ?? []) {
+    if (change.status !== 'added' || shown.has(change.key)) continue;
+    const fields = (change.fields ?? []).map((field, index) => ({ id: `${change.key}:${index}`, name: field.name, type: field.type, primaryKey: field.primaryKey, foreignKey: false }));
+    if (query && !`${change.name} ${fields.map((field) => field.name).join(' ')}`.toLowerCase().includes(query)) continue;
+    cards.push({ key: `added:${change.key}`, table: null, change, name: `${change.namespace ? change.namespace + '.' : ''}${change.name}`, fields });
+  }
+  return cards;
+});
+const removedRefIds = computed(() => {
+  const removed = new Set((shownChanges.value?.relationships ?? []).filter((item) => item.status === 'removed').map((item) => item.key));
+  const keys = schema.value ? relationshipKeys(schema.value) : new Map<string, string>();
+  return new Set([...keys].filter(([, key]) => removed.has(key)).map(([id]) => id));
+});
+const addedRelations = computed(() => {
+  const present = new Set(schema.value ? relationshipKeys(schema.value).values() : []);
+  return (shownChanges.value?.relationships ?? []).filter((item) => item.status === 'added' && !present.has(item.key));
+});
+const tablesOpen = ref(true);
+const relationsOpen = ref(false);
 const visibleTables = computed(() => {
   const query = search.value.trim().toLowerCase();
   if (!schema.value || !query) return schema.value?.tables || [];
@@ -105,6 +224,7 @@ const loadAnalyses = async () => {
 };
 
 const loadSaved = async () => {
+  schemaFromDraft.value = false;
   const requestId = ++schemaRequest;
   const analysisId = selectedAnalysisId.value;
   schema.value = null;
@@ -120,7 +240,7 @@ const loadSaved = async () => {
     const response = await makeRequest(`/api/analysis/${encodeURIComponent(analysisId)}/schema-visualization`);
     const data = await response.json() as SchemaVisualizationResponse & { normalizedSchema?: NormalizedSchema; detail?: string };
     if (!response.ok) throw new Error(data.detail || 'Failed to load schema visualization.');
-    const result = await layoutSchema(data.normalizedSchema || normalizeSavedSchema(data));
+    const result = data.normalizedSchema || normalizeSavedSchema(data);
     if (requestId === schemaRequest) schema.value = result;
   } catch (cause: any) {
     if (requestId === schemaRequest) { schema.value = null; error.value = cause?.message || 'Failed to load schema visualization.'; }
@@ -130,6 +250,7 @@ const loadSaved = async () => {
 };
 
 const parseImport = async () => {
+  schemaFromDraft.value = false;
   if (!inputText.value.trim()) {
     error.value = 'Paste SQL, DBML, or normalized JSON before importing.';
     return;
@@ -142,7 +263,7 @@ const parseImport = async () => {
   selectedRefId.value = '';
   try {
     const parsed = await parseSchemaInput(inputText.value, { format: inputFormat.value, source: { kind: inputFormat.value } });
-    const result = await layoutSchema(parsed);
+    const result = parsed;
     if (requestId === schemaRequest) schema.value = result;
   } catch (cause: any) {
     if (requestId === schemaRequest) { schema.value = null; error.value = cause?.message || 'Could not parse schema input.'; }
@@ -211,6 +332,7 @@ const deleteAnalysis = async () => {
 watch(selectedAnalysisId, () => { if (sourceType.value === 'saved') void loadSaved(); });
 watch(sourceType, (value) => {
   schemaRequest++;
+  schemaFromDraft.value = false;
   schema.value = null;
   loading.value = false;
   parsing.value = false;
@@ -223,27 +345,299 @@ onMounted(async () => {
   stopRuntimeUpdates = subscribeRuntimeUpdates(() => { void loadRuntime(); });
 });
 onUnmounted(() => stopRuntimeUpdates?.());
+
+// ---- Presentation helpers ----------------------------------------------------
+const sourceOptions = [
+  { id: 'saved' as const, label: 'Saved analysis', icon: Archive },
+  { id: 'sql' as const, label: 'SQL', icon: FileCode },
+  { id: 'dbml' as const, label: 'DBML', icon: Braces },
+  { id: 'json' as const, label: 'JSON', icon: FileJson },
+];
+// The source switch also picks the parse format, so the two can't disagree.
+watch(sourceType, (value) => { if (value !== 'saved') inputFormat.value = value; }, { flush: 'sync' });
+const importFileName = computed(() => (inputFormat.value === 'dbml' ? 'schema.dbml' : inputFormat.value === 'json' ? 'schema.json' : 'schema.sql'));
+const PREVIEW_COLUMNS = 4;
+// Relationship ends are table IDs (`table:posts`); show the readable name.
+const tableLabel = (id: string) => id.replace(/^table:/, '');
+// Relationship ends are table IDs (often opaque hashes). Show the table's name, schema-qualified like the Tables list.
+const displayName = (table: ErdTable) => `${table.schema ? table.schema + '.' : ''}${table.name}`;
+const tableByReference = (reference: string) => {
+  const bare = reference.toLowerCase().replace(/^table:/, '');
+  return schema.value?.tables.find((table) => table.id === reference)
+    || schema.value?.tables.find((table) => table.name.toLowerCase() === bare || displayName(table).toLowerCase() === bare);
+};
+const tableName = (reference: string) => { const table = tableByReference(reference); return table ? displayName(table) : tableLabel(reference); };
+type RelationRow = { key: string; ref: ErdRef | null; local: string; other: string; otherColumn: string; cardinality?: string; change?: 'added' | 'removed' };
+type RelationGroup = { key: string; name: string; out: RelationRow[]; in: RelationRow[] };
+// One card per table, listing every relationship it takes part in: the tables it references and the tables that reference it.
+const relationGroups = computed<RelationGroup[]>(() => {
+  const groups = new Map<string, RelationGroup>();
+  const resolve = (reference: string) => { const table = tableByReference(reference); return table ? { label: displayName(table), short: table.name } : { label: tableLabel(reference), short: tableLabel(reference) }; };
+  const groupFor = (label: string, short: string) => {
+    const key = short.toLowerCase();
+    let group = groups.get(key);
+    if (!group) { group = { key, name: label, out: [], in: [] }; groups.set(key, group); }
+    return group;
+  };
+  for (const ref of schema.value?.refs ?? []) {
+    const source = resolve(ref.sourceTable), target = resolve(ref.targetTable);
+    const change = removedRefIds.value.has(ref.id) ? 'removed' as const : undefined;
+    groupFor(source.label, source.short).out.push({ key: `${ref.id}:out`, ref, local: ref.sourceColumn, other: target.label, otherColumn: ref.targetColumn, cardinality: ref.cardinality, change });
+    groupFor(target.label, target.short).in.push({ key: `${ref.id}:in`, ref, local: ref.targetColumn, other: source.label, otherColumn: ref.sourceColumn, cardinality: ref.cardinality, change });
+  }
+  for (const relation of addedRelations.value) {
+    const source = resolve(relation.sourceTable), target = resolve(relation.targetTable);
+    groupFor(source.label, source.short).out.push({ key: `${relation.key}:out`, ref: null, local: relation.sourceColumn, other: target.label, otherColumn: relation.targetColumn, change: 'added' });
+    groupFor(target.label, target.short).in.push({ key: `${relation.key}:in`, ref: null, local: relation.targetColumn, other: source.label, otherColumn: relation.sourceColumn, change: 'added' });
+  }
+  return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name));
+});
+const tableOps = (table: ErdTable) => busyTableCounts.value[table.name.toLowerCase()] || 0;
+const maxTableOps = computed(() => Math.max(1, ...Object.values(busyTableCounts.value).map(Number)));
+const formatOps = (value: number) => (value >= 1000 ? `${(value / 1000).toFixed(value >= 10000 ? 0 : 1)}k` : String(value));
+const tableRuntimeTotal = computed(() => tableRuntime.value.reduce((sum, row) => sum + Number(row.operations || 0), 0));
+const tableRuntimeMax = computed(() => Math.max(1, ...tableRuntime.value.map((row) => Number(row.operations || 0))));
 </script>
 
 <template>
-  <section class="flex flex-1 min-h-0 flex-col gap-4 overflow-hidden p-5">
-    <div class="flex flex-wrap items-center justify-between gap-3"><div><h3 class="flex items-center gap-2 text-lg font-bold text-white"><Database class="h-5 w-5 text-indigo-400" /> Database Schema</h3><p class="mt-1 text-xs text-slate-500">Explore saved analyses and imported schemas; create a draft to save edits.</p></div><button type="button" @click="loadAnalyses" class="rounded-xl border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800"><RefreshCw :class="loadingAnalyses ? 'animate-spin' : ''" class="mr-1 inline h-3.5 w-3.5" />Refresh</button></div>
-    <div class="grid grid-cols-1 gap-2 rounded-2xl border border-slate-800 bg-slate-900/30 p-3 xl:grid-cols-[250px_minmax(0,1fr)]"><div class="flex min-w-0 gap-1"><select v-model="selectedAnalysisId" class="min-w-0 flex-1 rounded-xl border border-slate-800 bg-[#11162d] px-3 py-2 text-xs text-slate-300"><option value="">Select saved analysis</option><option v-for="analysis in analyses" :key="analysis.id" :value="analysis.id">{{ analysis.label || analysis.filename }} · {{ analysis.created_at }}</option></select><button v-if="selectedAnalysis" type="button" @click="requestDeleteAnalysis" :disabled="deletingAnalysis" title="Remove selected analyzed project" class="shrink-0 rounded-xl border border-rose-500/30 px-2.5 py-2 text-rose-300 hover:bg-rose-500/10 disabled:opacity-50"><Trash2 class="h-3.5 w-3.5" /></button></div><div class="flex flex-wrap items-center gap-2"><select v-model="sourceType" class="rounded-xl border border-slate-800 bg-[#11162d] px-3 py-2 text-xs text-slate-300"><option value="saved">Saved analysis</option><option value="sql">SQL DDL</option><option value="dbml">DBML</option><option value="json">Normalized JSON</option></select><select v-if="sourceType !== 'saved'" v-model="inputFormat" class="rounded-xl border border-slate-800 bg-[#11162d] px-3 py-2 text-xs text-slate-300"><option value="sql">MySQL / PostgreSQL / SQLite</option><option value="dbml">DBML</option><option value="json">JSON</option></select><button v-if="sourceType !== 'saved'" type="button" @click="parseImport" :disabled="parsing" class="rounded-xl border border-indigo-400/30 bg-indigo-500/20 px-3 py-2 text-xs text-indigo-200">{{ parsing ? 'Parsing…' : 'Import' }}</button><button v-if="sourceType !== 'saved'" type="button" @click="loadSample" class="rounded-xl border border-slate-700 px-3 py-2 text-xs text-slate-300">Sample</button><button v-if="sourceType !== 'saved'" type="button" @click="clearImport" class="rounded-xl border border-slate-700 px-3 py-2 text-xs text-slate-300">Clear</button><select v-model="runtimeScope" class="max-w-full rounded-xl border border-slate-800 bg-[#11162d] px-3 py-2 text-xs text-slate-300"><option value="">Runtime project for table usage</option><option v-for="item in runtimeOptions" :key="item.project_id + item.revision_id" :value="item.project_id + ':' + item.revision_id">{{ item.project_id }} · {{ item.revision_id ? `Revision ${item.revision_id.slice(4, 12)}` : 'Revision unavailable' }}</option></select></div></div>
-    <SchemaDraftPanel :schema="schema" :source-type="sourceType" :analysis-id="selectedAnalysisId" :runtime-counts="busyTableCounts" />
-    <div v-if="runtimeError" class="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-200">{{ runtimeError }}</div>
-    <div v-if="sourceType !== 'saved'" class="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_320px]"><textarea v-model="inputText" class="min-h-28 rounded-2xl border border-slate-800 bg-[#0b1020] p-3 text-xs font-mono text-slate-200 outline-none focus:border-indigo-400/60" :placeholder="inputFormat === 'dbml' ? 'Table users { id int [pk] }' : inputFormat === 'json' ? '{ &quot;tables&quot;: [], &quot;refs&quot;: [] }' : 'CREATE TABLE users (...);'" /><div class="rounded-2xl border border-slate-800 bg-slate-900/30 p-3 text-xs text-slate-500">Imports stay in this session until you create a draft. Unsupported or ambiguous references appear as warnings.</div></div>
-    <div v-if="error" class="rounded-xl border border-rose-500/30 bg-rose-950/20 p-4 text-xs text-rose-300">{{ error }}</div><div v-else-if="loading" class="flex flex-1 items-center justify-center rounded-2xl border border-slate-800 bg-slate-900/30 text-sm text-slate-500">Loading schema graph…</div><div v-else-if="!schema" class="flex flex-1 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-slate-700 p-10 text-center text-sm text-slate-500">Choose a saved analysis or import SQL, DBML, or normalized JSON.<button type="button" @click="loadSample" class="rounded-xl border border-slate-700 px-3 py-2 text-xs text-slate-300">Load sample schema</button></div>
-    <div v-else class="schema-layout flex flex-1 min-h-0 grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_var(--schema-rail)]" :style="{ '--schema-rail': rightPanelOpen ? '320px' : '48px' }"><div class="relative min-h-0 overflow-hidden rounded-2xl border border-slate-800 bg-[#0b1020]"><div class="absolute left-3 top-3 z-10 rounded-lg border border-slate-800 bg-slate-950/80 px-2 py-1 text-[10px] text-slate-400">{{ visibleTables.length }} table(s) · {{ schema.refs.length }} relationship(s)</div><div class="absolute right-3 top-3 z-10 flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950/80 px-2 py-1"><input v-model="search" class="w-28 bg-transparent text-[10px] text-slate-200 outline-none" placeholder="Search tables…" /><Search class="h-3.5 w-3.5 text-slate-500" /><button type="button" @click="canvas?.fit()" title="Fit to view" class="p-1 text-slate-300"><Maximize2 class="h-3.5 w-3.5" /></button><button type="button" @click="canvas?.zoomIn()" title="Zoom in" class="p-1 text-slate-300"><Plus class="h-3.5 w-3.5" /></button><button type="button" @click="canvas?.zoomOut()" title="Zoom out" class="p-1 text-slate-300"><Minus class="h-3.5 w-3.5" /></button><button type="button" @click="canvas?.reset()" title="Reset layout" class="p-1 text-slate-300"><Focus class="h-3.5 w-3.5" /></button><button type="button" @click="canvas?.prettify()" title="Prettify layout" class="p-1 text-slate-300"><Sparkles class="h-3.5 w-3.5" /></button><button type="button" @click="canvas?.exportSvg()" title="Export SVG" class="p-1 text-slate-300"><Download class="h-3.5 w-3.5" /></button><button type="button" @click="canvas?.exportPng()" title="Export PNG" class="p-1 text-slate-300"><span class="text-[9px]">PNG</span></button><button type="button" @click="exportDbml" title="Export DBML" class="p-1 text-slate-300"><span class="text-[9px]">DBML</span></button><button type="button" @click="exportJson" title="Export JSON" class="p-1 text-slate-300"><span class="text-[9px]">JSON</span></button></div><ErdCanvas ref="canvas" :schema="schema" :busy-table-counts="busyTableCounts" :search="search" :selected-table-id="selectedTableId" :selected-ref-id="selectedRefId" @select-table="selectTable" @select-ref="selectRef" /></div>
-      <aside class="min-h-0 overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/30"><div class="flex h-full flex-col"><div class="flex items-center justify-between border-b border-slate-800 px-3 py-2"><h4 v-if="rightPanelOpen" class="text-xs font-semibold uppercase tracking-wide text-slate-400">Schema details</h4><button type="button" @click.stop="rightPanelOpen = !rightPanelOpen" class="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white" :title="rightPanelOpen ? 'Collapse details panel' : 'Expand details panel'"><PanelRightClose v-if="rightPanelOpen" class="h-4 w-4" /><PanelRightOpen v-else class="h-4 w-4" /></button></div><div v-if="rightPanelOpen" class="min-h-0 flex-1 space-y-3 overflow-y-auto p-3"><div v-if="schema.warnings.length" class="rounded-2xl border border-amber-500/30 bg-amber-950/20 p-3"><button type="button" @click="warningsExpanded = !warningsExpanded" class="flex w-full items-center justify-between text-left"><span class="flex items-center gap-2 text-xs font-semibold text-amber-200"><AlertTriangle class="h-3.5 w-3.5" /> Warnings ({{ schema.warnings.length }})</span><ChevronDown v-if="warningsExpanded" class="h-3.5 w-3.5 text-amber-300" /><ChevronRight v-else class="h-3.5 w-3.5 text-amber-300" /></button><div v-if="warningsExpanded" class="mt-2 space-y-2"><div v-for="warning in schema.warnings" :key="warning.code + warning.message" class="rounded-lg border border-amber-500/10 bg-black/10 p-2 text-[11px] text-amber-100/80">{{ warning.message }}</div></div></div><div v-if="selectedTable" class="rounded-2xl border border-slate-800 bg-slate-900/40 p-3"><div class="flex items-center justify-between"><h4 class="text-sm font-semibold text-white">{{ selectedTable.name }}</h4><button type="button" @click="selectedTableId = ''" class="text-slate-500 hover:text-slate-300"><X class="h-3.5 w-3.5" /></button></div><div v-if="runtimeData" class="mt-3 rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-3"><p class="text-[10px] font-semibold uppercase text-cyan-200">Runtime usage · {{ runtimeData.telemetry.retention_hours / 24 }} retained days</p><p v-if="tableRuntime.length" class="mt-2 text-[11px] text-slate-300">{{ tableRuntime.reduce((n, row) => n + Number(row.operations || 0), 0).toLocaleString() }} observed operations <span v-for="row in tableRuntime" :key="row.operation" class="ml-2 text-slate-400">{{ row.operation || 'other' }}: {{ row.operations }}</span></p><p v-else class="mt-2 text-[11px] text-slate-500">No operations observed for this table.</p><div v-if="tableSymbols.length" class="mt-2"><p class="text-[10px] uppercase text-slate-500">Code using table</p><span v-for="row in tableSymbols" :key="row.symbol_id" class="mr-2 mt-1 inline-block font-mono text-[10px] text-cyan-300">{{ row.symbol_id }} · {{ row.calls }}</span></div><p v-if="tableRoutes.length" class="mt-2 text-[10px] text-slate-400">Routes: {{ [...new Set(tableRoutes.map((row) => row.route))].join(', ') }}</p></div><RuleLinksPanel v-if="runtimeProject.project_id && tableRuleIds.length" class="mt-3" compact :project-id="runtimeProject.project_id" :revision-id="runtimeProject.revision_id" :symbol-ids="tableRuleIds" /><div v-for="field in selectedTable.fields" :key="field.id" class="mt-3 border-b border-slate-800 pb-2 text-[11px]"><div class="flex justify-between gap-2"><span class="font-mono text-slate-200"><KeyRound v-if="field.primaryKey" class="inline h-3 w-3 text-amber-300" /><Link2 v-else-if="field.foreignKey" class="inline h-3 w-3 text-indigo-300" /> {{ field.name }}</span><span class="text-slate-500">{{ field.type }}</span></div><div class="mt-1 text-slate-500">{{ field.primaryKey ? 'Primary key · ' : '' }}{{ field.references ? 'FK → ' + field.references.table + '.' + field.references.column + ' · ' : '' }}{{ field.nullable ? 'nullable' : 'required' }} · default {{ formatDefault(field.default) }}{{ field.unique ? ' · unique' : '' }}</div></div></div><div v-else-if="selectedRef" class="rounded-2xl border border-slate-800 bg-slate-900/40 p-3"><div class="flex items-center justify-between"><h4 class="text-sm font-semibold text-white">{{ selectedRef.cardinality }} relationship</h4><button type="button" @click="selectedRefId = ''" class="text-slate-500 hover:text-slate-300"><X class="h-3.5 w-3.5" /></button></div><p class="mt-3 text-xs text-slate-300">{{ selectedRef.description || `${selectedRef.sourceTable}.${selectedRef.sourceColumn} → ${selectedRef.targetTable}.${selectedRef.targetColumn}` }}</p><p class="mt-2 text-[11px] text-slate-500">{{ selectedRef.provenance || 'static' }}</p></div><div v-else class="rounded-2xl border border-slate-800 bg-slate-900/40 p-4 text-xs text-slate-500">Select a table or relationship for details.</div><div class="rounded-2xl border border-slate-800 bg-slate-900/40 p-3 text-[11px] text-slate-500"><p>Source: <span class="text-slate-300">{{ schema.source.framework || schema.source.kind || 'unknown' }}</span></p><p class="mt-1">{{ schema.tables.length }} tables · {{ schema.refs.length }} refs</p></div></div></div></aside>
+  <section class="sc-page" aria-label="Database schema">
+    <div class="sc-wrap">
+      <!-- Pinned to the top so it is seen on returning from Draw.io, however far down the explorer is. -->
+      <div v-if="hasNewChanges" class="sc-newchanges-bar" role="status" aria-live="polite">
+        <GitCompare aria-hidden="true" />
+        <span><b>Draw.io has new changes</b><template v-if="pendingChanges?.total"> · {{ pendingChanges.total }} {{ pendingChanges.total === 1 ? 'difference' : 'differences' }} from the saved draft</template></span>
+        <button type="button" class="sc-btn sc-btn-sm sc-push" data-variant="primary" @click="showNewChanges"><GitCompare aria-hidden="true" />Show new changes</button>
+      </div>
+      <!-- Toolbar -->
+      <div class="sc-bar">
+        <OpenDrawioButton label="Blank Draw.io" hint="Opens an empty Draw.io that is not connected to any draft. To edit a draft, open it below and choose Open in Draw.io." />
+        <div class="sc-seg" role="group" aria-label="Schema source">
+          <button v-for="option in sourceOptions" :key="option.id" type="button" :aria-pressed="sourceType === option.id" @click="sourceType = option.id">
+            <component :is="option.icon" aria-hidden="true" />{{ option.label }}
+          </button>
+        </div>
+        <template v-if="sourceType === 'saved'">
+          <label class="sc-pick">
+            <Archive aria-hidden="true" />
+            <span class="sr-only">Saved analysis</span>
+            <select v-model="selectedAnalysisId">
+              <option value="">Select saved analysis</option>
+              <option v-for="analysis in analyses" :key="analysis.id" :value="analysis.id">{{ analysis.label || analysis.filename }} · {{ analysis.created_at }}</option>
+            </select>
+            <ChevronsUpDown aria-hidden="true" />
+          </label>
+          <button v-if="selectedAnalysis" type="button" class="sc-btn sc-btn-icon" data-variant="danger" :disabled="deletingAnalysis" title="Remove selected analyzed project" aria-label="Remove selected analyzed project" @click="requestDeleteAnalysis"><Trash2 aria-hidden="true" /></button>
+        </template>
+        <label class="sc-pick">
+          <Activity aria-hidden="true" />
+          <span class="sr-only">Runtime project for table usage</span>
+          <select v-model="runtimeScope">
+            <option value="">Runtime project for table usage</option>
+            <option v-for="item in runtimeOptions" :key="item.project_id + item.revision_id" :value="item.project_id + ':' + item.revision_id">{{ item.project_id }} · {{ item.revision_id ? `Revision ${item.revision_id.slice(4, 12)}` : 'Revision unavailable' }}</option>
+          </select>
+          <ChevronsUpDown aria-hidden="true" />
+        </label>
+        <button type="button" class="sc-btn sc-btn-icon sc-push" title="Refresh analyses" aria-label="Refresh analyses" @click="loadAnalyses"><RefreshCw :class="{ 'sc-spin': loadingAnalyses }" aria-hidden="true" /></button>
+      </div>
+
+      <!-- Import -->
+      <section v-if="sourceType !== 'saved'" class="sc-card" aria-labelledby="sc-import-title">
+        <div class="sc-sec-head"><h2 id="sc-import-title" class="sc-sec-title"><FileCode aria-hidden="true" />Import a schema</h2></div>
+        <div class="sc-import">
+          <div class="sc-editor">
+            <div class="sc-editor-head"><FileCode aria-hidden="true" />{{ importFileName }}<span class="sc-push">{{ inputFormat === 'sql' ? 'MySQL / PostgreSQL / SQLite' : inputFormat === 'dbml' ? 'DBML' : 'Normalized JSON' }}</span></div>
+            <label for="sc-import-text" class="sr-only">Schema source</label>
+            <textarea id="sc-import-text" v-model="inputText" spellcheck="false" :placeholder="inputFormat === 'dbml' ? 'Table users { id int [pk] }' : inputFormat === 'json' ? '{ &quot;tables&quot;: [], &quot;refs&quot;: [] }' : 'CREATE TABLE users (...);'"></textarea>
+          </div>
+          <div class="sc-import-side">
+            <button type="button" class="sc-btn sc-btn-lg" data-variant="primary" :disabled="parsing" @click="parseImport"><Play aria-hidden="true" />{{ parsing ? 'Parsing…' : 'Import' }}</button>
+            <div class="sc-row">
+              <button type="button" class="sc-btn" @click="loadSample"><Sparkles aria-hidden="true" />Sample</button>
+              <button type="button" class="sc-btn" @click="clearImport"><Eraser aria-hidden="true" />Clear</button>
+            </div>
+            <p class="sc-hint">Imports stay in this session until you create a draft. Unsupported or ambiguous references appear as warnings.</p>
+          </div>
+        </div>
+      </section>
+
+      <RuntimeSchemaLoader :project-id="scope.projectId.value" :accept-draft="acceptRuntimeDraft" :can-load="canLoadRuntimeDraft" />
+
+      <SchemaDraftPanel ref="draftPanel" :schema="schema" :schema-is-draft="schemaFromDraft" :source-type="sourceType" :analysis-id="selectedAnalysisId" :runtime-counts="busyTableCounts" :selection="selectedEntity" @select-entity="selectEditorEntity" @editor-schema="onEditorSchema" @draft-schema="onDraftSchema" @status="draftStatus = $event" />
+      <!-- A draft is saved only here or in the panel above: Draw.io never saves it for you. -->
+      <div v-if="draftStatus.hasDraft" class="sc-draft-bar" :data-state="draftStatus.dirty ? 'unsaved' : 'saved'" role="status">
+        <Save aria-hidden="true" />
+        <span><b>Draft revision {{ draftStatus.revision }}</b> · {{ draftStatus.dirty ? 'unsaved changes' : 'saved' }}<template v-if="draftStatus.editorActive"> · Draw.io is open and saves nothing by itself</template></span>
+        <button v-if="!draftStatus.editorActive" type="button" class="sc-btn sc-btn-sm sc-push" data-variant="primary" :disabled="draftStatus.busy" title="Opens this draft in Draw.io in a new tab. Close any older Draw.io tab first: it does not update by itself." @click="draftPanel?.openEditor()"><ExternalLink aria-hidden="true" />Open in Draw.io</button>
+        <button type="button" class="sc-btn sc-btn-sm" :class="{ 'sc-push': draftStatus.editorActive }" :data-variant="draftStatus.dirty ? 'primary' : undefined" :disabled="!draftStatus.dirty || draftStatus.busy" @click="draftPanel?.saveDraft()"><Save aria-hidden="true" />Save draft</button>
+      </div>
+
+      <div v-if="runtimeError" class="sc-banner" data-tone="warn"><AlertTriangle aria-hidden="true" /><span>{{ runtimeError }}</span></div>
+      <div v-if="loading" class="sc-card sc-loading" role="status"><RefreshCw class="sc-spin" aria-hidden="true" />Loading schema…</div>
+      <div v-else-if="!schema" class="sc-empty">
+        <span class="sc-empty-icon"><Table2 aria-hidden="true" /></span>
+        <h2>No schema loaded</h2>
+        <p>Choose a saved analysis, or import SQL, DBML or normalized JSON.</p>
+        <button type="button" class="sc-btn" data-variant="primary" @click="loadSample"><Sparkles aria-hidden="true" />Load sample schema</button>
+      </div>
+
+      <div v-else class="sc-layout" :data-rail="rightPanelOpen ? 'open' : 'closed'">
+        <!-- Explorer -->
+        <section class="sc-card" aria-labelledby="sc-schema-title">
+          <div class="sc-sec-head">
+            <h2 id="sc-schema-title" class="sc-sec-title"><Table2 aria-hidden="true" />{{ schemaFromDraft ? 'Draft schema' : 'Original schema' }}</h2>
+            <span class="sc-tag">{{ schema.tables.length }} tables</span>
+            <span class="sc-tag">{{ schema.refs.length }} relationships</span>
+            <span v-if="schema.warnings.length" class="sc-tag" data-tone="warn"><AlertTriangle aria-hidden="true" />{{ schema.warnings.length }} {{ schema.warnings.length === 1 ? 'warning' : 'warnings' }}</span>
+            <div class="sc-push sc-row">
+              <button type="button" class="sc-btn sc-btn-sm" @click="exportDbml"><Download aria-hidden="true" />DBML</button>
+              <button type="button" class="sc-btn sc-btn-sm" @click="exportJson"><Download aria-hidden="true" />JSON</button>
+            </div>
+          </div>
+          <p class="sc-hint">{{ schemaFromDraft ? 'This list shows the saved draft.' : 'This list shows the original source.' }} Edit the draft in Draw.io: your edits can be shown here with Show new changes, and the draft is saved only when you choose Save draft.</p>
+          <div v-if="shownChanges" class="sc-changes-bar" role="status">
+            <GitCompare aria-hidden="true" /><span><b>Changes from Draw.io</b> · {{ changeSummary }}</span>
+            <button type="button" class="sc-btn sc-btn-sm sc-push" @click="hideChanges"><EyeOff aria-hidden="true" />Hide changes</button>
+          </div>
+          <div class="sc-sec-head sc-mt">
+            <button type="button" class="sc-collapse" :aria-expanded="tablesOpen" aria-controls="sc-tables-body" @click="tablesOpen = !tablesOpen"><ChevronDown class="sc-collapse-chev" aria-hidden="true" /><Table aria-hidden="true" /><span>Tables</span><span class="sc-tag">{{ schema.tables.length }}</span></button>
+          </div>
+          <div v-show="tablesOpen" id="sc-tables-body">
+          <label class="sc-search"><Search aria-hidden="true" /><span class="sr-only">Search tables and columns</span><input v-model="search" placeholder="Search tables and columns…" /></label>
+          <p class="sc-hint">{{ visibleTables.length }} of {{ schema.tables.length }} tables shown</p>
+
+          <div class="sc-tables">
+            <button
+              v-for="card in tableCards"
+              :key="card.key"
+              type="button"
+              class="sc-table"
+              :data-change="card.change?.status"
+              :aria-pressed="!!card.table && selectedTableId === card.table.id"
+              :aria-disabled="!card.table || undefined"
+              :title="card.change?.detail || (card.table ? undefined : 'New in Draw.io, not saved yet')"
+              @click="card.table && selectTable(card.table)"
+            >
+              <span class="sc-table-head">
+                <Table aria-hidden="true" />
+                <b>{{ card.name }}</b>
+                <span v-if="card.change" class="sc-chg" :data-status="card.change.status">{{ CHANGE_LABEL[card.change.status] }}</span>
+                <span v-if="card.table && tableOps(card.table)" class="sc-heat" :style="{ opacity: 0.55 + 0.45 * (tableOps(card.table) / maxTableOps) }" :title="`${tableOps(card.table).toLocaleString()} observed operations`">{{ formatOps(tableOps(card.table)) }}</span>
+              </span>
+              <span class="sc-cols">
+                <span v-for="field in card.fields.slice(0, PREVIEW_COLUMNS)" :key="field.id" class="sc-col" :data-key="field.primaryKey ? 'pk' : field.foreignKey ? 'fk' : undefined">
+                  <KeyRound v-if="field.primaryKey" aria-label="Primary key" />
+                  <Link2 v-else-if="field.foreignKey" aria-label="Foreign key" />
+                  <Minus v-else aria-hidden="true" />
+                  <span class="sc-col-name">{{ field.name }}</span>
+                  <span class="sc-col-type" :title="field.type">{{ field.type }}</span>
+                </span>
+                <span v-if="card.fields.length > PREVIEW_COLUMNS" class="sc-col-more">+ {{ card.fields.length - PREVIEW_COLUMNS }} more {{ card.fields.length - PREVIEW_COLUMNS === 1 ? 'column' : 'columns' }}</span>
+              </span>
+              <span v-if="card.change?.detail || card.change?.columns.length" class="sc-chg-list">
+                <span v-if="card.change.detail" class="sc-chg-item" data-status="changed"><span aria-hidden="true">~</span>{{ card.change.detail }}</span>
+                <span v-for="column in card.change.columns.slice(0, MAX_CHANGE_ROWS)" :key="column.status + column.name" class="sc-chg-item" :data-status="column.status"><span aria-hidden="true">{{ COLUMN_MARK[column.status] }}</span><b>{{ column.name }}</b><em v-if="column.detail">{{ column.detail }}</em></span>
+                <span v-if="card.change.columns.length > MAX_CHANGE_ROWS" class="sc-col-more">+ {{ card.change.columns.length - MAX_CHANGE_ROWS }} more {{ card.change.columns.length - MAX_CHANGE_ROWS === 1 ? 'change' : 'changes' }}</span>
+              </span>
+            </button>
+          </div>
+          <p v-if="!tableCards.length" class="sc-hint">No matching tables.</p>
+          </div>
+
+          <template v-if="schema.refs.length || addedRelations.length">
+            <div class="sc-sec-head sc-mt">
+              <button type="button" class="sc-collapse" :aria-expanded="relationsOpen" aria-controls="sc-relations-body" @click="relationsOpen = !relationsOpen"><ChevronDown class="sc-collapse-chev" aria-hidden="true" /><GitMerge aria-hidden="true" /><span>Relationships</span><span class="sc-tag">{{ schema.refs.length }}</span></button>
+            </div>
+            <div v-show="relationsOpen" id="sc-relations-body" class="sc-relcards">
+              <div v-for="group in relationGroups" :key="group.key" class="sc-relcard">
+                <div class="sc-relcard-head"><Table aria-hidden="true" /><b>{{ group.name }}</b><span class="sc-tag">{{ group.out.length + group.in.length }}</span></div>
+                <template v-for="side in ([{ id: 'out', label: 'References' }, { id: 'in', label: 'Referenced by' }] as const)" :key="side.id">
+                  <template v-if="group[side.id].length">
+                    <p class="sc-relcard-label">{{ side.label }}</p>
+                    <component
+                      :is="row.ref ? 'button' : 'div'"
+                      v-for="row in group[side.id]"
+                      :key="row.key"
+                      :type="row.ref ? 'button' : undefined"
+                      class="sc-rel"
+                      :data-change="row.change"
+                      :aria-pressed="row.ref ? selectedRefId === row.ref.id : undefined"
+                      :title="row.change === 'added' ? 'New in Draw.io, not saved yet' : undefined"
+                      @click="row.ref && selectRef(row.ref)"
+                    >
+                      <Link2 aria-hidden="true" />
+                      <span v-if="side.id === 'out'" class="sc-rel-text"><b>{{ row.local }}</b> → <b>{{ row.other }}</b>.{{ row.otherColumn }}</span>
+                      <span v-else class="sc-rel-text"><b>{{ row.other }}</b>.{{ row.otherColumn }} → <b>{{ row.local }}</b></span>
+                      <span v-if="row.change" class="sc-chg" :data-status="row.change">{{ row.change === 'added' ? 'new' : 'removed' }}</span>
+                      <span v-else-if="row.cardinality" class="sc-rel-card">{{ row.cardinality }}</span>
+                    </component>
+                  </template>
+                </template>
+              </div>
+            </div>
+          </template>
+        </section>
+
+        <!-- Details rail -->
+        <aside class="sc-rail" aria-label="Schema details">
+          <button type="button" class="sc-btn sc-btn-sm sc-rail-toggle" :title="rightPanelOpen ? 'Collapse details panel' : 'Expand details panel'" :aria-label="rightPanelOpen ? 'Collapse details panel' : 'Expand details panel'" :aria-expanded="rightPanelOpen" @click.stop="rightPanelOpen = !rightPanelOpen">
+            <PanelRightClose v-if="rightPanelOpen" aria-hidden="true" /><PanelRightOpen v-else aria-hidden="true" /><span v-if="rightPanelOpen">Hide details</span>
+          </button>
+          <template v-if="rightPanelOpen">
+            <details v-if="schema.warnings.length" class="sc-warnings" :open="warningsExpanded" @toggle="warningsExpanded = ($event.target as HTMLDetailsElement).open">
+              <summary><AlertTriangle aria-hidden="true" />{{ schema.warnings.length }} {{ schema.warnings.length === 1 ? 'warning' : 'warnings' }}<ChevronDown class="sc-chev" aria-hidden="true" /></summary>
+              <p v-for="warning in schema.warnings" :key="warning.code + warning.message">{{ warning.message }}</p>
+            </details>
+
+            <div v-if="selectedTable" class="sc-card">
+              <div class="sc-detail-head"><Table aria-hidden="true" /><b>{{ selectedTable.name }}</b><button type="button" class="sc-btn sc-btn-icon sc-btn-sm sc-push" aria-label="Close table details" @click="selectedTableId = ''"><X aria-hidden="true" /></button></div>
+              <div v-if="runtimeData" class="sc-usage">
+                <p class="sc-usage-top"><b>{{ tableRuntimeTotal.toLocaleString() }}</b>observed operations · {{ runtimeData.telemetry.retention_hours / 24 }} retained days</p>
+                <template v-if="tableRuntime.length">
+                  <div v-for="row in tableRuntime" :key="row.operation" class="sc-op">
+                    <span>{{ row.operation || 'other' }}</span>
+                    <span class="sc-op-bar" aria-hidden="true"><i :style="{ transform: `scaleX(${Number(row.operations || 0) / tableRuntimeMax})` }"></i></span>
+                    <span>{{ Number(row.operations || 0).toLocaleString() }}</span>
+                  </div>
+                </template>
+                <p v-else class="sc-hint">No operations observed for this table.</p>
+                <div v-if="tableSymbols.length" class="sc-code-use">
+                  <span class="sc-label">Code using this table</span>
+                  <span v-for="row in tableSymbols" :key="row.symbol_id">{{ row.symbol_id }} · {{ row.calls }}</span>
+                </div>
+                <p v-if="tableRoutes.length" class="sc-hint">Routes: {{ [...new Set(tableRoutes.map((row) => row.route))].join(', ') }}</p>
+              </div>
+              <RuleLinksPanel v-if="runtimeProject.project_id && tableRuleIds.length" class="sc-mt" compact :project-id="runtimeProject.project_id" :revision-id="runtimeProject.revision_id" :symbol-ids="tableRuleIds" />
+              <div class="sc-fields">
+                <div v-for="field in selectedTable.fields" :key="field.id" class="sc-field">
+                  <p class="sc-field-top">
+                    <KeyRound v-if="field.primaryKey" class="sc-pk" aria-label="Primary key" />
+                    <Link2 v-else-if="field.foreignKey" class="sc-fk" aria-label="Foreign key" />
+                    <span class="sc-field-name">{{ field.name }}</span>
+                    <span class="sc-field-type" :title="field.type">{{ field.type }}</span>
+                  </p>
+                  <p class="sc-field-tags">
+                    <span v-if="field.primaryKey" class="sc-tag">primary key</span>
+                    <span v-if="field.references" class="sc-tag">FK → {{ field.references.table }}.{{ field.references.column }}</span>
+                    <span class="sc-tag">{{ field.nullable ? 'nullable' : 'required' }}</span>
+                    <span v-if="formatDefault(field.default) !== '—'" class="sc-tag">default {{ formatDefault(field.default) }}</span>
+                    <span v-if="field.unique" class="sc-tag">unique</span>
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div v-else-if="selectedRef" class="sc-card">
+              <div class="sc-detail-head"><Link2 aria-hidden="true" /><b>{{ selectedRef.cardinality }} relationship</b><button type="button" class="sc-btn sc-btn-icon sc-btn-sm sc-push" aria-label="Close relationship details" @click="selectedRefId = ''"><X aria-hidden="true" /></button></div>
+              <p class="sc-ref-text">{{ selectedRef.description || `${tableName(selectedRef.sourceTable)}.${selectedRef.sourceColumn} → ${tableName(selectedRef.targetTable)}.${selectedRef.targetColumn}` }}</p>
+              <p class="sc-hint">Provenance: {{ selectedRef.provenance || 'static' }}</p>
+            </div>
+            <div v-else class="sc-card sc-hint sc-m0">Select a table or relationship for details.</div>
+
+            <p class="sc-hint sc-source">Source: {{ schema.source.framework || schema.source.kind || 'unknown' }} · {{ schema.tables.length }} tables · {{ schema.refs.length }} refs</p>
+          </template>
+        </aside>
+      </div>
     </div>
     <ConfirmModal :show="!!deleteTarget" title="Remove analyzed project?" :message="deleteTarget ? `This removes ${deleteTarget.label || deleteTarget.filename} and its saved analysis artifacts. This cannot be undone.` : ''" confirm-label="Remove project" :cancel-label="deletingAnalysis ? 'Please wait…' : 'Cancel'" @confirm="deleteAnalysis" @cancel="deleteTarget = null" />
   </section>
 </template>
-
-<style scoped>
-@media (min-width: 1280px) {
-  .schema-layout {
-    grid-template-columns: minmax(0, 1fr) var(--schema-rail);
-  }
-}
-</style>

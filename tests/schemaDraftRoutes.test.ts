@@ -4,7 +4,7 @@ import { registerSchemaDraftRoutes } from '../src/server/schemaDraftRoutes';
 
 test('schema draft proxy enforces administrator and origin before forwarding', async () => {
   const routes = new Map<string, (...args: any[]) => Promise<any>>();
-  const app = Object.fromEntries(['get', 'post', 'put'].map((method) => [method,
+  const app = Object.fromEntries(['get', 'post', 'put', 'delete'].map((method) => [method,
     (path: string, handler: (...args: any[]) => Promise<any>) => routes.set(`${method.toUpperCase()} ${path}`, handler)]));
   let admin = false;
   registerSchemaDraftRoutes(app as any, { apiUrl: 'http://python-api', internalSecret: 's'.repeat(40),
@@ -34,7 +34,7 @@ test('schema draft proxy enforces administrator and origin before forwarding', a
 
 test('migration proxy forwards JSON and streams only safely named attachments', async () => {
   const routes = new Map<string, (...args: any[]) => Promise<any>>();
-  const app = Object.fromEntries(['get', 'post', 'put'].map((method) => [method,
+  const app = Object.fromEntries(['get', 'post', 'put', 'delete'].map((method) => [method,
     (path: string, handler: (...args: any[]) => Promise<any>) => routes.set(`${method.toUpperCase()} ${path}`, handler)]));
   registerSchemaDraftRoutes(app as any, { apiUrl: 'http://python-api', internalSecret: 'secret', webOrigin: 'https://app', getUser: () => ({ sub: 'alice' }), isGlobalAdmin: () => true });
   const response = () => ({ statusCode: 200, body: undefined as any, headers: {} as Record<string, string>,
@@ -65,7 +65,7 @@ test('migration proxy forwards JSON and streams only safely named attachments', 
 
 test('migration preview forwards its saved revision and enforces the request limit', async () => {
   const routes = new Map<string, (...args: any[]) => Promise<any>>();
-  const app = Object.fromEntries(['get', 'post', 'put'].map((method) => [method,
+  const app = Object.fromEntries(['get', 'post', 'put', 'delete'].map((method) => [method,
     (path: string, handler: (...args: any[]) => Promise<any>) => routes.set(`${method.toUpperCase()} ${path}`, handler)]));
   registerSchemaDraftRoutes(app as any, { apiUrl: 'http://python-api', internalSecret: 'secret', webOrigin: 'https://app', getUser: () => ({ sub: 'alice' }), isGlobalAdmin: () => true });
   const response = () => ({ statusCode: 200, body: undefined as any, status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return this; } });
@@ -90,4 +90,89 @@ test('migration preview forwards its saved revision and enforces the request lim
     const large = response(); await handler({ ...req, body: { value: 'x'.repeat(9 * 1024 * 1024) } }, large);
     assert.equal(large.statusCode, 413); assert.equal(calls, 1);
   } finally { globalThis.fetch = original; AbortSignal.timeout = originalTimeout; }
+});
+
+test('inspection proxy forwards consent only after administrator and origin checks', async () => {
+  const routes = new Map<string, (...args: any[]) => Promise<any>>();
+  const app = Object.fromEntries(['get', 'post', 'put', 'delete'].map(method => [method,
+    (path: string, handler: (...args: any[]) => Promise<any>) => routes.set(`${method.toUpperCase()} ${path}`, handler)]));
+  registerSchemaDraftRoutes(app as any, { apiUrl: 'http://python-api', internalSecret: 'secret', webOrigin: 'https://app', getUser: () => ({ sub: 'alice' }), isGlobalAdmin: () => true });
+  const response = () => ({ statusCode: 200, body: undefined as any, status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return this; } });
+  const original = globalThis.fetch; let calls = 0;
+  globalThis.fetch = (async (url, init) => {
+    calls++;
+    assert.equal(url, 'http://python-api/schema-drafts/draft/inspect');
+    assert.deepEqual(JSON.parse(init!.body as string), { target: 'reader', consent: true });
+    return new Response(JSON.stringify({ columns: [] }));
+  }) as typeof fetch;
+  try {
+    const handler = routes.get('POST /api/schema-drafts/:draftId/inspect')!;
+    const req = { method: 'POST', params: { draftId: 'draft' }, body: { target: 'reader', consent: true }, get: () => 'https://app' };
+    const denied = response(); await handler({ ...req, get: () => 'https://elsewhere' }, denied);
+    assert.equal(denied.statusCode, 403); assert.equal(calls, 0);
+    const ok = response(); await handler(req, ok);
+    assert.deepEqual(ok.body, { columns: [] }); assert.equal(calls, 1);
+  } finally { globalThis.fetch = original; }
+});
+
+test('draft deletion forwards DELETE only for administrators from the application origin', async () => {
+  const routes = new Map<string, (...args: any[]) => Promise<any>>();
+  const app = Object.fromEntries(['get', 'post', 'put', 'delete'].map((method) => [method,
+    (path: string, handler: (...args: any[]) => Promise<any>) => routes.set(`${method.toUpperCase()} ${path}`, handler)]));
+  let admin = false;
+  registerSchemaDraftRoutes(app as any, { apiUrl: 'http://python-api', internalSecret: 's'.repeat(40),
+    webOrigin: 'http://localhost:3000', getUser: () => ({ sub: 'alice' }), isGlobalAdmin: () => admin });
+  const response = () => ({ statusCode: 200, body: undefined as any,
+    status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return this; } });
+  const req = { method: 'DELETE', params: { draftId: 'draft/1' }, get: () => 'http://localhost:3000' };
+  let calls = 0;
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (url, init) => {
+    calls++;
+    assert.equal(url, 'http://python-api/schema-drafts/draft%2F1');
+    assert.equal(init?.method, 'DELETE');
+    return new Response(JSON.stringify({ deleted: true }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const handler = routes.get('DELETE /api/schema-drafts/:draftId')!;
+    const denied = response(); await handler(req, denied);
+    assert.equal(denied.statusCode, 403); assert.equal(calls, 0);
+    admin = true;
+    const crossOrigin = response(); await handler({ ...req, get: () => 'http://other' }, crossOrigin);
+    assert.equal(crossOrigin.statusCode, 403); assert.equal(calls, 0);
+    const allowed = response(); await handler(req, allowed);
+    assert.equal(allowed.statusCode, 200); assert.equal(allowed.body.deleted, true); assert.equal(calls, 1);
+  } finally { globalThis.fetch = original; }
+});
+
+test('copying a draft forwards the working schema and layout only for administrators from the application origin', async () => {
+  const routes = new Map<string, (...args: any[]) => Promise<any>>();
+  const app = Object.fromEntries(['get', 'post', 'put', 'delete'].map((method) => [method,
+    (path: string, handler: (...args: any[]) => Promise<any>) => routes.set(`${method.toUpperCase()} ${path}`, handler)]));
+  let admin = false;
+  registerSchemaDraftRoutes(app as any, { apiUrl: 'http://python-api', internalSecret: 's'.repeat(40),
+    webOrigin: 'http://localhost:3000', getUser: () => ({ sub: 'alice' }), isGlobalAdmin: () => admin });
+  const response = () => ({ statusCode: 200, body: undefined as any,
+    status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return this; } });
+  const req = { method: 'POST', params: { draftId: 'draft/1' }, body: { schema: { version: 1 }, layout: '<mxfile/>' }, get: () => 'http://localhost:3000' };
+  let calls = 0;
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (url, init) => {
+    calls++;
+    assert.equal(url, 'http://python-api/schema-drafts/draft%2F1/copy');
+    assert.equal(init?.method, 'POST');
+    assert.deepEqual(JSON.parse(String(init?.body)), { schema: { version: 1 }, layout: '<mxfile/>' });
+    return new Response(JSON.stringify({ id: 'copy-1', revision: 1 }), { status: 201 });
+  }) as typeof fetch;
+  try {
+    const handler = routes.get('POST /api/schema-drafts/:draftId/copy')!;
+    assert.ok(handler);
+    const denied = response(); await handler(req, denied);
+    assert.equal(denied.statusCode, 403); assert.equal(calls, 0);
+    admin = true;
+    const crossOrigin = response(); await handler({ ...req, get: () => 'http://other' }, crossOrigin);
+    assert.equal(crossOrigin.statusCode, 403); assert.equal(calls, 0);
+    const allowed = response(); await handler(req, allowed);
+    assert.equal(allowed.statusCode, 201); assert.equal(allowed.body.id, 'copy-1'); assert.equal(calls, 1);
+  } finally { globalThis.fetch = original; }
 });

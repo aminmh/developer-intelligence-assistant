@@ -4,19 +4,68 @@ export function createDrawioDiagram(value: unknown): string {
   if (!Array.isArray(schema?.tables) || !Array.isArray(schema.relationships)) throw new Error('The saved schema is invalid.');
   const escape = (text: string) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
   const id = (kind: string, value: string) => `${kind}-${encodeURIComponent(value)}`;
-  const cells = schema.tables.flatMap((table, index) => {
+  // Labels stay "name: type" because they are parsed back; keys show through style and a note below the table.
+  const foreignColumns = new Set(schema.relationships.flatMap(relation => relation.source_column_ids));
+  const tableName = (tableId: string) => schema.tables.find(table => table.id === tableId)?.name ?? '?';
+  const columnName = (columnId: string) => schema.tables.flatMap(table => table.columns).find(column => column.id === columnId)?.name ?? '?';
+  const noteLines = (table: Schema['tables'][number]) => {
+    const names = (ids: string[]) => ids.map(columnName).join(', ');
+    return [
+      ...(table.keys ?? []).map(key => `${key.kind === 'primary' ? 'PK' : 'UQ'} ${names(key.column_ids)}`),
+      ...(table.indexes ?? []).map(index => `${index.unique ? 'UQ ' : ''}INDEX ${index.name} (${names(index.column_ids)})`),
+      ...schema.relationships.filter(relation => relation.source_table_id === table.id)
+        .map(relation => `FK ${names(relation.source_column_ids)} -> ${tableName(relation.target_table_id)}(${names(relation.target_column_ids)})`),
+    ];
+  };
+  const primary = new Set(schema.tables.flatMap(table => (table.keys ?? []).filter(key => key.kind === 'primary').flatMap(key => key.column_ids)));
+  // Related tables sit next to each other: walk the relationship graph from the most connected table.
+  const links = new Map(schema.tables.map(table => [table.id, new Set<string>()]));
+  for (const relation of schema.relationships) { links.get(relation.source_table_id)?.add(relation.target_table_id); links.get(relation.target_table_id)?.add(relation.source_table_id); }
+  const ordered: Schema['tables'] = [];
+  const seen = new Set<string>();
+  for (const start of [...schema.tables].sort((a, b) => (links.get(b.id)?.size ?? 0) - (links.get(a.id)?.size ?? 0))) {
+    const queue = [start.id];
+    while (queue.length) {
+      const next = queue.shift() as string;
+      if (seen.has(next)) continue;
+      seen.add(next);
+      const table = schema.tables.find(item => item.id === next);
+      if (table) ordered.push(table);
+      queue.push(...[...(links.get(next) ?? [])].sort((a, b) => (links.get(b)?.size ?? 0) - (links.get(a)?.size ?? 0)));
+    }
+  }
+  const perRow = Math.min(6, Math.max(3, Math.ceil(Math.sqrt(ordered.length))));
+  const longest = Math.max(...ordered.flatMap(table => [(table.namespace ? table.namespace.length + 1 : 0) + table.name.length + 4, ...table.columns.map(column => column.name.length + column.type.length + 8), ...noteLines(table).map(line => line.length * 0.85)]), 20);
+  const width = Math.min(380, Math.max(220, Math.round(longest * 7.2 + 24)));
+  const gap = 90;
+  const heights = ordered.map(table => 32 + 26 * table.columns.length + (noteLines(table).length ? 10 + 16 * noteLines(table).length : 0));
+  const rowTop: number[] = [40];
+  heights.forEach((height, index) => { const row = Math.floor(index / perRow); rowTop[row + 1] = Math.max(rowTop[row + 1] ?? 0, rowTop[row] + height + gap); });
+  const cells = ordered.flatMap((table, index) => {
     const tableId = id('table', table.id);
     const height = 32 + 26 * table.columns.length;
     const title = table.namespace ? `${table.namespace}.${table.name}` : table.name;
-    const header = `<mxCell id="${escape(tableId)}" value="${escape(title)}" style="swimlane;startSize=32;horizontal=1;" vertex="1" parent="1"><mxGeometry x="${40 + (index % 4) * 280}" y="${40 + Math.floor(index / 4) * 350}" width="240" height="${height}" as="geometry"/></mxCell>`;
-    const columns = table.columns.map((column, row) => `<mxCell id="${escape(id('column', column.id))}" value="${escape(`${column.name}: ${column.type}`)}" style="text;align=left;verticalAlign=middle;spacingLeft=8;" vertex="1" parent="${escape(tableId)}"><mxGeometry y="${32 + row * 26}" width="240" height="26" as="geometry"/></mxCell>`);
-    return [header, ...columns];
+    const x = 40 + (index % perRow) * (width + gap);
+    const y = rowTop[Math.floor(index / perRow)];
+    const header = `<mxCell id="${escape(tableId)}" value="${escape(title)}" style="swimlane;fontStyle=1;fontSize=13;startSize=32;horizontal=1;rounded=1;arcSize=6;fillColor=#1e3a5f;fontColor=#ffffff;strokeColor=#1e3a5f;swimlaneFillColor=#ffffff;shadow=1;collapsible=0;" vertex="1" parent="1"><mxGeometry x="${x}" y="${y}" width="${width}" height="${height}" as="geometry"/></mxCell>`;
+    const columns = table.columns.map((column, row) => {
+      const isPrimary = primary.has(column.id), isForeign = foreignColumns.has(column.id);
+      const emphasis = (isPrimary ? 1 : 0) + (isForeign ? 2 : 0);
+      const style = `text;align=left;verticalAlign=middle;spacingLeft=10;spacingRight=8;whiteSpace=nowrap;overflow=hidden;fontSize=12;fillColor=${row % 2 ? '#f1f5f9' : '#ffffff'};strokeColor=none;fontColor=${isPrimary ? '#b45309' : isForeign ? '#1d4ed8' : '#1f2937'};${emphasis ? `fontStyle=${emphasis};` : ''}`;
+      return `<mxCell id="${escape(id('column', column.id))}" value="${escape(`${column.name}: ${column.type}`)}" style="${style}" vertex="1" parent="${escape(tableId)}"><mxGeometry y="${32 + row * 26}" width="${width}" height="26" as="geometry"/></mxCell>`;
+    });
+    const lines = noteLines(table);
+    const note = lines.length
+      ? [`<mxCell id="${escape(`keys-${encodeURIComponent(table.id)}`)}" value="${escape(lines.join('\n')).replace(/\n/g, '&#xa;')}" style="text;align=left;verticalAlign=top;spacingLeft=8;spacingTop=4;fontSize=10;fontColor=#475569;whiteSpace=nowrap;overflow=hidden;fillColor=#f8fafc;strokeColor=#cbd5e1;rounded=1;arcSize=8;" vertex="1" parent="1"><mxGeometry x="${x}" y="${y + height + 6}" width="${width}" height="${10 + 16 * lines.length}" as="geometry"/></mxCell>`]
+      : [];
+    return [header, ...columns, ...note];
   });
-  for (const relation of schema.relationships) cells.push(`<mxCell id="${escape(id('relationship', relation.id))}" style="edgeStyle=orthogonalEdgeStyle;endArrow=block;" edge="1" parent="1" source="${escape(id('table', relation.source_table_id))}" target="${escape(id('table', relation.target_table_id))}"><mxGeometry relative="1" as="geometry"/></mxCell>`);
-  const metadata: unknown[] = schema.tables.flatMap(table => table.columns.map(column => ({ id: column.id, nullable: column.nullable ?? false, default: column.default ?? null, auto_increment: column.auto_increment ?? false, ...(Object.hasOwn(column, 'collation') ? { collation: column.collation } : {}), ...(Object.hasOwn(column, 'mysql_definition') ? { mysql_definition: column.mysql_definition } : {}) })));
-  metadata.push({ kind: 'constraints-v1' }, ...schema.tables.map(table => ({ table_id: table.id, keys: table.keys, indexes: table.indexes })), { kind: 'relationships-v1' }, ...schema.relationships.map(relationship => ({ relationship })));
+  // The foreign-key table is the "many" end; the referenced table is the "one" end.
+  for (const relation of schema.relationships) cells.push(`<mxCell id="${escape(id('relationship', relation.id))}" style="edgeStyle=entityRelationEdgeStyle;html=1;startArrow=ERmany;startFill=0;endArrow=ERone;endFill=0;strokeColor=#64748b;strokeWidth=1.5;" edge="1" parent="1" source="${escape(id('table', relation.source_table_id))}" target="${escape(id('table', relation.target_table_id))}"><mxGeometry relative="1" as="geometry"/></mxCell>`);
+  const metadata: unknown[] = schema.tables.flatMap(table => table.columns.map(column => ({ id: column.id, nullable: column.nullable ?? false, default: column.default ?? null, auto_increment: column.auto_increment ?? null, ...(Object.hasOwn(column, 'default_expression') ? { default_expression: column.default_expression } : {}), ...(Object.hasOwn(column, 'identity') ? { identity: column.identity } : {}), ...(Object.hasOwn(column, 'collation') ? { collation: column.collation } : {}), ...(Object.hasOwn(column, 'mysql_definition') ? { mysql_definition: column.mysql_definition } : {}) })));
+  metadata.push({ kind: 'constraints-v1' }, ...schema.tables.map(table => ({ table_id: table.id, keys: table.keys, indexes: table.indexes, ...(Object.hasOwn(table, 'inspection_metadata') ? { inspection_metadata: table.inspection_metadata } : {}) })), { kind: 'relationships-v1' }, ...schema.relationships.map(relationship => ({ relationship })));
   cells.push(`<mxCell id="schema-metadata" value="${escape(JSON.stringify(metadata))}" vertex="1" visible="0" parent="1"><mxGeometry width="1" height="1" as="geometry"/></mxCell>`);
-  return `<mxfile><diagram name="Schema"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>${cells.join('')}</root></mxGraphModel></diagram></mxfile>`;
+  return `<mxfile><diagram name="Schema"><mxGraphModel grid="1" gridSize="10" background="#ffffff"><root><mxCell id="0"/><mxCell id="1" parent="0"/>${cells.join('')}</root></mxGraphModel></diagram></mxfile>`;
 }
 
 /** Preserve the existing layout unless the user explicitly agrees to replace it. */
@@ -35,7 +84,7 @@ export function initializeDrawioMetadata(xml: string, schema: unknown): string {
     const saved = schema as Schema;
     let changed = false;
     if (!entries.some((entry: { kind?: string }) => entry.kind === 'constraints-v1')) {
-      entries.push({ kind: 'constraints-v1' }, ...saved.tables.map(table => ({ table_id: table.id, keys: table.keys, indexes: table.indexes }))); changed = true;
+      entries.push({ kind: 'constraints-v1' }, ...saved.tables.map(table => ({ table_id: table.id, keys: table.keys, indexes: table.indexes, ...(Object.hasOwn(table, 'inspection_metadata') ? { inspection_metadata: table.inspection_metadata } : {}) }))); changed = true;
     }
     if (!entries.some((entry: { kind?: string }) => entry.kind === 'relationships-v1')) {
       entries.push({ kind: 'relationships-v1' }, ...saved.relationships.map(relationship => ({ relationship }))); changed = true;
@@ -54,11 +103,39 @@ export function initializeDrawioMetadata(xml: string, schema: unknown): string {
 }
 
 type MySQLDefinition = { unsigned: boolean; charset: string | null; collation: string | null; comment: string | null; default_kind: 'none' | 'null' | 'literal'; other_attributes_absent: boolean };
-type Column = { id: string; name: string; type: string; nullable: boolean; default: string | number | boolean | null; auto_increment: boolean; collation?: string | null; mysql_definition?: MySQLDefinition | null };
+type Column = { id: string; name: string; type: string; nullable: boolean; default: string | number | boolean | null; auto_increment: boolean | null; default_expression?: string | null; identity?: string | null; collation?: string | null; mysql_definition?: MySQLDefinition | null };
 type Key = { id: string; name: string | null; kind: 'primary' | 'unique'; column_ids: string[] };
 type Index = { id: string; name: string; unique: boolean; column_ids: string[] };
 type Relationship = { id: string; name: string | null; source_table_id: string; source_column_ids: string[]; target_table_id: string; target_column_ids: string[]; on_delete: 'cascade' | 'restrict' | 'set null' | 'no action' | 'set default' | null; on_update: 'cascade' | 'restrict' | 'set null' | 'no action' | 'set default' | null };
-type Schema = { tables: Array<{ id: string; name: string; namespace: string | null; columns: Column[]; keys: Key[]; indexes: Index[] }>; relationships: Relationship[] };
+type Schema = { tables: Array<{ id: string; name: string; namespace: string | null; columns: Column[]; inspection_metadata?: string[]; keys: Key[]; indexes: Index[] }>; relationships: Relationship[] };
+
+const SCHEMA_CELL_ID = /^(?:(?:table|column|relationship)-|schema-metadata$)/;
+
+/** Draw.io wraps a shape in <object> (or <UserObject>) as soon as it gets properties, a link or a tooltip. */
+function customDataError(wrapper: Element, cell: Element): Error {
+  const id = wrapper.getAttribute('id') || cell.getAttribute('id') || '';
+  const kind = id.startsWith('table-') ? 'table' : id.startsWith('column-') ? 'column' : id.startsWith('relationship-') ? 'relationship' : 'schema data shape';
+  const label = (wrapper.getAttribute('label') ?? cell.getAttribute('value') ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  const names = [...wrapper.attributes].map(attribute => attribute.name).filter(name => !['id', 'label'].includes(name));
+  const what = names.length ? `custom Draw.io data (${names.join(', ')})` : 'a Draw.io wrapper it cannot read';
+  return new Error(`The ${kind}${label ? ` "${label}"` : ''} has ${what}, and that cannot be saved. Select it, open Edit Data (Ctrl+M), delete the extra properties and save again. To add a column, select its table and use Extras → Add schema column instead.`);
+}
+
+/**
+ * Replace a wrapper that holds nothing but the shape's id and label with the plain cell it stands for, so
+ * opening and closing Edit Data on a table or column does not block saving. Wrappers carrying real data stay.
+ */
+function unwrapSchemaShapes(document: Document): void {
+  for (const wrapper of [...document.querySelectorAll('object, UserObject')]) {
+    const cell = [...wrapper.children].find(child => child.tagName === 'mxCell');
+    const id = wrapper.getAttribute('id') || '';
+    if (!cell || !SCHEMA_CELL_ID.test(id) || cell.getAttribute('id')) continue;
+    if ([...wrapper.attributes].some(attribute => !['id', 'label'].includes(attribute.name))) continue;
+    cell.setAttribute('id', id);
+    if (wrapper.hasAttribute('label')) cell.setAttribute('value', wrapper.getAttribute('label') ?? '');
+    wrapper.replaceWith(cell);
+  }
+}
 
 /** Read only explicitly identified schema cells; all other shapes are annotations. */
 export function schemaFromDrawio(xml: string, original: unknown, requireMetadata = false): unknown {
@@ -75,10 +152,11 @@ export function schemaFromDrawio(xml: string, original: unknown, requireMetadata
   const document = new DOMParser().parseFromString(xml, 'application/xml');
   if (document.querySelector('parsererror') || document.querySelectorAll('mxGraphModel').length !== 1) throw new Error('The diagram must contain one uncompressed page.');
   const cells = new Map<string, Element>();
+  unwrapSchemaShapes(document);
   for (const cell of document.querySelectorAll('mxCell')) {
     const wrapper = cell.parentElement;
-    if (wrapper && wrapper.tagName !== 'root' && [wrapper.getAttribute('id'), cell.getAttribute('id')].some(id => /^(?:(table|column|relationship)-|schema-metadata$)/.test(id || ''))) {
-      throw new Error('Schema shapes with custom Draw.io data cannot be saved yet. Remove the custom data and retry; the last valid draft is preserved.');
+    if (wrapper && wrapper.tagName !== 'root' && [wrapper.getAttribute('id'), cell.getAttribute('id')].some(id => SCHEMA_CELL_ID.test(id || ''))) {
+      throw customDataError(wrapper, cell);
     }
     const id = cell.getAttribute('id');
     if (!id) continue;
@@ -87,8 +165,8 @@ export function schemaFromDrawio(xml: string, original: unknown, requireMetadata
   }
   const metadataCell = cells.get('schema-metadata');
   if (!metadataCell && requireMetadata) throw new Error('The diagram is missing its schema metadata. The last valid draft is preserved.');
-  const metadata = new Map<string, { nullable: boolean; default: Column['default']; auto_increment: boolean; collation?: string | null; mysql_definition?: MySQLDefinition | null }>();
-  const constraints = new Map<string, { keys: Key[]; indexes: Index[] }>();
+  const metadata = new Map<string, { nullable: boolean; default: Column['default']; auto_increment: boolean | null; default_expression?: string | null; identity?: string | null; collation?: string | null; mysql_definition?: MySQLDefinition | null }>();
+  const constraints = new Map<string, { keys: Key[]; indexes: Index[]; inspection_metadata?: string[] }>();
   let constraintsVersion = false;
   let relationshipsVersion = false;
   const relationshipMetadata = new Map<string, Relationship>();
@@ -118,7 +196,7 @@ export function schemaFromDrawio(xml: string, original: unknown, requireMetadata
         relationshipMetadata.set(rel.id, rel as Relationship); continue;
       }
       if ('table_id' in data) {
-        if (Object.keys(data).sort().join(',') !== 'indexes,keys,table_id' || !identifier(data.table_id) || constraints.has(data.table_id) || !Array.isArray(data.keys) || !Array.isArray(data.indexes)) throw new Error('Invalid or duplicate table constraints metadata.');
+        if (Object.keys(data).filter(key => key !== 'inspection_metadata').sort().join(',') !== 'indexes,keys,table_id' || ('inspection_metadata' in data && !(Array.isArray(data.inspection_metadata) && data.inspection_metadata.every(value => typeof value === 'string'))) || !identifier(data.table_id) || constraints.has(data.table_id) || !Array.isArray(data.keys) || !Array.isArray(data.indexes)) throw new Error('Invalid or duplicate table constraints metadata.');
         const ids = new Set<string>();
         let primary = 0;
         for (const [kind, items] of [['key', data.keys], ['index', data.indexes]] as const) for (const item of items) {
@@ -132,13 +210,13 @@ export function schemaFromDrawio(xml: string, original: unknown, requireMetadata
           } else if (!identifier(entry.name) || typeof entry.unique !== 'boolean') throw new Error('Invalid index metadata.');
           ids.add(entry.id);
         }
-        constraints.set(data.table_id, { keys: data.keys as Key[], indexes: data.indexes as Index[] }); continue;
+        constraints.set(data.table_id, { keys: data.keys as Key[], indexes: data.indexes as Index[], ...('inspection_metadata' in data ? { inspection_metadata: data.inspection_metadata as string[] } : {}) }); continue;
       }
-      const keys = Object.keys(data).filter(key => key !== 'collation' && key !== 'mysql_definition').sort().join(',');
+      const keys = Object.keys(data).filter(key => !['collation', 'mysql_definition', 'default_expression', 'identity'].includes(key)).sort().join(',');
       const definition = data.mysql_definition as Record<string, unknown> | null | undefined;
       const validDefinition = definition == null || (typeof definition === 'object' && !Array.isArray(definition) && Object.keys(definition).sort().join(',') === 'charset,collation,comment,default_kind,other_attributes_absent,unsigned' && typeof definition.unsigned === 'boolean' && typeof definition.other_attributes_absent === 'boolean' && ['none', 'null', 'literal'].includes(definition.default_kind as string) && [definition.charset, definition.collation, definition.comment].every(value => value === null || (typeof value === 'string' && value.length <= 256)));
-      if (keys !== 'auto_increment,default,id,nullable' || typeof data.id !== 'string' || !data.id.trim() || data.id.length > 256 || metadata.has(data.id) || typeof data.nullable !== 'boolean' || typeof data.auto_increment !== 'boolean' || !validDefinition || ('collation' in data && !(data.collation === null || identifier(data.collation))) || !(data.default === null || typeof data.default === 'string' || typeof data.default === 'boolean' || (typeof data.default === 'number' && Number.isFinite(data.default)))) throw new Error('Invalid or duplicate column metadata.');
-      metadata.set(data.id, { nullable: data.nullable, default: data.default as Column['default'], auto_increment: data.auto_increment, ...('collation' in data ? { collation: data.collation as string | null } : {}), ...('mysql_definition' in data ? { mysql_definition: definition as MySQLDefinition | null } : {}) });
+      if (keys !== 'auto_increment,default,id,nullable' || typeof data.id !== 'string' || !data.id.trim() || data.id.length > 256 || metadata.has(data.id) || typeof data.nullable !== 'boolean' || !(data.auto_increment === null || typeof data.auto_increment === 'boolean') || !validDefinition || ['default_expression', 'identity'].some(key => key in data && !(data[key] === null || (typeof data[key] === 'string' && (data[key] as string).length <= 65536))) || ('collation' in data && !(data.collation === null || identifier(data.collation))) || !(data.default === null || typeof data.default === 'string' || typeof data.default === 'boolean' || (typeof data.default === 'number' && Number.isFinite(data.default)))) throw new Error('Invalid or duplicate column metadata.');
+      metadata.set(data.id, { nullable: data.nullable, default: data.default as Column['default'], auto_increment: data.auto_increment as boolean | null, ...('default_expression' in data ? { default_expression: data.default_expression as string | null } : {}), ...('identity' in data ? { identity: data.identity as string | null } : {}), ...('collation' in data ? { collation: data.collation as string | null } : {}), ...('mysql_definition' in data ? { mysql_definition: definition as MySQLDefinition | null } : {}) });
     }
   }
   if ((constraints.size && !constraintsVersion) || (requireMetadata && !constraintsVersion)) throw new Error('Missing constraints metadata version.');
@@ -195,6 +273,7 @@ export function schemaFromDrawio(xml: string, original: unknown, requireMetadata
         if (previous ? previous.table !== table.id || previous.kind !== kind : originalNonConstraintIds.has(entry.id) || !/^new-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(entry.id)) throw new Error(`Invalid constraint identity: ${entry.id}.`);
       }
       table.keys = tableConstraints.keys; table.indexes = tableConstraints.indexes;
+      if ('inspection_metadata' in tableConstraints) table.inspection_metadata = tableConstraints.inspection_metadata;
     }
     const removedColumns = table.columns.filter(column => !cells.has(cellId('column', column.id)));
     for (const column of removedColumns) {
@@ -247,6 +326,8 @@ export function schemaFromDrawio(xml: string, original: unknown, requireMetadata
       const data = metadata.get(column.id);
       if (!data) throw new Error(`Missing metadata for column ${column.name}.`);
       column.nullable = data.nullable; column.default = data.default; column.auto_increment = data.auto_increment;
+      if ('default_expression' in data) column.default_expression = data.default_expression;
+      if ('identity' in data) column.identity = data.identity;
       if ('collation' in data) column.collation = data.collation;
       if ('mysql_definition' in data) column.mysql_definition = data.mysql_definition;
     }

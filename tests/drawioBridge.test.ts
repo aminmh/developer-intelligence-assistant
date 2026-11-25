@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cacheRejectedLayout, cachedRejectedLayout, editorUrl, MAX_LAYOUT_BYTES, mayReplaceRejectedLayout, readEditorEvent, rejectedLayoutStored, restoreRejectedLayouts, storeRejectedLayout } from '../src/utils/drawioBridge';
+import { cacheRejectedLayout, cachedRejectedLayout, editorUrl, MAX_LAYOUT_BYTES, mayReplaceRejectedLayout, readEditorEvent, readEditorSelection, rejectedLayoutStored, restoreRejectedLayouts, storeRejectedLayout } from '../src/utils/drawioBridge';
 import { createDrawioDiagram, rebuildDrawioDiagram } from '../src/utils/drawioDiagram';
 
 test('editor URL enforces a separate secure origin and embed protocol', () => {
@@ -8,6 +8,19 @@ test('editor URL enforces a separate secure origin and embed protocol', () => {
   assert.equal(url.origin, 'http://localhost:18081');
   assert.equal(url.searchParams.get('proto'), 'json');
   for (const input of ['http://localhost:3000', 'https://example.com/path', 'http://remote.example', 'javascript:alert(1)', 'https://user:pass@example.com']) assert.throws(() => editorUrl(input, 'http://localhost:3000'));
+});
+
+test('editor selection accepts only bounded table and relationship IDs from the connected editor', () => {
+  const popup = {} as Window, origin = 'https://drawio.example';
+  const payload = { event: 'schema-selection', kind: 'table', id: 'table:app.users' };
+  const event = (data: unknown, source = popup, sender = origin) => ({ data: JSON.stringify(data), source, origin: sender });
+  assert.deepEqual(readEditorSelection(event(payload), origin, popup), { kind: 'table', id: 'table:app.users' });
+  assert.equal(readEditorSelection(event(payload, {} as Window), origin, popup), null);
+  assert.equal(readEditorSelection(event(payload, popup, 'https://evil.example'), origin, popup), null);
+  assert.equal(readEditorSelection(event({ ...payload, kind: 'column' }), origin, popup), null);
+  assert.equal(readEditorSelection(event({ ...payload, id: 'x'.repeat(257) }), origin, popup), null);
+  assert.equal(readEditorSelection(event({ ...payload, id: 'bad\nvalue' }), origin, popup), null);
+  assert.equal(readEditorSelection(event({ ...payload, extra: 'x'.repeat(2048) }), origin, popup), null);
 });
 
 test('bridge accepts only bounded messages from the expected origin and window', () => {
@@ -109,4 +122,17 @@ test('rebuilding a diagram preserves the old layout on cancellation and uses the
   const rebuilt = rebuildDrawioDiagram(existing, saved, () => true);
   assert.match(rebuilt, /saved_table/);
   assert.doesNotMatch(rebuilt, /hand-placed annotations/);
+});
+
+test('autosave events feed the live view only when they are valid and bounded', () => {
+  const popup = {} as Window, origin = 'https://drawio.example';
+  const event = (data: string, source: Window = popup, sender = origin) => ({ data, source, origin: sender });
+  const xml = '<mxfile/>';
+  const validate = (value: string) => value === xml;
+  assert.deepEqual(readEditorEvent(event(JSON.stringify({ event: 'autosave', xml })), origin, popup, validate), { event: 'autosave', xml });
+  assert.equal(readEditorEvent(event(JSON.stringify({ event: 'autosave', xml: '<bad/>' })), origin, popup, validate), null, 'an unreadable autosave is ignored, not reported as a failed save');
+  assert.equal(readEditorEvent(event(JSON.stringify({ event: 'autosave', xml: 'x'.repeat(MAX_LAYOUT_BYTES + 1) })), origin, popup, validate), null);
+  assert.equal(readEditorEvent(event(JSON.stringify({ event: 'autosave', xml }), {} as Window), origin, popup, validate), null);
+  assert.equal(readEditorEvent(event(JSON.stringify({ event: 'autosave', xml }), popup, 'https://evil.example'), origin, popup, validate), null);
+  assert.equal(readEditorEvent(event(JSON.stringify({ event: 'autosave' })), origin, popup, validate), null);
 });

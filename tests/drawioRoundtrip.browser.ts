@@ -11,6 +11,34 @@ export function runDrawioRoundtripChecks(): string[] {
     { id: 'd', name: 'other', type: 'int', nullable: true, default: null, auto_increment: false },
   ], keys: [{ id: 'pk', name: null, kind: 'primary', column_ids: ['c'] }], indexes: [] }], relationships: [] };
   const xml = createDrawioDiagram(schema);
+  const runtimeSchema = structuredClone(schema);
+  Object.assign(runtimeSchema.tables[0], { inspection_metadata: ['CHECK (id > 0)', 'Unsupported trigger retained.'] });
+  Object.assign(runtimeSchema.tables[0].columns[0], { default_expression: "nextval('app.sequence'::regclass)", identity: 'by default' });
+  Object.assign(runtimeSchema.tables[0].columns[1], { default_expression: null, identity: null });
+  check(JSON.stringify(schemaFromDrawio(createDrawioDiagram(runtimeSchema), runtimeSchema, true)) === JSON.stringify(runtimeSchema), 'Runtime expressions, identity and catalog notes survive diagram round trip');
+  const runtimeRenamed = createDrawioDiagram(runtimeSchema).replace('value="other: int"', 'value="changed: bigint"');
+  const runtimeConverted = schemaFromDrawio(runtimeRenamed, runtimeSchema, true) as typeof runtimeSchema;
+  check((runtimeConverted.tables[0].columns[0] as any).default_expression === "nextval('app.sequence'::regclass)" && (runtimeConverted.tables[0] as any).inspection_metadata.length === 2, 'structured catalog metadata survives diagram label edits');
+  const largeRuntime = structuredClone(runtimeSchema);
+  Object.assign(largeRuntime.tables[0].columns[0], { default_expression: 'x'.repeat(65536), identity: 'y'.repeat(65536) });
+  Object.assign(largeRuntime.tables[0], { inspection_metadata: ['catalog definition '.repeat(4097), ...Array.from({ length: 2049 }, (_, index) => `Catalog note ${index}`)] });
+  check(JSON.stringify(schemaFromDrawio(createDrawioDiagram(largeRuntime), largeRuntime, true)) === JSON.stringify(largeRuntime), 'API-sized expressions and identity, long catalog notes and over 2048 notes survive unchanged');
+  const oversizedExpression = structuredClone(largeRuntime);
+  Object.assign(oversizedExpression.tables[0].columns[0], { default_expression: 'x'.repeat(65537) });
+  check(rejects(() => schemaFromDrawio(createDrawioDiagram(oversizedExpression), largeRuntime, true)), 'expressions above the API column limit are rejected without truncation');
+  // Edit Data wraps a shape in <object>. With only an id and a label it is the same shape; with real data it is rejected by name.
+  const wrapperMessage = (source: string) => { try { schemaFromDrawio(source, schema, true); return ''; } catch (cause: any) { return String(cause.message); } };
+  const columnXml = /<mxCell id="column-d"[^>]*>.*?<\/mxCell>/s.exec(xml)?.[0] ?? '';
+  const plainWrapped = xml.replace(columnXml, `<object label="other: int" id="column-d">${columnXml.replace(' id="column-d"', '').replace(' value="other: int"', '')}</object>`);
+  check(columnXml !== '' && wrapperMessage(plainWrapped) === '' && JSON.stringify(schemaFromDrawio(plainWrapped, schema, true)) === JSON.stringify(schema), 'A wrapper holding only the id and label is read as the plain column');
+  const renamedWrapped = plainWrapped.replace('label="other: int"', 'label="renamed: bigint"');
+  check((schemaFromDrawio(renamedWrapped, schema, true) as typeof schema).tables[0].columns[1].name === 'renamed', 'A wrapped column keeps its edited label');
+  const withData = xml.replace(columnXml, `<object label="other: int" id="column-d" notes="x" tooltip="y">${columnXml.replace(' id="column-d"', '').replace(' value="other: int"', '')}</object>`);
+  const dataMessage = wrapperMessage(withData);
+  check(/column "other: int" has custom Draw\.io data \(notes, tooltip\)/.test(dataMessage) && /Extras → Add schema column/.test(dataMessage), 'A column with custom data is rejected by name, with the properties listed and the supported way to add columns');
+  const unknown = structuredClone(schema);
+  Object.assign(unknown.tables[0].columns[0], { auto_increment: null });
+  check((schemaFromDrawio(createDrawioDiagram(unknown), unknown, true) as { tables: { columns: { auto_increment: boolean | null }[] }[] }).tables[0].columns[0].auto_increment === null, 'unknown auto-increment survives diagram round trip');
   check(JSON.stringify(schemaFromDrawio(xml, schema)) === JSON.stringify(schema), 'unchanged ambiguous labels and existing special names round-trip');
   check(!validLayout('<!DOCTYPE mxfile><mxfile/>') && !validLayout('<mxfile>'), 'malformed and DOCTYPE XML rejected');
   const renamed = xml.replace('value="other: int"', 'value="changed: bigint"');
@@ -67,10 +95,11 @@ export function runDrawioRoundtripChecks(): string[] {
     const cell = document.querySelector(`mxCell[id="${id}"]`)!;
     const wrapper = document.createElement('object');
     wrapper.setAttribute('id', id);
+    wrapper.setAttribute('notes', 'custom data');
     cell.removeAttribute('id');
     cell.parentNode!.replaceChild(wrapper, cell);
     wrapper.appendChild(cell);
-    check(rejects(() => schemaFromDrawio(new XMLSerializer().serializeToString(document), schema)), `wrapped ${id} is rejected instead of deleted`);
+    check(rejects(() => schemaFromDrawio(new XMLSerializer().serializeToString(document), schema)), `wrapped ${id} with custom data is rejected instead of deleted`);
   }
   entries.pop();
   entries.push({ table_id: 'new-11111111-1111-4111-8111-111111111111', keys: [], indexes: [] });
@@ -134,6 +163,12 @@ export function runDrawioRoundtripChecks(): string[] {
   relational.relationships.push(relationship as never);
   const relXml = createDrawioDiagram(relational);
   check(JSON.stringify(schemaFromDrawio(relXml, relational, true)) === JSON.stringify(relational), 'relationship round-trips with actions');
+  const composite = structuredClone(relational);
+  composite.tables[1].columns.push({ id: 'target-two', name: 'other', type: 'int', nullable: false, default: null, auto_increment: false });
+  Object.assign(composite.tables[0].keys[0], { name: 'composite_pk', column_ids: ['c', 'd'] });
+  composite.tables[0].indexes.push({ id: 'index', name: 'composite_idx', unique: true, column_ids: ['c', 'd'] } as never);
+  Object.assign(composite.relationships[0], { source_column_ids: ['c', 'd'], target_column_ids: ['target-column', 'target-two'] });
+  check(JSON.stringify(schemaFromDrawio(createDrawioDiagram(composite), composite, true)) === JSON.stringify(composite), 'composite keys, indexes and relationships survive diagram round trip');
   const relDoc = new DOMParser().parseFromString(relXml, 'application/xml');
   const relCell = relDoc.querySelector('mxCell[id="schema-metadata"]')!;
   const relEntries = JSON.parse(relCell.getAttribute('value')!);
