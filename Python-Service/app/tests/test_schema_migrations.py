@@ -34,7 +34,7 @@ def preview(draft, framework, database, registry=None, migration_timestamp='2026
 
 
 def column(id, name, **kwargs):
-    return {'id': id, 'name': name, 'type': 'integer', 'nullable': True, **kwargs}
+    return {'id': id, 'name': name, 'type': 'integer', 'nullable': True, 'auto_increment': False, **kwargs}
 
 
 def schema(columns=None):
@@ -43,6 +43,116 @@ def schema(columns=None):
 
 def draft(before, after):
     return {'id': 'draft', 'revision': 2, 'baseline': before, 'schema': after}
+
+
+def _with_inspected_definition(metadata):
+    before = schema([column('a', 'age')])
+    if metadata == 'inspection_metadata':
+        before['tables'][0][metadata] = ['CHECK (age > 0)']
+    else:
+        before['tables'][0]['columns'][0][metadata] = 'always' if metadata == 'identity' else 'CURRENT_TIMESTAMP'
+    return before
+
+
+@pytest.mark.parametrize('metadata', ['inspection_metadata', 'default_expression', 'identity'])
+@pytest.mark.parametrize('framework', ['laravel', 'symfony'])
+def test_inspected_definitions_block_changes_to_existing_columns_of_the_affected_table(metadata, framework):
+    before = _with_inspected_definition(metadata)
+    after = json.loads(json.dumps(before))
+    after['tables'][0]['columns'][0]['nullable'] = False
+    result = preview(draft(before, after), framework, 'postgresql')
+    assert result['generation_blocked']
+    assert 'manual migration' in result['generation_error']
+    assert result['files'] == []
+
+
+@pytest.mark.parametrize('metadata', ['inspection_metadata', 'default_expression', 'identity'])
+@pytest.mark.parametrize('framework', ['laravel', 'symfony'])
+def test_a_plain_new_column_is_allowed_on_a_table_with_inspected_definitions(metadata, framework):
+    before = _with_inspected_definition(metadata)
+    after = json.loads(json.dumps(before))
+    after['tables'][0]['columns'].append(column('b', 'other'))
+    result = preview(draft(before, after), framework, 'postgresql')
+    assert not result['generation_blocked'], result['generation_error']
+    assert len(result['files']) == 1
+
+
+@pytest.mark.parametrize('attribute', ['default_expression', 'identity'])
+def test_a_new_column_with_its_own_expression_default_or_identity_still_needs_a_manual_migration(attribute):
+    before = _with_inspected_definition('inspection_metadata')
+    after = json.loads(json.dumps(before))
+    after['tables'][0]['columns'].append(column('b', 'stamp', **{attribute: 'CURRENT_TIMESTAMP' if attribute == 'default_expression' else 'always'}))
+    result = preview(draft(before, after), 'laravel', 'postgresql')
+    assert result['generation_blocked'] and 'manual migration' in result['generation_error']
+
+
+def test_a_new_column_together_with_an_index_on_an_inspected_table_is_still_blocked():
+    before = _with_inspected_definition('inspection_metadata')
+    after = json.loads(json.dumps(before))
+    after['tables'][0]['columns'].append(column('b', 'other'))
+    after['tables'][0]['indexes'] = [{'id': 'i', 'name': 'other_idx', 'column_ids': ['b'], 'unique': False}]
+    result = preview(draft(before, after), 'laravel', 'postgresql')
+    assert result['generation_blocked'] and 'inspected definitions' in result['generation_error']
+
+
+def test_removing_inspection_metadata_cannot_bypass_migration_protection():
+    before = schema([column('a', 'age')])
+    before['tables'][0]['inspection_metadata'] = ['PARTITION BY RANGE (age)']
+    after = schema([column('a', 'age', nullable=False)])
+    result = preview(draft(before, after), 'laravel', 'postgresql')
+    assert result['generation_blocked']
+    assert 'inspected definitions' in result['generation_error']
+
+
+def test_exact_catalog_column_type_survives_model_and_does_not_become_a_supported_alias():
+    raw_type = "enum(" + ','.join("'value_%s'" % i for i in range(100)) + ")"
+    parsed = Schema.model_validate(schema([column('a', 'state', type=raw_type)]))
+    assert parsed.tables[0].columns[0].type == raw_type
+    result = preview(draft(schema(), parsed.model_dump()), 'laravel', 'mysql')
+    assert result['generation_blocked']
+
+
+def test_inspection_metadata_on_an_unaffected_table_does_not_block_changes():
+    before = schema([column('a', 'age')])
+    before['tables'].append({'id': 'other', 'name': 'other', 'columns': [],
+                             'inspection_metadata': ['CHECK (flag = true)']})
+    after = json.loads(json.dumps(before))
+    after['tables'][0]['columns'].append(column('b', 'nickname'))
+    result = preview(draft(before, after), 'laravel', 'postgresql')
+    assert not result['generation_blocked'], result['generation_error']
+
+
+def test_relationship_changes_check_inspection_metadata_on_both_endpoint_tables():
+    before = schema([column('a', 'age')])
+    before['tables'].append({'id': 'other', 'name': 'other',
+        'columns': [column('o', 'age')], 'inspection_metadata': ['Custom table definition']})
+    after = json.loads(json.dumps(before))
+    after['relationships'] = [{'id': 'fk', 'name': 'other_age_fk',
+        'source_table_id': 't', 'source_column_ids': ['a'],
+        'target_table_id': 'other', 'target_column_ids': ['o']}]
+    result = preview(draft(before, after), 'laravel', 'postgresql')
+    assert result['generation_blocked']
+    assert 'inspected definitions' in result['generation_error']
+
+
+def test_unknown_auto_increment_is_preserved_and_cannot_be_guessed():
+    missing = {'id': 'a', 'name': 'age', 'type': 'integer', 'nullable': True}
+    assert Schema.model_validate(schema([missing])).tables[0].columns[0].auto_increment is None
+    unknown = column('a', 'age', auto_increment=None)
+    confirmed = column('a', 'age', auto_increment=False)
+    result = preview(draft(schema([unknown]), schema([confirmed])), 'laravel', 'mysql')
+    assert result['generation_blocked'] and 'unknown' in result['generation_error']
+    result = preview(draft(schema(), schema([unknown])), 'laravel', 'mysql')
+    assert result['generation_blocked']
+
+
+def test_unknown_auto_increment_is_safe_only_when_postgresql_preserves_it():
+    before = column('a', 'age', auto_increment=None)
+    after = column('a', 'age', nullable=False, auto_increment=None)
+    pg = preview(draft(schema([before]), schema([after])), 'laravel', 'postgresql')
+    assert not pg['generation_blocked']
+    mysql = preview(draft(schema([before]), schema([after])), 'laravel', 'mysql')
+    assert mysql['generation_blocked']
 
 
 def test_diff_preserves_identity_and_marks_possible_rename():
@@ -346,6 +456,115 @@ def constrained_schema():
 
 @pytest.mark.parametrize('framework,database', [('laravel', 'mysql'), ('laravel', 'postgresql'),
                                                  ('doctrine', 'mysql'), ('doctrine', 'postgresql')])
+def test_new_table_with_named_composite_keys(framework, database):
+    before = {'tables': []}
+    after = {'tables': [{'id': 'orders', 'name': 'orders',
+        'columns': [column('a', 'customer_id', nullable=False), column('b', 'order_id', nullable=False)],
+        'keys': [{'id': 'pk', 'name': 'PRIMARY' if database == 'mysql' else 'orders_pk', 'kind': 'primary', 'column_ids': ['a', 'b']},
+                 {'id': 'uk', 'name': 'orders_uk', 'kind': 'unique', 'column_ids': ['b', 'a']}]}]}
+    result = preview(draft(before, after), framework, database)
+    assert not result['generation_blocked'], result['generation_error']
+    assert not result['requires_confirmation']
+    content = result['files'][0]['content']
+    assert 'customer_id' in content and 'order_id' in content and 'orders_uk' in content
+    assert ('PRIMARY KEY' in content and 'UNIQUE' in content) if framework == 'doctrine' else ('->primary(' in content and '->unique(' in content)
+    assert preview(draft(after, before), framework, database)['generation_blocked']
+
+
+@pytest.mark.parametrize('framework,database', [('laravel', 'mysql'), ('doctrine', 'postgresql')])
+def test_new_table_rejects_unverified_or_unrepresentable_keys(framework, database):
+    base = {'tables': [{'id': 'orders', 'name': 'orders', 'columns': [column('a', 'id', nullable=False)],
+                        'keys': [{'id': 'pk', 'name': 'PRIMARY' if database == 'mysql' else 'orders_pk', 'kind': 'primary', 'column_ids': ['a']}]}]}
+    for change in ('nullable', 'unnamed', 'auto_increment', 'bad_index_name'):
+        after = json.loads(json.dumps(base))
+        table = after['tables'][0]
+        if change == 'nullable': table['columns'][0]['nullable'] = True
+        elif change == 'unnamed': table['keys'][0]['name'] = None
+        elif change == 'auto_increment': table['columns'][0]['auto_increment'] = None
+        else: table['indexes'] = [{'id': 'idx', 'name': 'idx; DROP TABLE orders', 'column_ids': ['a']}]
+        assert preview(draft({'tables': []}, after), framework, database)['generation_blocked']
+
+
+def test_new_mysql_table_rejects_unrepresentable_primary_key_name():
+    after = {'tables': [{'id': 't', 'name': 'items', 'columns': [column('c', 'id', nullable=False)],
+                         'keys': [{'id': 'pk', 'name': 'items_pk', 'kind': 'primary', 'column_ids': ['c']}]}]}
+    result = preview(draft({'tables': []}, after), 'laravel', 'mysql')
+    assert result['generation_blocked'] and 'PRIMARY' in result['generation_error']
+
+
+@pytest.mark.parametrize('framework,database', [('laravel', 'mysql'), ('doctrine', 'postgresql')])
+@pytest.mark.parametrize('attribute', ['collation', 'mysql_definition'])
+@pytest.mark.parametrize('new_table', [False, True])
+def test_new_columns_with_explicit_metadata_are_not_silently_discarded(framework, database, attribute, new_table):
+    value = 'pg_catalog.C' if attribute == 'collation' else {
+        'unsigned': True, 'charset': None, 'collation': None, 'comment': None,
+        'default_kind': 'none', 'other_attributes_absent': True}
+    added = column('c', 'age', **{attribute: value})
+    before = {'tables': []} if new_table else schema()
+    after = schema([added])
+    result = preview(draft(before, after), framework, database)
+    assert result['generation_blocked'] and not result['files']
+    assert 'metadata' in result['generation_error']
+
+
+def test_new_table_rejects_model_omitting_key(monkeypatch):
+    from runtime import llm
+    after = {'tables': [{'id': 't', 'name': 'items', 'columns': [column('c', 'id', nullable=False)],
+                         'keys': [{'id': 'pk', 'name': 'items_pk', 'kind': 'primary', 'column_ids': ['c']}]}]}
+    def omit_key(prompt, **kwargs):
+        source = model_response(prompt)
+        return (source.replace("$table->primary(['id'], 'items_pk');", ''), 'test', 'local')
+    monkeypatch.setattr(llm, 'complete_with_model', omit_key)
+    result = preview(draft({'tables': []}, after), 'laravel', 'postgresql')
+    assert result['generation_blocked'] and not result['files']
+
+
+@pytest.mark.parametrize('framework,database', [('laravel', 'mysql'), ('laravel', 'postgresql'),
+                                                 ('doctrine', 'mysql'), ('doctrine', 'postgresql')])
+def test_new_table_indexes_follow_table_creation(framework, database):
+    before = {'tables': []}
+    after = {'tables': [{'id': 't', 'name': 'items', 'columns': [column('a', 'first'), column('b', 'second')],
+        'indexes': [{'id': 'i1', 'name': 'items_idx', 'column_ids': ['a', 'b'], 'unique': False},
+                    {'id': 'i2', 'name': 'items_uidx', 'column_ids': ['b', 'a'], 'unique': True}]}]}
+    result = preview(draft(before, after), framework, database)
+    assert not result['generation_blocked'], result['generation_error']
+    content = result['files'][0]['content']
+    assert content.index('items_idx') < content.index('items_uidx')
+    assert content.index('CREATE TABLE' if framework == 'doctrine' else 'Schema::create') < content.index('items_idx')
+    assert 'CREATE UNIQUE INDEX' in content and 'CREATE INDEX' in content
+    assert not result['requires_confirmation']
+    assert preview(draft(after, before), framework, database)['generation_blocked']
+
+
+@pytest.mark.parametrize('framework,database', [('laravel', 'mysql'), ('doctrine', 'postgresql')])
+@pytest.mark.parametrize('mutation', ['reorder', 'omit'])
+def test_new_table_rejects_reordered_or_omitted_index(framework, database, mutation, monkeypatch):
+    from runtime import llm
+    after = {'tables': [{'id': 't', 'name': 'items', 'columns': [column('a', 'value')],
+                         'indexes': [{'id': 'idx', 'name': 'items_idx', 'column_ids': ['a']}]}]}
+    def altered(prompt, **kwargs):
+        lines = model_response(prompt).splitlines()
+        create = next(i for i, line in enumerate(lines) if 'CREATE TABLE' in line or 'Schema::create' in line)
+        index = next(i for i, line in enumerate(lines) if 'CREATE INDEX' in line)
+        if mutation == 'reorder': lines[create], lines[index] = lines[index], lines[create]
+        else: lines.pop(index)
+        return ('\n'.join(lines), 'test', 'local')
+    monkeypatch.setattr(llm, 'complete_with_model', altered)
+    result = preview(draft({'tables': []}, after), framework, database)
+    assert result['generation_blocked'] and not result['files']
+
+
+@pytest.mark.parametrize('framework,database', [('laravel', 'mysql'), ('doctrine', 'postgresql')])
+def test_new_table_rejects_duplicate_key_and_index_names(framework, database):
+    after = {'tables': [{'id': 't', 'name': 'items', 'columns': [column('c', 'id')],
+                         'keys': [{'id': 'key', 'name': 'items_key', 'kind': 'unique', 'column_ids': ['c']}],
+                         'indexes': [{'id': 'idx', 'name': 'ITEMS_KEY', 'column_ids': ['c']}]}]}
+    result = preview(draft({'tables': []}, after), framework, database)
+    assert result['generation_blocked'] and 'distinct' in result['generation_error']
+
+
+@pytest.mark.parametrize('framework,database', [('laravel', 'mysql'), ('laravel', 'postgresql'),
+                                                 ('doctrine', 'mysql'), ('doctrine', 'postgresql')])
 @pytest.mark.parametrize('kind', ['index', 'key', 'relationship'])
 def test_extended_operations_are_generated_and_confirmed_when_required(framework, database, kind):
     before = constrained_schema()
@@ -385,7 +604,7 @@ def test_extended_operations_block_unsafe_cases(framework, database):
     assert preview(draft(before, after), framework, database)['generation_blocked']
     after = json.loads(json.dumps(before))
     after['tables'][1]['indexes'] = [{'id': 'idx', 'name': 'posts_idx', 'column_ids': ['pid']}]
-    after['tables'][1]['columns'].append(column('other', 'other'))
+    after['tables'][1]['columns'].append(column('other', 'other', nullable=False))
     assert preview(draft(before, after), framework, database)['generation_blocked']
     after = json.loads(json.dumps(before))
     after['relationships'] = [{'id': 'rel', 'name': 'fk', 'source_table_id': 'users',
@@ -393,12 +612,111 @@ def test_extended_operations_block_unsafe_cases(framework, database):
     assert preview(draft(before, after), framework, database)['generation_blocked']
 
 
-def test_laravel_unique_index_requires_manual_migration():
+@pytest.mark.parametrize('database,create,drop', [
+    ('mysql', 'CREATE UNIQUE INDEX `idx` ON `posts` (`user_id`)', 'DROP INDEX `idx` ON `posts`'),
+    ('postgresql', 'CREATE UNIQUE INDEX "idx" ON "posts" ("user_id")', 'DROP INDEX "idx"'),
+])
+def test_unique_index_add_and_drop_use_index_ddl(database, create, drop):
     before = constrained_schema()
     after = json.loads(json.dumps(before))
     after['tables'][1]['indexes'] = [{'id': 'idx', 'name': 'idx', 'column_ids': ['pid'], 'unique': True}]
-    assert preview(draft(before, after), 'laravel', 'postgresql')['generation_blocked']
-    assert not preview(draft(before, after), 'doctrine', 'postgresql')['generation_blocked']
+    for framework in ('laravel', 'doctrine'):
+        added = preview(draft(before, after), framework, database)
+        removed = preview(draft(after, before), framework, database)
+        assert not added['generation_blocked'], added['generation_error']
+        assert not removed['generation_blocked'], removed['generation_error']
+        assert create in added['files'][0]['content']
+        assert drop in removed['files'][0]['content']
+        assert removed['requires_confirmation']
+        if framework == 'laravel':
+            assert 'use Illuminate\\Support\\Facades\\DB;' in added['files'][0]['content']
+            assert 'DB::statement(' in removed['files'][0]['content']
+
+
+@pytest.mark.parametrize('framework,database', [('laravel', 'mysql'), ('laravel', 'postgresql'),
+                                                 ('doctrine', 'mysql'), ('doctrine', 'postgresql')])
+def test_multiple_index_additions_support_independent_order(framework, database, monkeypatch):
+    from runtime import llm
+    before = constrained_schema()
+    after = json.loads(json.dumps(before))
+    after['tables'][1]['indexes'] = [
+        {'id': 'idx_a', 'name': 'posts_idx_a', 'column_ids': ['pid'], 'unique': False},
+        {'id': 'idx_b', 'name': 'posts_idx_b', 'column_ids': ['pid'], 'unique': True},
+    ]
+    def reversed_model(prompt, **kwargs):
+        data = json.loads(prompt)
+        data['operations'].reverse()
+        return (model_response(json.dumps(data)), 'test', 'local')
+    monkeypatch.setattr(llm, 'complete_with_model', reversed_model)
+    result = preview(draft(before, after), framework, database)
+    assert not result['generation_blocked'], result['generation_error']
+    assert not result['requires_confirmation']
+    assert result['files'][0]['content'].index('posts_idx_b') < result['files'][0]['content'].index('posts_idx_a')
+    assert preview(draft(after, before), framework, database)['generation_blocked']
+
+
+def test_multiple_index_additions_reject_missing_model_statement(monkeypatch):
+    from runtime import llm
+    before = constrained_schema()
+    after = json.loads(json.dumps(before))
+    after['tables'][1]['indexes'] = [
+        {'id': 'idx_a', 'name': 'posts_idx_a', 'column_ids': ['pid'], 'unique': True},
+        {'id': 'idx_b', 'name': 'posts_idx_b', 'column_ids': ['pid'], 'unique': True},
+    ]
+    def omitted(prompt, **kwargs):
+        source = model_response(prompt)
+        line = next(line for line in source.splitlines() if 'posts_idx_a' in line)
+        return (source.replace(line, ''), 'test', 'local')
+    monkeypatch.setattr(llm, 'complete_with_model', omitted)
+    result = preview(draft(before, after), 'laravel', 'postgresql')
+    assert result['generation_blocked'] and not result['files']
+
+
+@pytest.mark.parametrize('framework,database', [('laravel', 'mysql'), ('doctrine', 'postgresql')])
+def test_multiple_index_additions_reject_duplicate_names(framework, database):
+    before = constrained_schema()
+    after = json.loads(json.dumps(before))
+    after['tables'][1]['indexes'] = [
+        {'id': 'idx_a', 'name': 'same_name', 'column_ids': ['pid']},
+        {'id': 'idx_b', 'name': 'SAME_NAME', 'column_ids': ['pid']},
+    ]
+    result = preview(draft(before, after), framework, database)
+    assert result['generation_blocked'] and 'distinct' in result['generation_error']
+
+
+@pytest.mark.parametrize('framework,database', [('laravel', 'mysql'), ('laravel', 'postgresql'),
+                                                 ('doctrine', 'mysql'), ('doctrine', 'postgresql')])
+@pytest.mark.parametrize('unique', [False, True])
+def test_add_nullable_column_before_its_index(framework, database, unique):
+    before = constrained_schema()
+    after = json.loads(json.dumps(before))
+    after['tables'][1]['columns'].append(column('new', 'email'))
+    after['tables'][1]['indexes'] = [{'id': 'idx', 'name': 'posts_email_idx', 'column_ids': ['new'], 'unique': unique}]
+    result = preview(draft(before, after), framework, database)
+    assert not result['generation_blocked'], result['generation_error']
+    assert not result['requires_confirmation']
+    content = result['files'][0]['content']
+    assert content.index('email') < content.index('posts_email_idx')
+    assert preview(draft(after, before), framework, database)['generation_blocked']
+
+
+@pytest.mark.parametrize('framework,database', [('laravel', 'mysql'), ('doctrine', 'postgresql')])
+def test_column_index_addition_rejects_reordered_model_statement(framework, database, monkeypatch):
+    from runtime import llm
+    before = constrained_schema()
+    after = json.loads(json.dumps(before))
+    after['tables'][1]['columns'].append(column('new', 'email'))
+    after['tables'][1]['indexes'] = [{'id': 'idx', 'name': 'posts_email_idx', 'column_ids': ['new'], 'unique': True}]
+    def reordered(prompt, **kwargs):
+        source = model_response(prompt)
+        lines = source.splitlines()
+        column_line = next(i for i, line in enumerate(lines) if 'email' in line and 'posts_email_idx' not in line)
+        index_line = next(i for i, line in enumerate(lines) if 'posts_email_idx' in line)
+        lines[column_line], lines[index_line] = lines[index_line], lines[column_line]
+        return ('\n'.join(lines), 'test', 'local')
+    monkeypatch.setattr(llm, 'complete_with_model', reordered)
+    result = preview(draft(before, after), framework, database)
+    assert result['generation_blocked'] and not result['files']
 
 
 @pytest.mark.parametrize('framework,database', [('laravel', 'mysql'), ('laravel', 'postgresql'),
@@ -517,12 +835,70 @@ def test_mysql_unconfirmed_or_unsupported_definition_is_blocked(key, value):
     assert preview(draft(before, after), 'laravel', 'mysql')['generation_blocked']
 
 
+@pytest.mark.parametrize('framework', ['laravel', 'doctrine'])
+def test_mysql_change_preserves_confirmed_charset_and_collation(framework):
+    definition = {'unsigned': False, 'charset': 'utf8mb4', 'collation': 'utf8mb4_bin',
+                  'comment': None, 'default_kind': 'none', 'other_attributes_absent': True}
+    before = schema([column('a', 'label', type='text')])
+    after = schema([column('a', 'label', type='text', nullable=False, mysql_definition=definition)])
+    result = preview(draft(before, after), framework, 'mysql')
+    assert not result['generation_blocked'], result['generation_error']
+    assert 'MODIFY COLUMN `label` TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL' in result['files'][0]['content']
+
+
+@pytest.mark.parametrize('charset,collation,kind', [
+    ('utf8mb4', None, 'text'), (None, 'utf8mb4_bin', 'text'),
+    ('utf8mb4', 'utf8mb4_bin', 'integer'),
+    ('utf8mb4;DROP', 'utf8mb4_bin', 'text'),
+])
+def test_mysql_change_blocks_incomplete_or_invalid_character_metadata(charset, collation, kind):
+    definition = {'unsigned': False, 'charset': charset, 'collation': collation,
+                  'comment': None, 'default_kind': 'none', 'other_attributes_absent': True}
+    before = schema([column('a', 'value', type=kind)])
+    after = schema([column('a', 'value', type=kind, nullable=False, mysql_definition=definition)])
+    assert preview(draft(before, after), 'laravel', 'mysql')['generation_blocked']
+
+
 def test_mysql_definition_confirmation_alone_is_not_a_schema_change():
     definition = {'unsigned': False, 'charset': None, 'collation': None, 'comment': None,
                   'default_kind': 'none', 'other_attributes_absent': True}
     before = Schema.model_validate(schema([column('a', 'age')]))
     after = Schema.model_validate(schema([column('a', 'age', mysql_definition=definition)]))
     assert schema_diff(before, after) == []
+
+
+@pytest.mark.parametrize('framework', ['laravel', 'doctrine'])
+def test_mysql_confirmed_collation_change_generates_migration(framework):
+    definition = {'unsigned': False, 'charset': 'utf8mb4', 'collation': 'utf8mb4_general_ci',
+                  'comment': None, 'default_kind': 'none', 'other_attributes_absent': True}
+    before = schema([column('a', 'label', type='text', mysql_definition=definition)])
+    after = json.loads(json.dumps(before))
+    after['tables'][0]['columns'][0]['mysql_definition']['collation'] = 'utf8mb4_bin'
+    result = preview(draft(before, after), framework, 'mysql')
+    assert not result['generation_blocked'], result['generation_error']
+    assert result['requires_confirmation']
+    assert 'TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL' in result['files'][0]['content']
+    assert preview(draft(before, after), framework, 'postgresql')['generation_blocked']
+
+
+@pytest.mark.parametrize('framework', ['laravel', 'doctrine'])
+def test_postgresql_confirmed_collation_change_generates_migration(framework):
+    before = schema([column('a', 'label', type='text', collation='pg_catalog.default')])
+    after = schema([column('a', 'label', type='text', collation='pg_catalog.C')])
+    result = preview(draft(before, after), framework, 'postgresql')
+    assert not result['generation_blocked'], result['generation_error']
+    assert result['requires_confirmation']
+    assert 'ALTER COLUMN "label" TYPE TEXT COLLATE "pg_catalog"."C"' in result['files'][0]['content']
+    assert preview(draft(before, after), framework, 'mysql')['generation_blocked']
+
+
+def test_mysql_confirmation_flag_alone_is_not_a_schema_change():
+    definition = {'unsigned': False, 'charset': None, 'collation': None, 'comment': None,
+                  'default_kind': 'none', 'other_attributes_absent': False}
+    before = schema([column('a', 'label', mysql_definition=definition)])
+    after = json.loads(json.dumps(before))
+    after['tables'][0]['columns'][0]['mysql_definition']['other_attributes_absent'] = True
+    assert schema_diff(Schema.model_validate(before), Schema.model_validate(after)) == []
 
 
 @pytest.mark.parametrize('framework', ['laravel', 'doctrine'])
@@ -557,6 +933,32 @@ def test_postgresql_simple_default_changes(framework, old, new, expected):
     result = preview(draft(before, after), framework, 'postgresql')
     assert not result['generation_blocked'], result['generation_error']
     assert result['requires_confirmation'] and expected in result['files'][0]['content']
+
+
+@pytest.mark.parametrize('framework', ['laravel', 'doctrine'])
+def test_postgresql_independent_column_changes_on_different_tables(framework):
+    before = {'tables': [{'id': 'a', 'name': 'users', 'columns': [column('c', 'age')]},
+                         {'id': 'b', 'name': 'teams', 'columns': [column('d', 'size')]}]}
+    after = json.loads(json.dumps(before))
+    after['tables'][0]['columns'][0]['nullable'] = False
+    after['tables'][1]['columns'][0]['default'] = 7
+    result = preview(draft(before, after), framework, 'postgresql')
+    assert not result['generation_blocked'], result['generation_error']
+    assert result['requires_confirmation']
+    content = result['files'][0]['content']
+    assert 'ALTER TABLE "users" ALTER COLUMN "age" SET NOT NULL' in content
+    assert 'ALTER TABLE "teams" ALTER COLUMN "size" SET DEFAULT 7' in content
+
+
+@pytest.mark.parametrize('framework', ['laravel', 'doctrine'])
+def test_postgresql_independent_column_changes_on_same_table(framework):
+    before = schema([column('a', 'age'), column('b', 'size')])
+    after = schema([column('a', 'age', nullable=False), column('b', 'size', default=7)])
+    result = preview(draft(before, after), framework, 'postgresql')
+    assert not result['generation_blocked'], result['generation_error']
+    assert result['requires_confirmation']
+    assert 'ALTER COLUMN "age" SET NOT NULL' in result['files'][0]['content']
+    assert 'ALTER COLUMN "size" SET DEFAULT 7' in result['files'][0]['content']
 
 
 @pytest.mark.parametrize('framework', ['laravel', 'doctrine'])
@@ -610,3 +1012,102 @@ def test_changed_objects_with_new_references_are_blocked_without_error(kind):
         after['tables'][1]['keys' if kind == 'key' else 'indexes'][0]['column_ids'] = ['new']
     result = preview(draft(before, after), 'laravel', 'mysql')
     assert result['generation_blocked'] and result['files'] == []
+
+
+@pytest.mark.parametrize('framework,database', [('laravel', 'mysql'), ('laravel', 'postgresql'), ('doctrine', 'mysql'), ('doctrine', 'postgresql')])
+def test_add_nullable_column_with_unique_key_and_index(framework, database):
+    before = constrained_schema()
+    after = json.loads(json.dumps(before))
+    posts = after['tables'][1]
+    posts['columns'].append(column('email', 'email'))
+    posts['keys'] = [{'id': 'email_key', 'name': 'posts_email_key', 'kind': 'unique', 'column_ids': ['email']}]
+    posts['indexes'] = [{'id': 'email_index', 'name': 'posts_email_idx', 'column_ids': ['email']}]
+    result = preview(draft(before, after), framework, database)
+    assert not result['generation_blocked'], result['generation_error']
+    content = result['files'][0]['content']
+    assert content.index('email') < content.index('posts_email_key') < content.index('posts_email_idx')
+    assert not result['requires_confirmation']
+
+
+def test_add_unique_key_and_index_reject_duplicate_names():
+    before = constrained_schema()
+    after = json.loads(json.dumps(before))
+    posts = after['tables'][1]
+    posts['keys'] = [{'id': 'key', 'name': 'same', 'kind': 'unique', 'column_ids': ['pid']}]
+    posts['indexes'] = [{'id': 'index', 'name': 'SAME', 'column_ids': ['pid']}]
+    assert preview(draft(before, after), 'laravel', 'mysql')['generation_blocked']
+
+
+@pytest.mark.parametrize('framework', ['laravel', 'symfony'])
+@pytest.mark.parametrize('database', ['mysql', 'postgresql'])
+@pytest.mark.parametrize('type_name, laravel, sql', [
+    ('timestamp', "$table->timestamp('added')->nullable();", 'TIMESTAMP'),
+    ('varchar(255)', "$table->string('added', 255)->nullable();", 'VARCHAR(255)'),
+    ('char(26)', "$table->char('added', 26)->nullable();", 'CHAR(26)'),
+])
+def test_timestamp_varchar_and_char_are_supported_for_new_columns(framework, database, type_name, laravel, sql):
+    before = schema([column('a', 'age')])
+    after = json.loads(json.dumps(before))
+    after['tables'][0]['columns'].append(column('b', 'added', type=type_name))
+    result = preview(draft(before, after), framework, database)
+    assert not result['generation_blocked'], result['generation_error']
+    content = result['files'][0]['content']
+    assert (laravel if framework == 'laravel' else sql) in content
+
+
+@pytest.mark.parametrize('type_name', ['varchar(0)', 'varchar(70000)', 'varchar(255); DROP TABLE users', 'varchar()', 'timestamp(6)', 'char(-1)'])
+def test_unsafe_or_unknown_sized_types_stay_unsupported(type_name):
+    before = schema([column('a', 'age')])
+    after = json.loads(json.dumps(before))
+    after['tables'][0]['columns'].append(column('b', 'added', type=type_name))
+    result = preview(draft(before, after), 'laravel', 'mysql')
+    assert result['generation_blocked'] and 'Unsupported column type' in result['generation_error']
+
+
+def test_changing_an_existing_column_to_a_new_type_still_uses_the_narrow_type_list():
+    before = schema([column('a', 'age')])
+    after = json.loads(json.dumps(before))
+    after['tables'][0]['columns'][0]['type'] = 'varchar(255)'
+    result = preview(draft(before, after), 'laravel', 'postgresql')
+    assert result['generation_blocked']
+
+
+def _namespaced(columns, namespace='shop_db'):
+    return {'tables': [{'id': 't', 'name': 'users', 'namespace': namespace, 'columns': columns}]}
+
+
+def test_a_new_column_on_a_namespaced_mysql_table_is_allowed_with_a_database_warning():
+    before = _namespaced([column('a', 'age')])
+    after = json.loads(json.dumps(before))
+    after['tables'][0]['columns'].append(column('b', 'deleted_at', type='timestamp'))
+    result = preview(draft(before, after), 'laravel', 'mysql')
+    assert not result['generation_blocked'], result['generation_error']
+    assert any('MySQL database shop_db' in warning for warning in result['warnings'])
+
+
+def test_namespaced_tables_stay_manual_for_postgresql_and_for_anything_but_new_columns():
+    before = _namespaced([column('a', 'age')])
+    added = json.loads(json.dumps(before))
+    added['tables'][0]['columns'].append(column('b', 'extra'))
+    postgres = preview(draft(before, added), 'laravel', 'postgresql')
+    assert postgres['generation_blocked'] and 'Namespaced tables' in postgres['generation_error']
+    dropped = json.loads(json.dumps(before)); dropped['tables'][0]['columns'] = []
+    assert 'Namespaced tables' in preview(draft(before, dropped), 'laravel', 'mysql')['generation_error']
+    required = json.loads(json.dumps(before)); required['tables'][0]['columns'][0]['nullable'] = False
+    assert preview(draft(before, required), 'laravel', 'mysql')['generation_blocked']
+
+
+@pytest.mark.parametrize('fence', ['```php\n{code}\n```', '```\n{code}\n```', '\n```php\r\n{code}\r\n```\n'])
+def test_a_markdown_code_fence_around_the_candidate_is_removed_but_nothing_else_is_forgiven(monkeypatch, fence):
+    from runtime import llm
+    before = schema([column('a', 'age')])
+    after = json.loads(json.dumps(before))
+    after['tables'][0]['columns'].append(column('b', 'deleted_at', type='timestamp'))
+    monkeypatch.setattr(llm, 'complete_with_model', lambda prompt, **kw: (fence.format(code=model_response(prompt)), 'test', 'local'))
+    result = preview(draft(before, after), 'laravel', 'mysql')
+    assert not result['generation_blocked'], result['generation_error']
+    assert not result['files'][0]['content'].lstrip().startswith('```')
+
+    monkeypatch.setattr(llm, 'complete_with_model', lambda prompt, **kw: (fence.format(code=model_response(prompt).replace("Manual rollback required'", "Manual rollback required.'")), 'test', 'local'))
+    altered = preview(draft(before, after), 'laravel', 'mysql')
+    assert altered['generation_blocked'] and 'does not match' in altered['generation_error']
