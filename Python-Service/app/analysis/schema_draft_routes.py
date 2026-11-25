@@ -15,7 +15,10 @@ from starlette.concurrency import run_in_threadpool
 from analysis.analysis_store import DB_PATH, analysis_store
 from analysis.schema_drafts import DraftConflict, DraftNotFound, SchemaDraftStore
 from analysis.schema_sources import schema_from_analysis
+from analysis.schema_inspection import InspectionError, inspect_columns, compare_column_names
 from analysis.schema_migrations import UnsupportedMigration, preview, validate_migration_timestamp
+from analysis.schema_runtime import InvalidRuntimeReceipt, StaleRuntimeSource, runtime_sources, verify_runtime_extraction
+from telemetry.registry import default_registry
 
 router = APIRouter(prefix="/schema-drafts", tags=["Schema drafts"])
 MAX_REQUEST_BYTES = 9 * 1024 * 1024
@@ -89,12 +92,59 @@ async def create_import_draft(request: Request):
         raise HTTPException(422, str(exc)[:500]) from exc
 
 
+@router.get("/runtime/sources", dependencies=[Depends(_authorize)])
+def list_runtime_sources(project_id: str, environment: str | None = None):
+    try:
+        return {"sources": runtime_sources(default_registry(), project_id, environment)}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/runtime", status_code=201, dependencies=[Depends(_authorize)])
+async def create_runtime_draft(request: Request):
+    payload = await _payload(request)
+    try:
+        schema, provenance = verify_runtime_extraction(
+            payload, user=request.headers['x-user-id'],
+            origin=request.headers.get('x-application-origin', ''), registry=default_registry())
+        return _response(_store().create(schema, provenance=provenance))
+    except InvalidRuntimeReceipt as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except StaleRuntimeSource as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (ValueError, ValidationError) as exc:
+        raise HTTPException(422, str(exc)[:500]) from exc
+
+
 @router.get("/{draft_id}", dependencies=[Depends(_authorize)])
 def get_draft(draft_id: str):
     try:
         return _response(_store().get(draft_id))
     except DraftNotFound as exc:
         raise HTTPException(404, "Draft not found") from exc
+
+
+@router.post("/{draft_id}/copy", status_code=201, dependencies=[Depends(_authorize)])
+async def copy_draft(draft_id: str, request: Request):
+    """Save the given schema and layout as a new draft that starts from the same baseline as this one."""
+    payload = await _payload(request)
+    if set(payload) != {"schema", "layout"} or not isinstance(payload.get("layout"), str):
+        raise HTTPException(422, "Supply the schema and layout to copy")
+    try:
+        return _response(_store().copy(draft_id, payload["schema"], payload["layout"]))
+    except DraftNotFound as exc:
+        raise HTTPException(404, "Draft not found") from exc
+    except (ValueError, ValidationError) as exc:
+        raise HTTPException(422, str(exc)[:500]) from exc
+
+
+@router.delete("/{draft_id}", dependencies=[Depends(_authorize)])
+def delete_draft(draft_id: str):
+    try:
+        _store().delete(draft_id)
+    except DraftNotFound as exc:
+        raise HTTPException(404, "Draft not found") from exc
+    return {"deleted": True}
 
 
 @router.put("/{draft_id}", dependencies=[Depends(_authorize)])
@@ -171,3 +221,19 @@ async def migration_download(draft_id: str, request: Request):
         raise HTTPException(404, "Draft not found") from exc
     except (ValueError, ValidationError) as exc:
         raise HTTPException(422, str(exc)[:500]) from exc
+
+
+@router.post("/{draft_id}/inspect", dependencies=[Depends(_authorize)])
+async def inspect_draft(draft_id: str, request: Request):
+    payload = await _payload(request)
+    if set(payload) != {"target", "consent"} or payload.get("consent") is not True or not isinstance(payload.get("target"), str):
+        raise HTTPException(422, "Supply a configured target and explicit consent to read its metadata")
+    try:
+        draft = _store().get(draft_id)
+        report = await run_in_threadpool(inspect_columns, payload["target"])
+        report["name_comparison"] = compare_column_names(draft["baseline"], report)
+        return report
+    except DraftNotFound as exc:
+        raise HTTPException(404, "Draft not found") from exc
+    except InspectionError as exc:
+        raise HTTPException(422, str(exc)) from exc
