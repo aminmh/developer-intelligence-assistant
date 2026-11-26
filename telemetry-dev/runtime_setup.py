@@ -50,7 +50,7 @@ HELPER_STATE: dict = {"status": "idle", "message": "Ready", "updated": time.time
 HELPER_LOCK = threading.Lock()
 HELPER_USED_TOKENS: set[str] = set()
 # Bumped whenever helper endpoints change; the root justfile restarts an older helper.
-HELPER_API_VERSION = 41
+HELPER_API_VERSION = 42
 APPROVAL_TIMEOUT_SECONDS = 300
 SETUP_PLAN_TTL_SECONDS = 600
 # Previews created by the browser wizard, keyed by a single-use plan ID (only the latest is kept).
@@ -1709,6 +1709,43 @@ def install_indexr_library(project_name: str, project_id: str, version: str, app
     return {"status": "error", "code": "install_failed", "message": f"The install stopped (exit {result.returncode}). {detail}"}
 
 
+def method_activity_status(project: dict) -> dict:
+    """Whether the app's PHP container has ext-opentelemetry, which the Indexr library's method hooks need.
+
+    Without it the hook manifest is written but never registered, so Method activity stays empty for every request
+    while request and database spans are unaffected. Asked of the running container, since that is where PHP runs.
+    """
+    directory = project["directory"]
+    try:
+        found = run([sys.executable, str(ROOT / "scripts" / "php-compose-telemetry.py"), "detect", directory],
+                    capture=True, check=False, timeout=60)
+        service = json.loads(found.stdout or "{}").get("service")
+    except (RuntimeError, ValueError):
+        service = None
+    if not isinstance(service, str) or not SLUG.fullmatch(service):
+        return {"status": "unknown", "service": None, "message": "The PHP service could not be detected, so ext-opentelemetry was not checked."}
+    probe = ('php -r \'echo extension_loaded("opentelemetry") ? "yes" : "no";\'; echo; '
+             'command -v install-php-extensions >/dev/null 2>&1 && echo installer || echo no-installer')
+    try:
+        result = run(compose_args(project) + ["exec", "-T", service, "sh", "-c", probe], cwd=Path(directory),
+                     capture=True, check=False, timeout=30)
+    except RuntimeError:
+        result = None
+    lines = (result.stdout or "").split() if result is not None and result.returncode == 0 else []
+    if not lines or lines[0] not in ("yes", "no"):
+        return {"status": "unknown", "service": service,
+                "message": f"Service {service} is not running, so ext-opentelemetry was not checked. Start the project and check again."}
+    if lines[0] == "yes":
+        return {"status": "loaded", "service": service, "message": f"ext-opentelemetry is loaded in service {service}, so Method activity can record calls."}
+    installer = len(lines) > 1 and lines[1] == "installer"
+    return {"status": "missing", "service": service, "installer": installer,
+            "message": (f"ext-opentelemetry is not installed in service {service}. Request and database spans are unaffected, but "
+                        "Method activity will stay empty (\"No method-call data was captured\") for every request."),
+            "image_fix": "install-php-extensions opentelemetry" if installer else "pecl install opentelemetry && docker-php-ext-enable opentelemetry",
+            "quick_fix": (f"docker compose exec {service} install-php-extensions opentelemetry" if installer else
+                          f"docker compose exec {service} sh -c 'pecl install opentelemetry && docker-php-ext-enable opentelemetry'")}
+
+
 def compose_project_details(project: dict) -> dict:
     """Services of a Compose project and the commit checked out in its directory."""
     result = run(compose_args(project) + ["config", "--services"], cwd=Path(project["directory"]), capture=True)
@@ -1718,7 +1755,7 @@ def compose_project_details(project: dict) -> dict:
     commit_result = run(["git", "rev-parse", "HEAD"], cwd=Path(project["directory"]), capture=True, check=False)
     detected = commit_result.stdout.strip().lower() if commit_result.returncode == 0 else ""
     return {"services": services, "commit": detected if COMMIT.fullmatch(detected) else None,
-            "instrumentation": instrumentation_status(project)}
+            "instrumentation": instrumentation_status(project), "method_activity": method_activity_status(project)}
 
 
 def plan_app_env(project: dict, revision_id: str) -> dict | None:

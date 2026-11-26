@@ -643,6 +643,33 @@ class RuntimeSetupFlowTests(unittest.TestCase):
         self.assertIn("composer update aminmh/developer-assistant-otel-core aminmh/developer-assistant-otel-symfony", str(refused.exception))
         self.assertFalse(new["needs_update"])
 
+    def test_method_activity_check_asks_the_running_php_container_for_ext_opentelemetry(self):
+        def fake_run(args, **kwargs):
+            if "detect" in args:
+                return runtime_setup.subprocess.CompletedProcess(args, 0, stdout=json.dumps({"service": "php"}), stderr="")
+            return runtime_setup.subprocess.CompletedProcess(args, 0, stdout=self.probe_output, stderr="")
+
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(runtime_setup, "run", side_effect=fake_run))
+            stack.enter_context(patch.object(runtime_setup, "compose_args", return_value=["docker", "compose"]))
+            self.probe_output = "no\ninstaller\n"
+            missing = runtime_setup.method_activity_status(self.project)
+            self.probe_output = "no\nno-installer\n"
+            no_installer = runtime_setup.method_activity_status(self.project)
+            self.probe_output = "yes\ninstaller\n"
+            loaded = runtime_setup.method_activity_status(self.project)
+            self.probe_output = ""
+            stopped = runtime_setup.method_activity_status(self.project)
+
+        self.assertEqual((missing["status"], missing["service"]), ("missing", "php"))
+        self.assertEqual(missing["image_fix"], "install-php-extensions opentelemetry")
+        self.assertEqual(missing["quick_fix"], "docker compose exec php install-php-extensions opentelemetry")
+        self.assertIn("pecl install opentelemetry", no_installer["image_fix"])
+        self.assertIn("pecl install opentelemetry", no_installer["quick_fix"])
+        self.assertEqual(loaded["status"], "loaded")
+        self.assertEqual(stopped["status"], "unknown")
+        self.assertIn("is not running", stopped["message"])
+
     def test_install_validates_its_inputs_and_only_runs_for_a_missing_library(self):
         with ExitStack() as stack:
             run = self.install_patches(stack, composer=self.SYMFONY_APP)
