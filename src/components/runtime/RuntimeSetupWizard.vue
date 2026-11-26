@@ -20,7 +20,8 @@ const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 type ComposeProject = { name: string; status: string; directory: string; files: string[] };
 type Instrumentation = { status: 'installed' | 'declared' | 'missing' | 'unknown'; packages: string[]; message: string; adapter?: string; install_command?: string; compatibility?: string | null; configured?: boolean; needs_update?: boolean; update_command?: string };
-type ProjectDetails = { name: string; directory: string; files: string[]; services: string[]; commit: string | null; instrumentation?: Instrumentation };
+type MethodActivity = { status: 'loaded' | 'missing' | 'unknown'; service: string | null; message: string; installer?: boolean; image_fix?: string; quick_fix?: string };
+type ProjectDetails = { name: string; directory: string; files: string[]; services: string[]; commit: string | null; instrumentation?: Instrumentation; method_activity?: MethodActivity };
 type Plan = {
   plan_id: string; expires_in: number; compose_project: string; services: string[]; project_id: string;
   environment: string; commit: string; certificates: 'create' | 'reuse';
@@ -169,6 +170,18 @@ onMounted(loadProjects);
             <pre class="mt-1 overflow-x-auto rounded bg-black/30 p-2 text-xs"><code>{{ tracingCommand }}</code></pre>
           </li>
         </ol>
+      </template>
+    </aside>
+
+    <aside v-if="details?.method_activity && details.method_activity.status !== 'loaded' && step !== 'project'" class="mt-4 rounded-lg border p-3 text-xs leading-5" :class="details.method_activity.status === 'missing' ? 'border-amber-500/30 bg-amber-500/5 text-amber-100' : 'border-slate-700 bg-slate-950/40 text-slate-300'" aria-label="PHP extension check" data-testid="method-activity-check">
+      <h5 class="font-semibold text-white">{{ details.method_activity.status === 'missing' ? 'Method activity needs the PHP extension ext-opentelemetry' : 'The PHP extension could not be checked' }}</h5>
+      <p>{{ details.method_activity.message }}</p>
+      <template v-if="details.method_activity.status === 'missing'">
+        <p class="mt-1">Permanent fix: add it to the PHP image and rebuild, for example in the Dockerfile:</p>
+        <pre class="mt-1 overflow-x-auto rounded bg-black/30 p-2 text-xs"><code>RUN {{ details.method_activity.image_fix }}</code></pre>
+        <p class="mt-1">Without rebuilding, install it into the running container now (it is lost when the container is recreated, for example by a Compose restart):</p>
+        <pre class="mt-1 overflow-x-auto rounded bg-black/30 p-2 text-xs"><code>{{ details.method_activity.quick_fix }}</code></pre>
+        <p class="mt-1">Then restart PHP-FPM, or the container, so web requests load it.</p>
       </template>
     </aside>
 
