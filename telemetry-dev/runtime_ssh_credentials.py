@@ -27,6 +27,7 @@ BEARER_SERVICE = "com.devassistant.code-quality.bearer"
 GITHUB_SERVICE = "com.devassistant.code-quality.github"
 OUTLINE_SERVICE = "com.devassistant.code-quality.outline"
 SONARQUBE_SERVICE = "com.devassistant.code-quality.sonarqube"
+SENTRY_SERVICE = "com.devassistant.code-quality.sentry"
 
 
 def _bearer_account(target_id: str) -> str:
@@ -51,6 +52,12 @@ def _sonarqube_account(target_id: str) -> str:
     if not re.fullmatch(r"[0-9a-fA-F-]{36}", target_id):
         raise ValueError("Invalid SonarQube credential identity.")
     return "sonarqube-" + hashlib.sha256(target_id.lower().encode("ascii")).hexdigest()
+
+
+def _sentry_account(target_id: str) -> str:
+    if not re.fullmatch(r"[0-9a-fA-F-]{36}", target_id):
+        raise ValueError("Invalid Sentry credential identity.")
+    return "sentry-" + hashlib.sha256(target_id.lower().encode("ascii")).hexdigest()
 
 
 class CredentialStoreError(RuntimeError):
@@ -291,6 +298,74 @@ def remove_outline_token(target_id: str) -> dict:
             text = result.stderr.decode("utf-8", "replace").lower()
             if any(word in text for word in ("locked", "unlock", "interaction not allowed", "no such secret collection")):
                 raise CredentialStoreError("Unlock the OS keyring and retry.", locked=True)
+    return {"deleted": True}
+
+
+def _keyring_locked(result) -> bool:
+    text = result.stderr.decode("utf-8", "replace").lower()
+    return any(word in text for word in ("locked", "unlock", "interaction not allowed", "no such secret collection"))
+
+
+def save_sentry_token(target_id: str, token: str) -> dict:
+    """A Sentry auth token (organization or internal-integration token) for one project connection."""
+    if not isinstance(token, str) or not token.strip() or len(token) > 8192:
+        raise ValueError("Provide a valid Sentry auth token.")
+    account = _sentry_account(target_id)
+    value = {"token": token.strip()}
+    if _provider() == "keychain":
+        _keychain_request("store", value, service=SENTRY_SERVICE, account=account)
+    else:
+        result = _run(["secret-tool", "store", "--label=Developer Assistant Sentry auth token",
+                       "app", account, "purpose", "code-quality-sentry"],
+                      input_data=json.dumps(value, separators=(",", ":")).encode("utf-8"))
+        if result.returncode:
+            locked = _keyring_locked(result)
+            raise CredentialStoreError("Unlock the OS keyring and retry." if locked
+                                       else "The Sentry token could not be saved to the OS credential store.", locked=locked)
+    return {"saved": True}
+
+
+def _read_sentry_token(target_id: str) -> dict | None:
+    account = _sentry_account(target_id)
+    if _provider() == "keychain":
+        response = _keychain_request("read", service=SENTRY_SERVICE, account=account)
+        value = response.get("value") if response.get("found") is True else None
+    else:
+        result = _run(["secret-tool", "lookup", "app", account, "purpose", "code-quality-sentry"])
+        if result.returncode:
+            if _keyring_locked(result):
+                raise CredentialStoreError("Unlock the OS keyring and retry.", locked=True)
+            value = None
+        else:
+            try:
+                value = json.loads(result.stdout.decode("utf-8").strip())
+            except (UnicodeError, ValueError) as exc:
+                raise CredentialStoreError("The saved Sentry token is invalid. Replace it and retry.") from exc
+    if value is not None and (not isinstance(value, dict) or not isinstance(value.get("token"), str)):
+        raise CredentialStoreError("The saved Sentry token is invalid. Replace it and retry.")
+    return value
+
+
+def sentry_token_status(target_id: str) -> dict:
+    return {"saved": _read_sentry_token(target_id) is not None}
+
+
+def use_sentry_token(target_id: str) -> str:
+    value = _read_sentry_token(target_id)
+    token = value.get("token") if isinstance(value, dict) else None
+    if not isinstance(token, str) or not token:
+        raise ValueError("No Sentry auth token is saved. Save one and retry.")
+    return token
+
+
+def remove_sentry_token(target_id: str) -> dict:
+    account = _sentry_account(target_id)
+    if _provider() == "keychain":
+        _keychain_request("delete", service=SENTRY_SERVICE, account=account)
+    else:
+        result = _run(["secret-tool", "clear", "app", account, "purpose", "code-quality-sentry"])
+        if result.returncode and _keyring_locked(result):
+            raise CredentialStoreError("Unlock the OS keyring and retry.", locked=True)
     return {"deleted": True}
 
 

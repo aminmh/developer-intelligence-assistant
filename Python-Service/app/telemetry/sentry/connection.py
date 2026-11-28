@@ -114,6 +114,12 @@ class SentryConnectionStore:
                         datetime.now(timezone.utc).isoformat()))
         return self.get(project_id) or {}
 
+    def all(self) -> list[dict[str, str]]:
+        """Project and credential id of every connection, for the scheduled sync."""
+        with self._connect() as db:
+            rows = db.execute("SELECT project_id, credential_id FROM sentry_connections ORDER BY project_id").fetchall()
+        return [{"project_id": row["project_id"], "credential_id": row["credential_id"]} for row in rows]
+
     def delete(self, project_id: str) -> bool:
         with self._connect() as db:
             return db.execute("DELETE FROM sentry_connections WHERE project_id=?", (project_id,)).rowcount > 0

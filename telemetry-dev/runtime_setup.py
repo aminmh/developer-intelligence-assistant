@@ -476,6 +476,40 @@ def serve_helper() -> None:
                     return self._json(status, {"detail": str(exc)})
                 except Exception:
                     return self._json(503, {"detail": "The Outline token operation could not complete."})
+            if self.path in {"/code-quality-sentry", "/code-quality-sentry-use"}:
+                length = self.headers.get("Content-Length", "0")
+                if not length.isdigit() or not 1 <= int(length) <= 12 * 1024:
+                    return self._json(400, {"detail": "Invalid Sentry credential request."})
+                try:
+                    body = json.loads(self.rfile.read(int(length)))
+                    project_id = body.get("project_id") if isinstance(body, dict) else None
+                    target_id = body.get("target_id") if isinstance(body, dict) else None
+                    if (not isinstance(project_id, str) or not SLUG.fullmatch(project_id)
+                            or not isinstance(target_id, str) or not re.fullmatch(r"[0-9a-fA-F-]{36}", target_id)):
+                        raise ValueError
+                except (ValueError, json.JSONDecodeError):
+                    return self._json(400, {"detail": "Invalid Sentry credential identity."})
+                use = self.path == "/code-quality-sentry-use"
+                operation = "code-quality-sentry-fetch" if use else "code-quality-sentry-manage"
+                if not self._authorized(operation=operation, project_id=project_id, target_id=target_id):
+                    return self._json(403, {"detail": "Sentry credential authorization is invalid or expired."})
+                if not self._consume_authorization():
+                    return self._json(403, {"detail": "This Sentry credential authorization has already been used."})
+                try:
+                    if use:
+                        return self._json(200, {"token": ssh_credentials.use_sentry_token(target_id)})
+                    if body.get("action") == "save":
+                        result = ssh_credentials.save_sentry_token(target_id, body.get("token"))
+                    elif body.get("action") == "status":
+                        result = ssh_credentials.sentry_token_status(target_id)
+                    else:
+                        raise ValueError("Choose save or status.")
+                    return self._json(200, result)
+                except (ValueError, ssh_credentials.CredentialStoreError) as exc:
+                    status = 423 if isinstance(exc, ssh_credentials.CredentialStoreError) and exc.locked else 422
+                    return self._json(status, {"detail": str(exc)})
+                except Exception:
+                    return self._json(503, {"detail": "The Sentry token operation could not complete."})
             if self.path in {"/code-quality-sonarqube", "/code-quality-sonarqube-use"}:
                 length = self.headers.get("Content-Length", "0")
                 if not length.isdigit() or not 1 <= int(length) <= 12 * 1024:
@@ -715,6 +749,29 @@ def serve_helper() -> None:
             return self._json(200, state)
 
         def do_DELETE(self) -> None:
+            if self.path == "/code-quality-sentry":
+                length = self.headers.get("Content-Length", "0")
+                if not length.isdigit() or not 1 <= int(length) <= 2 * 1024:
+                    return self._json(400, {"detail": "Invalid Sentry credential identity."})
+                try:
+                    body = json.loads(self.rfile.read(int(length)))
+                    project_id = body.get("project_id") if isinstance(body, dict) else None
+                    target_id = body.get("target_id") if isinstance(body, dict) else None
+                except (ValueError, json.JSONDecodeError):
+                    project_id = target_id = None
+                if (not isinstance(project_id, str) or not SLUG.fullmatch(project_id)
+                        or not isinstance(target_id, str) or not re.fullmatch(r"[0-9a-fA-F-]{36}", target_id)):
+                    return self._json(400, {"detail": "Invalid Sentry credential identity."})
+                if not self._authorized(operation="code-quality-sentry-manage", project_id=project_id, target_id=target_id):
+                    return self._json(403, {"detail": "Sentry credential authorization is invalid or expired."})
+                if not self._consume_authorization():
+                    return self._json(403, {"detail": "This Sentry credential authorization has already been used."})
+                try:
+                    return self._json(200, ssh_credentials.remove_sentry_token(target_id))
+                except ssh_credentials.CredentialStoreError as exc:
+                    return self._json(423 if exc.locked else 503, {"detail": str(exc)})
+                except Exception:
+                    return self._json(503, {"detail": "The Sentry token could not be removed from the OS credential store."})
             if self.path == "/code-quality-sonarqube":
                 length = self.headers.get("Content-Length", "0")
                 if not length.isdigit() or not 1 <= int(length) <= 2 * 1024:

@@ -34,6 +34,12 @@ def _error(exc: Exception) -> HTTPException:
     return HTTPException(status_code=400, detail={"code": getattr(exc, "code", "sentry_invalid"), "message": str(exc)})
 
 
+@router.get("/connections")
+def list_connections() -> dict[str, Any]:
+    """Every connected project, for the web server's 10-minute sync (no URLs or slugs)."""
+    return {"connections": _deps().connections.all()}
+
+
 @router.get("/{project_id}/connection")
 def get_connection(project_id: str) -> dict[str, Any]:
     return {"connection": _deps().connections.get(_project(project_id))}

@@ -467,3 +467,13 @@ def test_sync_http_needs_a_connection_runs_once_and_never_stores_the_token(tmp_p
     for path in tmp_path.iterdir():
         if path.is_file():
             assert b"sntrys_secret" not in path.read_bytes()
+
+
+def test_sync_schedule_lists_connected_projects_only_by_id(tmp_path, monkeypatch):
+    from telemetry.sentry import http
+
+    fakes = Fakes(tmp_path, _sentry([]))
+    monkeypatch.setattr(http, "_deps", lambda: fakes.deps)
+    assert http.list_connections() == {"connections": []}
+    fakes.connect(monkeypatch)
+    assert http.list_connections() == {"connections": [{"project_id": "pizza", "credential_id": CRED}]}

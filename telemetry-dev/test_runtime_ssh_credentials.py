@@ -87,6 +87,45 @@ class RuntimeSshCredentialTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "GitHub token"):
             credentials.save_github_token("12345678-1234-5678-1234-567812345678", " ")
 
+    def test_sentry_token_uses_its_own_service_and_target_scoped_account(self):
+        target_id = "12345678-1234-5678-1234-567812345678"
+        with patch.object(credentials, "_provider", return_value="keychain"), \
+                patch.object(credentials, "_keychain_request", return_value={"saved": True}) as request:
+            self.assertEqual(credentials.save_sentry_token(target_id, " sntrys_token "), {"saved": True})
+        self.assertEqual(request.call_args.args, ("store", {"token": "sntrys_token"}))
+        self.assertEqual(request.call_args.kwargs["service"], credentials.SENTRY_SERVICE)
+        account = request.call_args.kwargs["account"]
+        self.assertTrue(account.startswith("sentry-"))
+        self.assertNotIn(target_id, account)
+
+    def test_sentry_token_use_status_and_remove(self):
+        target_id = "12345678-1234-5678-1234-567812345678"
+        with patch.object(credentials, "_provider", return_value="keychain"), \
+                patch.object(credentials, "_keychain_request",
+                             return_value={"found": True, "value": {"token": "sntrys_token"}}) as request:
+            self.assertEqual(credentials.use_sentry_token(target_id), "sntrys_token")
+            self.assertEqual(credentials.sentry_token_status(target_id), {"saved": True})
+            self.assertEqual(credentials.remove_sentry_token(target_id), {"deleted": True})
+        self.assertEqual([call.args[0] for call in request.call_args_list], ["read", "read", "delete"])
+        self.assertTrue(all(call.kwargs["service"] == credentials.SENTRY_SERVICE for call in request.call_args_list))
+        with patch.object(credentials, "_provider", return_value="keychain"), \
+                patch.object(credentials, "_keychain_request", return_value={"found": False}):
+            self.assertEqual(credentials.sentry_token_status(target_id), {"saved": False})
+            with self.assertRaisesRegex(ValueError, "No Sentry auth token"):
+                credentials.use_sentry_token(target_id)
+
+    def test_sentry_token_rejects_invalid_values_and_reports_a_locked_keyring(self):
+        with self.assertRaisesRegex(ValueError, "valid Sentry auth token"):
+            credentials.save_sentry_token("12345678-1234-5678-1234-567812345678", " ")
+        with self.assertRaisesRegex(ValueError, "Sentry credential identity"):
+            credentials.save_sentry_token("not-a-target", "token")
+        locked = subprocess.CompletedProcess([], 1, b"", b"The keyring is locked")
+        with patch.object(credentials, "_provider", return_value="secret-service"), \
+                patch.object(credentials, "_run", return_value=locked):
+            with self.assertRaises(credentials.CredentialStoreError) as error:
+                credentials.save_sentry_token("12345678-1234-5678-1234-567812345678", "token")
+        self.assertTrue(error.exception.locked)
+
     def _generated_key(self, directory: str, name: str, passphrase: str) -> tuple[str, str]:
         key_path = Path(directory) / name
         subprocess.run(
