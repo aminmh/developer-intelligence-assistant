@@ -344,6 +344,8 @@ from routers.frontend import router as frontend_router  # noqa: E402 — after a
 app.include_router(frontend_router)
 from runs.http import router as runs_router  # noqa: E402 — after app exists
 app.include_router(runs_router)
+from telemetry.sentry.http import router as sentry_router  # noqa: E402 — after app exists
+app.include_router(sentry_router)
 
 app.add_middleware(
     CORSMiddleware,
