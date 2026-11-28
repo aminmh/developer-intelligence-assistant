@@ -42,12 +42,9 @@ from code_quality.source_view import (
 from code_quality.business_rules import BusinessRuleStore
 from code_quality.outline import OutlineConnectionStore, OutlineError, discover_collections, fetch_business_rule_documents
 from code_quality.external_analyzers import (
-    DeveloperModeStore,
     ExternalAnalyzerError,
     ExternalAnalyzerSettingsStore,
     capability_snapshot,
-    developer_mode_enabled,
-    deployment_mode,
     effective_worker_target,
     normalize_settings,
 )
@@ -68,7 +65,6 @@ MAX_RULE_REQUEST_BYTES = MAX_RULE_BYTES + 2_000
 MAX_BUSINESS_RULE_REQUEST_BYTES = 4_000
 MAX_OUTLINE_REQUEST_BYTES = 12_000
 MAX_EXTERNAL_ANALYZER_REQUEST_BYTES = 8_000
-MAX_DEVELOPER_MODE_REQUEST_BYTES = 2_000
 
 
 def _authorize(request: Request) -> str:
@@ -109,21 +105,6 @@ async def _read_outline_payload(request: Request) -> dict:
     if not isinstance(payload, dict):
         raise HTTPException(422, "Outline settings are invalid.")
     return payload
-
-
-def _developer_mode_snapshot() -> dict:
-    mode = deployment_mode()
-    enabled = developer_mode_enabled()
-    if mode == "production":
-        reason = "Production Mode is locked to its deployment-installed local analyzer worker."
-    elif mode != "developer":
-        reason = "APP_DEPLOYMENT_MODE must be developer or production."
-    elif not enabled:
-        reason = "Developer Mode remote analyzers are disabled by the global administrator."
-    else:
-        reason = None
-    return {"deployment_mode": mode, "enabled": enabled,
-            "locked": mode != "developer", "reason": reason}
 
 
 @router.get("/projects/{project_id}/outline")
@@ -171,33 +152,7 @@ def get_external_analyzer_settings(project_id: str, request: Request) -> dict:
     except ValueError as exc:
         raise HTTPException(422, "Invalid project identity.") from exc
     settings = ExternalAnalyzerSettingsStore().get(project_id)
-    return {"settings": settings, "deployment_mode": deployment_mode(),
-            "capabilities": capability_snapshot(settings)}
-
-
-@router.get("/developer-mode")
-def get_developer_mode(request: Request) -> dict:
-    _authorize(request)
-    return _developer_mode_snapshot()
-
-
-@router.put("/developer-mode")
-async def put_developer_mode(request: Request) -> dict:
-    _authorize(request)
-    raw = await request.body()
-    if len(raw) > MAX_DEVELOPER_MODE_REQUEST_BYTES:
-        raise HTTPException(413, "Developer Mode settings exceed the size limit.")
-    try:
-        payload = json.loads(raw or b"{}")
-        if not isinstance(payload, dict) or set(payload) != {"enabled"}:
-            raise ExternalAnalyzerError("Developer Mode settings must contain only an enabled boolean.")
-        DeveloperModeStore().set_enabled(payload["enabled"])
-        return _developer_mode_snapshot()
-    except ExternalAnalyzerError as exc:
-        status_code = 409 if deployment_mode() == "production" else 422
-        raise HTTPException(status_code, str(exc)) from exc
-    except (ValueError, TypeError, json.JSONDecodeError) as exc:
-        raise HTTPException(422, "Developer Mode settings are invalid.") from exc
+    return {"settings": settings, "capabilities": capability_snapshot(settings)}
 
 
 @router.post("/projects/{project_id}/external-analyzers/worker/check")
@@ -205,38 +160,28 @@ async def check_external_analyzer_worker(project_id: str, request: Request) -> d
     _authorize(request)
     try:
         validate_project_id(project_id)
-        if deployment_mode() == "invalid":
-            raise HTTPException(503, "APP_DEPLOYMENT_MODE must be developer or production.")
-        if deployment_mode() == "developer" and not developer_mode_enabled():
-            raise HTTPException(409, "Developer Mode remote analyzers are disabled by the global administrator.")
         raw = await request.body()
         if len(raw) > 4_000:
             raise HTTPException(413, "Worker settings exceed the size limit.")
         payload = json.loads(raw or b"{}")
         if not isinstance(payload, dict):
             raise HTTPException(422, "Worker settings are invalid.")
-        if deployment_mode() == "production":
-            target = effective_worker_target({})
-            if target is None:
-                raise HTTPException(503, "The production analyzer worker is not installed or its TLS identity is missing.")
-        else:
-            submitted_worker = payload.get("worker", {})
-            if not isinstance(submitted_worker, dict):
-                raise ExternalAnalyzerError("Worker settings must be an object.")
-            # This endpoint checks capabilities only and never transfers source.
-            # Keep it independent from the project's separate source-consent gate.
-            normalized = normalize_settings({"worker": {
-                **submitted_worker,
-                "enabled": False,
-                "source_transfer_consent": False,
-            }})
-            worker = normalized["worker"]
-            if not worker["endpoint"] or not worker["certificate_sha256"]:
-                raise ExternalAnalyzerError("Enter the worker HTTPS address and certificate fingerprint before testing.")
-            target = {"enabled": True, "endpoint": worker["endpoint"],
-                      "certificate_sha256": worker["certificate_sha256"],
-                      "source_transfer_consent": False,
-                      "deployment_owned": False}
+        submitted_worker = payload.get("worker", {})
+        if not isinstance(submitted_worker, dict):
+            raise ExternalAnalyzerError("Worker settings must be an object.")
+        # This endpoint checks capabilities only and never transfers source.
+        # Keep it independent from the project's separate source-consent gate.
+        normalized = normalize_settings({"worker": {
+            **submitted_worker,
+            "enabled": False,
+            "source_transfer_consent": False,
+        }})
+        worker = normalized["worker"]
+        if not worker["endpoint"] or not worker["certificate_sha256"]:
+            raise ExternalAnalyzerError("Enter the worker HTTPS address and certificate fingerprint before testing.")
+        target = {"enabled": True, "endpoint": worker["endpoint"],
+                  "certificate_sha256": worker["certificate_sha256"],
+                  "source_transfer_consent": False}
         return check_worker(target)
     except HTTPException:
         raise
@@ -251,13 +196,6 @@ async def get_external_analyzer_worker_fingerprint(project_id: str, request: Req
     _authorize(request)
     try:
         validate_project_id(project_id)
-        mode = deployment_mode()
-        if mode == "invalid":
-            raise HTTPException(503, "APP_DEPLOYMENT_MODE must be developer or production.")
-        if mode != "developer":
-            raise HTTPException(409, "Remote worker fingerprint discovery is available only in Developer Mode.")
-        if not developer_mode_enabled():
-            raise HTTPException(409, "Developer Mode remote analyzers are disabled by the global administrator.")
         raw = await request.body()
         if len(raw) > 4_000:
             raise HTTPException(413, "Worker settings exceed the size limit.")
@@ -285,10 +223,6 @@ async def check_external_sonarqube_access(project_id: str, request: Request) -> 
     _authorize(request)
     try:
         validate_project_id(project_id)
-        if deployment_mode() == "invalid":
-            raise HTTPException(503, "APP_DEPLOYMENT_MODE must be developer or production.")
-        if deployment_mode() == "developer" and not developer_mode_enabled():
-            raise HTTPException(409, "Developer Mode remote analyzers are disabled by the global administrator.")
         raw = await request.body()
         if len(raw) > 16_000:
             raise HTTPException(413, "SonarQube access-check request exceeds the size limit.")
@@ -309,24 +243,19 @@ async def check_external_sonarqube_access(project_id: str, request: Request) -> 
             "source_upload_consent": False,
         }}, saved)["sonarqube"]
 
-        if deployment_mode() == "production":
-            target = effective_worker_target(saved)
-            if target is None:
-                raise HTTPException(503, "The production analyzer worker is not installed or its TLS identity is missing.")
-        else:
-            submitted_worker = payload.get("worker", saved.get("worker", {}))
-            if not isinstance(submitted_worker, dict):
-                raise ExternalAnalyzerError("Worker settings must be an object.")
-            normalized_worker = normalize_settings({"worker": {
-                **submitted_worker,
-                "enabled": False,
-                "source_transfer_consent": False,
-            }}, saved)["worker"]
-            if not normalized_worker["endpoint"] or not normalized_worker["certificate_sha256"]:
-                raise ExternalAnalyzerError("Configure the worker HTTPS address and certificate fingerprint before testing SonarQube access.")
-            target = {"enabled": True, "endpoint": normalized_worker["endpoint"],
-                      "certificate_sha256": normalized_worker["certificate_sha256"],
-                      "source_transfer_consent": False, "deployment_owned": False}
+        submitted_worker = payload.get("worker", saved.get("worker", {}))
+        if not isinstance(submitted_worker, dict):
+            raise ExternalAnalyzerError("Worker settings must be an object.")
+        normalized_worker = normalize_settings({"worker": {
+            **submitted_worker,
+            "enabled": False,
+            "source_transfer_consent": False,
+        }}, saved)["worker"]
+        if not normalized_worker["endpoint"] or not normalized_worker["certificate_sha256"]:
+            raise ExternalAnalyzerError("Configure the worker HTTPS address and certificate fingerprint before testing SonarQube access.")
+        target = {"enabled": True, "endpoint": normalized_worker["endpoint"],
+                  "certificate_sha256": normalized_worker["certificate_sha256"],
+                  "source_transfer_consent": False}
 
         return await run_in_threadpool(
             check_worker_sonarqube_access, target, sonar["server_url"], sonar["project_key"], token,
@@ -351,8 +280,7 @@ async def put_external_analyzer_settings(project_id: str, request: Request) -> d
         store = ExternalAnalyzerSettingsStore()
         settings = normalize_settings(payload, store.get(project_id))
         target = effective_worker_target(settings)
-        if (deployment_mode() == "developer" and developer_mode_enabled()
-                and settings.get("worker", {}).get("enabled")):
+        if settings.get("worker", {}).get("enabled"):
             try:
                 check_worker(target)
             except RemoteWorkerError as exc:

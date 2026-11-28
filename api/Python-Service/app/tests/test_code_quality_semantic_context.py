@@ -293,8 +293,6 @@ def test_assessment_scores_overall_only_when_all_ten_categories_are_assessed(mon
     monkeypatch.setattr(outline, "OutlineConnectionStore", lambda: type("Store", (), {"get": lambda *_args: None})())
     monkeypatch.setattr(external, "ExternalAnalyzerSettingsStore", lambda: type("Store", (), {"get": lambda *_args: {}})())
     monkeypatch.setattr(external, "effective_worker_target", lambda _settings: None)
-    monkeypatch.setattr(external, "deployment_mode", lambda: "production")
-    monkeypatch.setattr(external, "developer_mode_enabled", lambda: False)
     monkeypatch.setattr(rules, "CustomRuleStore", lambda: type("Store", (), {"enabled": lambda *_args: []})())
     monkeypatch.setattr(service, "_run_static_rules", lambda *_args: ([], [], None))
     monkeypatch.setattr(flow_tracing, "retrieve_revision_call_traces", lambda *_args: (

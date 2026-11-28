@@ -18,7 +18,7 @@ from unittest import mock
 
 SOURCE = Path(__file__).resolve().parents[2] / "scripts/installer"
 API_SECRETS = ("MINIO_ROOT_PASSWORD", "UPLOAD_TOKEN_SECRET", "TUSD_HOOK_SECRET", "DOWNLOAD_TOKEN_SECRET",
-               "RAG_CALLBACK_SECRET", "NEO4J_PASSWORD", "TELEMETRY_CLICKHOUSE_PASSWORD", "ANALYZER_POSTGRES_PASSWORD", "SONARQUBE_ADMIN_PASSWORD")
+               "RAG_CALLBACK_SECRET", "NEO4J_PASSWORD", "TELEMETRY_CLICKHOUSE_PASSWORD")
 WEB_SECRETS = ("OIDC_CLIENT_SECRET", "SESSION_SECRET", "KEYCLOAK_ADMIN_PASSWORD", "KEYCLOAK_BOOTSTRAP_PASSWORD",
                "OUTLINE_SECRET_KEY", "OUTLINE_UTILS_SECRET", "OUTLINE_DATABASE_PASSWORD", "OUTLINE_OIDC_CLIENT_SECRET")
 
@@ -178,8 +178,12 @@ class ConfigTest(unittest.TestCase):
         self.assertNotEqual((self.root / "web/docker-compose.override.yml").read_text(), web)
         self.assertEqual((self.root / "api/docker-compose.override.yml").read_text(), api)
 
+    def test_choices_saved_with_the_removed_local_sonarqube_option_still_validate(self):
+        self.choices["optional"] = ["outline", "sonarqube"]
+        self.assertEqual(self.config.validate(self.choices)["optional"], ["outline"])
+
     def test_public_urls_and_oidc_redirects_follow_editable_hostnames_and_ports(self):
-        self.choices["optional"] = ["drawio", "outline", "sonarqube"]
+        self.choices["optional"] = ["drawio", "outline"]
         for index, name in enumerate(self.config.SERVICES):
             self.choices["hosts"][name] = {"hostname": name + ".custom.test", "port": 14430 + index}
         self.choices.update(bolt_port=17687, grpc_port=16334)
@@ -230,7 +234,7 @@ class ConfigTest(unittest.TestCase):
         self.choices["optional"] = sorted(self.config.OPTIONAL)
         self.save_choices()
         self.config.generate()
-        expected = {"api": {"tusd": [], "minio": [], "qdrant": [], "neo4j": ["127.0.0.1:7687:7687"], "analyzer-worker": []},
+        expected = {"api": {"tusd": [], "minio": [], "qdrant": [], "neo4j": ["127.0.0.1:7687:7687"]},
                     "web": {"web": [], "keycloak": [], "outline": [], "drawio": [],
                             "local-https": ["127.0.0.1:443:443", "127.0.0.1:6334:6334"]}}
         for folder, ports in expected.items():

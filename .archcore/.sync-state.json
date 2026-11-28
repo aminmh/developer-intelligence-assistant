@@ -456,6 +456,16 @@
       "source": "regression/regression-check.spec.md",
       "target": "knowledge-layer/framework-knowledge-layer.spec.md",
       "type": "depends_on"
+    },
+    {
+      "source": "code-quality/sonarqube-only-through-remote-worker-joern-removed.adr.md",
+      "target": "code-quality/remote-analyzer-worker.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "code-quality/sonarqube-only-through-remote-worker-joern-removed.adr.md",
+      "target": "code-quality/external-static-analyzer-integrations.spec.md",
+      "type": "extends"
     }
   ]
 }

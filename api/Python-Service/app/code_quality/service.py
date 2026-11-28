@@ -1003,8 +1003,6 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
         analyzer_failures.append({"name": "evidence-files", "reason": f"The evidence file inventory failed ({type(exc).__name__})."})
     from code_quality.external_analyzers import (
         ExternalAnalyzerSettingsStore,
-        developer_mode_enabled,
-        deployment_mode,
         effective_worker_target,
     )
     from code_quality.remote_worker import run_worker
@@ -1038,7 +1036,6 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     else:
         worker_results = {}
         worker_identity = None
-    developer_mode_disabled = deployment_mode() == "developer" and not developer_mode_enabled()
     def worker_outcome(name: str, enabled: bool) -> dict[str, Any]:
         if name in worker_results:
             return worker_results[name]
@@ -1047,8 +1044,6 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
             reason = f"{name.title()} is disabled for this project."
         elif worker_failure_reason:
             reason = worker_failure_reason
-        elif developer_mode_disabled:
-            reason = "Developer Mode remote analyzers are disabled by the global administrator."
         else:
             reason = "The configured analyzer worker is unavailable; configure its mTLS identity and retry."
         return {"name": name, "version": "unknown", "status": status, "findings": [],
@@ -1062,15 +1057,6 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
         | {"severity": row["severity"], "kind": "finding", "tool": row["tool"],
            "tool_version": row["version"]}
         for row in sonar_result.get("findings", [])
-    ]
-    joern_result = worker_outcome("joern", bool(external_settings.get("joern", {}).get("enabled")))
-    if joern_result["status"] not in {"complete", "disabled"}:
-        analyzer_failures.append({"name": "joern", "reason": str(joern_result.get("reason") or "Joern analysis did not complete.")[:240]})
-    joern_findings = [
-        _finding(row["file"], row["line"], row["rule"], row["category"], row["message"])
-        | {"severity": row["severity"], "kind": "finding", "tool": row["tool"],
-           "tool_version": row["version"]}
-        for row in joern_result.get("findings", [])
     ]
     # Psalm taint analysis: on the worker when one ran it, otherwise here (worker, API fallback).
     psalm_result = worker_results.get("psalm")
@@ -1093,7 +1079,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
            "tool_version": row["version"]}
         for row in psalm_result.get("findings", [])
     ]
-    findings = (findings + sonar_findings + joern_findings + psalm_findings)[:MAX_FINDINGS]
+    findings = (findings + sonar_findings + psalm_findings)[:MAX_FINDINGS]
     # Secrets committed to Git history (plan task 12): Git-synchronized revisions keep recent history
     # next to their archive. On the worker when it offers the scanner, otherwise here.
     from code_quality import history_secrets
@@ -1464,19 +1450,6 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
                           "worker_identity": worker_identity,
                           "limits": {"timeout_seconds": 180, "memory_bytes": 2 * 1024 * 1024 * 1024,
                                      "temporary_file_bytes": 512 * 1024 * 1024, "findings": 500}})
-    if external_settings.get("joern", {}).get("enabled"):
-        analyzers.append({"name": "joern", "version": joern_result.get("version", "unknown"),
-                          "languages": sorted(languages), "selected_languages": joern_result.get("languages", []),
-                          "categories": ["security"], "status": joern_result["status"],
-                          "scanned_files": joern_result.get("scanned_files", 0),
-                          "skipped_files": joern_result.get("skipped_files", 0),
-                          "finding_count": len(joern_result.get("findings", [])),
-                          "unresolved": joern_result.get("unresolved", []),
-                          "reason": joern_result.get("reason"),
-                          "worker_identity": worker_identity,
-                          "limits": {"execution_seconds": 210, "memory_bytes": 2 * 1024 * 1024 * 1024,
-                                     "temporary_file_bytes": 512 * 1024 * 1024,
-                                     "files_per_language": 20_000, "findings": 500, "output_bytes": 2_000_000}})
     if strict_types_summary:
         analyzers.append({**strict_types_summary, "languages": ["php"], "categories": ["maintainability"]})
     if psalm_result["status"] != "disabled":
@@ -1569,14 +1542,10 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
                      "semantic_flow_tracing": flow_summary,
                      "php_design_signals": php_design_summary,
                      "external_analyzers": {
-                         "deployment_mode": deployment_mode(),
                          "worker_identity": worker_identity,
                          "sonarqube": {key: sonar_result.get(key) for key in
                                        ("status", "version", "server_version", "server_edition", "supported_languages", "unsupported_languages", "scanned_files", "skipped_files", "reason")}
-                                       | {"finding_count": len(sonar_result.get("findings", []))},
-                         "joern": {key: joern_result.get(key) for key in
-                                   ("status", "version", "languages", "scanned_files", "skipped_files", "reason", "unresolved")}
-                                   | {"finding_count": len(joern_result.get("findings", []))}},
+                                       | {"finding_count": len(sonar_result.get("findings", []))}},
                      "business_rule_review": {"status": outline_sync["status"],
                                               "reason": outline_sync.get("reason"),
                                               "collection_id": outline_sync.get("collection_id"),

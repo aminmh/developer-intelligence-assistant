@@ -23,8 +23,8 @@ Supported targets are macOS Intel/Apple Silicon and Ubuntu/Debian x86-64/ARM64.
 Use a local Docker Linux engine, Docker 24+, Compose 2.24.4+ (required for
 `!override` port replacement), Buildx and BuildKit 0.12+, Python 3.10+ with venv,
 Node 22+, Ollama 0.11+, mkcert 1.4.4+, curl, tar, OpenSSL, Make, SSH and sudo.
-Allow at least 40 GiB free disk, four Docker CPUs and 8 GiB Docker memory;
-analyzers require at least 16 GiB Docker memory. Ollama also needs host memory.
+Allow at least 40 GiB free disk, four Docker CPUs and 8 GiB Docker memory.
+Ollama also needs host memory.
 The report distinguishes host tools from container-provided application runtimes.
 
 On macOS the approved automatic package step uses existing Homebrew for
@@ -64,7 +64,6 @@ Default browser services use HTTPS on loopback port 443:
 | Resumable uploads | uploads.localhost.dev | Application-issued upload-session JWT |
 | Optional Outline | outline.localhost.dev | Application OIDC account |
 | Optional draw.io | drawio.localhost.dev | No standalone account |
-| Optional SonarQube/analyzers | sonarqube.localhost.dev | Separate SonarQube account; worker uses mTLS |
 
 Neo4j also publishes encrypted Bolt on loopback port 7687; use the report's
 `bolt+s://` address in Neo4j Browser. Qdrant publishes TLS gRPC on loopback
@@ -85,9 +84,7 @@ Application and provider URLs, redirects/origins, secure cookies, uploads, MinIO
 console, draw.io and Outline addresses follow the selected configuration. On
 resume the installer reconciles persisted OIDC client addresses after checking
 their existing secrets. Existing account passwords and client secrets are never
-reset to repair a mismatch. For a fresh optional SonarQube database, the installer
-replaces the factory administrator password with a generated value. Existing
-SonarQube volumes prevent that initialization path.
+reset to repair a mismatch.
 
 Retrieve the private report:
 
@@ -154,7 +151,7 @@ PYTHONPATH=scripts/installer python3 -c \
 chmod 600 .install/choices.json
 ```
 
-Edit `optional` (`outline`, `drawio`, `sonarqube`), each `hosts` entry,
+Edit `optional` (`outline`, `drawio`), each `hosts` entry,
 `bolt_port`, `grpc_port`, and the model list before starting. The first model is
 the fresh embedding default; the last is the fresh generation/evaluation default.
 Existing model settings take precedence and are also downloaded and revalidated.
@@ -165,8 +162,7 @@ Success requires native HTTPS trust/routes, application OIDC login and logout,
 secure session cookies, Qdrant REST authentication and public gRPC, encrypted
 authenticated Bolt, MinIO authentication, an authenticated TUS upload with a
 resume offset check and finish-hook byte comparison, model embedding from the
-API container, and Runtime/system-monitor helpers. Selected analyzers also
-require SonarQube authentication and worker mTLS capabilities. The unique tiny
+API container, and Runtime/system-monitor helpers. The unique tiny
 upload probe removes its copied test object; tusd metadata and the test project's
 revision metadata may remain. It never deletes existing application uploads.
 

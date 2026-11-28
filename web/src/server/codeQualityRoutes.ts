@@ -77,31 +77,6 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     }
     return user;
   };
-  app.get('/api/code-quality/developer-mode', async (_req, res) => {
-    const user = authenticated(res); if (!user) return;
-    try {
-      const upstream = await forward('/code-quality/developer-mode', user);
-      const data = await upstream.json().catch(() => ({ detail: 'Developer Mode status is unavailable.' })) as any;
-      return res.status(upstream.status).json({ ...data, can_manage: dependencies.isGlobalAdmin(user) });
-    } catch { return res.status(502).json({ detail: 'Developer Mode status is unavailable.' }); }
-  });
-
-  app.put('/api/code-quality/developer-mode', async (req, res) => {
-    const user = authenticated(res); if (!user) return;
-    if (!dependencies.isGlobalAdmin(user)) {
-      return res.status(403).json({ detail: 'Only the global administrator can change Developer Mode.' });
-    }
-    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)
-        || Object.keys(req.body).length !== 1 || typeof req.body.enabled !== 'boolean') {
-      return res.status(400).json({ detail: 'Developer Mode settings must contain an enabled boolean.' });
-    }
-    try {
-      const upstream = await forward('/code-quality/developer-mode', user,
-        { method: 'PUT', body: JSON.stringify({ enabled: req.body.enabled }) });
-      return await reply(res, upstream, 'Developer Mode could not be updated.');
-    } catch { return res.status(502).json({ detail: 'Developer Mode could not be updated.' }); }
-  });
-
   const { helperAuthorization, callCredentialHelper } = createCredentialHelper(dependencies);
   const callGitCredentialHelper = async (projectId: string, targetId: string,
     operation: 'code-quality-github-manage' | 'code-quality-github-fetch',
