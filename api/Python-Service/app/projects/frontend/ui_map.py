@@ -26,7 +26,7 @@ from projects.frontend.parsing import (
     parse_file, string_value, text, unwrap, walk,
 )
 
-EXTRACTOR_VERSION = 7
+EXTRACTOR_VERSION = 8
 MAX_FILES = 5000
 MAX_FILE_BYTES = 1_000_000
 MAX_ITEMS = 5000
@@ -124,6 +124,18 @@ class _File:
         self.route_lists: list[tuple[int, list[dict[str, Any]]]] = []
         self.template = ""
         self.identifiers: set[str] = set()
+        self.exports: set[str] = set()                # names this file declares and exports
+        self.reexports: list[tuple[str, list[str] | None]] = []   # (specifier, names or None for `*`)
+
+
+def _export_names(node: Any, source: bytes) -> list[str]:
+    names: list[str] = []
+    for item in walk(node):
+        if item.type == "export_specifier":
+            target = field(item, "alias") or field(item, "name")
+            if target is not None:
+                names.append(text(target, source))
+    return names
 
 
 def _collect_imports(parsed: Parsed, facts: _File) -> None:
@@ -138,6 +150,17 @@ def _collect_imports(parsed: Parsed, facts: _File) -> None:
             reexport = string_value(source_node, parsed.source) if source_node is not None else None
             if reexport:                                  # `export * from './x'`: barrels link a path alias to the module
                 facts.imports.setdefault(reexport, [])
+                names = _export_names(node, parsed.source)
+                facts.reexports.append((reexport, names or None))
+            elif node.type == "export_statement":
+                declaration = field(node, "declaration")
+                name = field(declaration, "name") if declaration is not None else None
+                if name is not None:
+                    facts.exports.add(text(name, parsed.source))
+                elif declaration is not None:
+                    for declarator in walk(declaration):
+                        if declarator.type == "variable_declarator" and field(declarator, "name") is not None:
+                            facts.exports.add(text(field(declarator, "name"), parsed.source))
             for declarator in walk(node):
                 if declarator.type != "variable_declarator":
                     continue
@@ -695,6 +718,37 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
         return candidates[0] if len(candidates) == 1 else None
 
     component_files = set(by_file)
+
+    def defining_files(file: str, name: str, depth: int = 0) -> list[str]:
+        """The file(s) that declare ``name``, followed through ``export ... from`` barrels."""
+        entry = facts.get(file)
+        if entry is None or (not entry.reexports and (name in entry.exports or not entry.exports)):
+            return [file]
+        if name in entry.exports:
+            return [file]
+        if depth >= 5:
+            return []
+        for specifier, names in entry.reexports:
+            if names is not None and name not in names:
+                continue
+            source = resolver.resolve(specifier, file)
+            found = defining_files(source, name, depth + 1) if source else []
+            if found:
+                return found
+        return []
+
+    def imported_files(importer: str, target: str) -> list[str]:
+        """Files a component really depends on through one import: a barrel narrows to the names imported from it."""
+        entry = facts.get(target)
+        names = imported_names.get(importer, {}).get(target, set())
+        if entry is None or not entry.reexports or not names:
+            return [target]
+        found: list[str] = []
+        for name in sorted(names):
+            for file in defining_files(target, name):
+                if file not in found:
+                    found.append(file)
+        return found
     for component in components:
         path = component["file"]
         entry = facts[path]
@@ -720,12 +774,13 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
         for _depth in range(_REACH_DEPTH):
             following = []
             for current in frontier:
-                for target in imports.get(current, []):
-                    if target in visited or target in component_files:
-                        continue
-                    visited.add(target)
-                    following.append(target)
-                    reached.extend(calls_by_file.get(target, []))
+                for edge in imports.get(current, []):
+                    for target in imported_files(current, edge):
+                        if target in visited or target in component_files:
+                            continue
+                        visited.add(target)
+                        following.append(target)
+                        reached.extend(calls_by_file.get(target, []))
             frontier = following
         component["via_imports"] = sorted(set(reached))
         for key in ("tags", "identifiers", "inline_template", "template_url"):

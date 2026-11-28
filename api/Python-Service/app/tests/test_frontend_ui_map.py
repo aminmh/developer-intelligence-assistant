@@ -465,3 +465,19 @@ const routes: Routes = [
 
     assert old["redirect_to"] == "/items/all" and old["redirect_component_id"]   # relative to the parent, matches :filter
     assert dead["redirect_shadowed"] is True and dead["redirect_component_id"]
+
+
+def test_requests_reached_through_a_barrel_are_limited_to_the_imported_names(tmp_path):
+    files = {
+        "package.json": package(**{"@angular/core": "^15.0.0"}),
+        "src/shared/index.ts": "export * from './orders.service';\nexport * from './users.service';\n",
+        "src/shared/orders.service.ts": "export class OrdersService { load() { return this.http.get('/api/orders'); } }\n",
+        "src/shared/users.service.ts": "export class UsersService { load() { return this.http.get('/api/users'); } }\n",
+        "src/orders.component.ts": "import { OrdersService } from './shared';\n@Component({selector: 'app-orders', template: ''})\nexport class OrdersComponent {}\n",
+        "src/users.component.ts": "import { UsersService } from './shared';\n@Component({selector: 'app-users', template: ''})\nexport class UsersComponent {}\n",
+    }
+    ui_map = build_ui_map(write(tmp_path, files))
+    urls = {c["name"]: sorted(ui_map["http_calls"][i]["url"] for i in c["via_imports"]) for c in ui_map["components"]}
+
+    assert urls["OrdersComponent"] == ["/api/orders"]
+    assert urls["UsersComponent"] == ["/api/users"]   # a barrel never pulls in every service behind it
