@@ -86,6 +86,7 @@ test('Saving a connection stores the token in the helper and never sends it to t
     assert.equal(res.statusCode, 200);
     assert.deepEqual(res.body.credential, { saved: true });
     assert.equal(saved.base_url, 'https://sentry.io');
+    assert.equal(saved.traces_sample_rate, null);
     assert.match(saved.credential_id, /^[0-9a-f-]{36}$/);
     const helperSave = mock.calls.find((call) => call.url.endsWith('/code-quality-sentry') && String(call.init?.body).includes('"save"'));
     assert.ok(helperSave && String(helperSave.init?.body).includes(TOKEN));

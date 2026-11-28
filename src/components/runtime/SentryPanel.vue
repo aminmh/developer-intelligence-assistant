@@ -7,7 +7,8 @@ import { makeRequest } from '../../ui/makeRequest';
 
 const props = defineProps<{ projectId: string }>();
 
-type Connection = { base_url: string; organization: string; sentry_project: string; credential_id: string; updated_at?: string };
+type Connection = { base_url: string; organization: string; sentry_project: string; credential_id: string;
+  traces_sample_rate?: number | null; updated_at?: string };
 type Frame = { path: string; function?: string | null; line?: number | null; symbol_id?: string | null; unresolved?: boolean };
 type Issue = {
   issue_id: string; exception_type: string; normalized_message: string; frames: Frame[]; symbol_id: string | null;
@@ -26,7 +27,7 @@ const loading = ref(false);
 const saving = ref(false);
 const editing = ref(false);
 const error = ref('');
-const form = ref({ base_url: 'https://sentry.io', organization: '', sentry_project: '', token: '' });
+const form = ref({ base_url: 'https://sentry.io', organization: '', sentry_project: '', token: '', sample_rate: '' });
 let pollTimer: number | undefined;
 
 const base = computed(() => `/api/runtime/projects/${encodeURIComponent(props.projectId)}`);
@@ -60,11 +61,12 @@ const load = async () => {
     editing.value = !data.connection;
     if (data.connection) {
       form.value = { base_url: data.connection.base_url, organization: data.connection.organization,
-        sentry_project: data.connection.sentry_project, token: '' };
+        sentry_project: data.connection.sentry_project, token: '',
+        sample_rate: data.connection.traces_sample_rate == null ? '' : String(data.connection.traces_sample_rate) };
       await Promise.all([loadIssues(), loadRuns()]);
       if (syncing.value) poll();
     } else {
-      form.value = { base_url: 'https://sentry.io', organization: '', sentry_project: '', token: '' };
+      form.value = { base_url: 'https://sentry.io', organization: '', sentry_project: '', token: '', sample_rate: '' };
       issues.value = []; lastRun.value = null;
     }
   } catch { error.value = 'Sentry settings are unavailable.'; }
@@ -74,8 +76,10 @@ const load = async () => {
 const save = async () => {
   saving.value = true; error.value = '';
   try {
+    const { sample_rate: sampleRate, ...fields } = form.value;
     const response = await makeRequest(`${base.value}/sentry`, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(form.value) });
+      // A number input's v-model yields a number once filled, and '' when cleared.
+      body: JSON.stringify({ ...fields, traces_sample_rate: String(sampleRate ?? '').trim() ? Number(sampleRate) : null }) });
     if (!response.ok) { error.value = await detailOf(response, 'Sentry settings could not be saved.'); return; }
     form.value.token = '';
     await load();
@@ -142,7 +146,10 @@ onUnmounted(() => window.clearTimeout(pollTimer));
         <input v-model="form.token" type="password" autocomplete="new-password"
           :placeholder="connection ? 'Leave empty to keep the saved token' : 'Organization or internal-integration token'" :required="!connection" />
       </label>
-      <p class="rt-hint sn-wide">The token is kept in this computer's credential store. It needs the <code>event:read</code>, <code>project:read</code> and <code>org:read</code> scopes. Only summaries are imported: exception type, a message with values removed, in-app frames and counts.</p>
+      <label>Traces sample rate (optional)
+        <input v-model.trim="form.sample_rate" type="number" min="0.0001" max="1" step="any" placeholder="e.g. 0.2, as in the SDK's traces_sample_rate" />
+      </label>
+      <p class="rt-hint sn-wide">The token is kept in this computer's credential store. It needs the <code>event:read</code>, <code>project:read</code> and <code>org:read</code> scopes. Only summaries are imported: exception type, a message with values removed, in-app frames and counts, plus request traces with their routes, methods and table names but no SQL or request data. Set the sample rate your SDK uses so Runtime can estimate real request volume.</p>
       <div class="rt-actions sn-wide">
         <button type="submit" class="rt-btn" data-variant="primary" :disabled="saving">Save connection</button>
         <button v-if="connection" type="button" class="rt-btn" :disabled="saving" @click="editing = false">Cancel</button>

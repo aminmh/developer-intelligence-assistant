@@ -124,8 +124,11 @@ export function registerSentryRoutes(app: Express, dependencies: SentryRouteDepe
       }
       // A token is tied to its Sentry URL: a new URL gets a new credential, never the old token.
       const credentialId = previous && !endpointChanged ? previous.credential_id : randomUUID();
+      // The SDK's traces_sample_rate lets Runtime estimate real request volume from sampled traces.
+      const sampleRate = typeof req.body?.traces_sample_rate === 'number' ? req.body.traces_sample_rate : null;
       const upstream = await forward(sentryPath(projectId, '/connection'), user, { method: 'PUT', body: JSON.stringify({
         base_url: baseUrl, organization: req.body?.organization, sentry_project: req.body?.sentry_project, credential_id: credentialId,
+        traces_sample_rate: sampleRate,
       }) });
       const data = await upstream.json().catch(() => ({})) as any;
       if (!upstream.ok || !data.connection) return res.status(upstream.status).json(data);
@@ -135,7 +138,7 @@ export function registerSentryRoutes(app: Express, dependencies: SentryRouteDepe
           await (previous
             ? forward(sentryPath(projectId, '/connection'), user, { method: 'PUT', body: JSON.stringify({
               base_url: previous.base_url, organization: previous.organization, sentry_project: previous.sentry_project,
-              credential_id: previous.credential_id }) })
+              credential_id: previous.credential_id, traces_sample_rate: previous.traces_sample_rate ?? null }) })
             : forward(sentryPath(projectId, '/connection'), user, { method: 'DELETE' })).catch(() => undefined);
           return res.status(saved.response.status).json({ detail: saved.data.detail || 'The Sentry token could not be saved.' });
         }
