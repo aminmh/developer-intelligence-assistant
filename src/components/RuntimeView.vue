@@ -409,6 +409,11 @@ const checkDiffAgainstRules = async (traceId: string) => {
 };
 
 const formatMilliseconds = (value: number | null) => value == null ? 'Unavailable' : `${Number(value).toFixed(2)} ms`;
+
+// Spans in the raw retention window by origin: the app's own collector or imported Sentry traces.
+const spanSourceText = (sources: { collector: number; sentry: number }) => sources.collector
+  ? `${sources.sentry.toLocaleString()} of ${(sources.collector + sources.sentry).toLocaleString()} recent spans came from Sentry traces, for hours the collector did not report. Sentry samples traces at the SDK's traces_sample_rate.`
+  : `All ${sources.sentry.toLocaleString()} recent spans came from Sentry traces, sampled at the SDK's traces_sample_rate. Coverage depends on what the Sentry SDK records.`;
 const formatPercent = (ratio: number) => `${Number((ratio * 100).toFixed(2))}%`;
 const formatPhpCpu = (value: number | null) => value == null ? 'Unavailable' : `${(value / 1000).toFixed(2)} ms`;
 const formatPhpMemory = (value: number | null) => value == null ? 'Unavailable' : value >= 1024 * 1024 ? `${(value / 1024 / 1024).toFixed(2)} MiB` : `${(value / 1024).toFixed(1)} KiB`;
@@ -1038,6 +1043,7 @@ const setupBannerTone = computed(() => (setupState.value === 'error' ? 'bad' : s
 
       <template v-if="options.length && detail && !error">
         <div v-if="detail.snapshot.state !== 'awaiting_source' && detail.telemetry.reason" class="rt-banner" data-tone="warn"><AlertTriangle aria-hidden="true" /><span class="rt-banner-text">{{ detail.telemetry.reason }} Start the local runtime telemetry profile and instrument the PHP application with the Phase 1 identity attributes. The synthetic Phase 0 collector doesn't accept application spans.</span></div>
+        <p v-if="detail.telemetry.span_sources?.sentry" class="rt-hint">{{ spanSourceText(detail.telemetry.span_sources) }}</p>
         <div v-if="detail.snapshot.state !== 'awaiting_source' && detail.symbol_index_available === false" class="rt-banner" data-tone="warn"><AlertTriangle aria-hidden="true" /><span class="rt-banner-text">{{ detail.symbol_index_reason || 'The symbol index is unavailable.' }} Runtime spans may still be present, but source-linked request details and code analysis need the indexed snapshot.</span></div>
 
         <!-- Containers (directly before the request list) -->

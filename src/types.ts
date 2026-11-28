@@ -14,6 +14,7 @@ export interface RAGConfig {
   llmRemoteBaseUrl: string;
   llmRemoteModel: string;
   llmRemoteApiKey: string;
+  assessmentRequestTokenLimit: number;
   docRetrievalEnabled: boolean;
   docContext7Enabled: boolean;
   docGitmcpEnabled: boolean;
@@ -228,6 +229,8 @@ export interface RuntimeTelemetryData {
   unmatched_percent: number;
   aggregation_window_hours: number;
   pipeline_health: string;
+  /** Spans in the raw retention window by origin; null when the span table could not be read. */
+  span_sources?: { collector: number; sentry: number } | null;
 }
 
 export interface RuntimeRequest {
@@ -866,10 +869,12 @@ export interface ErdField {
   type: string;
   nullable: boolean;
   default?: unknown;
+  defaultExpression?: string | null;
+  identity?: string | null;
   primaryKey: boolean;
   unique?: boolean;
   indexed?: boolean;
-  autoIncrement?: boolean;
+  autoIncrement?: boolean | null;
   collation?: string | null;
   mysqlDefinition?: MySQLColumnDefinition | null;
   foreignKey?: boolean;
@@ -883,6 +888,7 @@ export interface ErdTable {
   name: string;
   schema?: string | null;
   fields: ErdField[];
+  inspectionMetadata?: string[];
   position?: { x: number; y: number };
   width?: number;
   height?: number;
@@ -913,11 +919,19 @@ export interface ErdWarning {
   source?: string;
 }
 
+export interface StructuredSchemaDraft {
+  version: 1;
+  tables: Array<{ id: string; name: string; namespace: string | null; columns: Array<{ id: string; name: string; type: string; nullable: boolean; default: string | number | boolean | null; auto_increment: boolean | null; default_expression?: string | null; identity?: string | null; collation?: string | null; mysql_definition?: MySQLColumnDefinition | null }>; inspection_metadata?: string[]; keys: Array<{ id: string; name: string | null; kind: 'primary' | 'unique'; column_ids: string[] }>; indexes: Array<{ id: string; name: string; column_ids: string[]; unique: boolean }> }>;
+  relationships: Array<{ id: string; name: string | null; source_table_id: string; source_column_ids: string[]; target_table_id: string; target_column_ids: string[]; on_delete: string | null; on_update: string | null }>;
+}
+
 export interface NormalizedSchema {
   tables: ErdTable[];
   refs: ErdRef[];
   warnings: ErdWarning[];
   source: ErdSourceMetadata;
+  /** Original structured draft used as the import baseline when available. */
+  structuredDraft?: StructuredSchemaDraft;
   /** Kept for compatibility while older API responses are being migrated. */
   legacy?: SchemaVisualizationResponse;
 }
@@ -983,4 +997,54 @@ export interface ChatBusinessRuleSource {
   symbol_ids: string[];
   match: 'vector' | 'keyword';
   label: string;
+}
+
+export interface RuntimeSchemaSource {
+  project_id: string;
+  environment: string;
+  host_id: string;
+  container_id: string;
+  image_id: string;
+  service: string;
+  state: string;
+  updated_at: string;
+}
+export interface RuntimeSchemaDiscovery {
+  source: RuntimeSchemaSource;
+  engine: 'postgresql' | 'mysql' | 'mariadb';
+  version: string;
+  databases: string[];
+  configured_database: string | null;
+  schemas: string[];
+  configured_schemas: string[];
+}
+export interface RuntimeSchemaProvenance {
+  project_id: string;
+  environment: string;
+  host_id: string;
+  container_id: string;
+  image_id: string;
+  engine: string;
+  engine_version: string;
+  database: string;
+  schemas: string[];
+  extracted_at: string;
+  coverage: { warnings: string[]; complete: boolean };
+}
+export interface RuntimeSchemaExtraction {
+  schema: StructuredSchemaDraft;
+  provenance: RuntimeSchemaProvenance;
+  receipt: string;
+  sub: string;
+  origin: string;
+  expires_at: number;
+}
+export interface SavedSchemaDraft {
+  id: string;
+  analysis_id: string | null;
+  source_kind: string;
+  revision: number;
+  schema: unknown;
+  layout: string;
+  provenance?: RuntimeSchemaProvenance | null;
 }
