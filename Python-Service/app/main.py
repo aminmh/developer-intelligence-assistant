@@ -1332,7 +1332,9 @@ def _answer_context(
         return [], [], extra_context
 
     graph_legs = ["calls", "has_knowledge"]
-    if plan.get("has_sym") and plan.get("stem"):
+    if plan.get("has_sym"):
+        # Only a pinned revision's sym_snapshot_<key> graph sets has_sym
+        # (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 14).
         graph_legs.append("sym")
 
     outputs = []
@@ -2717,16 +2719,20 @@ def get_domain_behavior_usages(
         }
 
     usages: list[dict[str, Any]] = []
-    collection = f"sym_{stem or 'unnamed'}"
+    # The saved analysis's revision graph; filename-keyed rows have none
+    # (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 14).
+    from index.llamaindex_layer import revision_sym_collection
+
+    collection = revision_sym_collection(str(row.get("collection_name") or ""))
     index_available = False
     if selected and not resolution_error and selected.get("usage_available"):
         try:
-            from inspection.service import inspection_service, sym_collection_for
+            from inspection.service import inspection_service
 
-            collection = sym_collection_for(stem)
             service = inspection_service()
             projects = service.list_projects()
-            index_available = any(str(item.get("collection") or "") == collection for item in projects)
+            index_available = bool(collection) and any(
+                str(item.get("collection") or "") == collection for item in projects)
             if not index_available:
                 warnings.append({"code": "unavailable-index", "message": "No verified reference index is available for this saved analysis."})
             else:

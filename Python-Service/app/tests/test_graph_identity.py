@@ -264,3 +264,220 @@ def test_knowledge_ownership_removed_with_its_revision(monkeypatch, tmp_path):
                             "knowledge_" + snapshot.collection + "_cohere_" + "f" * 32}
     assert "knowledge_" + other.collection not in dropped
     assert "knowledge_" + snapshot.collection in graph
+
+
+# --- Phase 2: collection-scoped reads ---------------------------------------------------------
+
+from types import SimpleNamespace as _NS
+
+
+def _hybrid():
+    from tests import test_hybrid_graph_legs as legs
+
+    return legs
+
+
+def test_neighbours_stay_inside_each_project_with_the_same_archive_and_class(monkeypatch):
+    """Conformance: two projects upload ``Archive.zip`` with the same class."""
+    from telemetry.snapshot import Snapshot
+
+    legs = _hybrid()
+    pizza = Snapshot("pizza", None, "a" * 64).collection
+    burger = Snapshot("burger", None, "a" * 64).collection
+    store = legs.FakeStore()
+    qdrant = legs.FakeQdrant()
+    for collection, callee in ((pizza, "pizza:Gateway::post"), (burger, "burger:Gateway::post")):
+        qdrant.add_point(collection, legs._payload("Order::store@" + collection, name="store", class_fqn="App\\Order"))
+        qdrant.add_point(collection, legs._payload(callee, name="post", class_fqn="App\\Gateway"))
+        qdrant.set_hits(collection, [("Order::store@" + collection, 0.9)])
+        store.add_calls_edge("Order::store@" + collection, callee, collection)
+    # An edge written before edges carried a collection, whose far node is burger's.
+    store.add_calls_edge("Order::store@" + pizza, "burger:Gateway::post", None, node_collection=burger)
+
+    out, _ = legs._retrieve(monkeypatch, qdrant, store, query="checkout", collection_name=pizza)
+    found = legs._by_node(out["results"])
+    assert "pizza:Gateway::post" in found
+    assert "burger:Gateway::post" not in found
+
+
+def test_neighbours_without_a_collection_are_never_read():
+    from index.llamaindex_layer import _NEIGHBOURS_CYPHER, CodePropertyGraph
+
+    store = SimpleNamespace(structured_query=lambda *_a, **_k: pytest.fail("unscoped neighbour query"))
+    assert CodePropertyGraph._traverse_neighbours(store, ["x"], "") == []
+    assert "$collection = ''" not in _NEIGHBOURS_CYPHER
+    assert "m:CodeSymbol {collection: $collection}" in _NEIGHBOURS_CYPHER
+
+
+def test_neighbours_of_a_cohere_generation_use_the_revision_graph():
+    from index.llamaindex_layer import graph_collection_of
+
+    assert graph_collection_of("snapshot_abc_cohere_" + "f" * 32) == "snapshot_abc"
+    assert graph_collection_of("snapshot_abc") == "snapshot_abc"
+
+
+def test_broad_search_skips_revision_knowledge_and_a_pinned_one_needs_its_revision_ready(monkeypatch):
+    legs = _hybrid()
+    store = legs.FakeStore()
+    qdrant = legs.FakeQdrant()
+    qdrant.add_point("knowledge_snapshot_x", legs._payload("kn:1"))
+    qdrant.add_point("chunk_code_old", legs._payload("code:1"))
+    out, _ = legs._retrieve(monkeypatch, qdrant, store, query="q")
+    assert out["searched_collections"] == ["chunk_code_old"]
+
+    import index.llamaindex_layer as lli
+    monkeypatch.setattr("telemetry.registry.default_registry",
+                        lambda: _NS(is_ready_collection=lambda name: name != "snapshot_x"))
+    with pytest.raises(ValueError, match="not ready"):
+        lli.CodePropertyGraph().hybrid_retrieve(query="q", collection_name="knowledge_snapshot_x")
+
+
+def test_knowledge_link_pairs_a_revision_with_its_knowledge_collection(monkeypatch):
+    from index.llamaindex_layer import _counterpart_collection, knowledge_sibling
+
+    assert knowledge_sibling("snapshot_abc") == "knowledge_snapshot_abc"
+    assert knowledge_sibling("snapshot_abc_cohere_" + "f" * 32) == "knowledge_snapshot_abc"
+    assert _counterpart_collection("knowledge_snapshot_abc") == "snapshot_abc"
+
+    legs = _hybrid()
+    store = legs.FakeStore()
+    qdrant = legs.FakeQdrant()
+    qdrant.add_point("snapshot_abc", legs._payload("code:S", code="a"))
+    qdrant.add_point("knowledge_snapshot_abc", legs._payload("kn:mine"))
+    qdrant.add_point("knowledge_snapshot_other", legs._payload("kn:theirs"))
+    qdrant.set_hits("snapshot_abc", [("code:S", 0.9)])
+    store.add_knowledge_edge("code:S", "kn:mine", collection="knowledge_snapshot_abc", code_collection="snapshot_abc")
+    store.add_knowledge_edge("code:S", "kn:theirs", collection="knowledge_snapshot_other", code_collection="snapshot_other")
+    out, _ = legs._retrieve(monkeypatch, qdrant, store, query="q", collection_name="snapshot_abc",
+                            graph_legs=["has_knowledge"], join_sibling=False)
+    found = legs._by_node(out["results"])
+    assert "kn:mine" in found and "kn:theirs" not in found
+
+
+def test_sym_leg_reads_only_the_revision_symbol_graph(monkeypatch):
+    from index.llamaindex_layer import revision_sym_collection
+
+    assert revision_sym_collection("snapshot_abc") == "sym_snapshot_abc"
+    assert revision_sym_collection("knowledge_snapshot_abc") == "sym_snapshot_abc"
+    assert revision_sym_collection("snapshot_abc_cohere_" + "f" * 32) == "sym_snapshot_abc"
+    for legacy in ("chunk_code_Archive", "proj_knowledge_Archive", "sym_Archive", "", "snapshot_"):
+        assert revision_sym_collection(legacy) == ""
+
+    legs = _hybrid()
+    probed = []
+    import index.llamaindex_layer as lli
+
+    for collection in ("chunk_code_Archive", "snapshot_abc"):
+        store = legs.FakeStore()
+        store.add_sym_node("class", "Invoice", "App\\Invoice", collection="sym_Archive")
+        store.add_sym_node("class", "Invoice", "App\\Invoice", collection="sym_snapshot_abc")
+        qdrant = legs.FakeQdrant()
+        qdrant.add_point(collection, legs._payload("code:I", name="Invoice", class_fqn="App\\Invoice"))
+        qdrant.set_hits(collection, [("code:I", 0.9)])
+        monkeypatch.setattr(lli, "sym_collection_exists", lambda name: probed.append(name) or True)
+        legs._retrieve(monkeypatch, qdrant, store, query="q", collection_name=collection, graph_legs=["sym"])
+    assert probed == ["sym_snapshot_abc"]
+
+
+def test_planner_plans_a_pinned_revision_with_its_knowledge_and_symbol_graph():
+    from rag.context_plan import build_index_plan
+
+    probed = []
+    plan = build_index_plan(
+        route="knowledge", collection="snapshot_abc",
+        analysis_store_provider=lambda _f: [],
+        qdrant_list_provider=lambda: ["snapshot_abc", "knowledge_snapshot_abc", "chunk_code_abc"],
+        sym_provider=lambda name: probed.append(name) or True)
+    assert plan["collections"] == ["knowledge_snapshot_abc", "snapshot_abc"]
+    assert plan["has_sym"] is True and plan["sym_collection"] == "sym_snapshot_abc"
+    assert probed == ["sym_snapshot_abc"]
+
+    pinned_knowledge = build_index_plan(
+        route="code_explain", collection="knowledge_snapshot_abc",
+        analysis_store_provider=lambda _f: [], qdrant_list_provider=lambda: ["snapshot_abc"],
+        sym_provider=lambda _name: False)
+    assert pinned_knowledge["collections"] == ["knowledge_snapshot_abc", "snapshot_abc"]
+    assert pinned_knowledge["has_sym"] is False
+
+
+def test_planner_never_probes_a_filename_symbol_graph():
+    from rag.context_plan import build_index_plan
+
+    for kwargs in ({"filename": "Archive.zip"}, {"collection": "chunk_code_Archive"}):
+        plan = build_index_plan(
+            route="debug", analysis_store_provider=lambda _f: [],
+            qdrant_list_provider=lambda: ["chunk_code_Archive"],
+            sym_provider=lambda _name: pytest.fail("sym_<stem> probed"), **kwargs)
+        assert plan["has_sym"] is False
+
+
+def test_navigation_resolves_the_runs_revision_graph(monkeypatch, tmp_path):
+    from agent_tools.navigation import _graph_collection
+    from agent_tools.types import ToolContext
+    from telemetry.snapshot import Snapshot
+
+    registry = _registry(monkeypatch, tmp_path)
+    old = Snapshot("pizza", None, "1" * 64)
+    new = Snapshot("pizza", None, "2" * 64)
+    for snapshot in (old, new):
+        registry.register(snapshot)
+        registry.transition(snapshot, "ready")
+    new_revision = registry.get("pizza", new.reference)["revision_id"]
+    projects = [
+        {"collection": "sym_Archive", "project_id": None},
+        {"collection": "sym_" + old.collection, "project_id": "pizza", "commit_sha": None},
+        {"collection": "sym_" + new.collection, "project_id": "pizza", "commit_sha": None},
+    ]
+    context = ToolContext(workflow="chat", project_id="pizza", revision_id=new_revision, filename="Archive.zip")
+    assert _graph_collection(context, projects) == "sym_" + new.collection
+    assert _graph_collection(ToolContext(workflow="chat", filename="Archive.zip"), projects) is None
+    assert _graph_collection(ToolContext(workflow="chat", project_id="pizza", revision_id=new_revision),
+                             projects[:2]) is None
+
+
+def test_stem_is_never_turned_into_an_inspection_collection():
+    from inspection.http import _collection
+
+    with pytest.raises(HTTPException) as error:
+        _collection({"stem": "Archive"})
+    assert error.value.status_code == 400
+    assert _collection({"collection": "sym_snapshot_abc"}) == "sym_snapshot_abc"
+
+
+@pytest.mark.parametrize("saved_collection, expected", [
+    ("knowledge_snapshot_abc", "sym_snapshot_abc"),
+    ("proj_knowledge_Archive", ""),
+])
+def test_behavior_usages_read_the_saved_revision_graph(monkeypatch, saved_collection, expected):
+    import main
+    import agent.domain_model as domain_model
+    from analysis.analysis_store import analysis_store
+
+    behavior = {"name": "store", "lookup_key": "App\\Order::store", "usage_available": True,
+                "has_source_identity": True}
+    monkeypatch.setattr(analysis_store, "get", lambda _id: {"filename": "Archive.zip",
+                                                            "collection_name": saved_collection})
+    monkeypatch.setattr(domain_model, "profile_for_saved_analysis", lambda row, _store: ({}, None))
+    monkeypatch.setattr(domain_model, "build_domain_model", lambda *_a, **_k: {})
+    monkeypatch.setattr(main, "_domain_behavior_lookup", lambda *_a: ({"name": "Order"}, behavior, None))
+    read = []
+
+    class Graph:
+        def list_projects(self):
+            return [{"collection": "sym_Archive"}, {"collection": "sym_snapshot_abc"}]
+
+        def resolve_symbol(self, collection, _key):
+            read.append(collection)
+            return [{"fqn": "App\\Order::store"}]
+
+        def find_references(self, collection, _key):
+            read.append(collection)
+            return []
+
+    monkeypatch.setattr("inspection.service.inspection_service", lambda: Graph())
+    out = main.get_domain_behavior_usages("a1", entity="Order", behavior="store", offset=0, limit=25)
+    assert out["index"]["collection"] == expected
+    assert out["index"]["available"] is bool(expected)
+    assert set(read) == ({expected} if expected else set())
+    if not expected:
+        assert [w["code"] for w in out["warnings"]] == ["unavailable-index"]

@@ -12,7 +12,7 @@ import pytest
 
 import inspection.cli as php_cli
 from inspection.graph import node_key
-from inspection.service import InspectionService, sym_collection_for
+from inspection.service import InspectionService
 from telemetry.snapshot import Snapshot
 
 # Symbol graphs are built only for a registered revision
@@ -217,10 +217,6 @@ def _index(monkeypatch, fake: FakeGraph | None = None) -> tuple[InspectionServic
 
 
 class TestServiceIndex:
-    def test_collection_naming(self):
-        assert sym_collection_for("Archive.zip") == "sym_Archive_zip"
-        assert sym_collection_for("") == "sym_unnamed"
-
     def test_index_counts_and_graph_shape(self, monkeypatch):
         _svc, fake, counts = _index(monkeypatch)
         assert counts["collection"] == SHOP_COLLECTION

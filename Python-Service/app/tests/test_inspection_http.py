@@ -14,7 +14,6 @@ from inspection.http import (
     inspect_skeleton,
     inspect_symbol,
 )
-from inspection.service import sym_collection_for
 
 
 class FakeInspection:
@@ -70,11 +69,11 @@ class TestHttpEndpoints:
         assert inspect_projects
         assert inspect_projects[0]["stem"] == "Shop"
         result = http_mod.inspect_definitions(
-            stem="Shop", search="comment", kind="class", file="Services", offset=20, limit=50
+            collection="sym_snapshot_shop", search="comment", kind="class", file="Services", offset=20, limit=50
         )
         assert result["total"] == 0
         assert fake.calls[-1] == (
-            "definitions", "sym_Shop",
+            "definitions", "sym_snapshot_shop",
             {"search": "comment", "kind": "class", "file": "Services", "offset": 20, "limit": 50},
         )
 
@@ -114,12 +113,19 @@ class TestHttpEndpoints:
                 raise AssertionError("expected HTTPException")
         assert fake.calls == []
 
-    def test_collection_from_stem(self, monkeypatch):
+    def test_stem_is_not_turned_into_a_collection(self, monkeypatch):
+        import pytest
+        from fastapi import HTTPException
+
         fake = FakeInspection()
         monkeypatch.setattr(http_mod, "_service", lambda: fake)
-        inspect_symbol({"stem": "Archive.zip", "symbol": "Payable"})
-        kind, collection, symbol = fake.calls[0]
-        assert (kind, collection, symbol) == ("resolve", "sym_Archive_zip", "Payable")
+        for call in (lambda: inspect_symbol({"stem": "Archive.zip", "symbol": "Payable"}),
+                     lambda: http_mod.inspect_definitions(stem="Archive")):
+            with pytest.raises(HTTPException) as error:
+                call()
+            assert error.value.status_code == 400
+            assert "revision collection" in error.value.detail
+        assert fake.calls == []
 
     def test_explicit_collection_wins(self, monkeypatch):
         fake = FakeInspection()
@@ -166,7 +172,7 @@ class FakeAutoService:
     def index(self, project_dir: str, stem: str, exclude: list[str] | None = None) -> dict:
         self.calls.append(f"index:{stem}")
         self.indexed.add(stem)
-        return {"collection": sym_collection_for(stem), "indexed": True, "nodes": 1}
+        return {"collection": "sym_" + stem, "indexed": True, "nodes": 1}
 
     def resolve_symbol(self, collection: str, symbol: str) -> list[dict]:
         self.calls.append(f"resolve:{symbol}")

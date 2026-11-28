@@ -178,7 +178,10 @@ class _FakeInspection:
         self.root = root
 
     def list_projects(self):
-        return [{"collection": "sym_armaiti_api_develop", "project_id": None, "commit_sha": None}]
+        # Graphs belong to a project revision, never to the archive file name
+        # (project-scoped-graph-identity clause 14).
+        return [{"collection": "sym_armaiti_api_develop", "project_id": None, "commit_sha": None},
+                {"collection": "sym_snapshot_armaiti", "project_id": "armaiti", "commit_sha": None}]
 
     def resolve_symbol(self, collection, symbol):
         return [{"fqn": "App\\Models\\User", "kind": "class", "file": f"{self.root}/app/Models/User.php", "line": 4}]
@@ -195,7 +198,7 @@ def test_symbol_lookup_relativizes_paths_and_skips_excluded(monkeypatch, project
     import inspection.service as inspection
 
     monkeypatch.setattr(inspection, "inspection_service", lambda: _FakeInspection(project))
-    kwargs = {"filename": "armaiti-api-develop.zip"}
+    kwargs = {"filename": "armaiti-api-develop.zip", "project_id": "armaiti"}
 
     definition = _output(_run("code_symbol_lookup", {"symbol": "User"}, project, **kwargs))
     assert definition["items"] == [{"path": "app/Models/User.php", "line": 4, "kind": "class",

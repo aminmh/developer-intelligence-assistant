@@ -5,8 +5,8 @@ Two ingestion surfaces, one read surface:
     * Tier-2/3 file reads (skeleton / attributes / method) go straight to the
       PHP exporter — exact source, no indexing cost.
     * Tier-4 queries (resolve / references / implementations / call hierarchy)
-      run against the ``sym_<stem>`` symbol graph that ``index()`` builds once
-      per project. Graph reads are pure and safe to call repeatedly.
+      run against a revision's ``sym_snapshot_<key>`` symbol graph that
+      ``index()`` builds once per registered revision. Graph reads are pure and safe to call repeatedly.
 
 Honesty contract: graph queries return only facts present in the indexed
 project. A symbol that was never indexed resolves to an empty result — never a
@@ -34,13 +34,6 @@ from inspection.queries import SymbolGraphQuery
 
 logger = logging.getLogger(__name__)
 
-_SYM_PREFIX = "sym_"
-
-
-def sym_collection_for(stem: str) -> str:
-    """``sym_<stem>`` — sanitized for use as a Neo4j property value."""
-    clean = re.sub(r"[^A-Za-z0-9_]", "_", stem or "unnamed")
-    return f"{_SYM_PREFIX}{clean or 'unnamed'}"
 
 
 class InspectionService:
@@ -73,7 +66,7 @@ class InspectionService:
         exported: dict[str, list[dict[str, Any]]] | None = None,
         snapshot: Snapshot | None = None,
     ) -> dict[str, Any]:
-        """Export defs + refs and materialize the sym_<stem> symbol graph.
+        """Export defs + refs and materialize the revision's ``sym_snapshot_<key>`` graph.
 
         ``exclude`` = extra relative dir segments skipped by the exporter
         (e.g. ``["tests", "coverage", "stubs"]``) — callers decide; the
