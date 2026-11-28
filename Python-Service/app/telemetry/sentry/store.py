@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 from uuid import NAMESPACE_URL, uuid5
@@ -13,6 +13,9 @@ from uuid import NAMESPACE_URL, uuid5
 from telemetry.sentry.connection import store_path
 
 logger = logging.getLogger(__name__)
+
+# Consumers count an issue as recent when Sentry last saw it within this many days.
+RECENT_DAYS = 14
 
 _SYMBOLS_CYPHER = """
 UNWIND $data AS row
@@ -104,6 +107,36 @@ class SentryIssueStore:
         return [{"symbol_id": r["symbol_id"], "count": int(r["count"] or 0), "last_seen": r["last_seen"],
                  "issue_ids": sorted((r["issue_ids"] or "").split(","))[:50]} for r in rows]
 
+    def errors_by_symbol(self, project_id: str, symbol_ids: list[str] | None = None, *,
+                         days: int = RECENT_DAYS) -> dict[str, dict[str, Any]]:
+        """Clauses 30–31: issues seen in the last ``days`` per thrown-at symbol, across the project's revisions.
+
+        Symbol ids are canonical (stable across revisions), and each issue is one row per project, so an
+        issue counts once whichever revision its release resolved to.
+        """
+        since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        sql = ("SELECT symbol_id, issue_id, count, last_seen FROM sentry_issues "
+               "WHERE project_id=? AND symbol_id IS NOT NULL AND last_seen >= ?")
+        params: list[Any] = [project_id, since]
+        if symbol_ids is not None:
+            wanted = sorted({s for s in symbol_ids if s})
+            if not wanted:
+                return {}
+            sql += f" AND symbol_id IN ({','.join('?' * len(wanted))})"
+            params += wanted
+        out: dict[str, dict[str, Any]] = {}
+        with self._connect() as db:
+            for row in db.execute(sql, params).fetchall():
+                entry = out.setdefault(row["symbol_id"], {"issues": 0, "events": 0, "last_seen": None, "issue_ids": []})
+                entry["issues"] += 1
+                entry["events"] += int(row["count"] or 0)
+                if row["last_seen"] and (entry["last_seen"] is None or row["last_seen"] > entry["last_seen"]):
+                    entry["last_seen"] = row["last_seen"]
+                entry["issue_ids"].append(row["issue_id"])
+        for entry in out.values():
+            entry["issue_ids"] = sorted(entry["issue_ids"])[:20]
+        return out
+
     def cursor(self, project_id: str) -> str | None:
         with self._connect() as db:
             row = db.execute("SELECT last_seen FROM sentry_cursors WHERE project_id=?", (project_id,)).fetchone()
@@ -114,7 +147,6 @@ class SentryIssueStore:
             db.execute("INSERT INTO sentry_cursors (project_id, last_seen, updated_at) VALUES (?, ?, ?) "
                        "ON CONFLICT(project_id) DO UPDATE SET last_seen=excluded.last_seen, updated_at=excluded.updated_at",
                        (project_id, last_seen, _now()))
-
 
     def trace_cursor(self, project_id: str) -> str | None:
         with self._connect() as db:

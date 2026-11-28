@@ -979,6 +979,10 @@ def _project_runtime(project_id: str, snapshot: dict, registry) -> dict:
     telemetry = clickhouse.summary(project_id, revision_id, known_ids) if revision_id else clickhouse._empty(
         "This snapshot has no indexed revision ID yet."
     )
+    if revision_id and telemetry.get("available"):
+        from telemetry.sentry.spans import span_sources
+
+        telemetry["span_sources"] = span_sources(clickhouse, project_id, revision_id)
     if index_available and reference and revision_id:
         try:
             from inspection.graph import InspectionGraph

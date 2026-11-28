@@ -671,6 +671,17 @@ async def check_rule_impact(project_id: str, request: Request) -> dict:
         raise _rule_error(exc, "impact_check", project_id) from exc
 
 
+def _sentry_errors(project_id: str) -> dict[str, dict]:
+    """Recent Sentry issues per symbol; rule health stands without them (spec clause 33)."""
+    try:
+        from telemetry.sentry.store import SentryIssueStore
+
+        return SentryIssueStore().errors_by_symbol(project_id)
+    except Exception:  # noqa: BLE001 — informational
+        logger.warning("Sentry errors could not be read for rule health", exc_info=True)
+        return {}
+
+
 @router.get("/projects/{project_id}/rule-knowledge/runtime")
 async def get_rule_runtime(project_id: str, request: Request, revision_id: str = Query(...)) -> dict:
     _authorize(request)
@@ -684,7 +695,9 @@ async def get_rule_runtime(project_id: str, request: Request, revision_id: str =
             runtime = await run_in_threadpool(project_runtime_by_revision, project_id, revision_id, default_registry())
         except KeyError as exc:
             raise HTTPException(404, "The selected revision is not indexed.") from exc
-        return {"revision_id": revision_id, **runtime_health(project_id, runtime.get("telemetry") or runtime)}
+        sentry_errors = await run_in_threadpool(_sentry_errors, project_id)
+        return {"revision_id": revision_id, **runtime_health(project_id, runtime.get("telemetry") or runtime,
+                                                             sentry_errors=sentry_errors)}
     except Exception as exc:
         raise _rule_error(exc, "runtime", project_id) from exc
 

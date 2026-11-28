@@ -147,7 +147,35 @@ def run_impact(project_id: str, revision_id: str | None, args: dict[str, Any]) -
     except ImpactError as exc:
         raise ImpactRequestError(str(exc)) from exc
     _relativize(report, _source_root(project_id, head.revision_id))
+    _add_sentry_errors(report, _sentry_errors(project_id, [
+        row.get("canonical_symbol_id") for row in [*report.get("changed", []), *report.get("impacted", [])]]))
     return {"project_id": project_id, **report}
+
+
+def _sentry_errors(project_id: str, symbol_ids: list[str | None]) -> dict[str, dict[str, Any]] | None:
+    """Recent Sentry issues per canonical symbol, or None when the store cannot be read."""
+    try:
+        from telemetry.sentry.store import SentryIssueStore
+
+        return SentryIssueStore().errors_by_symbol(project_id, [s for s in symbol_ids if s])
+    except Exception:  # noqa: BLE001 — impact stands without Sentry evidence
+        return None
+
+
+def _add_sentry_errors(report: dict[str, Any], errors: dict[str, dict[str, Any]] | None) -> None:
+    """Flag changed and impacted symbols with recently reported Sentry errors (Sentry spec clause 31)."""
+    if errors is None:
+        report["sentry"] = {"available": False}
+        return
+    from telemetry.sentry.store import RECENT_DAYS
+
+    flagged = 0
+    for row in [*report.get("changed", []), *report.get("impacted", [])]:
+        found = errors.get(row.get("canonical_symbol_id") or "")
+        if found:
+            row["sentry_errors"] = found
+            flagged += 1
+    report["sentry"] = {"available": True, "window_days": RECENT_DAYS, "symbols_with_errors": flagged}
 
 
 # --- paths --------------------------------------------------------------------------------------------

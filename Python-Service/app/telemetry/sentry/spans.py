@@ -277,3 +277,24 @@ class SpanWriter:
 
 def hour_of(row: dict[str, Any]) -> str:
     return row["Timestamp"][:13] + ":00:00"
+
+
+def span_sources(client: Any, project_id: str, revision_id: str) -> dict[str, int] | None:
+    """Clause 32: how many of a revision's eligible spans came from the collector and from Sentry.
+
+    Read from the raw span table, so it covers the sampled-span retention window, not older rollups.
+    None when the table cannot be read.
+    """
+    from telemetry.span_schema import SPAN_SCOPE
+
+    try:
+        rows = client.rows(
+            f"SELECT ResourceAttributes['indexer.source'] = 'sentry' AS sentry, count() AS spans "
+            f"FROM `{client.database}`.`{client.table}` WHERE {SPAN_SCOPE} GROUP BY sentry",
+            project_id, revision_id)
+    except Exception:  # noqa: BLE001 — the label is informational
+        return None
+    counts = {"collector": 0, "sentry": 0}
+    for row in rows:
+        counts["sentry" if int(row.get("sentry") or 0) else "collector"] += int(row.get("spans") or 0)
+    return counts
