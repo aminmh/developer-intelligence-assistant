@@ -1096,7 +1096,7 @@ def delete_or_cancel_performance_run(project_id: str, run_id: str, request: Requ
     store = PerformanceStore()
     job = store.job(user_id, project_id, run_id)
     if job is not None and job["state"] == "running":
-        return {"cancelling": cancel_job(job)}
+        return {"cancelling": cancel_job(job, store.run_store)}
     if not store.delete_run(user_id, project_id, run_id) and job is None:
         raise HTTPException(404, "Performance run was not found.")
     return {"deleted": True}

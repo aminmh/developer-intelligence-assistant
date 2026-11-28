@@ -11,6 +11,21 @@ from typing import Any
 from uuid import uuid4
 
 from regression.model import STATES, new_report
+from runs.model import REGRESSION_REPLAY, SUCCEEDED
+from runs.store import RunBusy, RunStore
+
+
+_INTERRUPTED = "The API restarted before this finished. Run it again."
+
+
+def on_checks_interrupted(_runs: list[dict[str, Any]]) -> int:
+    """Startup recovery handler (.archcore/runs/analysis-run-store.spec.md clauses 11–12)."""
+    return RegressionStore().fail_interrupted_checks()
+
+
+def on_replays_interrupted(_runs: list[dict[str, Any]]) -> int:
+    """Startup recovery handler (.archcore/runs/analysis-run-store.spec.md clauses 11–12)."""
+    return RegressionStore().fail_interrupted_replays()
 
 
 class CheckNotFound(LookupError):
@@ -33,6 +48,9 @@ class RegressionStore:
     def __init__(self, path: Path | str | None = None):
         self.path = Path(path) if path else _default_path()
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        # Lifecycle (claims, limits, restart recovery) lives in the shared run store next to
+        # this database (.archcore/runs/analysis-run-store.spec.md).
+        self.run_store = RunStore(self.path.with_name("runs.sqlite"))
         with self._connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS regression_checks (
                 check_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, base_revision_id TEXT NOT NULL,
@@ -62,8 +80,8 @@ class RegressionStore:
                 "state": row["state"], "error": row["error"], "report": json.loads(row["report_json"])}
 
     def create(self, project_id: str, base_revision_id: str, candidate_revision_id: str,
-               created_by: str | None = None) -> dict[str, Any]:
-        check_id = "rc_" + uuid4().hex
+               created_by: str | None = None, check_id: str | None = None) -> dict[str, Any]:
+        check_id = check_id or "rc_" + uuid4().hex
         now = _now()
         report = new_report(check_id, project_id, base_revision_id, candidate_revision_id)
         with self._connect() as db:
@@ -98,16 +116,24 @@ class RegressionStore:
                        "WHERE check_id=? AND project_id=?",
                        (state, error, json.dumps(report if report is not None else current["report"]), _now(),
                         check_id, project_id))
+        if state in ("done", "failed"):  # a no-op for a check whose run already finished
+            self.run_store.finish(check_id, SUCCEEDED if state == "done" else "failed", error=error)
         return self.get(project_id, check_id)
 
-    def fail_interrupted(self) -> int:
-        """Checks and replay runs left pending or running by a stopped API can never finish; mark them failed."""
-        message = "The API restarted before this finished. Run it again."
+    def fail_interrupted_checks(self) -> int:
+        """Checks left pending or running by a stopped API can never finish; mark them failed."""
         with self._connect() as db:
-            runs = db.execute("UPDATE regression_runs SET state='failed', error=?, finished_at=? WHERE state='running'",
-                              (message, _now())).rowcount
-            return runs + db.execute("UPDATE regression_checks SET state='failed', error=?, updated_at=? "
-                                     "WHERE state IN ('pending', 'running')", (message, _now())).rowcount
+            return db.execute("UPDATE regression_checks SET state='failed', error=?, updated_at=? "
+                              "WHERE state IN ('pending', 'running')", (_INTERRUPTED, _now())).rowcount
+
+    def fail_interrupted_replays(self) -> int:
+        """Replay runs left running by a stopped API can never finish; mark them failed."""
+        with self._connect() as db:
+            return db.execute("UPDATE regression_runs SET state='failed', error=?, finished_at=? WHERE state='running'",
+                              (_INTERRUPTED, _now())).rowcount
+
+    def fail_interrupted(self) -> int:
+        return self.fail_interrupted_replays() + self.fail_interrupted_checks()
 
     # --- probes (clause 12) ----------------------------------------------------------------------------
 
@@ -151,18 +177,16 @@ class RegressionStore:
 
     def claim_run(self, project_id: str, check_id: str, kind: str, target_id: str) -> dict[str, Any]:
         """Register a running replay; one per project at a time (RuntimeError names the active run)."""
-        from uuid import uuid4
-
         if kind not in ("baseline", "candidate"):
             raise ValueError("kind must be baseline or candidate.")
         self.get(project_id, check_id)
         run_id = str(uuid4())  # UUID-shaped: the collector keeps only such benchmark ids on spans
+        try:
+            self.run_store.claim(run_id, REGRESSION_REPLAY, project_id, limits=[(f"regression:replay:{project_id}", 1)],
+                            detail=f"{kind} replay of {check_id}")
+        except RunBusy as exc:
+            raise RuntimeError(exc.active_run_id or "") from exc
         with self._connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            active = db.execute("SELECT run_id FROM regression_runs WHERE project_id=? AND state='running'",
-                                (project_id,)).fetchone()
-            if active:
-                raise RuntimeError(active["run_id"])
             db.execute("INSERT INTO regression_runs (run_id, check_id, project_id, kind, target_id, state, created_at, "
                        "finished_at, error, summary_json) VALUES (?, ?, ?, ?, ?, 'running', ?, NULL, NULL, '{}')",
                        (run_id, check_id, project_id, kind, target_id, _now()))
@@ -176,6 +200,7 @@ class RegressionStore:
             db.execute("UPDATE regression_runs SET state=?, finished_at=?, error=?, summary_json=? "
                        "WHERE run_id=? AND project_id=?",
                        (state, _now(), error, json.dumps(summary or {}), run_id, project_id))
+        self.run_store.finish(run_id, SUCCEEDED if state == "completed" else "failed", error=error)
         return self.get_run(project_id, run_id)
 
     def get_run(self, project_id: str, run_id: str) -> dict[str, Any]:

@@ -308,8 +308,13 @@ class PerformanceStore:
     """Project-scoped target profiles, background run state, and immutable run reports."""
 
     def __init__(self, path: Path | None = None):
+        from runs.store import RunStore
+
         self.path = path or _store_path()
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        # Claims, limits, ports, cancel requests and restart recovery live in the shared run
+        # store next to this database (.archcore/runs/analysis-run-store.spec.md).
+        self.run_store = RunStore(self.path.with_name("runs.sqlite"))
         with self._connect() as db:
             table = db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='performance_targets'").fetchone()
             if table and "project_id" not in table["sql"]:
@@ -401,19 +406,25 @@ class PerformanceStore:
 
     # background runs
     def claim_run(self, user_id: str, project_id: str, target_id: str, expected_seconds: int, summary: dict) -> tuple[str, int]:
-        """Register a running benchmark, enforcing the per-user and global limits."""
+        """Register a running benchmark, enforcing the per-user and global limits; the k6 port is its run slot."""
+        from runs.model import PERFORMANCE
+        from runs.store import RunBusy
+
         user_key = self._user_key(user_id)
+        run_id = str(uuid4())
+        user_limit = f"performance:user:{user_key}"
+        try:
+            run = self.run_store.claim(run_id, PERFORMANCE, project_id,
+                                       limits=[(user_limit, MAX_ACTIVE_RUNS_PER_USER), ("performance", MAX_ACTIVE_RUNS)],
+                                       slots=K6_API_PORTS, owner_sub=user_key,
+                                       revision_id=(summary or {}).get("revision_id"))
+        except RunBusy as exc:
+            if exc.key == user_limit:
+                raise PerformanceBusy("You already have a benchmark running. Wait for it or cancel it first.",
+                                      exc.active_run_id) from exc
+            raise PerformanceBusy("The maximum number of concurrent benchmarks is running. Retry when one finishes.") from exc
+        port = run["slot"]
         with self._connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            active = db.execute("SELECT run_id, user_key, port FROM performance_jobs WHERE state='running'").fetchall()
-            mine = [row for row in active if row["user_key"] == user_key]
-            if len(mine) >= MAX_ACTIVE_RUNS_PER_USER:
-                raise PerformanceBusy("You already have a benchmark running. Wait for it or cancel it first.", mine[0]["run_id"])
-            if len(active) >= MAX_ACTIVE_RUNS:
-                raise PerformanceBusy("The maximum number of concurrent benchmarks is running. Retry when one finishes.")
-            used = {row["port"] for row in active}
-            port = next(port for port in K6_API_PORTS if port not in used)
-            run_id = str(uuid4())
             db.execute("""INSERT INTO performance_jobs (run_id,user_key,project_id,target_id,state,port,started_at,expected_seconds,summary_json)
                 VALUES(?,?,?,?,?,?,?,?,?)""", (run_id, user_key, project_id, target_id, "running", port, _now(),
                                                expected_seconds, json.dumps(summary, separators=(",", ":"))))
@@ -423,6 +434,11 @@ class PerformanceStore:
         with self._connect() as db:
             db.execute("UPDATE performance_jobs SET state=?, finished_at=?, error=? WHERE run_id=?",
                        (state, _now(), (error or None) and error[:500], run_id))
+        if state == "completed":
+            outcome = "cancelled" if self.run_store.is_cancel_requested(run_id) else "succeeded"
+        else:
+            outcome = "failed"
+        self.run_store.finish(run_id, outcome, error=error)
 
     def job(self, user_id: str, project_id: str, run_id: str) -> dict | None:
         with self._connect() as db:
@@ -712,20 +728,27 @@ def live_progress(job: dict) -> dict:
     return progress
 
 
-def cancel_job(job: dict) -> bool:
-    """Ask k6 to stop; it still writes the summary, which is saved as a cancelled partial run."""
+def cancel_job(job: dict, run_store: Any = None) -> bool:
+    """Ask k6 to stop; it still writes the summary, which is saved as a cancelled partial run.
+
+    The request is recorded on the shared run, so it survives a restart and other processes see it
+    (.archcore/runs/analysis-run-store.spec.md clause 9).
+    """
     if job.get("state") != "running" or not job.get("port"):
         return False
+    from runs.store import default_store
+
+    (run_store or default_store()).request_cancel(job["run_id"])
     try:
         _k6_api(job["port"], "/v1/status", {"data": {"type": "status", "id": "default", "attributes": {"stopped": True}}}, "PATCH")
     except (URLError, OSError, ValueError):
-        _CANCELLED.add(job["run_id"])
-        return True
-    _CANCELLED.add(job["run_id"])
+        pass
     return True
 
 
-_CANCELLED: set[str] = set()
+def on_runs_interrupted(_runs: list[dict]) -> int:
+    """Startup recovery handler (.archcore/runs/analysis-run-store.spec.md clauses 11–12)."""
+    return PerformanceStore().recover_interrupted()
 
 
 def interpret_output(output: dict, routes: list[dict], *, cancelled: bool = False,
@@ -797,12 +820,17 @@ def _run_k6(script: str, port: int, timeout: int) -> subprocess.CompletedProcess
 
 
 def execute_run(run_id: str, port: int, target: dict, routes: list[dict], workload: dict, auth: dict,
-                pinned_address: str | None, runner: Callable[[str, int, int], Any] = _run_k6) -> dict:
+                pinned_address: str | None, runner: Callable[[str, int, int], Any] = _run_k6,
+                cancel_requested: Callable[[str], bool] | None = None) -> dict:
     """Run k6 synchronously and turn its summary into report fields (no persistence)."""
     script = build_script(target["origin"], [route["path"] for route in routes], workload, auth,
                           thresholds=target.get("thresholds"), pinned_address=pinned_address, run_id=run_id)
     completed = runner(script, port, expected_seconds(workload) + 60)
-    cancelled = run_id in _CANCELLED
+    if cancel_requested is None:
+        from runs.store import default_store
+
+        cancel_requested = default_store().is_cancel_requested
+    cancelled = cancel_requested(run_id)
     # k6 exits 99 when a threshold (budget) fails; the summary is still complete and is reported.
     try:
         output = json.loads(completed.stdout.decode("utf-8").strip() or "{}")
@@ -843,7 +871,8 @@ def start_run(store: PerformanceStore, user_id: str, project_id: str, target: di
 
     def work() -> None:
         try:
-            measured = execute_run(run_id, port, {**target, "origin": origin}, routes, workload, auth, pinned, runner)
+            measured = execute_run(run_id, port, {**target, "origin": origin}, routes, workload, auth, pinned, runner,
+                                   cancel_requested=store.run_store.is_cancel_requested)
             store.save_run(user_id, project_id, {
                 "run_id": run_id, "project_id": project_id, "state": "completed", "created_at": created_at,
                 "finished_at": _now(), "target_id": target["target_id"], "target_name": target.get("name") or origin,
@@ -859,8 +888,6 @@ def start_run(store: PerformanceStore, user_id: str, project_id: str, target: di
         except Exception as exc:  # never leak details; keep the job from staying "running"
             logger.error("code_quality_performance_failed project=%s error_type=%s", project_id, type(exc).__name__)
             store.finish_job(run_id, "failed", "The benchmark failed unexpectedly. Check the API logs and retry.")
-        finally:
-            _CANCELLED.discard(run_id)
 
     if background:
         threading.Thread(target=work, name=f"benchmark-{run_id[:8]}", daemon=True).start()

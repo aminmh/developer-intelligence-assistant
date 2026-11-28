@@ -218,11 +218,17 @@ async def lifespan(app: FastAPI):
 
     try:
         # Benchmarks run in API threads: none survive a restart, and their k6 scripts may hold secrets.
-        from code_quality.performance import PerformanceStore, cleanup_stale_scripts
+        from code_quality.performance import cleanup_stale_scripts
         cleanup_stale_scripts()
-        PerformanceStore().recover_interrupted()
     except Exception as exc:  # noqa: BLE001 — never block API startup on benchmark housekeeping
         logging.getLogger(__name__).warning("performance_startup_cleanup_failed error_type=%s", type(exc).__name__)
+    try:
+        # Background runs live in API threads, so none survive a restart: fail them once, here,
+        # for every feature (.archcore/runs/analysis-run-store.spec.md clauses 10–12).
+        from runs.store import default_store
+        default_store().recover_interrupted()
+    except Exception as exc:  # noqa: BLE001 — never block API startup on run recovery (F2)
+        logging.getLogger(__name__).warning("run_recovery_failed error_type=%s", type(exc).__name__)
     telemetry_task = asyncio.create_task(telemetry_jobs())
     try:
         if Path(settings.report_path).is_file():
@@ -336,6 +342,8 @@ from routers.api_contracts import router as api_contracts_router  # noqa: E402 �
 app.include_router(api_contracts_router)
 from routers.frontend import router as frontend_router  # noqa: E402 — after app exists
 app.include_router(frontend_router)
+from runs.http import router as runs_router  # noqa: E402 — after app exists
+app.include_router(runs_router)
 
 app.add_middleware(
     CORSMiddleware,

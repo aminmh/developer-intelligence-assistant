@@ -309,14 +309,30 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
 def start_static(project_id: str, base_revision_id: Any, candidate_revision_id: Any, *,
                  created_by: str | None = None, store: RegressionStore | None = None,
                  runner: Callable[..., Any] | None = None, background: bool = True) -> dict[str, Any]:
-    """Create a check and run its static part; one active check per project (409 otherwise)."""
+    """Create a check and run its static part; one active check per project (409 otherwise).
+
+    The limit is claimed in the shared run store in one transaction, so two requests that
+    arrive together cannot both start a check (.archcore/runs/analysis-run-store.spec.md clause 1).
+    """
     import threading
+    from uuid import uuid4
+
+    from runs.model import REGRESSION_CHECK
+    from runs.store import RunBusy
 
     store = store or RegressionStore()
-    active = [c for c in store.list(project_id) if c["state"] in ("pending", "running")]
-    if active:
-        raise RegressionBusy(active[0]["check_id"])
-    check = create_check(project_id, base_revision_id, candidate_revision_id, created_by=created_by, store=store)
+    resolve_pair(project_id, base_revision_id, candidate_revision_id, None)
+    check_id = "rc_" + uuid4().hex
+    try:
+        store.run_store.claim(check_id, REGRESSION_CHECK, project_id, limits=[(f"regression:check:{project_id}", 1)],
+                         revision_id=candidate_revision_id, base_revision_id=base_revision_id, owner_sub=created_by)
+    except RunBusy as exc:
+        raise RegressionBusy(exc.active_run_id or "") from exc
+    try:
+        check = store.create(project_id, base_revision_id, candidate_revision_id, created_by, check_id=check_id)
+    except Exception as exc:
+        store.run_store.finish(check_id, "failed", error=f"{type(exc).__name__}: {exc}")
+        raise
     runner = runner or run_static
     if background:
         threading.Thread(target=runner, args=(project_id, check["check_id"]), kwargs={"store": store},
