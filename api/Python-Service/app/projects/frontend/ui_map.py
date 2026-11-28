@@ -26,7 +26,7 @@ from projects.frontend.parsing import (
     parse_file, string_value, text, unwrap, walk,
 )
 
-EXTRACTOR_VERSION = 3
+EXTRACTOR_VERSION = 7
 MAX_FILES = 5000
 MAX_FILE_BYTES = 1_000_000
 MAX_ITEMS = 5000
@@ -134,6 +134,10 @@ def _collect_imports(parsed: Parsed, facts: _File) -> None:
                 names = [text(n, parsed.source) for n in walk(node) if n.type == "identifier"]
                 facts.imports.setdefault(specifier, []).extend(names)
         elif node.type in ("lexical_declaration", "variable_declaration", "export_statement"):
+            source_node = field(node, "source") if node.type == "export_statement" else None
+            reexport = string_value(source_node, parsed.source) if source_node is not None else None
+            if reexport:                                  # `export * from './x'`: barrels link a path alias to the module
+                facts.imports.setdefault(reexport, [])
             for declarator in walk(node):
                 if declarator.type != "variable_declarator":
                     continue
@@ -285,7 +289,7 @@ def _route_objects(array: Any, parsed: Parsed, prefix: str, seen: set[int]) -> l
             continue
         full = _join_route(prefix, path or "")
         target = next((pairs[key] for key in ("component", "Component", "element", "loadComponent", "lazy") if key in pairs), None)
-        route = {"path": full, "line": parsed.line(element), "kind": "config", "children_module": None,
+        route = {"path": full, "segment": path or "", "group": array.id, "line": parsed.line(element), "kind": "config", "children_module": None,
                  "redirect": string_value(unwrap(pairs.get("redirectTo") or pairs.get("redirect")), parsed.source),
                  **_route_component(target, parsed)}
         if "loadChildren" in pairs:
@@ -467,10 +471,16 @@ class _Resolver:
     def __init__(self, app_root: Path, files: set[str]) -> None:
         self.files = files
         self.aliases: list[tuple[str, str]] = []
-        for config in ("tsconfig.json", "tsconfig.app.json", "jsconfig.json"):
+        self.exact: dict[str, str] = {}
+        self.bases: list[str] = []
+        for config in ("tsconfig.json", "tsconfig.base.json", "tsconfig.app.json", "jsconfig.json"):
             options = _read_json(app_root / config).get("compilerOptions") or {}
             base = str(options.get("baseUrl") or ".").strip("./")
+            if options.get("baseUrl") is not None and base not in self.bases:
+                self.bases.append(base)
             for pattern, targets in (options.get("paths") or {}).items():
+                if isinstance(targets, list) and targets and "*" not in pattern and "*" not in str(targets[0]):
+                    self.exact.setdefault(pattern, posixpath.normpath(posixpath.join(base, str(targets[0]))).strip("./"))
                 if isinstance(targets, list) and targets and pattern.endswith("/*") and str(targets[0]).endswith("/*"):
                     target = posixpath.normpath(posixpath.join(base, str(targets[0])[:-2])).strip("./")
                     self.aliases.append((pattern[:-1], f"{target}/" if target else ""))
@@ -492,11 +502,19 @@ class _Resolver:
     def resolve(self, specifier: str, importer: str) -> str | None:
         if specifier.startswith("."):
             return self._existing(posixpath.join(posixpath.dirname(importer), specifier))
+        if specifier in self.exact:
+            found = self._existing(self.exact[specifier])
+            if found:
+                return found
         for prefix, target in self.aliases:
             if specifier.startswith(prefix):
                 found = self._existing(target + specifier[len(prefix):])
                 if found:
                     return found
+        for base in self.bases:                      # `import('libs/x/x.module')` is relative to baseUrl
+            found = self._existing(posixpath.join(base, specifier))
+            if found:
+                return found
         return None
 
 
@@ -519,6 +537,56 @@ def _vue_component_name(path: str) -> str:
     if stem.lower() == "index":
         stem = Path(path).parent.name or stem
     return _pascal(stem)
+
+
+def _segments_match(pattern: str, target: str) -> bool:
+    left, right = pattern.strip("/").split("/"), target.strip("/").split("/")
+    return len(left) == len(right) and all(a == b or a.startswith(":") or b.startswith(":") for a, b in zip(left, right))
+
+
+def _resolve_redirects(routes: list[dict[str, Any]]) -> None:
+    """Give each redirect its absolute target path and the component it finally lands on.
+
+    Sets ``redirect_to``, ``redirect_component_id`` and ``redirect_shadowed``. Angular resolves a relative
+    ``redirectTo`` against the route's parent, and uses the first route that matches a path, so a redirect after
+    a component route of the same path in the same list never applies.
+    """
+    landing: list[dict[str, Any]] = [route for route in routes if route.get("component_id")]
+    redirects = [route for route in routes if route.get("redirect") is not None and not route.get("component_id")]
+
+    def land(path: str) -> dict[str, Any] | None:
+        return next((route for route in landing if _segments_match(route["path"], path)), None)
+
+    def target_of(route: dict[str, Any]) -> str:
+        redirect = route["redirect"]
+        if redirect.startswith("/"):
+            return _join_route("", redirect)
+        own, segment = route["path"], (route.get("segment") or "").strip("/")
+        parent = own[: -len(segment)].rstrip("/") if segment and own.endswith(segment) else own
+        return _join_route(parent, redirect)
+
+    for route in routes:
+        route["redirect_to"] = route["redirect_component_id"] = None
+        route["redirect_shadowed"] = False
+    for route in redirects:
+        shadow = next((other for other in landing if other["path"] == route["path"]
+                       and route.get("group") is not None and other.get("group") == route["group"]
+                       and other["line"] < route["line"]), None)
+        if shadow is not None:
+            route["redirect_shadowed"] = True
+            route["redirect_component_id"] = shadow["component_id"]
+            continue
+        target = target_of(route)
+        route["redirect_to"] = target
+        for _hop in range(5):
+            found = land(target)
+            if found is not None:
+                route["redirect_component_id"] = found["component_id"]
+                break
+            nxt = next((item for item in redirects if _segments_match(item["path"], target) and item is not route), None)
+            if nxt is None or nxt["redirect"] is None:
+                break
+            target = target_of(nxt)
 
 
 def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -666,31 +734,80 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
     # Routes: configured lists first, then file-based ones.
     routes: list[dict[str, Any]] = []
     pending = [(path, "", route_list) for path, entry in facts.items() for _line, route_list in entry.route_lists]
-    lazy_children: dict[str, str] = {}
+    route_files = {path for path, _prefix, _list in pending}
+
+    def routing_files(module_file: str) -> list[str]:
+        """The files with route lists a lazily loaded module brings in: itself or its routing module(s)."""
+        if module_file in route_files:
+            return [module_file]
+        found: list[str] = []
+        frontier, seen_files = [module_file], {module_file}
+        for _depth in range(3):
+            following: list[str] = []
+            for current in frontier:
+                for target in imports.get(current, []):
+                    if target in seen_files:
+                        continue
+                    seen_files.add(target)
+                    if target in route_files:
+                        found.append(target)
+                    else:
+                        following.append(target)
+            frontier = following
+            if found:
+                break
+        return found
+
+    # Every path prefix each route file is mounted under. A lazily loaded module's routes are relative to the
+    # route that loads it, and that route may itself sit under another lazy module.
+    mounted: dict[str, set[str]] = {}
+    lazy_targets: set[str] = set()
     for path, _prefix, route_list in pending:
         for route in route_list:
             if route.get("children_module"):
                 target = resolver.resolve(route["children_module"], path)
                 if target:
-                    lazy_children[target] = route["path"]
+                    lazy_targets.update(routing_files(target))
+    work = [(path, "") for path in route_files if path not in lazy_targets]
+    visited: set[tuple[str, str]] = set()
+    while work and len(visited) < 5000:
+        path, prefix = work.pop()
+        if (path, prefix) in visited:
+            continue
+        visited.add((path, prefix))
+        mounted.setdefault(path, set()).add(prefix)
+        for _p, _pf, route_list in (item for item in pending if item[0] == path):
+            for route in route_list:
+                if route.get("children_module"):
+                    target = resolver.resolve(route["children_module"], path)
+                    for child_file in (routing_files(target) if target else []):
+                        work.append((child_file, _join_route(prefix, route["path"].lstrip("/")) if prefix else route["path"]))
+    for path in route_files:
+        mounted.setdefault(path, {""})
+
     for path, _prefix, route_list in pending:
-        prefix = lazy_children.get(path, "")
-        for route in route_list:
-            target_file = resolver.resolve(route["module"], path) if route.get("module") else None
-            component = None
-            if route.get("component"):
-                component = next((c for c in by_file.get(target_file or "", []) if c["name"] == route["component"]), None) \
-                    or pick(route["component"], path)
-            elif target_file and len(by_file.get(target_file, [])) == 1:
-                component = by_file[target_file][0]
-            routes.append({
-                "path": _join_route(prefix, route["path"].lstrip("/")) if prefix else route["path"],
-                "component": component["name"] if component else route.get("component"),
-                "component_id": component["id"] if component else None,
-                "file": component["file"] if component else target_file,
-                "source_file": path, "line": route["line"], "kind": route["kind"], "lazy": bool(route.get("lazy")),
-                "redirect": route.get("redirect"),
-            })
+        for prefix in sorted(mounted[path]):
+            for route in route_list:
+                target_file = resolver.resolve(route["module"], path) if route.get("module") else None
+                if route.get("children_module"):
+                    loaded = resolver.resolve(route["children_module"], path)
+                    if loaded and routing_files(loaded):
+                        continue                         # a container: its own routes are listed with this path as prefix
+                component = None
+                if route.get("component"):
+                    component = next((c for c in by_file.get(target_file or "", []) if c["name"] == route["component"]), None) \
+                        or pick(route["component"], path)
+                elif target_file and len(by_file.get(target_file, [])) == 1:
+                    component = by_file[target_file][0]
+                routes.append({
+                    "path": _join_route(prefix, route["path"].lstrip("/")) if prefix else route["path"],
+                    "component": component["name"] if component else route.get("component"),
+                    "component_id": component["id"] if component else None,
+                    "file": component["file"] if component else target_file,
+                    "source_file": path, "line": route["line"], "kind": route["kind"], "lazy": bool(route.get("lazy")),
+                    "redirect": route.get("redirect"), "segment": route.get("segment") or "",
+                    "group": f"{path}:{route['group']}" if route.get("group") is not None else None,
+                })
     if app.get("meta_framework"):
         for route in _file_routes(paths, app):
             page = by_file.get(route["file"], [])
@@ -698,6 +815,7 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
                            "component": page[0]["name"] if page else None,
                            "component_id": page[0]["id"] if page else None})
     routes.sort(key=lambda route: (route["path"], route["source_file"], route["line"]))
+    _resolve_redirects(routes)
 
     if app.get("inertia") and not routes:
         notes.append("This application uses Inertia: the back end chooses which page to render, "

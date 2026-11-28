@@ -3,6 +3,7 @@
 export interface UiRoute {
   path: string; component: string | null; component_id: string | null; file: string | null;
   source_file: string; line: number; kind: 'config' | 'file'; lazy: boolean; redirect: string | null;
+  redirect_to?: string | null; redirect_component_id?: string | null; redirect_shadowed?: boolean;
 }
 export interface UiComponent {
   id: string; name: string; kind: string; file: string; line: number; selector?: string | null;
