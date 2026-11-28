@@ -59,8 +59,11 @@ def remove_revision(project_id: str, revision_id: str) -> bool:
                         models.FieldCondition(key="project_id", match=models.MatchValue(value=project_id)),
                         models.FieldCondition(key="revision_id", match=models.MatchValue(value=revision_id)),
                     ])
+                    # The revision's own collections: vectors and saved-analysis knowledge
+                    # (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 12).
+                    owned = (snapshot.collection, "knowledge_" + snapshot.collection)
                     for name in names:
-                        if name == snapshot.collection or re.fullmatch(re.escape(snapshot.collection) + r"_cohere_[0-9a-f]{32}", name):
+                        if any(name == base or re.fullmatch(re.escape(base) + r"_cohere_[0-9a-f]{32}", name) for base in owned):
                             qdrant.delete_collection(name)
                         else:
                             qdrant.delete(collection_name=name, points_selector=models.FilterSelector(filter=vector_filter), wait=True)
@@ -68,7 +71,8 @@ def remove_revision(project_id: str, revision_id: str) -> bool:
                     store = graph._get_graph_store()
                     if store is None:
                         raise RuntimeError("Neo4j is unavailable")
-                    _delete_graph_in_batches(store, [snapshot.collection, "sym_" + snapshot.collection], project_id, revision_id)
+                    _delete_graph_in_batches(store, [snapshot.collection, "sym_" + snapshot.collection,
+                                                     "knowledge_" + snapshot.collection], project_id, revision_id)
 
                     try:
                         _remove_runtime(project_id, revision_id)

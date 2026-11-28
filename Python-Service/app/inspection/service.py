@@ -82,11 +82,12 @@ class InspectionService:
         Returns counts; ``indexed`` False when Neo4j is unreachable (export
         already happened — re-callable once the store is back).
         """
-        collection = sym_collection_for(stem)
-        if snapshot is None and collection.startswith("sym_snapshot_"):
-            raise ValueError("Snapshot collections require explicit snapshot indexing")
-        if snapshot is not None:
-            collection = "sym_" + snapshot.collection
+        if snapshot is None:
+            # Symbol graphs belong to one registered revision; filename-keyed
+            # sym_<stem> graphs are retired
+            # (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 8).
+            raise ValueError("Symbol graphs are built only for a registered project revision")
+        collection = "sym_" + snapshot.collection
         if exported is not None:
             payload = exported
         else:

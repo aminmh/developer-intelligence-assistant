@@ -21,9 +21,9 @@ class FakeInspection:
     def __init__(self) -> None:
         self.calls: list[tuple] = []
 
-    def index(self, project_dir: str, stem: str, exclude: list[str] | None = None) -> dict:
-        self.calls.append(("index", project_dir, stem))
-        return {"collection": sym_collection_for(stem), "indexed": True, "nodes": 3}
+    def index(self, project_dir: str, stem: str, exclude: list[str] | None = None, snapshot=None) -> dict:
+        self.calls.append(("index", project_dir, stem, snapshot))
+        return {"collection": "sym_" + snapshot.collection, "indexed": True, "nodes": 3}
 
     def skeleton(self, file_path: str) -> dict:
         self.calls.append(("skeleton", file_path))
@@ -78,23 +78,41 @@ class TestHttpEndpoints:
             {"search": "comment", "kind": "class", "file": "Services", "offset": 20, "limit": 50},
         )
 
-    def test_index_validates(self, monkeypatch):
+    def test_index_builds_only_a_registered_revision_graph(self, monkeypatch, tmp_path):
+        import hashlib
+
+        from telemetry.registry import SnapshotRegistry
+        from telemetry.snapshot import Snapshot
+
+        registry = SnapshotRegistry(tmp_path)
+        monkeypatch.setattr("telemetry.registry.default_registry", lambda: registry)
+        snapshot = Snapshot("shop", None, hashlib.sha256(b"shop").hexdigest())
+        registry.register(snapshot)
+        revision_id = registry.get("shop", snapshot.reference)["revision_id"]
         fake = FakeInspection()
         monkeypatch.setattr(http_mod, "_service", lambda: fake)
-        out = inspect_index({"project_dir": "/p", "stem": "Shop"})
-        assert out["indexed"] is True
-        assert fake.calls == [("index", "/p", "Shop")]
+        out = inspect_index({"project_dir": "/p", "project_id": "shop", "revision_id": revision_id})
+        assert out["collection"] == "sym_" + snapshot.collection
+        assert fake.calls[0][3].collection == snapshot.collection
+        try:
+            inspect_index({"project_dir": "/p", "project_id": "shop", "revision_id": "rev_" + "0" * 32})
+        except Exception as exc:  # noqa: BLE001 — HTTPException duck check
+            assert exc.status_code == 404
+        else:  # pragma: no cover
+            raise AssertionError("expected HTTPException")
 
     def test_missing_field_400(self, monkeypatch):
         fake = FakeInspection()
         monkeypatch.setattr(http_mod, "_service", lambda: fake)
-        try:
-            inspect_index({"stem": "Shop"})
-        except Exception as exc:  # noqa: BLE001 — HTTPException duck check
-            assert exc.__class__.__name__ == "HTTPException"
-            assert exc.status_code == 400
-        else:  # pragma: no cover
-            raise AssertionError("expected HTTPException")
+        for body in ({"stem": "Shop"}, {"project_dir": "/p", "stem": "Shop"}):
+            try:
+                inspect_index(body)
+            except Exception as exc:  # noqa: BLE001 — HTTPException duck check
+                assert exc.__class__.__name__ == "HTTPException"
+                assert exc.status_code == 400
+            else:  # pragma: no cover
+                raise AssertionError("expected HTTPException")
+        assert fake.calls == []
 
     def test_collection_from_stem(self, monkeypatch):
         fake = FakeInspection()
@@ -174,7 +192,7 @@ def _result(file: str, cls: str, name: str) -> dict:
 
 class TestAutoGrounding:
     def test_no_results_none(self):
-        assert auto_mod.build_inspection_grounding([], "/p", "S") is None
+        assert auto_mod.build_inspection_grounding([], "/p", "sym_snapshot_s") is None
 
     def test_grounding_lines_and_budget(self):
         fake = FakeAutoService()
@@ -183,7 +201,7 @@ class TestAutoGrounding:
             _result("src/Http/PayController.php", "App\\Http\\PayController", "store"),
         ]
         md = auto_mod.build_inspection_grounding(
-            results, "/p", "S", service=fake  # type: ignore[arg-type]
+            results, "/p", "sym_snapshot_s", service=fake  # type: ignore[arg-type]
         )
         assert md and md.startswith("Symbol graph inspection")
         assert "App\\Pay\\Charge::run" in md
@@ -195,18 +213,16 @@ class TestAutoGrounding:
     def test_candidate_without_symbol_skipped(self):
         fake = FakeAutoService()
         md = auto_mod.build_inspection_grounding(
-            [_result("src/X.php", "No\\Match", "zap")], "/p", "S", service=fake
+            [_result("src/X.php", "No\\Match", "zap")], "/p", "sym_snapshot_s", service=fake
         )
         assert md is None  # nothing resolvable → honest None
 
-    def test_index_failure_none(self):
-        class Failing(FakeAutoService):
-            def index(self, project_dir: str, stem: str, exclude: list[str] | None = None) -> dict:
-                raise RuntimeError("neo4j down")
-
+    def test_filename_keyed_graph_is_never_used(self):
+        fake = FakeAutoService()
         assert auto_mod.build_inspection_grounding(
-            [_result("a.php", "A", "b")], "/p", "S", service=Failing()  # type: ignore[arg-type]
+            [_result("src/Pay/Charge.php", "App\\Pay\\Charge", "run")], "/p", "sym_Archive", service=fake  # type: ignore[arg-type]
         ) is None
+        assert fake.calls == []
 
     def test_method_abs_path_only_inside_dir(self, tmp_path):
         # A file physically outside the project dir must not be readable.

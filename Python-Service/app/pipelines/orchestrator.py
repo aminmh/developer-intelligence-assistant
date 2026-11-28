@@ -629,6 +629,10 @@ class Orchestrator:
                     "job_id": ctx.job_id,
                     "route_name": ctx.route_name,
                     "filename": ctx.filename,
+                    # The revision this run belongs to; a later save writes only
+                    # into that revision's collections
+                    # (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 3).
+                    "snapshot_identity": ctx.snapshot_identity or job.get("snapshot_identity"),
                     "prompt": ctx.prompt,
                     "collection_name": job.get("collection_name"),
                     "status": job.get("status"),

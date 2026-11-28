@@ -8,9 +8,27 @@ whole Tier-2..4 mapping logic is exercised deterministically.
 
 from __future__ import annotations
 
+import pytest
+
 import inspection.cli as php_cli
 from inspection.graph import node_key
 from inspection.service import InspectionService, sym_collection_for
+from telemetry.snapshot import Snapshot
+
+# Symbol graphs are built only for a registered revision
+# (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 8).
+SHOP = Snapshot("shop", None, "c" * 64)
+SHOP_COLLECTION = "sym_" + SHOP.collection
+
+
+@pytest.fixture(autouse=True)
+def _ready_shop_revision(monkeypatch):
+    """Graph reads answer only for a ready revision (inspection/queries.py ``_run``)."""
+    class Registry:
+        def is_ready_collection(self, collection):
+            return collection == SHOP.collection
+
+    monkeypatch.setattr("telemetry.registry.default_registry", lambda: Registry())
 
 
 def _fixture_defs() -> list[dict]:
@@ -97,7 +115,8 @@ class FakeGraph:
 
     def upsert_nodes(self, rows: list[dict]) -> int:
         for r in rows:
-            self.nodes[r["id"]] = r["properties"]
+            # Like a Neo4j node, the stored properties keep the node's id.
+            self.nodes[r["id"]] = {**r["properties"], "id": r["id"]}
         return len(rows)
 
     def upsert_declaration_relations(self, rows: list[dict]) -> int:
@@ -193,7 +212,7 @@ def _service(monkeypatch, fake: FakeGraph) -> InspectionService:
 def _index(monkeypatch, fake: FakeGraph | None = None) -> tuple[InspectionService, FakeGraph]:
     fake = fake or FakeGraph()
     svc = _service(monkeypatch, fake)
-    counts = svc.index("/p", "Shop")
+    counts = svc.index("/p", "Shop", snapshot=SHOP)
     return svc, fake, counts
 
 
@@ -204,7 +223,7 @@ class TestServiceIndex:
 
     def test_index_counts_and_graph_shape(self, monkeypatch):
         _svc, fake, counts = _index(monkeypatch)
-        assert counts["collection"] == "sym_Shop"
+        assert counts["collection"] == SHOP_COLLECTION
         assert counts["indexed"] is True
         assert counts["definitions"] == 8
         assert len(fake.nodes) == 8
@@ -258,31 +277,31 @@ class TestServiceIndex:
                 return 0
 
         fake = Dead()
-        _service(monkeypatch, fake)
-        counts = fake and _service(monkeypatch, fake).index("/p", "Shop")
-        assert counts["indexed"] is False
+        # A revision graph is all-or-nothing: an incomplete write fails the index.
+        with pytest.raises(RuntimeError, match="incomplete"):
+            _service(monkeypatch, fake).index("/p", "Shop", snapshot=SHOP)
 
 
 class TestResolveAndRelations:
     def test_resolve_by_fqn_prefers_class(self, monkeypatch):
         svc, _fake = _index(monkeypatch)[:2]
-        rows = svc.resolve_symbol("sym_Shop", "App\\Contracts\\Payable")
+        rows = svc.resolve_symbol(SHOP_COLLECTION, "App\\Contracts\\Payable")
         assert rows and rows[0]["kind"] == "interface"
         assert rows[0]["name"] == "Payable"
 
     def test_resolve_method_symbol(self, monkeypatch):
         svc, _ = _index(monkeypatch)[:2]
-        rows = svc.resolve_symbol("sym_Shop", "App\\Services\\PaymentService::charge")
+        rows = svc.resolve_symbol(SHOP_COLLECTION, "App\\Services\\PaymentService::charge")
         assert rows and rows[0]["kind"] == "method"
 
     def test_find_implementations(self, monkeypatch):
         svc, _ = _index(monkeypatch)[:2]
-        impl = svc.find_implementations("sym_Shop", "App\\Contracts\\Payable")
+        impl = svc.find_implementations(SHOP_COLLECTION, "App\\Contracts\\Payable")
         assert [i["fqn"] for i in impl] == ["App\\Models\\Invoice"]
 
     def test_find_references_returns_callers(self, monkeypatch):
         svc, _ = _index(monkeypatch)[:2]
-        refs = svc.find_references("sym_Shop", "App\\Services\\PaymentService::log")
+        refs = svc.find_references(SHOP_COLLECTION, "App\\Services\\PaymentService::log")
         assert len(refs) == 1
         assert refs[0]["fqn"] == "App\\Services\\PaymentService::charge"
         assert refs[0]["ref"]["kind"] == "static_call"
@@ -290,14 +309,14 @@ class TestResolveAndRelations:
 
     def test_unknown_symbol_empty(self, monkeypatch):
         svc, _ = _index(monkeypatch)[:2]
-        assert svc.resolve_symbol("sym_Shop", "Nope\\Missing") == []
-        assert svc.find_implementations("sym_Shop", "Nope\\Missing") == []
+        assert svc.resolve_symbol(SHOP_COLLECTION, "Nope\\Missing") == []
+        assert svc.find_implementations(SHOP_COLLECTION, "Nope\\Missing") == []
 
 
 class TestCallHierarchy:
     def test_charge_callees_and_callers(self, monkeypatch):
         svc, _ = _index(monkeypatch)[:2]
-        hier = svc.call_hierarchy("sym_Shop", "App\\Services\\PaymentService::charge")
+        hier = svc.call_hierarchy(SHOP_COLLECTION, "App\\Services\\PaymentService::charge")
         sorted(c["fqn"] for c in hier["callees"])
         # new Invoice(...) links to the class node? No — links materialize
         # method→def; new targets class def, so charge callees = class node
@@ -306,7 +325,7 @@ class TestCallHierarchy:
 
     def test_log_has_caller(self, monkeypatch):
         svc, _ = _index(monkeypatch)[:2]
-        hier = svc.call_hierarchy("sym_Shop", "App\\Services\\PaymentService::log")
+        hier = svc.call_hierarchy(SHOP_COLLECTION, "App\\Services\\PaymentService::log")
         assert [c["fqn"] for c in hier["callers"]] == [
             "App\\Services\\PaymentService::charge"
         ]
@@ -367,7 +386,7 @@ class TestTypedReceiverLinking:
         svc = InspectionService(graph=FakeGraph())  # type: ignore[arg-type]
         monkeypatch.setattr(php_cli, "inspect_symbols", lambda _d, _e=None: _typed_fixture_defs())
         monkeypatch.setattr(php_cli, "inspect_references", lambda _d, _e=None: _typed_fixture_refs())
-        counts = svc.index("/p", "Typed")
+        counts = svc.index("/p", "Typed", snapshot=SHOP)
 
         assert counts["links"] == 1  # pay() links; inherited save() and magic() do not
         assert counts["unlinked"] == 2
@@ -387,7 +406,7 @@ class TestTypedReceiverLinking:
 
         monkeypatch.setattr(php_cli, "inspect_symbols", syms)
         monkeypatch.setattr(php_cli, "inspect_references", refs)
-        svc.index("/p", "Typed", exclude=["tests", "coverage"])
+        svc.index("/p", "Typed", exclude=["tests", "coverage"], snapshot=SHOP)
         assert seen["symbols"] == ["tests", "coverage"]
         assert seen["references"] == ["tests", "coverage"]
 
@@ -395,5 +414,5 @@ class TestTypedReceiverLinking:
         svc = InspectionService(graph=FakeGraph())  # type: ignore[arg-type]
         monkeypatch.setattr(php_cli, "inspect_symbols", lambda _d, _e=None: _typed_fixture_defs())
         monkeypatch.setattr(php_cli, "inspect_references", lambda _d, _e=None: _typed_fixture_refs())
-        counts = svc.index("/p", "Typed")
+        counts = svc.index("/p", "Typed", snapshot=SHOP)
         assert counts["links"] == 1

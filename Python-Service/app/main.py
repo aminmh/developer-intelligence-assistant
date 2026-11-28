@@ -49,6 +49,7 @@ from jinja2 import Template
 
 # Matches tusd's `-max-size` (2 GiB).
 MAX_UPLOAD_SIZE = 2 * 1024 * 1024 * 1024
+LEGACY_UPLOAD_DETAIL = "This archive was uploaded without a project ID. Upload it again with a project ID."
 
 
 def sanitize_collection_name(filename: str) -> str:
@@ -929,6 +930,8 @@ def rag_parse_code(body: dict):
         }
     elif body.get("project_id") or body.get("commit_sha"):
         raise HTTPException(status_code=409, detail="Legacy uploads cannot be assigned an inferred project identity.")
+    if identity is None:
+        raise HTTPException(status_code=409, detail=LEGACY_UPLOAD_DETAIL)
 
     data = storage.get_rag_file_bytes(filename, session_id)
     if data is None:
@@ -1433,21 +1436,30 @@ def _resolve_project_profile(body: dict, query: str) -> dict | None:
 def _maybe_inspect_context(results: list, body: dict) -> str | None:
     """Agent-style symbol-graph grounding for /answer requests.
 
-    Opt-in via ``auto_inspect: true`` + ``project_dir``/``stem`` in the body.
+    Opt-in via ``auto_inspect: true`` + ``project_dir``, ``project_id`` and
+    ``revision_id`` in the body; reads that ready revision's symbol graph
+    (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 14).
     Bounded, best-effort; any failure degrades to None (no inspection block).
     """
     if not body.get("auto_inspect"):
         return None
     project_dir = body.get("project_dir")
-    stem = body.get("stem")
-    if not isinstance(project_dir, str) or not project_dir or not isinstance(stem, str):
+    project_id = body.get("project_id")
+    revision_id = body.get("revision_id")
+    if not all(isinstance(v, str) and v for v in (project_dir, project_id, revision_id)):
         return None
     if not results:
         return None
     try:
         from inspection.auto import build_inspection_grounding
+        from telemetry.registry import default_registry
+        from telemetry.snapshot import Snapshot
 
-        return build_inspection_grounding(results, project_dir, stem)
+        row = default_registry().get_by_revision_id(project_id, revision_id)
+        if not row or row.get("state") != "ready":
+            return None
+        collection = "sym_" + Snapshot.from_row(project_id, row).collection
+        return build_inspection_grounding(results, project_dir, collection)
     except Exception:  # noqa: BLE001 — inspection is optional enrichment
         get_exception_logger().warning("Auto-inspection grounding skipped", exc_info=True)
         return None
@@ -2299,6 +2311,10 @@ def start_orchestration(body: dict):
             }
         elif body.get("project_id") or body.get("commit_sha"):
             raise HTTPException(status_code=409, detail="Legacy uploads cannot be assigned an inferred project identity.")
+    if snapshot_identity is None:
+        # Filename-keyed uploads are retired
+        # (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 2).
+        raise HTTPException(status_code=409, detail=LEGACY_UPLOAD_DETAIL)
 
     job_id = str(uuid.uuid4())
     orchestrator.start_job(
@@ -2490,9 +2506,11 @@ def save_analysis(body: dict):
     if not job_id:
         raise HTTPException(status_code=400, detail="Missing job_id")
     try:
-        from analysis.analysis_service import persist_for_bundle
+        from analysis.analysis_service import LegacyBundleError, persist_for_bundle
 
         row = persist_for_bundle(str(job_id), label=str(label or ""))
+    except LegacyBundleError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Save failed: {exc}") from exc
     if row is None:

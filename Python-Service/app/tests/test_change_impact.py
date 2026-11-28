@@ -475,9 +475,12 @@ def test_partial_producer_coverage_written_with_the_graph():
     definitions = [{"kind": "class", "name": "A", "fqn": "App\\A", "file": "/p/app/A.php", "line": 1,
                     "end_line": 3, "relations": []}]
     producers = {"lsp": {"status": "partial", "languages": ["php"]}}
+    from telemetry.snapshot import Snapshot
+
+    snapshot = Snapshot("proj", None, "d" * 64)
     InspectionService(graph=graph).index("/p", "proj", exported={
-        "definitions": definitions, "references": [], "producers": producers})
-    assert graph.coverage == ("sym_proj", producers)
+        "definitions": definitions, "references": [], "producers": producers}, snapshot=snapshot)
+    assert graph.coverage == ("sym_" + snapshot.collection, producers)
 
 
 # === Phase 4: canonical ids for business-rule links ================================================
