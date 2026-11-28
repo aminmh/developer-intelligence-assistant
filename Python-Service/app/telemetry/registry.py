@@ -611,6 +611,17 @@ class SnapshotRegistry:
             row = db.execute("SELECT reindex FROM index_jobs WHERE project_id=? AND commit_sha=?", (project_id, commit_sha)).fetchone()
         return bool(row and row["reindex"])
 
+    def ready_revision_for_collection(self, collection: str) -> dict | None:
+        """``{project_id, revision_id}`` of the ready revision behind ``snapshot_<key>``; else None."""
+        if not collection.startswith("snapshot_"):
+            return None
+        with self._connect() as db:
+            row = db.execute("SELECT project_id, revision_id, state FROM snapshots WHERE snapshot_key=?",
+                             (collection.removeprefix("snapshot_"),)).fetchone()
+        if row is None or row["state"] != "ready":
+            return None
+        return {"project_id": row["project_id"], "revision_id": row["revision_id"]}
+
     def is_ready_collection(self, collection: str) -> bool:
         with self._connect() as db:
             row = db.execute("SELECT state FROM snapshots WHERE snapshot_key=?",

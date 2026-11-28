@@ -6,6 +6,8 @@ from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
+import pytest
+
 import analysis.analysis_store as analysis_store_module
 import main as main_module
 import projects.domain.recognizer as recognizer_module
@@ -17,7 +19,18 @@ class FakeAnalysisStore:
     def get(self, analysis_id):
         if analysis_id != "analysis-1":
             return None
-        return {"id": analysis_id, "filename": "Archive.zip"}
+        return {"id": analysis_id, "filename": "Archive.zip", "collection_name": "knowledge_snapshot_archive"}
+
+
+@pytest.fixture(autouse=True)
+def archive_revision(monkeypatch):
+    """``snapshot_archive`` is a ready revision of project "Archive"; concepts are
+    read by revision, never by archive file name (project-scoped-graph-identity clause 19)."""
+    monkeypatch.setattr(
+        "telemetry.registry.default_registry",
+        lambda: SimpleNamespace(ready_revision_for_collection=lambda c: (
+            {"project_id": "Archive", "revision_id": "rev_" + "a" * 32} if c == "snapshot_archive" else None)),
+    )
 
 
 class FakeDomainStore:
@@ -155,7 +168,7 @@ def test_answer_expanded_mode_is_opt_in(monkeypatch):
         ),
     )
     default = main_module._maybe_domain_context(
-        [], {"query": "user service", "filename": "Archive.zip"}
+        [], {"query": "user service", "collection": "snapshot_archive"}
     )
     assert default is not None
     assert "# Recognized domain concepts" in default
@@ -164,7 +177,7 @@ def test_answer_expanded_mode_is_opt_in(monkeypatch):
         [],
         {
             "query": "user service",
-            "filename": "Archive.zip",
+            "collection": "snapshot_archive",
             "domain_context_mode": "expanded",
         },
     )

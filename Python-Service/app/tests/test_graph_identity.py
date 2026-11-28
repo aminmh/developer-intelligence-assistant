@@ -481,3 +481,120 @@ def test_behavior_usages_read_the_saved_revision_graph(monkeypatch, saved_collec
     assert set(read) == ({expected} if expected else set())
     if not expected:
         assert [w["code"] for w in out["warnings"]] == ["unavailable-index"]
+
+
+# --- Phase 3: startup warning, profile cache, domain concepts --------------------------------
+
+
+@pytest.fixture
+def legacy_check(monkeypatch):
+    from index import legacy_data
+
+    monkeypatch.setattr(legacy_data, "_warned", False)
+    return legacy_data
+
+
+def test_legacy_warning_logged_once_naming_the_removal_path(legacy_check, caplog):
+    names = ["snapshot_abc", "sym_snapshot_abc", "knowledge_snapshot_abc", "chunk_code_Archive", "proj_knowledge_Archive"]
+    with caplog.at_level("WARNING", logger="index.legacy_data"):
+        assert legacy_check.warn_if_legacy_data(lambda: names, lambda: True) is True
+        assert legacy_check.warn_if_legacy_data(lambda: names, lambda: True) is False
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1
+    assert "chunk_code_Archive" in warnings[0] and "proj_knowledge_Archive" in warnings[0]
+    assert "sym_snapshot_abc" not in warnings[0] and "knowledge_snapshot_abc" not in warnings[0]
+    assert "snapshot_abc," not in warnings[0]
+    assert "Data management" in warnings[0] and "/data-admin/deletions/plan" in warnings[0]
+
+
+def test_legacy_warning_silent_without_legacy_data_or_reachable_stores(legacy_check, caplog):
+    def down():
+        raise RuntimeError("store down")
+
+    with caplog.at_level("WARNING", logger="index.legacy_data"):
+        assert legacy_check.warn_if_legacy_data(lambda: ["snapshot_abc", "sym_snapshot_abc"], lambda: False) is False
+        assert legacy_check.warn_if_legacy_data(down, down) is False
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+    assert legacy_check.is_legacy_name("sym_Archive") and not legacy_check.is_legacy_name("sym_snapshot_abc")
+
+
+def test_legacy_warning_graph_query_ignores_revision_graphs():
+    from index.legacy_data import _LEGACY_GRAPH_CYPHER
+
+    assert "NOT n.collection STARTS WITH 'sym_snapshot_'" in _LEGACY_GRAPH_CYPHER
+    assert "LIMIT 1" in _LEGACY_GRAPH_CYPHER
+
+
+def test_profile_cache_is_keyed_by_revision_not_archive_name():
+    from pipelines.orchestrator import JobContext, _profile_cache_key
+    from projects import knowledge_cache
+    from telemetry.snapshot import Snapshot
+
+    knowledge_cache.clear()
+    pizza = {"project_id": "pizza", "commit_sha": None, "source_archive_sha256": "a" * 64}
+    burger = {"project_id": "burger", "commit_sha": None, "source_archive_sha256": "a" * 64}
+    key_a = _profile_cache_key(JobContext("a", "chat", "Archive.zip", "q", {}, snapshot_identity=pizza))
+    key_b = _profile_cache_key(JobContext("b", "chat", "Archive.zip", "q", {}, snapshot_identity=burger))
+    assert key_a == Snapshot("pizza", None, "a" * 64).collection and key_a != key_b
+    assert _profile_cache_key(JobContext("c", "chat", "Archive.zip", "q", {})) is None
+
+    knowledge_cache.put(key_a, {"framework": "laravel"})
+    knowledge_cache.put("Archive.zip", {"framework": "symfony"})
+    knowledge_cache.put(None, {"framework": "symfony"})
+    assert knowledge_cache.size() == 1
+    assert knowledge_cache.get_for_collection(key_b) is None
+    assert knowledge_cache.get_for_collection("chunk_code_Archive") is None
+    for pinned in (key_a, "knowledge_" + key_a, "sym_" + key_a, key_a + "_cohere_" + "f" * 32):
+        assert knowledge_cache.get_for_collection(pinned) == {"framework": "laravel"}
+    knowledge_cache.clear()
+
+
+def test_domain_concepts_index_reads_the_revision_source_under_its_project(monkeypatch, tmp_path):
+    from analysis import analysis_service
+
+    registry = _registry(monkeypatch, tmp_path)
+    identity = _identity(registry, "pizza")
+    snapshot = analysis_service.bundle_snapshot({"snapshot_identity": identity})
+    contexts = []
+
+    def revision_root(context):
+        contexts.append(context)
+        (tmp_path / "src" / "app").mkdir(parents=True, exist_ok=True)
+        return SimpleNamespace(path=tmp_path / "src")
+
+    monkeypatch.setattr("agent_tools.source._revision_root", revision_root)
+    assert analysis_service._revision_source(snapshot) == str(tmp_path / "src")
+    assert (contexts[0].project_id, contexts[0].revision_id) == ("pizza", snapshot.revision_id)
+
+    from agent_tools.types import ToolCallRejected
+
+    def rejected(_context):
+        raise ToolCallRejected("no_source", "not ready")
+
+    monkeypatch.setattr("agent_tools.source._revision_root", rejected)
+    assert analysis_service._revision_source(snapshot) is None
+
+
+def test_domain_concepts_read_by_the_pinned_or_saved_revision(monkeypatch, tmp_path):
+    import main
+
+    registry = _registry(monkeypatch, tmp_path)
+    from telemetry.snapshot import Snapshot
+
+    pizza = Snapshot("pizza", None, hashlib.sha256(b"same archive bytes").hexdigest())
+    _identity(registry, "pizza")
+    _identity(registry, "burger")
+    burger = Snapshot("burger", None, pizza.source_archive_sha256)
+    unready = Snapshot("soup", None, "c" * 64)
+    registry.register(unready)
+
+    assert main._domain_project_id({"collection": pizza.collection}) == "pizza"
+    assert main._domain_project_id({"collection": "knowledge_" + burger.collection}) == "burger"
+    assert main._domain_project_id({"collection": unready.collection}) is None
+    for body in ({"filename": "Archive.zip"}, {"collection": "chunk_code_Archive"},
+                 {"collection": "proj_knowledge_Archive"}, {}):
+        assert main._domain_project_id(body) is None
+    assert main._saved_analysis_project_id({"filename": "Archive.zip",
+                                            "collection_name": "knowledge_" + pizza.collection}) == "pizza"
+    assert main._saved_analysis_project_id({"filename": "Archive.zip",
+                                            "collection_name": "proj_knowledge_Archive"}) is None

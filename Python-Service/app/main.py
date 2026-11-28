@@ -131,6 +131,14 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         logging.getLogger(__name__).warning("Runtime Collector target configuration was not applied: %s", exc)
 
+    try:
+        # One warning when filename-keyed graph data is still stored
+        # (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 15).
+        from index.legacy_data import start_legacy_data_check
+        start_legacy_data_check()
+    except Exception:
+        logging.getLogger(__name__).warning("Legacy graph data check unavailable")
+
     async def telemetry_jobs():
         import time
         from index.storage import storage
@@ -1416,7 +1424,8 @@ def _resolve_project_profile(body: dict, query: str) -> dict | None:
     """Auto-inject framework knowledge for project-aware questions.
 
     Priority: explicit ``project_profile`` in the request body, else the
-    per-project knowledge cache keyed by the Qdrant collection. Only attached
+    knowledge cache keyed by the pinned revision collection (clause 17 of
+    .archcore/knowledge-base/project-scoped-graph-identity.spec.md). Only attached
     when the query looks project-knowledge oriented (auto-detect intent — no
     UI mode needed) and the collection/profile belongs to an analyzed upload.
     """
@@ -1468,37 +1477,29 @@ def _maybe_inspect_context(results: list, body: dict) -> str | None:
 
 
 def _domain_project_id(body: dict) -> str | None:
-    """Concept-store project id anchored to an answer request body.
+    """Concept-store project id of the revision an answer request is pinned to.
 
-    Mirrors ``_resolve_project_profile``/``knowledge_cache`` anchoring: prefer
-    the upload ``filename`` (project_stem of the zip), else strip the known
-    Qdrant prefixes off a pinned ``collection`` name. The derived id matches
-    what ``analysis.analysis_service.index_domain_for_workspace`` writes.
+    Only a pinned revision collection (``snapshot_<key>`` or a sibling of it)
+    names a project; an archive file name never does, so two projects that
+    upload ``Archive.zip`` never read each other's concepts
+    (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 19).
     """
-    filename = body.get("filename")
-    if isinstance(filename, str) and filename.strip():
-        try:
-            from analysis.analysis_service import project_stem
-
-            return project_stem(filename)
-        except Exception:  # noqa: BLE001 — enrichment is best-effort
-            return None
     collection = body.get("collection") or body.get("collection_name")
-    if not isinstance(collection, str) or not collection.strip():
-        return None
-    value = collection.strip()
-    for prefix in ("chunk_code_", "proj_knowledge_", "sym_"):
-        if value.startswith(prefix):
-            value = value[len(prefix):].strip()
-            break
-    if not value:
-        return None
     try:
-        from analysis.analysis_service import project_stem
+        from projects.knowledge_cache import revision_key
+        from telemetry.registry import default_registry
 
-        return project_stem(value)
+        key = revision_key(collection if isinstance(collection, str) else None)
+        revision = default_registry().ready_revision_for_collection(key) if key else None
     except Exception:  # noqa: BLE001 — enrichment is best-effort
         return None
+    return revision["project_id"] if revision else None
+
+
+def _saved_analysis_project_id(row: dict) -> str | None:
+    """Project id of a saved analysis's ready revision, never its archive file stem
+    (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 19)."""
+    return _domain_project_id({"collection": row.get("collection_name")})
 
 
 def _render_domain_block(result: Any) -> str | None:
@@ -1572,16 +1573,15 @@ _DOMAIN_TEXT_CAP = 500
 
 
 def _analysis_domain_source(analysis_id: str) -> tuple[dict[str, Any], str, str]:
-    from analysis.analysis_service import project_stem
     from analysis.analysis_store import analysis_store
 
     row = analysis_store.get(analysis_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Analysis not found")
     filename = str(row.get("filename") or "")
-    project_id = project_stem(filename)
+    project_id = _saved_analysis_project_id(row)
     if not project_id:
-        raise HTTPException(status_code=422, detail="Analysis has no project filename")
+        raise HTTPException(status_code=422, detail="Analysis has no ready project revision")
     profile = row.get("profile") if isinstance(row.get("profile"), dict) else {}
     framework = profile.get("framework") if isinstance(profile, dict) else None
     if isinstance(framework, dict):
@@ -1852,11 +1852,10 @@ def _render_expanded_domain_block(payload: dict[str, Any]) -> str | None:
 
 def _saved_analysis_context(analysis_id: str, project_id: str) -> str | None:
     """Return bounded, already-normalized saved-analysis facts for grounding."""
-    from analysis.analysis_service import project_stem
     from analysis.analysis_store import analysis_store
 
     row = analysis_store.get(analysis_id)
-    if not row or project_stem(str(row.get("filename") or "")) != project_id:
+    if not row or _saved_analysis_project_id(row) != project_id:
         return None
     profile = row.get("profile") if isinstance(row.get("profile"), dict) else {}
     grounding = str(row.get("grounding_md") or "").strip()
@@ -1882,7 +1881,6 @@ def _maybe_expanded_domain_context(results: list, body: dict) -> str | None:
     project_id = _domain_project_id(body)
     if not project_id:
         return None
-    from analysis.analysis_service import project_stem
     payload = _expanded_domain_payload(
         project_id,
         query=body.get("query") if isinstance(body.get("query"), str) else None,
@@ -2600,11 +2598,10 @@ def get_domain_model(analysis_id: str):
         raise HTTPException(status_code=500, detail=f"Get failed: {exc}") from exc
     if row is None:
         raise HTTPException(status_code=404, detail="Analysis not found")
-    from analysis.analysis_service import project_stem
     from agent.domain_model import build_domain_model, profile_for_saved_analysis
 
     profile, fallback_id = profile_for_saved_analysis(row, analysis_store)
-    project_id = project_stem(str(row.get("filename") or ""))
+    project_id = _saved_analysis_project_id(row)
     result = build_domain_model(profile, analysis_id, project_id=project_id or None)
     if fallback_id:
         result.setdefault("warnings", []).append({
@@ -2685,15 +2682,14 @@ def get_domain_behavior_usages(
     limit: int = Query(25, ge=1, le=25),
 ):
     from analysis.analysis_store import analysis_store
-    from analysis.analysis_service import project_stem
     from agent.domain_model import build_domain_model, profile_for_saved_analysis
 
     row = analysis_store.get(analysis_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Analysis not found")
     profile, fallback_id = profile_for_saved_analysis(row, analysis_store)
-    stem = project_stem(str(row.get("filename") or ""))
-    model = build_domain_model(profile, analysis_id, project_id=stem or None)
+    project_id = _saved_analysis_project_id(row)
+    model = build_domain_model(profile, analysis_id, project_id=project_id)
     entity_row, selected, resolution_error = _domain_behavior_lookup(model, entity, behavior)
     warnings: list[dict[str, str]] = []
     if fallback_id:
@@ -2810,11 +2806,10 @@ def enrich_domain_model_endpoint(analysis_id: str):
         raise HTTPException(status_code=500, detail=f"Get failed: {exc}") from exc
     if row is None:
         raise HTTPException(status_code=404, detail="Analysis not found")
-    from analysis.analysis_service import project_stem
     from agent.domain_model import build_domain_model, enrich_domain_model, profile_for_saved_analysis
 
     profile, fallback_id = profile_for_saved_analysis(row, analysis_store)
-    project_id = project_stem(str(row.get("filename") or ""))
+    project_id = _saved_analysis_project_id(row)
     deterministic = build_domain_model(profile, analysis_id, project_id=project_id or None)
     if fallback_id:
         deterministic.setdefault("warnings", []).append({
@@ -3078,8 +3073,8 @@ def domain_recognize(
     tags=["Domain Concepts"],
     summary="Rebuild a Project's Domain Concept Index",
     description=(
-        "Full rebuild of one project's domain concept index from its retained "
-        "or HTTP-prepared workspace: clears index state (before the purge so "
+        "Full rebuild of one project's domain concept index from a ready "
+        "revision's own source archive: clears index state (before the purge so "
         "unchanged rows are re-embedded), re-extracts + upserts concepts, "
         "removes canonical concepts absent from the fresh extraction, then "
         "purges and re-mirrors the Qdrant collection. Never raises; failures "
@@ -3087,12 +3082,22 @@ def domain_recognize(
     ),
 )
 def domain_reconcile(body: dict):
-    filename = (body.get("filename") or "") if isinstance(body, dict) else ""
-    if not isinstance(filename, str) or not filename.strip():
-        raise HTTPException(status_code=400, detail="Missing filename")
+    body = body if isinstance(body, dict) else {}
+    project_id, revision_id = body.get("project_id"), body.get("revision_id")
+    if not all(isinstance(v, str) and v for v in (project_id, revision_id)):
+        raise HTTPException(status_code=400, detail="Missing project_id or revision_id")
     from analysis.analysis_service import reconcile_domain_index
+    from telemetry.registry import default_registry
+    from telemetry.snapshot import Snapshot
 
-    return reconcile_domain_index(filename.strip())
+    # Concepts are rebuilt from one revision, never from an archive file name (clause 18).
+    try:
+        row = default_registry().get_by_revision_id(project_id, revision_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not row:
+        raise HTTPException(status_code=404, detail="Unknown project revision")
+    return reconcile_domain_index(Snapshot.from_row(project_id, row))
 
 
 @app.get(

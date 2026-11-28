@@ -395,41 +395,6 @@ def _structure_grounding(facts: list[tuple[str, str]]) -> str:
     return "\n".join(lines)
 
 
-def _retained_workspace(filename: str) -> str | None:
-    """Newest registered workspace pinned to ``filename`` that still exists."""
-    try:
-        from projects.workspace_registry import list_workspaces
-
-        for entry in list_workspaces():
-            if entry.get("filename") != filename:
-                continue
-            path = entry.get("path")
-            if path and os.path.isdir(path):
-                return path
-    except Exception:  # noqa: BLE001 — retention lookup is best-effort
-        return None
-    return None
-
-
-def _prepare_workspace_http(filename: str) -> str | None:
-    """HTTP workspace prepare (mirrors orchestrator._prepare_workspace)."""
-    try:
-        import requests
-
-        base = os.environ.get("PYTHON_API_URL", "http://python-api:9002")
-        response = requests.post(
-            f"{base.rstrip('/')}/api/workspace/prepare",
-            json={"filename": filename},
-            timeout=120,
-        )
-        if response.status_code >= 400:
-            return None
-        payload = response.json()
-        return payload.get("extracted_path") if isinstance(payload, dict) else None
-    except Exception:  # noqa: BLE001 — prepare is best-effort
-        return None
-
-
 def persist_structure(job_id: str, label: str = "") -> dict[str, Any] | None:
     """Save a structure_analyze run: structure facts → proj_knowledge_<stem>.
 
@@ -585,90 +550,80 @@ def persist_for_bundle(job_id: str, label: str = "") -> dict[str, Any] | None:
         row = persist_analysis(job_id, label)
 
     if row is not None and settings.domain_concepts_enabled:
-        filename = bundle.get("filename") or "unknown.zip"
-        domain = index_domain_for_workspace(filename)
+        # Concepts belong to the bundle's revision and project, never to the
+        # archive file name (clause 18).
+        domain = index_domain_for_revision(bundle_snapshot(bundle))
         if isinstance(domain, dict):
             row["domain_index"] = domain
     return row
 
 
-def _recover_workspace(filename: str) -> tuple[str | None, bool]:
-    """Resolve a workspace for ``filename``; ``(path, scratch)``.
+def _revision_source(snapshot) -> str | None:
+    """The project folder inside a ready revision's own source archive, or None.
 
-    Mirrors ``persist_code_index``: prefer the retained registry entry, else
-    re-prepare from HTTP. ``scratch=True`` means the caller must delete the
-    directory afterwards (safe_rmtree).
+    Uses the agent's read-only revision extract, which is cached per archive
+    checksum and never deleted here; a workspace found by archive file name
+    could belong to another project
+    (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 18).
     """
-    workspace_path = _retained_workspace(filename)
-    scratch = workspace_path is None
-    if scratch:
-        workspace_path = _prepare_workspace_http(filename)
-    return workspace_path, scratch
+    from agent_tools.source import _revision_root, project_root
+    from agent_tools.types import ToolCallRejected, ToolContext
+
+    try:
+        root = _revision_root(ToolContext(workflow="domain_index", project_id=snapshot.project_id,
+                                          revision_id=snapshot.revision_id, commit_sha=snapshot.commit_sha))
+    except ToolCallRejected:
+        return None
+    return str(project_root(root.path)[0])
 
 
-def index_domain_for_workspace(
-    filename: str, stem: str | None = None
-) -> dict[str, Any]:
-    """Best-effort auto-index of domain concepts for a saved workspace.
+def index_domain_for_revision(snapshot) -> dict[str, Any]:
+    """Best-effort auto-index of domain concepts for one saved revision.
 
-    ``stem`` (default: ``project_stem(filename)``) is the concept project id.
-    Recovers the workspace (retained or HTTP-prepared), runs the composed
-    extraction, upserts concepts/relationships into the concept store, then
-    mirrors the canonical rows into the Qdrant domain collection. Never raises:
-    every failure returns ``{"ok": False, "error": <truncated>}`` and a
-    HTTP-prepared scratch workspace is always removed.
+    Reads the revision's own source and stores the concepts under the
+    revision's project id, then mirrors the canonical rows into the Qdrant
+    domain collection. Never raises: every failure returns
+    ``{"ok": False, "error": <truncated>}``.
     """
     try:
-        project_id = stem or project_stem(filename)
-        if not project_id:
-            return {"ok": False, "error": "missing filename"}
-        workspace_path, scratch = _recover_workspace(filename)
-        try:
-            if not workspace_path:
-                return {
-                    "ok": False,
-                    "error": "workspace unavailable",
-                    "project_id": project_id,
-                }
-            from projects.domain.extractor import extract_for_workspace
-            from projects.domain.indexer import (
-                CONCEPT_COLLECTION,
-                ensure_collection,
-                index_project_concepts,
-            )
-            from projects.domain.store import concept_store
+        project_id = snapshot.project_id
+        workspace_path = _revision_source(snapshot)
+        if not workspace_path:
+            return {"ok": False, "error": "revision source unavailable", "project_id": project_id}
+        from projects.domain.extractor import extract_for_workspace
+        from projects.domain.indexer import (
+            CONCEPT_COLLECTION,
+            ensure_collection,
+            index_project_concepts,
+        )
+        from projects.domain.store import concept_store
 
-            extraction = extract_for_workspace(project_id, workspace_path)
-            store = concept_store
-            saved = store.upsert_extraction(project_id, extraction)
-            ensure_collection(CONCEPT_COLLECTION)
-            indexed = index_project_concepts(
-                project_id,
-                store.list_concepts(project_id),
-                CONCEPT_COLLECTION,
-            )
-            note = saved.get("error")
-            if not note and isinstance(extraction.error, str) and extraction.error:
-                note = extraction.error[:300]
-            return {
-                "ok": True,
-                "project_id": project_id,
-                "concepts": int(saved.get("concepts") or 0),
-                "relationships": int(saved.get("relationships") or 0),
-                "indexed": int(indexed.get("indexed") or 0),
-                "error": note,
-            }
-        finally:
-            if scratch and workspace_path:
-                from infra.php_tools import safe_rmtree
-
-                safe_rmtree(workspace_path)
+        extraction = extract_for_workspace(project_id, workspace_path)
+        store = concept_store
+        saved = store.upsert_extraction(project_id, extraction)
+        ensure_collection(CONCEPT_COLLECTION)
+        indexed = index_project_concepts(
+            project_id,
+            store.list_concepts(project_id),
+            CONCEPT_COLLECTION,
+        )
+        note = saved.get("error")
+        if not note and isinstance(extraction.error, str) and extraction.error:
+            note = extraction.error[:300]
+        return {
+            "ok": True,
+            "project_id": project_id,
+            "concepts": int(saved.get("concepts") or 0),
+            "relationships": int(saved.get("relationships") or 0),
+            "indexed": int(indexed.get("indexed") or 0),
+            "error": note,
+        }
     except Exception as exc:  # noqa: BLE001 — helper is total by contract
         get_exception_logger().warning("Domain auto-index skipped: %s", exc)
         return {"ok": False, "error": str(exc)[:300]}
 
 
-def reconcile_domain_index(filename: str) -> dict[str, Any]:
+def reconcile_domain_index(snapshot) -> dict[str, Any]:
     """Full rebuild of one project's domain concept index. Never raises.
 
     The canonical SQLite store and the mirrored Qdrant collection are both
@@ -681,60 +636,52 @@ def reconcile_domain_index(filename: str) -> dict[str, Any]:
     re-mirrored.
     """
     try:
-        project_id = project_stem(filename)
-        if not project_id:
-            return {"success": False, "error": "missing filename"}
-        workspace_path, scratch = _recover_workspace(filename)
-        try:
-            if not workspace_path:
-                return {
-                    "success": False,
-                    "project_id": project_id,
-                    "error": "workspace unavailable",
-                }
-            from projects.domain.extractor import extract_for_workspace
-            from projects.domain.indexer import (
-                CONCEPT_COLLECTION,
-                ensure_collection,
-                index_project_concepts,
-                purge_project_vectors,
-            )
-            from projects.domain.store import concept_store
-
-            store = concept_store
-            store.clear_index_states(project_id)
-            extraction = extract_for_workspace(project_id, workspace_path)
-            saved = store.upsert_extraction(project_id, extraction)
-            keep_keys = {
-                str(concept.identity_key)
-                for concept in (getattr(extraction, "concepts", None) or [])
-                if getattr(concept, "identity_key", None)
-            }
-            removed = store.remove_concepts_not_in(project_id, keep_keys)
-            purged = purge_project_vectors(project_id, CONCEPT_COLLECTION)
-            ensure_collection(CONCEPT_COLLECTION)
-            indexed = index_project_concepts(
-                project_id,
-                store.list_concepts(project_id),
-                CONCEPT_COLLECTION,
-            )
-            error = saved.get("error") or indexed.get("error")
-            if not error and isinstance(extraction.error, str) and extraction.error:
-                error = extraction.error[:300]
+        project_id = snapshot.project_id
+        workspace_path = _revision_source(snapshot)
+        if not workspace_path:
             return {
-                "success": True,
+                "success": False,
                 "project_id": project_id,
-                "concepts": store.counts(project_id),
-                "removed": int(removed),
-                "indexed": int(indexed.get("indexed") or 0),
-                "purged": int(purged.get("deleted") or 0),
-                "error": error,
+                "error": "revision source unavailable",
             }
-        finally:
-            if scratch and workspace_path:
-                from infra.php_tools import safe_rmtree
+        from projects.domain.extractor import extract_for_workspace
+        from projects.domain.indexer import (
+            CONCEPT_COLLECTION,
+            ensure_collection,
+            index_project_concepts,
+            purge_project_vectors,
+        )
+        from projects.domain.store import concept_store
 
-                safe_rmtree(workspace_path)
+        store = concept_store
+        store.clear_index_states(project_id)
+        extraction = extract_for_workspace(project_id, workspace_path)
+        saved = store.upsert_extraction(project_id, extraction)
+        keep_keys = {
+            str(concept.identity_key)
+            for concept in (getattr(extraction, "concepts", None) or [])
+            if getattr(concept, "identity_key", None)
+        }
+        removed = store.remove_concepts_not_in(project_id, keep_keys)
+        purged = purge_project_vectors(project_id, CONCEPT_COLLECTION)
+        ensure_collection(CONCEPT_COLLECTION)
+        indexed = index_project_concepts(
+            project_id,
+            store.list_concepts(project_id),
+            CONCEPT_COLLECTION,
+        )
+        error = saved.get("error") or indexed.get("error")
+        if not error and isinstance(extraction.error, str) and extraction.error:
+            error = extraction.error[:300]
+        return {
+            "success": True,
+            "project_id": project_id,
+            "concepts": store.counts(project_id),
+            "removed": int(removed),
+            "indexed": int(indexed.get("indexed") or 0),
+            "purged": int(purged.get("deleted") or 0),
+            "error": error,
+        }
     except Exception as exc:  # noqa: BLE001 — reconcile is total by contract
         get_exception_logger().warning("Domain reconcile failed: %s", exc)
         return {"success": False, "error": str(exc)[:300]}
