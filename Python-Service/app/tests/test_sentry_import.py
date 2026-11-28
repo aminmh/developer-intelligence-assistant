@@ -40,7 +40,9 @@ def test_connection_stores_only_where_to_read(public_dns, tmp_path):
     saved = store.save("pizza", {"base_url": "https://sentry.io/", "organization": "acme",
                                  "sentry_project": "pizza-api", "credential_id": CRED})
     assert saved["base_url"] == "https://sentry.io"
-    assert set(saved) == {"base_url", "organization", "sentry_project", "credential_id", "updated_at"}
+    assert set(saved) == {"base_url", "organization", "sentry_project", "credential_id", "traces_sample_rate",
+                          "updated_at"}
+    assert saved["traces_sample_rate"] is None
     with pytest.raises(SentryError) as error:
         store.save("pizza", {"organization": "acme", "sentry_project": "p", "credential_id": CRED, "token": "sntrys_x"})
     assert error.value.code == "sentry_connection_invalid"
@@ -305,6 +307,7 @@ class Fakes:
             symbol_collection=lambda _p, revision: "sym_snapshot_" + revision["revision_id"],
             write_vectors=lambda project, issues, revisions: self.vectors.append(issues) or len(issues),
             write_symbols=lambda collection, rows: self.symbols.append((collection, rows)) or len(rows),
+            traces=False,  # the trace step has its own tests (tests/test_sentry_traces.py)
         )
 
     def connect(self, monkeypatch):

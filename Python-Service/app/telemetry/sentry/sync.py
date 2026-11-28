@@ -26,6 +26,18 @@ def _definitions(project_id: str, revision: dict[str, Any]) -> list[dict[str, An
     return snapshot_definitions(project_id, reference) if reference else []
 
 
+def _routes(project_id: str, revision: dict[str, Any]) -> list[dict[str, Any]]:
+    from projects.backend_routes import routes_for_revision
+
+    return routes_for_revision(project_id, revision["revision_id"]).get("routes") or []
+
+
+def _span_writer():
+    from telemetry.sentry.spans import SpanWriter
+
+    return SpanWriter()
+
+
 def _symbol_collection(project_id: str, revision: dict[str, Any]) -> str:
     from telemetry.snapshot import Snapshot
 
@@ -44,6 +56,9 @@ class SyncDeps:
     symbol_collection: Callable[[str, dict[str, Any]], str] = _symbol_collection
     write_vectors: Callable[..., int] = write_exception_vectors
     write_symbols: Callable[..., int] = write_symbol_errors
+    routes: Callable[[str, dict[str, Any]], list[dict[str, Any]]] = _routes
+    span_writer: Callable[[], Any] = _span_writer
+    traces: bool = True
 
     def __post_init__(self) -> None:
         if self.runs is None:
@@ -133,5 +148,82 @@ def run_sync(project_id: str, token: str, run_id: str, deps: SyncDeps) -> dict[s
         except Exception:  # noqa: BLE001 — F2
             logger.warning("sentry_symbols_failed project=%s", project_id, exc_info=True)
             result["symbols_failed"] = True
+    if status == "succeeded" and error_code is None and deps.traces:
+        deps.runs.progress(run_id, stage="traces", percent=92)
+        try:
+            result["traces"] = sync_traces(project_id, connection, client, deps)
+        except SentryRateLimited as exc:
+            error, error_code = str(exc), exc.code
+        except Exception as exc:  # noqa: BLE001 — F4: errors stay imported; traces retry next sync
+            logger.warning("sentry_traces_failed project=%s", project_id, exc_info=True)
+            result["traces"] = {"error": str(exc)[:300]}
+            error, error_code = f"Traces could not be imported: {str(exc)[:200]}", "sentry_traces_failed"
+        traces = result.get("traces") or {}
+        if "stored" in traces:
+            deps.runs.progress(run_id, detail=f"{result['stored']} issues, {traces['stored']} traces stored")
     deps.runs.finish(run_id, status, error=error, error_code=error_code)
     return {"status": status, "error_code": error_code, "error": error, **result}
+
+
+def sync_traces(project_id: str, connection: dict[str, Any], client: SentryClient, deps: SyncDeps) -> dict[str, Any]:
+    """Import new server traces as span rows (clauses 20–29). Raises when the span table is unusable (F4)."""
+    from telemetry.sentry.spans import HandlerIndex, hour_of, trace_rows
+
+    writer = deps.span_writer()
+    cursor = deps.issues.trace_cursor(project_id)
+    revisions: dict[str, tuple[dict[str, Any], bool]] = {}
+    contexts: dict[str, tuple[SymbolIndex | None, HandlerIndex | None]] = {}
+    result = {"stored": 0, "spans": 0, "skipped": 0, "already_imported": 0, "collector_hours": 0, "release_unmatched": 0}
+    advance_to, contiguous = None, True
+    rate = connection.get("traces_sample_rate")
+    try:
+        for row in client.transactions(connection["organization"], connection["sentry_project"], since=cursor):
+            trace_id, seen = str(row.get("trace") or "").lower(), str(row.get("timestamp") or "")
+            release = str(row.get("release") or "") or None
+            if release not in revisions:
+                revisions[release] = resolve_revision(deps.registry, project_id, release, None)
+            revision, unmatched = revisions[release]
+            if revision is None:
+                result["skipped"] += 1
+                contiguous = False
+                continue
+            revision_id = revision["revision_id"]
+            if revision_id not in contexts:
+                try:
+                    symbols = SymbolIndex(deps.definitions(project_id, revision))
+                except Exception:  # noqa: BLE001 — spans keep their routes and tables without method links
+                    symbols = None
+                try:
+                    handlers = HandlerIndex(deps.routes(project_id, revision))
+                except Exception:  # noqa: BLE001 — route-level evidence without handlers
+                    handlers = None
+                contexts[revision_id] = (symbols, handlers)
+            if trace_id and trace_id in writer.imported_traces(project_id, revision_id, [trace_id]):
+                result["already_imported"] += 1
+            else:
+                try:
+                    tree = client.trace(connection["organization"], trace_id)
+                except SentryError as exc:
+                    if exc.code in ("sentry_credentials", "sentry_rate_limited"):
+                        raise
+                    result["skipped"] += 1
+                    contiguous = False
+                    continue
+                symbols, handlers = contexts[revision_id]
+                rows = trace_rows(tree, trace_id=trace_id, project_id=project_id, revision=revision, symbols=symbols,
+                                  handlers=handlers, sample_rate=rate)
+                if rows:
+                    ordered = sorted(hour_of(r) for r in rows)
+                    busy = writer.collector_hours(project_id, revision_id, ordered[0], ordered[-1])
+                    kept = [r for r in rows if hour_of(r) not in busy]  # clause 27
+                    result["collector_hours"] += len(rows) - len(kept)
+                    result["spans"] += writer.write(kept)
+                result["stored"] += 1
+                result["release_unmatched"] += int(unmatched)
+            if contiguous and seen:
+                advance_to = seen
+    finally:
+        # Clause 28: every transaction up to here had its trace stored, even when a rate limit cut the sync short.
+        if advance_to:
+            deps.issues.set_trace_cursor(project_id, advance_to)
+    return result

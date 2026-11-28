@@ -51,6 +51,8 @@ class SentryIssueStore:
             db.execute("CREATE INDEX IF NOT EXISTS sentry_issues_revision ON sentry_issues(project_id, revision_id)")
             db.execute("""CREATE TABLE IF NOT EXISTS sentry_cursors (
                 project_id TEXT PRIMARY KEY, last_seen TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS sentry_trace_cursors (
+                project_id TEXT PRIMARY KEY, last_seen TEXT NOT NULL, updated_at TEXT NOT NULL)""")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=30)
@@ -110,6 +112,19 @@ class SentryIssueStore:
     def set_cursor(self, project_id: str, last_seen: str) -> None:
         with self._connect() as db:
             db.execute("INSERT INTO sentry_cursors (project_id, last_seen, updated_at) VALUES (?, ?, ?) "
+                       "ON CONFLICT(project_id) DO UPDATE SET last_seen=excluded.last_seen, updated_at=excluded.updated_at",
+                       (project_id, last_seen, _now()))
+
+
+    def trace_cursor(self, project_id: str) -> str | None:
+        with self._connect() as db:
+            row = db.execute("SELECT last_seen FROM sentry_trace_cursors WHERE project_id=?", (project_id,)).fetchone()
+        return row["last_seen"] if row else None
+
+    def set_trace_cursor(self, project_id: str, last_seen: str) -> None:
+        """Clause 28: the newest transaction time up to which every trace was stored."""
+        with self._connect() as db:
+            db.execute("INSERT INTO sentry_trace_cursors (project_id, last_seen, updated_at) VALUES (?, ?, ?) "
                        "ON CONFLICT(project_id) DO UPDATE SET last_seen=excluded.last_seen, updated_at=excluded.updated_at",
                        (project_id, last_seen, _now()))
 

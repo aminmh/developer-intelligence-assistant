@@ -3,7 +3,9 @@
 Endpoints, checked against docs.sentry.io on 2026-11-28:
 - ``GET /api/0/organizations/{org}/issues/?project=…`` (the per-project issues endpoint is deprecated);
 - ``GET /api/0/organizations/{org}/issues/{id}/events/latest/``;
-- ``GET /api/0/organizations/{org}/releases/{version}/``.
+- ``GET /api/0/organizations/{org}/releases/{version}/``;
+- ``GET /api/0/organizations/{org}/events/?dataset=spans`` (the ``transactions`` and ``discover`` datasets
+  are absent from its dataset list) and ``GET /api/0/organizations/{org}/trace/{trace_id}/``.
 Paging follows the ``Link`` header until ``rel="next"`` carries ``results="false"``.
 """
 from __future__ import annotations
@@ -21,6 +23,13 @@ TIMEOUT_SECONDS = 15
 MAX_RESPONSE_BYTES = 10_000_000
 MAX_ISSUE_PAGES = 10  # 1 000 issues per sync at 100 per page
 FIRST_SYNC_PERIOD = "90d"  # the issues list's time window; later syncs narrow it with lastSeen
+MAX_TRACES = 200  # traces read per sync (spec clause 21)
+TRACE_PERIOD = "14d"
+TRANSACTION_FIELDS = ("trace", "transaction", "timestamp", "release", "span.duration")
+# Attributes the span mapping uses; the trace endpoint returns only the ones it is asked for.
+TRACE_ATTRIBUTES = ("code.function", "code.filepath", "code.lineno", "code.namespace", "http.route",
+                    "http.request.method", "http.response.status_code", "db.system", "db.operation",
+                    "db.collection.name", "release")
 
 # (url, headers) -> (status, response headers, body)
 Transport = Callable[[str, dict[str, str]], tuple[int, dict[str, str], bytes]]
@@ -119,6 +128,48 @@ class SentryClient:
                 return
             if self.rate_limit_exhausted(headers):
                 raise SentryRateLimited()
+
+    def transactions(self, organization: str, project: str, *, since: str | None = None,
+                     limit: int = MAX_TRACES) -> Iterator[dict[str, Any]]:
+        """Server transactions of one Sentry project, oldest first, after ``since`` (clause 20).
+
+        Oldest first, so a sync cut short still moves forward. ``listing_complete`` reads True
+        only when Sentry had no more rows.
+        """
+        self.listing_complete = False
+        query = f"is_transaction:true span.op:http.server project:{project}" + (f" timestamp:>{since}" if since else "")
+        params: list[tuple[str, Any]] = [("dataset", "spans"), ("query", query), ("sort", "timestamp"),
+                                         ("per_page", 100), ("statsPeriod", TRACE_PERIOD)]
+        params += [("field", field) for field in TRANSACTION_FIELDS]
+        url: str | None = self._url(f"organizations/{quote(organization)}/events/", params)
+        yielded = 0
+        while url is not None and yielded < limit:
+            data, headers = self._get(url)
+            rows = data.get("data") if isinstance(data, dict) else None
+            if not isinstance(rows, list):
+                raise SentryError("sentry_invalid", "Sentry returned an invalid transaction list.")
+            for row in rows:
+                if isinstance(row, dict) and yielded < limit:
+                    yielded += 1
+                    yield row
+            url = next((link for link, rel, more in _LINK.findall(headers.get("link", ""))
+                        if rel == "next" and more == "true"), None)
+            if url is not None and not url.startswith(self.base_url + "/api/0/"):
+                raise SentryError("sentry_invalid", "Sentry pointed the next page at another host.")
+            if url is None:
+                self.listing_complete = True
+            elif self.rate_limit_exhausted(headers):
+                raise SentryRateLimited()
+
+    def trace(self, organization: str, trace_id: str) -> list[dict[str, Any]]:
+        """Every span of one trace as Sentry's nested tree (clause 21)."""
+        if not re.fullmatch(r"[0-9a-f]{32}", str(trace_id)):
+            raise SentryError("sentry_invalid", "Sentry returned an invalid trace id.")
+        params = [("statsPeriod", TRACE_PERIOD)] + [("additional_attributes", a) for a in TRACE_ATTRIBUTES]
+        data, _ = self._get(self._url(f"organizations/{quote(organization)}/trace/{trace_id}/", params))
+        if not isinstance(data, list):
+            raise SentryError("sentry_invalid", "Sentry returned an invalid trace.")
+        return [item for item in data if isinstance(item, dict)]
 
     def latest_event(self, organization: str, issue_id: str) -> dict[str, Any]:
         data, _ = self._get(self._url(f"organizations/{quote(organization)}/issues/{quote(str(issue_id))}/events/latest/"))

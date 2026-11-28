@@ -81,6 +81,9 @@ class SentryConnectionStore:
             db.execute("""CREATE TABLE IF NOT EXISTS sentry_connections (
                 project_id TEXT PRIMARY KEY, base_url TEXT NOT NULL, organization TEXT NOT NULL,
                 sentry_project TEXT NOT NULL, credential_id TEXT NOT NULL, updated_at TEXT NOT NULL)""")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(sentry_connections)")}
+            if "traces_sample_rate" not in columns:
+                db.execute("ALTER TABLE sentry_connections ADD COLUMN traces_sample_rate REAL")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=30)
@@ -95,7 +98,7 @@ class SentryConnectionStore:
     def save(self, project_id: str, value: Any) -> dict[str, Any]:
         if not isinstance(value, dict):
             raise SentryError("sentry_connection_invalid", "Sentry connection settings are invalid.")
-        if set(value) - {"base_url", "organization", "sentry_project", "credential_id"}:
+        if set(value) - {"base_url", "organization", "sentry_project", "credential_id", "traces_sample_rate"}:
             raise SentryError("sentry_connection_invalid", "Sentry connections hold no token or other settings.")
         base_url = normalize_base_url(value.get("base_url") or "https://sentry.io")
         organization = _slug(value.get("organization"), "organization")
@@ -104,14 +107,21 @@ class SentryConnectionStore:
             credential_id = str(UUID(str(value.get("credential_id"))))
         except (ValueError, TypeError) as exc:
             raise SentryError("sentry_credential_invalid", "The Sentry credential identity is invalid.") from exc
+        rate = value.get("traces_sample_rate")
+        if rate in (None, ""):
+            rate = None
+        elif isinstance(rate, bool) or not isinstance(rate, (int, float)) or not 0 < float(rate) <= 1:
+            raise SentryError("sentry_sample_rate_invalid",
+                              "The traces sample rate must be a number above 0 and at most 1, like the SDK's traces_sample_rate.")
         with self._connect() as db:
             db.execute("""INSERT INTO sentry_connections (project_id, base_url, organization, sentry_project,
-                credential_id, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET
+                credential_id, traces_sample_rate, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(project_id) DO UPDATE SET
                 base_url=excluded.base_url, organization=excluded.organization,
                 sentry_project=excluded.sentry_project, credential_id=excluded.credential_id,
-                updated_at=excluded.updated_at""",
+                traces_sample_rate=excluded.traces_sample_rate, updated_at=excluded.updated_at""",
                        (project_id, base_url, organization, sentry_project, credential_id,
-                        datetime.now(timezone.utc).isoformat()))
+                        None if rate is None else float(rate), datetime.now(timezone.utc).isoformat()))
         return self.get(project_id) or {}
 
     def all(self) -> list[dict[str, str]]:
