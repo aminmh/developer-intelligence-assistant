@@ -226,6 +226,8 @@ watch(revisionId, (value, previous) => { if (previous && value !== previous) voi
                       <span v-if="production(doc.doc_id).high_error_rate" class="ml-1 rounded-full bg-rose-500/10 px-1.5 py-0.5 text-rose-200">high error rate</span></span>
                   </template>
                   <span v-else class="text-slate-500">—</span>
+                  <span v-if="production(doc.doc_id)?.errors_reported" class="ml-1 rounded-full bg-amber-500/10 px-1.5 py-0.5 text-amber-200"
+                    :title="`Sentry issues thrown in linked methods in the last 14 days, last seen ${production(doc.doc_id).errors_reported!.last_seen || 'unknown'}`">{{ production(doc.doc_id).errors_reported!.issues }} {{ production(doc.doc_id).errors_reported!.issues === 1 ? 'error' : 'errors' }} reported</span>
                 </td>
                 <td class="px-3 py-2 text-xs">
                   <span v-if="tested[doc.doc_id]" class="rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-emerald-200">tested</span>

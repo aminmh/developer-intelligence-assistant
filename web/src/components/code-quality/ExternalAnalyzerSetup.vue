@@ -7,18 +7,13 @@ import ToggleCard from '../ToggleCard.vue';
 
 type Settings = {
   sonarqube: { enabled: boolean; server_url: string; project_key: string; source_upload_consent: boolean; credential_id?: string };
-  joern: { enabled: boolean };
   worker: { enabled: boolean; endpoint: string; certificate_sha256: string; source_transfer_consent: boolean };
 };
 type Capability = { enabled: boolean; status: 'ready' | 'unavailable'; reason?: string | null; scanner_available?: boolean; analyzer_available?: boolean; version?: string };
 const props = defineProps<{ projectId: string }>();
-const blank = (): Settings => ({ sonarqube: { enabled: false, server_url: '', project_key: '', source_upload_consent: false }, joern: { enabled: false }, worker: { enabled: false, endpoint: '', certificate_sha256: '', source_transfer_consent: false } });
+const blank = (): Settings => ({ sonarqube: { enabled: false, server_url: '', project_key: '', source_upload_consent: false }, worker: { enabled: false, endpoint: '', certificate_sha256: '', source_transfer_consent: false } });
 const settings = ref<Settings>(blank());
-const capabilities = ref<{ deployment_mode?: string; worker?: Capability; sonarqube?: Capability; joern?: Capability }>({});
-const deploymentMode = ref<'developer' | 'production'>('developer');
-const developerMode = ref({ enabled: false, locked: true, can_manage: false, reason: '' });
-const developerModeLoaded = ref(false);
-const developerModeSaving = ref(false);
+const capabilities = ref<{ worker?: Capability; sonarqube?: Capability }>({});
 const workerCheck = ref<'idle' | 'checking' | 'ready' | 'failed'>('idle');
 const sonarCheck = ref<'idle' | 'checking' | 'ready' | 'failed'>('idle');
 const verifiedWorkerTarget = ref('');
@@ -35,21 +30,17 @@ const loading = ref(false);
 const saving = ref(false);
 const error = toastMessage('error');
 const message = toastMessage('success');
-const workerReady = computed(() => deploymentMode.value === 'production'
-  ? capabilities.value.worker?.status === 'ready'
-  : (developerMode.value.enabled && settings.value.worker.enabled && settings.value.worker.source_transfer_consent
-    && !!settings.value.worker.endpoint.trim() && /^[a-f0-9]{64}$/i.test(settings.value.worker.certificate_sha256.trim())
-    && workerCheck.value === 'ready'));
+const workerReady = computed(() => settings.value.worker.enabled && settings.value.worker.source_transfer_consent
+  && !!settings.value.worker.endpoint.trim() && /^[a-f0-9]{64}$/i.test(settings.value.worker.certificate_sha256.trim())
+  && workerCheck.value === 'ready');
 const canEnableSonar = computed(() => !!settings.value.sonarqube.server_url.trim()
   && !!settings.value.sonarqube.project_key.trim() && settings.value.sonarqube.source_upload_consent && workerReady.value);
 const canCheckSonar = computed(() => tokenSaved.value
   && !token.value.trim()
   && !!settings.value.sonarqube.server_url.trim()
   && !!settings.value.sonarqube.project_key.trim()
-  && (deploymentMode.value === 'production'
-    ? capabilities.value.worker?.status === 'ready'
-    : developerMode.value.enabled && !!settings.value.worker.endpoint.trim()
-      && /^[a-f0-9]{64}$/i.test(settings.value.worker.certificate_sha256.trim())));
+  && !!settings.value.worker.endpoint.trim()
+  && /^[a-f0-9]{64}$/i.test(settings.value.worker.certificate_sha256.trim()));
 const certificateCommand = 'api/analyzer-worker/provision-certs.sh /secure/path/analyzer-certs WORKER_DNS_NAME WORKER_IP_ADDRESS';
 const apiWorkerConfiguration = 'ANALYZER_API_TLS_DIR=/secure/path/analyzer-certs/api';
 const remoteWorkerConfiguration = `SONAR_DB_PASSWORD=REPLACE_WITH_LONG_RANDOM_PASSWORD
@@ -57,8 +48,8 @@ SONARQUBE_HOST_PORT=19000
 ANALYZER_WORKER_BIND=WORKER_IP_ADDRESS
 ANALYZER_WORKER_PORT=9443
 ANALYZER_CERT_GID=REMOTE_WORKER_GROUP_ID`;
-const remoteWorkerImageBuildCommand = 'cd api && docker build -f analyzer-worker/Dockerfile -t devassistant/analyzer-worker:joern-4.0.664-scanner-8.1.0.6389 .';
-const remoteWorkerImageExportCommand = 'docker save -o /tmp/da-analyzer-worker.tar devassistant/analyzer-worker:joern-4.0.664-scanner-8.1.0.6389';
+const remoteWorkerImageBuildCommand = 'cd api && docker build -f analyzer-worker/Dockerfile -t devassistant/analyzer-worker:scanner-8.1.0.6389 .';
+const remoteWorkerImageExportCommand = 'docker save -o /tmp/da-analyzer-worker.tar devassistant/analyzer-worker:scanner-8.1.0.6389';
 const remoteSonarCopyCommand = 'scp /tmp/da-analyzer-worker.tar api/analyzer-worker/sonarqube-only.compose.yaml api/analyzer-worker/remote-worker.compose.yaml USER@ANALYZER_HOST:~/developer-assistant-analyzers/';
 const remoteWorkerTlsCopyCommand = 'scp /secure/path/analyzer-certs/worker/* USER@ANALYZER_HOST:~/developer-assistant-analyzers/worker-tls/';
 const remoteSonarStartCommand = 'cd ~/developer-assistant-analyzers && docker load -i da-analyzer-worker.tar && docker compose -f sonarqube-only.compose.yaml -f remote-worker.compose.yaml up -d';
@@ -94,7 +85,6 @@ const setWorkerEnabled = (enabled: boolean) => {
   settings.value.worker.enabled = enabled;
   if (!enabled) {
     settings.value.sonarqube.enabled = false;
-    settings.value.joern.enabled = false;
   }
 };
 const request = async (path: string, init?: RequestInit) => {
@@ -108,23 +98,13 @@ const load = async () => {
   error.value = ''; message.value = '';
   loading.value = true;
   try {
-    const modeData = await request('/api/code-quality/developer-mode');
-    developerMode.value = {
-      enabled: modeData.enabled === true,
-      locked: modeData.locked === true,
-      can_manage: modeData.can_manage === true,
-      reason: typeof modeData.reason === 'string' ? modeData.reason : '',
-    };
-    developerModeLoaded.value = true;
-    deploymentMode.value = modeData.deployment_mode === 'production' ? 'production' : 'developer';
     if (!props.projectId) {
       settings.value = blank(); capabilities.value = {}; tokenSaved.value = false; verifiedWorkerTarget.value = '';
       return;
     }
     const data = await request(basePath());
-    settings.value = { ...blank(), ...(data.settings || {}), sonarqube: { ...blank().sonarqube, ...(data.settings?.sonarqube || {}) }, joern: { ...blank().joern, ...(data.settings?.joern || {}) } };
+    settings.value = { ...blank(), ...(data.settings || {}), sonarqube: { ...blank().sonarqube, ...(data.settings?.sonarqube || {}) } };
     capabilities.value = data.capabilities || {};
-    deploymentMode.value = data.deployment_mode === 'production' ? 'production' : 'developer';
     workerCheck.value = capabilities.value.worker?.status === 'ready' ? 'ready' : 'idle';
     verifiedWorkerTarget.value = workerCheck.value === 'ready'
       ? workerIdentity() : '';
@@ -132,57 +112,15 @@ const load = async () => {
   } catch (cause: any) { error.value = cause?.message || 'External analyzer settings could not be loaded.'; }
   finally { loading.value = false; }
 };
-const updateDeveloperMode = async (enabled: boolean) => {
-  developerModeSaving.value = true; error.value = ''; message.value = '';
-  try {
-    const data = await request('/api/code-quality/developer-mode', {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }),
-    });
-    developerMode.value = {
-      enabled: data.enabled === true,
-      locked: data.locked === true,
-      can_manage: data.can_manage === true,
-      reason: typeof data.reason === 'string' ? data.reason : '',
-    };
-    if (props.projectId && !enabled) {
-      const reason = 'Developer Mode remote analyzers are disabled by the global administrator.';
-      capabilities.value = {
-        ...capabilities.value,
-        worker: { enabled: false, status: 'unavailable', reason },
-        sonarqube: { enabled: settings.value.sonarqube.enabled, status: 'unavailable', reason },
-        joern: { enabled: settings.value.joern.enabled, status: 'unavailable', reason },
-      };
-    } else if (props.projectId && enabled) {
-      try {
-        const projectData = await request(basePath());
-        capabilities.value = projectData.capabilities || {};
-        workerCheck.value = capabilities.value.worker?.status === 'ready' ? 'ready' : 'idle';
-        verifiedWorkerTarget.value = workerCheck.value === 'ready' ? workerIdentity() : '';
-      } catch {
-        capabilities.value = {
-          ...capabilities.value,
-          worker: { enabled: false, status: 'unavailable', reason: 'Worker status could not be refreshed. Test the connection and retry.' },
-        };
-        workerCheck.value = 'idle';
-        verifiedWorkerTarget.value = '';
-      }
-    }
-    message.value = enabled
-      ? 'Developer Mode remote analyzers are enabled for all projects.'
-      : 'Developer Mode remote analyzers are disabled for all projects. Project settings were retained.';
-  } catch (cause: any) { error.value = cause?.message || 'Developer Mode could not be changed.'; }
-  finally { developerModeSaving.value = false; }
-};
 const save = async () => {
   saving.value = true; error.value = ''; message.value = '';
   try {
-    if (developerMode.value.enabled && settings.value.sonarqube.enabled && !canEnableSonar.value) throw new Error('Configure the server, project key, and source upload consent before enabling SonarQube.');
-    if (deploymentMode.value === 'developer' && developerMode.value.enabled
-        && (settings.value.sonarqube.enabled || settings.value.joern.enabled) && !workerReady.value) throw new Error('Configure and verify the analyzer worker, then consent to source transfer before enabling analyzers.');
+    if (settings.value.sonarqube.enabled && !canEnableSonar.value) throw new Error('Configure the server, project key, and source upload consent before enabling SonarQube.');
+    if (settings.value.sonarqube.enabled && !workerReady.value) throw new Error('Configure and verify the analyzer worker, then consent to source transfer before enabling analyzers.');
     const data = await request(basePath(), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings.value) });
     settings.value = data.settings;
     capabilities.value = data.capabilities || {};
-    if (deploymentMode.value === 'developer' && settings.value.worker.enabled
+    if (settings.value.worker.enabled
       && capabilities.value.worker?.status === 'ready') {
       workerCheck.value = 'ready';
       verifiedWorkerTarget.value = workerIdentity();
@@ -252,24 +190,15 @@ watch(() => [settings.value.sonarqube.server_url, settings.value.sonarqube.proje
   <section class="space-y-5" aria-label="External static analyzers">
     <div class="rounded-2xl border border-slate-800 bg-slate-900/65 p-5 sm:p-6">
       <h2 class="text-xl font-semibold">External static analyzers</h2>
-      <p class="mt-1 max-w-3xl text-sm leading-relaxed text-slate-400">Optional SonarQube and Joern analyzers add revision-scoped evidence to assessment. They do not calculate scores or prove the absence of defects.</p>
-      <div v-if="developerModeLoaded" class="mt-5 rounded-xl border border-slate-800 bg-slate-950/50 p-4 sm:p-5">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="min-w-0"><h3 class="font-semibold text-slate-100">Global Developer Mode</h3><p class="mt-1 max-w-3xl text-sm leading-relaxed text-slate-400">Controls remote analyzer workers for every project. Turning it off stops worker checks and new remote analysis jobs while keeping project settings.</p></div>
-          <ToggleCard :model-value="developerMode.enabled" :disabled="developerModeSaving || developerMode.locked || !developerMode.can_manage" :label="deploymentMode === 'production' ? 'Developer Mode (locked)' : 'Enable Developer Mode'" :description="deploymentMode === 'production' ? 'Production uses its deployment-installed local worker' : 'Global remote analyzer access'" @update:model-value="updateDeveloperMode" />
-        </div>
-        <p v-if="developerMode.locked" role="status" class="mt-3 text-xs text-indigo-200">{{ developerMode.reason || 'Production Mode locks Developer Mode off.' }}</p>
-        <p v-else-if="!developerMode.can_manage" class="mt-3 text-xs text-slate-400">Only the global administrator can change this setting.</p>
-        <p v-else-if="!developerMode.enabled" class="mt-3 text-xs text-amber-200">Remote analyzer worker access is globally suspended. Re-enable Developer Mode to resume configured project workers.</p>
-      </div>
+      <p class="mt-1 max-w-3xl text-sm leading-relaxed text-slate-400">The optional SonarQube analyzer adds revision-scoped evidence to assessment. They do not calculate scores or prove the absence of defects.</p>
       <div v-if="!projectId" class="mt-5 rounded-lg border border-slate-800 p-3 text-sm text-slate-400">Select a project revision to configure analyzers.</div>
       <div v-else-if="loading" class="mt-5 flex items-center gap-2 text-sm text-slate-400"><LoaderCircle class="motion-safe:animate-spin" :size="16" />Loading analyzer settings…</div>
       <div v-else class="mt-5 space-y-5">
-        <div v-if="deploymentMode === 'developer'" class="rounded-xl border border-amber-400/30 bg-amber-400/5 p-4 sm:p-5">
+        <div class="rounded-xl border border-amber-400/30 bg-amber-400/5 p-4 sm:p-5">
           <div class="flex items-start gap-3">
             <ShieldCheck class="mt-0.5 shrink-0 text-amber-200" :size="18" />
             <div class="min-w-0 flex-1">
-              <h3 class="font-semibold text-amber-100">Developer Mode analyzer worker</h3>
+              <h3 class="font-semibold text-amber-100">Remote analyzer worker</h3>
               <p class="mt-1 text-sm leading-relaxed text-amber-100/80">The analyzer worker runs at its configured local or remote endpoint. When enabled, the API sends only the selected revision after project consent.</p>
               <details class="mt-3 rounded-lg border border-amber-200/15 bg-slate-950/40 p-3 text-sm text-slate-200">
                 <summary class="flex cursor-pointer list-none items-center gap-2 font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-300"><Info :size="15" />Security details</summary>
@@ -302,7 +231,7 @@ watch(() => [settings.value.sonarqube.server_url, settings.value.sonarqube.proje
               <li>
                 <h4 class="font-medium">3. Connect this project</h4>
                 <p class="mt-1 text-xs leading-relaxed text-slate-400">Set Worker HTTPS address to <code>https://WORKER_IP_ADDRESS:9443</code>, fetch its verified fingerprint, test, and consent to source transfer. Set SonarQube URL to <code>http://sonarqube:9000</code>, add the project key and OS-stored token, then separately consent to SonarQube source upload.</p>
-                <p class="mt-1 text-xs text-slate-400">Only the selected revision is sent to the worker. The worker runs Joern and SonarScanner and removes temporary source after the job.</p>
+                <p class="mt-1 text-xs text-slate-400">Only the selected revision is sent to the worker. The worker runs SonarScanner and removes temporary source after the job.</p>
               </li>
             </ol>
           </section>
@@ -312,7 +241,7 @@ watch(() => [settings.value.sonarqube.server_url, settings.value.sonarqube.proje
               <label for="worker-certificate-fingerprint">Worker certificate SHA-256 fingerprint</label>
               <input id="worker-certificate-fingerprint" v-model="settings.worker.certificate_sha256" type="text" maxlength="64" spellcheck="false" placeholder="64 hexadecimal characters" class="mt-1.5 min-h-10 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 font-mono text-sm outline-none focus:border-indigo-400" />
               <div class="mt-2 flex flex-wrap items-center gap-3">
-                <button type="button" :disabled="workerFingerprintLoading || !developerMode.enabled || !settings.worker.endpoint.trim()" class="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-700 bg-slate-900/50 px-3 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-800/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70 disabled:cursor-wait disabled:opacity-60" @click="fetchWorkerCertificateFingerprint">
+                <button type="button" :disabled="workerFingerprintLoading || !settings.worker.endpoint.trim()" class="inline-flex min-h-9 items-center gap-2 rounded-lg border border-slate-700 bg-slate-900/50 px-3 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-800/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70 disabled:cursor-wait disabled:opacity-60" @click="fetchWorkerCertificateFingerprint">
                   <LoaderCircle v-if="workerFingerprintLoading" class="motion-safe:animate-spin" :size="14" />
                   <span>{{ workerFingerprintLoading ? 'Checking worker certificate…' : 'Fetch fingerprint from worker' }}</span>
                 </button>
@@ -322,15 +251,12 @@ watch(() => [settings.value.sonarqube.server_url, settings.value.sonarqube.proje
             <div class="md:col-span-2"><ToggleCard :model-value="settings.worker.source_transfer_consent" label="Consent to source transfer to the configured analyzer worker" description="Selected source files are sent only after mutual-TLS identity verification. SonarQube upload requires separate consent." @update:model-value="settings.worker.source_transfer_consent = $event" /></div>
           </div>
           <div class="mt-3 flex flex-wrap items-center gap-3">
-            <ToggleCard :model-value="settings.worker.enabled" :disabled="!developerMode.enabled" label="Enable analyzer worker" description="This project only; selected source is sent after consent" @update:model-value="setWorkerEnabled" />
-            <button type="button" :disabled="!developerMode.enabled || workerCheck === 'checking' || !settings.worker.endpoint.trim() || !/^[a-f0-9]{64}$/i.test(settings.worker.certificate_sha256.trim())" class="inline-flex min-h-[56px] min-w-64 items-center gap-3 rounded-xl border border-slate-700 bg-slate-900/30 px-3 py-3 text-left text-slate-200 transition-colors hover:bg-slate-800/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70 disabled:cursor-not-allowed disabled:opacity-50" @click="checkWorker"><LoaderCircle v-if="workerCheck === 'checking'" class="motion-safe:animate-spin" :size="16" /><ShieldCheck v-else :size="16" /><span><span class="block text-xs font-semibold">{{ workerCheck === 'checking' ? 'Verifying connection…' : 'Test worker connection' }}</span><span class="mt-0.5 block text-[10px] text-slate-500">Verify address and certificate identity</span></span></button>
+            <ToggleCard :model-value="settings.worker.enabled" label="Enable analyzer worker" description="This project only; selected source is sent after consent" @update:model-value="setWorkerEnabled" />
+            <button type="button" :disabled="workerCheck === 'checking' || !settings.worker.endpoint.trim() || !/^[a-f0-9]{64}$/i.test(settings.worker.certificate_sha256.trim())" class="inline-flex min-h-[56px] min-w-64 items-center gap-3 rounded-xl border border-slate-700 bg-slate-900/30 px-3 py-3 text-left text-slate-200 transition-colors hover:bg-slate-800/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70 disabled:cursor-not-allowed disabled:opacity-50" @click="checkWorker"><LoaderCircle v-if="workerCheck === 'checking'" class="motion-safe:animate-spin" :size="16" /><ShieldCheck v-else :size="16" /><span><span class="block text-xs font-semibold">{{ workerCheck === 'checking' ? 'Verifying connection…' : 'Test worker connection' }}</span><span class="mt-0.5 block text-[10px] text-slate-500">Verify address and certificate identity</span></span></button>
             <span v-if="workerCheck === 'ready'" role="status" class="text-sm text-emerald-200">Worker verified</span>
           </div>
           <p class="mt-2 text-xs leading-relaxed text-slate-400">Testing checks the worker connection without sending source. After it succeeds, consent to source transfer and enable the worker for this project.</p>
-          <p class="mt-2 text-xs leading-relaxed text-slate-400">This project setting controls access to its configured analyzer worker while the application is in Developer Mode; it does not change the application’s deployment mode. Turn it off and save to stop sending source. SonarQube and Joern run toggles turn off automatically; their configuration and saved token remain available for later.</p>
-        </div>
-        <div v-else class="rounded-xl border border-indigo-400/25 bg-indigo-400/5 p-4 text-sm text-indigo-100">
-          <div class="flex items-start gap-3"><ShieldCheck class="mt-0.5 shrink-0" :size="17" /><div><h3 class="font-semibold">Production Mode local worker</h3><p class="mt-1 leading-relaxed">Analyzer services run on the production application host. Remote worker targets and off-host source transfer are disabled.</p><p v-if="capabilities.worker?.reason" class="mt-2 text-xs text-indigo-100/75">{{ capabilities.worker.reason }}</p><p v-else class="mt-2 text-xs text-emerald-200">Local worker {{ capabilities.worker?.status === 'ready' ? 'available' : 'status unknown' }}</p></div></div>
+          <p class="mt-2 text-xs leading-relaxed text-slate-400">This project setting controls access to its configured remote analyzer worker. Turn it off and save to stop sending source. The SonarQube run toggle turns off automatically; their configuration and saved token remain available for later.</p>
         </div>
         <div class="rounded-xl border border-slate-800 bg-slate-950/50 p-4 sm:p-5">
           <div class="flex flex-wrap items-start justify-between gap-3">
@@ -349,12 +275,7 @@ watch(() => [settings.value.sonarqube.server_url, settings.value.sonarqube.proje
           <p v-if="capabilities.sonarqube?.reason" class="mt-3 text-xs text-amber-200">{{ capabilities.sonarqube.reason }}</p>
           <div class="mt-3 flex flex-wrap items-center gap-2"><button type="button" :disabled="saving || !token.trim()" class="min-h-9 rounded-lg border border-slate-700 px-3 text-sm text-slate-200 disabled:opacity-50" @click="saveToken">Save token</button><button v-if="tokenSaved" type="button" :disabled="saving" class="inline-flex min-h-9 items-center gap-2 rounded-lg border border-rose-500/30 px-3 text-sm text-rose-200 disabled:opacity-50" @click="removeToken"><Trash2 :size="14" />Remove saved token</button><button type="button" :disabled="saving || sonarCheck === 'checking' || !canCheckSonar" class="inline-flex min-h-9 items-center gap-2 rounded-lg border border-indigo-400/30 px-3 text-sm text-indigo-100 hover:bg-indigo-400/10 disabled:cursor-not-allowed disabled:opacity-50" @click="checkSonarAccess"><LoaderCircle v-if="sonarCheck === 'checking'" class="motion-safe:animate-spin" :size="14" /><ShieldCheck v-else :size="14" />{{ sonarCheck === 'checking' ? 'Checking access…' : 'Test SonarQube access' }}</button></div>
           <p v-if="tokenSaved && sonarCheck === 'idle'" class="mt-2 text-xs text-slate-500">Checks access to existing project results with the saved token. Does not upload source, run an assessment, or use the configured AI model.</p>
-          <div class="mt-4"><ToggleCard :model-value="settings.sonarqube.enabled" :disabled="!canEnableSonar || (deploymentMode === 'developer' && !developerMode.enabled)" label="Enable SonarQube during assessment" description="Run the configured SonarScanner for this project" @update:model-value="settings.sonarqube.enabled = $event" /></div>
-        </div>
-        <div class="rounded-xl border border-slate-800 bg-slate-950/50 p-4 sm:p-5">
-          <div class="flex flex-wrap items-start justify-between gap-3"><div><h3 class="font-semibold">Joern</h3><p class="mt-1 text-sm text-slate-400">Builds a bounded code property graph for languages supported by the installed Joern frontends.</p></div><span class="rounded-full px-3 py-1 text-xs" :class="capabilities.joern?.status === 'ready' ? 'bg-emerald-500/10 text-emerald-200' : 'bg-amber-500/10 text-amber-200'">{{ capabilities.joern?.status === 'ready' ? 'Joern available' : 'Joern unavailable' }}</span></div>
-          <p v-if="capabilities.joern?.reason" class="mt-3 text-xs text-amber-200">{{ capabilities.joern.reason }}</p>
-          <div class="mt-4"><ToggleCard :model-value="settings.joern.enabled" :disabled="!workerReady || (deploymentMode === 'developer' && !developerMode.enabled)" label="Enable Joern during assessment" description="Build a bounded code property graph when the configured worker is ready" @update:model-value="settings.joern.enabled = $event" /></div>
+          <div class="mt-4"><ToggleCard :model-value="settings.sonarqube.enabled" :disabled="!canEnableSonar" label="Enable SonarQube during assessment" description="Run the configured SonarScanner for this project" @update:model-value="settings.sonarqube.enabled = $event" /></div>
         </div>
         <div class="flex justify-end"><button type="button" :disabled="saving" class="inline-flex min-h-10 items-center gap-2 rounded-lg bg-indigo-500 px-4 text-sm font-semibold text-white hover:bg-indigo-400 disabled:opacity-50" @click="save"><LoaderCircle v-if="saving" class="motion-safe:animate-spin" :size="15" /><Save v-else :size="15" />{{ saving ? 'Saving…' : 'Save analyzer settings' }}</button></div>
       </div>

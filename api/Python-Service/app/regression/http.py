@@ -22,8 +22,7 @@ _cleaned = False
 def _store() -> RegressionStore:
     global _cleaned
     store = RegressionStore()
-    if not _cleaned:  # once per process: a restart leaves no live thread behind a running check
-        store.fail_interrupted()
+    if not _cleaned:  # once per process; interrupted checks are failed at API startup by the run store
         _recordings().purge()
         _cleaned = True
     return store

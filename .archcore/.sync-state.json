@@ -456,6 +456,96 @@
       "source": "regression/regression-check.spec.md",
       "target": "knowledge-layer/framework-knowledge-layer.spec.md",
       "type": "depends_on"
+    },
+    {
+      "source": "runtime-telemetry/several-local-runtime-setups-at-once.plan.md",
+      "target": "runtime-telemetry/runtime-setup-in-browser-with-desktop-approval.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "knowledge-base/project-scoped-graph-identity.plan.md",
+      "target": "knowledge-base/project-scoped-graph-identity.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "platform/organization-platform-later.plan.md",
+      "target": "knowledge-base/project-scoped-graph-identity.plan.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "platform/organization-platform-later.plan.md",
+      "target": "installation/local-mode-fits-an-8-gb-machine-with-hosted-models.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "security/prompt-guardrails.plan.md",
+      "target": "security/prompt-guardrails.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "security/prompt-guardrails.spec.md",
+      "target": "security/prompt-logs-hold-no-source-by-default.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "runs/analysis-run-store.plan.md",
+      "target": "runs/analysis-run-store.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "runs/analysis-run-store.spec.md",
+      "target": "runs/analysis-runs-share-one-store.adr.md",
+      "type": "implements"
+    },
+    {
+      "source": "runs/analysis-runs-share-one-store.adr.md",
+      "target": "code-quality/benchmarks-run-in-background-one-at-a-time.adr.md",
+      "type": "extends"
+    },
+    {
+      "source": "runs/analysis-run-store.plan.md",
+      "target": "data-management/data-management.spec.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "runtime-telemetry/sentry-runtime-evidence.plan.md",
+      "target": "runtime-telemetry/sentry-runtime-evidence.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "runtime-telemetry/sentry-runtime-evidence.spec.md",
+      "target": "runtime-telemetry/sentry-import-keeps-summaries-not-payloads.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "runtime-telemetry/sentry-runtime-evidence.spec.md",
+      "target": "runs/analysis-run-store.spec.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "runtime-telemetry/sentry-import-keeps-summaries-not-payloads.adr.md",
+      "target": "installation/local-mode-fits-an-8-gb-machine-with-hosted-models.adr.md",
+      "type": "related"
+    },
+    {
+      "source": "code-quality/sonarqube-only-through-remote-worker-joern-removed.adr.md",
+      "target": "code-quality/remote-analyzer-worker.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "code-quality/sonarqube-only-through-remote-worker-joern-removed.adr.md",
+      "target": "code-quality/external-static-analyzer-integrations.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "code-quality/semgrep-ce-is-a-shared-engine-across-sections.adr.md",
+      "target": "code-quality/expand-static-analyzer-coverage.plan.md",
+      "type": "extends"
+    },
+    {
+      "source": "code-quality/semgrep-ce-is-a-shared-engine-across-sections.adr.md",
+      "target": "code-quality/bundled-security-rules-are-redistributable.adr.md",
+      "type": "depends_on"
     }
   ]
 }

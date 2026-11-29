@@ -139,7 +139,7 @@ def test_assessment_sends_trace_excerpts_but_persists_only_citations(monkeypatch
          "skipped_files": 0, "excluded_files": 0, "scanned_bytes": len(source),
          "unsupported_extensions": {}}, [],
     ))
-    monkeypatch.setattr(rules, "CustomRuleStore", lambda: type("Rules", (), {"enabled": lambda self, _user: []})())
+    monkeypatch.setattr(rules, "CustomRuleStore", lambda: type("Rules", (), {"enabled": lambda self, _user, _project=None: []})())
     monkeypatch.setattr(service, "_run_static_rules", lambda *_args: ([], [], None))
     monkeypatch.setattr(semantic_context, "retrieve_revision_context", lambda *_args: (
         {"status": "unavailable", "revision_id": REVISION, "retriever_version": "revision-context-1",

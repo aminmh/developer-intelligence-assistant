@@ -398,3 +398,86 @@ export const remove = (id: number) => axios.delete(`/api/orders/${id}`);
     assert models == {"Order": [{"name": "id", "optional": False}, {"name": "note", "optional": True},
                                 {"name": "ship-to", "optional": False}],
                       "Filter": [{"name": "status", "optional": False}]}
+
+
+NX_LAZY_MODULES = {
+    "package.json": package(**{"@angular/core": "^15.0.0", "@angular/router": "^15.0.0"}),
+    "tsconfig.json": json.dumps({"compilerOptions": {"baseUrl": ".", "paths": {"@pages": ["libs/pages/src/index.ts"]}}}),
+    "apps/web/src/app/app-routing.module.ts": """
+const routes: Routes = [
+  { path: '', loadChildren: () => import('@pages').then((m) => m.PagesModule) },
+  { path: 'auth', loadChildren: () => import('libs/auth/auth.module').then((m) => m.AuthModule) },
+];
+""",
+    "libs/pages/src/index.ts": "export * from './lib/pages.module';\nexport * from './lib/pages-routing.module';\n",
+    "libs/pages/src/lib/pages.module.ts": "import { PagesRoutingModule } from './pages-routing.module';\nexport class PagesModule {}\n",
+    "libs/pages/src/lib/pages-routing.module.ts": """
+import { ReportsComponent } from './reports.component';
+const routes: Routes = [{ path: 'reports', component: ReportsComponent }];
+""",
+    "libs/pages/src/lib/reports.component.ts": "@Component({selector: 'app-reports', template: ''})\nexport class ReportsComponent {}\n",
+    "libs/auth/auth.module.ts": "import { AuthRoutingModule } from './auth-routing.module';\nexport class AuthModule {}\n",
+    "libs/auth/auth-routing.module.ts": """
+import { SignInComponent } from './sign-in.component';
+const routes: Routes = [{ path: 'sign-in', component: SignInComponent }];
+""",
+    "libs/auth/sign-in.component.ts": "@Component({selector: 'app-sign-in', template: ''})\nexport class SignInComponent {}\n",
+}
+
+
+def test_lazy_modules_resolve_through_base_url_barrels_and_routing_modules(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, NX_LAZY_MODULES))
+    routes = {route["path"]: route for route in ui_map["routes"]}
+
+    assert routes["/reports"]["component"] == "ReportsComponent"
+    assert routes["/auth/sign-in"]["component"] == "SignInComponent"
+    assert routes["/auth/sign-in"]["component_id"] and routes["/reports"]["component_id"]
+    # A route that only loads a module is not listed as an unresolved route of its own.
+    assert "/auth" not in routes and "/" not in routes
+
+
+def test_redirect_routes_resolve_to_the_route_they_land_on(tmp_path):
+    files = dict(NX_LAZY_MODULES)
+    files["libs/pages/src/lib/pages-routing.module.ts"] = """
+import { ReportsComponent } from './reports.component';
+const routes: Routes = [{ path: 'start', redirectTo: 'reports', pathMatch: 'full' }, { path: 'reports', component: ReportsComponent }];
+"""
+    routes = {route["path"]: route for route in build_ui_map(write(tmp_path, files))["routes"]}
+
+    assert routes["/start"]["redirect_to"] == "/reports"
+    assert routes["/start"]["redirect_component_id"] == routes["/reports"]["component_id"]
+
+
+def test_redirects_resolve_against_the_parent_and_unreachable_ones_are_flagged(tmp_path):
+    files = dict(NX_LAZY_MODULES)
+    files["libs/pages/src/lib/pages-routing.module.ts"] = """
+import { ReportsComponent } from './reports.component';
+const routes: Routes = [
+  { path: '', component: ReportsComponent },
+  { path: '', pathMatch: 'full', redirectTo: 'reports' },
+  { path: 'old', redirectTo: 'items/all' },
+  { path: 'items/:filter', component: ReportsComponent },
+];
+"""
+    routes = build_ui_map(write(tmp_path, files))["routes"]
+    old = next(route for route in routes if route["path"] == "/old")
+    dead = next(route for route in routes if route["redirect"] == "reports")
+
+    assert old["redirect_to"] == "/items/all" and old["redirect_component_id"]   # relative to the parent, matches :filter
+    assert dead["redirect_shadowed"] is True and dead["redirect_component_id"]
+
+
+def test_requests_reached_through_a_barrel_are_limited_to_the_imported_names(tmp_path):
+    files = {
+        "package.json": package(**{"@angular/core": "^15.0.0"}),
+        "src/shared/index.ts": "export * from './orders.service';\nexport * from './users.service';\n",
+        "src/shared/orders.service.ts": "export class OrdersService { load() { return this.http.get('/api/orders'); } }\n",
+        "src/shared/users.service.ts": "export class UsersService { load() { return this.http.get('/api/users'); } }\n",
+        "src/orders.component.ts": "import { OrdersService } from './shared';\n@Component({selector: 'app-orders', template: ''})\nexport class OrdersComponent {}\n",
+        "src/users.component.ts": "import { UsersService } from './shared';\n@Component({selector: 'app-users', template: ''})\nexport class UsersComponent {}\n",
+    }
+    ui_map = build_ui_map(write(tmp_path, files))
+    urls = {c["name"]: sorted(ui_map["http_calls"][i]["url"] for i in c["via_imports"]) for c in ui_map["components"]}
+
+    assert urls["OrdersComponent"] == ["/api/orders"]
+    assert urls["UsersComponent"] == ["/api/users"]   # a barrel never pulls in every service behind it

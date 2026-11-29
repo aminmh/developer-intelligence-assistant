@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import logging
 import threading
 import time
@@ -202,8 +203,8 @@ RETURN count(*) AS count
 
 _NEIGHBOURS_CYPHER = """
 UNWIND $ids AS id
-MATCH (n:CodeSymbol {id: id})-[r:CALLS]-(m:CodeSymbol)
-WHERE $collection = '' OR r.collection IS NULL OR r.collection = $collection
+MATCH (n:CodeSymbol {id: id})-[r:CALLS]-(m:CodeSymbol {collection: $collection})
+WHERE r.collection IS NULL OR r.collection = $collection
 RETURN n.id AS src, m.id AS tgt, type(r) AS rel,
        m.name AS name, m.class_fqn AS class_fqn, m.class AS class,
        m.namespace AS namespace, m.file AS file,
@@ -211,13 +212,15 @@ RETURN n.id AS src, m.id AS tgt, type(r) AS rel,
        m.type AS type, m.collection AS collection
 """
 
-# HAS_KNOWLEDGE edges link a project's code chunks (chunk_code_<stem>) to the
-# persisted-analysis knowledge nodes (proj_knowledge_<stem>) that describe the
-# same file. The undirected match lets either endpoint be the vector hit; the
-# linked node's payload is rehydrated from the OTHER collection by the caller.
+# HAS_KNOWLEDGE edges link a revision's code chunks (snapshot_<key>) to the
+# persisted-analysis knowledge nodes (knowledge_snapshot_<key>) that describe
+# the same file. The undirected match lets either endpoint be the vector hit;
+# the linked node's payload is rehydrated from the OTHER collection by the
+# caller. Only edges written for the pair's knowledge collection are read
+# (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 11).
 _HAS_KNOWLEDGE_CYPHER = """
 UNWIND $ids AS id
-MATCH (n:CodeSymbol {id: id})-[r:HAS_KNOWLEDGE]-(m:CodeSymbol)
+MATCH (n:CodeSymbol {id: id})-[r:HAS_KNOWLEDGE {collection: $knowledge}]-(m:CodeSymbol {collection: $counterpart})
 WHERE n.id <> m.id
 RETURN n.id AS src, m.id AS tgt, type(r) AS rel,
        m.name AS name, m.class_fqn AS class_fqn, m.class AS class,
@@ -278,45 +281,100 @@ def knowledge_collection_for(stem: str) -> str:
     return f"{_KNOWLEDGE_PREFIX}{stem or 'unnamed'}"
 
 
-def knowledge_sibling(collection_name: Optional[str]) -> Optional[str]:
-    """Map a project's code collection to its knowledge sibling (or None)."""
-    if not collection_name or not collection_name.startswith(_CODE_PREFIX):
-        return None
-    return f"{_KNOWLEDGE_PREFIX}{collection_name[len(_CODE_PREFIX):]}"
+# A revision's vectors (snapshot_<key>) and its saved-analysis knowledge
+# (knowledge_snapshot_<key>), written by analysis_service
+# (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 4).
+_REVISION_PREFIX = "snapshot_"
+_REVISION_KNOWLEDGE_PREFIX = "knowledge_snapshot_"
+_GENERATION_SUFFIX = re.compile(r"_cohere_[0-9a-f]{32}$")
 
 
-def _collection_stem(collection_name: Optional[str]) -> str:
-    """Project stem embedded in a collection name ('' when not project-scoped).
+_SHARED_GENERATION_SUFFIX = re.compile(r"_cohere_(?:v5|[0-9a-f]{32})$")
 
-    Strips the ``chunk_code_``/``proj_knowledge_``/``sym_`` prefixes so a
-    pinned collection always maps back to the same project stem.
+
+def _is_shared_collection(name: str) -> bool:
+    """A collection shared by all projects (or one of its Cohere generations)."""
+    from data_admin.ownership import SHARED_COLLECTIONS
+
+    return _SHARED_GENERATION_SUFFIX.sub("", name or "") in SHARED_COLLECTIONS
+
+
+def graph_collection_of(collection_name: str) -> str:
+    """The graph ``collection`` behind a Qdrant collection.
+
+    A Cohere embedding generation (``<name>_cohere_<hex>``) holds the vectors of
+    ``<name>``, whose graph nodes keep the base name.
     """
+    return _GENERATION_SUFFIX.sub("", collection_name or "")
+
+
+def knowledge_sibling(collection_name: Optional[str]) -> Optional[str]:
+    """Map a code collection to its knowledge sibling (or None)."""
     if not collection_name:
-        return ""
-    for prefix in (_CODE_PREFIX, _KNOWLEDGE_PREFIX, _SYM_PREFIX):
-        if collection_name.startswith(prefix):
-            return collection_name[len(prefix):].strip() or ""
+        return None
+    name = graph_collection_of(collection_name)
+    if name.startswith(_REVISION_PREFIX):
+        return "knowledge_" + name
+    if name.startswith(_CODE_PREFIX):
+        return f"{_KNOWLEDGE_PREFIX}{name[len(_CODE_PREFIX):]}"
+    return None
+
+
+def revision_sym_collection(collection_name: Optional[str]) -> str:
+    """``sym_snapshot_<key>`` behind a revision's vector or knowledge collection.
+
+    Filename-keyed names (``chunk_code_*``, ``proj_knowledge_*``) map to ''
+    because ``sym_<stem>`` graphs are retired
+    (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 14, F3).
+    """
+    name = graph_collection_of(collection_name or "")
+    if name.startswith(_REVISION_KNOWLEDGE_PREFIX):
+        name = name[len("knowledge_"):]
+    if name.startswith(_REVISION_PREFIX) and len(name) > len(_REVISION_PREFIX):
+        return _SYM_PREFIX + name
     return ""
 
 
 def _counterpart_collection(collection_name: Optional[str]) -> Optional[str]:
-    """chunk_code_<stem> ↔ proj_knowledge_<stem> counterpart (either direction)."""
+    """Code ↔ knowledge counterpart of a pair (either direction), or None."""
     if not collection_name:
         return None
+    name = graph_collection_of(collection_name)
+    if name.startswith(_REVISION_KNOWLEDGE_PREFIX):
+        return name[len("knowledge_"):]
+    if name.startswith(_REVISION_PREFIX):
+        return "knowledge_" + name
     for prefix, other_prefix in (
         (_CODE_PREFIX, _KNOWLEDGE_PREFIX),
         (_KNOWLEDGE_PREFIX, _CODE_PREFIX),
     ):
-        if collection_name.startswith(prefix):
-            rest = collection_name[len(prefix):]
+        if name.startswith(prefix):
+            rest = name[len(prefix):]
             if rest:
                 return f"{other_prefix}{rest}"
     return None
 
 
-def _sym_collection_for(stem: str) -> str:
-    """sym_<stem> — mirrors sym_collection_exists's collection naming."""
-    return f"{_SYM_PREFIX}{stem or 'unnamed'}"
+def _is_knowledge_collection(collection_name: str) -> bool:
+    name = graph_collection_of(collection_name)
+    return name.startswith(_REVISION_KNOWLEDGE_PREFIX) or name.startswith(_KNOWLEDGE_PREFIX)
+
+
+def _knowledge_pair(collection_name: str) -> tuple[str, str]:
+    """(knowledge collection, counterpart collection) of a searched collection's pair."""
+    name = graph_collection_of(collection_name)
+    if _is_knowledge_collection(name):
+        return name, _counterpart_collection(name) or ""
+    return knowledge_sibling(name) or "", name
+
+
+def _vector_collection_for(graph_collection: str, searched: List[str]) -> str:
+    """The searched Qdrant collection holding ``graph_collection``'s vectors
+    (its Cohere generation when one is searched), else the name itself."""
+    for name in searched:
+        if graph_collection_of(name) == graph_collection:
+            return name
+    return graph_collection
 
 
 def _has_knowledge_leg_active(
@@ -324,15 +382,15 @@ def _has_knowledge_leg_active(
 ) -> bool:
     """True when a searched collection may participate in the knowledge leg.
 
-    A chunk collection qualifies only when its persisted-knowledge sibling
+    A code collection qualifies only when its persisted-knowledge sibling
     actually exists (otherwise there is nothing to link to); a knowledge
     collection always qualifies for the reverse leg (its links point back at
-    the project's code chunks).
+    the revision's code chunks).
     """
-    if collection_name.startswith(_CODE_PREFIX):
-        sibling = knowledge_sibling(collection_name)
-        return bool(sibling and sibling in existing_collections)
-    return collection_name.startswith(_KNOWLEDGE_PREFIX)
+    if _is_knowledge_collection(collection_name):
+        return True
+    sibling = knowledge_sibling(collection_name)
+    return bool(sibling and sibling in existing_collections)
 
 
 def _resolve_graph_legs(graph_legs: Optional[List[str]]) -> List[str]:
@@ -431,8 +489,8 @@ def qdrant_collection_has_points(collection_name: str) -> bool:
         return False
 
 
-def sym_collection_exists(stem: str) -> bool:
-    """True when the graph holds a Symbol for ``sym_<stem>``.
+def sym_collection_exists(collection: str) -> bool:
+    """True when the graph holds a Symbol in ``collection`` (a ``sym_snapshot_<key>`` graph).
 
     Mirrors ``analysis_service.link_knowledge_to_graph``: the driver session is
     taken from a fresh ``CodePropertyGraph`` store handle. Guarded — any
@@ -447,7 +505,8 @@ def sym_collection_exists(stem: str) -> bool:
         driver = getattr(store, "driver", None) or getattr(store, "_driver", None)
         if driver is None:
             return False
-        collection = f"sym_{stem or 'unnamed'}"
+        if not collection:
+            return False
         with driver.session() as session:
             result = session.run(
                 "MATCH (s:Symbol) WHERE s.collection = $collection "
@@ -457,7 +516,7 @@ def sym_collection_exists(stem: str) -> bool:
             record = result.single()
             return bool(record and int(record["n"] or 0) > 0)
     except Exception as exc:  # noqa: BLE001 — existence probe is best-effort
-        _LOGGER.warning("Sym graph existence probe failed for %s: %s", stem, exc)
+        _LOGGER.warning("Sym graph existence probe failed for %s: %s", collection, exc)
         return False
 
 
@@ -1425,6 +1484,12 @@ class CodePropertyGraph:
         target_collections: List[str] = []
         graph_collection_name = collection_name
         if collection_name:
+            if collection_name.startswith(_REVISION_KNOWLEDGE_PREFIX):
+                # A revision's saved knowledge is readable only while the
+                # revision itself is ready (clause F3).
+                from telemetry.registry import default_registry
+                if not default_registry().is_ready_collection(collection_name[len("knowledge_"):]):
+                    raise ValueError("Snapshot is not ready for retrieval")
             if collection_name.startswith("snapshot_"):
                 from telemetry.registry import default_registry
                 if not default_registry().is_ready_collection(collection_name):
@@ -1440,8 +1505,8 @@ class CodePropertyGraph:
             if collection_name in collection_names:
                 target_collections.append(collection_name)
             # Persisted analysis knowledge rides in a SIBLING collection
-            # (proj_knowledge_<stem>) — join it whenever the pinned collection
-            # is the project's chunk_code_<stem>. Opt-out callers that already
+            # (knowledge_snapshot_<key>) — join it whenever the pinned collection
+            # is the revision's snapshot_<key>. Opt-out callers that already
             # enumerate the sibling as their own plan collection pass
             # ``join_sibling=False`` to avoid a double scan.
             sibling = knowledge_sibling(collection_name)
@@ -1456,9 +1521,14 @@ class CodePropertyGraph:
             for col in collections:
                 # Explicit snapshot consumers must first resolve registry readiness.
                 # Never expose staging/failed snapshots through legacy broad search.
-                if col.name.startswith("snapshot_"):
+                if col.name.startswith("snapshot_") or col.name.startswith(_REVISION_KNOWLEDGE_PREFIX):
                     continue
                 if col.name in ("code_symbols", "developer_assistant_rag"):
+                    continue
+                # Shared collections hold every project's points (runtime errors, domain
+                # concepts, route feedback); with no project to filter by, a broad search
+                # would ground the answer in another project's data.
+                if _is_shared_collection(col.name):
                     continue
                 target_collections.append(col.name)
         trace["searched_collections"] = target_collections
@@ -1500,13 +1570,12 @@ class CodePropertyGraph:
         if legs_active:
             # Additive provenance: present only when graph expansion ran.
             trace["legs"] = list(legs)
-        stem = _collection_stem(graph_collection_name)
-        sym_collection = _sym_collection_for(stem) if stem else ""
+        sym_collection = revision_sym_collection(graph_collection_name)
         sym_active = (
             legs_active
             and _GRAPH_LEG_SYM in legs
             and bool(sym_collection)
-            and sym_collection_exists(stem)
+            and sym_collection_exists(sym_collection)
         )
         if sym_active:
             trace["sym_count"] = 0
@@ -1566,9 +1635,11 @@ class CodePropertyGraph:
                 continue
 
             # CALLS leg (default): direct callee/caller neighbours scoped to the
-            # searched collection (legacy collection-less edges still match).
+            # searched collection; the far node must belong to it.
             if _GRAPH_LEG_CALLS in legs:
-                neighbours = self._traverse_neighbours(store, vector_ids, graph_collection_name)
+                # Neighbours stay inside the searched collection's own graph
+                # collection (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 10).
+                neighbours = self._traverse_neighbours(store, vector_ids, graph_collection_of(col_name))
                 if neighbours:
                     trace["graph_neighbor_count"] += len(neighbours)
                     self._append_graph_neighbours(
@@ -1595,14 +1666,15 @@ class CodePropertyGraph:
                         trace,
                         linked,
                         graph_leg=_GRAPH_LEG_HAS_KNOWLEDGE,
-                        rehydrate_collection=_counterpart_collection(col_name) or col_name,
+                        rehydrate_collection=_vector_collection_for(
+                            _counterpart_collection(col_name) or col_name, target_collections),
                     )
                     trace["has_knowledge_count"] += len(all_results) - before
 
         # SYM leg (opt-in, Neo4j-only): one-hop DECLARES/REFERENCES evidence for
-        # PHP symbols the vector hits resolved inside sym_<stem>.
+        # PHP symbols the vector hits resolved inside the revision's sym_snapshot_<key>.
         if sym_active and vector_hit_payloads:
-            evidence = self._traverse_sym(store, stem, vector_hit_payloads)
+            evidence = self._traverse_sym(store, sym_collection, vector_hit_payloads)
             if evidence:
                 before = len(all_results)
                 self._append_sym_evidence(
@@ -1667,14 +1739,16 @@ class CodePropertyGraph:
         node_ids: List[Any],
         collection_name: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        """One-hop CALLS neighbours. ``collection_name`` scopes the edges to a
-        project; an empty value keeps the legacy unscoped behaviour."""
+        """One-hop CALLS neighbours inside ``collection_name``; none without one
+        (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 10)."""
+        if not collection_name:
+            return []
         try:
             rows = store.structured_query(
                 _NEIGHBOURS_CYPHER,
                 param_map={
                     "ids": [str(i) for i in node_ids],
-                    "collection": collection_name or "",
+                    "collection": collection_name,
                 },
             )
             return [dict(r) for r in rows]
@@ -1692,15 +1766,24 @@ class CodePropertyGraph:
     ) -> List[Dict[str, Any]]:
         """CodeSymbols linked to a collection's vector hits via HAS_KNOWLEDGE.
 
-        Undirected: for a ``chunk_code_*`` hit this returns the knowledge node
-        it describes; for a ``proj_knowledge_*`` hit it returns the code chunk
-        the fact was attached to. Payload rehydration happens in the caller
+        Undirected: for a ``snapshot_*`` hit this returns the knowledge node
+        it describes; for a ``knowledge_snapshot_*`` hit it returns the code chunk
+        the fact was attached to. Only edges written for the pair's knowledge
+        collection count (clause 11). Payload rehydration happens in the caller
         against the *other* collection of the pair.
         """
+        knowledge, counterpart = _knowledge_pair(collection_name)
+        if not knowledge or not counterpart:
+            return []
+        if _is_knowledge_collection(collection_name):
+            counterpart = graph_collection_of(counterpart)
+        else:
+            counterpart = knowledge
         try:
             rows = store.structured_query(
                 _HAS_KNOWLEDGE_CYPHER,
-                param_map={"ids": [str(i) for i in hit_ids]},
+                param_map={"ids": [str(i) for i in hit_ids], "knowledge": knowledge,
+                           "counterpart": counterpart},
             )
             return [dict(r) for r in rows]
         except Exception as exc:
@@ -1712,16 +1795,17 @@ class CodePropertyGraph:
     @staticmethod
     def _traverse_sym(
         store: Any,
-        stem: str,
+        collection: str,
         hit_records: List[Dict[str, Any]],
     ) -> List[Dict[str, Any]]:
         """One-hop DECLARES/REFERENCES evidence for vector-hit PHP symbols.
 
-        Neo4j-only: sym_<stem> nodes have no qdrant payloads, so every returned
-        row is a graph fact (node props + edge props) capped at the evidence
-        limit.
+        Neo4j-only: ``sym_snapshot_<key>`` nodes have no qdrant payloads, so
+        every returned row is a graph fact (node props + edge props) capped at
+        the evidence limit.
         """
-        collection = _sym_collection_for(stem)
+        if not collection:
+            return []
         candidates = _sym_candidates_from_hits(hit_records)
         if not candidates:
             return []

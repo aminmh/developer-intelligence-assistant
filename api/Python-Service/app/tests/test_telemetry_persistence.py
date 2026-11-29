@@ -213,7 +213,7 @@ def test_inspection_snapshot_nodes_and_references_are_scoped():
 def test_reserved_collections_reject_legacy_writes():
     with pytest.raises(ValueError, match="explicit snapshot"):
         CodePropertyGraph().ingest([], "snapshot_reserved")
-    with pytest.raises(ValueError, match="explicit snapshot"):
+    with pytest.raises(ValueError, match="registered project revision"):
         InspectionService().index("unused", "snapshot_reserved", exported={"definitions": [], "references": []})
 
 

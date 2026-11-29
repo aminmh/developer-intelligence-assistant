@@ -104,7 +104,7 @@ def test_assessment_shares_filtered_inventory_and_persists_exclusion_provenance(
         return ({"status": "unavailable", "revision_id": "rev_0123456789abcdef0123456789abcdef",
                  "tracer_version": "test", "flow_types": [], "limits": {}, "edge_types": [], "reason": "Unavailable."}, [])
 
-    monkeypatch.setattr(rules, "CustomRuleStore", lambda: type("Rules", (), {"enabled": lambda self, _user: []})())
+    monkeypatch.setattr(rules, "CustomRuleStore", lambda: type("Rules", (), {"enabled": lambda self, _user, _project=None: []})())
     monkeypatch.setattr(service, "_run_static_rules", run_static)
     monkeypatch.setattr(semantic_context, "retrieve_revision_context", retrieve_semantic)
     monkeypatch.setattr(flow_tracing, "retrieve_revision_call_traces", retrieve_flow)

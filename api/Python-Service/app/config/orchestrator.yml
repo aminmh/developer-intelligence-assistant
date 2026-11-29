@@ -109,9 +109,9 @@ routes:
   structure_analyze:
     # Static structure census: deterministic, multi-language profile
     # (framework / language / database / architecture) from the extracted
-    # workspace — no runtime probes, offline. The workspace is
-    # retained (bounded LRU) so a later POST /analysis save can re-extract the
-    # domain concepts from the real source (index_domain_for_workspace).
+    # workspace — no runtime probes, offline. A later POST /analysis save
+    # re-extracts the domain concepts from the revision's own source archive
+    # (index_domain_for_revision).
     description: Analyze project structure
     tool: export_structure
     framework_aware: false

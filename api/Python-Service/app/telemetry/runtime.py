@@ -51,7 +51,10 @@ def _method_activity(raw) -> dict:
     if raw in (None, ""):
         return {
             "available": False,
-            "reason": "No method-call data was captured for this request.",
+            "reason": (
+                "No method-call data was captured for this request. If this is true for every request, the app's PHP "
+                "container probably lacks the ext-opentelemetry extension, which method activity needs."
+            ),
             "edges": [],
         }
     try:
@@ -995,6 +998,10 @@ def _project_runtime(project_id: str, snapshot: dict, registry) -> dict:
     telemetry = clickhouse.summary(project_id, revision_id, known_ids) if revision_id else clickhouse._empty(
         "This snapshot has no indexed revision ID yet."
     )
+    if revision_id and telemetry.get("available"):
+        from telemetry.sentry.spans import span_sources
+
+        telemetry["span_sources"] = span_sources(clickhouse, project_id, revision_id)
     if index_available and reference and revision_id:
         try:
             from inspection.graph import InspectionGraph

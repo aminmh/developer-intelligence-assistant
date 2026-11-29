@@ -65,6 +65,17 @@ class JobContext:
     snapshot_identity: dict[str, str] | None = None
 
 
+def _profile_cache_key(ctx: "JobContext") -> str | None:
+    """The job's revision collection; profiles are never cached under a file name
+    (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 16)."""
+    identity = ctx.snapshot_identity or {}
+    if not identity.get("project_id") or not identity.get("source_archive_sha256"):
+        return None
+    from telemetry.snapshot import Snapshot
+
+    return Snapshot(identity["project_id"], identity.get("commit_sha"), identity["source_archive_sha256"]).collection
+
+
 class Orchestrator:
     def __init__(self, config_path: str):
         self.config_path = Path(config_path)
@@ -481,11 +492,8 @@ class Orchestrator:
             return None
         if not workspace_path or not os.path.isdir(workspace_path):
             return None
-        # Profile cache is keyed by normalized filename only — safe because
-        # uploads are analyzed once per filename and later questions reuse that
-        # profile cache is keyed by normalized filename. Re-uploading a new
-        # project under the same filename serves the cached profile (same
-        # trade as the answer auto-inject path).
+        # The profile cache is keyed by the job's revision, so a later job or
+        # question on the same revision reuses it and another project never does.
         try:
             from projects.knowledge_cache import get as cache_get
             from projects.knowledge_cache import put as cache_put
@@ -493,7 +501,7 @@ class Orchestrator:
 
             existing = None
             try:
-                existing = cache_get(ctx.filename)
+                existing = cache_get(_profile_cache_key(ctx))
             except Exception:  # noqa: BLE001 — a cache read error must never block the job
                 existing = None
             if isinstance(existing, dict) and existing.get("framework"):
@@ -508,7 +516,7 @@ class Orchestrator:
             self._report_step_progress(ctx, "framework", 20, "Building framework profile")
             profile = build_project_profile(workspace_path)
             if profile:
-                cache_put(ctx.filename, profile)
+                cache_put(_profile_cache_key(ctx), profile)
             self._report_step_progress(ctx, "framework", 100)
             return profile
         except Exception:
@@ -541,7 +549,7 @@ class Orchestrator:
 
             existing = None
             try:
-                existing = cache_get(ctx.filename)
+                existing = cache_get(_profile_cache_key(ctx))
             except Exception:  # noqa: BLE001 — a cache read error must never block the job
                 existing = None
             if isinstance(existing, dict) and existing.get("framework"):
@@ -559,7 +567,7 @@ class Orchestrator:
                 ),
             )
             if profile:
-                cache_put(ctx.filename, profile)
+                cache_put(_profile_cache_key(ctx), profile)
             return profile
         except Exception:  # noqa: BLE001 — structure profile is best-effort
             get_exception_logger().error(
@@ -629,6 +637,10 @@ class Orchestrator:
                     "job_id": ctx.job_id,
                     "route_name": ctx.route_name,
                     "filename": ctx.filename,
+                    # The revision this run belongs to; a later save writes only
+                    # into that revision's collections
+                    # (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 3).
+                    "snapshot_identity": ctx.snapshot_identity or job.get("snapshot_identity"),
                     "prompt": ctx.prompt,
                     "collection_name": job.get("collection_name"),
                     "status": job.get("status"),

@@ -16,7 +16,7 @@ import system
 def compose(folder: str, *args: str, capture: bool = False):
     c = validate(load(STATE / "choices.json"))
     profiles = ["local-auth"] if folder == "web" else ([] if args and args[0] == "up" else ["runtime", "runtime-local"])
-    profiles += [n for n in ("outline", "drawio") if n in c["optional"]] if folder == "web" else (["analyzer"] if "sonarqube" in c["optional"] else [])
+    profiles += [n for n in ("outline", "drawio") if n in c["optional"]] if folder == "web" else []
     command = ["docker", "compose", "--project-directory", str(ROOT / folder)]
     for profile in profiles:
         command += ["--profile", profile]
@@ -67,14 +67,6 @@ def main() -> int:
         system.certificates()
         from config import make_overrides
         make_overrides(validate(load(STATE / "choices.json")))
-    elif action == "prepare":
-        c = load(STATE / "choices.json")
-        path = STATE / "sonarqube-bootstrap.json"
-        if "sonarqube" in c["optional"] and not path.exists():
-            document = json.loads(compose("api", "config", "--format", "json", capture=True).stdout)
-            volumes = {v["name"] for k, v in document["volumes"].items() if k.startswith(("sonarqube-", "analyzer-postgres-"))}
-            existing = set(subprocess.run(["docker", "volume", "ls", "--format", "{{.Name}}"], check=True, text=True, capture_output=True).stdout.splitlines())
-            save(path, {"fresh": not bool(volumes & existing)})
     elif action == "checkpoint":
         checkpoint(args[0])
     elif action == "valid":

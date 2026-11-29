@@ -202,9 +202,15 @@ def check_impact(project_id: str, revision: Revision, diff: str, *, index: RuleI
 
 # ----- runtime -------------------------------------------------------------------------------
 
-def runtime_health(project_id: str, runtime: dict[str, Any], *, index: RuleIndex | None = None) -> dict[str, Any]:
-    """Join confirmed links to one revision's runtime summary (methods, routes, tables)."""
+def runtime_health(project_id: str, runtime: dict[str, Any], *, index: RuleIndex | None = None,
+                   sentry_errors: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Join confirmed links to one revision's runtime summary (methods, routes, tables).
+
+    ``sentry_errors`` (canonical symbol id → recent Sentry issues) is reported per rule as errors
+    reported, apart from span failures: an error seen is not an error rate from traffic.
+    """
     index = index or RuleIndex()
+    sentry_errors = sentry_errors or {}
     metrics: dict[str, dict] = {}
     for row in runtime.get("symbols", []):
         metrics[row["symbol_id"]] = {"calls": row.get("runs") or 0, "failures": row.get("failures") or 0,
@@ -232,12 +238,18 @@ def runtime_health(project_id: str, runtime: dict[str, Any], *, index: RuleIndex
         p95 = [item["p95_ms"] for item in seen if isinstance(item.get("p95_ms"), (int, float))]
         last = [item["last_seen"] for item in seen if item.get("last_seen")]
         error_rate = round(failures / calls, 4) if calls else 0.0
+        reported = [sentry_errors[link["symbol_id"]] for link in links if link["symbol_id"] in sentry_errors]
+        reported_last = [item["last_seen"] for item in reported if item.get("last_seen")]
         rules.append({"doc_id": document["doc_id"], "title": document["title"], "url": document["url"],
                       "linked_symbols": len(links), "observed_symbols": len(seen), "calls": calls,
                       "failures": failures, "error_rate": error_rate, "p95_ms": max(p95) if p95 else None,
                       "last_seen": max(last) if last else None,
                       "never_seen": bool(links) and calls == 0,
-                      "high_error_rate": calls >= 20 and error_rate >= HIGH_ERROR_RATE})
+                      "high_error_rate": calls >= 20 and error_rate >= HIGH_ERROR_RATE,
+                      "errors_reported": {"symbols": len(reported), "issues": sum(i["issues"] for i in reported),
+                                          "events": sum(i["events"] for i in reported),
+                                          "last_seen": max(reported_last) if reported_last else None}
+                      if reported else None})
     return {"available": bool(runtime.get("available", True)), "reason": runtime.get("reason"), "rules": rules}
 
 

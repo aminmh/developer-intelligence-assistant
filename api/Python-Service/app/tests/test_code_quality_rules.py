@@ -86,30 +86,17 @@ def test_custom_rule_store_isolates_users_and_preserves_enabled_state(tmp_path):
 
 
 def test_normalize_results_only_returns_allowed_source_files_and_categories():
-    payload = {
-        "results": [
-            {
-                "path": "source/src/query.py",
-                "check_id": "custom.unsafe-query",
-                "start": {"line": 12},
-                "extra": {
-                    "message": "Avoid executing untrusted input.",
-                    "severity": "WARNING",
-                    "metadata": {"category": "security"},
-                },
-            },
-            {
-                "path": "source/tests/query_test.py",
-                "extra": {"message": "Test finding", "metadata": {"category": "security"}},
-            },
-            {
-                "path": "source/src/other.py",
-                "extra": {"message": "Unsupported category", "metadata": {"category": "unknown"}},
-            },
-        ]
-    }
+    engine_findings = [
+        {"path": "src/query.py", "line": 12, "rule": "custom.unsafe-query",
+         "message": "Avoid executing untrusted input.", "severity": "WARNING",
+         "metadata": {"category": "security"}, "fingerprint": "abc"},
+        {"path": "tests/query_test.py", "line": 1, "rule": "r", "message": "Test finding",
+         "metadata": {"category": "security"}},
+        {"path": "src/other.py", "line": 1, "rule": "r", "message": "Unsupported category",
+         "metadata": {"category": "unknown"}},
+    ]
 
-    findings = _normalize_results(payload, {"src/query.py"})
+    findings = _normalize_results(engine_findings, {"src/query.py"})
 
     assert findings == [
         {
@@ -120,6 +107,8 @@ def test_normalize_results_only_returns_allowed_source_files_and_categories():
             "message": "Avoid executing untrusted input.",
             "severity": "WARNING",
             "kind": "finding",
+            "fingerprint": "abc",
+            "context_fingerprint": None,
         }
     ]
 

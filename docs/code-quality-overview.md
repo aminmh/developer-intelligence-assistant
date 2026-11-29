@@ -76,20 +76,19 @@ Rule text goes only to the local model and local embeddings unless the project e
 to go to the remote model**. With a remote embedding provider and the setting off, chat matches rules by
 keyword instead.
 
-The **External analyzers** tab optionally enables SonarQube and Joern per project. They execute in an
-isolated analyzer worker, never in the API process. Developer Mode can run that worker locally or on an
-approved remote host. The remote setup described below runs SonarQube, PostgreSQL, and the isolated worker
-container; it does not run the Developer Assistant application or require a repository checkout. The API
-requires the worker's mutual-TLS identity and explicit project consent before sending selected source to
-the worker. SonarQube additionally requires a project key, separate source-upload consent, and a token
-saved in the application host OS credential store. Reports record worker identity, tool and server
-versions, supported and skipped language coverage, results, and failure reasons. Unavailable, partial,
-and zero-finding runs do not prove that the source is defect-free. These integrations add evidence to the
-existing rubric and do not replace Semgrep or assign scores themselves.
+The **External analyzers** tab optionally enables SonarQube per project. It executes in an isolated
+remote analyzer worker, never in the API process. The remote setup described below runs SonarQube,
+PostgreSQL, and the isolated worker container on a host you approve; it does not run the Developer
+Assistant application or require a repository checkout. The API requires the worker's mutual-TLS identity
+and explicit project consent before sending selected source to the worker. SonarQube additionally requires
+a project key, separate source-upload consent, and a token saved in the application host OS credential
+store. Reports record worker identity, tool and server versions, supported and skipped language coverage,
+results, and failure reasons. Unavailable, partial, and zero-finding runs do not prove that the source is
+defect-free. This integration adds evidence to the existing rubric and does not replace Semgrep or assign
+scores itself.
 
-The global administrator can disable Developer Mode remote analyzers from this tab for every project.
-Project configuration is retained, but worker checks and remote analysis stop until the feature is enabled
-again. Production Mode locks Developer Mode off and continues to use its deployment-installed local worker.
+Turning the project's worker off stops source transfer; project configuration is retained. There is no
+local SonarQube or analyzer worker in the Docker stack: SonarQube is supported only through a remote worker.
 
 In the Docker-based development stack, the Web container reaches the host credential helper through
 `host.docker.internal`; the helper accepts only short-lived, signed, single-use operations scoped to a

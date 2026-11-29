@@ -11,6 +11,7 @@ import { installOidcAuth, authRoleFor, authIsGlobalAdmin, authCanRunRuntimeSetup
   authCreateIdeToken, authListIdeTokens, authRevokeIdeToken, authUserForIdeToken } from './src/server/oidcAuth';
 import { registerDataAdminRoutes } from './src/server/dataAdminRoutes';
 import { createCredentialHelper, registerCodeQualityRoutes } from './src/server/codeQualityRoutes';
+import { registerSentryRoutes } from './src/server/sentryRoutes';
 import { registerWorkingTreeGrants, registerWorkingTreeUpload, type WorkingTreeDependencies } from './src/server/workingTreeRoutes';
 import { registerSchemaDraftRoutes } from './src/server/schemaDraftRoutes';
 import { registerRuntimeSchemaRoutes } from './src/server/runtimeSchemaRoutes';
@@ -19,6 +20,7 @@ import { registerIdeApi, registerIdeTokenRoutes, type IdeDependencies } from './
 import { registerFrontendRoutes } from './src/server/frontendRoutes';
 import { codeImpactBodyParser, registerCodeImpactRoutes } from './src/server/codeImpactRoutes';
 import { registerRegressionRoutes } from './src/server/regressionRoutes';
+import { registerBugReporting } from './src/server/bugReportingRoutes';
 
 dotenv.config();
 
@@ -232,6 +234,7 @@ async function startServer() {
   // and extracted plain text handed back by python-api's large-file TUS pipeline)
   // Impact requests carry at most a 200 KB diff, so they get their own cap before the general parser.
   app.use('/api/code/impact', codeImpactBodyParser());
+  app.use('/api/bug-reporting', express.json({ limit: '4kb' }));
   app.use(express.json({ limit: '100mb', verify: (req, _res, buf) => {
     if ((req as any).path === '/api/code-quality/github/webhook') (req as any).rawBody = Buffer.from(buf);
   } }));
@@ -289,6 +292,8 @@ async function startServer() {
   };
   registerIdeApi(app, ide);
   installOidcAuth(app);
+  const bugReporter = registerBugReporting(app, PYTHON_API_URL, INTERNAL_SECRET, res => Boolean(res.locals.authUser && authIsGlobalAdmin(res.locals.authUser)));
+  process.on('uncaughtExceptionMonitor', error => bugReporter.capture(error, 'process'));
   registerIdeTokenRoutes(app, ide);
   registerRuntimeSchemaRoutes(app, {
     apiUrl: PYTHON_API_URL,
@@ -511,6 +516,45 @@ async function startServer() {
     }
   });
 
+  // Prompt log: off by default, no source text; full-prompt debug mode expires and needs a global
+  // administrator (@.archcore/security/prompt-logs-hold-no-source-by-default.adr.md).
+  app.get('/api/logs/prompt-logging', async (_req, res) => {
+    try {
+      const user = (res.locals as any).authUser;
+      const pyRes = await fetch(`${PYTHON_API_URL}/logs/prompt-logging`, {
+        headers: { 'X-Internal-Secret': INTERNAL_SECRET },
+      });
+      const data = await pyRes.json().catch(() => ({ detail: 'Failed to load prompt logging.' })) as any;
+      return res.status(pyRes.status).json({ ...data, can_manage: Boolean(user && authIsGlobalAdmin(user)) });
+    } catch (error: any) {
+      return res.status(500).json({ detail: error?.message || 'Failed to load prompt logging.' });
+    }
+  });
+
+  app.put('/api/logs/prompt-logging', async (req, res) => {
+    const user = (res.locals as any).authUser;
+    if (!user || !authIsGlobalAdmin(user)) {
+      return res.status(403).json({ detail: 'Only a global administrator can change prompt logging.' });
+    }
+    try {
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const pyRes = await fetch(`${PYTHON_API_URL}/logs/prompt-logging`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Internal-Secret': INTERNAL_SECRET,
+          'X-Global-Admin': 'true',
+          ...(user.sub ? { 'X-User-Id': String(user.sub) } : {}),
+        },
+        body: JSON.stringify({ mode: body.mode, ...(body.hours !== undefined ? { hours: body.hours } : {}) }),
+      });
+      const data = await pyRes.json().catch(() => ({ detail: 'Failed to save prompt logging.' }));
+      return res.status(pyRes.status).json(data);
+    } catch (error: any) {
+      return res.status(500).json({ detail: error?.message || 'Failed to save prompt logging.' });
+    }
+  });
+
   registerDataAdminRoutes(app, {
     apiUrl: PYTHON_API_URL,
     internalSecret: INTERNAL_SECRET,
@@ -545,6 +589,16 @@ async function startServer() {
     canManageProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId) === 'admin')),
     canOperateProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || ['operator', 'admin'].includes(authRoleFor(user, projectId) || ''))),
     isGlobalAdmin: (user) => Boolean(user && authIsGlobalAdmin(user)),
+  });
+
+  registerSentryRoutes(app, {
+    apiUrl: PYTHON_API_URL,
+    internalSecret: INTERNAL_SECRET,
+    helperUrl: process.env.RUNTIME_HELPER_URL || 'http://127.0.0.1:47831',
+    webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000',
+    getUser: (res) => (res.locals as any).authUser,
+    canAccessProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId))),
+    canOperateProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || ['operator', 'admin'].includes(authRoleFor(user, projectId) || ''))),
   });
 
   app.get('/api/runtime/projects', async (_req, res) => {
@@ -1349,6 +1403,27 @@ async function startServer() {
     }
   });
 
+  // After a page reload the browser no longer knows its indexing job; look it up from the upload and re-register ownership.
+  app.get('/api/rag/index-job', async (req, res) => {
+    try {
+      const user = (res.locals as any).authUser;
+      const filename = String(req.query.filename || '');
+      const uploadSessionId = String(req.query.upload_session_id || '');
+      if (!filename || !uploadSessionId) return res.status(400).json({ error: 'filename and upload_session_id are required.' });
+      const file = await findStoredUpload(filename, uploadSessionId);
+      if (!file?.project_id || !authRoleFor(user, file.project_id)) {
+        return res.status(403).json({ error: 'Project access denied.' });
+      }
+      const query = new URLSearchParams({ filename, upload_session_id: uploadSessionId });
+      const response = await fetch(`${PYTHON_API_URL}/api/rag/index-job?${query}`, { headers: { 'X-Internal-Secret': INTERNAL_SECRET } });
+      const job = await response.json() as any;
+      if (job?.download_id) downloadToOwner.set(job.download_id, user.sub);
+      res.status(response.status).json(job);
+    } catch (error: any) {
+      res.status(502).json({ error: error?.message || 'Python service is unavailable.' });
+    }
+  });
+
   app.get('/api/download-jobs/:downloadId/status', async (req, res) => {
     try {
       if (downloadToOwner.get(req.params.downloadId) !== (res.locals as any).authUser.sub) {
@@ -2116,6 +2191,7 @@ async function startServer() {
 
       res.json({ success: true, ...result });
     } catch (error: any) {
+      bugReporter.capture(error, 'request');
       res.status(500).json({ success: false, error: error.message });
     }
   });
@@ -2215,6 +2291,7 @@ async function startServer() {
       res.json(data);
     } catch (error: any) {
       console.error('Evaluation error:', error.message);
+      bugReporter.capture(error, 'request');
       res.status(500).json({ success: false, error: error.message });
     }
   });
@@ -2229,13 +2306,15 @@ async function startServer() {
   } else {
     // Serve production static assets from dist folder
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
+    app.get(/^\/assets\/[\w.-]+\.(?:js|css|woff2?|png|svg|ttf|wasm)$/, express.static(distPath));
+    app.get('/favicon.svg', (_req, res) => res.sendFile(path.join(distPath, 'favicon.svg')));
     app.get('*', (req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
 
   const listenHost = process.env.WEB_LISTEN_HOST || (process.env.NODE_ENV === 'development' ? '127.0.0.1' : '0.0.0.0');
+  app.use(bugReporter.middleware);
   app.listen(PORT, listenHost, () => {
     console.log(`[RAG Server] Running on http://localhost:${PORT}`);
   });

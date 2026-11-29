@@ -78,6 +78,7 @@ def deps(monkeypatch):
     monkeypatch.setattr(impact_service, "_registry", lambda: Registry())
     monkeypatch.setattr(impact_service, "_graph_query", lambda: _query(graph))
     monkeypatch.setattr(impact_service, "_source_root", lambda project_id, revision_id: _root())
+    monkeypatch.setattr(impact_service, "_sentry_errors", lambda project_id, symbol_ids: {})
     monkeypatch.setattr(impact_service, "_static_routes", lambda project_id, revision_id: [
         {"method": "GET", "path": "/orders/{id}", "action": "App\\Http\\OrderController@show"}])
     monkeypatch.setattr(impact_service, "_collection", lambda project_id, row: "sym_snapshot_" + row["revision_id"])

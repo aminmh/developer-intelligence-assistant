@@ -219,17 +219,26 @@ def _outline(args: dict[str, Any], context: ToolContext) -> dict[str, Any]:
 # --- code_symbol_lookup ------------------------------------------------------------------------------
 
 def _graph_collection(context: ToolContext, projects: list[dict[str, Any]]) -> str | None:
-    from inspection.service import sym_collection_for
+    """The project revision's symbol graph; never one keyed by an archive file name
+    (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 14).
 
-    if context.project_id:
-        for item in projects:
-            if item.get("project_id") == context.project_id and (
-                    not context.commit_sha or item.get("commit_sha") == context.commit_sha):
-                return str(item.get("collection"))
-    if context.filename:
-        wanted = sym_collection_for(Path(context.filename).stem)
-        if any(item.get("collection") == wanted for item in projects):
-            return wanted
+    The run's own revision wins; otherwise a ready revision graph of the project
+    (and commit, when known). ``projects`` lists only ready revision graphs."""
+    if not context.project_id:
+        return None
+    listed = {str(item.get("collection") or "") for item in projects}
+    if context.revision_id:
+        from telemetry.registry import default_registry
+        from telemetry.snapshot import Snapshot
+
+        row = default_registry().get_by_revision_id(context.project_id, context.revision_id)
+        wanted = "sym_" + Snapshot.from_row(context.project_id, row).collection if row else ""
+        return wanted if wanted in listed else None
+    for item in projects:
+        collection = str(item.get("collection") or "")
+        if (collection.startswith("sym_snapshot_") and item.get("project_id") == context.project_id
+                and (not context.commit_sha or item.get("commit_sha") == context.commit_sha)):
+            return collection
     return None
 
 

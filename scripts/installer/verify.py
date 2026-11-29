@@ -170,27 +170,6 @@ def upload_check(opener, c: dict) -> None:
     compose("api", "exec", "-T", "python-api", "python", "-c", code, capture=True)
 
 
-def sonarqube_check(opener, c: dict) -> None:
-    password = env_read(ROOT / "api/.env")["SONARQUBE_ADMIN_PASSWORD"]
-    base = url(c, "sonarqube")
-
-    def auth(value):
-        return {"Authorization": "Basic " + base64.b64encode(("admin:" + value).encode()).decode()}
-
-    def valid(value):
-        status, body, _ = request(opener, base + "/api/authentication/validate", headers=auth(value))
-        return status == 200 and json.loads(body).get("valid") is True
-
-    if not valid(password):
-        require(load(STATE / "sonarqube-bootstrap.json", {}).get("fresh") is True,
-                "Stored SonarQube credentials do not authenticate. Existing account preserved; reconcile api/.env SONARQUBE_ADMIN_PASSWORD.")
-        require(valid("admin"), "Fresh SonarQube administration login failed; no password was reset")
-        status, _, _ = request(opener, base + "/api/users/change_password", headers=auth("admin"),
-                                data=urlencode({"login": "admin", "previousPassword": "admin", "password": password}).encode())
-        require(status in (200, 204) and valid(password), "Fresh SonarQube password initialization failed")
-    save(STATE / "sonarqube-bootstrap.json", {"fresh": False})
-
-
 def report(statuses: dict, note: str) -> None:
     c = validate(load(STATE / "choices.json"))
     api, web, proxy = env_read(ROOT / "api/.env"), env_read(ROOT / "web/.env"), env_read(STATE / "proxy.env")
@@ -204,7 +183,6 @@ def report(statuses: dict, note: str) -> None:
         "uploads": ("N/A", "N/A", "application session JWT verified by finish hook; no standalone login"),
         "outline": ("application OIDC user", "same application login", "OIDC"),
         "drawio": ("N/A", "N/A", "no standalone authentication; loopback only"),
-        "sonarqube": ("admin", api.get("SONARQUBE_ADMIN_PASSWORD", "unknown"), "SonarQube own account; verify status before using stored bootstrap value"),
     }
     rows = [note, "Status is from this installation run, not a continuous monitor.", "", "Service | Status | Hostname | Full address | Published / internal ports | Username | Password / API key | Authentication"]
     for name in selected(c):
@@ -221,9 +199,6 @@ def report(statuses: dict, note: str) -> None:
     if "outline" in c["optional"]:
         rows += [f"Outline PostgreSQL | container readiness | outline-postgres | postgres://outline-postgres:5432/outline | unpublished / 5432 | outline | {web['OUTLINE_DATABASE_PASSWORD']} | Internal only; password",
                  "Outline Redis | container readiness | outline-redis | redis://outline-redis:6379 | unpublished / 6379 | N/A | N/A | Internal only; no authentication"]
-    if "sonarqube" in c["optional"]:
-        rows += [f"Analyzer PostgreSQL | container readiness | analyzer-db | postgres://analyzer-db:5432/sonarqube | unpublished / 5432 | sonar | {api['ANALYZER_POSTGRES_PASSWORD']} | Internal only; password",
-                 "Analyzer worker | container readiness | analyzer-worker | https://analyzer-worker:9443 | unpublished / 9443 | N/A | host-managed client certificate | Internal only; mTLS"]
     rows += ["", "Stored bootstrap values may differ from existing database accounts; FAILED/PENDING authentication is never a verified credential.",
              "Headless limitations: no native approval dialogs, browser launching or desktop credential store." if not desktop() else "Desktop integration is available; third-party browser trust may require mkcert -install in that browser's profile.",
              'Recovery: bash install.sh. Credentials: bash install.sh info, or just install-info. If Just was installed locally, first run: export PATH="$PWD/.install/bin:$PATH"',
@@ -291,9 +266,6 @@ def verify() -> None:
     check("minio-auth", lambda: container("import os; from minio import Minio; c=Minio('minio:9000',access_key=os.environ['AWS_ACCESS_KEY_ID'],secret_key=os.environ['AWS_SECRET_ACCESS_KEY'],secure=False); assert c.bucket_exists('tus-uploads')"))
     check("bolt", lambda: bolt_check(c))
     check("grpc", lambda: grpc_check(c))
-    if "sonarqube" in c["optional"]:
-        check("sonarqube-auth", lambda: sonarqube_check(opener, c))
-        check("analyzer-mtls", lambda: container("import os,ssl,urllib.request; c=ssl.create_default_context(cafile=os.environ['ANALYZER_WORKER_CA_FILE']); c.load_cert_chain(os.environ['ANALYZER_WORKER_CLIENT_CERT_FILE'],os.environ['ANALYZER_WORKER_CLIENT_KEY_FILE']); r=urllib.request.urlopen('https://analyzer-worker:9443/v1/capabilities',context=c,timeout=30); assert r.status==200"))
     check("runtime", lambda: require(json.loads(request(opener, "http://127.0.0.1:47831/health")[1]).get("api_version") == 28, "Runtime helper version mismatch"))
     check("sysmon", lambda: require(request(opener, "http://127.0.0.1:8765/stats")[0] == 200, "System monitor unavailable"))
     check("logout", lambda: logout(opener, c))
@@ -307,8 +279,6 @@ def verify() -> None:
         statuses["qdrant"] = "FAILED credentials"
     if "upload-transfer" in failures:
         statuses["uploads"] = "FAILED upload transfer"
-    if "sonarqube-auth" in failures:
-        statuses["sonarqube"] = "FAILED credentials"
     if "minio-auth" in failures:
         statuses["minio"] = statuses["s3"] = "FAILED credentials"
     save(STATE / "verification.json", {"statuses": statuses, "failed_checks": failures})

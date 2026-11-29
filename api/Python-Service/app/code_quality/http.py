@@ -42,12 +42,9 @@ from code_quality.source_view import (
 from code_quality.business_rules import BusinessRuleStore
 from code_quality.outline import OutlineConnectionStore, OutlineError, discover_collections, fetch_business_rule_documents
 from code_quality.external_analyzers import (
-    DeveloperModeStore,
     ExternalAnalyzerError,
     ExternalAnalyzerSettingsStore,
     capability_snapshot,
-    developer_mode_enabled,
-    deployment_mode,
     effective_worker_target,
     normalize_settings,
 )
@@ -64,11 +61,10 @@ router = APIRouter(prefix="/code-quality", tags=["Code quality assessment"])
 MAX_PERFORMANCE_REQUEST_BYTES = 100_000
 MAX_EXCLUSION_REQUEST_BYTES = 32_000
 logger = logging.getLogger(__name__)
-MAX_RULE_REQUEST_BYTES = MAX_RULE_BYTES + 2_000
+MAX_RULE_REQUEST_BYTES = MAX_RULE_BYTES + 10 * 64_000 + 8_000  # rule document plus test fixtures
 MAX_BUSINESS_RULE_REQUEST_BYTES = 4_000
 MAX_OUTLINE_REQUEST_BYTES = 12_000
 MAX_EXTERNAL_ANALYZER_REQUEST_BYTES = 8_000
-MAX_DEVELOPER_MODE_REQUEST_BYTES = 2_000
 
 
 def _authorize(request: Request) -> str:
@@ -109,21 +105,6 @@ async def _read_outline_payload(request: Request) -> dict:
     if not isinstance(payload, dict):
         raise HTTPException(422, "Outline settings are invalid.")
     return payload
-
-
-def _developer_mode_snapshot() -> dict:
-    mode = deployment_mode()
-    enabled = developer_mode_enabled()
-    if mode == "production":
-        reason = "Production Mode is locked to its deployment-installed local analyzer worker."
-    elif mode != "developer":
-        reason = "APP_DEPLOYMENT_MODE must be developer or production."
-    elif not enabled:
-        reason = "Developer Mode remote analyzers are disabled by the global administrator."
-    else:
-        reason = None
-    return {"deployment_mode": mode, "enabled": enabled,
-            "locked": mode != "developer", "reason": reason}
 
 
 @router.get("/projects/{project_id}/outline")
@@ -171,33 +152,7 @@ def get_external_analyzer_settings(project_id: str, request: Request) -> dict:
     except ValueError as exc:
         raise HTTPException(422, "Invalid project identity.") from exc
     settings = ExternalAnalyzerSettingsStore().get(project_id)
-    return {"settings": settings, "deployment_mode": deployment_mode(),
-            "capabilities": capability_snapshot(settings)}
-
-
-@router.get("/developer-mode")
-def get_developer_mode(request: Request) -> dict:
-    _authorize(request)
-    return _developer_mode_snapshot()
-
-
-@router.put("/developer-mode")
-async def put_developer_mode(request: Request) -> dict:
-    _authorize(request)
-    raw = await request.body()
-    if len(raw) > MAX_DEVELOPER_MODE_REQUEST_BYTES:
-        raise HTTPException(413, "Developer Mode settings exceed the size limit.")
-    try:
-        payload = json.loads(raw or b"{}")
-        if not isinstance(payload, dict) or set(payload) != {"enabled"}:
-            raise ExternalAnalyzerError("Developer Mode settings must contain only an enabled boolean.")
-        DeveloperModeStore().set_enabled(payload["enabled"])
-        return _developer_mode_snapshot()
-    except ExternalAnalyzerError as exc:
-        status_code = 409 if deployment_mode() == "production" else 422
-        raise HTTPException(status_code, str(exc)) from exc
-    except (ValueError, TypeError, json.JSONDecodeError) as exc:
-        raise HTTPException(422, "Developer Mode settings are invalid.") from exc
+    return {"settings": settings, "capabilities": capability_snapshot(settings)}
 
 
 @router.post("/projects/{project_id}/external-analyzers/worker/check")
@@ -205,38 +160,28 @@ async def check_external_analyzer_worker(project_id: str, request: Request) -> d
     _authorize(request)
     try:
         validate_project_id(project_id)
-        if deployment_mode() == "invalid":
-            raise HTTPException(503, "APP_DEPLOYMENT_MODE must be developer or production.")
-        if deployment_mode() == "developer" and not developer_mode_enabled():
-            raise HTTPException(409, "Developer Mode remote analyzers are disabled by the global administrator.")
         raw = await request.body()
         if len(raw) > 4_000:
             raise HTTPException(413, "Worker settings exceed the size limit.")
         payload = json.loads(raw or b"{}")
         if not isinstance(payload, dict):
             raise HTTPException(422, "Worker settings are invalid.")
-        if deployment_mode() == "production":
-            target = effective_worker_target({})
-            if target is None:
-                raise HTTPException(503, "The production analyzer worker is not installed or its TLS identity is missing.")
-        else:
-            submitted_worker = payload.get("worker", {})
-            if not isinstance(submitted_worker, dict):
-                raise ExternalAnalyzerError("Worker settings must be an object.")
-            # This endpoint checks capabilities only and never transfers source.
-            # Keep it independent from the project's separate source-consent gate.
-            normalized = normalize_settings({"worker": {
-                **submitted_worker,
-                "enabled": False,
-                "source_transfer_consent": False,
-            }})
-            worker = normalized["worker"]
-            if not worker["endpoint"] or not worker["certificate_sha256"]:
-                raise ExternalAnalyzerError("Enter the worker HTTPS address and certificate fingerprint before testing.")
-            target = {"enabled": True, "endpoint": worker["endpoint"],
-                      "certificate_sha256": worker["certificate_sha256"],
-                      "source_transfer_consent": False,
-                      "deployment_owned": False}
+        submitted_worker = payload.get("worker", {})
+        if not isinstance(submitted_worker, dict):
+            raise ExternalAnalyzerError("Worker settings must be an object.")
+        # This endpoint checks capabilities only and never transfers source.
+        # Keep it independent from the project's separate source-consent gate.
+        normalized = normalize_settings({"worker": {
+            **submitted_worker,
+            "enabled": False,
+            "source_transfer_consent": False,
+        }})
+        worker = normalized["worker"]
+        if not worker["endpoint"] or not worker["certificate_sha256"]:
+            raise ExternalAnalyzerError("Enter the worker HTTPS address and certificate fingerprint before testing.")
+        target = {"enabled": True, "endpoint": worker["endpoint"],
+                  "certificate_sha256": worker["certificate_sha256"],
+                  "source_transfer_consent": False}
         return check_worker(target)
     except HTTPException:
         raise
@@ -251,13 +196,6 @@ async def get_external_analyzer_worker_fingerprint(project_id: str, request: Req
     _authorize(request)
     try:
         validate_project_id(project_id)
-        mode = deployment_mode()
-        if mode == "invalid":
-            raise HTTPException(503, "APP_DEPLOYMENT_MODE must be developer or production.")
-        if mode != "developer":
-            raise HTTPException(409, "Remote worker fingerprint discovery is available only in Developer Mode.")
-        if not developer_mode_enabled():
-            raise HTTPException(409, "Developer Mode remote analyzers are disabled by the global administrator.")
         raw = await request.body()
         if len(raw) > 4_000:
             raise HTTPException(413, "Worker settings exceed the size limit.")
@@ -285,10 +223,6 @@ async def check_external_sonarqube_access(project_id: str, request: Request) -> 
     _authorize(request)
     try:
         validate_project_id(project_id)
-        if deployment_mode() == "invalid":
-            raise HTTPException(503, "APP_DEPLOYMENT_MODE must be developer or production.")
-        if deployment_mode() == "developer" and not developer_mode_enabled():
-            raise HTTPException(409, "Developer Mode remote analyzers are disabled by the global administrator.")
         raw = await request.body()
         if len(raw) > 16_000:
             raise HTTPException(413, "SonarQube access-check request exceeds the size limit.")
@@ -309,24 +243,19 @@ async def check_external_sonarqube_access(project_id: str, request: Request) -> 
             "source_upload_consent": False,
         }}, saved)["sonarqube"]
 
-        if deployment_mode() == "production":
-            target = effective_worker_target(saved)
-            if target is None:
-                raise HTTPException(503, "The production analyzer worker is not installed or its TLS identity is missing.")
-        else:
-            submitted_worker = payload.get("worker", saved.get("worker", {}))
-            if not isinstance(submitted_worker, dict):
-                raise ExternalAnalyzerError("Worker settings must be an object.")
-            normalized_worker = normalize_settings({"worker": {
-                **submitted_worker,
-                "enabled": False,
-                "source_transfer_consent": False,
-            }}, saved)["worker"]
-            if not normalized_worker["endpoint"] or not normalized_worker["certificate_sha256"]:
-                raise ExternalAnalyzerError("Configure the worker HTTPS address and certificate fingerprint before testing SonarQube access.")
-            target = {"enabled": True, "endpoint": normalized_worker["endpoint"],
-                      "certificate_sha256": normalized_worker["certificate_sha256"],
-                      "source_transfer_consent": False, "deployment_owned": False}
+        submitted_worker = payload.get("worker", saved.get("worker", {}))
+        if not isinstance(submitted_worker, dict):
+            raise ExternalAnalyzerError("Worker settings must be an object.")
+        normalized_worker = normalize_settings({"worker": {
+            **submitted_worker,
+            "enabled": False,
+            "source_transfer_consent": False,
+        }}, saved)["worker"]
+        if not normalized_worker["endpoint"] or not normalized_worker["certificate_sha256"]:
+            raise ExternalAnalyzerError("Configure the worker HTTPS address and certificate fingerprint before testing SonarQube access.")
+        target = {"enabled": True, "endpoint": normalized_worker["endpoint"],
+                  "certificate_sha256": normalized_worker["certificate_sha256"],
+                  "source_transfer_consent": False}
 
         return await run_in_threadpool(
             check_worker_sonarqube_access, target, sonar["server_url"], sonar["project_key"], token,
@@ -351,8 +280,7 @@ async def put_external_analyzer_settings(project_id: str, request: Request) -> d
         store = ExternalAnalyzerSettingsStore()
         settings = normalize_settings(payload, store.get(project_id))
         target = effective_worker_target(settings)
-        if (deployment_mode() == "developer" and developer_mode_enabled()
-                and settings.get("worker", {}).get("enabled")):
+        if settings.get("worker", {}).get("enabled"):
             try:
                 check_worker(target)
             except RemoteWorkerError as exc:
@@ -671,6 +599,17 @@ async def check_rule_impact(project_id: str, request: Request) -> dict:
         raise _rule_error(exc, "impact_check", project_id) from exc
 
 
+def _sentry_errors(project_id: str) -> dict[str, dict]:
+    """Recent Sentry issues per symbol; rule health stands without them (spec clause 33)."""
+    try:
+        from telemetry.sentry.store import SentryIssueStore
+
+        return SentryIssueStore().errors_by_symbol(project_id)
+    except Exception:  # noqa: BLE001 — informational
+        logger.warning("Sentry errors could not be read for rule health", exc_info=True)
+        return {}
+
+
 @router.get("/projects/{project_id}/rule-knowledge/runtime")
 async def get_rule_runtime(project_id: str, request: Request, revision_id: str = Query(...)) -> dict:
     _authorize(request)
@@ -684,7 +623,9 @@ async def get_rule_runtime(project_id: str, request: Request, revision_id: str =
             runtime = await run_in_threadpool(project_runtime_by_revision, project_id, revision_id, default_registry())
         except KeyError as exc:
             raise HTTPException(404, "The selected revision is not indexed.") from exc
-        return {"revision_id": revision_id, **runtime_health(project_id, runtime.get("telemetry") or runtime)}
+        sentry_errors = await run_in_threadpool(_sentry_errors, project_id)
+        return {"revision_id": revision_id, **runtime_health(project_id, runtime.get("telemetry") or runtime,
+                                                             sentry_errors=sentry_errors)}
     except Exception as exc:
         raise _rule_error(exc, "runtime", project_id) from exc
 
@@ -705,9 +646,11 @@ async def generate_rule_tests(project_id: str, doc_id: str, request: Request) ->
 
 
 @router.get("/rules")
-def list_custom_rules(request: Request) -> dict:
+def list_custom_rules(request: Request, project_id: str | None = Query(None)) -> dict:
     user_id = _authorize(request)
-    return {"rules": CustomRuleStore().list(user_id)}
+    if project_id:
+        validate_project_id(project_id)
+    return {"rules": CustomRuleStore().list(user_id, project_id)}
 
 
 async def _read_rule_payload(request: Request) -> dict:
@@ -723,13 +666,29 @@ async def _read_rule_payload(request: Request) -> dict:
     return payload
 
 
+def _run_rule_tests(document: str, tests: dict) -> dict:
+    from code_quality.rules import validate_rule_yaml, validate_test_files
+    from static_rules.engine import EngineUnavailable, RuleRejected, default_engine
+
+    validate_rule_yaml(document)
+    files = validate_test_files(tests)
+    try:
+        return default_engine().test(document, files)
+    except RuleRejected as exc:
+        raise AssessmentError(str(exc)) from exc
+    except EngineUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
 @router.post("/rules")
 async def create_custom_rule(request: Request) -> dict:
     user_id = _authorize(request)
     payload = await _read_rule_payload(request)
     try:
         await run_in_threadpool(validate_semgrep_yaml, payload.get("yaml"))
-        return {"rule": CustomRuleStore().save(user_id, payload.get("title"), payload.get("yaml"))}
+        return {"rule": CustomRuleStore().save(user_id, payload.get("title"), payload.get("yaml"),
+                                               scope=payload.get("scope"), project_id=payload.get("project_id"),
+                                               tests=payload.get("tests"))}
     except AssessmentError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -740,12 +699,61 @@ async def update_custom_rule(rule_id: str, request: Request) -> dict:
     payload = await _read_rule_payload(request)
     try:
         await run_in_threadpool(validate_semgrep_yaml, payload.get("yaml"))
-        rule = CustomRuleStore().save(user_id, payload.get("title"), payload.get("yaml"), rule_id)
+        rule = CustomRuleStore().save(user_id, payload.get("title"), payload.get("yaml"), rule_id,
+                                      scope=payload.get("scope"), project_id=payload.get("project_id"),
+                                      tests=payload.get("tests"))
     except AssessmentError as exc:
         raise HTTPException(422, str(exc)) from exc
     if rule is None:
         raise HTTPException(404, "Custom rule set was not found.")
     return {"rule": rule}
+
+
+@router.post("/rules/test")
+async def test_unsaved_rule(request: Request) -> dict:
+    """Run ``semgrep --test`` for a rule document and its annotated fixtures without saving."""
+    _authorize(request)
+    payload = await _read_rule_payload(request)
+    try:
+        return {"result": await run_in_threadpool(_run_rule_tests, payload.get("yaml"), payload.get("tests") or {})}
+    except AssessmentError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/rules/generate")
+async def generate_rule_draft(request: Request) -> dict:
+    """Draft a rule set and tests from a plain-language request; the draft is tested, not saved."""
+    _authorize(request)
+    payload = await _read_rule_payload(request)
+    from code_quality.rule_generation import RuleGenerationError, generate_rule
+    from static_rules.engine import EngineUnavailable
+
+    try:
+        return {"draft": await run_in_threadpool(
+            generate_rule, payload.get("prompt"), languages=payload.get("languages") or None,
+            category=payload.get("category") or None, example=payload.get("example") or None,
+            current_yaml=payload.get("current_yaml") or None)}
+    except AssessmentError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except RuleGenerationError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except EngineUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@router.post("/rules/{rule_id}/test")
+async def test_saved_rule(rule_id: str, request: Request) -> dict:
+    user_id = _authorize(request)
+    store = CustomRuleStore()
+    rule = store.get(user_id, rule_id)
+    if rule is None:
+        raise HTTPException(404, "Custom rule set was not found.")
+    try:
+        result = await run_in_threadpool(_run_rule_tests, rule["yaml"], rule["tests"])
+    except AssessmentError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.record_test_result(user_id, rule_id, result)
+    return {"result": result}
 
 
 @router.patch("/rules/{rule_id}/enabled")
@@ -792,7 +800,7 @@ async def preview_rule(project_id: str, revision_id: str, request: Request) -> d
                      "content_hash": sha256(document.encode("utf-8")).hexdigest()}
         exclusion_patterns = ReportStore().exclusions(project_id)
         return await run_in_threadpool(preview_custom_rule, project_id, revision_id, snapshot, archive,
-                                       user_rule, exclusion_patterns)
+                                       user_rule, exclusion_patterns, payload.get("sarif") is True)
     except HTTPException:
         raise
     except AssessmentError as exc:
@@ -1096,7 +1104,7 @@ def delete_or_cancel_performance_run(project_id: str, run_id: str, request: Requ
     store = PerformanceStore()
     job = store.job(user_id, project_id, run_id)
     if job is not None and job["state"] == "running":
-        return {"cancelling": cancel_job(job)}
+        return {"cancelling": cancel_job(job, store.run_store)}
     if not store.delete_run(user_id, project_id, run_id) and job is None:
         raise HTTPException(404, "Performance run was not found.")
     return {"deleted": True}

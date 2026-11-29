@@ -14,6 +14,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from infra.settings import settings
+from infra.bug_reporting import capture_exception
 
 EXCEPTION_LOGGER_NAME = "exceptions"
 
@@ -52,6 +53,7 @@ def install_exception_hooks() -> None:
         if issubclass(exc_type, KeyboardInterrupt):
             sys.__excepthook__(exc_type, exc_value, exc_tb)
             return
+        capture_exception(exc_value, "api", "process")
         logger.error(
             "Uncaught exception",
             exc_info=(exc_type, exc_value, exc_tb),
@@ -59,6 +61,8 @@ def install_exception_hooks() -> None:
 
     def _handle_thread_exception(args: threading.ExceptHookArgs) -> None:
         thread_name = args.thread.name if args.thread else "unknown"
+        if thread_name != "bug-report-delivery":
+            capture_exception(args.exc_value, "job", "background")
         logger.error(
             "Uncaught exception in thread %s",
             thread_name,

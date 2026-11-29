@@ -2,11 +2,11 @@
 
 ### Analyzer worker and remote SonarQube
 
-The analyzer worker uses the opt-in `analyzer` Compose profile, so ordinary development startup does not
-build or start the large analyzer image. Build and run the worker locally from this repository with
-`docker compose --profile analyzer up -d analyzer-worker`. The worker image pins SonarScanner and Joern,
-runs non-root without Docker socket access, and applies memory, CPU, process, and temporary-storage limits.
-The first image build needs several gigabytes of free disk and may take a while.
+The analyzer worker runs only on a remote host; this repository's Docker stack does not start it. Build the
+pinned worker image from this repository (`cd api && docker build -f analyzer-worker/Dockerfile -t
+devassistant/analyzer-worker:scanner-8.1.0.6389 .`), export it, and load it on the remote host. The image pins
+SonarScanner, runs non-root without Docker socket access, and applies memory, CPU, process, and
+temporary-storage limits. The first image build needs several gigabytes of free disk and may take a while.
 
 For a remote worker, generate mutual-TLS certificates on the Developer Assistant host with the worker's
 DNS name and IP address:
@@ -37,10 +37,8 @@ project's SonarQube URL as `http://sonarqube:9000`, set its project key, separat
 source upload, and save the token in the application host OS credential store. The worker sends only the
 selected revision to SonarQube during that opted-in scan.
 
-Production Mode keeps the worker and SonarQube on the production application host. Project settings cannot
-enable a remote worker or off-host source transfer in Production Mode. Keep the analyzer database and
-SonarQube volumes in the environment's backup, retention, upgrade, and rollback procedures; worker job
-files remain ephemeral.
+Keep the remote SonarQube database and volumes in the environment's backup, retention, upgrade, and rollback
+procedures; worker job files remain ephemeral.
 
 The **Git source** tab can connect a project to a GitHub `owner/repository` and branch. Initial
 support is HTTPS against GitHub only; private repositories need a fine-grained personal access token

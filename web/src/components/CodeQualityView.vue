@@ -23,7 +23,7 @@ import type { UploadedFile } from '../types';
 import { assessmentRevisions, isWorkingTreeRevision, revisionKey, type ProjectRevision } from '../code-quality/projectRevisions';
 
 const props = defineProps<{ files: UploadedFile[] }>();
-const emit = defineEmits<{ openKnowledgeBase: []; revisionRemoved: [] }>();
+const emit = defineEmits<{ openKnowledgeBase: []; revisionRemoved: []; askAgent: [prompt: string] }>();
 
 const categories = [
   { id: 'security', label: 'Security' },
@@ -59,11 +59,11 @@ type TokenUsage = { prompt_tokens: number | null; completion_tokens: number | nu
 type Report = {
   report_id: string; project_id: string; revision_id: string; commit_sha: string | null; created_at: string;
   overall_score: number | null; overall_basis?: { included: CategoryId[]; not_applicable: CategoryId[] }; categories: Record<CategoryId, CategoryScore>; weights: Record<CategoryId, number>; shadow_scoring?: { version: string; status: string; categories: Record<CategoryId, CategoryScore> };
-  coverage: { files: number; scanned_files: number; skipped_files: number; excluded_files?: number; user_excluded_files?: number; user_exclusion_patterns?: string[]; scanned_bytes: number; languages: Record<string, number>; unsupported_extensions: Record<string, number>; analyzer_failures: Array<{ name: string; reason: string }>; categories: Record<CategoryId, { supported: boolean; status?: 'covered' | 'partial' | 'unavailable'; evidence_count: number; reason?: string | null }>; analyzers: Array<{ name: string; version: string; rules_version?: string; languages: string[]; categories: string[]; status?: string; server_version?: string; server_edition?: string; scanned_files?: number; skipped_files?: number; finding_count?: number; reason?: string | null; unresolved?: string[] }>; external_analyzers?: { sonarqube?: { status: string; version?: string; server_version?: string; server_edition?: string; scanned_files?: number; skipped_files?: number; finding_count?: number; reason?: string | null }; joern?: { status: string; version?: string; languages?: string[]; scanned_files?: number; skipped_files?: number; finding_count?: number; reason?: string | null; unresolved?: string[] } }; business_rule_review?: { status: string; reason?: string | null; collection_id?: string | null; document_count?: number; imported_count?: number; omitted_count?: number; oversized_count?: number; limit_exceeded?: boolean; synchronized_at?: string | null }; semantic_context?: { status: 'available' | 'available_no_matches' | 'unavailable'; revision_id: string; retriever_version: string; query_count: number; business_rule_query_count?: number; omitted_business_rule_ids?: string[]; evidence_count: number; failure_code?: string | null; diagnostic_detail?: string | null; searched_collection_count?: number; candidate_count?: number; rejected_revision_count?: number; rejected_source_count?: number; category_search?: Partial<Record<CategoryId, { attempted_queries: number; candidate_count: number; accepted_count: number; rejected_revision_count: number; rejected_source_count: number }>>; reason?: string | null }; category_review_context?: { status: 'available' | 'partial' | 'unavailable' | 'not_needed'; source: string | null; excerpt_count: number; categories: Record<CategoryId, number>; scanned_files: number; scanned_bytes: number; reason: string }; semantic_flow_tracing?: { status: 'complete' | 'partial' | 'unavailable'; revision_id: string; tracer_version: string; languages?: string[]; flow_types: string[]; node_count: number; edge_count: number; trace_count: number; unresolved_edge_count: number; unresolved_edges?: Array<{ source_symbol: string; file: string; line: number; target_symbol: string | null; reason: string; count: number }>; limits_reached?: string[]; reason: string }; php_design_signals?: PhpDesignSignals };
+  coverage: { files: number; scanned_files: number; skipped_files: number; excluded_files?: number; user_excluded_files?: number; user_exclusion_patterns?: string[]; scanned_bytes: number; languages: Record<string, number>; unsupported_extensions: Record<string, number>; analyzer_failures: Array<{ name: string; reason: string }>; categories: Record<CategoryId, { supported: boolean; status?: 'covered' | 'partial' | 'unavailable'; evidence_count: number; reason?: string | null }>; analyzers: Array<{ name: string; version: string; rules_version?: string; languages: string[]; categories: string[]; status?: string; server_version?: string; server_edition?: string; scanned_files?: number; skipped_files?: number; finding_count?: number; reason?: string | null; unresolved?: string[] }>; external_analyzers?: { sonarqube?: { status: string; version?: string; server_version?: string; server_edition?: string; scanned_files?: number; skipped_files?: number; finding_count?: number; reason?: string | null } }; business_rule_review?: { status: string; reason?: string | null; collection_id?: string | null; document_count?: number; imported_count?: number; omitted_count?: number; oversized_count?: number; limit_exceeded?: boolean; synchronized_at?: string | null }; semantic_context?: { status: 'available' | 'available_no_matches' | 'unavailable'; revision_id: string; retriever_version: string; query_count: number; business_rule_query_count?: number; omitted_business_rule_ids?: string[]; evidence_count: number; failure_code?: string | null; diagnostic_detail?: string | null; searched_collection_count?: number; candidate_count?: number; rejected_revision_count?: number; rejected_source_count?: number; category_search?: Partial<Record<CategoryId, { attempted_queries: number; candidate_count: number; accepted_count: number; rejected_revision_count: number; rejected_source_count: number }>>; reason?: string | null }; category_review_context?: { status: 'available' | 'partial' | 'unavailable' | 'not_needed'; source: string | null; excerpt_count: number; categories: Record<CategoryId, number>; scanned_files: number; scanned_bytes: number; reason: string }; semantic_flow_tracing?: { status: 'complete' | 'partial' | 'unavailable'; revision_id: string; tracer_version: string; languages?: string[]; flow_types: string[]; node_count: number; edge_count: number; trace_count: number; unresolved_edge_count: number; unresolved_edges?: Array<{ source_symbol: string; file: string; line: number; target_symbol: string | null; reason: string; count: number }>; limits_reached?: string[]; reason: string }; php_design_signals?: PhpDesignSignals };
   token_usage?: TokenUsage | null;
   category_reviews?: CategoryReviews;
   custom_rules?: Array<{ rule_id: string; title: string; content_hash: string; yaml: string }>;
-  findings: Array<{ evidence_id: string; category: CategoryId; rule: string; file: string; line: number; message: string; severity?: string; tool?: string; tool_version?: string }>;
+  findings: Array<{ evidence_id: string; category: CategoryId; rule: string; file: string; line: number; message: string; severity?: string; tool?: string; tool_version?: string; fix_diff?: string; fingerprint?: string }>;
   evidence: AssessmentEvidence[];
   business_rules?: BusinessRuleSnapshot[];
   business_rule_reviews?: BusinessRuleReview[];
@@ -678,7 +678,7 @@ const qualityTabs = [
   { id: 'compare' as const, label: 'Compare', icon: GitCompareArrows, domId: 'quality-compare-tab', panel: 'quality-compare-panel' },
   { id: 'regression' as const, label: 'Regression', icon: ShieldCheck, domId: 'quality-regression-tab', panel: 'quality-regression-panel' },
   { id: 'performance' as const, label: 'Performance', icon: Zap, domId: 'quality-performance-tab', panel: 'quality-performance-panel' },
-  { id: 'rules' as const, label: 'Custom rules', icon: ListChecks, domId: 'quality-rules-tab', panel: 'quality-rules-panel' },
+  { id: 'rules' as const, label: 'Checks', icon: ListChecks, domId: 'quality-rules-tab', panel: 'quality-rules-panel' },
   { id: 'external' as const, label: 'External analyzers', icon: Plug, domId: 'quality-external-analyzers-tab', panel: 'quality-external-analyzers-panel' },
 ];
 
@@ -737,6 +737,11 @@ const severityColor = (row: ReportEvidenceRow) => {
   if (rowIsAi(row)) return '#818cf8';
   const category = rowCategory(row);
   return category in categoryMeta ? categoryMeta[category as CategoryId].color : '#8591a8';
+};
+// Semgrep's autofix is a suggestion; the agent's refactor preview shows the change before anything is written.
+const askAgentToApplyFix = (finding: { rule: string; file: string; line: number; message: string; fix_diff?: string }) => {
+  emit('askAgent', `Apply this Semgrep autofix in ${finding.file}:${finding.line} (rule ${finding.rule}: ${finding.message}). `
+    + `Show me the change as a preview before writing it.\n\n\`\`\`diff\n${finding.fix_diff || ''}\n\`\`\``);
 };
 const severityTone = (severity?: string) => {
   const value = (severity || '').toLowerCase();
@@ -1076,6 +1081,11 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
                     <span v-if="row.finding?.line === 1">· file-level anchor</span>
                     <button v-if="(row.finding?.file || row.evidence?.file) && (row.finding?.line || row.evidence?.line)" type="button" class="cq-btn cq-btn-sm" @click="openFindingSource(row.finding?.file || row.evidence?.file || '', row.finding?.line || row.evidence?.line, row.evidenceId)"><Eye aria-hidden="true" />View source</button>
                   </div>
+                  <details v-if="row.finding?.fix_diff" class="cq-finding-more">
+                    <summary>Suggested fix from {{ ruleLabel(row.finding.rule) }}</summary>
+                    <pre class="cq-fix-diff">{{ row.finding.fix_diff }}</pre>
+                    <button type="button" class="cq-btn cq-btn-sm" @click="askAgentToApplyFix(row.finding)">Ask the agent to apply</button>
+                  </details>
                   <ol v-if="row.evidence?.trace?.nodes?.length" class="cq-trace">
                     <li v-for="(node, index) in row.evidence.trace.nodes" :key="`${node.file}:${node.start_line}:${node.symbol}`">
                       <span class="cq-trace-sym">{{ node.symbol }}</span>
@@ -1174,7 +1184,7 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
       </div>
 
       <div v-else-if="activeTab === 'regression'" id="quality-regression-panel" role="tabpanel" aria-labelledby="quality-regression-tab" class="cq-legacy">
-        <RegressionCheck :project-id="selectedProject?.project_id || ''" :candidate-revision-id="selectedProject?.revision_id || ''"
+        <RegressionCheck @ask-agent="(prompt: string) => emit('askAgent', prompt)" :project-id="selectedProject?.project_id || ''" :candidate-revision-id="selectedProject?.revision_id || ''"
                          :revisions="projects.filter((item) => item.project_id === selectedProject?.project_id)" />
       </div>
       <div v-else-if="activeTab === 'performance'" id="quality-performance-panel" role="tabpanel" aria-labelledby="quality-performance-tab" class="cq-legacy">

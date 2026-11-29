@@ -14,14 +14,15 @@ import RerankerCard from './config/RerankerCard.vue';
 import LlmToolsCard from './config/LlmToolsCard.vue';
 import RuntimeTelemetryCard from './config/RuntimeTelemetryCard.vue';
 import IdeTokensCard from './config/IdeTokensCard.vue';
+import BugReportingCard from './config/BugReportingCard.vue';
 
 const props = defineProps<{
   config: RAGConfig;
   appearance: AppearancePreferences;
 }>();
 
-type ConfigSection = 'appearance' | 'models' | 'retrieval' | 'tools' | 'runtime' | 'ide';
-const activeSection = useUrlTab<ConfigSection>({ values: ['appearance', 'models', 'retrieval', 'tools', 'runtime', 'ide'], fallback: 'appearance' });
+type ConfigSection = 'appearance' | 'models' | 'retrieval' | 'tools' | 'runtime' | 'ide' | 'reporting';
+const activeSection = useUrlTab<ConfigSection>({ values: ['appearance', 'models', 'retrieval', 'tools', 'runtime', 'ide', 'reporting'], fallback: 'appearance' });
 
 const emit = defineEmits<{
   (e: 'saveConfig'): void;
@@ -35,6 +36,7 @@ const sections: Array<{ value: ConfigSection; label: string; description: string
   { value: 'tools', label: 'LLM tools', description: 'Tool access and approvals', summary: '', icon: Wrench },
   { value: 'runtime', label: 'Runtime telemetry', description: 'ClickHouse and collectors', summary: '', icon: Activity },
   { value: 'ide', label: 'IDE extension', description: 'Tokens for API change alerts', summary: '', icon: KeyRound },
+  { value: 'reporting', label: 'Automatic bug reporting', description: 'Report product failures to GitHub', summary: '', icon: Activity },
 ];
 
 const current = computed(() => sections.find((section) => section.value === activeSection.value) ?? sections[0]);
@@ -107,6 +109,7 @@ const updateAppearance = <K extends keyof AppearancePreferences>(
           <div v-else-if="activeSection === 'tools'" class="st-legacy" data-own-head><LlmToolsCard /></div>
           <div v-else-if="activeSection === 'runtime'" class="st-legacy" data-own-head><RuntimeTelemetryCard /></div>
           <div v-else-if="activeSection === 'ide'" class="st-legacy" data-own-head><IdeTokensCard /></div>
+          <BugReportingCard v-else-if="activeSection === 'reporting'" />
 
           <div v-if="needsSave" class="st-savebar">
             <Save class="st-savebar-icon" />
