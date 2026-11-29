@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref, watch, onMounted, onUnmounted } from 'vue';
+import { computed, defineAsyncComponent, nextTick, ref, watch, onMounted, onUnmounted } from 'vue';
 import {
   Settings,
   X,
@@ -888,6 +888,13 @@ const askAboutDomainConcept = (concept: DomainConcept, analysis: AnalysisSession
   );
 };
 
+// Another view (for example a Code quality fix) hands the agent a task: open Chat and send it.
+const askAgentFromView = async (prompt: string) => {
+  activeTab.value = 'chat';
+  await nextTick();
+  await sendMessage(prompt);
+};
+
 const sendMessage = async (text: string, domainRequest?: DomainContextRequest) => {
   if (!text.trim() || loading.value || gatePreview.value) return;
 
@@ -1549,7 +1556,7 @@ onUnmounted(() => narrowQuery?.removeEventListener('change', syncNarrow));
       <UiMapView v-else-if="activeTab === 'ui-map'" />
 
       <RuntimeView v-else-if="activeTab === 'runtime'" :use-remote="useRemote" />
-      <CodeQualityView v-else-if="activeTab === 'code-quality'" :files="files" @open-knowledge-base="activeTab = 'files'" @revision-removed="fetchFiles" />
+      <CodeQualityView v-else-if="activeTab === 'code-quality'" :files="files" @open-knowledge-base="activeTab = 'files'" @revision-removed="fetchFiles" @ask-agent="askAgentFromView" />
       </div>
       </Transition>
       </div>

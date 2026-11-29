@@ -6,6 +6,7 @@ import {defineConfig} from 'vite';
 export default defineConfig(() => {
   return {
     plugins: [vue(), tailwindcss()],
+    build: { sourcemap: 'hidden' },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

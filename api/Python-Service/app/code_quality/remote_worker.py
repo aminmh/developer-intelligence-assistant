@@ -19,7 +19,7 @@ MAX_WORKER_ARCHIVE_BYTES = 64 * 1024 * 1024
 MAX_WORKER_RESPONSE_BYTES = 5 * 1024 * 1024
 MAX_WORKER_FINDINGS = 500
 _SHA256 = re.compile(r"^[a-f0-9]{64}$")
-_ALLOWED_ANALYZERS = {"sonarqube", "joern", "psalm"}
+_ALLOWED_ANALYZERS = {"sonarqube", "psalm"}
 _ALLOWED_STATUSES = {"complete", "partial", "failed", "unavailable", "disabled"}
 
 
@@ -217,9 +217,8 @@ def run_worker(target: dict[str, Any], settings: dict[str, Any], archive_data: b
     if not target.get("source_transfer_consent"):
         reason = "Explicit consent is required before transferring source to the configured analyzer worker."
         return {name: _unavailable(name, reason) for name in _ALLOWED_ANALYZERS}
-    # SonarQube and Joern are opt-in per project; Psalm taint analysis is the bundled PHP baseline.
+    # SonarQube is opt-in per project; Psalm taint analysis is the bundled PHP baseline.
     enabled = {"sonarqube": bool(settings.get("sonarqube", {}).get("enabled")),
-               "joern": bool(settings.get("joern", {}).get("enabled")),
                "psalm": "php" in languages}
     if enabled["psalm"]:
         # A worker built before Psalm was added rejects the analyzer and would fail the whole job;
@@ -251,7 +250,6 @@ def run_worker(target: dict[str, Any], settings: dict[str, Any], archive_data: b
         "settings": {
             "sonarqube": {key: value for key, value in settings.get("sonarqube", {}).items()
                           if key in {"enabled", "server_url", "project_key", "source_upload_consent"}},
-            "joern": {"enabled": bool(settings.get("joern", {}).get("enabled"))},
         },
         "sonarqube_token": token if "sonarqube" in analyzers else None,
     }
@@ -429,7 +427,7 @@ def run_scip_job(target: dict[str, Any], archive_data: bytes, files: list[str], 
         "schema_version": 1, "job_id": str(uuid4()), "revision_id": revision_id, "commit_sha": commit_sha,
         "archive_base64": base64.b64encode(source_bundle).decode("ascii"), "bundle_sha256": bundle_sha256,
         "files": files, "file_line_counts": line_counts, "languages": languages, "analyzers": ["scip"],
-        "settings": {"sonarqube": {"enabled": False}, "joern": {"enabled": False}}, "sonarqube_token": None,
+        "settings": {"sonarqube": {"enabled": False}}, "sonarqube_token": None,
     }
     result = _request(target, "POST", "/v1/jobs", payload, timeout=450, max_bytes=MAX_SCIP_RESPONSE_BYTES)
     if (result.get("job_id") != payload["job_id"] or result.get("revision_id") != revision_id
@@ -517,7 +515,7 @@ def run_lsp_job(target: dict[str, Any], archive_data: bytes, files: list[str], l
         "schema_version": 1, "job_id": str(uuid4()), "revision_id": revision_id, "commit_sha": commit_sha,
         "archive_base64": base64.b64encode(source_bundle).decode("ascii"), "bundle_sha256": bundle_sha256,
         "files": files, "file_line_counts": line_counts, "languages": languages, "analyzers": ["lsp"],
-        "settings": {"sonarqube": {"enabled": False}, "joern": {"enabled": False}}, "sonarqube_token": None,
+        "settings": {"sonarqube": {"enabled": False}}, "sonarqube_token": None,
     }
     # The worker's own run limit is 900 s (config/lsps.yml); allow transfer on top.
     result = _request(target, "POST", "/v1/jobs", payload, timeout=960, max_bytes=MAX_LSP_RESPONSE_BYTES)

@@ -6,6 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException, Query
 
+from guardrails import prompt_log
 from infra.log_viewer import clear_logs, list_logs
 from infra.settings import settings
 from infra.settings_store import settings_store
@@ -85,3 +86,29 @@ def update_log_config(
     settings_store.set("logDeletionMode", mode)
     return {"deletion_mode": mode}
 
+
+
+@router.get("/prompt-logging", summary="Get the prompt-log mode, debug expiry and retention")
+def get_prompt_logging(
+    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
+):
+    _authorize(x_internal_secret)
+    return prompt_log.current_config()
+
+
+@router.put("/prompt-logging", summary="Set the prompt-log mode (debug needs a global administrator)")
+def put_prompt_logging(
+    body: dict,
+    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
+    x_global_admin: Annotated[str | None, Header(alias="X-Global-Admin")] = None,
+    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
+):
+    """The web server sets ``X-Global-Admin: true`` only after its own global-admin check."""
+    _authorize(x_internal_secret)
+    if not isinstance(body, dict) or not set(body) <= {"mode", "hours"}:
+        raise HTTPException(status_code=422, detail="Send only mode and, for debug, hours.")
+    try:
+        return prompt_log.set_config(body.get("mode"), hours=body.get("hours"),
+                                     global_admin=x_global_admin == "true", actor=x_user_id)
+    except prompt_log.PromptLogConfigError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc

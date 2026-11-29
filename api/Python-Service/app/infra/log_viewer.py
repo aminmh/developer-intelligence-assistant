@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
+from guardrails.prompt_log import json_entry, prune as prune_prompts
 from infra.settings import settings
 
 LOG_TYPES = ("llm_prompt", "exception", "router_fallback")
@@ -64,6 +65,24 @@ def _read(path: Path) -> str:
         return ""
 
 
+def _prompt_entry(item: dict[str, Any], offset: int, raw: str) -> dict[str, Any]:
+    """A JSON-lines prompt-log entry (summary or debug mode)."""
+    query = str(item.get("question") or "")
+    details: dict[str, Any] = {
+        "query": query,
+        "mode": item.get("mode"),
+        "route": item.get("route"),
+        "citations": item.get("citations") or [],
+        "usage": item.get("usage"),
+    }
+    if item.get("mode") == "debug" and isinstance(item.get("prompt"), str):
+        details["prompt"] = item["prompt"]
+        details["debugUntil"] = item.get("debug_until")
+    title = "LLM prompt (debug)" if item.get("mode") == "debug" else "LLM prompt"
+    return _event("llm_prompt", _FILES["llm_prompt"], offset, item.get("timestamp"), "info", title,
+                  query or "Prompt sent to the language model", details, raw)
+
+
 def _parse_prompts(path: Path) -> list[dict[str, Any]]:
     text = _read(path)
     events: list[dict[str, Any]] = []
@@ -71,6 +90,14 @@ def _parse_prompts(path: Path) -> list[dict[str, Any]]:
     offset = 0
     for line in text.splitlines(keepends=True):
         stripped = line.rstrip("\r\n")
+        entry = json_entry(stripped.strip())
+        if entry is not None:
+            if current:
+                events.append(_finish_prompt(current))
+                current = None
+            events.append(_prompt_entry(entry, offset, stripped))
+            offset += len(line.encode("utf-8"))
+            continue
         match = _PROMPT_TS_RE.match(stripped)
         if match:
             if current:
@@ -91,11 +118,16 @@ def _parse_prompts(path: Path) -> list[dict[str, Any]]:
 
 
 def _finish_prompt(item: dict[str, Any]) -> dict[str, Any]:
+    """A legacy text entry. Its prompt held source code, so it is never returned
+    (@.archcore/security/prompt-logs-hold-no-source-by-default.adr.md)."""
     query = str(item.get("query") or "")
     prompt = str(item.get("prompt") or "").rstrip()
     return _event("llm_prompt", _FILES["llm_prompt"], int(item["offset"]), item.get("timestamp"),
-                  "info", "LLM prompt", query or "Prompt sent to the language model",
-                  {"query": query, "prompt": prompt}, f"{item.get('timestamp')}:{query}:{prompt}")
+                  "info", "LLM prompt (legacy)", query or "Prompt sent to the language model",
+                  {"query": query, "legacy": True,
+                   "note": "Written before prompt guardrails; the prompt text is hidden. "
+                           "Clear it through data administration or let it age out."},
+                  f"{item.get('timestamp')}:{query}:{prompt}")
 
 
 def _parse_exceptions(path: Path, source: str) -> list[dict[str, Any]]:
@@ -157,6 +189,10 @@ def _parse_router(path: Path) -> list[dict[str, Any]]:
 
 def _all_events() -> list[dict[str, Any]]:
     root = Path(settings.log_dir)
+    try:
+        prune_prompts(root / _FILES["llm_prompt"])
+    except OSError:
+        pass
     events = _parse_prompts(root / _FILES["llm_prompt"])
     events.extend(_parse_router(root / _FILES["router_fallback"]))
     paths = [root / _FILES["exception"], *sorted(root.glob("exceptions.log.[1-9]*"), reverse=True)]

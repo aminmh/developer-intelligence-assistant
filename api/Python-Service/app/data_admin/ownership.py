@@ -61,7 +61,10 @@ def load_owners(registry: Any) -> Owners:
 
 def classify_collection(name: str, owners: Owners) -> dict[str, Any]:
     """Owner of a Qdrant collection or a Neo4j ``collection`` property value."""
-    base = name[4:] if name.startswith("sym_snapshot_") else name
+    base = name
+    for prefix in ("sym_", "knowledge_"):  # a revision's symbol graph and saved-analysis knowledge
+        if name.startswith(prefix + "snapshot_"):
+            base = name[len(prefix):]
     generation = _GENERATION.match(base)
     if generation and not base.startswith(SHARED_COLLECTIONS):
         base = generation.group("base")
@@ -72,7 +75,7 @@ def classify_collection(name: str, owners: Owners) -> dict[str, Any]:
         return _owner("project", owners.rule_collections[name], None, "Business-rule index copy of a project.")
     if name.startswith(SHARED_COLLECTIONS):
         return _owner("shared", None, None, "Shared collection; points carry a project id.")
-    if name.startswith("snapshot_") or name.startswith("sym_snapshot_"):
+    if name.startswith(("snapshot_", "sym_snapshot_", "knowledge_snapshot_")):
         return _owner("orphan", None, None, "Revision collection whose revision is no longer registered.")
     if name.startswith("business_rules_"):
         return _owner("orphan", None, None, "Business-rule index of a project with no registered revisions.")

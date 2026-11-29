@@ -4,8 +4,12 @@ Given the semantic route plus an optional project filename/collection a
 question is anchored to, decide WHICH existing persisted indexes it should be
 grounded from:
 
-  * Qdrant collections ``chunk_code_<stem>`` / ``proj_knowledge_<stem>``,
-  * the Neo4j ``sym_<stem>`` Symbol graph (presence only, ``has_sym``).
+  * a pinned revision: ``snapshot_<key>`` / ``knowledge_snapshot_<key>`` and
+    the Neo4j ``sym_snapshot_<key>`` Symbol graph (presence only, ``has_sym``),
+  * older filename-keyed Qdrant collections ``chunk_code_<stem>`` /
+    ``proj_knowledge_<stem>``, which never get a symbol graph: ``sym_<stem>``
+    graphs are retired and the symbol graph is resolved only from a revision
+    (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 14).
 
 Saved ``analysis_sessions`` rows are the authority for what was persisted;
 guarded Qdrant/Neo4j probes confirm what still exists. The ``knowledge`` route
@@ -22,10 +26,9 @@ project overrides route classification, so plan discovery still happens instead
 of a silent empty result. Only an unknown route with NO project context is
 ``off``.
 
-``collections`` is strictly the Qdrant-searchable set (``chunk_code_<stem>`` /
-``proj_knowledge_<stem>``). Pinned ``sym_<stem>`` names never appear there —
-sym nodes are Neo4j-only with no Qdrant payloads — their presence is carried by
-``has_sym`` instead.
+``collections`` is strictly the Qdrant-searchable set. Pinned ``sym_*`` names
+never appear there — sym nodes are Neo4j-only with no Qdrant payloads — a
+revision graph's presence is carried by ``has_sym`` / ``sym_collection``.
 
 The planner is TOTAL and NEVER raises: every store touch — including the lazy
 stem/prefix derivations that import ``analysis.analysis_service`` (whose module
@@ -65,6 +68,9 @@ PROJECT_ROUTES = frozenset(_PROJECT_ROUTES)
 _CODE_PREFIX = "chunk_code_"
 _KNOWLEDGE_PREFIX = "proj_knowledge_"
 _SYM_PREFIX = "sym_"
+_REVISION_PREFIX = "snapshot_"
+_REVISION_KNOWLEDGE_PREFIX = "knowledge_snapshot_"
+_RETIRED_SYM_NOTE = "filename-keyed symbol graphs are retired; pin a project revision"
 
 
 # --- lazy app imports (always invoked behind a guarded probe) --------------
@@ -82,10 +88,10 @@ def _default_qdrant_collections() -> list[str]:
     return list_qdrant_collections()
 
 
-def _default_sym_exists(stem: str) -> bool:
+def _default_sym_exists(collection: str) -> bool:
     from index.llamaindex_layer import sym_collection_exists
 
-    return sym_collection_exists(stem)
+    return sym_collection_exists(collection)
 
 
 # --- small pure helpers (never import) --------------------------------------
@@ -160,6 +166,7 @@ def _make_plan(
     saved_kinds: list[str],
     has_sym: bool,
     notes: list[str],
+    sym_collection: str | None = None,
 ) -> dict:
     return {
         "mode": mode,
@@ -168,6 +175,7 @@ def _make_plan(
         "collections": list(collections),
         "saved_kinds": list(saved_kinds),
         "has_sym": bool(has_sym),
+        "sym_collection": sym_collection if has_sym else None,
         "notes": list(notes),
     }
 
@@ -210,9 +218,9 @@ def _probe_collections(cols_provider) -> tuple[set[str], bool]:
         return set(), True
 
 
-def _probe_sym(sym_provider, stem: str) -> tuple[bool, bool]:
+def _probe_sym(sym_provider, collection: str) -> tuple[bool, bool]:
     try:
-        return bool(sym_provider(stem)), False
+        return bool(sym_provider(collection)), False
     except Exception:  # noqa: BLE001 — planning must never raise
         return False, True
 
@@ -252,8 +260,7 @@ def _pinned_plan(
     has_sym = False
     if stem is not None:
         existing, qdrant_down = _probe_collections(cols_provider)
-        has_sym, sym_down = _probe_sym(sym_provider, stem)
-        degraded = degraded or qdrant_down or sym_down
+        degraded = degraded or qdrant_down
 
     code_col = _code_collection(stem) if stem is not None else None
     proj_col = _knowledge_collection(stem) if stem is not None else None
@@ -283,7 +290,7 @@ def _pinned_plan(
         _add_if_exists(proj_col)
     # Qdrant-searchable collections only: a pinned ``sym_<stem>`` name has no
     # Qdrant payload (Neo4j-only) so it must never be searched as a vector
-    # collection. Its presence is still reflected in ``has_sym``.
+    # collection, and filename-keyed graphs are never read (clause 14).
     result = [c for c in result if not c.startswith(_SYM_PREFIX)]
     result = _knowledge_first(route, filename, stem, result)
 
@@ -291,7 +298,46 @@ def _pinned_plan(
         notes.append("stores unreachable (degraded)")
     elif filename is not None and not saved_kinds:
         notes.append("no saved rows")
+    notes.append(_RETIRED_SYM_NOTE)
     return _make_plan("project", route, stem, result, saved_kinds, has_sym, notes)
+
+
+def _revision_plan(
+    route: str,
+    collection: str,
+    filename: str | None,
+    rows_provider,
+    cols_provider,
+    sym_provider,
+) -> dict:
+    """Plan for a pinned revision: its vectors, its saved knowledge and its
+    ``sym_snapshot_<key>`` graph — never a filename-keyed collection (F3)."""
+    notes: list[str] = []
+    code_col = (collection[len("knowledge_"):]
+                if collection.startswith(_REVISION_KNOWLEDGE_PREFIX) else collection)
+    proj_col = "knowledge_" + code_col
+    sym_col = _SYM_PREFIX + code_col
+
+    saved_kinds: list[str] = []
+    rows_down = False
+    if filename is not None:
+        rows, rows_down = _probe_saved_rows(rows_provider, filename)
+        saved_kinds = _distinct_kinds(rows)
+    existing, qdrant_down = _probe_collections(cols_provider)
+    has_sym, sym_down = _probe_sym(sym_provider, sym_col)
+
+    result = [collection]
+    other = proj_col if collection == code_col else code_col
+    if other in existing:
+        result.append(other)
+    if route == "knowledge" and proj_col in result:
+        result = [proj_col] + [c for c in result if c != proj_col]
+
+    if rows_down or qdrant_down or sym_down:
+        notes.append("stores unreachable (degraded)")
+    elif filename is not None and not saved_kinds:
+        notes.append("no saved rows")
+    return _make_plan("project", route, None, result, saved_kinds, has_sym, notes, sym_col)
 
 
 def _filename_plan(
@@ -316,8 +362,7 @@ def _filename_plan(
     has_sym = False
     if stem is not None:
         existing, qdrant_down = _probe_collections(cols_provider)
-        has_sym, sym_down = _probe_sym(sym_provider, stem)
-        degraded = degraded or qdrant_down or sym_down
+        degraded = degraded or qdrant_down
 
     if stem is None:
         collections: list[str] = []
@@ -344,14 +389,10 @@ def _filename_plan(
             if saved_kinds:
                 # Rows ARE authority: they describe work that completed, but the
                 # vectors they produced are gone (or the store never held them).
-                note = "saved rows exist but no Qdrant collections found"
-                if has_sym:
-                    note += " (sym graph present)"
-                notes.append(note)
-            elif has_sym:
-                notes.append("no qdrant vectors; sym graph present")
+                notes.append("saved rows exist but no Qdrant collections found")
             else:
                 notes.append("no persisted indexes for project")
+    notes.append(_RETIRED_SYM_NOTE)
     return _make_plan(
         "project", route, stem, collections, saved_kinds, has_sym, notes
     )
@@ -408,6 +449,12 @@ def build_index_plan(
     # decision to ground from an uploaded project — plan discovery runs for the
     # known routes AND for unknown route names alike (chat was excluded above).
     # An unknown route alone never zeroes out a pinned/filename retrieval.
+    if collection is not None and (
+        collection.startswith(_REVISION_PREFIX) or collection.startswith(_REVISION_KNOWLEDGE_PREFIX)
+    ):
+        return _revision_plan(
+            route, collection, filename, rows_provider, cols_provider, sym_exists
+        )
     if collection is not None:
         return _pinned_plan(
             route, collection, filename, rows_provider, cols_provider, sym_exists

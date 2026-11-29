@@ -229,6 +229,8 @@ export interface RuntimeTelemetryData {
   unmatched_percent: number;
   aggregation_window_hours: number;
   pipeline_health: string;
+  /** Spans in the raw retention window by origin; null when the span table could not be read. */
+  span_sources?: { collector: number; sentry: number } | null;
 }
 
 export interface RuntimeRequest {

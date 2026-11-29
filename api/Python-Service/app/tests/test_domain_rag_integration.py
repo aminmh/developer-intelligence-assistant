@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 import analysis.analysis_service as svc
@@ -132,27 +134,20 @@ def _patch_domain_backend(
     *,
     store=None,
     events=None,
-    prepare_workspace: bool = False,
-    removed=None,
+    source: bool = True,
 ):
-    """Wire the service's domain seams to in-memory fakes."""
+    """Wire the service's domain seams to in-memory fakes.
+
+    The source is the revision's own extracted archive
+    (project-scoped-graph-identity clause 18), faked here as a folder.
+    """
     events = events if events is not None else []
-    retained = tmp_path / "retained"
+    retained = tmp_path / "revision-source"
     retained.mkdir(exist_ok=True)
-    if prepare_workspace:
-        monkeypatch.setattr(svc, "_retained_workspace", lambda filename: None)
-        monkeypatch.setattr(
-            svc, "_prepare_workspace_http", lambda filename: str(retained)
-        )
-    else:
-        monkeypatch.setattr(
-            svc, "_retained_workspace", lambda filename: str(retained)
-        )
-        monkeypatch.setattr(
-            svc, "_prepare_workspace_http", lambda filename: (_ for _ in ()).throw(
-                AssertionError("HTTP prepare must not run for a retained workspace")
-            )
-        )
+    monkeypatch.setattr(
+        svc, "_revision_source",
+        lambda snapshot: (events.append(("source", snapshot.project_id)) or str(retained)) if source else None,
+    )
     store = store or FakeConceptStore(events=events)
     monkeypatch.setattr(domain_store_mod, "concept_store", store)
 
@@ -182,11 +177,6 @@ def _patch_domain_backend(
             or {"ok": True, "indexed": len(rows)}
         ),
     )
-    if removed is not None:
-        monkeypatch.setattr(
-            "infra.php_tools.safe_rmtree",
-            lambda path: removed.append(str(path)),
-        )
     return store
 
 
@@ -211,11 +201,33 @@ def _make_persist(kind):
     return _fake_persist
 
 
+# A ready revision of project "Archive" whose archive happens to be named Archive.zip.
+ARCHIVE = SimpleNamespace(project_id="Archive", revision_id="rev_" + "a" * 32, commit_sha=None)
+
+
+def _pin_revision(monkeypatch, project_id="Archive"):
+    """Make ``snapshot_archive`` (and its siblings) a ready revision of ``project_id``."""
+    monkeypatch.setattr(
+        "telemetry.registry.default_registry",
+        lambda: SimpleNamespace(ready_revision_for_collection=lambda c: (
+            {"project_id": project_id, "revision_id": ARCHIVE.revision_id} if c == "snapshot_archive" else None)),
+    )
+
+
+def _pin_reconcile(monkeypatch):
+    """``/domain/reconcile`` resolves the requested revision to ``ARCHIVE``."""
+    from telemetry.snapshot import Snapshot
+
+    monkeypatch.setattr("telemetry.registry.default_registry",
+                        lambda: SimpleNamespace(get_by_revision_id=lambda p, r: {"revision_id": r}))
+    monkeypatch.setattr(Snapshot, "from_row", staticmethod(lambda project_id, row: ARCHIVE))
+
+
 def _make_index(calls):
     """Auto-index fake recording into a shared list (avoids loop closures)."""
 
-    def _fake_index(filename):
-        calls.append(filename)
+    def _fake_index(snapshot):
+        calls.append(snapshot.project_id)
         return {"ok": True, "project_id": "Archive"}
 
     return _fake_index
@@ -263,13 +275,14 @@ class TestPersistAutoIndex:
         )
         monkeypatch.setattr(
             svc,
-            "index_domain_for_workspace",
-            lambda filename: calls.append(filename) or {"ok": True, "project_id": "Archive"},
+            "index_domain_for_revision",
+            lambda snapshot: calls.append(snapshot.project_id) or {"ok": True, "project_id": "Archive"},
         )
+        monkeypatch.setattr(svc, "bundle_snapshot", lambda bundle: ARCHIVE)
         monkeypatch.setattr(svc.settings, "domain_concepts_enabled", True)
         row = svc.persist_for_bundle("jobA")
         assert row is not None
-        assert calls == ["Archive.zip"]
+        assert calls == ["Archive"]
         assert row["domain_index"] == {"ok": True, "project_id": "Archive"}
 
     def test_persist_for_bundle_skips_index_when_disabled(self, tmp_path, monkeypatch):
@@ -288,11 +301,11 @@ class TestPersistAutoIndex:
             lambda job_id, label="": {"job_id": job_id, "kind": "structure"},
         )
 
-        def _should_not_run(filename):
-            calls.append(filename)
+        def _should_not_run(snapshot):
+            calls.append(snapshot)
             raise AssertionError("auto-index must be skipped when disabled")
 
-        monkeypatch.setattr(svc, "index_domain_for_workspace", _should_not_run)
+        monkeypatch.setattr(svc, "index_domain_for_revision", _should_not_run)
         monkeypatch.setattr(svc.settings, "domain_concepts_enabled", False)
         row = svc.persist_for_bundle("jobB")
         assert row is not None
@@ -316,24 +329,25 @@ class TestPersistAutoIndex:
             )
             calls = []
             monkeypatch.setattr(svc, fn_name, _make_persist(kind))
-            monkeypatch.setattr(svc, "index_domain_for_workspace", _make_index(calls))
+            monkeypatch.setattr(svc, "index_domain_for_revision", _make_index(calls))
+            monkeypatch.setattr(svc, "bundle_snapshot", lambda bundle: ARCHIVE)
             monkeypatch.setattr(svc.settings, "domain_concepts_enabled", True)
             row = svc.persist_for_bundle(job)
             assert row is not None
-            assert calls == ["Archive.zip"], f"{route} must auto-index"
+            assert calls == ["Archive"], f"{route} must auto-index"
             assert row["domain_index"]["ok"] is True
 
 
-# --- index_domain_for_workspace (B) ------------------------------------------
+# --- index_domain_for_revision (B) -------------------------------------------
 
 
-class TestIndexDomainForWorkspace:
+class TestIndexDomainForRevision:
     def test_auto_index_upserts_and_indexes(self, tmp_path, monkeypatch):
         events = []
         _patch_domain_backend(
             monkeypatch, tmp_path, _extraction(n_concepts=2, n_rels=1), events=events
         )
-        out = svc.index_domain_for_workspace("Archive.zip")
+        out = svc.index_domain_for_revision(ARCHIVE)
         assert out["ok"] is True
         assert out["project_id"] == "Archive"
         assert out["concepts"] == 2
@@ -351,30 +365,22 @@ class TestIndexDomainForWorkspace:
             store=BoomStore(events=[]),
             events=[],
         )
-        out = svc.index_domain_for_workspace("Archive.zip")  # must not raise
+        out = svc.index_domain_for_revision(ARCHIVE)  # must not raise
         assert out["ok"] is False
         assert "store boom" in out["error"]
 
-    def test_auto_index_cleans_http_prepared_workspace(self, tmp_path, monkeypatch):
-        removed = []
-        _patch_domain_backend(
-            monkeypatch,
-            tmp_path,
-            _extraction(n_concepts=1),
-            events=[],
-            prepare_workspace=True,
-            removed=removed,
-        )
-        out = svc.index_domain_for_workspace("Archive.zip")
+    def test_auto_index_reads_the_revision_source(self, tmp_path, monkeypatch):
+        events = []
+        _patch_domain_backend(monkeypatch, tmp_path, _extraction(n_concepts=1), events=events)
+        out = svc.index_domain_for_revision(ARCHIVE)
         assert out["ok"] is True
-        assert removed, "HTTP-prepared workspace must be removed"
+        assert ("source", "Archive") in events
 
-    def test_auto_index_missing_workspace_is_honest(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(svc, "_retained_workspace", lambda filename: None)
-        monkeypatch.setattr(svc, "_prepare_workspace_http", lambda filename: None)
-        out = svc.index_domain_for_workspace("Archive.zip")
+    def test_auto_index_missing_revision_source_is_honest(self, tmp_path, monkeypatch):
+        _patch_domain_backend(monkeypatch, tmp_path, _extraction(), events=[], source=False)
+        out = svc.index_domain_for_revision(ARCHIVE)
         assert out["ok"] is False
-        assert "workspace unavailable" in out["error"]
+        assert "revision source unavailable" in out["error"]
 
 
 # --- reconcile (E) ------------------------------------------------------------
@@ -389,7 +395,7 @@ class TestReconcileDomainIndex:
             _extraction(n_concepts=2, n_rels=1),
             events=events,
         )
-        out = svc.reconcile_domain_index("Archive.zip")
+        out = svc.reconcile_domain_index(ARCHIVE)
         assert out["success"] is True
         assert out["indexed"] == 2
         assert out["concepts"]["concepts"] == 2
@@ -408,23 +414,15 @@ class TestReconcileDomainIndex:
             store=BoomStore(events=[]),
             events=[],
         )
-        out = svc.reconcile_domain_index("Archive.zip")  # must not raise
+        out = svc.reconcile_domain_index(ARCHIVE)  # must not raise
         assert out["success"] is False
         assert "store boom" in out["error"]
 
-    def test_reconcile_cleans_http_prepared_workspace(self, tmp_path, monkeypatch):
-        removed = []
-        _patch_domain_backend(
-            monkeypatch,
-            tmp_path,
-            _extraction(n_concepts=1),
-            events=[],
-            prepare_workspace=True,
-            removed=removed,
-        )
-        out = svc.reconcile_domain_index("Archive.zip")
-        assert out["success"] is True
-        assert removed, "HTTP-prepared workspace must be removed"
+    def test_reconcile_without_revision_source_is_honest(self, tmp_path, monkeypatch):
+        _patch_domain_backend(monkeypatch, tmp_path, _extraction(n_concepts=1), events=[], source=False)
+        out = svc.reconcile_domain_index(ARCHIVE)
+        assert out["success"] is False
+        assert "revision source unavailable" in out["error"]
 
     def test_reconcile_removes_stale_concepts_absent_from_fresh_extraction(
         self, tmp_path, monkeypatch
@@ -442,7 +440,7 @@ class TestReconcileDomainIndex:
             store=store,
             events=events,
         )
-        out = svc.reconcile_domain_index("Archive.zip")
+        out = svc.reconcile_domain_index(ARCHIVE)
         assert out["success"] is True
         assert out["removed"] == 1
         assert out["concepts"]["concepts"] == 1
@@ -543,7 +541,7 @@ class TestMaybeDomainContext:
         monkeypatch.setattr(main_module, "_domain_store_has_concepts", lambda pid: True)
         assert (
             main_module._maybe_domain_context(
-                [], {"query": "user service", "filename": "Archive.zip"}
+                [], {"query": "user service", "collection": "snapshot_archive"}
             )
             is None
         )
@@ -553,6 +551,7 @@ class TestMaybeDomainContext:
         assert main_module._maybe_domain_context([], {"query": "user service"}) is None
 
     def test_returns_none_when_only_rejected(self, monkeypatch):
+        _pin_revision(monkeypatch)
         monkeypatch.setattr(main_module.settings, "domain_concepts_enabled", True)
         monkeypatch.setattr(main_module, "_domain_store_has_concepts", lambda pid: True)
         monkeypatch.setattr(
@@ -565,12 +564,13 @@ class TestMaybeDomainContext:
         )
         assert (
             main_module._maybe_domain_context(
-                [], {"query": "nothing here", "filename": "Archive.zip"}
+                [], {"query": "nothing here", "collection": "snapshot_archive"}
             )
             is None
         )
 
     def test_renders_recognized_and_relationships(self, monkeypatch):
+        _pin_revision(monkeypatch)
         monkeypatch.setattr(main_module.settings, "domain_concepts_enabled", True)
         monkeypatch.setattr(main_module, "_domain_store_has_concepts", lambda pid: True)
         recognized = [
@@ -597,7 +597,7 @@ class TestMaybeDomainContext:
             ),
         )
         block = main_module._maybe_domain_context(
-            [], {"query": "user service depends on invoice", "filename": "Archive.zip"}
+            [], {"query": "user service depends on invoice", "collection": "snapshot_archive"}
         )
         assert block is not None
         assert "# Recognized domain concepts" in block
@@ -606,6 +606,7 @@ class TestMaybeDomainContext:
         assert "- UserService depends Invoice" in block
 
     def test_recognizer_receives_derived_project_id(self, monkeypatch):
+        _pin_revision(monkeypatch)
         monkeypatch.setattr(main_module.settings, "domain_concepts_enabled", True)
         monkeypatch.setattr(main_module, "_domain_store_has_concepts", lambda pid: True)
         calls = []
@@ -618,12 +619,23 @@ class TestMaybeDomainContext:
 
         monkeypatch.setattr(domain_recognizer_mod, "recognize", _fake_recognize)
         block = main_module._maybe_domain_context(
-            [], {"query": "checkout flow", "filename": "Archive.zip"}
+            [], {"query": "checkout flow", "collection": "snapshot_archive"}
         )
         assert block is not None
         assert calls == [("checkout flow", "Archive")]
 
+    def test_filename_alone_names_no_project(self, monkeypatch):
+        # Two projects may both upload Archive.zip (project-scoped-graph-identity clause 19).
+        _pin_revision(monkeypatch)
+        monkeypatch.setattr(main_module.settings, "domain_concepts_enabled", True)
+        monkeypatch.setattr(main_module, "_domain_store_has_concepts", lambda pid: True)
+        monkeypatch.setattr(domain_recognizer_mod, "recognize",
+                            lambda query, project_id: pytest.fail("recognized without a revision"))
+        for body in ({"query": "x", "filename": "Archive.zip"}, {"query": "x", "collection": "proj_knowledge_Archive"}):
+            assert main_module._maybe_domain_context([], body) is None
+
     def test_collection_anchor_derives_project_id(self, monkeypatch):
+        _pin_revision(monkeypatch)
         monkeypatch.setattr(main_module.settings, "domain_concepts_enabled", True)
         monkeypatch.setattr(main_module, "_domain_store_has_concepts", lambda pid: True)
         calls = []
@@ -636,7 +648,7 @@ class TestMaybeDomainContext:
             ),
         )
         main_module._maybe_domain_context(
-            [], {"query": "x", "collection": "proj_knowledge_Archive"}
+            [], {"query": "x", "collection": "knowledge_snapshot_archive"}
         )
         assert calls == ["Archive"]
 
@@ -694,16 +706,18 @@ class TestDomainEndpoints:
             _extraction(n_concepts=2, n_rels=1),
             events=[],
         )
-        resp = _client().post("/domain/reconcile", json={"filename": "Archive.zip"})
+        _pin_reconcile(monkeypatch)
+        resp = _client().post("/domain/reconcile", json={"project_id": "Archive", "revision_id": ARCHIVE.revision_id})
         assert resp.status_code == 200
         data = resp.json()
         assert data["success"] is True
         assert data["concepts"]["concepts"] == 2
         assert data["indexed"] == 2
 
-    def test_post_domain_reconcile_missing_filename_400(self):
-        resp = _client().post("/domain/reconcile", json={})
-        assert resp.status_code == 400
+    def test_post_domain_reconcile_missing_revision_400(self):
+        for body in ({}, {"filename": "Archive.zip"}, {"project_id": "Archive"}):
+            resp = _client().post("/domain/reconcile", json=body)
+            assert resp.status_code == 400
 
     def test_post_domain_reconcile_never_raises_on_store_failure(
         self, tmp_path, monkeypatch
@@ -715,8 +729,9 @@ class TestDomainEndpoints:
             store=BoomStore(events=[]),
             events=[],
         )
+        _pin_reconcile(monkeypatch)
         resp = _client().post(
-            "/domain/reconcile", json={"filename": "Archive.zip"}
+            "/domain/reconcile", json={"project_id": "Archive", "revision_id": ARCHIVE.revision_id}
         )
         assert resp.status_code == 200
         data = resp.json()

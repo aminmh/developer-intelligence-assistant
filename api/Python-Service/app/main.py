@@ -11,6 +11,7 @@ from rag.intent import extract_intent
 from rag.answer_service import AnswerService, InvalidAnswerRequest
 from pipelines.orchestrator import orchestrator
 from infra.exception_logger import get_exception_logger, install_exception_hooks
+from infra.bug_reporting import capture_exception, reporter
 from index.indexing_service import indexing_service
 from index.upload_service import upload_service
 from infra.settings_store import (
@@ -49,6 +50,7 @@ from jinja2 import Template
 
 # Matches tusd's `-max-size` (2 GiB).
 MAX_UPLOAD_SIZE = 2 * 1024 * 1024 * 1024
+LEGACY_UPLOAD_DETAIL = "This archive was uploaded without a project ID. Upload it again with a project ID."
 
 
 def sanitize_collection_name(filename: str) -> str:
@@ -125,10 +127,23 @@ async def lifespan(app: FastAPI):
     import asyncio
 
     try:
+        reporter().start()
+    except Exception:
+        logging.getLogger(__name__).warning("Automatic bug reporting unavailable")
+
+    try:
         from telemetry.runtime_storage import initialize_runtime_storage
         initialize_runtime_storage()
     except Exception as exc:
         logging.getLogger(__name__).warning("Runtime Collector target configuration was not applied: %s", exc)
+
+    try:
+        # One warning when filename-keyed graph data is still stored
+        # (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 15).
+        from index.legacy_data import start_legacy_data_check
+        start_legacy_data_check()
+    except Exception:
+        logging.getLogger(__name__).warning("Legacy graph data check unavailable")
 
     async def telemetry_jobs():
         import time
@@ -204,16 +219,23 @@ async def lifespan(app: FastAPI):
                     await asyncio.sleep(2)
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as exc:
+                capture_exception(exc, "job", "background", handled=True)
                 await asyncio.sleep(5)
 
     try:
         # Benchmarks run in API threads: none survive a restart, and their k6 scripts may hold secrets.
-        from code_quality.performance import PerformanceStore, cleanup_stale_scripts
+        from code_quality.performance import cleanup_stale_scripts
         cleanup_stale_scripts()
-        PerformanceStore().recover_interrupted()
     except Exception as exc:  # noqa: BLE001 — never block API startup on benchmark housekeeping
         logging.getLogger(__name__).warning("performance_startup_cleanup_failed error_type=%s", type(exc).__name__)
+    try:
+        # Background runs live in API threads, so none survive a restart: fail them once, here,
+        # for every feature (.archcore/runs/analysis-run-store.spec.md clauses 10–12).
+        from runs.store import default_store
+        default_store().recover_interrupted()
+    except Exception as exc:  # noqa: BLE001 — never block API startup on run recovery (F2)
+        logging.getLogger(__name__).warning("run_recovery_failed error_type=%s", type(exc).__name__)
     telemetry_task = asyncio.create_task(telemetry_jobs())
     try:
         if Path(settings.report_path).is_file():
@@ -231,7 +253,13 @@ async def lifespan(app: FastAPI):
         except Exception:
             pass
 
-    yield
+    try:
+        yield
+    finally:
+        try:
+            reporter().close()
+        except Exception:
+            logging.getLogger(__name__).warning("Automatic bug reporting shutdown unavailable")
 
     telemetry_task.cancel()
     try:
@@ -327,8 +355,14 @@ from routers.api_contracts import router as api_contracts_router  # noqa: E402 �
 app.include_router(api_contracts_router)
 from routers.frontend import router as frontend_router  # noqa: E402 — after app exists
 app.include_router(frontend_router)
+from runs.http import router as runs_router  # noqa: E402 — after app exists
+app.include_router(runs_router)
+from telemetry.sentry.http import router as sentry_router  # noqa: E402 — after app exists
+app.include_router(sentry_router)
 from data_admin.http import router as data_admin_router  # noqa: E402 — after app exists
 app.include_router(data_admin_router)
+from routers.bug_reporting import router as bug_reporting_router
+app.include_router(bug_reporting_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -344,6 +378,8 @@ _exception_logger = get_exception_logger()
 
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
+    if not request.url.path.startswith("/bug-reporting"):
+        capture_exception(exc, "api", "request")
     _exception_logger.error(
         "Unhandled exception in %s %s",
         request.method,
@@ -698,7 +734,31 @@ def indexing_status(download_id: str):
     status_path = Path(settings.download_dir) / f"{download_id}.status.json"
     if not status_path.is_file():
         return {"status": "unknown", "total": 0, "indexed": 0}
-    return json.loads(status_path.read_text())
+    from index.job_status import flag_interrupted
+    return flag_interrupted(json.loads(status_path.read_text()), status_path)
+
+
+
+@app.get(
+    "/api/rag/index-job",
+    tags=["Upload & TUS"],
+    summary="Find the running indexing job of an upload",
+    description=(
+        "Returns the newest indexing status (with its download_id) for an uploaded project ZIP, so a page that was "
+        "reloaded can pick the progress up again. Returns status \"none\" when no job has been started."
+    ),
+)
+def rag_index_job(filename: str, upload_session_id: str | None = None):
+    from index.storage import storage
+    from telemetry.snapshot import Snapshot
+
+    match = storage.find_rag_file(filename, upload_session_id)
+    if not match or not (match.get("project_id") and match.get("archive_sha256")):
+        return {"status": "none", "total": 0, "indexed": 0}
+    collection = Snapshot(match["project_id"], match.get("commit_sha"), match["archive_sha256"]).collection
+    from index.job_status import latest_for_collection
+    newest = latest_for_collection(collection)
+    return newest or {"status": "none", "total": 0, "indexed": 0}
 
 
 # ─── Workspace + RAG upload pipeline (replaces php-ast) ────────────────────────
@@ -931,6 +991,8 @@ def rag_parse_code(body: dict):
         }
     elif body.get("project_id") or body.get("commit_sha"):
         raise HTTPException(status_code=409, detail="Legacy uploads cannot be assigned an inferred project identity.")
+    if identity is None:
+        raise HTTPException(status_code=409, detail=LEGACY_UPLOAD_DETAIL)
 
     data = storage.get_rag_file_bytes(filename, session_id)
     if data is None:
@@ -1331,7 +1393,9 @@ def _answer_context(
         return [], [], extra_context
 
     graph_legs = ["calls", "has_knowledge"]
-    if plan.get("has_sym") and plan.get("stem"):
+    if plan.get("has_sym"):
+        # Only a pinned revision's sym_snapshot_<key> graph sets has_sym
+        # (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 14).
         graph_legs.append("sym")
 
     outputs = []
@@ -1413,7 +1477,8 @@ def _resolve_project_profile(body: dict, query: str) -> dict | None:
     """Auto-inject framework knowledge for project-aware questions.
 
     Priority: explicit ``project_profile`` in the request body, else the
-    per-project knowledge cache keyed by the Qdrant collection. Only attached
+    knowledge cache keyed by the pinned revision collection (clause 17 of
+    .archcore/knowledge-base/project-scoped-graph-identity.spec.md). Only attached
     when the query looks project-knowledge oriented (auto-detect intent — no
     UI mode needed) and the collection/profile belongs to an analyzed upload.
     """
@@ -1435,58 +1500,59 @@ def _resolve_project_profile(body: dict, query: str) -> dict | None:
 def _maybe_inspect_context(results: list, body: dict) -> str | None:
     """Agent-style symbol-graph grounding for /answer requests.
 
-    Opt-in via ``auto_inspect: true`` + ``project_dir``/``stem`` in the body.
+    Opt-in via ``auto_inspect: true`` + ``project_dir``, ``project_id`` and
+    ``revision_id`` in the body; reads that ready revision's symbol graph
+    (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 14).
     Bounded, best-effort; any failure degrades to None (no inspection block).
     """
     if not body.get("auto_inspect"):
         return None
     project_dir = body.get("project_dir")
-    stem = body.get("stem")
-    if not isinstance(project_dir, str) or not project_dir or not isinstance(stem, str):
+    project_id = body.get("project_id")
+    revision_id = body.get("revision_id")
+    if not all(isinstance(v, str) and v for v in (project_dir, project_id, revision_id)):
         return None
     if not results:
         return None
     try:
         from inspection.auto import build_inspection_grounding
+        from telemetry.registry import default_registry
+        from telemetry.snapshot import Snapshot
 
-        return build_inspection_grounding(results, project_dir, stem)
+        row = default_registry().get_by_revision_id(project_id, revision_id)
+        if not row or row.get("state") != "ready":
+            return None
+        collection = "sym_" + Snapshot.from_row(project_id, row).collection
+        return build_inspection_grounding(results, project_dir, collection)
     except Exception:  # noqa: BLE001 — inspection is optional enrichment
         get_exception_logger().warning("Auto-inspection grounding skipped", exc_info=True)
         return None
 
 
 def _domain_project_id(body: dict) -> str | None:
-    """Concept-store project id anchored to an answer request body.
+    """Concept-store project id of the revision an answer request is pinned to.
 
-    Mirrors ``_resolve_project_profile``/``knowledge_cache`` anchoring: prefer
-    the upload ``filename`` (project_stem of the zip), else strip the known
-    Qdrant prefixes off a pinned ``collection`` name. The derived id matches
-    what ``analysis.analysis_service.index_domain_for_workspace`` writes.
+    Only a pinned revision collection (``snapshot_<key>`` or a sibling of it)
+    names a project; an archive file name never does, so two projects that
+    upload ``Archive.zip`` never read each other's concepts
+    (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 19).
     """
-    filename = body.get("filename")
-    if isinstance(filename, str) and filename.strip():
-        try:
-            from analysis.analysis_service import project_stem
-
-            return project_stem(filename)
-        except Exception:  # noqa: BLE001 — enrichment is best-effort
-            return None
     collection = body.get("collection") or body.get("collection_name")
-    if not isinstance(collection, str) or not collection.strip():
-        return None
-    value = collection.strip()
-    for prefix in ("chunk_code_", "proj_knowledge_", "sym_"):
-        if value.startswith(prefix):
-            value = value[len(prefix):].strip()
-            break
-    if not value:
-        return None
     try:
-        from analysis.analysis_service import project_stem
+        from projects.knowledge_cache import revision_key
+        from telemetry.registry import default_registry
 
-        return project_stem(value)
+        key = revision_key(collection if isinstance(collection, str) else None)
+        revision = default_registry().ready_revision_for_collection(key) if key else None
     except Exception:  # noqa: BLE001 — enrichment is best-effort
         return None
+    return revision["project_id"] if revision else None
+
+
+def _saved_analysis_project_id(row: dict) -> str | None:
+    """Project id of a saved analysis's ready revision, never its archive file stem
+    (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 19)."""
+    return _domain_project_id({"collection": row.get("collection_name")})
 
 
 def _render_domain_block(result: Any) -> str | None:
@@ -1560,16 +1626,15 @@ _DOMAIN_TEXT_CAP = 500
 
 
 def _analysis_domain_source(analysis_id: str) -> tuple[dict[str, Any], str, str]:
-    from analysis.analysis_service import project_stem
     from analysis.analysis_store import analysis_store
 
     row = analysis_store.get(analysis_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Analysis not found")
     filename = str(row.get("filename") or "")
-    project_id = project_stem(filename)
+    project_id = _saved_analysis_project_id(row)
     if not project_id:
-        raise HTTPException(status_code=422, detail="Analysis has no project filename")
+        raise HTTPException(status_code=422, detail="Analysis has no ready project revision")
     profile = row.get("profile") if isinstance(row.get("profile"), dict) else {}
     framework = profile.get("framework") if isinstance(profile, dict) else None
     if isinstance(framework, dict):
@@ -1840,11 +1905,10 @@ def _render_expanded_domain_block(payload: dict[str, Any]) -> str | None:
 
 def _saved_analysis_context(analysis_id: str, project_id: str) -> str | None:
     """Return bounded, already-normalized saved-analysis facts for grounding."""
-    from analysis.analysis_service import project_stem
     from analysis.analysis_store import analysis_store
 
     row = analysis_store.get(analysis_id)
-    if not row or project_stem(str(row.get("filename") or "")) != project_id:
+    if not row or _saved_analysis_project_id(row) != project_id:
         return None
     profile = row.get("profile") if isinstance(row.get("profile"), dict) else {}
     grounding = str(row.get("grounding_md") or "").strip()
@@ -1870,7 +1934,6 @@ def _maybe_expanded_domain_context(results: list, body: dict) -> str | None:
     project_id = _domain_project_id(body)
     if not project_id:
         return None
-    from analysis.analysis_service import project_stem
     payload = _expanded_domain_payload(
         project_id,
         query=body.get("query") if isinstance(body.get("query"), str) else None,
@@ -1961,6 +2024,11 @@ def _maybe_business_rule_context(body: dict, query: str) -> tuple[str | None, li
     return (context or None), sources
 
 
+def _report_stream_error(exc: Exception):
+    capture_exception(exc, "api", "stream", handled=True)
+    get_exception_logger().error("SSE answer failed: %s", exc)
+
+
 def _answer_service() -> AnswerService:
     return AnswerService(
         answer_context=_answer_context,
@@ -1968,9 +2036,7 @@ def _answer_service() -> AnswerService:
         inspect_context=_maybe_inspect_context,
         domain_context=_maybe_domain_context,
         resolve_preview_mode=_resolve_preview_mode,
-        report_stream_error=lambda exc: get_exception_logger().error(
-            "SSE answer failed: %s", exc
-        ),
+        report_stream_error=_report_stream_error,
         rule_context=_maybe_business_rule_context,
     )
 
@@ -2305,6 +2371,10 @@ def start_orchestration(body: dict):
             }
         elif body.get("project_id") or body.get("commit_sha"):
             raise HTTPException(status_code=409, detail="Legacy uploads cannot be assigned an inferred project identity.")
+    if snapshot_identity is None:
+        # Filename-keyed uploads are retired
+        # (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 2).
+        raise HTTPException(status_code=409, detail=LEGACY_UPLOAD_DETAIL)
 
     job_id = str(uuid.uuid4())
     orchestrator.start_job(
@@ -2496,9 +2566,11 @@ def save_analysis(body: dict):
     if not job_id:
         raise HTTPException(status_code=400, detail="Missing job_id")
     try:
-        from analysis.analysis_service import persist_for_bundle
+        from analysis.analysis_service import LegacyBundleError, persist_for_bundle
 
         row = persist_for_bundle(str(job_id), label=str(label or ""))
+    except LegacyBundleError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Save failed: {exc}") from exc
     if row is None:
@@ -2586,11 +2658,10 @@ def get_domain_model(analysis_id: str):
         raise HTTPException(status_code=500, detail=f"Get failed: {exc}") from exc
     if row is None:
         raise HTTPException(status_code=404, detail="Analysis not found")
-    from analysis.analysis_service import project_stem
     from agent.domain_model import build_domain_model, profile_for_saved_analysis
 
     profile, fallback_id = profile_for_saved_analysis(row, analysis_store)
-    project_id = project_stem(str(row.get("filename") or ""))
+    project_id = _saved_analysis_project_id(row)
     result = build_domain_model(profile, analysis_id, project_id=project_id or None)
     if fallback_id:
         result.setdefault("warnings", []).append({
@@ -2671,15 +2742,14 @@ def get_domain_behavior_usages(
     limit: int = Query(25, ge=1, le=25),
 ):
     from analysis.analysis_store import analysis_store
-    from analysis.analysis_service import project_stem
     from agent.domain_model import build_domain_model, profile_for_saved_analysis
 
     row = analysis_store.get(analysis_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Analysis not found")
     profile, fallback_id = profile_for_saved_analysis(row, analysis_store)
-    stem = project_stem(str(row.get("filename") or ""))
-    model = build_domain_model(profile, analysis_id, project_id=stem or None)
+    project_id = _saved_analysis_project_id(row)
+    model = build_domain_model(profile, analysis_id, project_id=project_id)
     entity_row, selected, resolution_error = _domain_behavior_lookup(model, entity, behavior)
     warnings: list[dict[str, str]] = []
     if fallback_id:
@@ -2705,16 +2775,20 @@ def get_domain_behavior_usages(
         }
 
     usages: list[dict[str, Any]] = []
-    collection = f"sym_{stem or 'unnamed'}"
+    # The saved analysis's revision graph; filename-keyed rows have none
+    # (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 14).
+    from index.llamaindex_layer import revision_sym_collection
+
+    collection = revision_sym_collection(str(row.get("collection_name") or ""))
     index_available = False
     if selected and not resolution_error and selected.get("usage_available"):
         try:
-            from inspection.service import inspection_service, sym_collection_for
+            from inspection.service import inspection_service
 
-            collection = sym_collection_for(stem)
             service = inspection_service()
             projects = service.list_projects()
-            index_available = any(str(item.get("collection") or "") == collection for item in projects)
+            index_available = bool(collection) and any(
+                str(item.get("collection") or "") == collection for item in projects)
             if not index_available:
                 warnings.append({"code": "unavailable-index", "message": "No verified reference index is available for this saved analysis."})
             else:
@@ -2792,11 +2866,10 @@ def enrich_domain_model_endpoint(analysis_id: str):
         raise HTTPException(status_code=500, detail=f"Get failed: {exc}") from exc
     if row is None:
         raise HTTPException(status_code=404, detail="Analysis not found")
-    from analysis.analysis_service import project_stem
     from agent.domain_model import build_domain_model, enrich_domain_model, profile_for_saved_analysis
 
     profile, fallback_id = profile_for_saved_analysis(row, analysis_store)
-    project_id = project_stem(str(row.get("filename") or ""))
+    project_id = _saved_analysis_project_id(row)
     deterministic = build_domain_model(profile, analysis_id, project_id=project_id or None)
     if fallback_id:
         deterministic.setdefault("warnings", []).append({
@@ -3060,8 +3133,8 @@ def domain_recognize(
     tags=["Domain Concepts"],
     summary="Rebuild a Project's Domain Concept Index",
     description=(
-        "Full rebuild of one project's domain concept index from its retained "
-        "or HTTP-prepared workspace: clears index state (before the purge so "
+        "Full rebuild of one project's domain concept index from a ready "
+        "revision's own source archive: clears index state (before the purge so "
         "unchanged rows are re-embedded), re-extracts + upserts concepts, "
         "removes canonical concepts absent from the fresh extraction, then "
         "purges and re-mirrors the Qdrant collection. Never raises; failures "
@@ -3069,12 +3142,22 @@ def domain_recognize(
     ),
 )
 def domain_reconcile(body: dict):
-    filename = (body.get("filename") or "") if isinstance(body, dict) else ""
-    if not isinstance(filename, str) or not filename.strip():
-        raise HTTPException(status_code=400, detail="Missing filename")
+    body = body if isinstance(body, dict) else {}
+    project_id, revision_id = body.get("project_id"), body.get("revision_id")
+    if not all(isinstance(v, str) and v for v in (project_id, revision_id)):
+        raise HTTPException(status_code=400, detail="Missing project_id or revision_id")
     from analysis.analysis_service import reconcile_domain_index
+    from telemetry.registry import default_registry
+    from telemetry.snapshot import Snapshot
 
-    return reconcile_domain_index(filename.strip())
+    # Concepts are rebuilt from one revision, never from an archive file name (clause 18).
+    try:
+        row = default_registry().get_by_revision_id(project_id, revision_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not row:
+        raise HTTPException(status_code=404, detail="Unknown project revision")
+    return reconcile_domain_index(Snapshot.from_row(project_id, row))
 
 
 @app.get(

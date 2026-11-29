@@ -10,7 +10,9 @@ export type RuleLink = {
 export type RuleSync = { status: 'synchronized' | 'unavailable' | 'never_synced'; synced_at: string | null; reason?: string | null;
   document_count: number; limit_exceeded?: boolean; oversized_count?: number };
 export type RuleRuntime = { doc_id: string; calls: number; failures: number; error_rate: number; p95_ms: number | null;
-  last_seen: string | null; never_seen: boolean; high_error_rate: boolean; linked_symbols: number };
+  last_seen: string | null; never_seen: boolean; high_error_rate: boolean; linked_symbols: number;
+  /** Recent Sentry issues thrown in linked symbols; apart from span failures. */
+  errors_reported?: { symbols: number; issues: number; events: number; last_seen: string | null } | null };
 export type ImpactReview = { doc_id: string; title: string; url: string; synced_at: string;
   verdict: 'unaffected' | 'changes_behaviour' | 'may_break' | 'unclear'; reason: string; hunk_ids: string[]; confirmed: boolean };
 export type ImpactResult = { reviews: ImpactReview[]; changed_symbols: string[]; reason?: string; provider?: string;

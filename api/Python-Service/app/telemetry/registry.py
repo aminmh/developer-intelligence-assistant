@@ -596,7 +596,7 @@ class SnapshotRegistry:
         with self._connect() as db:
             job = db.execute("SELECT state,stage,percent,detail FROM index_jobs WHERE project_id=? AND commit_sha=?",
                              (project_id, commit_sha)).fetchone()
-            snapshot = db.execute("SELECT state FROM snapshots WHERE project_id=? AND commit_sha=?",
+            snapshot = db.execute("SELECT state, snapshot_key FROM snapshots WHERE project_id=? AND commit_sha=?",
                                   (project_id, commit_sha)).fetchone()
         state = snapshot["state"] if snapshot else "missing"
         if state == "ready":
@@ -604,12 +604,35 @@ class SnapshotRegistry:
         if job and state in ("queued", "indexing"):
             return {"state": state, "stage": job["stage"] or ("Queued" if state == "queued" else "Starting"),
                     "percent": job["percent"] or 0, "detail": job["detail"]}
+        if snapshot and state in ("queued", "indexing"):
+            # An uploaded archive is indexed by the parse-code thread, which has no job row; its status file has the progress.
+            from index.job_status import latest_for_collection
+            upload = latest_for_collection(f"snapshot_{snapshot['snapshot_key']}")
+            if upload:
+                total = int(upload.get("total") or 0)
+                indexed = int(upload.get("indexed") or 0)
+                percent = min(99, round(indexed * 100 / total)) if total else 0
+                if upload.get("status") == "error":
+                    return {"state": state, "stage": "Interrupted", "percent": percent, "detail": upload.get("error")}
+                return {"state": state, "stage": "Embedding chunks", "percent": percent,
+                        "detail": f"{indexed:,} / {total:,}" if total else None}
         return {"state": state, "stage": None, "percent": 0, "detail": None}
 
     def job_reindex(self, project_id: str, commit_sha: str) -> bool:
         with self._connect() as db:
             row = db.execute("SELECT reindex FROM index_jobs WHERE project_id=? AND commit_sha=?", (project_id, commit_sha)).fetchone()
         return bool(row and row["reindex"])
+
+    def ready_revision_for_collection(self, collection: str) -> dict | None:
+        """``{project_id, revision_id}`` of the ready revision behind ``snapshot_<key>``; else None."""
+        if not collection.startswith("snapshot_"):
+            return None
+        with self._connect() as db:
+            row = db.execute("SELECT project_id, revision_id, state FROM snapshots WHERE snapshot_key=?",
+                             (collection.removeprefix("snapshot_"),)).fetchone()
+        if row is None or row["state"] != "ready":
+            return None
+        return {"project_id": row["project_id"], "revision_id": row["revision_id"]}
 
     def is_ready_collection(self, collection: str) -> bool:
         with self._connect() as db:

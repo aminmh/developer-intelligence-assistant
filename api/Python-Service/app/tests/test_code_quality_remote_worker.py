@@ -37,8 +37,7 @@ def test_remote_bundle_rejects_missing_inventory_entries():
         remote_worker._filtered_source_bundle(_archive({"src/app.py": "ok\n"}), ["src/missing.py"])
 
 
-def test_developer_worker_target_requires_explicit_consent(monkeypatch):
-    monkeypatch.setenv("APP_DEPLOYMENT_MODE", "developer")
+def test_worker_target_requires_explicit_consent():
     settings = normalize_settings({"worker": {
         "enabled": False,
         "endpoint": "https://worker.example.test",
@@ -49,8 +48,7 @@ def test_developer_worker_target_requires_explicit_consent(monkeypatch):
     assert effective_worker_target(settings) is None
 
 
-def test_developer_mode_toggle_disables_and_enables_project_remote_worker(monkeypatch):
-    monkeypatch.setenv("APP_DEPLOYMENT_MODE", "developer")
+def test_project_worker_target_follows_the_project_enable_setting():
     base = {"endpoint": "https://worker.example.test", "certificate_sha256": "a" * 64,
             "source_transfer_consent": True}
 
@@ -58,42 +56,24 @@ def test_developer_mode_toggle_disables_and_enables_project_remote_worker(monkey
     enabled = normalize_settings({"worker": {**base, "enabled": True}})
 
     assert effective_worker_target(disabled) is None
-    assert effective_worker_target(enabled) is not None
-
-
-def test_production_worker_target_is_deployment_owned(monkeypatch):
-    monkeypatch.setenv("APP_DEPLOYMENT_MODE", "production")
-    monkeypatch.setenv("ANALYZER_WORKER_URL", "https://analyzer-worker:9443")
-    monkeypatch.setenv("ANALYZER_WORKER_CERT_SHA256", "b" * 64)
-
-    assert effective_worker_target({}) == {
-        "enabled": True,
-        "endpoint": "https://analyzer-worker:9443",
-        "certificate_sha256": "b" * 64,
-        "source_transfer_consent": True,
-        "deployment_owned": True,
-    }
-
-
-def test_production_rejects_project_remote_worker_settings(monkeypatch):
-    monkeypatch.setenv("APP_DEPLOYMENT_MODE", "production")
-    with pytest.raises(ExternalAnalyzerError, match="Production Mode"):
-        normalize_settings({"worker": {"endpoint": "https://worker.example.test"}})
+    assert effective_worker_target(enabled) == {
+        "enabled": True, "endpoint": "https://worker.example.test",
+        "certificate_sha256": "a" * 64, "source_transfer_consent": True}
 
 
 def test_worker_findings_must_reference_selected_source_and_valid_lines():
-    finding = {"rule": "joern:unsafe-call", "category": "security", "severity": "warning",
-               "file": "src/app.py", "line": 2, "message": "Review the call.", "tool": "joern",
-               "version": "4.0.664"}
-    output = {"name": "joern", "version": "4.0.664", "status": "complete", "findings": [finding],
+    finding = {"rule": "python:S1234", "category": "security", "severity": "warning",
+               "file": "src/app.py", "line": 2, "message": "Review the call.", "tool": "sonarqube",
+               "version": "10.0"}
+    output = {"name": "sonarqube", "version": "10.0", "status": "complete", "findings": [finding],
               "scanned_files": 1, "skipped_files": 0}
 
-    normalized = remote_worker._validate_result("joern", output, {"src/app.py"}, {"src/app.py": 2})
+    normalized = remote_worker._validate_result("sonarqube", output, {"src/app.py"}, {"src/app.py": 2})
     assert normalized["findings"] == [finding]
 
     finding["line"] = 3
     with pytest.raises(remote_worker.RemoteWorkerError, match="out-of-revision"):
-        remote_worker._validate_result("joern", output, {"src/app.py"}, {"src/app.py": 2})
+        remote_worker._validate_result("sonarqube", output, {"src/app.py"}, {"src/app.py": 2})
 
 
 @pytest.mark.parametrize("commit_sha", ["c" * 40, None])
@@ -115,13 +95,13 @@ def test_worker_job_payload_binds_source_digest_and_revision(monkeypatch, commit
         "files": ["src/app.py"],
         "file_line_counts": {"src/app.py": 2},
         "languages": {"python": 1},
-        "analyzers": ["joern"],
-        "settings": {"sonarqube": {}, "joern": {"enabled": True}},
+        "analyzers": ["scip"],
+        "settings": {"sonarqube": {}},
         "sonarqube_token": None,
     }
 
-    monkeypatch.setattr(worker, "run_joern", lambda *_args: {
-        "name": "joern", "version": "test", "status": "complete", "findings": [],
+    monkeypatch.setattr(worker, "run_scip", lambda *_args: {
+        "name": "scip", "version": "test", "status": "complete", "findings": [],
         "scanned_files": 1, "skipped_files": 0,
     })
     result = worker._run_job(payload)
@@ -130,7 +110,7 @@ def test_worker_job_payload_binds_source_digest_and_revision(monkeypatch, commit
     assert result["revision_id"] == payload["revision_id"]
     assert result["commit_sha"] == payload["commit_sha"]
     assert result["bundle_sha256"] == payload["bundle_sha256"]
-    assert result["analyzers"]["joern"]["status"] == "complete"
+    assert result["analyzers"]["scip"]["status"] == "complete"
 
 
 def test_worker_rejects_uuid_revision_id_instead_of_app_revision_format(monkeypatch):
@@ -152,8 +132,8 @@ def test_worker_rejects_uuid_revision_id_instead_of_app_revision_format(monkeypa
         "files": ["src/app.py"],
         "file_line_counts": {"src/app.py": 2},
         "languages": {"python": 1},
-        "analyzers": ["joern"],
-        "settings": {"sonarqube": {}, "joern": {"enabled": True}},
+        "analyzers": ["scip"],
+        "settings": {"sonarqube": {}},
         "sonarqube_token": None,
     }
     with pytest.raises(HTTPException, match="Analyzer job revision identity is invalid"):

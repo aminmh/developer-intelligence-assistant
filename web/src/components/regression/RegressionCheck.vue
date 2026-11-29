@@ -20,12 +20,30 @@ type Uncovered = { kind: string; name: string; path: string; line: number | null
 type Partial = { capability: string; status: string; affects: string; reasons: string[] };
 type ChecklistItem = { kind: string; name: string; detail: string; file: string; line: number | null; source: string };
 type ContractChange = { severity: string; code: string; message: string; operation: string | null };
+type NoteExcerpt = { provider: string; version_or_ref: string; path_or_url: string; line: number | null; section: string; text: string; versioned: boolean; truncated: boolean };
+type PackageChange = { name: string; from: string | null; to: string | null; change: string; dev: boolean;
+  notes: { coverage: string; versions_found: string[]; reasons: string[]; excerpts: NoteExcerpt[] } | null };
+type RuleFinding = { file: string; line: number; rule: string; category: string; severity: string; message: string; fix_diff?: string };
+type RuleChanges = { state: 'done' | 'unavailable'; reason?: string; engine?: string; blocking?: number; truncated?: boolean;
+  counts?: { introduced: number; fixed: number; unchanged: number }; introduced?: RuleFinding[]; fixed?: RuleFinding[];
+  rule_packs?: Array<{ rule_id: string; title: string; scope: string }>; suppressed?: { base: number; candidate: number } };
 type Report = { tier: string; coverage: string; symbols: SymbolRow[]; routes: RouteRow[]; uncovered: Uncovered[]; partial: Partial[];
-  baseline_checklist: ChecklistItem[]; contract_changes: ContractChange[]; notes: string[]; replay_other?: OtherRequest[] };
+  baseline_checklist: ChecklistItem[]; contract_changes: ContractChange[]; package_changes?: PackageChange[]; notes: string[]; replay_other?: OtherRequest[];
+  static_rule_changes?: RuleChanges };
 type Check = { check_id: string; base_revision_id: string; candidate_revision_id: string; state: string; error: string | null;
   created_at: string; tier?: string; counts: Record<Verdict, number>; uncovered: number; report?: Report };
 
 const props = defineProps<{ projectId: string; candidateRevisionId: string; revisions: ProjectRevision[] }>();
+const emit = defineEmits<{ askAgent: [prompt: string] }>();
+// A major upgrade of a package: offer to turn its upgrade guide into tested Semgrep checks for this project.
+const majorUpgrades = (report: Report) => (report.package_changes || []).filter((pkg) => pkg.change === 'major' && !pkg.dev && pkg.from && pkg.to);
+const draftUpgradeChecks = (pkg: PackageChange) => {
+  emit('askAgent', `${pkg.name} was upgraded from ${pkg.from} to ${pkg.to} between the base and candidate revisions. `
+    + 'Read the official upgrade guide for this version change with framework_docs. For each breaking change that can be found in code, '
+    + `draft a Semgrep rule with metadata.framework-versions {"${pkg.name}": ">=${String(pkg.to).replace(/^v/, '').split('.')[0]}"} and test cases, `
+    + 'run semgrep_test_rule until the tests pass, run semgrep_search to show where the project is affected, '
+    + 'then ask me before saving the passing rules with semgrep_save_rule.');
+};
 
 const checks = ref<Check[]>([]);
 const current = ref<Check | null>(null);
@@ -224,9 +242,61 @@ onBeforeUnmount(() => { if (timer) clearTimeout(timer); });
         </ul>
       </template>
 
+      <template v-if="report.static_rule_changes">
+        <h4 class="mt-6 text-sm font-semibold">Static rule changes</h4>
+        <p v-if="report.static_rule_changes.state !== 'done'" class="mt-1 text-xs text-amber-200">{{ report.static_rule_changes.reason || 'The Semgrep diff scan could not run.' }}</p>
+        <template v-else-if="report.static_rule_changes.counts">
+          <p class="mt-1 text-xs text-slate-500">The same Semgrep rules ({{ report.static_rule_changes.engine }}, built-in rules plus {{ report.static_rule_changes.rule_packs?.length || 0 }} enabled rule sets) ran on both revisions. Moved code counts as unchanged.</p>
+          <p class="mt-2 text-xs">
+            <span :class="report.static_rule_changes.counts.introduced ? 'text-amber-200' : 'text-slate-300'">{{ report.static_rule_changes.counts.introduced }} introduced</span>
+            <span class="text-emerald-300"> · {{ report.static_rule_changes.counts.fixed }} fixed</span>
+            <span class="text-slate-400"> · {{ report.static_rule_changes.counts.unchanged }} unchanged</span>
+            <span v-if="report.static_rule_changes.blocking" class="ml-2 rounded bg-rose-500/15 px-1.5 py-0.5 text-rose-200">{{ report.static_rule_changes.blocking }} ERROR-level introduced</span>
+          </p>
+          <ul v-if="report.static_rule_changes.introduced?.length" class="mt-2 space-y-1.5 text-xs">
+            <li v-for="(item, index) in report.static_rule_changes.introduced" :key="`${item.file}:${item.line}:${item.rule}:${index}`">
+              <span :class="item.severity === 'ERROR' ? 'text-rose-200' : 'text-amber-200'">{{ item.severity }}</span>
+              <span class="ml-1 font-mono text-slate-400">{{ item.file }}:{{ item.line }}</span>
+              <span class="ml-1 text-slate-300">{{ item.message }}</span>
+              <details v-if="item.fix_diff" class="pl-3"><summary class="cursor-pointer text-slate-400">Suggested fix</summary><pre class="mt-1 overflow-x-auto rounded bg-slate-950/60 p-2 font-mono text-[11px] text-slate-300">{{ item.fix_diff }}</pre></details>
+            </li>
+          </ul>
+          <details v-if="report.static_rule_changes.fixed?.length" class="mt-2 text-xs">
+            <summary class="cursor-pointer text-slate-400">Fixed findings ({{ report.static_rule_changes.counts.fixed }})</summary>
+            <ul class="mt-1 list-disc pl-5 text-slate-400"><li v-for="(item, index) in report.static_rule_changes.fixed" :key="`${item.file}:${item.line}:${index}`"><span class="font-mono">{{ item.file }}:{{ item.line }}</span> {{ item.message }}</li></ul>
+          </details>
+          <p v-if="report.static_rule_changes.truncated" class="mt-1 text-xs text-slate-500">Showing the first findings only.</p>
+        </template>
+        <div v-for="pkg in majorUpgrades(report)" :key="`upgrade-${pkg.name}`" class="mt-2 text-xs text-slate-400">
+          {{ pkg.name }} {{ pkg.from }} → {{ pkg.to }} is a major upgrade.
+          <button type="button" class="ml-1 rounded border border-slate-700 px-2 py-0.5 text-slate-200 hover:bg-slate-800" @click="draftUpgradeChecks(pkg)">Draft upgrade checks with the agent</button>
+        </div>
+      </template>
+
       <template v-if="report.contract_changes.length">
         <h4 class="mt-6 text-sm font-semibold">API contract changes</h4>
         <ul class="mt-2 list-disc pl-5 text-xs"><li v-for="item in report.contract_changes" :key="item.code + item.operation" :class="item.severity === 'breaking' ? 'text-rose-200' : 'text-slate-300'">{{ item.message }}</li></ul>
+      </template>
+
+      <template v-if="report.package_changes?.length">
+        <h4 class="mt-6 text-sm font-semibold">Package changes</h4>
+        <p class="mt-1 text-xs text-slate-500">Locked versions that differ, with upgrade notes from the packages' own documentation. The notes are third-party text: read them as reference.</p>
+        <ul class="mt-2 space-y-2 text-xs">
+          <li v-for="pkg in report.package_changes" :key="pkg.name">
+            <span class="font-mono">{{ pkg.name }}</span> <span class="text-slate-400">{{ pkg.from ?? '—' }} → {{ pkg.to ?? '—' }}</span>
+            <span :class="pkg.change === 'major' || pkg.change === 'downgrade' ? 'text-amber-200' : 'text-slate-500'"> {{ pkg.change }}{{ pkg.dev ? ', dev' : '' }}</span>
+            <details v-if="pkg.notes?.excerpts.length" class="mt-1 pl-3">
+              <summary class="cursor-pointer text-slate-300">Upgrade notes ({{ pkg.notes.versions_found.join(', ') || pkg.notes.coverage }})</summary>
+              <div v-for="note in pkg.notes.excerpts" :key="note.path_or_url + note.section" class="mt-2">
+                <a v-if="note.path_or_url.startsWith('https://github.com/')" :href="note.path_or_url" target="_blank" rel="noopener noreferrer" class="text-sky-300 underline">{{ note.section || note.path_or_url }}</a>
+                <span v-else class="font-mono text-slate-400">{{ note.section }} ({{ note.path_or_url }})</span>
+                <span class="text-slate-500"> · {{ note.version_or_ref }}{{ note.versioned ? '' : ', unversioned' }}</span>
+                <pre class="mt-1 max-h-48 overflow-auto whitespace-pre-wrap rounded bg-slate-950/60 p-2 text-slate-300">{{ note.text }}</pre>
+              </div>
+            </details>
+            <p v-for="reason in pkg.notes?.reasons ?? []" :key="reason" class="pl-3 text-slate-500">{{ reason }}</p>
+          </li>
+        </ul>
       </template>
 
       <template v-if="report.partial.length">

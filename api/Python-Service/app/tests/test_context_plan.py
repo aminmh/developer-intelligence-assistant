@@ -193,11 +193,13 @@ class TestFilenameBranch:
         assert _has_note(plan, "saved rows exist but no Qdrant collections found")
         assert not _has_note(plan, "no persisted indexes for project")
 
-    def test_saved_rows_exist_no_qdrant_but_sym_present_note(self):
+    def test_saved_rows_exist_no_qdrant_ignores_a_filename_sym_graph(self):
+        # sym_<stem> graphs are retired (project-scoped-graph-identity clause 14).
         plan = _plan("code_explain", filename="x.zip",
                      rows=[{"kind": "structure"}], cols=[], sym=True)
         assert _has_note(plan, "saved rows exist but no Qdrant collections found")
-        assert _has_note(plan, "sym graph present")
+        assert not _has_note(plan, "sym graph present")
+        assert _has_note(plan, "symbol graphs are retired")
 
     def test_saved_rows_exist_but_qdrant_collection_grounds_normally(self):
         plan = _plan("code_explain", filename="x.zip",
@@ -227,13 +229,14 @@ class TestFilenameBranch:
                      sym=True)
         assert plan["mode"] == "project"
         assert plan["collections"] == ["chunk_code_foo"]
-        assert plan["has_sym"] is True
+        assert plan["has_sym"] is False
 
-    def test_sym_graph_detected(self):
+    def test_filename_plan_never_uses_a_sym_graph(self):
         plan = _plan("debug", filename="x.zip",
                      rows=[{"kind": "analysis"}], cols=["chunk_code_x"],
                      sym=True)
-        assert plan["has_sym"] is True
+        assert plan["has_sym"] is False
+        assert plan["sym_collection"] is None
         assert plan["stem"] == "x"
 
     def test_saved_kinds_distinct_and_ordered(self):
@@ -256,13 +259,12 @@ class TestFilenameBranch:
         assert plan["collections"] == []
         assert _has_note(plan, "no persisted indexes for project")
 
-    def test_sym_only_project_never_says_no_persisted_index(self):
+    def test_filename_sym_graph_alone_is_not_a_persisted_index(self):
         plan = _plan("code_explain", filename="y.zip", sym=True)
         assert plan["mode"] == "project"
         assert plan["collections"] == []
-        assert plan["has_sym"] is True
-        assert _has_note(plan, "sym graph present")
-        assert not _has_note(plan, "no persisted indexes for project")
+        assert plan["has_sym"] is False
+        assert _has_note(plan, "no persisted indexes for project")
 
     def test_stores_down_filename_degrades_project_empty(self):
         plan = _plan("code_explain", filename="x.zip",
@@ -313,13 +315,13 @@ class TestPinnedCollectionBranch:
         assert plan["stem"] == "Zeta"
         assert plan["collections"] == ["chunk_code_Zeta"]
 
-    def test_pinned_sym_collection_alone_yields_empty_qdrant_with_sym(self):
+    def test_pinned_filename_sym_collection_is_never_read(self):
         plan = _plan("code_explain", collection="sym_Zeta",
                      cols=[], sym=True)
         assert plan["mode"] == "project"
         assert plan["stem"] == "Zeta"
         assert plan["collections"] == []
-        assert plan["has_sym"] is True
+        assert plan["has_sym"] is False
 
     def test_pinned_collection_with_filename_reads_saved_kinds(self):
         plan = _plan("knowledge", filename="x.zip", collection="chunk_code_x",

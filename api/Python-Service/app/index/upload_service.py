@@ -33,10 +33,10 @@ class UploadService:
         return project_id, commit_sha
 
     def create_tus_session(self, filename: str, size: int, project_id: str | None = None, commit_sha: str | None = None) -> dict[str, Any]:
-        identity = {}
-        if project_id is not None or commit_sha is not None:
-            project_id, commit_sha = self.validate_identity(project_id or "", commit_sha or "")
-            identity = {"project_id": project_id, "commit_sha": commit_sha}
+        # Every upload belongs to a project: filename-keyed uploads are retired
+        # (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 1).
+        project_id, commit_sha = self.validate_identity(project_id or "", commit_sha or "")
+        identity = {"project_id": project_id, "commit_sha": commit_sha}
         upload_session_id = str(uuid.uuid4())
         expires_at = datetime.now(timezone.utc) + timedelta(minutes=60)
         token = jwt.encode(
@@ -68,20 +68,18 @@ class UploadService:
             raise ValueError("Invalid base64 content.") from exc
 
     def store_direct(self, storage: Any, filename: str, content: str, project_id: str | None = None, commit_sha: str | None = None) -> dict[str, Any]:
+        # Filename-keyed uploads are retired: a project id is required
+        # (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 1).
+        project_id, commit_sha = self.validate_identity(project_id or "", commit_sha or "")
         decoded = self.decode_content(content)
         upload_session_id = str(uuid.uuid4())
-        if project_id is None and commit_sha is None:
-            storage.put_rag_file(upload_session_id, filename, decoded)
-            identity = {}
-        else:
-            project_id, commit_sha = self.validate_identity(project_id or "", commit_sha or "")
-            storage.put_rag_file(upload_session_id, filename, decoded, project_id, commit_sha)
-            from telemetry.snapshot import Snapshot
-            from telemetry.registry import default_registry
-            snapshot = Snapshot(project_id, commit_sha, hashlib.sha256(decoded).hexdigest())
-            current = default_registry().get(project_id, snapshot.reference)
-            identity = {"project_id": project_id, "commit_sha": commit_sha,
-                        "source_ref": snapshot.reference, "revision_id": current["revision_id"]}
+        storage.put_rag_file(upload_session_id, filename, decoded, project_id, commit_sha)
+        from telemetry.snapshot import Snapshot
+        from telemetry.registry import default_registry
+        snapshot = Snapshot(project_id, commit_sha, hashlib.sha256(decoded).hexdigest())
+        current = default_registry().get(project_id, snapshot.reference)
+        identity = {"project_id": project_id, "commit_sha": commit_sha,
+                    "source_ref": snapshot.reference, "revision_id": current["revision_id"]}
         return {
             "upload_session_id": upload_session_id,
             "filename": filename,

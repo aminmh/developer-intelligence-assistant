@@ -1,9 +1,10 @@
 """HTTP surface for the inspection package (/api/inspect/*).
 
 Endpoints are thin stateless facades over InspectionService. Query params
-carry the ``collection`` (``sym_<stem>``) exactly as produced by
-``sym_collection_for``; helper ``resolve_collection`` tolerates callers that
-pass a bare project stem.
+carry the ``collection`` of a revision's symbol graph (``sym_snapshot_<key>``,
+as listed by ``/projects``). A bare project ``stem`` is no longer turned into a
+collection: filename-keyed graphs are retired
+(.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 14).
 
 Tier-2/3 file reads accept absolute paths — intended for agent/orchestrator
 use on already-extracted workspaces. Every failure surfaces as an explicit
@@ -16,7 +17,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException
 
-from inspection.service import InspectionService, inspection_service, sym_collection_for
+from inspection.service import InspectionService, inspection_service
 
 router = APIRouter(prefix="/api/inspect", tags=["Inspection"])
 
@@ -35,24 +36,38 @@ def _body(payload: dict, *keys: str) -> tuple:
 
 def _collection(payload: dict) -> str:
     collection = payload.get("collection")
-    stem = payload.get("stem")
     if isinstance(collection, str) and collection:
         return collection
-    if isinstance(stem, str) and stem:
-        return sym_collection_for(stem)
-    raise HTTPException(status_code=400, detail="Missing or invalid: collection or stem")
+    if payload.get("stem"):
+        raise HTTPException(status_code=400, detail="Symbol graphs are addressed by revision collection, not by stem")
+    raise HTTPException(status_code=400, detail="Missing or invalid: collection")
 
 
-@router.post("/index", summary="Build the sym_<stem> symbol graph for a project")
+@router.post("/index", summary="Build the symbol graph of one registered project revision")
 def inspect_index(payload: dict) -> dict[str, Any]:
-    project_dir, stem = _body(payload, "project_dir", "stem")
+    project_dir, project_id, revision_id = _body(payload, "project_dir", "project_id", "revision_id")
+    snapshot = _revision_snapshot(project_id, revision_id)
     exclude = payload.get("exclude")
     excludes = (
         [e for e in exclude if isinstance(e, str) and e]
         if isinstance(exclude, list)
         else None
     )
-    return _service().index(project_dir, stem, exclude=excludes)
+    return _service().index(project_dir, snapshot.key, exclude=excludes, snapshot=snapshot)
+
+
+def _revision_snapshot(project_id: str, revision_id: str):
+    """The registered revision a symbol graph is built for (spec clause 8)."""
+    from telemetry.registry import default_registry
+    from telemetry.snapshot import Snapshot
+
+    try:
+        row = default_registry().get_by_revision_id(project_id, revision_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not row:
+        raise HTTPException(status_code=404, detail="Unknown project revision")
+    return Snapshot.from_row(project_id, row)
 
 
 @router.post("/skeleton", summary="Tier-2 API surface of one file (no bodies)")

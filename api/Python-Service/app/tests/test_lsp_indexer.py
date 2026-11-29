@@ -342,7 +342,9 @@ def test_property_uses_become_property_fetch_edges_that_link_to_property_nodes()
     assert ref["kind"] == "property_fetch" and ref["to_member"] == "$items"
 
     class CountingGraph:
-        def upsert_nodes(self, rows): return len(rows)
+        def upsert_nodes(self, rows):
+            self.nodes = rows
+            return len(rows)
         def upsert_declaration_relations(self, rows): return len(rows)
         def upsert_references(self, rows):
             self.rows = rows
@@ -354,7 +356,12 @@ def test_property_uses_become_property_fetch_edges_that_link_to_property_nodes()
              "file": "app/Cart.php", "line": 5},
             {"kind": "method", "name": "count", "fqn": "App\\Cart::count", "owner": "App\\Cart",
              "file": "app/Cart.php", "line": 7}]
-    out = InspectionService(graph=graph).index("/unused", "proptest", exported={"definitions": defs, "references": [ref]})
+    from telemetry.snapshot import Snapshot, storage_id
+
+    snapshot = Snapshot("proptest", None, "e" * 64)
+    out = InspectionService(graph=graph).index("/unused", "proptest", exported={"definitions": defs, "references": [ref]},
+                                               snapshot=snapshot)
     assert out["links"] == 1 and out["unlinked"] == 0
-    from inspection.graph import node_key
-    assert graph.rows[0]["target_id"] == node_key("property", "App\\Cart::$items", "$items")
+    prop = next(n for n in graph.nodes if n["properties"].get("kind") == "property")
+    assert graph.rows[0]["target_id"] == prop["id"]
+    assert prop["id"] != storage_id("other", snapshot.reference, "App\\Cart::$items")
