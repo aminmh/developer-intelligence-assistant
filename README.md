@@ -36,7 +36,7 @@ The examples below show the frontend with a fictional project and simulated serv
 
 The local installer supports macOS and Ubuntu/Debian. It requires Docker, Ollama, and other host
 tools; allow at least 40 GiB of free disk space, four Docker CPUs, and 8 GiB of Docker memory
-(16 GiB for analyzers). See the [installation guide](docs/installation.md) for the complete
+See the [installation guide](docs/installation.md) for the complete
 requirements, supported versions, configuration, credentials, and recovery instructions.
 
 **Local embedding resources.** The default Ollama `bge-m3` model uses about 1.2 GB of disk
@@ -186,14 +186,13 @@ and status codes; they do not compare response bodies.
 ### Code Quality assessment
 
 Assess a selected project revision with source analysis, semantic evidence, and optional performance
-tests. Results show coverage and limitations; optional SonarQube and Joern runs add evidence.
+tests. Results show coverage and limitations; an optional remote SonarQube run adds evidence.
 See the [Code Quality guide](docs/code-quality-overview.md) for setup, results, and data handling.
 
 ### Analyzer worker and remote SonarQube
 
-Optional SonarQube and Joern analysis runs in an isolated worker. Developer Mode supports a remote
-worker over mutual TLS with explicit project consent; SonarQube source upload requires separate consent.
-Production Mode uses the deployment-local worker. See the [analyzer and Git source guide](docs/analyzer-worker-and-git-source.md)
+Optional SonarQube analysis runs in an isolated remote worker over mutual TLS with explicit project
+consent; SonarQube source upload requires separate consent. There is no local worker. See the [analyzer and Git source guide](docs/analyzer-worker-and-git-source.md)
 for certificates, deployment, Git synchronization, and webhook setup.
 
 ### Configurable settings

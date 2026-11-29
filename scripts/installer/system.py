@@ -77,9 +77,8 @@ def report(strict: bool = False) -> bool:
         resources = run("docker", "info", "--format", "{{.MemTotal}} {{.NCPU}}", check=False).split()
         if len(resources) == 2:
             memory, cpus = map(int, resources)
-            minimum_memory = 16 if "sonarqube" in load(STATE / "choices.json", {}).get("optional", []) else 8
-            sufficient = memory >= minimum_memory * 1024**3 and cpus >= 4
-            print(f"Docker resources: {memory // 1024**3} GiB / {cpus} CPUs; {'OK' if sufficient else 'ACTION: allocate at least 8 GiB and 4 CPUs (16 GiB recommended for analyzers)'}")
+            sufficient = memory >= 8 * 1024**3 and cpus >= 4
+            print(f"Docker resources: {memory // 1024**3} GiB / {cpus} CPUs; {'OK' if sufficient else 'ACTION: allocate at least 8 GiB and 4 CPUs'}")
             good &= sufficient
     disk = shutil.disk_usage(ROOT).free // 1024**3
     writable = os.access(ROOT, os.W_OK)
@@ -193,31 +192,4 @@ def certificates() -> None:
         # Preserve /etc/hosts inode, permissions and ownership.
         with proposal.open("rb") as stream:
             subprocess.run(["sudo", "tee", "/etc/hosts"], stdin=stream, stdout=subprocess.DEVNULL, check=True)
-    if "sonarqube" in c["optional"]:
-        analyzer_certificates()
     print("Local service certificates and hosts block ready.")
-
-
-def analyzer_certificates() -> None:
-    """Keep analyzer mTLS separate; never replace an existing partial identity."""
-    values = env_read(ROOT / "api/.env")
-    directory = STATE / "analyzer-tls"
-    api = Path(values.get("ANALYZER_API_TLS_DIR", str(directory / "api")))
-    worker = Path(values.get("ANALYZER_WORKER_TLS_DIR", str(directory / "worker")))
-    if not api.is_absolute():
-        api = ROOT / "api" / api
-    if not worker.is_absolute():
-        worker = ROOT / "api" / worker
-    required = [api / name for name in ("api.crt", "api.key", "worker-ca.crt")]
-    required += [worker / name for name in ("worker.crt", "worker.key", "api-ca.crt")]
-    if not any(path.exists() for path in required) and not directory.exists() and not any(
-            values.get(key) for key in ("ANALYZER_API_TLS_DIR", "ANALYZER_WORKER_TLS_DIR")):
-        subprocess.run(["bash", str(ROOT / "api/analyzer-worker/provision-certs.sh"), str(directory), "analyzer-worker"], check=True)
-    if not all(path.is_file() for path in required):
-        raise RuntimeError("Existing analyzer mTLS bundle is incomplete. Restore its matching API/worker certificates; no identity was overwritten. Resume: bash install.sh")
-    fingerprint = run("openssl", "x509", "-in", str(worker / "worker.crt"), "-noout", "-fingerprint", "-sha256").split("=", 1)[-1].replace(":", "").lower()
-    if values.get("ANALYZER_WORKER_CERT_SHA256") and values["ANALYZER_WORKER_CERT_SHA256"] != fingerprint:
-        raise RuntimeError("Stored analyzer fingerprint differs from its certificate. Reconcile the existing identity before resuming.")
-    env_update(ROOT / "api/.env", {"ANALYZER_API_TLS_DIR": str(api), "ANALYZER_WORKER_TLS_DIR": str(worker),
-                                   "ANALYZER_CERT_GID": values.get("ANALYZER_CERT_GID", str(os.getgid())),
-                                   "ANALYZER_WORKER_CERT_SHA256": fingerprint})
