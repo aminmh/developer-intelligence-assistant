@@ -1,0 +1,92 @@
+"""Records of the release gate (.archcore/release/release-readiness-gate.spec.md).
+
+Finding acceptances (clause 16): an operator's recorded reason for letting a
+`needs_acceptance` finding pass. An acceptance binds one finding id on one regression
+check, so a new candidate needs new acceptances, and it expires (F7). Expired rows stay
+stored for audit; reads skip them unless asked.
+"""
+from __future__ import annotations
+
+import os
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+DEFAULT_EXPIRY_DAYS = 14
+MAX_EXPIRY_DAYS = 90
+MAX_REASON = 500
+
+
+def _default_path() -> Path:
+    from infra.settings import settings
+
+    root = Path(os.environ.get("TELEMETRY_SNAPSHOT_ROOT") or Path(settings.workspace_root).parent / "snapshots")
+    root.mkdir(parents=True, exist_ok=True)
+    return root / "release.sqlite"
+
+
+def _at(now: datetime | None) -> datetime:
+    return now or datetime.now(timezone.utc)
+
+
+class ReleaseStore:
+    def __init__(self, path: Path | str | None = None):
+        self.path = Path(path) if path else _default_path()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS release_acceptances (
+                project_id TEXT NOT NULL, check_id TEXT NOT NULL, finding_id TEXT NOT NULL,
+                user TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
+                PRIMARY KEY(project_id, check_id, finding_id))""")
+
+    def _connect(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self.path, timeout=30)
+        db.row_factory = sqlite3.Row
+        return db
+
+    # --- acceptances (clause 16, F7) ------------------------------------------------------------------
+
+    def accept(self, project_id: str, check_id: str, finding_id: str, *, user: str, reason: str,
+               days: int = DEFAULT_EXPIRY_DAYS, now: datetime | None = None) -> dict[str, Any]:
+        """Record (or replace) the acceptance of one finding on one check."""
+        reason = (reason or "").strip()
+        if not all((project_id, check_id, finding_id)):
+            raise ValueError("An acceptance names a project, a check and a finding.")
+        if not user:
+            raise ValueError("An acceptance names the user who accepted.")
+        if not reason or len(reason) > MAX_REASON:
+            raise ValueError(f"An acceptance needs a reason of 1–{MAX_REASON} characters.")
+        if not 1 <= int(days) <= MAX_EXPIRY_DAYS:
+            raise ValueError(f"An acceptance expires after 1–{MAX_EXPIRY_DAYS} days.")
+        created = _at(now)
+        row = (project_id, check_id, finding_id, user, reason, created.isoformat(),
+               (created + timedelta(days=int(days))).isoformat())
+        with self._connect() as db:
+            db.execute("INSERT OR REPLACE INTO release_acceptances (project_id, check_id, finding_id, user, reason, "
+                       "created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)", row)
+        return dict(zip(("project_id", "check_id", "finding_id", "user", "reason", "created_at", "expires_at"), row))
+
+    def acceptances(self, project_id: str, check_id: str, *, now: datetime | None = None,
+                    include_expired: bool = False) -> list[dict[str, Any]]:
+        """The check's acceptances, valid ones only unless ``include_expired``."""
+        sql = "SELECT * FROM release_acceptances WHERE project_id=? AND check_id=?"
+        params: tuple = (project_id, check_id)
+        if not include_expired:
+            sql += " AND expires_at > ?"
+            params += (_at(now).isoformat(),)
+        with self._connect() as db:
+            return [dict(row) for row in db.execute(sql + " ORDER BY created_at, finding_id", params)]
+
+    def acceptance(self, project_id: str, check_id: str, finding_id: str, *,
+                   now: datetime | None = None) -> dict[str, Any] | None:
+        """The valid acceptance of one finding, or None when absent or expired."""
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM release_acceptances WHERE project_id=? AND check_id=? AND finding_id=? "
+                             "AND expires_at > ?", (project_id, check_id, finding_id, _at(now).isoformat())).fetchone()
+        return dict(row) if row else None
+
+
+def default_store() -> ReleaseStore:
+    """The store at the configured snapshot root (opened per call, like the feature stores)."""
+    return ReleaseStore()
