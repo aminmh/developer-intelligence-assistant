@@ -224,12 +224,17 @@ class SourceService:
         except Exception:  # noqa: BLE001 — a contract problem never fails indexing
             logging.getLogger(__name__).warning("contract_revision_hook_unavailable project=%s", project_id)
 
-    def upload(self, project_id: str, commit_sha: str | None, data: bytes) -> dict:
+    def upload(self, project_id: str, commit_sha: str | None, data: bytes, *,
+               commit: dict[str, str] | None = None, index_now: bool = False) -> dict:
+        """Stage an uploaded revision. It is indexed once a matching deployment runs, or at once with
+        ``index_now`` (a committed revision the developer wants analysed, such as from the index hook)."""
+        if index_now and commit_sha:
+            return self.upload_git_snapshot(project_id, commit_sha, data, commit=commit)
         snapshot = Snapshot(project_id, commit_sha, hashlib.sha256(data).hexdigest())
         validate_archive(data)
         source_ref = snapshot.reference
         with self.registry.lock(project_id, source_ref):
-            self.registry.register(snapshot)
+            self.registry.register(snapshot, commit=commit)
             current = self.registry.get(project_id, source_ref)
             if current["state"] == "ready":
                 return current
@@ -241,12 +246,13 @@ class SourceService:
                 self.registry.queue_if_deployable(project_id, source_ref, retry_failed=True)
             return self.registry.get(project_id, source_ref)
 
-    def upload_git_snapshot(self, project_id: str, commit_sha: str, data: bytes) -> dict:
+    def upload_git_snapshot(self, project_id: str, commit_sha: str, data: bytes, *,
+                            commit: dict[str, str] | None = None) -> dict:
         """Stage a fetched Git revision and queue indexing independently of deployment state."""
         snapshot = Snapshot(project_id, commit_sha, hashlib.sha256(data).hexdigest())
         validate_archive(data)
         with self.registry.lock(project_id, commit_sha):
-            self.registry.register(snapshot)
+            self.registry.register(snapshot, commit=commit)
             current = self.registry.get(project_id, commit_sha)
             if current["state"] == "ready":
                 return current

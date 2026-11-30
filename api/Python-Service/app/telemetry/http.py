@@ -129,7 +129,9 @@ async def synchronize_git_source(project_id: str, request: Request) -> dict:
     user_id = _git_user(request)
     try:
         payload = await _read_git_source_json(request)
-        result = await run_in_threadpool(GitSourceService().synchronize, user_id, project_id, payload.get("token"))
+        pushed_by = payload.get("pushed_by") if isinstance(payload.get("pushed_by"), str) else None
+        result = await run_in_threadpool(lambda: GitSourceService().synchronize(
+            user_id, project_id, payload.get("token"), pushed_by=pushed_by))
         return result
     except GitSyncError as exc:
         raise HTTPException(422 if exc.code in {"git_source_missing", "git_credential_invalid"} else 503,
@@ -597,9 +599,13 @@ async def upload(project_id: str, commit_sha: str, request: Request) -> dict:
         if len(data) + len(block) > MAX_ARCHIVE_BYTES:
             raise HTTPException(413, "Source archive exceeds limit")
         data.extend(block)
+    from telemetry.commit_meta import decode_header
+    commit = decode_header(request.headers.get("x-commit-meta"))
+    index_now = request.query_params.get("index") == "now"
     service = SourceService(get_registry(), get_storage())
     try:
-        result = await run_in_threadpool(service.upload, project_id, commit_sha, bytes(data))
+        result = await run_in_threadpool(lambda: service.upload(project_id, commit_sha, bytes(data),
+                                                                commit=commit, index_now=index_now))
     except SnapshotConflict as exc:
         raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:

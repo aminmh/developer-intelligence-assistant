@@ -437,11 +437,14 @@ class SnapshotRegistry:
             db.execute("DELETE FROM deployments WHERE state='stopped' AND stopped_at < ?", (cutoff,))
             db.execute("DELETE FROM deployment_events WHERE received_at < datetime('now','-7 days')")
 
-    def register(self, snapshot: Snapshot, *, base_commit_sha: str | None = None) -> None:
+    def register(self, snapshot: Snapshot, *, base_commit_sha: str | None = None,
+                 commit: dict[str, str] | None = None) -> None:
         """Record a revision once; repeats of the same source bytes are no-ops.
 
         ``base_commit_sha`` is the commit a working tree started from. It is lineage
         metadata only and never becomes the revision's ``commit_sha``.
+        ``commit`` is who committed it, when, and on which branch (``telemetry.commit_meta``);
+        a repeat registration adds it when the first one had none.
         """
         if base_commit_sha is not None:
             if not snapshot.dirty:
@@ -465,6 +468,13 @@ class SnapshotRegistry:
                  json.dumps(snapshot.metadata()), snapshot.key, "rev_" + uuid4().hex,
                  snapshot.source_kind, base_commit_sha, parent["revision_id"] if parent else None,
                  datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")))
+            if commit:
+                stored = db.execute("SELECT metadata FROM snapshots WHERE project_id=? AND commit_sha=?",
+                                    (snapshot.project_id, snapshot.reference)).fetchone()
+                metadata = json.loads(stored["metadata"])
+                if not metadata.get("commit"):
+                    db.execute("UPDATE snapshots SET metadata=? WHERE project_id=? AND commit_sha=?",
+                               (json.dumps({**metadata, "commit": commit}), snapshot.project_id, snapshot.reference))
 
     def save_git_source(self, user_id: str, project_id: str, repository: str, branch: str,
                         credential_id: str, remote_url: str | None = None) -> dict:

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { githubRepository, registerIdeApi, registerIdeTokenRoutes } from '../src/server/ideRoutes';
+import { githubRepository, registerIdeApi, registerIdeTokenRoutes, repositoryIdentity } from '../src/server/ideRoutes';
 
 const ORIGIN = 'http://localhost:3000';
 const EVENT = 'ce_' + 'b'.repeat(32);
@@ -12,7 +12,8 @@ const VERSION = 'cv_' + 'c'.repeat(32);
 
 type Handler = (...args: any[]) => any;
 
-function setup(access: string[], { tokenUser = { sub: 'alice' } as { sub: string } | null } = {}) {
+function setup(access: string[], { tokenUser = { sub: 'alice' } as Record<string, any> | null, admin = [] as string[],
+  operate = [] as string[] } = {}) {
   const routes = new Map<string, Handler>();
   let middleware: Handler | undefined;
   const tokens: any[] = [];
@@ -33,6 +34,13 @@ function setup(access: string[], { tokenUser = { sub: 'alice' } as { sub: string
     },
     listTokens: () => tokens,
     revokeToken: (_user: unknown, tokenId: string) => tokens.some((row) => row.token_id === tokenId),
+    canManageProject: (_user: unknown, projectId: string) => admin.includes(projectId),
+    canOperateProject: (_user: unknown, projectId: string) => operate.includes(projectId),
+    issueTeammateToken: (_user: unknown, teammate: string, projects: string[]) => {
+      const row = { token_id: 'e'.repeat(24), name: teammate, created_at: '', expires_at: '', last_used_at: null, kind: 'teammate' as const, projects };
+      tokens.push(row);
+      return { token: 'ide_teammate', row };
+    },
   };
   registerIdeApi(app as any, deps);
   registerIdeTokenRoutes(app as any, deps);
@@ -88,7 +96,7 @@ test('events are read as the token owner, only for projects the owner can access
     assert.equal(calls.length, 0);
     const ok = await call('GET /api/ide/projects/:projectId/events', { params: { projectId: 'web' }, query: { after: '12', user_id: 'mallory' } });
     assert.equal(ok.statusCode, 200);
-    assert.deepEqual(calls, ['GET http://python-api/contracts/projects/web/events?after=12&limit=50&user_id=alice']);
+    assert.deepEqual(calls, ['GET http://python-api/contracts/projects/web/events?after=12&limit=50&user_id=alice&wait=0']);
   });
 });
 
@@ -163,4 +171,87 @@ test('stored tokens verify, expire, and revoke', async () => {
   assert.equal(auth.authRevokeIdeToken(alice, row.token_id), true);
   assert.equal(auth.authUserForIdeToken(`Bearer ${token}`), null);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('issuing a teammate token needs administrator access to every project it names', async () => {
+  const { call } = setup(['web', 'admin'], { admin: ['web'] });
+  const route = 'POST /api/ide-tokens/teammates';
+  assert.equal((await call(route, { headers: { origin: 'http://evil' }, body: { teammate: 'Sara', projects: ['web'] } })).statusCode, 403);
+  assert.equal((await call(route, { body: { teammate: '', projects: ['web'] } })).statusCode, 400);
+  assert.equal((await call(route, { body: { teammate: 'Sara', projects: [] } })).statusCode, 400);
+  assert.equal((await call(route, { body: { teammate: 'Sara', projects: ['../x'] } })).statusCode, 400);
+  const refused = await call(route, { body: { teammate: 'Sara', projects: ['web', 'admin'] } });
+  assert.equal(refused.statusCode, 403);
+  assert.match(refused.body.detail, /admin/);
+  const ok = await call(route, { body: { teammate: 'Sara', projects: ['web', 'web'] } });
+  assert.equal(ok.statusCode, 200);
+  assert.deepEqual(ok.body.row.projects, ['web']);
+});
+
+test('a teammate token tells the extension its projects', async () => {
+  const { call } = setup(['web'], { tokenUser: { sub: 'ide-teammate:x', name: 'Sara', projects: ['web', 'gone'], issued_by: { sub: 'alice' } } });
+  const me = await call('GET /api/ide/me');
+  assert.deepEqual(me.body.projects, ['web'], 'projects the token can no longer read are left out');
+  const personal = setup(['web']);
+  assert.equal((await personal.call('GET /api/ide/me')).body.projects, null);
+});
+
+test('teammate tokens are scoped, revocable by their issuer, and listed for the issuer', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ide-teammates-'));
+  process.env.AUTH_STORE_PATH = path.join(dir, 'auth-store.json');
+  const auth = await import('../src/server/oidcAuth');
+  const alice = { sub: 'alice-teammates' };
+  const { token, row } = auth.authIssueTeammateToken(alice, 'Sara (front end)', ['web', 'web', 'admin']);
+  assert.equal(row.kind, 'teammate');
+  assert.deepEqual(row.projects, ['admin', 'web']);
+  const user = auth.authUserForIdeToken(`Bearer ${token}`)!;
+  assert.equal(user.sub, `ide-teammate:${row.token_id}`);
+  assert.deepEqual(user.projects, ['admin', 'web']);
+  assert.equal(user.issued_by?.sub, 'alice-teammates');
+  assert.deepEqual(auth.authListIdeTokens(alice).map((r) => r.token_id), [row.token_id]);
+  assert.equal(auth.authListIdeTokens({ sub: `ide-teammate:${row.token_id}` }).length, 0, 'the teammate does not manage it');
+  assert.equal(auth.authRevokeIdeToken({ sub: 'mallory' }, row.token_id), false);
+  assert.equal(auth.authRevokeIdeToken(alice, row.token_id), true);
+  assert.equal(auth.authUserForIdeToken(`Bearer ${token}`), null);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+
+test('remotes on other hosts match by host and path, as Git sources store them', () => {
+  assert.equal(repositoryIdentity('ssh://git@gitlab.birad.example:2222/skiplanner/skiplanner-api.git'),
+    'gitlab.birad.example/skiplanner/skiplanner-api');
+  assert.equal(repositoryIdentity('https://GitLab.example.test/Group/Sub/App.git'), 'gitlab.example.test/group/sub/app');
+  assert.equal(repositoryIdentity('git@gitlab.example.test:group/app.git'), 'gitlab.example.test/group/app');
+  assert.equal(repositoryIdentity('git@github.com:acme/shop-web.git'), 'acme/shop-web');
+  assert.equal(repositoryIdentity('not a remote'), null);
+});
+
+test('drafts need a personal token of a project operator, a contract id, and at most 2 MB', async () => {
+  const route = 'POST /api/ide/projects/:projectId/contracts/:sourceId/drafts';
+  const params = { projectId: 'backend', sourceId: SOURCE };
+  const body = { content: 'openapi: 3.0.3', branch: 'feature/x', base_commit: 'd'.repeat(40) };
+  await withPython(() => ({ event: { kind: 'draft' } }), async (calls) => {
+    const viewer = setup(['backend']);
+    assert.equal((await viewer.call(route, { params, body })).statusCode, 403);
+    const teammate = setup(['backend'], { operate: ['backend'], tokenUser: { sub: 'bob', issued_by: { sub: 'alice' }, projects: ['backend'] } });
+    assert.equal((await teammate.call(route + '/preview', { params, body })).statusCode, 403);
+    const operator = setup(['backend'], { operate: ['backend'], tokenUser: { sub: 'alice', name: 'Alice' } });
+    assert.equal((await operator.call(route, { params: { ...params, sourceId: 'nope' }, body })).statusCode, 400);
+    assert.equal((await operator.call(route, { params, body: {} })).statusCode, 400);
+    assert.equal((await operator.call(route, { params, body: { content: 'x'.repeat(2 * 1024 * 1024 + 1) } })).statusCode, 413);
+    assert.equal(calls.length, 0);
+    const shared = await operator.call(route, { params, body });
+    assert.equal(shared.statusCode, 200);
+    assert.deepEqual(calls, [`POST http://python-api/contracts/projects/backend/sources/${SOURCE}/drafts`]);
+    const preview = await operator.call(route + '/preview', { params, body });
+    assert.equal(preview.statusCode, 200);
+    assert.equal(calls.at(-1), `POST http://python-api/contracts/projects/backend/sources/${SOURCE}/drafts/preview`);
+  });
+  await withPython((_url, init) => JSON.parse(String(init?.body)), async () => {
+    const operator = setup(['backend'], { operate: ['backend'], tokenUser: { sub: 'alice', name: 'Alice' } });
+    const echoed = (await operator.call(route, { params, body })).body;
+    assert.deepEqual(echoed.author, { id: 'alice', name: 'Alice' });
+    assert.equal(echoed.branch, 'feature/x');
+    assert.equal(echoed.base_commit, 'd'.repeat(40));
+  });
 });

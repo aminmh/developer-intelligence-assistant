@@ -1,0 +1,13 @@
+# Caddy on YOUR public server, in front of frps. It gets and renews the certificate for the domain itself.
+# Replace dia.example.com with the name whose DNS A/AAAA record points at this server.
+
+dia.example.com {
+	reverse_proxy 127.0.0.1:8080 {
+		# Pass server-sent events through immediately instead of buffering them.
+		flush_interval -1
+	}
+	# The gateway behind frp already answers 404 to anything but the IDE API and the GitLab webhook.
+	request_body {
+		max_size 64KB
+	}
+}

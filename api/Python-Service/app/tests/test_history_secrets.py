@@ -235,7 +235,7 @@ def test_git_sync_fetches_and_stores_history(tmp_path, monkeypatch):
     class Sources:
         storage = Storage()
 
-        def upload_git_snapshot(self, _project, _commit, _archive):
+        def upload_git_snapshot(self, _project, _commit, _archive, **_kwargs):
             return {"revision_id": "rev_" + "0" * 32, "state": "indexing"}
 
     class Registry:

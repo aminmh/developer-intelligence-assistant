@@ -6,13 +6,16 @@
  * - `/api/ide/*` has no browser session. It authenticates with a personal IDE token
  *   (`Authorization: Bearer ide_…`) and acts as the token's owner, re-checking project access on
  *   every request, so removing a membership stops the IDE at once.
- * - An IDE token only reads (events, impact, generated code) and acknowledges events for its owner.
+ * - An IDE token reads (events, impact, generated code) and acknowledges events for its owner. A personal
+ *   token of a project operator may also preview an uncommitted contract edit and share it as a draft alert;
+ *   it never changes a contract.
  * - `/api/ide-tokens` lets a signed-in user create, list, and revoke their own tokens.
  */
 import type { Express, NextFunction, Request, Response } from 'express';
 
-type User = { sub: string; email?: string; name?: string };
-type TokenRow = { token_id: string; name: string; created_at: string; expires_at: string; last_used_at: string | null };
+type User = { sub: string; email?: string; name?: string; projects?: string[]; issued_by?: User };
+type TokenRow = { token_id: string; name: string; created_at: string; expires_at: string; last_used_at: string | null;
+  kind?: 'personal' | 'teammate'; projects?: string[] };
 
 export interface IdeDependencies {
   apiUrl: string;
@@ -25,6 +28,11 @@ export interface IdeDependencies {
   createToken: (user: User, name: string) => { token: string; row: TokenRow };
   listTokens: (user: User) => TokenRow[];
   revokeToken: (user: User, tokenId: string) => boolean;
+  /** Teammate tokens: who may issue one for a project (project administrators), and the issuing itself. */
+  canManageProject: (user: User, projectId: string) => boolean;
+  /** Operators and administrators of a project: may preview and share contract drafts for it. */
+  canOperateProject: (user: User, projectId: string) => boolean;
+  issueTeammateToken: (issuer: User, teammate: string, projects: string[]) => { token: string; row: TokenRow };
 }
 
 const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
@@ -33,12 +41,25 @@ const SOURCE_ID = /^cs_[0-9a-f]{32}$/;
 const VERSION_ID = /^cv_[0-9a-f]{32}$/;
 const TOKEN_ID = /^[0-9a-f]{24}$/;
 export const MAX_STREAM_PROJECTS = 20;
+export const MAX_DRAFT_BYTES = 2 * 1024 * 1024;
 
 /** A git remote URL → GitHub `owner/name`, the form project Git sources are stored in; null otherwise. */
 export function githubRepository(remote: string): string | null {
   const text = remote.trim();
   const match = /^(?:https?:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i.exec(text);
   return match ? `${match[1]}/${match[2]}` : null;
+}
+
+/**
+ * A git remote URL → the repository identity project Git sources are stored under: `owner/name` on
+ * github.com, `host/path` (lower case) elsewhere, as in the Python service's `Remote.identity`.
+ */
+export function repositoryIdentity(remote: string): string | null {
+  const github = githubRepository(remote);
+  if (github) return github;
+  const text = remote.trim();
+  const match = /^(?:https?:\/\/(?:[^@/]+@)?|ssh:\/\/(?:[^@/]+@)?|[A-Za-z0-9_.-]+@)([A-Za-z0-9.-]+)(?::\d+)?[/:]((?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(text);
+  return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
 }
 
 export function registerIdeApi(app: Express, deps: IdeDependencies): void {
@@ -79,13 +100,15 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
 
   app.get('/api/ide/me', (_req, res) => {
     const user = userOf(res);
-    res.json({ user: { sub: user.sub, name: user.name, email: user.email } });
+    // A teammate token names its projects, so the extension can use them without a git remote match.
+    res.json({ user: { sub: user.sub, name: user.name, email: user.email },
+      projects: user.projects ? user.projects.filter((projectId) => deps.canAccessProject(user, projectId)) : null });
   });
 
   // Which projects a workspace's git remote belongs to, among those the user can read.
   app.get('/api/ide/projects/match', guard('Project matching is unavailable.', async (req, res) => {
     const remote = typeof req.query.remote === 'string' ? req.query.remote : '';
-    const repository = githubRepository(remote);
+    const repository = repositoryIdentity(remote);
     if (!repository) return res.json({ repository: null, projects: [] });
     const { response, data } = await python('/telemetry/git/sources');
     if (!response.ok) return res.status(502).json({ detail: 'Project matching is unavailable.' });
@@ -108,9 +131,12 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     const projectId = project(req, res);
     if (!projectId) return;
     const after = Number.parseInt(String(req.query.after ?? '0'), 10);
+    // `wait` turns this into a long poll (at most 25 s): it answers as soon as a change arrives. It is how
+    // extensions get changes through tunnels and proxies that hold back the live stream.
+    const wait = Math.min(Math.max(Number.parseInt(String(req.query.wait ?? '0'), 10) || 0, 0), 25);
     const query = new URLSearchParams({ after: String(Number.isFinite(after) && after > 0 ? after : 0),
-      limit: '50', user_id: userOf(res).sub });
-    const { response, data } = await python(`/contracts/projects/${encodeURIComponent(projectId)}/events?${query}`);
+      limit: '50', user_id: userOf(res).sub, wait: String(wait) });
+    const { response, data } = await python(`/contracts/projects/${encodeURIComponent(projectId)}/events?${query}`, {}, (wait + 15) * 1000);
     return res.status(response.status).json(data);
   }));
 
@@ -149,7 +175,46 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     return res.status(response.status).json(data);
   }));
 
-  // Live events for up to MAX_STREAM_PROJECTS consumer projects, as server-sent events.
+  // Drafts: an operator's uncommitted contract edit, judged before it lands (preview stores nothing), and
+  // shared with consumers as a draft alert on request. Personal tokens only: a teammate token stays read-only.
+  const draftRequest = (req: Request, res: Response) => {
+    const projectId = project(req, res);
+    if (!projectId) return null;
+    const user = userOf(res);
+    if (user.issued_by || !deps.canOperateProject(user, projectId)) {
+      res.status(403).json({ detail: 'Previewing and sharing drafts needs operator access with a personal IDE token.' });
+      return null;
+    }
+    if (!SOURCE_ID.test(req.params.sourceId || '')) { res.status(400).json({ detail: 'Invalid contract.' }); return null; }
+    const content = req.body?.content;
+    if (typeof content !== 'string' || !content.trim()) { res.status(400).json({ detail: 'Send the draft document as content.' }); return null; }
+    if (Buffer.byteLength(content) > MAX_DRAFT_BYTES) { res.status(413).json({ detail: 'The draft exceeds the 2 MB limit.' }); return null; }
+    return { projectId, user, content };
+  };
+  const short = (value: unknown) => (typeof value === 'string' && value.trim() ? value.slice(0, 200) : undefined);
+
+  app.post('/api/ide/projects/:projectId/contracts/:sourceId/drafts/preview', guard('The draft could not be checked.', async (req, res) => {
+    const draft = draftRequest(req, res);
+    if (!draft) return;
+    const { response, data } = await python(
+      `/contracts/projects/${encodeURIComponent(draft.projectId)}/sources/${req.params.sourceId}/drafts/preview`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: draft.content }) },
+      90_000);
+    return res.status(response.status).json(data);
+  }));
+
+  app.post('/api/ide/projects/:projectId/contracts/:sourceId/drafts', guard('The draft could not be shared.', async (req, res) => {
+    const draft = draftRequest(req, res);
+    if (!draft) return;
+    const { response, data } = await python(
+      `/contracts/projects/${encodeURIComponent(draft.projectId)}/sources/${req.params.sourceId}/drafts`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+        content: draft.content, author: { id: draft.user.sub, name: draft.user.name || draft.user.email || draft.user.sub },
+        branch: short(req.body?.branch), base_commit: short(req.body?.base_commit) }) }, 90_000);
+    return res.status(response.status).json(data);
+  }));
+
+  // Live events for up to MAX_STREAM_PROJECTS projects, as server-sent events.
   app.get('/api/ide/events/stream', async (req, res) => {
     const projects = [...new Set(String(req.query.projects || '').split(',').map((part) => part.trim()).filter(Boolean))];
     if (!projects.length || projects.length > MAX_STREAM_PROJECTS || projects.some((id) => !PROJECT_ID.test(id))) {
@@ -220,6 +285,28 @@ export function registerIdeTokenRoutes(app: Express, deps: IdeDependencies): voi
     try {
       const { token, row } = deps.createToken(user, name);
       // The token text is shown once; only its hash is stored.
+      return res.json({ token, row });
+    } catch (error: any) {
+      return res.status(409).json({ detail: error?.message || 'The token could not be created.' });
+    }
+  });
+
+  // A token for a teammate without an account here; it reads only the chosen projects.
+  app.post('/api/ide-tokens/teammates', (req, res) => {
+    const user = signedIn(res);
+    if (!user || !sameOrigin(req, res)) return;
+    const teammate = typeof req.body?.teammate === 'string' ? req.body.teammate.trim() : '';
+    const projects = Array.isArray(req.body?.projects) ? [...new Set<string>(req.body.projects.filter((p: unknown) => typeof p === 'string'))] : [];
+    if (!teammate) return res.status(400).json({ detail: 'Name the teammate the token is for.' });
+    if (!projects.length || projects.length > MAX_STREAM_PROJECTS || projects.some((projectId) => !PROJECT_ID.test(projectId))) {
+      return res.status(400).json({ detail: `Choose between 1 and ${MAX_STREAM_PROJECTS} projects.` });
+    }
+    const refused = projects.filter((projectId) => !deps.canManageProject(user, projectId));
+    if (refused.length) {
+      return res.status(403).json({ detail: `You need administrator access to ${refused.join(', ')} to give a teammate access.` });
+    }
+    try {
+      const { token, row } = deps.issueTeammateToken(user, teammate, projects);
       return res.json({ token, row });
     } catch (error: any) {
       return res.status(409).json({ detail: error?.message || 'The token could not be created.' });

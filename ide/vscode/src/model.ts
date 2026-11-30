@@ -1,0 +1,202 @@
+/** Shapes the Developer Assistant server sends, and the in-memory event list (no editor APIs). */
+
+export type Severity = 'breaking' | 'risky' | 'safe';
+
+export interface ChangeItem {
+  severity: Severity;
+  code: string;
+  operation: string | null;
+  pointer: string;
+  message: string;
+}
+
+/** Who caused an event: the commit's author, branch and time, or a draft's author. Email is never pushed. */
+export interface Origin {
+  author?: string;
+  committer?: string;
+  branch?: string;
+  commit_sha?: string;
+  committed_at?: string;
+  subject?: string;
+  pushed_by?: string;
+  project_id?: string;
+  draft?: boolean;
+}
+
+/**
+ * - contract / code / draft: something on the provider side changed (draft: not committed yet); sent to consumers.
+ * - usage: a consumer's use of the API changed; sent to the contract's providers.
+ */
+export type EventKind = 'contract' | 'code' | 'usage' | 'draft';
+
+/** One change event as listed or pushed: the most severe items only (`headline`). */
+export interface ChangeEvent {
+  seq: number;
+  event_id: string;
+  source_id: string;
+  provider_project_id: string;
+  /** For usage events, the consumer that moved; otherwise the receiving project. */
+  consumer_project_id: string;
+  /** The project this listing or push is for (older servers leave it out: then it is `consumer_project_id`). */
+  recipient_project_id?: string;
+  origin?: Origin | null;
+  state?: string | null;
+  kind: EventKind;
+  from_version_id: string | null;
+  to_version_id: string | null;
+  from_revision_id: string | null;
+  to_revision_id: string | null;
+  max_severity: Severity | null;
+  summary: Record<Severity, number>;
+  headline: ChangeItem[];
+  created_at: string;
+  acknowledged?: boolean;
+  item_count?: number;
+}
+
+/** A request in consumer code. `project_id` is set when it lives in another project (usage events). */
+export interface ImpactCall { file: string; line: number | null; symbol: string; request: string; project_id?: string }
+
+export interface ImpactEntry {
+  operation: string;
+  change: string;
+  severity: Severity;
+  items: ChangeItem[];
+  calls: ImpactCall[];
+  components: Array<{ id: string; name: string; file: string }>;
+  routes: string[];
+  /** Usage events: the provider file whose code answers the operation. */
+  handler?: { file: string; line: number | null } | null;
+}
+
+export interface EventDetail {
+  event: ChangeEvent & { items: ChangeItem[] };
+  consumer_project_id: string;
+  recipient_project_id?: string;
+  attachment_id: string | null;
+  contract: { source_id: string; name: string; project_id: string };
+  revision_id: string | null;
+  entries: ImpactEntry[];
+  notes: string[];
+}
+
+/** A contract draft judged before it is committed (nothing is stored until it is shared). */
+export interface DraftPreview {
+  source_id: string;
+  base_version_id: string;
+  draft_hash: string;
+  unchanged: boolean;
+  max_severity: Severity | null;
+  summary: Record<Severity, number>;
+  items: ChangeItem[];
+  consumers: Array<{ project_id: string; call_count: number | null; calls: Array<ImpactCall & { operation: string }> }>;
+}
+
+const RANK: Record<Severity, number> = { breaking: 0, risky: 1, safe: 2 };
+
+/** The project an event was listed or pushed for. */
+export function projectOf(event: Pick<ChangeEvent, 'recipient_project_id' | 'consumer_project_id'>): string {
+  return event.recipient_project_id || event.consumer_project_id;
+}
+
+/** The severity to show: a draft is a heads-up, so it never shows as more than risky. */
+export function shownSeverity(event: Pick<ChangeEvent, 'kind' | 'max_severity'>): Severity | null {
+  return event.kind === 'draft' && event.max_severity === 'breaking' ? 'risky' : event.max_severity;
+}
+
+/** What kind of change it was, in a few words. */
+export function title(event: ChangeEvent, contractName?: string): string {
+  const name = contractName || 'An API contract';
+  switch (event.kind) {
+    case 'code': return 'Back-end code changed';
+    case 'draft': return `Draft: ${name} (not committed)`;
+    case 'usage': return `${event.consumer_project_id} changed how it uses ${contractName || 'the API'}`;
+    default: return `${name} changed`;
+  }
+}
+
+/** "by Amin · release.5.6.0 · a81f12c · 29 Nov 14:45"; empty when the server said nothing about it. */
+export function originLine(event: ChangeEvent, locale?: string): string {
+  const origin = event.origin;
+  if (!origin) return '';
+  const who = origin.author || origin.pushed_by;
+  const when = origin.committed_at || (origin.draft ? event.created_at : undefined);
+  const parts = [
+    who && `by ${who}${origin.pushed_by && origin.pushed_by !== who ? ` (pushed by ${origin.pushed_by})` : ''}`,
+    origin.branch,
+    origin.commit_sha && origin.commit_sha.slice(0, 7),
+    when && new Date(when).toLocaleString(locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }),
+  ];
+  return parts.filter(Boolean).join(' · ');
+}
+
+export function atLeast(severity: Severity | null | undefined, threshold: Severity): boolean {
+  return severity != null && RANK[severity] <= RANK[threshold];
+}
+
+/**
+ * The events the extension knows about, per consumer project. Events arrive from three places
+ * (initial backfill, the live stream, polling after a disconnect) and may repeat; `add` keeps one
+ * copy of each and reports whether it was new.
+ */
+export class EventList {
+  private readonly byId = new Map<string, ChangeEvent>();
+
+  add(event: ChangeEvent): boolean {
+    const known = this.byId.get(event.event_id);
+    this.byId.set(event.event_id, { ...known, ...event, acknowledged: event.acknowledged ?? known?.acknowledged ?? false });
+    return !known;
+  }
+
+  acknowledge(eventId: string): void {
+    const event = this.byId.get(eventId);
+    if (event) event.acknowledged = true;
+  }
+
+  get(eventId: string): ChangeEvent | undefined {
+    return this.byId.get(eventId);
+  }
+
+  /** Newest first. */
+  all(): ChangeEvent[] {
+    return [...this.byId.values()].sort((a, b) => b.seq - a.seq);
+  }
+
+  /** Unacknowledged events at or above `threshold`, newest first. */
+  open(threshold: Severity): ChangeEvent[] {
+    return this.all().filter((event) => !event.acknowledged && atLeast(shownSeverity(event), threshold));
+  }
+
+  /** Highest sequence number seen for a project, for polling with `after`. */
+  latestSeq(projectId: string): number {
+    return Math.max(0, ...this.all().filter((event) => projectOf(event) === projectId).map((event) => event.seq));
+  }
+
+  clear(): void {
+    this.byId.clear();
+  }
+}
+
+/**
+ * One line for a notification:
+ * "Pets API changed (by Amin on main): Response property tag was removed. (+2 more)".
+ */
+export function describe(event: ChangeEvent, contractName?: string): string {
+  const first = event.headline[0];
+  const who = event.origin?.author || event.origin?.pushed_by;
+  const what = `${title(event, contractName)}${who ? ` (by ${who}${event.origin?.branch ? ` on ${event.origin.branch}` : ''})` : ''}`;
+  if (!first) return `${what}.`;
+  const more = Math.max(0, (event.summary.breaking || 0) + (event.summary.risky || 0) - 1);
+  return `${what}: ${first.message}${more ? ` (+${more} more)` : ''}`;
+}
+
+/** One sentence for the author: "Your uncommitted change to Pets API breaks 3 calls in web." */
+export function draftSummary(preview: DraftPreview, name: string): string {
+  const harmful = (preview.summary.breaking || 0) + (preview.summary.risky || 0);
+  const calls = preview.consumers.filter((row) => row.call_count);
+  const where = calls.length
+    ? ` affects ${calls.map((row) => `${row.call_count} call${row.call_count === 1 ? '' : 's'} in ${row.project_id}`).join(', ')}`
+    : preview.consumers.length ? ` touches ${harmful} operation change${harmful === 1 ? '' : 's'} (no matching calls found in ${preview.consumers.map((row) => row.project_id).join(', ')})`
+      : ` has ${harmful} breaking or risky change${harmful === 1 ? '' : 's'} (no project follows this contract yet)`;
+  return `Your uncommitted change to ${name}${where}.`;
+}

@@ -1,0 +1,17 @@
+# frpc on the laptop that runs Developer Assistant. `just ide-tunnel-frp` writes an equivalent file from
+# FRP_SERVER_ADDR / FRP_TOKEN / FRP_DOMAIN, so you normally do not edit this one.
+# It must point at the IDE gateway (127.0.0.1:3080), never at the web app (:3000): the gateway is what keeps
+# the web UI, token management and admin APIs private.
+
+serverAddr = "frp.example.com"
+serverPort = 7000
+auth.method = "token"
+auth.token = "same value as on the server"
+transport.tls.enable = true
+
+[[proxies]]
+name = "developer-assistant-ide"
+type = "http"
+localIP = "127.0.0.1"
+localPort = 3080
+customDomains = ["dia.example.com"]

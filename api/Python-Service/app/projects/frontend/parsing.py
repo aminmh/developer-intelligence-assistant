@@ -181,9 +181,16 @@ def _build_address(node: Any, source: bytes, constants: dict[str, str]) -> str:
         if part.type == "identifier":
             name = text(part, source)
             return constants.get(name, "{" + name + "}")
+        if part.type == "member_expression":  # a class field: `this.baseUrl`, `OrderService.GetOrderPath`
+            known = constants.get(text(part, source))
+            if known is not None:
+                return known
         return _placeholder(part, source)
 
     return build(node)
+
+
+build_address = _build_address  # the raw address text, before it is split into path and query
 
 
 _QUERY_NAME = re.compile(r"(?:^|&)([A-Za-z0-9_.\[\]-]+)=")

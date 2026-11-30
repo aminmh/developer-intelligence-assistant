@@ -14,14 +14,17 @@ from urllib.request import Request, urlopen
 
 
 def main() -> int:
-    if len(sys.argv) not in {3, 4} or (len(sys.argv) == 4 and sys.argv[3] != "--no-wait"):
-        print("Expected project ID, full Git revision and optional --no-wait.", file=sys.stderr)
+    flags = sys.argv[3:]
+    if len(sys.argv) < 3 or any(flag not in {"--no-wait", "--index-now"} for flag in flags):
+        print("Expected project ID, full Git revision and optional --no-wait / --index-now.", file=sys.stderr)
         return 2
 
     project_id, commit_sha = sys.argv[1:3]
     # --no-wait: return right after the upload with the revision ID, so the caller can configure and
     # start the matching deployment that the snapshot is waiting for.
-    no_wait = len(sys.argv) == 4
+    no_wait = "--no-wait" in flags
+    # --index-now: index the committed revision at once instead of waiting for a matching deployment.
+    index_now = "--index-now" in flags
     try:
         credentials = json.loads(os.environ.get("TELEMETRY_CI_PROJECT_TOKENS", "{}"))
         token = credentials.get(project_id) if isinstance(credentials, dict) else None
@@ -35,6 +38,10 @@ def main() -> int:
         quote(project_id, safe=""), commit_sha
     )
     headers = {"Authorization": "Bearer " + token}
+    # Who committed the revision, when, and on which branch (base64 JSON; see telemetry/commit_meta.py).
+    commit_meta = os.environ.get("COMMIT_META", "")
+    if commit_meta:
+        headers["X-Commit-Meta"] = commit_meta
 
     def call(method: str, body: bytes | None = None) -> dict:
         request_headers = dict(headers)
@@ -42,7 +49,7 @@ def main() -> int:
             request_headers["Content-Type"] = "application/zip"
         for attempt in range(1, 11):
             request = Request(
-                base + ("/source" if method == "PUT" else ""),
+                base + (("/source?index=now" if index_now else "/source") if method == "PUT" else ""),
                 data=body,
                 headers=request_headers,
                 method=method,

@@ -25,11 +25,18 @@ _lock = threading.Lock()
 _subscribers: set[tuple[asyncio.AbstractEventLoop, asyncio.Queue, frozenset[str]]] = set()
 
 
-def headline(event: dict[str, Any], consumer_project_id: str) -> dict[str, Any]:
-    """The compact form pushed to listeners: no full item list, the most severe items first."""
+def headline(event: dict[str, Any], recipient_project_id: str) -> dict[str, Any]:
+    """The compact form pushed to listeners: no full item list, the most severe items first.
+
+    ``recipient_project_id`` is the project the listener watches. ``consumer_project_id`` keeps its old meaning
+    for contract, code and draft events (the recipient) and names the consumer that moved for usage events.
+    The origin's email stays out of pushes; event detail carries it.
+    """
     items = [item for item in event.get("items") or [] if item["severity"] != "safe"][:HEADLINE_ITEMS]
-    return {**{key: value for key, value in event.items() if key != "items"},
-            "consumer_project_id": consumer_project_id, "headline": items}
+    origin = {key: value for key, value in (event.get("origin") or {}).items() if key != "author_email"} or None
+    return {**{key: value for key, value in event.items() if key not in ("items", "origin")},
+            "consumer_project_id": event.get("consumer_project_id") or recipient_project_id,
+            "recipient_project_id": recipient_project_id, "origin": origin, "headline": items}
 
 
 def _offer(queue: asyncio.Queue, message: str) -> None:
@@ -76,6 +83,34 @@ async def change_events(project_ids: Iterable[str], keepalive: float = KEEPALIVE
     finally:
         with _lock:
             _subscribers.discard(subscriber)
+
+
+class ChangeWaiter:
+    """Long-polling for clients behind proxies that hold back streamed responses.
+
+    Subscribe *before* reading the event list, so an event published between the read and the wait
+    is not missed; then ``wait`` returns as soon as one arrives for these projects, or at the timeout.
+    """
+
+    def __init__(self, project_ids: Iterable[str]) -> None:
+        self._queue: asyncio.Queue = asyncio.Queue(maxsize=QUEUE_LIMIT)
+        self._subscriber = (asyncio.get_running_loop(), self._queue, frozenset(project_ids))
+
+    def __enter__(self) -> "ChangeWaiter":
+        with _lock:
+            _subscribers.add(self._subscriber)
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        with _lock:
+            _subscribers.discard(self._subscriber)
+
+    async def wait(self, timeout: float) -> bool:
+        try:
+            await asyncio.wait_for(self._queue.get(), timeout=timeout)
+            return True
+        except asyncio.TimeoutError:
+            return False
 
 
 def subscriber_count() -> int:

@@ -227,12 +227,14 @@ def _git(args: list[str], cwd: str, env: dict[str, str], *, timeout: int = 90,
 
 def fetch_branch_archive(repository: str, branch: str, token: str | None = None) -> tuple[str, bytes]:
     """Fetch one branch head from fixed github.com over HTTPS and export its tree."""
-    commit, archive, _history = _fetch(repository, branch, token, with_history=False)
+    commit, archive, _history, _meta = _fetch(repository, branch, token, with_history=False)
     return commit, archive
 
 
-def fetch_branch_snapshot(repository: str, branch: str, token: str | None = None) -> tuple[str, bytes, bytes | None]:
-    """The branch head, its tree, and its recent history for the secret scan (None when unavailable)."""
+def fetch_branch_snapshot(repository: str, branch: str,
+                          token: str | None = None) -> tuple[str, bytes, bytes | None, dict | None]:
+    """The branch head, its tree, its recent history for the secret scan (None when unavailable),
+    and who committed it (``telemetry.commit_meta``; None when Git could not say)."""
     return _fetch(repository, branch, token, with_history=True)
 
 
@@ -285,7 +287,8 @@ def _clean_token(token: str | None) -> str:
 _GIT_REMOTE_OPTIONS = ["-c", "http.followRedirects=false"]
 
 
-def _fetch(repository: str, branch: str, token: str | None, *, with_history: bool) -> tuple[str, bytes, bytes | None]:
+def _fetch(repository: str, branch: str, token: str | None,
+           *, with_history: bool) -> tuple[str, bytes, bytes | None, dict | None]:
     remote = parse_remote(repository)
     branch = validate_branch(branch)
     token = _clean_token(token)
@@ -308,7 +311,8 @@ def _fetch(repository: str, branch: str, token: str | None, *, with_history: boo
                                      str(work), env, max_output=MAX_GIT_ARCHIVE_BYTES))
         if not archive or len(archive) > MAX_GIT_ARCHIVE_BYTES:
             raise GitSyncError("git_archive_limit", "The fetched source exceeds the 64 MiB archive limit.")
-        return commit, archive, (_fetch_history(work, env, commit) if with_history else None)
+        return commit, archive, (_fetch_history(work, env, commit) if with_history else None), \
+            _commit_meta(work, env, commit, branch)
 
 
 def inspect_remote(repository: str, token: str | None = None) -> dict[str, Any]:
@@ -356,6 +360,14 @@ def inspect_remote(repository: str, token: str | None = None) -> dict[str, Any]:
                      for name in ordered[:MAX_LISTED_BRANCHES]],
         "truncated": len(branches) > MAX_LISTED_BRANCHES,
     }
+
+
+def _commit_meta(work: Path, env: dict[str, str], commit: str, branch: str) -> dict | None:
+    from telemetry.commit_meta import FORMAT, parse_log
+    try:
+        return parse_log(_git(["log", "-1", f"--format={FORMAT}", commit], str(work), env), branch)
+    except Exception:  # noqa: BLE001 — metadata is optional; never fail a sync over it
+        return None
 
 
 def _fetch_history(work: Path, env: dict[str, str], commit: str) -> bytes | None:
@@ -439,7 +451,8 @@ class GitSourceService:
         except Exception:  # noqa: BLE001 — never log storage errors with provider details
             return False
 
-    def synchronize(self, user_id: str, project_id: str, token: str | None = None) -> dict[str, Any]:
+    def synchronize(self, user_id: str, project_id: str, token: str | None = None, *,
+                    pushed_by: str | None = None) -> dict[str, Any]:
         source = self.registry.get_git_source(user_id, project_id)
         if source is None:
             raise GitSyncError("git_source_missing", "Configure a GitHub repository before synchronizing.")
@@ -447,7 +460,9 @@ class GitSourceService:
         try:
             fetched = self.fetcher(source.get("remote_url") or source["repository"], source["branch"], token)
             commit_sha, archive = fetched[0], fetched[1]
-            result = self.sources.upload_git_snapshot(project_id, commit_sha, archive)
+            from telemetry.commit_meta import merged
+            commit = merged(fetched[3] if len(fetched) > 3 else None, branch=source["branch"], pushed_by=pushed_by)
+            result = self.sources.upload_git_snapshot(project_id, commit_sha, archive, commit=commit)
             history_stored = self._store_history(project_id, commit_sha, fetched[2] if len(fetched) > 2 else None)
             self.registry.update_git_source_status(
                 user_id, project_id,
