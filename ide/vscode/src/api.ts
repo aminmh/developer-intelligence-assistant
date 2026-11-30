@@ -1,5 +1,5 @@
 /** HTTP client for the Developer Assistant `/api/ide` routes (no editor APIs). */
-import type { ChangeEvent, DraftPreview, EventDetail } from './model';
+import type { ChangeEvent, ContractPatch, DraftPreview, EventDetail } from './model';
 import { SseParser } from './sse';
 
 export class ApiError extends Error {
@@ -62,7 +62,9 @@ export class DeveloperAssistantApi {
   /** The project's contract sources and attachments (repository-path sources name their file). */
   contracts(projectId: string) {
     return this.request<{ sources?: Array<{ source_id: string; kind: string; name: string; project_id: string;
-      config?: { path?: string } }> }>(`/projects/${encodeURIComponent(projectId)}/contracts`);
+      config?: { path?: string } }>;
+      attachments?: Array<{ source_id: string; role: string; resolved_version?: { version_id: string } | null }> }>(
+      `/projects/${encodeURIComponent(projectId)}/contracts`);
   }
 
   /** Judge an uncommitted contract document; the server stores nothing. */
@@ -75,6 +77,12 @@ export class DeveloperAssistantApi {
   shareDraft(projectId: string, sourceId: string, content: string, branch?: string, baseCommit?: string) {
     return this.request<{ event: ChangeEvent }>(`/projects/${encodeURIComponent(projectId)}/contracts/${sourceId}/drafts`,
       { method: 'POST', body: JSON.stringify({ content, branch, base_commit: baseCommit }) }, 90_000);
+  }
+
+  /** An AI-proposed OpenAPI fragment matching changed back-end code; nothing is written. */
+  contractPatch(projectId: string, eventId: string) {
+    return this.request<ContractPatch>(`/projects/${encodeURIComponent(projectId)}/events/${eventId}/contract-patch`,
+      { method: 'POST', body: '{}' }, 190_000);
   }
 
   generate(sourceId: string, versionId: string, target: string) {
