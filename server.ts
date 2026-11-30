@@ -20,6 +20,7 @@ import { registerIdeApi, registerIdeTokenRoutes, type IdeDependencies } from './
 import { registerFrontendRoutes } from './src/server/frontendRoutes';
 import { codeImpactBodyParser, registerCodeImpactRoutes } from './src/server/codeImpactRoutes';
 import { registerRegressionRoutes } from './src/server/regressionRoutes';
+import { registerReleaseGateRoutes } from './src/server/releaseGateRoutes';
 import { registerBugReporting } from './src/server/bugReportingRoutes';
 
 dotenv.config();
@@ -324,6 +325,13 @@ async function startServer() {
         return { status: 503, detail: 'The desktop OS credential helper is unavailable. Start or restart Developer Assistant and retry.' };
       }
     },
+  });
+  registerReleaseGateRoutes(app, {
+    apiUrl: PYTHON_API_URL,
+    internalSecret: INTERNAL_SECRET,
+    getUser: (res) => (res.locals as any).authUser,
+    canReadProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId))),
+    canOperateProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || ['operator', 'admin'].includes(authRoleFor(user, projectId) || ''))),
   });
   registerSchemaDraftRoutes(app, {
     apiUrl: PYTHON_API_URL,
