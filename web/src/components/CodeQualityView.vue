@@ -11,6 +11,7 @@ import { toastMessage } from '../composables/useToasts';
 import { makeRequest } from '../ui/makeRequest';
 import PerformanceSetup from './code-quality/PerformanceSetup.vue';
 import RegressionCheck from './regression/RegressionCheck.vue';
+import ReleaseGate from './release/ReleaseGate.vue';
 import RuleManager from './code-quality/RuleManager.vue';
 import SourcePreview from './code-quality/SourcePreview.vue';
 import DirectoryExclusionTree from './code-quality/DirectoryExclusionTree.vue';
@@ -1186,6 +1187,7 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
       <div v-else-if="activeTab === 'regression'" id="quality-regression-panel" role="tabpanel" aria-labelledby="quality-regression-tab" class="cq-legacy">
         <RegressionCheck @ask-agent="(prompt: string) => emit('askAgent', prompt)" :project-id="selectedProject?.project_id || ''" :candidate-revision-id="selectedProject?.revision_id || ''"
                          :revisions="projects.filter((item) => item.project_id === selectedProject?.project_id)" />
+        <ReleaseGate class="mt-6" :project-id="selectedProject?.project_id || ''" :candidate-commit="selectedProject?.commit_sha || ''" />
       </div>
       <div v-else-if="activeTab === 'performance'" id="quality-performance-panel" role="tabpanel" aria-labelledby="quality-performance-tab" class="cq-legacy">
         <PerformanceSetup :project-id="selectedProject?.project_id || ''" :revision-id="selectedProject?.revision_id || ''" />

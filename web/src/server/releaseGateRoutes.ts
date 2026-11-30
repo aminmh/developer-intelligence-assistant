@@ -65,7 +65,7 @@ export function registerReleaseGateRoutes(app: Express, deps: ReleaseGateDepende
       return res.status(400).json({ detail: 'Name a full candidate commit SHA, an environment and, optionally, a baseline commit SHA.' });
     }
     const query = new URLSearchParams({ candidate, environment, ...(baseline ? { baseline } : {}) });
-    const canStart = deps.canOperateProject(user, req.params.projectId) ? { 'X-Release-Can-Start': 'true' } : {};
+    const canStart: Record<string, string> = deps.canOperateProject(user, req.params.projectId) ? { 'X-Release-Can-Start': 'true' } : {};
     return forward(res, user, `${projectPath(req.params.projectId)}/release-gate?${query}`,
       'The release gate is unavailable.', {}, canStart);
   });
