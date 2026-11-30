@@ -87,7 +87,12 @@ def _symbol_row(row: dict[str, Any]) -> dict[str, Any]:
     return {"symbol_id": row.get("symbol_id"), "canonical_symbol_id": row.get("canonical_symbol_id"),
             "fqn": row.get("fqn", ""), "kind": row.get("kind", ""), "language": row.get("language"),
             "path": row.get("path", ""), "line": row.get("line"), "change": row.get("change"),
-            "revision_id": row.get("revision_id"), "verdict": None, "evidence": []}
+            "revision_id": row.get("revision_id"), "verdict": None, "evidence": [], **_sentry_field(row)}
+
+
+def _sentry_field(row: dict[str, Any]) -> dict[str, Any]:
+    """Recent Sentry issues the impact engine attached to a symbol (Sentry spec clause 31), when any."""
+    return {"sentry_errors": row["sentry_errors"]} if row.get("sentry_errors") else {}
 
 
 def _route_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -110,11 +115,13 @@ def static_evidence(project_id: str, base_revision_id: str, candidate_revision_i
     report["routes"] = [_route_row(row) for row in raw.get("routes", [])]
     report["impacted"] = [{key: row.get(key) for key in ("symbol_id", "canonical_symbol_id", "fqn", "path", "line",
                                                           "depth", "via", "confirmed", "test")}
-                          for row in raw.get("impacted", [])]
+                          | _sentry_field(row) for row in raw.get("impacted", [])]
     report["tests"] = [{key: row.get(key) for key in ("fqn", "path", "line")} for row in raw.get("tests", [])]
     report["impact"] = {key: raw.get(key) for key in ("truncated", "limit_reached", "coverage", "coverage_reasons",
                                                       "unresolved")}
     report["runtime_observed"] = bool((raw.get("runtime") or {}).get("observed"))
+    if raw.get("sentry"):  # whether Sentry evidence was read; the release gate's runtime check reports it
+        report["sentry"] = raw["sentry"]
     if raw.get("coverage") == "unavailable":
         # Failure clause 2: no symbol may read unchanged when the comparison itself failed.
         report["coverage"] = "unavailable"
