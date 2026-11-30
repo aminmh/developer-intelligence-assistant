@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -28,7 +28,11 @@ MAX_SOURCES_PER_PROJECT = 50
 MAX_ATTACHMENTS_PER_PROJECT = 100
 MAX_LISTED_VERSIONS = 100
 MAX_LISTED_EVENTS = 200
-EVENT_KINDS = ("contract", "code")
+# contract/code/draft reach consumers; usage (a consumer's use of the API changed) reaches providers.
+EVENT_KINDS = ("contract", "code", "usage", "draft")
+CONSUMER_EVENT_KINDS = ("contract", "code", "draft")
+PROVIDER_EVENT_KINDS = ("usage",)
+DRAFT_LIFETIME_HOURS = 72
 
 
 class ContractNotFound(LookupError):
@@ -84,6 +88,11 @@ class ContractStore:
                 from_revision_id TEXT, to_revision_id TEXT, max_severity TEXT, summary TEXT NOT NULL,
                 items TEXT NOT NULL, created_at TEXT NOT NULL)""")
             db.execute("CREATE INDEX IF NOT EXISTS contract_change_events_source ON contract_change_events(source_id, seq)")
+            # Added later: who changed what (origin), the consumer a usage event came from, and draft state.
+            columns = {row[1] for row in db.execute("PRAGMA table_info(contract_change_events)")}
+            for column in ("origin", "consumer_project_id", "state"):
+                if column not in columns:
+                    db.execute(f"ALTER TABLE contract_change_events ADD COLUMN {column} TEXT")
             db.execute("""CREATE TABLE IF NOT EXISTS contract_change_acks (
                 event_id TEXT NOT NULL, user_id TEXT NOT NULL, acked_at TEXT NOT NULL, PRIMARY KEY(event_id, user_id))""")
 
@@ -364,8 +373,9 @@ class ContractStore:
     def _event(row: sqlite3.Row, *, with_items: bool = True) -> dict[str, Any]:
         result = {key: row[key] for key in ("seq", "event_id", "source_id", "provider_project_id", "kind",
                                             "from_version_id", "to_version_id", "from_revision_id", "to_revision_id",
-                                            "max_severity", "created_at")}
+                                            "max_severity", "created_at", "consumer_project_id", "state")}
         result["summary"] = _load(row["summary"], {})
+        result["origin"] = _load(row["origin"], None)
         if with_items:
             result["items"] = _load(row["items"], [])
         return result
@@ -373,17 +383,35 @@ class ContractStore:
     def record_event(self, source_id: str, provider_project_id: str, kind: str, items: list[dict[str, Any]], *,
                      max_severity: str | None, summary: dict[str, int], from_version_id: str | None = None,
                      to_version_id: str | None = None, from_revision_id: str | None = None,
-                     to_revision_id: str | None = None) -> dict[str, Any]:
+                     to_revision_id: str | None = None, origin: dict[str, Any] | None = None,
+                     consumer_project_id: str | None = None) -> dict[str, Any]:
+        """Store one change event. A draft replaces the same author's open draft for the source."""
         if kind not in EVENT_KINDS:
-            raise ValueError("kind must be contract or code.")
+            raise ValueError("kind must be contract, code, usage, or draft.")
+        if kind == "usage" and not consumer_project_id:
+            raise ValueError("A usage event names the consumer project it came from.")
         event_id = "ce_" + uuid4().hex
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            if kind == "draft":
+                author = (origin or {}).get("author_id")
+                for row in db.execute("""SELECT event_id, origin FROM contract_change_events
+                                         WHERE source_id=? AND kind='draft' AND state='open'""", (source_id,)).fetchall():
+                    if (_load(row["origin"], {}) or {}).get("author_id") == author:
+                        db.execute("UPDATE contract_change_events SET state='superseded' WHERE event_id=?",
+                                   (row["event_id"],))
+            elif kind == "contract":
+                # A committed version settles every open draft of this contract.
+                db.execute("""UPDATE contract_change_events SET state='closed'
+                              WHERE source_id=? AND kind='draft' AND state='open'""", (source_id,))
             db.execute("""INSERT INTO contract_change_events(event_id, source_id, provider_project_id, kind,
                           from_version_id, to_version_id, from_revision_id, to_revision_id, max_severity, summary,
-                          items, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                          items, created_at, origin, consumer_project_id, state)
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                        (event_id, source_id, provider_project_id, kind, from_version_id, to_version_id,
-                        from_revision_id, to_revision_id, max_severity, json.dumps(summary), json.dumps(items), _now()))
+                        from_revision_id, to_revision_id, max_severity, json.dumps(summary), json.dumps(items), _now(),
+                        json.dumps(origin) if origin else None, consumer_project_id,
+                        "open" if kind == "draft" else None))
             row = db.execute("SELECT * FROM contract_change_events WHERE event_id=?", (event_id,)).fetchone()
         return self._event(row)
 
@@ -394,16 +422,24 @@ class ContractStore:
             raise ContractNotFound("No such contract change.")
         return self._event(row)
 
-    def list_events(self, source_ids: list[str], *, after_seq: int = 0, limit: int = MAX_LISTED_EVENTS,
-                    with_items: bool = False) -> list[dict[str, Any]]:
-        """Events of the given sources with ``seq`` above ``after_seq``, newest first."""
-        if not source_ids:
+    def list_events(self, source_ids: list[str], *, kinds: tuple[str, ...] = EVENT_KINDS, after_seq: int = 0,
+                    limit: int = MAX_LISTED_EVENTS, with_items: bool = False) -> list[dict[str, Any]]:
+        """Events of the given sources and kinds with ``seq`` above ``after_seq``, newest first.
+
+        Drafts are listed only while open and younger than ``DRAFT_LIFETIME_HOURS``.
+        """
+        if not source_ids or not kinds:
             return []
         marks = ",".join("?" for _ in source_ids)
+        kind_marks = ",".join("?" for _ in kinds)
+        draft_cutoff = (datetime.now(timezone.utc) - timedelta(hours=DRAFT_LIFETIME_HOURS)).isoformat(timespec="seconds")
         with self._connect() as db:
-            rows = db.execute(f"""SELECT * FROM contract_change_events WHERE source_id IN ({marks}) AND seq>?
+            rows = db.execute(f"""SELECT * FROM contract_change_events WHERE source_id IN ({marks})
+                                  AND kind IN ({kind_marks}) AND seq>?
+                                  AND (kind!='draft' OR (state='open' AND created_at>?))
                                   ORDER BY seq DESC LIMIT ?""",
-                              (*source_ids, after_seq, max(1, min(limit, MAX_LISTED_EVENTS)))).fetchall()
+                              (*source_ids, *kinds, after_seq, draft_cutoff,
+                               max(1, min(limit, MAX_LISTED_EVENTS)))).fetchall()
         return [self._event(row, with_items=with_items) for row in rows]
 
     def acknowledge(self, event_id: str, user_id: str) -> None:

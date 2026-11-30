@@ -22,11 +22,11 @@ from pathlib import Path
 from typing import Any
 
 from projects.frontend.parsing import (
-    GRAMMARS, Parsed, build_url, call_arguments, call_name, enclosing_symbol, field, object_keys, object_pairs,
+    GRAMMARS, Parsed, build_address, build_url, call_arguments, call_name, enclosing_symbol, field, object_keys, object_pairs,
     parse_file, string_value, text, unwrap, walk,
 )
 
-EXTRACTOR_VERSION = 8
+EXTRACTOR_VERSION = 9
 MAX_FILES = 5000
 MAX_FILE_BYTES = 1_000_000
 MAX_ITEMS = 5000
@@ -253,6 +253,51 @@ def _http_call(node: Any, parsed: Parsed, facts: _File) -> None:
     })
 
 
+def _class_fields(parsed: Parsed, facts: _File) -> None:
+    """Class fields that hold address text, so calls that read them resolve.
+
+    ``static readonly GetOrderPath = '/api/orders/{id}'`` is stored as ``OrderService.GetOrderPath`` (how
+    generated ng-openapi-gen services refer to it) and ``baseUrl = API + '/orders/'`` as ``this.baseUrl``.
+    A part that cannot be read (another file's constant) stays a ``{placeholder}``.
+    """
+    for node in walk(parsed.root):
+        if node.type != "class_declaration" or field(node, "name") is None or field(node, "body") is None:
+            continue
+        class_name = text(field(node, "name"), parsed.source)
+        for member in field(node, "body").named_children:
+            name, value = field(member, "name"), field(member, "value")
+            if member.type != "public_field_definition" or name is None or value is None:
+                continue
+            if unwrap(value).type not in ("string", "template_string", "binary_expression", "member_expression",
+                                          "identifier"):
+                continue
+            address = build_address(value, parsed.source, facts.constants)
+            if "/" not in address:
+                continue
+            static = any(child.type == "static" for child in member.children)
+            facts.constants[f"{class_name}.{text(name, parsed.source)}" if static else f"this.{text(name, parsed.source)}"] = address
+
+
+def _request_builder(node: Any, parsed: Parsed, facts: _File) -> None:
+    """``new RequestBuilder(this.rootUrl, OrderService.GetOrderPath, 'get')``: a call in an ng-openapi-gen service."""
+    constructor = field(node, "constructor")
+    if constructor is None or text(constructor, parsed.source) != "RequestBuilder":
+        return
+    arguments = call_arguments(node)
+    method = string_value(unwrap(arguments[2]), parsed.source) if len(arguments) >= 3 else None
+    if not method or method.lower() not in HTTP_METHODS:
+        return
+    url, query, _complete = build_url(unwrap(arguments[1]), parsed.source, facts.constants)
+    facts.http_calls.append({
+        "method": method.upper(), "url": url, "raw": text(arguments[1], parsed.source)[:200],
+        "file": facts.path, "line": parsed.line(node), "symbol": enclosing_symbol(node, parsed.source),
+        "client": "RequestBuilder",
+        # Parameters and the body are added later through rb.query()/rb.body(); they are not read here.
+        "query": query, "query_complete": False,
+        "has_body": method.lower() in ("post", "put", "patch"), "body_keys": None, "body_complete": False,
+    })
+
+
 def _model(node: Any, parsed: Parsed, facts: _File) -> None:
     """A TypeScript interface or object type alias: the shape the front end expects from the API."""
     name_node = field(node, "name")
@@ -388,6 +433,7 @@ def _jsx_names(node: Any, parsed: Parsed) -> list[str]:
 
 def _scan(parsed: Parsed, facts: _File, framework: str) -> None:
     _collect_imports(parsed, facts)
+    _class_fields(parsed, facts)
     seen_arrays: set[int] = set()
     uses_zustand = any("zustand" in specifier for specifier in facts.imports)
     for node in walk(parsed.root):
@@ -414,6 +460,8 @@ def _scan(parsed: Parsed, facts: _File, framework: str) -> None:
                 arguments = call_arguments(node)
                 label = owner or (string_value(arguments[0], parsed.source) if arguments else None) or name
                 facts.stores.append({"name": label, "kind": store_kind, "file": facts.path, "line": parsed.line(node)})
+        elif kind == "new_expression" and framework == "angular":
+            _request_builder(node, parsed, facts)
         elif kind == "new_expression" and text(node, parsed.source).startswith("new Vuex.Store"):
             owner = enclosing_symbol(node, parsed.source).split(".")[0]
             facts.stores.append({"name": owner or "store", "kind": "store", "file": facts.path, "line": parsed.line(node)})

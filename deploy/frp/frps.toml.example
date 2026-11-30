@@ -1,0 +1,27 @@
+# frps on YOUR public server: the self-hosted replacement for the Cloudflare quick tunnel.
+# Decision: .archcore/frontend-assist/only-the-ide-api-is-exposed-through-a-gateway.adr.md
+#
+#   IDE ──HTTPS──▶ Caddy :443 ──▶ frps vhost 127.0.0.1:8080 ◀── frpc (outbound from the laptop) ──▶ IDE gateway :3080
+#
+# Copy to /etc/frp/frps.toml, set auth.token to a long random value (openssl rand -hex 32), and keep it private.
+# Open only 443 (Caddy) and 7000 (frpc control) in the firewall; 8080 stays on loopback.
+
+bindAddr = "0.0.0.0"
+bindPort = 7000
+
+auth.method = "token"
+auth.token = "CHANGE-ME-openssl-rand-hex-32"
+
+# Every frpc must connect over TLS.
+transport.tls.force = true
+
+# HTTP virtual hosts, reachable only through Caddy on the same machine (it adds TLS).
+proxyBindAddr = "127.0.0.1"
+vhostHTTPPort = 8080
+
+# No raw TCP/UDP ports may be opened by clients: only the HTTP proxy above.
+allowPorts = []
+
+# frps dashboard off; logs to stdout for systemd/journald.
+log.to = "console"
+log.level = "info"

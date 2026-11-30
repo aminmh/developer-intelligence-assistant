@@ -8,7 +8,7 @@ import { RAGService } from './src/server/rag';
 import { UploadedFile } from './src/types';
 import { openDocument, complete as completeDockerfile, format as formatDockerfile, closeSession as closeDockerfileSession, closeAllSessions, bridgeStatus } from './src/server/dockerfileLanguageBridge';
 import { installOidcAuth, authRoleFor, authIsGlobalAdmin, authCanRunRuntimeSetup, authProjectsFor, authRemoveProjectMemberships,
-  authCreateIdeToken, authListIdeTokens, authRevokeIdeToken, authUserForIdeToken } from './src/server/oidcAuth';
+  authCreateIdeToken, authIssueTeammateToken, authListIdeTokens, authRevokeIdeToken, authUserForIdeToken } from './src/server/oidcAuth';
 import { registerDataAdminRoutes } from './src/server/dataAdminRoutes';
 import { createCredentialHelper, registerCodeQualityRoutes } from './src/server/codeQualityRoutes';
 import { registerSentryRoutes } from './src/server/sentryRoutes';
@@ -17,6 +17,7 @@ import { registerSchemaDraftRoutes } from './src/server/schemaDraftRoutes';
 import { registerRuntimeSchemaRoutes } from './src/server/runtimeSchemaRoutes';
 import { registerContractRoutes } from './src/server/contractRoutes';
 import { registerIdeApi, registerIdeTokenRoutes, type IdeDependencies } from './src/server/ideRoutes';
+import { registerGitLabWebhook, type GitTarget } from './src/server/gitWebhookRoutes';
 import { registerFrontendRoutes } from './src/server/frontendRoutes';
 import { codeImpactBodyParser, registerCodeImpactRoutes } from './src/server/codeImpactRoutes';
 import { registerRegressionRoutes } from './src/server/regressionRoutes';
@@ -284,13 +285,26 @@ async function startServer() {
     internalSecret: INTERNAL_SECRET,
     webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000',
     userForToken: (authorization) => authUserForIdeToken(authorization),
-    canAccessProject: (user, projectId) => Boolean(authIsGlobalAdmin(user) || authRoleFor(user, projectId)),
+    // A teammate token reads only its own projects, and only while its issuer can still access them.
+    canAccessProject: (user, projectId) => {
+      const member = (who: { sub: string }) => Boolean(authIsGlobalAdmin(who) || authRoleFor(who, projectId));
+      return user.issued_by ? Boolean(user.projects?.includes(projectId)) && member(user.issued_by) : member(user);
+    },
+    canManageProject: (user, projectId) => Boolean(authIsGlobalAdmin(user) || authRoleFor(user, projectId) === 'admin'),
+    // Teammate tokens are refused by the draft routes themselves; this is the owner's own role.
+    canOperateProject: (user, projectId) => Boolean(authIsGlobalAdmin(user)
+      || ['operator', 'admin'].includes(authRoleFor(user, projectId) || '')),
+    issueTeammateToken: (issuer, teammate, projects) => authIssueTeammateToken(issuer, teammate, projects),
     getUser: (res) => (res.locals as any).authUser,
     createToken: (user, name) => authCreateIdeToken(user, name),
     listTokens: (user) => authListIdeTokens(user),
     revokeToken: (user, tokenId) => authRevokeIdeToken(user, tokenId),
   };
   registerIdeApi(app, ide);
+  // Git webhooks carry no session; the code quality routes (registered later) provide the shared sync.
+  const gitSync: { run?: (target: GitTarget, pushedBy?: string) => Promise<boolean> } = {};
+  registerGitLabWebhook(app, { apiUrl: PYTHON_API_URL, internalSecret: INTERNAL_SECRET,
+    syncGitTarget: async (target, pushedBy) => (gitSync.run ? gitSync.run(target, pushedBy) : false) });
   installOidcAuth(app);
   const bugReporter = registerBugReporting(app, PYTHON_API_URL, INTERNAL_SECRET, res => Boolean(res.locals.authUser && authIsGlobalAdmin(res.locals.authUser)));
   process.on('uncaughtExceptionMonitor', error => bugReporter.capture(error, 'process'));
@@ -579,7 +593,7 @@ async function startServer() {
     canOperateProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user as any) || ['operator', 'admin'].includes(authRoleFor(user as any, projectId) || ''))),
   });
 
-  registerCodeQualityRoutes(app, {
+  gitSync.run = registerCodeQualityRoutes(app, {
     apiUrl: PYTHON_API_URL,
     internalSecret: INTERNAL_SECRET,
     helperUrl: process.env.RUNTIME_HELPER_URL || 'http://127.0.0.1:47831',
@@ -589,7 +603,7 @@ async function startServer() {
     canManageProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId) === 'admin')),
     canOperateProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || ['operator', 'admin'].includes(authRoleFor(user, projectId) || ''))),
     isGlobalAdmin: (user) => Boolean(user && authIsGlobalAdmin(user)),
-  });
+  }).syncGitTarget;
 
   registerSentryRoutes(app, {
     apiUrl: PYTHON_API_URL,

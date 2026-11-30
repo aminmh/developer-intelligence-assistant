@@ -177,11 +177,28 @@ Explore Angular, React, and Vue projects alongside their back-end APIs:
 - **Conformance and impact:** compare front-end calls and back-end routes with a contract, review live route and status-code observations, and see which front-end code a contract change affects.
 - **Code generation:** generate TypeScript models, Angular services, React hooks, Vue composables, and mock handlers from a contract.
 - **Live browser views:** inspect reported screen views and related requests when browser telemetry is configured; the supplied relay is available for Laravel.
+- **API change alerts in VS Code:** see the next section.
 
 To get started, upload or sync and index a front-end project in **Knowledge Base**, add and attach its
 API contract under **API contracts**, then open **UI map** or the contract's checks and generation panels.
 Static analysis depends on what the index can resolve. Runtime contract checks compare observed routes
 and status codes; they do not compare response bodies.
+
+### API change alerts in VS Code
+
+When the back end changes an API, the front-end developers who use it find out right away, in their editor, even on another network.
+
+- **What counts as a change:**
+  - **Contract changes:** a field, type, required parameter or operation changes in the OpenAPI file.
+  - **Code changes behind an unchanged contract:** the changed code is followed through the code graph, and through identifiers it shares with route handlers, to the endpoints that use it. An AI model then reads the diff and each endpoint's contract, and says what changes for consumers. AI findings are warnings, never errors. Without a model, the affected endpoints are still listed.
+- **Who changed what, where, when:** every alert names the author, branch, commit and time.
+- **In the editor** (`ide/vscode/`): a notification, an **API changes** panel, a warning on each line of front-end code that calls the changed endpoint, and quick fixes to see the change, acknowledge it, or regenerate the typed client.
+- **Both directions:** back-end developers hear when a front-end commit calls something the contract lacks, relies on a deprecated operation, or stops using one.
+- **Drafts:** saving an uncommitted contract change shows its author what it would break. **Warn consumers** shares it as a draft alert, which closes when the change is committed.
+- **Automatic:** `just install-index-hook <checkout> <project-id>` indexes each commit in the background. A GitLab push webhook can do the same for the whole team.
+- **Developers outside your network:** run `just ide-gateway`, which exposes only the extension's API, behind a Cloudflare quick tunnel or your own frp server (`just ide-tunnel-frp`). Then give each developer a read-only **teammate token**.
+
+Step-by-step setup, for both the host and an outside developer: [API Change Alerts in VS Code](https://github.com/aminmh/developer-intelligence-assistant/wiki/API-Change-Alerts-in-VS-Code) (wiki).
 
 ### Code Quality assessment
 
@@ -384,6 +401,10 @@ api/                # Python service + in-image PHP CLI, shared docker-compose, 
   Python-Service/php/lsp/   # Phpactor + PHPStan toolchain (LSP validation of LLM-generated PHP)
   Python-Service/scripts/  # generate_domain_dictionary.py (rebuilds the typo-correction dictionary; runs automatically after code indexing)
 web/                # Node/Express server + Vue frontend
+  scripts/ide-gateway.mjs   # Exposes only the IDE extension API outside your network
+ide/vscode/         # VS Code extension: API change alerts, drafts, regenerate-client quick fix
+deploy/frp/         # Example frps, frpc and Caddy configuration for a self-hosted tunnel
+docs/github-wiki/   # Wiki pages kept with the code (published to the GitHub wiki by publish.sh)
 ```
 
 ## Configuration

@@ -47,7 +47,9 @@ export function createCredentialHelper(dependencies: { helperUrl: string; webOri
   return { helperAuthorization, callCredentialHelper };
 }
 
-export function registerCodeQualityRoutes(app: Express, dependencies: RouteDependencies) {
+export function registerCodeQualityRoutes(app: Express, dependencies: RouteDependencies): {
+  syncGitTarget: (target: { project_id: string; user_id: string; credential_id: string; branch?: string }, pushedBy?: string) => Promise<boolean>;
+} {
   const userFor = (res: Response) => dependencies.getUser(res);
   const authenticated = (res: Response) => {
     const user = userFor(res);
@@ -220,7 +222,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
   // Fetch the branch with the saved token (from the desktop helper) and sync it as the configuring user.
   // The webhook and the scheduled reconcile share this; neither trusts a pushed commit on its own.
   type GitTarget = { project_id: string; user_id: string; credential_id: string; branch?: string };
-  const syncGitTarget = async (target: GitTarget): Promise<boolean> => {
+  const syncGitTarget = async (target: GitTarget, pushedBy?: string): Promise<boolean> => {
     const credentialStatus = await callGitCredentialHelper(target.project_id, target.credential_id,
       'code-quality-github-manage', 'POST', { action: 'status' });
     if (!credentialStatus.response.ok) return false;
@@ -231,7 +233,8 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
       token = credential.data.token;
     }
     const sync = await forward(`/telemetry/git/projects/${encodeURIComponent(target.project_id)}/sync`,
-      { sub: target.user_id }, { method: 'POST', body: JSON.stringify(token ? { token } : {}) });
+      { sub: target.user_id }, { method: 'POST', body: JSON.stringify({ ...(token ? { token } : {}),
+        ...(pushedBy ? { pushed_by: pushedBy } : {}) }) });
     return sync.ok;
   };
   const runScheduledGitReconcile = async () => {
@@ -1116,4 +1119,5 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
       return await reply(res, await forward(path, user, { method: 'POST', body: JSON.stringify(req.body) }), 'Rule preview could not complete. Retry.');
     } catch { return res.status(502).json({ detail: 'Rule preview could not complete. Check the project revision and retry.' }); }
   });
+  return { syncGitTarget };
 }

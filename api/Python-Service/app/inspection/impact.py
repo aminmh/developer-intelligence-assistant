@@ -200,6 +200,17 @@ def analyze_revisions(query: Any, head: RevisionRef, base: RevisionRef, *, head_
     kinds = {**{sid: "modified" for sid in modified}, **{sid: "added" for sid in added},
              **{sid: "removed" for sid in removed}}
     head_rows = query.resolve_by_symbol_ids(head.collection, [*modified, *added])
+    # Edits outside every function (properties, attributes, constants, fields) change the type that holds
+    # them: its class becomes a changed symbol too, so code that uses the type is walked.
+    try:
+        owners = member_change_owners(head_archive(), base_archive(), head_definitions)
+    except Exception:  # noqa: BLE001 — function-level changes still stand
+        owners = []
+    known = {row.get("fqn") for row in head_rows}
+    for owner in owners:
+        if owner not in known:
+            head_rows.extend(row for row in query.resolve_by_fqn(head.collection, owner) if row.get("fqn") == owner)
+            known.add(owner)
     base_rows = query.resolve_by_symbol_ids(base.collection, removed)
     head_changed = {_symbol_id(row): row for row in head_rows}
     base_changed = {_symbol_id(row): row for row in base_rows}
@@ -207,6 +218,38 @@ def analyze_revisions(query: Any, head: RevisionRef, base: RevisionRef, *, head_
                          + [_changed_row(row, "removed", base) for row in base_rows])
     walks = [(head, head_changed)] + ([(base, base_changed)] if base_changed else [])
     return _run(query, report, walks, static_routes, time_limit, clock)
+
+
+def member_change_owners(head_archive: bytes, base_archive: bytes, head_definitions: dict[str, dict]) -> list[str]:
+    """Owners (``Class`` of ``Class::member``) of files whose changed lines fall outside every definition.
+
+    Language-neutral: it needs only the files' text and the definitions' line ranges.
+    """
+    import difflib
+    import zipfile
+    from io import BytesIO
+
+    by_file: dict[str, list[dict]] = {}
+    for symbol_id, definition in head_definitions.items():
+        by_file.setdefault(definition["file"], []).append({**definition, "fqn": definition.get("fqn") or symbol_id})
+    owners: set[str] = set()
+    with zipfile.ZipFile(BytesIO(head_archive)) as head, zipfile.ZipFile(BytesIO(base_archive)) as base:
+        base_crc = {info.filename: info.CRC for info in base.infolist()}
+        for info in head.infolist():
+            definitions = by_file.get(info.filename)
+            if not definitions or base_crc.get(info.filename) in (None, info.CRC):
+                continue
+            new = head.read(info.filename).decode("utf-8", errors="replace").splitlines()
+            old = base.read(info.filename).decode("utf-8", errors="replace").splitlines()
+            changed: set[int] = set()
+            for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+                if tag != "equal":
+                    changed.update(range(j1 + 1, max(j2, j1 + 1) + 1))   # 1-based head lines (a deletion marks its spot)
+            inside = {line for d in definitions for line in range(d["line"], max(d["line"], d["end_line"]) + 1)}
+            if changed - inside:
+                names = [d.get("fqn") or "" for d in definitions]
+                owners.update(name.rsplit("::", 1)[0] for name in names if "::" in name)
+    return sorted(owners)
 
 
 # --- walk -------------------------------------------------------------------------------------------

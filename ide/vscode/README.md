@@ -1,0 +1,50 @@
+# Developer Assistant: API change alerts (VS Code)
+
+Warns developers in the editor when the other side of an API contract changes in a way that affects them:
+
+- front-end developers about back-end contract changes, code drift and shared drafts;
+- back-end developers about front-end usage changes.
+Spec: `.archcore/frontend-assist/contract-change-notifications.spec.md`.
+
+## Try it
+
+1. Start the stack (`just api-up`, `just web-up-dev`) and open http://localhost:3000 → **Settings → IDE extension** → **Create token**. Copy it.
+2. Open this folder (`ide/vscode`) in VS Code, run `npm install` once, then press **F5** ("Run Developer Assistant extension").
+3. In the new window, open your front-end project, run **Developer Assistant: Sign in**, and paste the token.
+4. The project is matched by its Git remote: GitHub, or any other host such as a self-hosted GitLab, if a Git source is configured for it. If it is not matched, run **Developer Assistant: Choose projects** and enter the project ID.
+
+The front-end project must be attached to a contract as a **consumer** (Knowledge base → API contracts) and indexed, so warnings can point at the calling lines.
+
+## What you get
+
+- A notification for each breaking or risky change (setting `developerAssistant.notifyOn`).
+- Problems-panel errors and warnings on the lines that call a changed operation, re-found after local edits.
+- The **API changes** side panel: changes → operations → calls in this workspace.
+- Quick fixes: regenerate the typed client (`developerAssistant.generatedClient.*`), show details, acknowledge.
+
+- Who changed what: each change shows its author, branch, commit and time, plus a timeline in its details.
+- **Back-end developers** get these extras:
+  - **Usage changes:** when a consumer's new commit calls an endpoint, method, body property or query parameter the contract lacks, or starts depending on a deprecated operation, you get a warning at the handler that serves it.
+  - **Draft check:** saving the contract file of a project you serve (a repository-path contract) checks it against the committed version, without sharing anything. You see which consumer calls it would affect. **Warn consumers** sends it to them as a draft, and the draft closes when you commit. You can also run **Check Contract Draft Against Consumers**. Settings: `developerAssistant.drafts.checkOnSave`, `developerAssistant.drafts.notify`.
+
+## Keep alerts automatic
+
+Changes are noticed when a commit is indexed. Run this once per checkout, in the Developer Assistant folder:
+
+```bash
+just install-index-hook ~/Projects/my-api my-api --configure-credentials
+```
+
+Every commit, merge and rebase is then indexed in the background. Progress is logged to `.git/developer-assistant-index.log`. Undo it with `just uninstall-index-hook ~/Projects/my-api`.
+
+## Outside your network
+
+Run `just ide-gateway`, which exposes only the IDE API. Then publish it with one of these:
+- a Cloudflare quick tunnel;
+- your own frp server, using `deploy/frp/` and `just ide-tunnel-frp`.
+
+Give outside developers a teammate token, and set `developerAssistant.serverUrl` to the public address. The full walkthrough is in the wiki: [API Change Alerts in VS Code](https://github.com/aminmh/developer-intelligence-assistant/wiki/API-Change-Alerts-in-VS-Code) (source: `docs/github-wiki/`). Draft checks send the whole contract file, so they work on the local network: the gateway caps requests at 64 KB.
+
+## Develop
+
+`npm test` compiles and runs the unit tests. `npm run package` builds a `.vsix` (needs `@vscode/vsce`).

@@ -326,3 +326,20 @@ def test_http_routes_are_scoped_to_consumers(service, monkeypatch):
     assert client.get("/contracts/projects/web/events", params={"user_id": "dev-1"}).json()["events"][0]["acknowledged"]
     assert client.get("/contracts/events/stream").status_code == 400
     assert TestClient(app).get("/contracts/projects/web/events").status_code == 401
+
+
+def test_long_poll_waits_for_a_change_and_times_out_without_one():
+    async def run():
+        with change_events.ChangeWaiter(["web"]) as waiter:
+            loop = asyncio.get_running_loop()
+            loop.call_later(0.05, lambda: change_events.publish_change(
+                {"seq": 9, "event_id": "ce_9", "items": []}, ["web"]))
+            woke = await waiter.wait(2)
+        with change_events.ChangeWaiter(["web"]) as idle:
+            change_events.publish_change({"seq": 10, "event_id": "ce_10", "items": []}, ["other"])
+            timed_out = not await idle.wait(0.1)
+        return woke, timed_out
+
+    woke, timed_out = asyncio.run(run())
+    assert woke and timed_out
+    assert change_events.subscriber_count() == 0

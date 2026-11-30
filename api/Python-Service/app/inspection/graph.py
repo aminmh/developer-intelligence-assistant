@@ -228,14 +228,21 @@ def node_key(kind: str, fqn: str, name: str | None = None) -> str:
 # Node upserts, reference/call edges and every inspection query match Symbol by id;
 # without this index each lookup scans every Symbol node.
 _SYMBOL_INDEX_CYPHER = "CREATE RANGE INDEX symbol_id IF NOT EXISTS FOR (n:Symbol) ON (n.id)"
+# Runtime aggregation (symbols, calls, routes, tables) and call tracing match Symbol by
+# {collection, symbol_id}. Unindexed, each row of a runtime write scanned every Symbol node
+# (~30 ms per row at 70k symbols), so one aggregation pass held the job loop for minutes.
+_SYMBOL_RUNTIME_INDEX_CYPHER = (
+    "CREATE RANGE INDEX symbol_collection_symbol_id IF NOT EXISTS FOR (n:Symbol) ON (n.collection, n.symbol_id)")
+_SYMBOL_INDEX_STATEMENTS = (_SYMBOL_INDEX_CYPHER, _SYMBOL_RUNTIME_INDEX_CYPHER)
 
 
 def _ensure_symbol_index(store: Any) -> None:
-    """Create the Symbol id index. Best-effort: graph writes still work without it."""
-    try:
-        store.structured_query(_SYMBOL_INDEX_CYPHER, param_map={})
-    except Exception as exc:  # noqa: BLE001 — a missing index only slows lookups
-        get_exception_logger().warning("Symbol graph: id index could not be created: %s", exc)
+    """Create the Symbol lookup indexes. Best-effort: graph writes still work without them."""
+    for statement in _SYMBOL_INDEX_STATEMENTS:
+        try:
+            store.structured_query(statement, param_map={})
+        except Exception as exc:  # noqa: BLE001 — a missing index only slows lookups
+            get_exception_logger().warning("Symbol graph: index could not be created: %s", exc)
 
 
 def migrate_legacy_labels(store: Any) -> int:

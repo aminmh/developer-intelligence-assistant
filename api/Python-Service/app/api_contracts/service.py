@@ -30,6 +30,7 @@ log = logging.getLogger(__name__)
 _NAME = re.compile(r"^[^\x00-\x1f\x7f]{1,120}$")
 _CONTRACT_SUFFIXES = (".json", ".yaml", ".yml")
 MIN_REFRESH_MINUTES = 15
+MAX_DRAFT_BYTES = 2 * 1024 * 1024
 MAX_REFRESH_MINUTES = 7 * 24 * 60
 _IGNORED_TOP_LEVEL = {"__MACOSX", ".DS_Store"}
 
@@ -197,11 +198,20 @@ class ContractService:
         handled = 0
         try:
             sources = self.store.list_sources(project_id=project_id, kind="repo_path")
-            provides = [row for row in self.store.list_attachments(project_id=project_id) if row["role"] == "provider"]
-            if not sources and not provides:
+            attachments = self.store.list_attachments(project_id=project_id)
+            provides = [row for row in attachments if row["role"] == "provider"]
+            consumes = [row for row in attachments if row["role"] == "consumer"]
+            if not sources and not provides and not consumes:
                 return 0
             revision = self.registry.get(project_id, source_ref)
             if revision.get("state") != "ready" or revision.get("source_kind") == "working_tree":
+                return 0
+            if consumes:
+                try:
+                    self.detect_usage_drift(project_id, revision)
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("contract_usage_drift_failed project=%s error_type=%s", project_id, type(exc).__name__)
+            if not sources and not provides:
                 return 0
             for source in sources:
                 try:
@@ -431,18 +441,45 @@ class ContractService:
         return [row for row in self.store.list_attachments(source_id=source_id) if row["role"] == "consumer"
                 and (not following_only or row["mode"] == "follow_latest")]
 
-    def _emit(self, source: dict[str, Any], kind: str, items: list[dict[str, Any]], **refs: Any) -> dict[str, Any] | None:
-        """Store a change event and push it to following consumers when it can affect them."""
+    def _providers(self, source: dict[str, Any]) -> set[str]:
+        """Projects that serve the contract: its provider attachments and the project that owns the source."""
+        return {row["project_id"] for row in self.store.list_attachments(source_id=source["source_id"])
+                if row["role"] == "provider"} | {source["project_id"]}
+
+    def _origin(self, project_id: str, revision_id: str | None) -> dict[str, Any] | None:
+        """Who made the revision that caused an event, when, and on which branch (from its commit metadata)."""
+        if not revision_id:
+            return None
+        try:
+            revision = self.registry.get_by_revision_id(project_id, revision_id)
+        except Exception:  # noqa: BLE001 — origin is descriptive; an event never fails over it
+            return None
+        if not revision:
+            return None
+        return {**(revision.get("commit") or {}), "commit_sha": revision.get("commit_sha"),
+                "project_id": project_id, "revision_id": revision_id, "indexed_at": revision.get("updated_at")}
+
+    def _emit(self, source: dict[str, Any], kind: str, items: list[dict[str, Any]], *,
+              origin_project_id: str | None = None, origin: dict[str, Any] | None = None,
+              **refs: Any) -> dict[str, Any] | None:
+        """Store a change event and push it to whoever it can affect.
+
+        Usage events go to the contract's providers; every other kind to its following consumers.
+        """
         from api_contracts.breaking import max_severity, summarize
         from api_contracts.events import publish_change
 
         if not items:
             return None
+        if origin is None:
+            origin = self._origin(origin_project_id or source["project_id"], refs.get("to_revision_id"))
         severity = max_severity(items)
         event = self.store.record_event(source["source_id"], source["project_id"], kind, items,
-                                        max_severity=severity, summary=summarize(items), **refs)
+                                        max_severity=severity, summary=summarize(items), origin=origin, **refs)
         if severity in ("breaking", "risky"):
-            publish_change(event, {row["project_id"] for row in self._consumers(source["source_id"], following_only=True)})
+            recipients = (self._providers(source) if kind == "usage" else
+                          {row["project_id"] for row in self._consumers(source["source_id"], following_only=True)})
+            publish_change(event, recipients)
         return event
 
     def _emit_contract_change(self, source: dict[str, Any], previous: dict[str, Any], version: dict[str, Any],
@@ -467,7 +504,32 @@ class ContractService:
                 return row
         return None
 
-    def detect_code_drift(self, project_id: str, revision: dict[str, Any], *, routes_loader: Any = None) -> list[dict[str, Any]]:
+    def _with_ai_review(self, project_id: str, previous: dict[str, Any], revision: dict[str, Any],
+                        model: dict[str, Any], old_root: Path, new_root: Path, items: list[dict[str, Any]],
+                        ai_review: Any, routes: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+        """Add graph-found, AI-reviewed items; they replace the coarser handler-changed signal per operation."""
+        from api_contracts.ai_drift import inferred_items
+        from api_contracts.breaking import MAX_ITEMS
+
+        try:
+            if ai_review is None:
+                inferred = inferred_items(project_id, previous["revision_id"], revision["revision_id"], model,
+                                          old_root, new_root, routes=routes)
+            else:
+                inferred = ai_review(project_id, previous["revision_id"], revision["revision_id"], model,
+                                     old_root, new_root)
+        except Exception as exc:  # noqa: BLE001 — the deterministic items still stand
+            log.warning("contract_ai_drift_failed project=%s error_type=%s", project_id, type(exc).__name__)
+            return items
+        covered = {item["operation"] for item in inferred}
+        kept = [item for item in items
+                if not (item["code"] == "handler_changed_contract_unchanged" and item["operation"] in covered)]
+        order = {"breaking": 0, "risky": 1, "safe": 2}
+        return sorted([*kept, *inferred], key=lambda item: (order[item["severity"]], item["operation"] or "",
+                                                            item["code"]))[:MAX_ITEMS]
+
+    def detect_code_drift(self, project_id: str, revision: dict[str, Any], *, routes_loader: Any = None,
+                          ai_review: Any = None) -> list[dict[str, Any]]:
         """Compare a provider revision's routes and handlers with its previous revision; emit one event per contract."""
         from api_contracts.code_drift import changed_handlers, drift_items
 
@@ -483,9 +545,9 @@ class ContractService:
         new_routes = routes_loader(project_id, revision["revision_id"])
         if not new_routes.get("framework"):
             return []
+        both = bool(old_routes.get("root") and new_routes.get("root"))
         changed = (changed_handlers(Path(old_routes["root"]), Path(new_routes["root"]), new_routes["routes"],
-                                    new_routes["framework"])
-                   if old_routes.get("root") and new_routes.get("root") else set())
+                                    new_routes["framework"]) if both else set())
         events = []
         for source_id in sorted(source_ids):
             source = self.store.get_source(source_id)
@@ -499,8 +561,49 @@ class ContractService:
                 contract_changed = before.get("version_id") != after.get("version_id")
             items = drift_items(old_routes, new_routes, version["model"], changed_files=changed,
                                 contract_changed=contract_changed)
+            if both and not contract_changed:
+                items = self._with_ai_review(project_id, previous, revision, version["model"],
+                                             Path(old_routes["root"]), Path(new_routes["root"]), items, ai_review,
+                                             new_routes["routes"])
             event = self._emit(source, "code", items, to_version_id=version["version_id"],
                                from_revision_id=previous["revision_id"], to_revision_id=revision["revision_id"])
+            if event:
+                events.append(event)
+        return events
+
+    def detect_usage_drift(self, project_id: str, revision: dict[str, Any], *,
+                           ui_map_loader: Any = None) -> list[dict[str, Any]]:
+        """Compare a consumer revision's use of each contract it consumes with its previous revision.
+
+        One ``usage`` event per contract, for the provider's developers.
+        """
+        from api_contracts.usage_drift import usage_items
+
+        previous = self._previous_ready(project_id, revision)
+        if previous is None:
+            return []
+        if ui_map_loader is None:
+            from projects.frontend.service import ui_map_for_revision as ui_map_loader
+        maps: dict[str, dict[str, Any]] = {}
+        events = []
+        for attachment in self.store.list_attachments(project_id=project_id):
+            if attachment["role"] != "consumer":
+                continue
+            version = self.store.resolve(attachment, with_model=True)
+            if version is None:
+                continue
+            try:
+                for revision_id in (previous["revision_id"], revision["revision_id"]):
+                    if revision_id not in maps:
+                        maps[revision_id] = ui_map_loader(project_id, revision_id)
+            except Exception as exc:  # noqa: BLE001 — no ui map (not a front end, or not extractable)
+                log.info("contract_usage_ui_map_unavailable project=%s error_type=%s", project_id, type(exc).__name__)
+                return events
+            items = usage_items(maps[previous["revision_id"]], maps[revision["revision_id"]], version["model"], project_id)
+            source = self.store.get_source(attachment["source_id"])
+            event = self._emit(source, "usage", items, origin_project_id=project_id,
+                               to_version_id=version["version_id"], from_revision_id=previous["revision_id"],
+                               to_revision_id=revision["revision_id"], consumer_project_id=project_id)
             if event:
                 events.append(event)
         return events
@@ -509,13 +612,41 @@ class ContractService:
         return sorted({row["source_id"] for row in self.store.list_attachments(project_id=project_id)
                        if row["role"] == "consumer"})
 
+    def provider_sources(self, project_id: str) -> list[str]:
+        """Contracts the project serves: provider attachments and the sources it owns."""
+        return sorted({row["source_id"] for row in self.store.list_attachments(project_id=project_id)
+                       if row["role"] == "provider"}
+                      | {row["source_id"] for row in self.store.list_sources(project_id=project_id)})
+
+    def _project_events(self, project_id: str, *, after_seq: int, limit: int) -> list[dict[str, Any]]:
+        from api_contracts.store import CONSUMER_EVENT_KINDS, PROVIDER_EVENT_KINDS
+
+        events = (self.store.list_events(self.consumer_sources(project_id), kinds=CONSUMER_EVENT_KINDS,
+                                         after_seq=after_seq, limit=limit, with_items=True)
+                  + self.store.list_events(self.provider_sources(project_id), kinds=PROVIDER_EVENT_KINDS,
+                                           after_seq=after_seq, limit=limit, with_items=True))
+        return sorted({row["event_id"]: row for row in events}.values(), key=lambda row: -row["seq"])[:limit]
+
+    def event_for_project(self, event_id: str, project_id: str) -> dict[str, Any]:
+        """The event if the project may see it (it consumes the contract, or serves it for a usage event)."""
+        from api_contracts.store import ContractNotFound, PROVIDER_EVENT_KINDS
+
+        event = self.store.get_event(event_id)
+        allowed = (self.provider_sources(project_id) if event["kind"] in PROVIDER_EVENT_KINDS
+                   else self.consumer_sources(project_id))
+        if event["source_id"] not in allowed:
+            raise ContractNotFound("No such contract change for this project.")
+        return event
+
     def events_for_project(self, project_id: str, user_id: str | None = None, *, after_seq: int = 0,
                            limit: int = 50) -> dict[str, Any]:
-        """Change events of every contract the project consumes, newest first, with the user's acknowledgements."""
+        """Change events for the project, newest first, with the user's acknowledgements.
+
+        Events of contracts it consumes, plus usage events of contracts it serves.
+        """
         from api_contracts.events import headline
 
-        events = self.store.list_events(self.consumer_sources(project_id), after_seq=after_seq, limit=limit,
-                                        with_items=True)
+        events = self._project_events(project_id, after_seq=after_seq, limit=limit)
         acked = self.store.acknowledged(user_id, [row["event_id"] for row in events]) if user_id else set()
         rows = []
         for event in events:
@@ -534,9 +665,9 @@ class ContractService:
 
     def event_detail(self, event_id: str, project_id: str, *, ui_map_loader: Any = None) -> dict[str, Any]:
         """One event with every item and what it touches in the consumer project (file and line of each call)."""
-        from api_contracts.conformance import ContractIndex, match_calls
-
         event = self.store.get_event(event_id)
+        if event["kind"] == "usage":
+            return self._usage_detail(self.event_for_project(event_id, project_id), project_id)
         attachment = self._event_attachment(event, project_id)
         source = self.store.get_source(event["source_id"])
         by_operation: dict[str, list[dict[str, Any]]] = {}
@@ -552,18 +683,13 @@ class ContractService:
                 notes = impact.get("notes") or []
                 revision_id = impact.get("revision_id")
             else:
+                # Code drift and drafts: the calls of each named operation, matched against the version they
+                # were judged against (a draft has no stored version of its own).
                 _a, _s, ui_map = self._consumer_inputs(attachment["attachment_id"], None, ui_map_loader)
-                version = self.store.get_version(event["to_version_id"], with_model=True)
-                matched, _prefix = match_calls(ContractIndex(version["model"]), ui_map.get("http_calls") or [])
-                calls: dict[str, list[dict[str, Any]]] = {}
-                for call in ui_map.get("http_calls") or []:
-                    key = (matched.get(call["id"]) or (None, None))[1]
-                    if key in by_operation:
-                        calls.setdefault(key, []).append({"file": call["file"], "line": call["line"],
-                                                          "symbol": call.get("symbol") or "",
-                                                          "request": f"{call['method']} {call['url']}"})
-                entries = [{"operation": key, "change": "code", "parts": [], "schemas": [], "calls": calls.get(key, []),
-                            "components": [], "routes": []} for key in sorted(by_operation)]
+                version = self.store.get_version(event["to_version_id"] or event["from_version_id"], with_model=True)
+                calls = _calls_by_operation(ui_map, version["model"], set(by_operation))
+                entries = [{"operation": key, "change": event["kind"], "parts": [], "schemas": [],
+                            "calls": calls.get(key, []), "components": [], "routes": []} for key in sorted(by_operation)]
                 notes, revision_id = list(ui_map.get("notes") or []), ui_map.get("revision_id")
         except ContractInputError as exc:
             entries, notes, revision_id = [], [str(exc)], None
@@ -574,6 +700,110 @@ class ContractService:
         return {"event": event, "consumer_project_id": project_id, "attachment_id": attachment["attachment_id"],
                 "contract": {"source_id": source["source_id"], "name": source["name"], "project_id": source["project_id"]},
                 "revision_id": revision_id, "entries": entries, "notes": notes}
+
+
+    # ── drafts: an uncommitted contract edit, judged before it lands ─────────
+
+    def preview_draft(self, source_id: str, data: bytes, *, ui_map_loader: Any = None) -> dict[str, Any]:
+        """Classify an uncommitted contract document against the newest version, and find the consumer calls it
+        would break. Nothing is stored."""
+        from api_contracts.breaking import classify, max_severity, summarize
+
+        source = self.store.get_source(source_id)
+        if len(data) > MAX_DRAFT_BYTES:
+            raise ContractInputError("The draft exceeds the 2 MB limit.")
+        base = self.store.newest_valid_version(source_id, with_model=True)
+        if base is None:
+            raise ContractInputError("This contract has no committed version to compare the draft with yet.")
+        base_path = posixpath.dirname(source["config"].get("path") or "") if source["kind"] == "repo_path" else ""
+        try:
+            model, digest = load_contract(data, base_path=base_path)
+        except ContractInvalid as exc:
+            raise ContractInputError("The draft is not a valid contract: " + "; ".join(exc.errors[:3])) from exc
+        items = classify(base["model"], model)
+        operations = {item["operation"] for item in items if item.get("operation") and item["severity"] != "safe"}
+        consumers = []
+        if operations:
+            if ui_map_loader is None:
+                from projects.frontend.service import ui_map_for_revision as ui_map_loader
+            for attachment in self._consumers(source_id, following_only=True):
+                try:
+                    ui_map = ui_map_loader(attachment["project_id"], None)
+                except Exception:  # noqa: BLE001 — a consumer without a ui map shows no call sites
+                    consumers.append({"project_id": attachment["project_id"], "call_count": None, "calls": []})
+                    continue
+                calls = [{**call, "operation": key} for key, rows in
+                         sorted(_calls_by_operation(ui_map, base["model"], operations).items()) for call in rows]
+                consumers.append({"project_id": attachment["project_id"], "call_count": len(calls), "calls": calls[:200]})
+        return {"source_id": source_id, "base_version_id": base["version_id"], "draft_hash": digest,
+                "unchanged": digest == base.get("content_hash"), "max_severity": max_severity(items) if items else None,
+                "summary": summarize(items), "items": items, "consumers": consumers}
+
+    def share_draft(self, source_id: str, data: bytes, author: dict[str, str], *, branch: str | None = None,
+                    base_commit: str | None = None) -> dict[str, Any]:
+        """Send a draft to the contract's consumers as a ``draft`` event (replacing the author's previous one)."""
+        preview = self.preview_draft(source_id, data, ui_map_loader=lambda *_a: {})
+        if not preview["items"]:
+            raise ContractInputError("The draft does not change the contract, so there is nothing to share.")
+        origin = {key: value for key, value in {
+            "author_id": author.get("id"), "author": author.get("name"), "branch": branch,
+            "commit_sha": base_commit, "draft_hash": preview["draft_hash"], "draft": True}.items() if value}
+        source = self.store.get_source(source_id)
+        event = self._emit(source, "draft", preview["items"], origin=origin, from_version_id=preview["base_version_id"])
+        return {"event": event, "preview": {key: preview[key] for key in ("max_severity", "summary", "draft_hash")}}
+
+    def _usage_detail(self, event: dict[str, Any], project_id: str, *, routes_loader: Any = None) -> dict[str, Any]:
+        """A usage event for a provider: each consumer call site, and the provider handler it reaches."""
+        from api_contracts.code_drift import handlers_by_operation
+
+        source = self.store.get_source(event["source_id"])
+        handlers: dict[str, dict[str, Any]] = {}
+        notes: list[str] = []
+        try:
+            revision = self.registry.latest_ready(project_id, ("upload", "git"))
+            version = self.store.get_version(event["to_version_id"], with_model=True) if event["to_version_id"] else None
+            if revision and revision.get("revision_id") and version:
+                if routes_loader is None:
+                    from projects.backend_routes import routes_for_revision as routes_loader
+                handlers = handlers_by_operation(routes_loader(project_id, revision["revision_id"]), version["model"])
+        except Exception as exc:  # noqa: BLE001 — handler locations are a convenience
+            notes.append("Provider handler locations are unavailable for this revision.")
+            log.info("contract_usage_handlers_unavailable project=%s error_type=%s", project_id, type(exc).__name__)
+        order = {"breaking": 0, "risky": 1, "safe": 2}
+        entries: dict[str, dict[str, Any]] = {}
+        for item in event["items"]:
+            key = item.get("operation") or item.get("message")
+            entry = entries.setdefault(key, {"operation": item.get("operation") or "", "change": "usage", "parts": [],
+                                             "schemas": [], "calls": [], "components": [], "routes": [], "items": [],
+                                             "handler": handlers.get(item.get("operation") or "")})
+            entry["items"].append(item)
+            location = item.get("location") or {}
+            if location.get("file"):
+                entry["calls"].append({"file": location["file"], "line": location.get("line") or 1,
+                                       "symbol": location.get("symbol") or "", "project_id": event["consumer_project_id"],
+                                       "request": item.get("operation") or ""})
+        for entry in entries.values():
+            entry["severity"] = min((item["severity"] for item in entry["items"]), key=order.__getitem__, default="safe")
+        return {"event": event, "consumer_project_id": event["consumer_project_id"], "recipient_project_id": project_id,
+                "attachment_id": None,
+                "contract": {"source_id": source["source_id"], "name": source["name"], "project_id": source["project_id"]},
+                "revision_id": event["to_revision_id"], "entries": list(entries.values()), "notes": notes}
+
+
+def _calls_by_operation(ui_map: dict[str, Any], model: dict[str, Any], operations: set[str]) -> dict[str, list[dict[str, Any]]]:
+    """Operation key -> the consumer requests that reach it (file, line, symbol, request)."""
+    from api_contracts.conformance import ContractIndex, match_calls
+
+    calls = ui_map.get("http_calls") or []
+    matched, _prefix = match_calls(ContractIndex(model), calls)
+    found: dict[str, list[dict[str, Any]]] = {}
+    for call in calls:
+        key = (matched.get(call["id"]) or (None, None))[1]
+        if key in operations:
+            found.setdefault(key, []).append({"file": call["file"], "line": call["line"],
+                                              "symbol": call.get("symbol") or "",
+                                              "request": f"{call['method']} {call['url']}"})
+    return found
 
 
 contract_service = ContractService()

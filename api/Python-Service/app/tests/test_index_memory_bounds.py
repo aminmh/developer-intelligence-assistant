@@ -122,5 +122,7 @@ def test_symbol_graph_store_creates_symbol_id_index(monkeypatch):
 
     graph = inspection_graph.InspectionGraph()
     assert isinstance(graph._get_store(), Store)
-    assert queries == [inspection_graph._SYMBOL_INDEX_CYPHER]
+    assert queries == list(inspection_graph._SYMBOL_INDEX_STATEMENTS)
     assert "FOR (n:Symbol) ON (n.id)" in queries[0]
+    # Runtime aggregation matches Symbol by {collection, symbol_id}; that lookup is indexed too.
+    assert "FOR (n:Symbol) ON (n.collection, n.symbol_id)" in queries[1]

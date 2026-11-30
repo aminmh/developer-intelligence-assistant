@@ -481,3 +481,50 @@ def test_requests_reached_through_a_barrel_are_limited_to_the_imported_names(tmp
 
     assert urls["OrdersComponent"] == ["/api/orders"]
     assert urls["UsersComponent"] == ["/api/users"]   # a barrel never pulls in every service behind it
+
+
+GENERATED_ANGULAR = {
+    "package.json": package(**{"@angular/core": "^17.0.0"}),
+    "src/api/services/order.service.ts": """
+import { Injectable } from '@angular/core';
+@Injectable({ providedIn: 'root' })
+export class OrderService extends BaseService {
+  static readonly GetOrderPath = '/api/tenant/orders/{id}';
+  static readonly CreateOrderPath = '/api/tenant/orders';
+  getOrder$Response(params: { id: number }) {
+    const rb = new RequestBuilder(this.rootUrl, OrderService.GetOrderPath, 'get');
+    return this.http.request(rb.build({ responseType: 'json' }));
+  }
+  createOrder$Response(params: { body: any }) {
+    const rb = new RequestBuilder(
+      this.rootUrl,
+      OrderService.CreateOrderPath,
+      'post'
+    );
+    return this.http.request(rb.build({ responseType: 'json' }));
+  }
+}
+""",
+    "src/app/clients.service.ts": """
+import { Injectable } from '@angular/core';
+@Injectable()
+export class ClientService {
+  baseUrl = HttpServiceModels.Tenant.BASE_URL + '/clients/';
+  constructor(private http: HttpClient) {}
+  one(id: number) { return this.http.get(this.baseUrl + id); }
+}
+""",
+}
+
+
+def test_angular_generated_request_builders_and_class_field_addresses(tmp_path):
+    """ng-openapi-gen services and `baseUrl` class fields resolve to path templates."""
+    calls = build_ui_map(write(tmp_path, GENERATED_ANGULAR))["http_calls"]
+    found = {(call["method"], call["url"], call["client"]) for call in calls}
+    assert ("GET", "/api/tenant/orders/{id}", "RequestBuilder") in found
+    assert ("POST", "/api/tenant/orders", "RequestBuilder") in found
+    assert ("GET", "{BASE_URL}/clients/{id}", "this.http") in found
+    post = next(call for call in calls if call["method"] == "POST")
+    # The body is added later through rb.body(): present but unread, so no missing-body or key findings.
+    assert post["has_body"] is True and post["body_keys"] is None and post["query_complete"] is False
+    assert "OrderService.createOrder$Response" in post["symbol"]
