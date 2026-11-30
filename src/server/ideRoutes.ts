@@ -10,6 +10,7 @@
  * - `/api/ide-tokens` lets a signed-in user create, list, and revoke their own tokens.
  */
 import type { Express, NextFunction, Request, Response } from 'express';
+import { COMMIT_SHA, ENVIRONMENT } from './releaseGateRoutes';
 
 type User = { sub: string; email?: string; name?: string; projects?: string[]; issued_by?: User };
 type TokenRow = { token_id: string; name: string; created_at: string; expires_at: string; last_used_at: string | null;
@@ -30,6 +31,8 @@ export interface IdeDependencies {
   /** Teammate tokens: who may issue one for a project (project administrators), and the issuing itself. */
   canManageProject: (user: User, projectId: string) => boolean;
   issueTeammateToken: (issuer: User, teammate: string, projects: string[]) => { token: string; row: TokenRow };
+  /** Operators and administrators of a project: may let a release gate read start a regression check. */
+  canOperateProject: (user: User, projectId: string) => boolean;
 }
 
 const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
@@ -126,6 +129,24 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     const eventId = projectId && event(req, res);
     if (!eventId) return;
     const { response, data } = await python(`/contracts/projects/${encodeURIComponent(projectId!)}/events/${eventId}`, {}, 90_000);
+    return res.status(response.status).json(data);
+  }));
+
+  // Release readiness of a candidate commit (.archcore/release/release-readiness-gate.spec.md, clause 17). Any
+  // reader may read it; only an operator's personal token may let the gate start a missing regression check.
+  app.get('/api/ide/projects/:projectId/release-gate', guard('The release gate is unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const text = (name: string) => (typeof req.query[name] === 'string' ? req.query[name] as string : '');
+    const candidate = text('candidate'), environment = text('environment'), baseline = text('baseline');
+    if (!COMMIT_SHA.test(candidate) || !ENVIRONMENT.test(environment) || (baseline && !COMMIT_SHA.test(baseline))) {
+      return res.status(400).json({ detail: 'Name a full candidate commit SHA, an environment and, optionally, a baseline commit SHA.' });
+    }
+    const user = userOf(res);
+    const query = new URLSearchParams({ candidate, environment, ...(baseline ? { baseline } : {}) });
+    const headers: Record<string, string> = { 'X-User-Id': user.sub };
+    if (!user.issued_by && deps.canOperateProject(user, projectId)) headers['X-Release-Can-Start'] = 'true';
+    const { response, data } = await python(`/projects/${encodeURIComponent(projectId)}/release-gate?${query}`, { headers }, 60_000);
     return res.status(response.status).json(data);
   }));
 

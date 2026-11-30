@@ -291,6 +291,8 @@ async function startServer() {
       return user.issued_by ? Boolean(user.projects?.includes(projectId)) && member(user.issued_by) : member(user);
     },
     canManageProject: (user, projectId) => Boolean(authIsGlobalAdmin(user) || authRoleFor(user, projectId) === 'admin'),
+    canOperateProject: (user, projectId) => Boolean(authIsGlobalAdmin(user)
+      || ['operator', 'admin'].includes(authRoleFor(user, projectId) || '')),
     issueTeammateToken: (issuer, teammate, projects) => authIssueTeammateToken(issuer, teammate, projects),
     getUser: (res) => (res.locals as any).authUser,
     createToken: (user, name) => authCreateIdeToken(user, name),

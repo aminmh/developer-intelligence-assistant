@@ -12,7 +12,8 @@ const VERSION = 'cv_' + 'c'.repeat(32);
 
 type Handler = (...args: any[]) => any;
 
-function setup(access: string[], { tokenUser = { sub: 'alice' } as Record<string, any> | null, admin = [] as string[] } = {}) {
+function setup(access: string[], { tokenUser = { sub: 'alice' } as Record<string, any> | null, admin = [] as string[],
+  operate = [] as string[] } = {}) {
   const routes = new Map<string, Handler>();
   let middleware: Handler | undefined;
   const tokens: any[] = [];
@@ -34,6 +35,7 @@ function setup(access: string[], { tokenUser = { sub: 'alice' } as Record<string
     listTokens: () => tokens,
     revokeToken: (_user: unknown, tokenId: string) => tokens.some((row) => row.token_id === tokenId),
     canManageProject: (_user: unknown, projectId: string) => admin.includes(projectId),
+    canOperateProject: (_user: unknown, projectId: string) => operate.includes(projectId),
     issueTeammateToken: (_user: unknown, teammate: string, projects: string[]) => {
       const row = { token_id: 'e'.repeat(24), name: teammate, created_at: '', expires_at: '', last_used_at: null, kind: 'teammate' as const, projects };
       tokens.push(row);
@@ -214,3 +216,44 @@ test('teammate tokens are scoped, revocable by their issuer, and listed for the 
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('ide token reads gate but cannot start for a teammate', async () => {
+  const route = 'GET /api/ide/projects/:projectId/release-gate';
+  const sha = 'b'.repeat(40);
+  const gate = async (setupOptions: Parameters<typeof setup>[1],
+    query: Record<string, string> = { candidate: sha, environment: 'production' }, projectId = 'shop') => {
+    const seen: Array<{ url: string; headers: Record<string, string> }> = [];
+    let res: any;
+    await withPython((url, init) => {
+      seen.push({ url, headers: init?.headers as Record<string, string> });
+      return { outcome: 'incomplete', reason: 'check_running' };
+    }, async () => { res = await setup(['shop'], setupOptions).call(route, { params: { projectId }, query }); });
+    return { res, seen };
+  };
+
+  // An operator's personal token reads the gate and may start a check; the user is the token's owner.
+  const own = await gate({ operate: ['shop'] });
+  assert.equal(own.res.statusCode, 200);
+  assert.equal(own.res.body.outcome, 'incomplete');
+  assert.equal(own.seen.length, 1);
+  assert.match(own.seen[0].url, /\/projects\/shop\/release-gate\?candidate=b{40}&environment=production$/);
+  assert.equal(own.seen[0].headers['X-User-Id'], 'alice');
+  assert.equal(own.seen[0].headers['X-Release-Can-Start'], 'true');
+
+  // A teammate token, or a reader without operator access, reads only: it never starts a check.
+  const teammate = await gate({ operate: ['shop'], tokenUser: { sub: 'bob', issued_by: { sub: 'alice' }, projects: ['shop'] } });
+  assert.equal(teammate.res.statusCode, 200);
+  assert.equal(teammate.seen[0].headers['X-Release-Can-Start'], undefined);
+  const reader = await gate({});
+  assert.equal(reader.seen[0].headers['X-Release-Can-Start'], undefined);
+
+  // Clause 17: project access is re-checked, and exact commits and an environment are required.
+  assert.equal((await gate({}, undefined, 'other')).res.statusCode, 403);
+  for (const query of [{ candidate: 'main', environment: 'production' }, { candidate: sha, environment: 'prod env' },
+    { candidate: sha, environment: 'production', baseline: 'HEAD' }, { environment: 'production' }]) {
+    const bad = await gate({}, query as Record<string, string>);
+    assert.equal(bad.res.statusCode, 400);
+    assert.equal(bad.seen.length, 0);
+  }
+  const withBaseline = await gate({}, { candidate: sha, environment: 'production', baseline: 'a'.repeat(40) });
+  assert.match(withBaseline.seen[0].url, /&baseline=a{40}$/);
+});
