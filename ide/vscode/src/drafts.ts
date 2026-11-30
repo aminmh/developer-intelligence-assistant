@@ -177,7 +177,7 @@ export class DraftWatcher implements vscode.Disposable {
   }
 }
 
-async function gitHead(file: vscode.Uri): Promise<{ branch?: string; commit?: string } | undefined> {
+export async function gitHead(file: vscode.Uri): Promise<{ branch?: string; commit?: string } | undefined> {
   try {
     const extension = vscode.extensions.getExtension<any>('vscode.git');
     const git = extension ? (extension.isActive ? extension.exports : await extension.activate())?.getAPI?.(1) : undefined;

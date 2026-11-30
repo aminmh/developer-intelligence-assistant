@@ -75,6 +75,12 @@
         "title": "Warn Consumers About My Draft",
         "category": "Developer Assistant",
         "icon": "$(megaphone)"
+      },
+      {
+        "command": "developerAssistant.proposeContractPatch",
+        "title": "Propose Contract Update (AI)",
+        "category": "Developer Assistant",
+        "icon": "$(sparkle)"
       }
     ],
     "viewsContainers": {
@@ -237,6 +243,11 @@
           "type": "boolean",
           "default": true,
           "description": "Show a notification when a back-end developer warns you about an uncommitted contract change (a draft)."
+        },
+        "developerAssistant.branches.notify": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also show a notification for changes made on a branch other than the one the contract tracks. They are always listed in the API changes panel, marked as not merged."
         }
       }
     }

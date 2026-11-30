@@ -39,8 +39,12 @@ export interface ChangeEvent {
   consumer_project_id: string;
   /** The project this listing or push is for (older servers leave it out: then it is `consumer_project_id`). */
   recipient_project_id?: string;
+  /** Whether that project receives it as the contract's consumer, or its provider (whose code moved). */
+  recipient_role?: 'consumer' | 'provider';
   origin?: Origin | null;
   state?: string | null;
+  /** Set when the change was made on a branch other than the one the contract tracks (not merged yet). */
+  lane?: string | null;
   kind: EventKind;
   from_version_id: string | null;
   to_version_id: string | null;
@@ -69,10 +73,15 @@ export interface ImpactEntry {
   handler?: { file: string; line: number | null } | null;
 }
 
+/** The consumer revision a detail's call sites were read from. */
+export interface CallSitesFrom { revision_id: string; commit_sha?: string | null; branch?: string | null; indexed_at?: string | null }
+
 export interface EventDetail {
   event: ChangeEvent & { items: ChangeItem[] };
+  call_sites_from?: CallSitesFrom | null;
   consumer_project_id: string;
   recipient_project_id?: string;
+  recipient_role?: 'consumer' | 'provider';
   attachment_id: string | null;
   contract: { source_id: string; name: string; project_id: string };
   revision_id: string | null;
@@ -99,16 +108,22 @@ export function projectOf(event: Pick<ChangeEvent, 'recipient_project_id' | 'con
   return event.recipient_project_id || event.consumer_project_id;
 }
 
-/** The severity to show: a draft is a heads-up, so it never shows as more than risky. */
-export function shownSeverity(event: Pick<ChangeEvent, 'kind' | 'max_severity'>): Severity | null {
-  return event.kind === 'draft' && event.max_severity === 'breaking' ? 'risky' : event.max_severity;
+/** The severity to show: drafts and changes on another branch are heads-ups, never more than risky. */
+export function shownSeverity(event: Pick<ChangeEvent, 'kind' | 'max_severity'> & { lane?: string | null }): Severity | null {
+  return (event.kind === 'draft' || event.lane) && event.max_severity === 'breaking' ? 'risky' : event.max_severity;
 }
 
 /** What kind of change it was, in a few words. */
 export function title(event: ChangeEvent, contractName?: string): string {
+  const base = baseTitle(event, contractName);
+  return event.lane ? `${base} on branch ${event.lane} (not merged)` : base;
+}
+
+function baseTitle(event: ChangeEvent, contractName?: string): string {
   const name = contractName || 'An API contract';
   switch (event.kind) {
-    case 'code': return 'Back-end code changed';
+    case 'code': return event.recipient_role === 'provider'
+      ? `Your code changed; ${contractName || 'the contract'} was not updated` : 'Back-end code changed';
     case 'draft': return `Draft: ${name} (not committed)`;
     case 'usage': return `${event.consumer_project_id} changed how it uses ${contractName || 'the API'}`;
     default: return `${name} changed`;
@@ -199,4 +214,34 @@ export function draftSummary(preview: DraftPreview, name: string): string {
     : preview.consumers.length ? ` touches ${harmful} operation change${harmful === 1 ? '' : 's'} (no matching calls found in ${preview.consumers.map((row) => row.project_id).join(', ')})`
       : ` has ${harmful} breaking or risky change${harmful === 1 ? '' : 's'} (no project follows this contract yet)`;
   return `Your uncommitted change to ${name}${where}.`;
+}
+
+/** An AI-proposed OpenAPI fragment for operations whose code changed (never applied automatically). */
+export interface ContractPatch { event_id: string; operations: string[]; patch_yaml: string; explanation: string; note: string }
+
+/** Whether the developer can ask for a contract update proposal for this event. */
+export function canProposeContractPatch(event: Pick<ChangeEvent, 'kind' | 'recipient_role'>): boolean {
+  return event.kind === 'code' && event.recipient_role === 'provider';
+}
+
+/**
+ * A note when the call sites come from another commit than the developer's checkout: lines are re-found in the
+ * local files, but calls added since that commit are not checked. Undefined when they match or nothing is known.
+ */
+export function callSitesNote(from: CallSitesFrom | null | undefined, localHead: string | undefined): string | undefined {
+  const indexed = from?.commit_sha;
+  if (!indexed || !localHead || indexed === localHead) return undefined;
+  const when = from?.indexed_at ? `, indexed ${from.indexed_at.replace(' ', 'T').slice(0, 16).replace('T', ' ')}` : '';
+  return `Call sites come from commit ${indexed.slice(0, 7)}${from?.branch ? ` on ${from.branch}` : ''}${when}; `
+    + `your checkout is at ${localHead.slice(0, 7)}. Lines are re-found in your files, but calls added since then are not checked.`;
+}
+
+/** What the extension records next to client code it generated, to tell later whether it fell behind. */
+export interface ClientManifest { source_id: string; version_id: string; target: string; generated_at: string }
+
+export const CLIENT_MANIFEST = '.developer-assistant.json';
+
+/** True when generated client code was made from another version than the one the project now follows. */
+export function clientIsBehind(manifest: ClientManifest | undefined, followedVersionId: string | null | undefined): boolean {
+  return Boolean(manifest && followedVersionId && manifest.version_id !== followedVersionId);
 }

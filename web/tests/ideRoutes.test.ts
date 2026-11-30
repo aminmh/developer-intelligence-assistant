@@ -297,3 +297,17 @@ test('ide token reads gate but cannot start for a teammate', async () => {
   const withBaseline = await gate({}, { candidate: sha, environment: 'production', baseline: 'a'.repeat(40) });
   assert.match(withBaseline.seen[0].url, /&baseline=a{40}$/);
 });
+
+test('contract update proposals need a personal token of a project operator', async () => {
+  const route = 'POST /api/ide/projects/:projectId/events/:eventId/contract-patch';
+  const params = { projectId: 'backend', eventId: EVENT };
+  await withPython(() => ({ patch_yaml: 'paths: {}' }), async (calls) => {
+    assert.equal((await setup(['backend']).call(route, { params })).statusCode, 403);
+    const teammate = setup(['backend'], { operate: ['backend'], tokenUser: { sub: 'bob', issued_by: { sub: 'alice' }, projects: ['backend'] } });
+    assert.equal((await teammate.call(route, { params })).statusCode, 403);
+    assert.equal(calls.length, 0);
+    const operator = setup(['backend'], { operate: ['backend'] });
+    assert.equal((await operator.call(route, { params })).statusCode, 200);
+    assert.deepEqual(calls, [`POST http://python-api/contracts/projects/backend/events/${EVENT}/contract-patch`]);
+  });
+});

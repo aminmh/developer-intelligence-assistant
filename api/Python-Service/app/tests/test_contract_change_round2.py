@@ -113,7 +113,7 @@ def service(tmp_path) -> ContractService:
 
 def test_event_origin_comes_from_the_revision_commit_and_email_stays_out_of_pushes(service, monkeypatch):
     pushed = []
-    monkeypatch.setattr(change_events, "publish_change", lambda event, projects: pushed.append(event))
+    monkeypatch.setattr(change_events, "publish_change", lambda event, projects, roles=None: pushed.append(event))
     service._registry = OriginRegistry([{"project_id": "backend", "revision_id": "rev_2", "commit_sha": "c" * 40,
                                          "updated_at": "2026-11-29 11:00:00",
                                          "commit": {"author": "Amin", "author_email": "amin@example.test",
@@ -184,7 +184,7 @@ def test_usage_items_report_new_expectations_and_dependencies_but_not_moves():
 
 def test_usage_event_reaches_providers_only(service, monkeypatch):
     pushed = []
-    monkeypatch.setattr(change_events, "publish_change", lambda event, projects: pushed.append(set(projects)))
+    monkeypatch.setattr(change_events, "publish_change", lambda event, projects, roles=None: pushed.append(set(projects)))
     source = service.store.create_source("backend", "upload", "Pets", {})
     upload(service, source["source_id"], contract())
     service.store.attach(source["source_id"], "gateway-api", "provider")
@@ -262,7 +262,7 @@ def test_draft_preview_judges_without_storing_and_finds_consumer_calls(service):
 
 def test_shared_drafts_replace_each_other_and_close_on_a_committed_version(service, monkeypatch):
     pushed = []
-    monkeypatch.setattr(change_events, "publish_change", lambda event, projects: pushed.append((event["kind"], set(projects))))
+    monkeypatch.setattr(change_events, "publish_change", lambda event, projects, roles=None: pushed.append((event["kind"], set(projects))))
     source = service.store.create_source("backend", "upload", "Pets", {})
     upload(service, source["source_id"], contract())
     service.store.attach(source["source_id"], "web", "consumer")

@@ -198,6 +198,22 @@ def acknowledge_event(project_id: str, event_id: str, body: dict, x_internal_sec
     return {"acknowledged": True}
 
 
+@router.post("/projects/{project_id}/events/{event_id}/contract-patch",
+             summary="Propose an updated OpenAPI fragment matching the provider's changed code (AI; nothing is written)")
+def propose_contract_patch(project_id: str, event_id: str, x_internal_secret: Secret = None) -> dict[str, Any]:
+    _authorize(x_internal_secret)
+    _project_event(_project(project_id), event_id)
+    try:
+        return _guard(lambda: contract_service.propose_contract_patch(event_id, project_id))
+    except HTTPException:
+        raise
+    except Exception as exc:  # the model or consent refused: say so, without internals
+        from infra.remote_consent import RemoteSourceNotAllowed
+        if isinstance(exc, RemoteSourceNotAllowed):
+            raise HTTPException(403, "Sending source to the AI model is turned off for this project.") from exc
+        raise HTTPException(503, "The AI model is unavailable. Retry later.") from exc
+
+
 # ── drafts: an uncommitted contract edit (the web server checks the caller operates the project) ──
 
 def _served_source(project_id: str, source_id: str) -> dict[str, Any]:
@@ -287,6 +303,15 @@ def refresh_source(project_id: str, source_id: str, x_internal_secret: Secret = 
     _authorize(x_internal_secret)
     _owned_source(project_id, source_id)
     return _guard(lambda: contract_service.refresh(source_id))
+
+
+@router.put("/projects/{project_id}/sources/{source_id}/branch",
+            summary="Choose the branch whose commits define a repository-path contract's latest version")
+def set_source_branch(project_id: str, source_id: str, body: dict, x_internal_secret: Secret = None) -> dict[str, Any]:
+    """``{"branch": "main"}``; ``null`` clears it, and the next indexed branch is adopted again."""
+    _authorize(x_internal_secret)
+    _owned_source(project_id, source_id)
+    return _guard(lambda: contract_service.set_tracked_branch(source_id, body.get("branch")))
 
 
 @router.delete("/projects/{project_id}/sources/{source_id}/versions/{version_id}", summary="Remove one version")

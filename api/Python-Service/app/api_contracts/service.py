@@ -23,7 +23,7 @@ from typing import Any, Callable
 
 from api_contracts.fetch import FetchFailed, FetchRefused, fetch_contract, validate_url
 from api_contracts.model import MAX_DOCUMENT_BYTES, ContractInvalid, load_contract
-from api_contracts.store import ContractStore, default_store
+from api_contracts.store import REVISION_KINDS, ContractStore, default_store
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +33,11 @@ MIN_REFRESH_MINUTES = 15
 MAX_DRAFT_BYTES = 2 * 1024 * 1024
 MAX_REFRESH_MINUTES = 7 * 24 * 60
 _IGNORED_TOP_LEVEL = {"__MACOSX", ".DS_Store"}
+
+
+def branch_of(revision: dict[str, Any] | None) -> str | None:
+    """The branch a revision was committed on, from its commit metadata; None when unknown."""
+    return ((revision or {}).get("commit") or {}).get("branch") or None
 
 
 class ContractInputError(ValueError):
@@ -52,8 +57,8 @@ def clean_repo_path(value: Any) -> str:
 
 def clean_source_input(kind: Any, name: Any, body: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
     """Validate a new source's fields and return ``(kind, name, config)``."""
-    if kind not in ("upload", "repo_path", "url"):
-        raise ContractInputError("kind must be upload, repo_path, or url.")
+    if kind not in ("upload", "repo_path", "url", "generated"):
+        raise ContractInputError("kind must be upload, repo_path, url, or generated.")
     if not isinstance(name, str) or not _NAME.match(name.strip()):
         raise ContractInputError("Enter a name of 1 to 120 characters.")
     config: dict[str, Any] = {}
@@ -125,17 +130,19 @@ class ContractService:
     # ── ingestion ────────────────────────────────────────────────────────────
 
     def _ingest(self, source: dict[str, Any], data: bytes, *, revision_id: str | None = None,
-                resolver: Callable[[str], bytes | None] | None = None, base_path: str = "") -> dict[str, Any]:
+                resolver: Callable[[str], bytes | None] | None = None, base_path: str = "",
+                lane: str = "") -> dict[str, Any]:
         try:
             model, digest = load_contract(data, resolver=resolver, base_path=base_path)
         except ContractInvalid as exc:
             attempt = self.store.record_failure(source["source_id"], "failed", exc.errors, revision_id)
             return {"outcome": "failed", "version": attempt}
-        previous = self.store.newest_valid_version(source["source_id"], with_model=True)
-        version, created = self.store.record_valid(source["source_id"], model, digest, revision_id)
+        previous = (self.store.newest_valid_version(source["source_id"], with_model=True, lane=lane)
+                    or (self.store.newest_valid_version(source["source_id"], with_model=True) if lane else None))
+        version, created = self.store.record_valid(source["source_id"], model, digest, revision_id, lane=lane)
         if created and previous is not None:
-            self._emit_contract_change(source, previous, version, model)
-        return {"outcome": "created" if created else "unchanged", "version": version}
+            self._emit_contract_change(source, previous, version, model, lane=lane)
+        return {"outcome": "created" if created else "unchanged", "version": version, "lane": lane}
 
     def ingest_upload(self, source_id: str, data: bytes) -> dict[str, Any]:
         source = self.store.get_source(source_id)
@@ -170,7 +177,40 @@ class ContractService:
             attempt = self.store.record_failure(
                 source["source_id"], "missing", [f"{path} is not in this revision."], revision_id)
             return {"outcome": "missing", "version": attempt}
-        return self._ingest(source, data, revision_id=revision_id, resolver=reader, base_path=path)
+        return self._ingest(source, data, revision_id=revision_id, resolver=reader, base_path=path,
+                            lane=self._source_lane(source, revision))
+
+    def _ingest_generated(self, source: dict[str, Any], revision: dict[str, Any]) -> dict[str, Any] | None:
+        """Ingest the document uploaded for this revision's commit, if one arrived."""
+        commit_sha = revision.get("commit_sha")
+        data = self.store.take_generated(source["source_id"], commit_sha) if commit_sha else None
+        if data is None:
+            return None
+        return self._ingest(source, data, revision_id=revision.get("revision_id"),
+                            lane=self._source_lane(source, revision))
+
+    def receive_generated(self, project_id: str, source_ref: str, commit_sha: str, data: bytes) -> dict[str, Any]:
+        """A generated document for one commit, from CI or the index hook.
+
+        ``source_ref`` is the source's ID or name. The document is ingested at once when the commit is already
+        indexed, else when it becomes ready, so it is always read with that commit's branch and revision.
+        """
+        if not data or len(data) > MAX_DOCUMENT_BYTES:
+            raise ContractInputError("Send the generated document (at most 10 MB).")
+        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit_sha or ""):
+            raise ContractInputError("A full commit SHA is required.")
+        matches = [row for row in self.store.list_sources(project_id=project_id, kind="generated")
+                   if source_ref in (row["source_id"], row["name"])]
+        if len(matches) != 1:
+            raise ContractInputError(f"No single generated contract named {source_ref!r} in project {project_id}.")
+        source = matches[0]
+        self.store.put_generated(source["source_id"], commit_sha, data)
+        revision = self.registry.get(project_id, commit_sha)
+        if revision.get("state") == "ready":
+            result = self._ingest_generated(source, revision)
+            if result is not None:
+                return {"state": "ingested", **result}
+        return {"state": "waiting_for_revision", "source_id": source["source_id"], "commit_sha": commit_sha}
 
     def refresh(self, source_id: str) -> dict[str, Any]:
         """Check a source now: download a URL, or read the path from the project's newest revision."""
@@ -183,11 +223,70 @@ class ContractService:
                 return {"outcome": "failed", "retriable": isinstance(exc, FetchFailed), "version": attempt}
             return self._ingest(source, data)
         if source["kind"] == "repo_path":
-            revision = self.registry.latest_ready(source["project_id"], ("upload", "git"))
+            revision = self._latest_tracked(source["project_id"], source["config"].get("branch"))
             if revision is None:
                 raise ContractInputError("The project has no indexed revision to read the contract from yet.")
             return self.ingest_revision(source, revision)
+        if source["kind"] == "generated":
+            raise ContractInputError("A generated contract changes when its project uploads the document for a commit.")
         raise ContractInputError("An upload contract changes when you upload a new document.")
+
+    # ── branches (@.archcore/frontend-assist/contract-change-notifications.spec.md, branch lanes) ──
+
+    def _source_lane(self, source: dict[str, Any], revision: dict[str, Any]) -> str:
+        """``''`` when ``revision`` is on the source's tracked branch (or its branch is unknown), else that branch.
+
+        A repository-path or generated source with no tracked branch yet adopts the first branch it sees.
+        """
+        if source["kind"] not in REVISION_KINDS:
+            return ""
+        branch = branch_of(revision)
+        if not branch:
+            return ""
+        tracked = source["config"].get("branch")
+        if not tracked:
+            self.store.set_branch(source["source_id"], branch)
+            source["config"]["branch"] = branch
+            return ""
+        return "" if branch == tracked else branch
+
+    def _attachment_lane(self, attachment: dict[str, Any], revision: dict[str, Any]) -> str:
+        """The same for a project attached to a contract it does not own: its own tracked branch."""
+        branch = branch_of(revision)
+        if not branch:
+            return ""
+        if not attachment.get("branch"):
+            self.store.set_attachment_branch(attachment["attachment_id"], branch)
+            attachment["branch"] = branch
+            return ""
+        return "" if branch == attachment["branch"] else branch
+
+    def _lane_for(self, project_id: str, source: dict[str, Any], revision: dict[str, Any]) -> tuple[str, str | None]:
+        """``(lane, tracked branch)`` of a provider revision for one contract it serves.
+
+        A provider attachment's branch comes first; else, for the project that owns a repository-path contract, the
+        source's branch. Other owned sources (uploads, URLs) track the branch on their own config the same way.
+        """
+        for attachment in self.store.list_attachments(source_id=source["source_id"]):
+            if attachment["project_id"] == project_id and attachment["role"] == "provider":
+                lane = self._attachment_lane(attachment, revision)
+                return lane, attachment.get("branch")
+        if source["project_id"] == project_id:
+            branch = branch_of(revision)
+            tracked = source["config"].get("branch")
+            if branch and not tracked:
+                self.store.set_branch(source["source_id"], branch)
+                source["config"]["branch"] = tracked = branch
+            return ("" if not branch or branch == tracked else branch), tracked
+        return "", None
+
+    def _latest_tracked(self, project_id: str, tracked: str | None) -> dict[str, Any] | None:
+        """The newest ready committed or uploaded revision on the tracked branch (any branch when none is set)."""
+        for row in self.registry.project_revisions(project_id):
+            if row.get("state") == "ready" and row.get("source_kind") in ("upload", "git") \
+                    and (not tracked or branch_of(row) in (None, tracked)):
+                return row
+        return None
 
     def on_revision_ready(self, project_id: str, source_ref: str) -> int:
         """Called when a revision finishes indexing. Never raises: indexing must not fail because of a contract.
@@ -197,7 +296,8 @@ class ContractService:
         """
         handled = 0
         try:
-            sources = self.store.list_sources(project_id=project_id, kind="repo_path")
+            sources = [*self.store.list_sources(project_id=project_id, kind="repo_path"),
+                       *self.store.list_sources(project_id=project_id, kind="generated")]
             attachments = self.store.list_attachments(project_id=project_id)
             provides = [row for row in attachments if row["role"] == "provider"]
             consumes = [row for row in attachments if row["role"] == "consumer"]
@@ -215,7 +315,11 @@ class ContractService:
                 return 0
             for source in sources:
                 try:
-                    self.ingest_revision(source, revision)
+                    if source["kind"] == "generated":
+                        if self._ingest_generated(source, revision) is None:
+                            continue
+                    else:
+                        self.ingest_revision(source, revision)
                     handled += 1
                 except Exception as exc:  # noqa: BLE001 — one broken source must not stop the others
                     log.warning("contract_revision_ingest_failed source=%s error_type=%s",
@@ -262,6 +366,15 @@ class ContractService:
         version = self.store.resolve(attachment)
         return {**attachment, "source": {key: source[key] for key in ("source_id", "project_id", "kind", "name", "status")},
                 "resolved_version": version, "available": version is not None}
+
+    def set_tracked_branch(self, source_id: str, branch: Any) -> dict[str, Any]:
+        """Choose the branch whose commits define a repository-path contract's latest version."""
+        source = self.store.get_source(source_id)
+        if source["kind"] not in REVISION_KINDS:
+            raise ContractInputError("Only a contract read from or generated by the project's code follows a branch.")
+        if branch is not None and (not isinstance(branch, str) or not re.fullmatch(r"[\w./-]{1,200}", branch.strip())):
+            raise ContractInputError("Enter a branch name (letters, digits, '.', '/', '-', '_').")
+        return self.describe_source(self.store.set_branch(source_id, branch.strip() if branch else None))
 
     def project_overview(self, project_id: str) -> dict[str, Any]:
         return {
@@ -460,7 +573,7 @@ class ContractService:
                 "project_id": project_id, "revision_id": revision_id, "indexed_at": revision.get("updated_at")}
 
     def _emit(self, source: dict[str, Any], kind: str, items: list[dict[str, Any]], *,
-              origin_project_id: str | None = None, origin: dict[str, Any] | None = None,
+              origin_project_id: str | None = None, origin: dict[str, Any] | None = None, lane: str = "",
               **refs: Any) -> dict[str, Any] | None:
         """Store a change event and push it to whoever it can affect.
 
@@ -475,34 +588,51 @@ class ContractService:
             origin = self._origin(origin_project_id or source["project_id"], refs.get("to_revision_id"))
         severity = max_severity(items)
         event = self.store.record_event(source["source_id"], source["project_id"], kind, items,
-                                        max_severity=severity, summary=summarize(items), origin=origin, **refs)
-        if severity in ("breaking", "risky"):
-            recipients = (self._providers(source) if kind == "usage" else
-                          {row["project_id"] for row in self._consumers(source["source_id"], following_only=True)})
-            publish_change(event, recipients)
+                                        max_severity=severity, summary=summarize(items), origin=origin,
+                                        lane=lane or None, **refs)
+        if severity in ("breaking", "risky") and not lane:      # branch events are listed, not pushed
+            consumers = {row["project_id"] for row in self._consumers(source["source_id"], following_only=True)}
+            providers = self._providers(source) if kind in ("usage", "code") else set()
+            if kind == "usage":
+                consumers = set()
+            # A code event also tells the provider its contract is now behind its code.
+            roles = {**{project: "consumer" for project in consumers}, **{project: "provider" for project in providers
+                                                                           if project not in consumers}}
+            publish_change(event, set(roles), roles)
         return event
 
     def _emit_contract_change(self, source: dict[str, Any], previous: dict[str, Any], version: dict[str, Any],
-                              model: dict[str, Any]) -> None:
+                              model: dict[str, Any], *, lane: str = "") -> None:
         from api_contracts.breaking import classify
 
         try:
-            self._emit(source, "contract", classify(previous["model"], model),
+            self._emit(source, "contract", classify(previous["model"], model), lane=lane,
                        from_version_id=previous["version_id"], to_version_id=version["version_id"],
                        to_revision_id=version.get("revision_id"))
         except Exception as exc:  # noqa: BLE001 — a new version must be stored even if its event fails
             log.warning("contract_change_event_failed source=%s error_type=%s", source["source_id"], type(exc).__name__)
 
-    def _previous_ready(self, project_id: str, revision: dict[str, Any]) -> dict[str, Any] | None:
-        """The ready committed or uploaded revision indexed just before ``revision``."""
+    def _previous_ready(self, project_id: str, revision: dict[str, Any], *, lane: str = "",
+                        tracked: str | None = None) -> dict[str, Any] | None:
+        """The ready committed or uploaded revision to compare ``revision`` with.
+
+        On the tracked lane: the one indexed just before it on the tracked branch (any branch when none is set).
+        On another branch: the one before it on that branch, else the tracked branch's newest before it, so a
+        branch's first commit is compared with what it branched from.
+        """
+        older: list[dict[str, Any]] = []
         seen = False
         for row in self.registry.project_revisions(project_id):
             if row.get("revision_id") == revision.get("revision_id"):
                 seen = True
                 continue
             if seen and row.get("state") == "ready" and row.get("source_kind") != "working_tree":
-                return row
-        return None
+                older.append(row)
+        on_tracked = [row for row in older if not tracked or branch_of(row) in (None, tracked)]
+        if lane:
+            same = [row for row in older if branch_of(row) == lane]
+            return (same or on_tracked or [None])[0]
+        return (on_tracked or [None])[0]
 
     def _with_ai_review(self, project_id: str, previous: dict[str, Any], revision: dict[str, Any],
                         model: dict[str, Any], old_root: Path, new_root: Path, items: list[dict[str, Any]],
@@ -530,32 +660,44 @@ class ContractService:
 
     def detect_code_drift(self, project_id: str, revision: dict[str, Any], *, routes_loader: Any = None,
                           ai_review: Any = None) -> list[dict[str, Any]]:
-        """Compare a provider revision's routes and handlers with its previous revision; emit one event per contract."""
+        """Compare a provider revision's routes and handlers with the revision before it on the same branch.
+
+        One event per contract. Commits on a branch other than the tracked one give branch events.
+        """
         from api_contracts.code_drift import changed_handlers, drift_items
 
         source_ids = {row["source_id"] for row in self.store.list_attachments(project_id=project_id)
                       if row["role"] == "provider"}
-        source_ids |= {row["source_id"] for row in self.store.list_sources(project_id=project_id, kind="repo_path")}
-        previous = self._previous_ready(project_id, revision)
-        if not source_ids or previous is None:
+        source_ids |= {row["source_id"] for kind in REVISION_KINDS
+                       for row in self.store.list_sources(project_id=project_id, kind=kind)}
+        if not source_ids:
             return []
         if routes_loader is None:
             from projects.backend_routes import routes_for_revision as routes_loader
-        old_routes = routes_loader(project_id, previous["revision_id"])
-        new_routes = routes_loader(project_id, revision["revision_id"])
-        if not new_routes.get("framework"):
-            return []
-        both = bool(old_routes.get("root") and new_routes.get("root"))
-        changed = (changed_handlers(Path(old_routes["root"]), Path(new_routes["root"]), new_routes["routes"],
-                                    new_routes["framework"]) if both else set())
+        routes: dict[str, dict[str, Any]] = {}
+
+        def routes_of(revision_id: str) -> dict[str, Any]:
+            if revision_id not in routes:
+                routes[revision_id] = routes_loader(project_id, revision_id)
+            return routes[revision_id]
+
         events = []
         for source_id in sorted(source_ids):
             source = self.store.get_source(source_id)
-            version = self.store.newest_valid_version(source_id, with_model=True)
-            if version is None:
+            lane, tracked = self._lane_for(project_id, source, revision)
+            previous = self._previous_ready(project_id, revision, lane=lane, tracked=tracked)
+            version = (self.store.newest_valid_version(source_id, with_model=True, lane=lane)
+                       or self.store.newest_valid_version(source_id, with_model=True))
+            if previous is None or version is None:
                 continue
+            old_routes, new_routes = routes_of(previous["revision_id"]), routes_of(revision["revision_id"])
+            if not new_routes.get("framework"):
+                continue
+            both = bool(old_routes.get("root") and new_routes.get("root"))
+            changed = (changed_handlers(Path(old_routes["root"]), Path(new_routes["root"]), new_routes["routes"],
+                                        new_routes["framework"]) if both else set())
             contract_changed = False
-            if source["kind"] == "repo_path" and source["project_id"] == project_id:
+            if source["kind"] in REVISION_KINDS and source["project_id"] == project_id:
                 before = self.store.version_for_revision(source_id, previous["revision_id"]) or {}
                 after = self.store.version_for_revision(source_id, revision["revision_id"]) or {}
                 contract_changed = before.get("version_id") != after.get("version_id")
@@ -565,7 +707,7 @@ class ContractService:
                 items = self._with_ai_review(project_id, previous, revision, version["model"],
                                              Path(old_routes["root"]), Path(new_routes["root"]), items, ai_review,
                                              new_routes["routes"])
-            event = self._emit(source, "code", items, to_version_id=version["version_id"],
+            event = self._emit(source, "code", items, lane=lane, to_version_id=version["version_id"],
                                from_revision_id=previous["revision_id"], to_revision_id=revision["revision_id"])
             if event:
                 events.append(event)
@@ -579,9 +721,6 @@ class ContractService:
         """
         from api_contracts.usage_drift import usage_items
 
-        previous = self._previous_ready(project_id, revision)
-        if previous is None:
-            return []
         if ui_map_loader is None:
             from projects.frontend.service import ui_map_for_revision as ui_map_loader
         maps: dict[str, dict[str, Any]] = {}
@@ -589,8 +728,10 @@ class ContractService:
         for attachment in self.store.list_attachments(project_id=project_id):
             if attachment["role"] != "consumer":
                 continue
+            lane = self._attachment_lane(attachment, revision)
+            previous = self._previous_ready(project_id, revision, lane=lane, tracked=attachment.get("branch"))
             version = self.store.resolve(attachment, with_model=True)
-            if version is None:
+            if previous is None or version is None:
                 continue
             try:
                 for revision_id in (previous["revision_id"], revision["revision_id"]):
@@ -601,7 +742,7 @@ class ContractService:
                 return events
             items = usage_items(maps[previous["revision_id"]], maps[revision["revision_id"]], version["model"], project_id)
             source = self.store.get_source(attachment["source_id"])
-            event = self._emit(source, "usage", items, origin_project_id=project_id,
+            event = self._emit(source, "usage", items, origin_project_id=project_id, lane=lane,
                                to_version_id=version["version_id"], from_revision_id=previous["revision_id"],
                                to_revision_id=revision["revision_id"], consumer_project_id=project_id)
             if event:
@@ -621,20 +762,31 @@ class ContractService:
     def _project_events(self, project_id: str, *, after_seq: int, limit: int) -> list[dict[str, Any]]:
         from api_contracts.store import CONSUMER_EVENT_KINDS, PROVIDER_EVENT_KINDS
 
-        events = (self.store.list_events(self.consumer_sources(project_id), kinds=CONSUMER_EVENT_KINDS,
-                                         after_seq=after_seq, limit=limit, with_items=True)
-                  + self.store.list_events(self.provider_sources(project_id), kinds=PROVIDER_EVENT_KINDS,
-                                           after_seq=after_seq, limit=limit, with_items=True))
-        return sorted({row["event_id"]: row for row in events}.values(), key=lambda row: -row["seq"])[:limit]
+        consumed = self.store.list_events(self.consumer_sources(project_id), kinds=CONSUMER_EVENT_KINDS,
+                                          after_seq=after_seq, limit=limit, with_items=True)
+        served = self.store.list_events(self.provider_sources(project_id), kinds=PROVIDER_EVENT_KINDS,
+                                        after_seq=after_seq, limit=limit, with_items=True)
+        # The consumer view wins when a project is both (it is warned about calls it makes).
+        rows = {row["event_id"]: {**row, "_role": "provider"} for row in served}
+        rows.update({row["event_id"]: {**row, "_role": "consumer"} for row in consumed})
+        return sorted(rows.values(), key=lambda row: -row["seq"])[:limit]
+
+    def role_for(self, event: dict[str, Any], project_id: str) -> str | None:
+        """How ``project_id`` receives the event: as a ``consumer`` of its contract, its ``provider``, or not at all."""
+        from api_contracts.store import CONSUMER_EVENT_KINDS, PROVIDER_EVENT_KINDS
+
+        if event["kind"] in CONSUMER_EVENT_KINDS and event["source_id"] in self.consumer_sources(project_id):
+            return "consumer"
+        if event["kind"] in PROVIDER_EVENT_KINDS and event["source_id"] in self.provider_sources(project_id):
+            return "provider"
+        return None
 
     def event_for_project(self, event_id: str, project_id: str) -> dict[str, Any]:
         """The event if the project may see it (it consumes the contract, or serves it for a usage event)."""
-        from api_contracts.store import ContractNotFound, PROVIDER_EVENT_KINDS
+        from api_contracts.store import ContractNotFound
 
         event = self.store.get_event(event_id)
-        allowed = (self.provider_sources(project_id) if event["kind"] in PROVIDER_EVENT_KINDS
-                   else self.consumer_sources(project_id))
-        if event["source_id"] not in allowed:
+        if self.role_for(event, project_id) is None:
             raise ContractNotFound("No such contract change for this project.")
         return event
 
@@ -650,7 +802,7 @@ class ContractService:
         acked = self.store.acknowledged(user_id, [row["event_id"] for row in events]) if user_id else set()
         rows = []
         for event in events:
-            row = headline(event, project_id)
+            row = headline({key: value for key, value in event.items() if key != "_role"}, project_id, event["_role"])
             row["item_count"] = len(event["items"])
             row["acknowledged"] = event["event_id"] in acked
             rows.append(row)
@@ -666,7 +818,7 @@ class ContractService:
     def event_detail(self, event_id: str, project_id: str, *, ui_map_loader: Any = None) -> dict[str, Any]:
         """One event with every item and what it touches in the consumer project (file and line of each call)."""
         event = self.store.get_event(event_id)
-        if event["kind"] == "usage":
+        if event["kind"] == "usage" or (event["kind"] == "code" and self.role_for(event, project_id) == "provider"):
             return self._usage_detail(self.event_for_project(event_id, project_id), project_id)
         attachment = self._event_attachment(event, project_id)
         source = self.store.get_source(event["source_id"])
@@ -699,7 +851,21 @@ class ContractService:
             entry["severity"] = min((item["severity"] for item in items), key=order.__getitem__, default="risky")
         return {"event": event, "consumer_project_id": project_id, "attachment_id": attachment["attachment_id"],
                 "contract": {"source_id": source["source_id"], "name": source["name"], "project_id": source["project_id"]},
-                "revision_id": revision_id, "entries": entries, "notes": notes}
+                "revision_id": revision_id, "call_sites_from": self._revision_summary(project_id, revision_id),
+                "entries": entries, "notes": notes}
+
+    def _revision_summary(self, project_id: str, revision_id: str | None) -> dict[str, Any] | None:
+        """Which commit a consumer's call sites were read from, so the IDE can tell how fresh they are."""
+        if not revision_id:
+            return None
+        try:
+            row = self.registry.get_by_revision_id(project_id, revision_id)
+        except Exception:  # noqa: BLE001 — freshness is a note, never a failure
+            return None
+        if not row:
+            return None
+        return {"revision_id": revision_id, "commit_sha": row.get("commit_sha"), "branch": branch_of(row),
+                "indexed_at": row.get("updated_at")}
 
 
     # ── drafts: an uncommitted contract edit, judged before it lands ─────────
@@ -752,6 +918,47 @@ class ContractService:
         event = self._emit(source, "draft", preview["items"], origin=origin, from_version_id=preview["base_version_id"])
         return {"event": event, "preview": {key: preview[key] for key in ("max_severity", "summary", "draft_hash")}}
 
+    def propose_contract_patch(self, event_id: str, project_id: str, *, routes_loader: Any = None,
+                               reviewer: Any = None) -> dict[str, Any]:
+        """Ask the AI model for an updated OpenAPI fragment matching the code, for a code event the provider received.
+
+        Nothing is written: the developer reviews the fragment and updates the contract (or its annotations).
+        """
+        from api_contracts.ai_drift import (MAX_CHANGED_FILES, PATCH_SYSTEM_PROMPT, Reviewer, _changed_paths,
+                                            _contract, _diff)
+
+        event = self.event_for_project(event_id, project_id)
+        if event["kind"] != "code" or self.role_for(event, project_id) != "provider":
+            raise ContractInputError("A contract update can be proposed for the provider's code changes only.")
+        operations = sorted({item["operation"] for item in event["items"] if item.get("operation")})[:8]
+        if not operations or not event.get("to_version_id"):
+            raise ContractInputError("This change names no documented operation to update.")
+        model = self.store.get_version(event["to_version_id"], with_model=True)["model"]
+        if routes_loader is None:
+            from projects.backend_routes import routes_for_revision as routes_loader
+        diffs = []
+        try:
+            old = routes_loader(project_id, event["from_revision_id"])
+            new = routes_loader(project_id, event["to_revision_id"])
+            if old.get("root") and new.get("root"):
+                for relative in _changed_paths(Path(old["root"]), Path(new["root"]))[:MAX_CHANGED_FILES]:
+                    diffs.append({"file": relative, "diff": _diff(Path(old["root"]), Path(new["root"]), relative)})
+        except Exception as exc:  # noqa: BLE001 — without the code there is nothing to propose from
+            raise ContractInputError("The code of this change is no longer available.") from exc
+        if not diffs:
+            raise ContractInputError("The code of this change is no longer available.")
+        prompt = {"changes": diffs, "dialect": model.get("dialect"), "findings": [
+            {"operation": item.get("operation"), "message": item.get("message")} for item in event["items"][:20]],
+            "operations": [{"operation": key, "current_contract": _contract(model["operations"].get(key) or {})}
+                           for key in operations]}
+        answer = (reviewer or Reviewer(system=PATCH_SYSTEM_PROMPT))(project_id, prompt)
+        patch = str(answer.get("patch_yaml") or "").strip()
+        if not patch:
+            raise ContractInputError("The AI model proposed no change for this contract.")
+        return {"event_id": event_id, "operations": operations, "patch_yaml": patch[:20000],
+                "explanation": " ".join(str(answer.get("explanation") or "").split())[:1000],
+                "note": "Review before applying. For a generated contract, change the code's API annotations instead."}
+
     def _usage_detail(self, event: dict[str, Any], project_id: str, *, routes_loader: Any = None) -> dict[str, Any]:
         """A usage event for a provider: each consumer call site, and the provider handler it reaches."""
         from api_contracts.code_drift import handlers_by_operation
@@ -773,18 +980,19 @@ class ContractService:
         entries: dict[str, dict[str, Any]] = {}
         for item in event["items"]:
             key = item.get("operation") or item.get("message")
-            entry = entries.setdefault(key, {"operation": item.get("operation") or "", "change": "usage", "parts": [],
+            entry = entries.setdefault(key, {"operation": item.get("operation") or "", "change": event["kind"], "parts": [],
                                              "schemas": [], "calls": [], "components": [], "routes": [], "items": [],
                                              "handler": handlers.get(item.get("operation") or "")})
             entry["items"].append(item)
             location = item.get("location") or {}
-            if location.get("file"):
+            if event["kind"] == "usage" and location.get("file"):
                 entry["calls"].append({"file": location["file"], "line": location.get("line") or 1,
                                        "symbol": location.get("symbol") or "", "project_id": event["consumer_project_id"],
                                        "request": item.get("operation") or ""})
         for entry in entries.values():
             entry["severity"] = min((item["severity"] for item in entry["items"]), key=order.__getitem__, default="safe")
         return {"event": event, "consumer_project_id": event["consumer_project_id"], "recipient_project_id": project_id,
+                "recipient_role": "provider",
                 "attachment_id": None,
                 "contract": {"source_id": source["source_id"], "name": source["name"], "project_id": source["project_id"]},
                 "revision_id": event["to_revision_id"], "entries": list(entries.values()), "notes": notes}

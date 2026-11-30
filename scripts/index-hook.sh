@@ -3,7 +3,10 @@
 # Decision: .archcore/frontend-assist/contract-change-notifications.spec.md (automatic triggers).
 #
 # Usage: index-hook.sh install PATH PROJECT_ID [--force] [--configure-credentials]
+#                              [--contract-cmd CMD --contract-source NAME]
 #        index-hook.sh uninstall PATH
+# --contract-cmd / --contract-source: after each commit, run the project's OpenAPI generator and upload its output
+# as the generated contract NAME for that commit (see scripts/index-commit.sh).
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -32,14 +35,24 @@ fi
 
 project_id="${3:-}"
 [[ "$project_id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || { echo 'Give a valid project ID.' >&2; exit 2; }
-force=0; configure=0
-for flag in "${@:4}"; do
-  case "$flag" in
-    --force) force=1 ;;
-    --configure-credentials) configure=1 ;;
-    *) echo "Unknown option: $flag" >&2; exit 2 ;;
+force=0; configure=0; contract_cmd=''; contract_source=''
+set -- "${@:4}"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --force) force=1; shift ;;
+    --configure-credentials) configure=1; shift ;;
+    --contract-cmd) contract_cmd="${2:?}"; shift 2 ;;
+    --contract-source) contract_source="${2:?}"; shift 2 ;;
+    *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
+if [[ -n "$contract_cmd" && -z "$contract_source" ]] || [[ -z "$contract_cmd" && -n "$contract_source" ]]; then
+  echo 'Pass --contract-cmd and --contract-source together.' >&2; exit 2
+fi
+contract_args=''
+if [[ -n "$contract_cmd" ]]; then
+  contract_args=" --contract-cmd $(printf '%q' "$contract_cmd") --contract-source $(printf '%q' "$contract_source")"
+fi
 
 for hook in "${HOOKS[@]}"; do
   if [[ -f "$hooks_dir/$hook" ]] && ! grep -qF "$MARKER" "$hooks_dir/$hook" && [[ $force != 1 ]]; then
@@ -61,7 +74,7 @@ $MARKER (installed by \`just install-index-hook\`; remove with \`just uninstall-
 # Set DEVELOPER_ASSISTANT_SKIP_INDEX=1 to skip one commit.
 [ -n "\$DEVELOPER_ASSISTANT_SKIP_INDEX" ] && exit 0
 nohup bash $(quote "$ROOT_DIR/scripts/index-commit.sh") --project-path $(quote "$repo_root") \\
-  --project-id $(quote "$project_id") >>"\$(git rev-parse --absolute-git-dir)/developer-assistant-index.log" 2>&1 </dev/null &
+  --project-id $(quote "$project_id")$contract_args >>"\$(git rev-parse --absolute-git-dir)/developer-assistant-index.log" 2>&1 </dev/null &
 exit 0
 HOOK
   chmod +x "$hooks_dir/$hook"

@@ -47,8 +47,8 @@ export class ImpactDiagnostics implements vscode.Disposable {
       if (!root) continue;
       for (const entry of detail.entries) {
         if (entry.severity === 'safe') continue;
-        if (detail.event.kind === 'usage') {
-          // The consumer's calls live in another project; warn on the provider code that answers them.
+        if (detail.event.kind === 'usage' || detail.recipient_role === 'provider') {
+          // Usage events and the provider's own code changes: warn on the provider code that answers the operation.
           if (!entry.handler) continue;
           const key = `${entry.handler.file}:${entry.operation}:usage`;
           const uri = shown.has(key) ? undefined : await resolveFile(root, entry.handler.file);
@@ -107,7 +107,7 @@ export class ImpactDiagnostics implements vscode.Disposable {
     const code = `${detail.event.event_id}#${this.meta.size}`;
     diagnostic.code = { value: code, target: vscode.Uri.parse(`command:developerAssistant.showChange?${encodeURIComponent(JSON.stringify([detail.event.event_id]))}`) };
     // Only a committed contract version can regenerate a client; drafts and usage events cannot.
-    const regenerable = detail.event.kind === 'contract' || detail.event.kind === 'code';
+    const regenerable = (detail.event.kind === 'contract' || detail.event.kind === 'code') && detail.recipient_role !== 'provider';
     this.meta.set(code, { eventId: detail.event.event_id, projectId: projectOf(detail.event),
       sourceId: detail.contract.source_id, toVersionId: regenerable ? detail.event.to_version_id : null,
       operation: entry.operation });

@@ -233,6 +233,21 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     return res.status(response.status).json(data);
   }));
 
+  // For a back-end developer whose code moved away from the contract: an AI-proposed OpenAPI fragment to review.
+  // It sends code to the configured model, so it needs a personal token of a project operator, like drafts.
+  app.post('/api/ide/projects/:projectId/events/:eventId/contract-patch', guard('A contract update could not be proposed.', async (req, res) => {
+    const projectId = project(req, res);
+    const eventId = projectId && event(req, res);
+    if (!eventId) return;
+    const user = userOf(res);
+    if (user.issued_by || !deps.canOperateProject(user, projectId!)) {
+      return res.status(403).json({ detail: 'Proposing contract updates needs operator access with a personal IDE token.' });
+    }
+    const { response, data } = await python(`/contracts/projects/${encodeURIComponent(projectId!)}/events/${eventId}/contract-patch`,
+      { method: 'POST' }, 180_000);
+    return res.status(response.status).json(data);
+  }));
+
   // Live events for up to MAX_STREAM_PROJECTS projects, as server-sent events.
   app.get('/api/ide/events/stream', async (req, res) => {
     const projects = [...new Set(String(req.query.projects || '').split(',').map((part) => part.trim()).filter(Boolean))];

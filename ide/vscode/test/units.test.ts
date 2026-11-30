@@ -64,7 +64,7 @@ test('notifications read as one line', () => {
 // ── round 2: origin, usage events, drafts ───────────────────────────────────
 
 import { operationLine } from '../src/anchor';
-import { draftSummary, originLine, projectOf, shownSeverity, title, type DraftPreview } from '../src/model';
+import { callSitesNote, canProposeContractPatch, clientIsBehind, draftSummary, originLine, projectOf, shownSeverity, title, type DraftPreview } from '../src/model';
 
 const base: ChangeEvent = {
   seq: 1, event_id: 'ce_1', source_id: 'cs_1', provider_project_id: 'backend', consumer_project_id: 'web', kind: 'contract',
@@ -117,4 +117,43 @@ test('the draft summary counts the consumer calls it affects', () => {
     consumers: [{ project_id: 'web', call_count: 3, calls: [] }, { project_id: 'admin', call_count: 0, calls: [] }] };
   assert.equal(draftSummary(preview, 'Pets API'), 'Your uncommitted change to Pets API affects 3 calls in web.');
   assert.match(draftSummary({ ...preview, consumers: [] }, 'Pets API'), /has 3 breaking or risky changes \(no project follows/);
+});
+
+
+test('changes on another branch are marked not merged and never shown as breaking', () => {
+  const branch: ChangeEvent = { ...base, lane: 'feature/vets' };
+  assert.equal(title(branch, 'Pets API'), 'Pets API changed on branch feature/vets (not merged)');
+  assert.equal(shownSeverity(branch), 'risky');
+  const list = new EventList();
+  list.add(branch);
+  assert.deepEqual(list.open('breaking'), []);
+});
+
+
+test('the back end sees its own code change as a contract to update', () => {
+  const provider: ChangeEvent = { ...base, kind: 'code', recipient_role: 'provider', recipient_project_id: 'backend' };
+  assert.equal(title(provider, 'Pets API'), 'Your code changed; Pets API was not updated');
+  assert.equal(canProposeContractPatch(provider), true);
+  assert.equal(title({ ...provider, recipient_role: 'consumer' }), 'Back-end code changed');
+  assert.equal(canProposeContractPatch({ ...provider, recipient_role: 'consumer' }), false);
+  assert.equal(canProposeContractPatch({ ...base }), false);
+});
+
+
+test('call sites from another commit than the checkout are flagged', () => {
+  const from = { revision_id: 'rev_1', commit_sha: 'd'.repeat(40), branch: 'develop', indexed_at: '2026-11-30 08:00:00' };
+  assert.equal(callSitesNote(from, 'd'.repeat(40)), undefined);
+  assert.equal(callSitesNote(from, undefined), undefined);
+  assert.equal(callSitesNote(null, 'e'.repeat(40)), undefined);
+  assert.equal(callSitesNote(from, 'e'.repeat(40)),
+    'Call sites come from commit ddddddd on develop, indexed 2026-11-30 08:00; your checkout is at eeeeeee. '
+    + 'Lines are re-found in your files, but calls added since then are not checked.');
+});
+
+test('a generated client is behind when its project follows another version', () => {
+  const manifest = { source_id: 'cs_1', version_id: 'cv_1', target: 'angular', generated_at: '' };
+  assert.equal(clientIsBehind(manifest, 'cv_2'), true);
+  assert.equal(clientIsBehind(manifest, 'cv_1'), false);
+  assert.equal(clientIsBehind(undefined, 'cv_2'), false);
+  assert.equal(clientIsBehind(manifest, null), false);
 });

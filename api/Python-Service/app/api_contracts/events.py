@@ -25,7 +25,7 @@ _lock = threading.Lock()
 _subscribers: set[tuple[asyncio.AbstractEventLoop, asyncio.Queue, frozenset[str]]] = set()
 
 
-def headline(event: dict[str, Any], recipient_project_id: str) -> dict[str, Any]:
+def headline(event: dict[str, Any], recipient_project_id: str, recipient_role: str | None = None) -> dict[str, Any]:
     """The compact form pushed to listeners: no full item list, the most severe items first.
 
     ``recipient_project_id`` is the project the listener watches. ``consumer_project_id`` keeps its old meaning
@@ -36,7 +36,9 @@ def headline(event: dict[str, Any], recipient_project_id: str) -> dict[str, Any]
     origin = {key: value for key, value in (event.get("origin") or {}).items() if key != "author_email"} or None
     return {**{key: value for key, value in event.items() if key not in ("items", "origin")},
             "consumer_project_id": event.get("consumer_project_id") or recipient_project_id,
-            "recipient_project_id": recipient_project_id, "origin": origin, "headline": items}
+            "recipient_project_id": recipient_project_id,
+            "recipient_role": recipient_role or ("provider" if event.get("kind") == "usage" else "consumer"),
+            "origin": origin, "headline": items}
 
 
 def _offer(queue: asyncio.Queue, message: str) -> None:
@@ -46,8 +48,13 @@ def _offer(queue: asyncio.Queue, message: str) -> None:
         pass
 
 
-def publish_change(event: dict[str, Any], consumer_project_ids: Iterable[str]) -> int:
-    """Send ``event`` to every stream listening for one of ``consumer_project_ids``. Returns streams reached."""
+def publish_change(event: dict[str, Any], consumer_project_ids: Iterable[str],
+                   roles: dict[str, str] | None = None) -> int:
+    """Send ``event`` to every stream listening for one of ``consumer_project_ids``. Returns streams reached.
+
+    ``roles`` says, per project, whether it receives the event as the contract's ``provider`` or a ``consumer``.
+    """
+    roles = roles or {}
     projects = set(consumer_project_ids)
     if not projects:
         return 0
@@ -57,7 +64,7 @@ def publish_change(event: dict[str, Any], consumer_project_ids: Iterable[str]) -
     for loop, queue, wanted in subscribers:
         for project_id in sorted(projects & wanted):
             message = f"id: {event['seq']}\nevent: contract.changed\ndata: " \
-                      f"{json.dumps(headline(event, project_id), separators=(',', ':'))}\n\n"
+                      f"{json.dumps(headline(event, project_id, roles.get(project_id)), separators=(',', ':'))}\n\n"
             try:
                 loop.call_soon_threadsafe(_offer, queue, message)
                 reached += 1
