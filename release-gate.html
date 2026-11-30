@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Gate a release in CI with the release gate — Developer Intelligence Assistant guide"><title>Release gate · Developer Intelligence Assistant</title><link rel="stylesheet" href="style.css"><style>.table-scroll{overflow-x:auto;margin:1rem 0}.table-scroll table{border-collapse:collapse;width:100%;min-width:34rem}.table-scroll th,.table-scroll td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}.table-scroll th{background:var(--soft)}main :not(pre)>code{overflow-wrap:anywhere}pre{overflow-x:auto}</style></head><body><header><p class="eyebrow">User guide</p><h1>Release gate</h1><p class="lede">One answer your CI job can enforce: may this commit replace what runs in an environment? This page shows how to read the gate in the app, accept what needs a person, and stop a pipeline on what blocks.</p><details class="topics"><summary>Topics</summary><nav aria-label="Guide topics"><a href="index.html">Overview</a><a href="architecture.html">Architecture</a><a href="install.html">Install and recovery</a><a href="workflows.html">Index and Chat</a><a href="business-rules.html">Business rule documents</a><a href="frontend-assistant.html">Front-End assistant</a><a href="api-change-alerts.html">API change alerts</a><a href="schema.html">Database schema</a><a href="quality.html">Code Quality</a><a href="regression-tracker.html">Regression tracker</a><a href="release-gate.html">Release gate</a><a href="runtime.html">Runtime telemetry</a><a href="reference.html">Reference and limits</a></nav></details><details class="topics"><summary>On this page</summary><nav aria-label="On this page"><a href="#how-it-works">How it works</a><a href="#what-you-need">What you need</a><a href="#step-1-tell-it-what-runs-where">Step 1: Tell it what runs where</a><a href="#step-2-read-the-gate-in-the-app">Step 2: Read the gate in the app</a><a href="#step-3-accept-what-needs-a-person">Step 3: Accept what needs a person</a><a href="#step-4-add-the-gate-to-ci">Step 4: Add the gate to CI</a><a href="#step-5-let-a-coding-agent-read-the-gate">Step 5: Let a coding agent read the gate</a><a href="#reference">Reference</a><a href="#limits">Limits</a></nav></details></header><main><div class="callout"><strong>New after Release 1.0.</strong> The release gate is in development and is not part of the Release 1.0 download yet. Use these steps once it is merged.</div>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Gate a release in CI with the release gate — Developer Intelligence Assistant guide"><title>Release gate · Developer Intelligence Assistant</title><link rel="stylesheet" href="style.css"><style>.table-scroll{overflow-x:auto;margin:1rem 0}.table-scroll table{border-collapse:collapse;width:100%;min-width:34rem}.table-scroll th,.table-scroll td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}.table-scroll th{background:var(--soft)}main :not(pre)>code{overflow-wrap:anywhere}pre{overflow-x:auto}</style></head><body><header><p class="eyebrow">User guide</p><h1>Release gate</h1><p class="lede">One answer your CI job can enforce: may this commit replace what runs in an environment? Set it up with one CI step and one secret; you open the app only to accept a finding.</p><details class="topics"><summary>Topics</summary><nav aria-label="Guide topics"><a href="index.html">Overview</a><a href="architecture.html">Architecture</a><a href="install.html">Install and recovery</a><a href="workflows.html">Index and Chat</a><a href="business-rules.html">Business rule documents</a><a href="frontend-assistant.html">Front-End assistant</a><a href="api-change-alerts.html">API change alerts</a><a href="schema.html">Database schema</a><a href="quality.html">Code Quality</a><a href="regression-tracker.html">Regression tracker</a><a href="release-gate.html">Release gate</a><a href="runtime.html">Runtime telemetry</a><a href="reference.html">Reference and limits</a></nav></details><details class="topics"><summary>On this page</summary><nav aria-label="On this page"><a href="#how-it-works">How it works</a><a href="#what-you-need">What you need</a><a href="#step-1-tell-it-what-runs-where">Step 1: Tell it what runs where</a><a href="#step-2-read-the-gate-in-the-app">Step 2: Read the gate in the app</a><a href="#step-3-accept-what-needs-a-person">Step 3: Accept what needs a person</a><a href="#step-4-add-the-gate-to-ci">Step 4: Add the gate to CI in one step</a><a href="#step-5-let-a-coding-agent-read-the-gate">Step 5: Let a coding agent read the gate</a><a href="#reference">Reference</a><a href="#limits">Limits</a></nav></details></header><main><div class="callout"><strong>New after Release 1.0.</strong> The release gate is on the <code>release.1.0</code> branch (<a href="https://github.com/aminmh/developer-intelligence-assistant/pull/22">pull request #22</a>). The one-line CI step, project CI tokens, automatic baselines and carried acceptances arrive with <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/24">pull request #24</a>; until it merges, use the branch <code>feature/release-readiness-gate</code>.</div>
 <h2 id="how-it-works">How it works</h2>
 <p>The gate compares two commits of one project: the <strong>baseline</strong>, which runs in the environment now, and the <strong>candidate</strong>, which would replace it. It reads the <a href="regression-tracker.html">regression check</a> between them and answers with one of four outcomes:</p>
 <div class="table-scroll"><table>
@@ -20,9 +20,9 @@
 <h2 id="what-you-need">What you need</h2>
 <ul>
 <li>The project indexed in Developer Assistant, with both commits synced from Git or uploaded with their commit SHA. See <a href="workflows.html">Index and Chat</a>.</li>
-<li>To start missing regression checks from CI: a <strong>personal IDE token</strong> of a project operator or administrator, created under <strong>Settings → IDE tokens</strong>. Any other token, including a teammate token, can read the gate but never starts a check.</li>
+<li>A <strong>project CI token</strong>. A project administrator creates it once under <strong>Settings → IDE tokens → Tokens for CI</strong>. It reads the project's gate, may start a missing regression check while its creator may operate the project, and records the commit a deploy put in an environment. It never accepts findings, every administrator of the project can revoke it, and it stops working if its creator loses access to the project.</li>
 <li>For a CI runner outside your network: the IDE gateway and a tunnel, set up as in <a href="api-change-alerts.html#part-2-make-it-reachable-from-outside-your-network">API change alerts, part 2</a>. Only <code>/api/ide</code> is exposed.</li>
-<li><code>curl</code> and <code>jq</code> on the CI runner.</li>
+<li><code>bash</code>, <code>curl</code> and <code>jq</code> on the CI runner. The GitLab template installs them; GitHub's hosted runners have them.</li>
 </ul>
 
 <h2 id="step-1-tell-it-what-runs-where">Step 1: Tell it what runs where</h2>
@@ -38,7 +38,8 @@
 <li>Below the regression check, open <strong>Release gate → Record the commit running in …</strong>.</li>
 <li>Enter the environment name above it (for example <code>production</code>), paste the full deployed commit SHA, and click <strong>Record baseline</strong>.</li>
 </ol>
-<p>A recorded commit stays the baseline for that environment until someone records a newer one. Record it again after each deployment, or let your deploy job do it in the app.</p>
+<p>A recorded commit stays the baseline for that environment until a newer one is recorded. The easiest way to keep it current is to let your deploy job record it: see <a href="#record-deploys">Record each deploy</a> in step 4. Then nobody records baselines by hand.</p>
+<p>Once an environment has a recorded baseline, every newly indexed commit of the project starts a regression check against it, so the answer is usually ready before CI asks.</p>
 
 <h2 id="step-2-read-the-gate-in-the-app">Step 2: Read the gate in the app</h2>
 <ol>
@@ -54,65 +55,73 @@
 <li>Write why the change is acceptable, for example “The total is rounded on purpose; the mobile app was updated in 4.2.”</li>
 <li>Keep 14 days, or choose 1–90, and click <strong>Accept finding</strong>.</li>
 </ol>
-<p>An acceptance records who accepted it, the reason and when it expires. It binds that finding on that regression check only: a new candidate commit needs new acceptances. Only operators and administrators can accept, and only in the browser. A request made with an IDE token is refused, so a coding agent can never approve its own release.</p>
+<p>An acceptance records who accepted it, the reason and when it expires. It also carries forward: a later candidate that shows the same evidence against the same baseline stays accepted until the acceptance expires, so you are not asked again on every commit. A new baseline (after a deploy) needs new acceptances. Only operators and administrators can accept, and only in the browser. A request made with any token is refused, so a pipeline or a coding agent can never approve its own release.</p>
 
-<h2 id="step-4-add-the-gate-to-ci">Step 4: Add the gate to CI</h2>
-<p>Save this script in your repository as <code>scripts/release-gate.sh</code>. It reads the gate, waits while a check runs, prints what blocks or needs acceptance, and exits <code>0</code> only on <code>pass</code>.</p>
-<pre><code class="language-bash">#!/usr/bin/env bash
-# Exit 0 on pass, 2 on conditional, 1 on block or incomplete.
-set -euo pipefail
-: "${DIA_URL:?Developer Assistant address, for example https://dia.example.com}"
-: "${DIA_TOKEN:?IDE token}"
-: "${DIA_PROJECT:?project ID in Developer Assistant}"
-: "${CANDIDATE_SHA:?full commit SHA to release}"
-DEPLOY_ENV="${DEPLOY_ENV:-production}"
-
-url="$DIA_URL/api/ide/projects/$DIA_PROJECT/release-gate?candidate=$CANDIDATE_SHA&amp;environment=$DEPLOY_ENV"
-for attempt in $(seq 1 60); do
-  gate=$(curl -fsS -H "Authorization: Bearer $DIA_TOKEN" "$url")
-  outcome=$(jq -r .outcome &lt;&lt;&lt;"$gate")
-  reason=$(jq -r .reason &lt;&lt;&lt;"$gate")
-  if [ "$outcome" = incomplete ] &amp;&amp; [ "$reason" = check_running ]; then
-    sleep 30   # a regression check is running for these commits
-    continue
-  fi
-  break
-done
-
-echo "Release gate for $DEPLOY_ENV: $outcome ($reason)"
-jq -r '.findings[] | select(.effect != "advisory") | "  [\(.effect)] \(.summary)"' &lt;&lt;&lt;"$gate"
-case "$outcome" in
-  pass) exit 0 ;;
-  conditional) exit 2 ;;
-  *) exit 1 ;;
-esac
-</code></pre>
+<h2 id="step-4-add-the-gate-to-ci">Step 4: Add the gate to CI in one step</h2>
+<p>Store two settings in your CI: the Developer Assistant address as <code>DIA_URL</code>, and the project CI token as the secret <code>DIA_TOKEN</code>. The step works out the rest from the CI run.</p>
 <p><strong>GitHub Actions</strong>, as a job your deploy job <code>needs</code>:</p>
 <pre><code class="language-yaml">release-gate:
   runs-on: ubuntu-latest
+  permissions: { contents: read, statuses: write }
   steps:
     - uses: actions/checkout@v4
-    - run: bash scripts/release-gate.sh
-      env:
-        DIA_URL: ${{ vars.DIA_URL }}
-        DIA_TOKEN: ${{ secrets.DIA_TOKEN }}
-        DIA_PROJECT: my-api
-        CANDIDATE_SHA: ${{ github.sha }}
-        DEPLOY_ENV: production
+    - uses: aminmh/developer-intelligence-assistant/ide/ci/release-gate@release.1.0
+      with:
+        url: ${{ vars.DIA_URL }}
+        token: ${{ secrets.DIA_TOKEN }}
+        environment: production
 </code></pre>
-<p><strong>GitLab CI</strong>, in a stage before deploy:</p>
-<pre><code class="language-yaml">release-gate:
-  stage: verify
-  image: alpine:3.20
-  before_script: [apk add --no-cache bash curl jq]
-  script: [bash scripts/release-gate.sh]
-  variables:
-    DIA_PROJECT: my-api
-    CANDIDATE_SHA: $CI_COMMIT_SHA
-    DEPLOY_ENV: production
-  # DIA_URL and DIA_TOKEN come from masked CI/CD variables.
+<p><strong>GitLab CI</strong>:</p>
+<pre><code class="language-yaml">include:
+  - remote: https://raw.githubusercontent.com/aminmh/developer-intelligence-assistant/release.1.0/ide/ci/release-gate/gitlab-ci.yml
+
+release-gate:
+  extends: .dia-release-gate
+  stage: test
 </code></pre>
-<p>Store the token as a secret. If you would rather not let CI start checks, use a token that cannot start them and start the regression check from the app first: the job then reads <code>check_missing</code> until the check exists.</p>
+<p><strong>Any other CI</strong>: fetch <code>ide/ci/release-gate/release-gate.sh</code> from the repository and run it with <code>DIA_URL</code> and <code>DIA_TOKEN</code> set.</p>
+<h3>What the step works out for you</h3>
+<div class="table-scroll"><table>
+<thead><tr><th>Setting</th><th>Taken from, in order</th></tr></thead>
+<tbody>
+<tr><td>Project</td><td>The <code>project</code> input (<code>DIA_PROJECT</code>); else the repository URL, matched against the project's Git sources.</td></tr>
+<tr><td>Commit</td><td><code>GITHUB_SHA</code>, <code>CI_COMMIT_SHA</code>, or <code>git rev-parse HEAD</code>.</td></tr>
+<tr><td>Environment</td><td>The <code>environment</code> input (<code>DEPLOY_ENV</code>), GitLab's <code>CI_ENVIRONMENT_NAME</code>, else <code>production</code>.</td></tr>
+</tbody></table></div>
+<p>The step waits while a regression check runs (up to 30 minutes), prints what blocks or needs acceptance, and fails the job unless the gate passes:</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Exit code</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>0</code></td><td><code>pass</code>, or <code>conditional</code> with <code>allow-conditional: true</code>.</td></tr>
+<tr><td><code>1</code></td><td><code>block</code> or <code>incomplete</code>.</td></tr>
+<tr><td><code>2</code></td><td><code>conditional</code>: findings wait for an operator.</td></tr>
+<tr><td><code>3</code></td><td>The repository matches no project, or several. Set <code>project</code>.</td></tr>
+<tr><td><code>4</code></td><td>A setting is missing or invalid.</td></tr>
+</tbody></table></div>
+<h3>See the result on the commit</h3>
+<p>The outcome is posted as a commit status named <code>release-gate/&lt;environment&gt;</code>, linking to the release gate panel. On GitHub the job's own token posts it (hence <code>statuses: write</code>); on GitLab, add a token with <code>api</code> scope as <code>DIA_GITLAB_TOKEN</code>. If people open the app at another address than CI uses, set <code>app-url</code> (<code>DIA_APP_URL</code>) so the link works. A status that cannot be posted never fails the job.</p>
+<h3 id="record-deploys">Record each deploy</h3>
+<p>Add a second step after your deploy, so the next gate compares with what now runs:</p>
+<pre><code class="language-yaml"># GitHub Actions
+record-deploy:
+  needs: deploy
+  runs-on: ubuntu-latest
+  steps:
+    - uses: aminmh/developer-intelligence-assistant/ide/ci/release-gate@release.1.0
+      with:
+        url: ${{ vars.DIA_URL }}
+        token: ${{ secrets.DIA_TOKEN }}
+        environment: production
+        mode: record-baseline
+
+# GitLab CI
+record-deploy:
+  extends: .dia-record-baseline
+  stage: deploy
+  needs: [deploy]
+  environment: production
+</code></pre>
+<p>The recorded baseline names the CI token and the administrator who created it. Only a project CI token can record from CI; personal and teammate tokens cannot move what the gate compares with.</p>
 
 <h2 id="step-5-let-a-coding-agent-read-the-gate">Step 5: Let a coding agent read the gate</h2>
 <p>A coding agent such as Codex or Claude Code can read the same answer with an IDE token and use it to plan its next change. Give it instructions like these:</p>
@@ -135,7 +144,7 @@ esac
 <tr><td><code>baseline_unknown</code></td><td>Record the deployed commit (step 1), or name it with <code>baseline=</code>.</td></tr>
 <tr><td><code>baseline_ambiguous</code></td><td>More than one commit runs in the environment. Record or name the baseline.</td></tr>
 <tr><td><code>baseline_not_indexed</code></td><td>Sync or upload the baseline commit.</td></tr>
-<tr><td><code>check_missing</code></td><td>Start a regression check in the app, or read the gate with an operator's personal token.</td></tr>
+<tr><td><code>check_missing</code></td><td>Read the gate with the project CI token (it starts the check), or start a regression check in the app.</td></tr>
 <tr><td><code>check_running</code></td><td>Wait and read again.</td></tr>
 <tr><td><code>check_busy</code></td><td>Another check runs for the project. Read again when it finishes.</td></tr>
 <tr><td><code>check_unavailable</code>, <code>check_failed</code></td><td>Open the regression check in the app to see why, then start a new one.</td></tr>
