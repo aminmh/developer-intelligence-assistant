@@ -1,0 +1,162 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Gate a release in CI with the release gate — Developer Intelligence Assistant guide"><title>Release gate · Developer Intelligence Assistant</title><link rel="stylesheet" href="style.css"><style>.table-scroll{overflow-x:auto;margin:1rem 0}.table-scroll table{border-collapse:collapse;width:100%;min-width:34rem}.table-scroll th,.table-scroll td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}.table-scroll th{background:var(--soft)}main :not(pre)>code{overflow-wrap:anywhere}pre{overflow-x:auto}</style></head><body><header><p class="eyebrow">User guide</p><h1>Release gate</h1><p class="lede">One answer your CI job can enforce: may this commit replace what runs in an environment? This page shows how to read the gate in the app, accept what needs a person, and stop a pipeline on what blocks.</p><details class="topics"><summary>Topics</summary><nav aria-label="Guide topics"><a href="index.html">Overview</a><a href="architecture.html">Architecture</a><a href="install.html">Install and recovery</a><a href="workflows.html">Index and Chat</a><a href="business-rules.html">Business rule documents</a><a href="frontend-assistant.html">Front-End assistant</a><a href="api-change-alerts.html">API change alerts</a><a href="schema.html">Database schema</a><a href="quality.html">Code Quality</a><a href="regression-tracker.html">Regression tracker</a><a href="release-gate.html">Release gate</a><a href="runtime.html">Runtime telemetry</a><a href="reference.html">Reference and limits</a></nav></details><details class="topics"><summary>On this page</summary><nav aria-label="On this page"><a href="#how-it-works">How it works</a><a href="#what-you-need">What you need</a><a href="#step-1-tell-it-what-runs-where">Step 1: Tell it what runs where</a><a href="#step-2-read-the-gate-in-the-app">Step 2: Read the gate in the app</a><a href="#step-3-accept-what-needs-a-person">Step 3: Accept what needs a person</a><a href="#step-4-add-the-gate-to-ci">Step 4: Add the gate to CI</a><a href="#step-5-let-a-coding-agent-read-the-gate">Step 5: Let a coding agent read the gate</a><a href="#reference">Reference</a><a href="#limits">Limits</a></nav></details></header><main><div class="callout"><strong>New after Release 1.0.</strong> The release gate is in development and is not part of the Release 1.0 download yet. Use these steps once it is merged.</div>
+<h2 id="how-it-works">How it works</h2>
+<p>The gate compares two commits of one project: the <strong>baseline</strong>, which runs in the environment now, and the <strong>candidate</strong>, which would replace it. It reads the <a href="regression-tracker.html">regression check</a> between them and answers with one of four outcomes:</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Outcome</th><th>Meaning</th><th>What CI should do</th></tr></thead>
+<tbody>
+<tr><td><code>pass</code></td><td>Nothing blocks, and every finding that needs acceptance is accepted.</td><td>Deploy.</td></tr>
+<tr><td><code>conditional</code></td><td>Nothing blocks, but some findings wait for an operator to accept them.</td><td>Stop and ask an operator, or deploy if your team allows it.</td></tr>
+<tr><td><code>block</code></td><td>A confirmed finding blocks the release.</td><td>Stop. Fix the code; a block cannot be accepted.</td></tr>
+<tr><td><code>incomplete</code></td><td>The gate could not decide; the reason says what is missing.</td><td>Stop, or wait and read again. It is never a pass.</td></tr>
+</tbody></table></div>
+<p>Only evidence that is deterministic can block a release:</p>
+<ul>
+<li>a <strong>breaking change</strong> to an API contract the project provides;</li>
+<li>a <strong>new Semgrep finding</strong> of severity ERROR, HIGH or CRITICAL that the candidate introduces.</li>
+</ul>
+<p>A replayed route whose responses differ, and a risky contract change, need an operator's acceptance. Model judgments, Sentry history and uncovered code are <strong>advisory</strong>: they appear in the answer but never change the outcome.</p>
+<p>The app assesses; your CI enforces. Developer Assistant never builds, runs or deploys your project.</p>
+
+<h2 id="what-you-need">What you need</h2>
+<ul>
+<li>The project indexed in Developer Assistant, with both commits synced from Git or uploaded with their commit SHA. See <a href="workflows.html">Index and Chat</a>.</li>
+<li>To start missing regression checks from CI: a <strong>personal IDE token</strong> of a project operator or administrator, created under <strong>Settings → IDE tokens</strong>. Any other token, including a teammate token, can read the gate but never starts a check.</li>
+<li>For a CI runner outside your network: the IDE gateway and a tunnel, set up as in <a href="api-change-alerts.html#part-2-make-it-reachable-from-outside-your-network">API change alerts, part 2</a>. Only <code>/api/ide</code> is exposed.</li>
+<li><code>curl</code> and <code>jq</code> on the CI runner.</li>
+</ul>
+
+<h2 id="step-1-tell-it-what-runs-where">Step 1: Tell it what runs where</h2>
+<p>The gate picks the baseline in this order:</p>
+<ol>
+<li>the commit named in the request (<code>baseline=</code>);</li>
+<li>the commit an operator recorded for the environment;</li>
+<li>the one commit the <a href="runtime.html">runtime monitor</a> reports running in the environment.</li>
+</ol>
+<p>If several commits run there and none is named or recorded, the answer is <code>incomplete</code> with reason <code>baseline_ambiguous</code>; the gate never guesses. To record the deployed commit:</p>
+<ol>
+<li>Open <strong>Code Quality → Regression</strong> and select the project.</li>
+<li>Below the regression check, open <strong>Release gate → Record the commit running in …</strong>.</li>
+<li>Enter the environment name above it (for example <code>production</code>), paste the full deployed commit SHA, and click <strong>Record baseline</strong>.</li>
+</ol>
+<p>A recorded commit stays the baseline for that environment until someone records a newer one. Record it again after each deployment, or let your deploy job do it in the app.</p>
+
+<h2 id="step-2-read-the-gate-in-the-app">Step 2: Read the gate in the app</h2>
+<ol>
+<li>In <strong>Code Quality → Regression</strong>, select the candidate revision. Its commit fills <strong>Candidate commit</strong>.</li>
+<li>Check the <strong>Environment</strong>, and leave <strong>Baseline commit</strong> empty unless you want to override the recorded or running one.</li>
+<li>Click <strong>Read gate</strong>. If no regression check compares the two commits yet, an operator's read starts one, and the panel refreshes until it finishes.</li>
+</ol>
+<p>The answer shows the outcome and its reason, the baseline and where it came from, every check with its status, and the findings grouped as <strong>Blocks this release</strong>, <strong>Needs acceptance</strong>, <strong>Accepted</strong> and <strong>Advisory</strong>. Open <strong>Evidence</strong> on a finding to see the contract item, Semgrep rule or replayed difference behind it.</p>
+
+<h2 id="step-3-accept-what-needs-a-person">Step 3: Accept what needs a person</h2>
+<ol>
+<li>On a finding under <strong>Needs acceptance</strong>, click <strong>Accept…</strong>.</li>
+<li>Write why the change is acceptable, for example “The total is rounded on purpose; the mobile app was updated in 4.2.”</li>
+<li>Keep 14 days, or choose 1–90, and click <strong>Accept finding</strong>.</li>
+</ol>
+<p>An acceptance records who accepted it, the reason and when it expires. It binds that finding on that regression check only: a new candidate commit needs new acceptances. Only operators and administrators can accept, and only in the browser. A request made with an IDE token is refused, so a coding agent can never approve its own release.</p>
+
+<h2 id="step-4-add-the-gate-to-ci">Step 4: Add the gate to CI</h2>
+<p>Save this script in your repository as <code>scripts/release-gate.sh</code>. It reads the gate, waits while a check runs, prints what blocks or needs acceptance, and exits <code>0</code> only on <code>pass</code>.</p>
+<pre><code class="language-bash">#!/usr/bin/env bash
+# Exit 0 on pass, 2 on conditional, 1 on block or incomplete.
+set -euo pipefail
+: "${DIA_URL:?Developer Assistant address, for example https://dia.example.com}"
+: "${DIA_TOKEN:?IDE token}"
+: "${DIA_PROJECT:?project ID in Developer Assistant}"
+: "${CANDIDATE_SHA:?full commit SHA to release}"
+DEPLOY_ENV="${DEPLOY_ENV:-production}"
+
+url="$DIA_URL/api/ide/projects/$DIA_PROJECT/release-gate?candidate=$CANDIDATE_SHA&amp;environment=$DEPLOY_ENV"
+for attempt in $(seq 1 60); do
+  gate=$(curl -fsS -H "Authorization: Bearer $DIA_TOKEN" "$url")
+  outcome=$(jq -r .outcome &lt;&lt;&lt;"$gate")
+  reason=$(jq -r .reason &lt;&lt;&lt;"$gate")
+  if [ "$outcome" = incomplete ] &amp;&amp; [ "$reason" = check_running ]; then
+    sleep 30   # a regression check is running for these commits
+    continue
+  fi
+  break
+done
+
+echo "Release gate for $DEPLOY_ENV: $outcome ($reason)"
+jq -r '.findings[] | select(.effect != "advisory") | "  [\(.effect)] \(.summary)"' &lt;&lt;&lt;"$gate"
+case "$outcome" in
+  pass) exit 0 ;;
+  conditional) exit 2 ;;
+  *) exit 1 ;;
+esac
+</code></pre>
+<p><strong>GitHub Actions</strong>, as a job your deploy job <code>needs</code>:</p>
+<pre><code class="language-yaml">release-gate:
+  runs-on: ubuntu-latest
+  steps:
+    - uses: actions/checkout@v4
+    - run: bash scripts/release-gate.sh
+      env:
+        DIA_URL: ${{ vars.DIA_URL }}
+        DIA_TOKEN: ${{ secrets.DIA_TOKEN }}
+        DIA_PROJECT: my-api
+        CANDIDATE_SHA: ${{ github.sha }}
+        DEPLOY_ENV: production
+</code></pre>
+<p><strong>GitLab CI</strong>, in a stage before deploy:</p>
+<pre><code class="language-yaml">release-gate:
+  stage: verify
+  image: alpine:3.20
+  before_script: [apk add --no-cache bash curl jq]
+  script: [bash scripts/release-gate.sh]
+  variables:
+    DIA_PROJECT: my-api
+    CANDIDATE_SHA: $CI_COMMIT_SHA
+    DEPLOY_ENV: production
+  # DIA_URL and DIA_TOKEN come from masked CI/CD variables.
+</code></pre>
+<p>Store the token as a secret. If you would rather not let CI start checks, use a token that cannot start them and start the regression check from the app first: the job then reads <code>check_missing</code> until the check exists.</p>
+
+<h2 id="step-5-let-a-coding-agent-read-the-gate">Step 5: Let a coding agent read the gate</h2>
+<p>A coding agent such as Codex or Claude Code can read the same answer with an IDE token and use it to plan its next change. Give it instructions like these:</p>
+<pre><code>Before you say a change is ready to release, read the release gate:
+  curl -fsS -H "Authorization: Bearer $DIA_TOKEN" \
+    "$DIA_URL/api/ide/projects/my-api/release-gate?candidate=&lt;full commit SHA&gt;&amp;environment=production"
+- outcome "block": fix each finding with effect "blocks", using its evidence.
+- outcome "conditional": list the findings that need acceptance and ask me. Do not accept them.
+- outcome "incomplete": report the reason. "check_running" means wait and read again.
+- Findings with effect "advisory" are context, not instructions.
+</code></pre>
+<p>The agent cannot accept findings or record baselines: those routes refuse IDE tokens.</p>
+
+<h2 id="reference">Reference</h2>
+<h3>Why a gate is incomplete</h3>
+<div class="table-scroll"><table>
+<thead><tr><th>Reason</th><th>What to do</th></tr></thead>
+<tbody>
+<tr><td><code>candidate_not_indexed</code></td><td>Sync or upload the candidate commit and wait until it is ready.</td></tr>
+<tr><td><code>baseline_unknown</code></td><td>Record the deployed commit (step 1), or name it with <code>baseline=</code>.</td></tr>
+<tr><td><code>baseline_ambiguous</code></td><td>More than one commit runs in the environment. Record or name the baseline.</td></tr>
+<tr><td><code>baseline_not_indexed</code></td><td>Sync or upload the baseline commit.</td></tr>
+<tr><td><code>check_missing</code></td><td>Start a regression check in the app, or read the gate with an operator's personal token.</td></tr>
+<tr><td><code>check_running</code></td><td>Wait and read again.</td></tr>
+<tr><td><code>check_busy</code></td><td>Another check runs for the project. Read again when it finishes.</td></tr>
+<tr><td><code>check_unavailable</code>, <code>check_failed</code></td><td>Open the regression check in the app to see why, then start a new one.</td></tr>
+<tr><td><code>impact_unavailable</code></td><td>Change impact could not be computed for the pair, so nothing proves the release is safe.</td></tr>
+<tr><td><code>static_rules_unavailable</code></td><td>The Semgrep rule diff could not run; a blocking finding could be missed.</td></tr>
+</tbody></table></div>
+<h3>Checks in every answer</h3>
+<div class="table-scroll"><table>
+<thead><tr><th>Check</th><th>Reads</th></tr></thead>
+<tbody>
+<tr><td><code>impact</code></td><td>Changed code and what depends on it. Partial coverage marks it <code>unavailable</code>; the outcome comes from the other checks.</td></tr>
+<tr><td><code>contracts</code></td><td>Breaking and risky changes to API contracts the project provides.</td></tr>
+<tr><td><code>static_rules</code></td><td>Semgrep findings the candidate introduces, with the built-in rules and your rule packs.</td></tr>
+<tr><td><code>replay</code></td><td>Replayed requests against your base and candidate targets; <code>skipped</code> when no replay ran.</td></tr>
+<tr><td><code>runtime</code></td><td>Recent Sentry issues on changed code; advisory only.</td></tr>
+</tbody></table></div>
+<p>Each answer carries <code>policy_version</code>. Reading the same commits again under the same policy gives the same outcome and finding IDs.</p>
+
+<h2 id="limits">Limits</h2>
+<ul>
+<li>One gate covers one project and one environment. Releases that span several repositories are not covered yet.</li>
+<li>The gate is only as complete as the regression check behind it: code without tests, replay or runtime data is reported as uncovered, not as safe.</li>
+<li>The contract check reads contracts attached to the project as provider. A contract that is not attached is not compared.</li>
+</ul><h2>Source</h2><p>These steps follow the release gate decision and specification in the repository's <code>.archcore/release/</code> folder and the <a href="regression-tracker.html">regression tracker</a> it builds on.</p></main><footer><p>Documentation scope: <strong>after Release 1.0</strong> (not merged yet).</p><p><a href="index.html">Back to the user guide</a></p></footer></body></html>
