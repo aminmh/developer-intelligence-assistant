@@ -8,7 +8,7 @@ import { RAGService } from './src/server/rag';
 import { UploadedFile } from './src/types';
 import { openDocument, complete as completeDockerfile, format as formatDockerfile, closeSession as closeDockerfileSession, closeAllSessions, bridgeStatus } from './src/server/dockerfileLanguageBridge';
 import { installOidcAuth, authRoleFor, authIsGlobalAdmin, authCanRunRuntimeSetup, authProjectsFor, authRemoveProjectMemberships,
-  authCreateIdeToken, authIssueTeammateToken, authListIdeTokens, authRevokeIdeToken, authUserForIdeToken } from './src/server/oidcAuth';
+  authCreateIdeToken, authIssueCiToken, authIssueTeammateToken, authListIdeTokens, authRevokeIdeToken, authUserForIdeToken } from './src/server/oidcAuth';
 import { registerDataAdminRoutes } from './src/server/dataAdminRoutes';
 import { createCredentialHelper, registerCodeQualityRoutes } from './src/server/codeQualityRoutes';
 import { registerSentryRoutes } from './src/server/sentryRoutes';
@@ -296,10 +296,12 @@ async function startServer() {
     canOperateProject: (user, projectId) => Boolean(authIsGlobalAdmin(user)
       || ['operator', 'admin'].includes(authRoleFor(user, projectId) || '')),
     issueTeammateToken: (issuer, teammate, projects) => authIssueTeammateToken(issuer, teammate, projects),
+    issueCiToken: (issuer, projectId) => authIssueCiToken(issuer, projectId),
     getUser: (res) => (res.locals as any).authUser,
     createToken: (user, name) => authCreateIdeToken(user, name),
-    listTokens: (user) => authListIdeTokens(user),
-    revokeToken: (user, tokenId) => authRevokeIdeToken(user, tokenId),
+    // CI tokens belong to a project: every administrator of it sees and revokes them.
+    listTokens: (user) => authListIdeTokens(user, (projectId) => ide.canManageProject(user, projectId)),
+    revokeToken: (user, tokenId) => authRevokeIdeToken(user, tokenId, (projectId) => ide.canManageProject(user, projectId)),
   };
   registerIdeApi(app, ide);
   // Git webhooks carry no session; the code quality routes (registered later) provide the shared sync.

@@ -161,7 +161,8 @@ def accept_finding(project_id: str, body: dict[str, Any], *, user_id: str) -> di
     try:
         return _release_store().accept(project_id, check_id, finding_id, user=user_id,
                                        reason=body.get("reason") if isinstance(body.get("reason"), str) else "",
-                                       days=days)
+                                       days=days, acceptance_key=finding["acceptance_key"],
+                                       base_revision_id=check["base_revision_id"])
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 
