@@ -223,6 +223,9 @@ class SourceService:
             contract_service.on_revision_ready(project_id, source_ref)
         except Exception:  # noqa: BLE001 — a contract problem never fails indexing
             logging.getLogger(__name__).warning("contract_revision_hook_unavailable project=%s", project_id)
+        # Release gate: start checks against recorded baselines, so CI finds its answer ready (clause 24).
+        from release.auto import start_checks_quietly
+        start_checks_quietly(project_id, source_ref)
 
     def upload(self, project_id: str, commit_sha: str | None, data: bytes, *,
                commit: dict[str, str] | None = None, index_now: bool = False) -> dict:

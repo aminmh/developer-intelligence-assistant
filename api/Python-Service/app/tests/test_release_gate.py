@@ -400,3 +400,83 @@ def test_baseline_and_acceptance_routes(gate_client):
     assert accept(finding_id=risky["finding_id"], check_id="rc_missing").status_code == 404
     assert accept(finding_id=risky["finding_id"], reason="").status_code == 422
     assert accept(finding_id=risky["finding_id"], days=365).status_code == 422
+
+
+# --- acceptances carry forward against the same baseline (Phase 4, T16; clause 25) --------------------
+
+def test_acceptance_carries_to_new_candidate(gate_client):
+    from release import http
+
+    client, checks, _ = gate_client
+    releases = http._release_store()
+
+    def done_check(base, candidate):
+        check = checks.create("pizza", REV[base], REV[candidate], "u1")
+        report = _replayed(_without_blockers(_report()))
+        report.update(check_id=check["check_id"], base_revision_id=REV[base], candidate_revision_id=REV[candidate])
+        return checks.save("pizza", check["check_id"], state="done", report=report)
+
+    first = done_check(SHA_BASE, SHA_CANDIDATE)
+    pending = [f for f in evaluate(first, store=releases, now=NOW)["findings"] if f["effect"] == "needs_acceptance"]
+    assert pending and all(f["acceptance_key"].startswith("acc_") for f in pending)
+    for finding in pending:
+        response = client.post("/projects/pizza/release-gate/acceptances", headers=HEADERS, json={
+            "check_id": first["check_id"], "finding_id": finding["finding_id"], "reason": "Reviewed with the API owner."})
+        assert response.status_code == 201
+    assert evaluate(first, store=releases, now=NOW)["outcome"] == "pass"
+
+    # A new candidate against the same baseline with the same evidence: new finding ids, same acceptances.
+    second = done_check(SHA_BASE, SHA_OTHER)
+    gate = evaluate(second, store=releases, now=NOW)
+    assert {f["finding_id"] for f in gate["findings"]}.isdisjoint(f["finding_id"] for f in pending)
+    assert gate["outcome"] == "pass" and gate["reason"] == "accepted"
+    assert {a["check_id"] for a in gate["acceptances"]} == {first["check_id"]}
+
+    # Another baseline needs new acceptances, and an expired acceptance never carries.
+    other_base = done_check(SHA_OTHER, SHA_CANDIDATE)
+    assert evaluate(other_base, store=releases, now=NOW)["outcome"] == "conditional"
+    assert evaluate(second, store=releases, now=NOW + timedelta(days=15))["outcome"] == "conditional"
+
+
+# --- checks start when a commit is indexed (Phase 4, T17; clause 24) ----------------------------------
+
+def test_indexed_commit_starts_baseline_checks(tmp_path):
+    from regression.service import RegressionBusy
+    from regression.store import RegressionStore
+    from release.auto import on_revision_ready
+
+    releases = ReleaseStore(tmp_path / "release.sqlite")
+    checks = RegressionStore(tmp_path / "regression.sqlite")
+    started = []
+
+    def start(project_id, base, candidate, *, created_by=None, store=None):
+        started.append((project_id, base, candidate, created_by))
+        return store.create(project_id, base, candidate, created_by)
+
+    def ready(source_ref, starter=start):
+        return on_revision_ready("pizza", source_ref, store=releases, registry=GateRegistry(), checks=checks, starter=starter)
+
+    # No recorded baseline: nothing starts, even though a deployment is reported running.
+    assert ready(SHA_CANDIDATE) == [] and started == []
+
+    releases.record_baseline("pizza", "production", SHA_BASE, user="ci")
+    releases.record_baseline("pizza", "staging", SHA_BASE, user="ci")      # same baseline: one check
+    releases.record_baseline("pizza", "qa", SHA_UNKNOWN, user="ci")        # not indexed: skipped
+    results = ready(SHA_CANDIDATE)
+    assert started == [("pizza", REV[SHA_BASE], REV[SHA_CANDIDATE], "release-gate")]
+    assert {r["environment"]: r["status"] for r in results} == {
+        "production": "started", "staging": "started", "qa": "baseline_not_indexed"}
+
+    # Indexed again, or the baseline commit itself: nothing new starts.
+    ready(SHA_CANDIDATE)
+    assert {r["environment"]: r["status"] for r in ready(SHA_BASE)} == {
+        "production": "same_commit", "staging": "same_commit", "qa": "baseline_not_indexed"}
+    assert len(started) == 1
+
+    # An unindexed candidate starts nothing; a busy project is reported, never raised.
+    assert ready(SHA_UNKNOWN) == []
+
+    def busy(*args, **kwargs):
+        raise RegressionBusy("rc_active")
+
+    assert {r["status"] for r in ready(SHA_OTHER, busy)} >= {"busy"}
