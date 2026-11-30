@@ -9,8 +9,8 @@ import { ApiError, DeveloperAssistantApi } from './api';
 import { anchorRequest } from './anchor';
 import { DIAGNOSTIC_SOURCE, ImpactDiagnostics } from './diagnostics';
 import { DraftWatcher } from './drafts';
-import { atLeast, describe, EventList, originLine, projectOf, shownSeverity, title, type ChangeEvent, type EventDetail,
-  type Severity } from './model';
+import { atLeast, canProposeContractPatch, describe, EventList, originLine, projectOf, shownSeverity, title,
+  type ChangeEvent, type EventDetail, type Severity } from './model';
 import { ChangesTree } from './tree';
 
 const TOKEN_KEY = 'developerAssistant.token';
@@ -281,7 +281,10 @@ class Controller implements vscode.Disposable {
     if (event.lane && !setting('branches.notify', false)) return;   // listed in the panel; not merged yet
     const text = `Developer Assistant: ${describe(event, this.details.get(event.event_id)?.contract.name)}`;
     const show = severity === 'breaking' ? vscode.window.showErrorMessage : vscode.window.showWarningMessage;
-    void show(text, 'Show affected code', 'Details', 'Acknowledge').then((choice) => {
+    const actions = canProposeContractPatch(event) ? ['Propose contract update', 'Details', 'Acknowledge']
+      : ['Show affected code', 'Details', 'Acknowledge'];
+    void show(text, ...actions).then((choice) => {
+      if (choice === 'Propose contract update') void this.proposeContractPatch(event.event_id);
       if (choice === 'Show affected code') void vscode.commands.executeCommand('workbench.actions.view.problems');
       if (choice === 'Details') void this.showChange(event.event_id);
       if (choice === 'Acknowledge') void this.acknowledge(event.event_id);
@@ -396,6 +399,25 @@ class Controller implements vscode.Disposable {
     await vscode.commands.executeCommand('markdown.showPreview', document.uri);
   }
 
+  /** Ask the AI for the contract update matching changed back-end code, and show it for review. */
+  async proposeContractPatch(target?: string | { event?: ChangeEvent }): Promise<void> {
+    const eventId = typeof target === 'string' ? target : target?.event?.event_id;
+    const event = eventId ? this.events.get(eventId) : undefined;
+    if (!event || !this.api) return;
+    if (!canProposeContractPatch(event)) {
+      void vscode.window.showInformationMessage('Developer Assistant: contract updates are proposed for your own code changes.');
+      return;
+    }
+    const patch = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification,
+      title: 'Developer Assistant: asking the AI for the matching contract update' },
+    () => this.api!.contractPatch(projectOf(event), event.event_id))
+      .then((value) => value, (error) => { void vscode.window.showErrorMessage(`Developer Assistant: ${error.message}`); return undefined; });
+    if (!patch) return;
+    const document = await vscode.workspace.openTextDocument({ language: 'yaml', content:
+      `# Proposed contract update for ${patch.operations.join(', ')}\n# ${patch.explanation}\n# ${patch.note}\n\n${patch.patch_yaml}\n` });
+    await vscode.window.showTextDocument(document, { preview: false });
+  }
+
   /** Regenerate typed client code from the changed contract version, preview it, then write it. */
   async regenerate(target?: string | { event?: ChangeEvent }): Promise<void> {
     const eventId = typeof target === 'string' ? target : target?.event?.event_id;
@@ -446,7 +468,11 @@ class Controller implements vscode.Disposable {
           details.command = { command: 'developerAssistant.showChange', title: details.title, arguments: [meta.eventId] };
           const ack = new vscode.CodeAction('Acknowledge this API change', vscode.CodeActionKind.QuickFix);
           ack.command = { command: 'developerAssistant.acknowledge', title: ack.title, arguments: [meta.eventId] };
-          actions.push(...(meta.toVersionId ? [regenerate] : []), details, ack);
+          const event = this.events.get(meta.eventId);
+          const propose = new vscode.CodeAction('Propose the matching contract update (AI)', vscode.CodeActionKind.QuickFix);
+          propose.command = { command: 'developerAssistant.proposeContractPatch', title: propose.title, arguments: [meta.eventId] };
+          actions.push(...(meta.toVersionId ? [regenerate] : []), ...(event && canProposeContractPatch(event) ? [propose] : []),
+            details, ack);
         }
         return actions;
       },
@@ -514,6 +540,7 @@ export function activate(context: vscode.ExtensionContext): void {
     run('acknowledge', (c, target) => c.acknowledge(target)),
     run('showChange', (c, target) => c.showChange(target)),
     run('regenerateClient', (c, target) => c.regenerate(target)),
+    run('proposeContractPatch', (c, target) => c.proposeContractPatch(target)),
     run('checkDraft', (c) => c.drafts.checkActive()),
     run('showDraft', (c) => c.drafts.showImpact()),
     run('shareDraft', (c) => c.drafts.share()),

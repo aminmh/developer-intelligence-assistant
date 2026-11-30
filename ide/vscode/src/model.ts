@@ -39,6 +39,8 @@ export interface ChangeEvent {
   consumer_project_id: string;
   /** The project this listing or push is for (older servers leave it out: then it is `consumer_project_id`). */
   recipient_project_id?: string;
+  /** Whether that project receives it as the contract's consumer, or its provider (whose code moved). */
+  recipient_role?: 'consumer' | 'provider';
   origin?: Origin | null;
   state?: string | null;
   /** Set when the change was made on a branch other than the one the contract tracks (not merged yet). */
@@ -75,6 +77,7 @@ export interface EventDetail {
   event: ChangeEvent & { items: ChangeItem[] };
   consumer_project_id: string;
   recipient_project_id?: string;
+  recipient_role?: 'consumer' | 'provider';
   attachment_id: string | null;
   contract: { source_id: string; name: string; project_id: string };
   revision_id: string | null;
@@ -115,7 +118,8 @@ export function title(event: ChangeEvent, contractName?: string): string {
 function baseTitle(event: ChangeEvent, contractName?: string): string {
   const name = contractName || 'An API contract';
   switch (event.kind) {
-    case 'code': return 'Back-end code changed';
+    case 'code': return event.recipient_role === 'provider'
+      ? `Your code changed; ${contractName || 'the contract'} was not updated` : 'Back-end code changed';
     case 'draft': return `Draft: ${name} (not committed)`;
     case 'usage': return `${event.consumer_project_id} changed how it uses ${contractName || 'the API'}`;
     default: return `${name} changed`;
@@ -206,4 +210,12 @@ export function draftSummary(preview: DraftPreview, name: string): string {
     : preview.consumers.length ? ` touches ${harmful} operation change${harmful === 1 ? '' : 's'} (no matching calls found in ${preview.consumers.map((row) => row.project_id).join(', ')})`
       : ` has ${harmful} breaking or risky change${harmful === 1 ? '' : 's'} (no project follows this contract yet)`;
   return `Your uncommitted change to ${name}${where}.`;
+}
+
+/** An AI-proposed OpenAPI fragment for operations whose code changed (never applied automatically). */
+export interface ContractPatch { event_id: string; operations: string[]; patch_yaml: string; explanation: string; note: string }
+
+/** Whether the developer can ask for a contract update proposal for this event. */
+export function canProposeContractPatch(event: Pick<ChangeEvent, 'kind' | 'recipient_role'>): boolean {
+  return event.kind === 'code' && event.recipient_role === 'provider';
 }

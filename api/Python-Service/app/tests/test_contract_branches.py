@@ -36,7 +36,7 @@ def rev(revision_id: str, branch: str | None, project: str = "backend") -> dict:
 @pytest.fixture
 def service(tmp_path, monkeypatch) -> ContractService:
     pushed: list = []
-    monkeypatch.setattr(change_events, "publish_change", lambda event, projects: pushed.append((event, set(projects))))
+    monkeypatch.setattr(change_events, "publish_change", lambda event, projects, roles=None: pushed.append((event, set(projects))))
     svc = ContractService(ContractStore(tmp_path))
     svc.pushed = pushed  # type: ignore[attr-defined]
     return svc
@@ -208,3 +208,63 @@ def test_the_upload_route_needs_the_project_token(service, monkeypatch):
     monkeypatch.setattr(http, "check_request", lambda *_a: None)
     assert client.put(path, content=b"openapi: 3.0.0").json() == {"state": "ok"}
     assert calls == [("backend", "Pets", "a" * 40, b"openapi: 3.0.0")]
+
+
+# ── the provider hears when its contract falls behind its code ──
+
+def test_code_events_reach_the_provider_as_its_own_change(service, tmp_path):
+    source = service.store.create_source("backend", "upload", "Pets", {})
+    service.ingest_upload(source["source_id"], json.dumps(contract()).encode())
+    service.store.attach(source["source_id"], "backend", "provider")
+    service.store.attach(source["source_id"], "web", "consumer")
+    service._registry = BranchRegistry([rev("r2", "main"), rev("r1", "main")])
+    without_delete = routes(*[(r["method"], r["path"], r["action"]) for r in OLD_ROUTES["routes"] if r["method"] != "DELETE"])
+    loaded = {"r1": OLD_ROUTES, "r2": without_delete}
+    event = service.detect_code_drift("backend", rev("r2", "main"), routes_loader=lambda p, r: loaded[r])[0]
+    assert len(service.pushed) == 1
+    pushed_event, recipients = service.pushed[0]
+    assert recipients == {"web", "backend"}
+    provider_view = service.events_for_project("backend")["events"][0]
+    consumer_view = service.events_for_project("web")["events"][0]
+    assert provider_view["recipient_role"] == "provider" and consumer_view["recipient_role"] == "consumer"
+    detail = service.event_detail(event["event_id"], "backend")
+    assert detail["recipient_role"] == "provider" and detail["entries"][0]["calls"] == []
+
+    old_root, new_root = tmp_path / "old", tmp_path / "new"
+    for root, body in ((old_root, "return $pet;"), (new_root, "return new PetResource($pet);")):
+        (root / "app").mkdir(parents=True)
+        (root / "app/PetController.php").write_text(f"<?php {body}")
+    roots = {"r1": {"root": str(old_root)}, "r2": {"root": str(new_root)}}
+    seen = {}
+
+    def reviewer(project, prompt):
+        seen.update(prompt)
+        return {"patch_yaml": "paths:\n  /pets/{id}:\n    delete: null\n", "explanation": "DELETE was removed from the code."}
+
+    patch = service.propose_contract_patch(event["event_id"], "backend", routes_loader=lambda p, r: roots[r],
+                                           reviewer=reviewer)
+    assert patch["operations"] == ["DELETE /pets/{id}"] and patch["patch_yaml"].startswith("paths:")
+    assert "+<?php return new PetResource($pet);" in seen["changes"][0]["diff"]
+    assert seen["operations"][0]["operation"] == "DELETE /pets/{id}"
+    with pytest.raises(ValueError, match="provider"):
+        service.propose_contract_patch(event["event_id"], "web", routes_loader=lambda p, r: roots[r], reviewer=reviewer)
+
+
+def test_the_contract_patch_route_reports_refused_sharing(service, monkeypatch):
+    from infra.remote_consent import RemoteSourceNotAllowed
+    from routers import api_contracts as routes_module
+
+    secret = "s" * 32
+    monkeypatch.setattr(routes_module.settings._env, "internal_secret", secret)
+    monkeypatch.setattr(routes_module, "contract_service", service)
+    monkeypatch.setattr(service, "event_for_project", lambda *_a: {"event_id": "ce_x"})
+
+    def refuse(*_a, **_k):
+        raise RemoteSourceNotAllowed("backend")
+
+    monkeypatch.setattr(service, "propose_contract_patch", refuse)
+    app = FastAPI()
+    app.include_router(routes_module.router)
+    client = TestClient(app, headers={"X-Internal-Secret": secret})
+    answer = client.post("/contracts/projects/backend/events/ce_" + "a" * 32 + "/contract-patch")
+    assert answer.status_code == 403 and "turned off" in answer.json()["detail"]

@@ -64,7 +64,7 @@ test('notifications read as one line', () => {
 // ── round 2: origin, usage events, drafts ───────────────────────────────────
 
 import { operationLine } from '../src/anchor';
-import { draftSummary, originLine, projectOf, shownSeverity, title, type DraftPreview } from '../src/model';
+import { canProposeContractPatch, draftSummary, originLine, projectOf, shownSeverity, title, type DraftPreview } from '../src/model';
 
 const base: ChangeEvent = {
   seq: 1, event_id: 'ce_1', source_id: 'cs_1', provider_project_id: 'backend', consumer_project_id: 'web', kind: 'contract',
@@ -127,4 +127,14 @@ test('changes on another branch are marked not merged and never shown as breakin
   const list = new EventList();
   list.add(branch);
   assert.deepEqual(list.open('breaking'), []);
+});
+
+
+test('the back end sees its own code change as a contract to update', () => {
+  const provider: ChangeEvent = { ...base, kind: 'code', recipient_role: 'provider', recipient_project_id: 'backend' };
+  assert.equal(title(provider, 'Pets API'), 'Your code changed; Pets API was not updated');
+  assert.equal(canProposeContractPatch(provider), true);
+  assert.equal(title({ ...provider, recipient_role: 'consumer' }), 'Back-end code changed');
+  assert.equal(canProposeContractPatch({ ...provider, recipient_role: 'consumer' }), false);
+  assert.equal(canProposeContractPatch({ ...base }), false);
 });

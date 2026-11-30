@@ -142,6 +142,15 @@ Token rules are decided in @.archcore/frontend-assist/ide-tokens-are-personal-re
 52. The service MUST NOT run project code to produce a contract.
 53. WHEN a generated document is uploaded, the API MUST require the project's upload token and a full commit SHA.
 
+### Contract behind the code
+
+54. WHEN a `code` event is recorded on the tracked branch, the service MUST push it to the contract's providers as well as to its following consumers.
+55. WHEN the service lists or pushes an event, it MUST mark it with `recipient_role`: `provider` or `consumer`.
+56. WHEN a provider asks for a code event's detail, the service MUST anchor each operation on the provider handler that answers it.
+57. WHEN a provider asks, the service MUST propose an updated OpenAPI fragment for the code event's operations, made by the AI model from the diffs and the current contract.
+58. The service MUST NOT write a proposed fragment into any file or contract.
+59. WHEN a contract update is requested, the web server MUST require a personal token of a project operator.
+
 ## Constraints & Invariants
 
 - An event holds at most 500 items, most severe first, in a stable order.

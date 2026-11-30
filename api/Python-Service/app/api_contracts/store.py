@@ -36,7 +36,8 @@ MAX_LISTED_EVENTS = 200
 # contract/code/draft reach consumers; usage (a consumer's use of the API changed) reaches providers.
 EVENT_KINDS = ("contract", "code", "usage", "draft")
 CONSUMER_EVENT_KINDS = ("contract", "code", "draft")
-PROVIDER_EVENT_KINDS = ("usage",)
+# Providers hear about consumers' usage, and about their own code moving away from the contract ("code").
+PROVIDER_EVENT_KINDS = ("usage", "code")
 DRAFT_LIFETIME_HOURS = 72
 # Events from a branch other than the tracked one are heads-ups: listed while open, for this long.
 BRANCH_EVENT_LIFETIME_DAYS = 14

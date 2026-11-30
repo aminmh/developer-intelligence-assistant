@@ -75,6 +75,12 @@
         "title": "Warn Consumers About My Draft",
         "category": "Developer Assistant",
         "icon": "$(megaphone)"
+      },
+      {
+        "command": "developerAssistant.proposeContractPatch",
+        "title": "Propose Contract Update (AI)",
+        "category": "Developer Assistant",
+        "icon": "$(sparkle)"
       }
     ],
     "viewsContainers": {

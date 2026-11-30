@@ -51,14 +51,24 @@ Answer with JSON only:
   "explanation": "<one or two sentences a front-end developer understands>", "confidence": <0..1>}]}"""
 
 
+PATCH_SYSTEM_PROMPT = """You keep an OpenAPI contract in step with the back-end code that serves it.
+You get unified diffs of a code change, what was found about it, and the current contract of each affected operation.
+Write the updated OpenAPI for those operations only, as a YAML fragment starting at `paths:` (and `components:` for
+schemas you change), in the same OpenAPI version, so a developer can merge it into their document. Change only what
+the diff shows; keep everything else as it is. Answer with JSON only:
+{"patch_yaml": "<YAML fragment>", "explanation": "<two or three sentences on what changed and why>"}"""
+
+
 class Reviewer:
     """Calls the configured model, sending source only where the project allows it."""
 
     RETRY_DELAYS = (3.0, 10.0)   # remote models fail transiently (rate limits, cold starts); consent is never retried
 
-    def __init__(self, model_call: Callable[..., Any] | None = None, sleep: Callable[[float], None] | None = None):
+    def __init__(self, model_call: Callable[..., Any] | None = None, sleep: Callable[[float], None] | None = None,
+                 system: str = SYSTEM_PROMPT):
         self.model_call = model_call
         self.sleep = sleep
+        self.system = system
 
     def __call__(self, project_id: str, prompt: dict[str, Any]) -> dict[str, Any]:
         import time
@@ -73,7 +83,7 @@ class Reviewer:
         call = self.model_call or llm.complete_with_model
         for attempt, delay in enumerate((*self.RETRY_DELAYS, None)):
             try:
-                content, _model, used = call(json.dumps(prompt, ensure_ascii=False), system=SYSTEM_PROMPT,
+                content, _model, used = call(json.dumps(prompt, ensure_ascii=False), system=self.system,
                                              temperature=0.1, max_tokens=1800, provider=provider, timeout=120,
                                              fallback_to_local=False)
                 if provider == "remote" and used != "remote":
