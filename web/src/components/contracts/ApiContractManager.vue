@@ -5,7 +5,7 @@
  * Spec: .archcore/frontend-assist/api-contract-sources-and-versions.spec.md
  */
 import { computed, ref, watch } from 'vue';
-import { CircleAlert, ClipboardCheck, Code2, FileJson, Link2, LoaderCircle, Plus, RefreshCw, Trash2, UploadCloud, Unplug, ListTree } from 'lucide-vue-next';
+import { CircleAlert, ClipboardCheck, Code2, FileJson, GitBranch, Link2, LoaderCircle, Plus, RefreshCw, Trash2, UploadCloud, Unplug, ListTree } from 'lucide-vue-next';
 import { makeRequest } from '../../ui/makeRequest';
 import { toastMessage } from '../../composables/useToasts';
 import ContractCheckPanel from './ContractCheckPanel.vue';
@@ -94,6 +94,17 @@ const outcomeText = (result: any, label: string) => {
   if (result.outcome === 'created') return `${label}: new version with ${result.version.operation_count} operations.`;
   if (result.outcome === 'unchanged') return `${label}: the document has not changed, so no new version was created.`;
   throw new Error(`${label}: ${(result.version?.errors || ['the document could not be read.']).slice(0, 3).join(' ')}`);
+};
+
+// Repository-path contracts follow one branch; commits elsewhere are shown as heads-ups, never as "latest".
+const changeBranch = (source: ContractSource) => {
+  const current = (source.config as { branch?: string }).branch || '';
+  const value = window.prompt(`Branch whose commits define the latest ${source.name} (empty: adopt the next indexed branch)`, current);
+  if (value === null || value.trim() === current) return;
+  return act(`branch:${source.source_id}`, async () => {
+    await request(`${base.value}/sources/${source.source_id}/branch`, send('PUT', { branch: value.trim() || null }));
+    return value.trim() ? `${source.name} now follows ${value.trim()}.` : `${source.name} will follow the next branch it is indexed from.`;
+  });
 };
 
 const createSource = () => act('create', async () => {
@@ -277,6 +288,7 @@ const setMode = (row: ContractAttachment, value: string) => act(`mode:${row.atta
               <span class="kb-tag" :data-tone="statusTone(source.status)">{{ source.status === 'ok' ? 'Up to date' : source.status === 'empty' ? 'No document' : source.status === 'missing' ? 'File missing' : 'Last check failed' }}</span>
               <button v-if="source.kind === 'upload'" type="button" class="kb-btn" :disabled="!!busy" @click="chooseFile(source)"><LoaderCircle v-if="busy === `upload:${source.source_id}`" class="kb-spin" aria-hidden="true" /><UploadCloud v-else aria-hidden="true" />Upload document</button>
               <button v-else type="button" class="kb-btn" :disabled="!!busy" @click="refresh(source)"><LoaderCircle v-if="busy === `refresh:${source.source_id}`" class="kb-spin" aria-hidden="true" /><RefreshCw v-else aria-hidden="true" />Check now</button>
+              <button v-if="source.kind === 'repo_path'" type="button" class="kb-btn" :disabled="!!busy" @click="changeBranch(source)"><GitBranch aria-hidden="true" />Branch</button>
               <button type="button" class="kb-btn" :aria-expanded="openSourceId === source.source_id" @click="toggleSource(source.source_id)"><ListTree aria-hidden="true" />{{ openSourceId === source.source_id ? 'Hide versions' : 'Versions' }}</button>
               <button type="button" class="kb-btn" data-variant="danger" :disabled="!!busy" :aria-label="`Remove ${source.name}`" @click="removeSource(source)"><Trash2 aria-hidden="true" /></button>
             </div>

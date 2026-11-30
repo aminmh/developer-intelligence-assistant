@@ -49,6 +49,7 @@ export class ChangesTree implements vscode.TreeDataProvider<Node> {
           .filter(Boolean).join(' · ');
         const severity = shownSeverity(event);
         item.iconPath = event.kind === 'draft' ? new vscode.ThemeIcon('edit', new vscode.ThemeColor('problemsWarningIcon.foreground'))
+          : event.lane ? new vscode.ThemeIcon('git-branch', new vscode.ThemeColor('problemsWarningIcon.foreground'))
           : severity ? ICONS[severity] : undefined;
         item.contextValue = event.acknowledged ? 'event.acknowledged' : 'event';
         item.tooltip = new vscode.MarkdownString([

@@ -41,6 +41,8 @@ export interface ChangeEvent {
   recipient_project_id?: string;
   origin?: Origin | null;
   state?: string | null;
+  /** Set when the change was made on a branch other than the one the contract tracks (not merged yet). */
+  lane?: string | null;
   kind: EventKind;
   from_version_id: string | null;
   to_version_id: string | null;
@@ -99,13 +101,18 @@ export function projectOf(event: Pick<ChangeEvent, 'recipient_project_id' | 'con
   return event.recipient_project_id || event.consumer_project_id;
 }
 
-/** The severity to show: a draft is a heads-up, so it never shows as more than risky. */
-export function shownSeverity(event: Pick<ChangeEvent, 'kind' | 'max_severity'>): Severity | null {
-  return event.kind === 'draft' && event.max_severity === 'breaking' ? 'risky' : event.max_severity;
+/** The severity to show: drafts and changes on another branch are heads-ups, never more than risky. */
+export function shownSeverity(event: Pick<ChangeEvent, 'kind' | 'max_severity'> & { lane?: string | null }): Severity | null {
+  return (event.kind === 'draft' || event.lane) && event.max_severity === 'breaking' ? 'risky' : event.max_severity;
 }
 
 /** What kind of change it was, in a few words. */
 export function title(event: ChangeEvent, contractName?: string): string {
+  const base = baseTitle(event, contractName);
+  return event.lane ? `${base} on branch ${event.lane} (not merged)` : base;
+}
+
+function baseTitle(event: ChangeEvent, contractName?: string): string {
   const name = contractName || 'An API contract';
   switch (event.kind) {
     case 'code': return 'Back-end code changed';

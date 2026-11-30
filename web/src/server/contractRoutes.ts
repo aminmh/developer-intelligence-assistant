@@ -160,6 +160,18 @@ export function registerContractRoutes(app: Express, deps: ContractDependencies)
       { method: 'POST' }, 45_000);
   }));
 
+  // The branch whose commits define a repository-path contract's latest version; other branches give heads-ups.
+  app.put('/api/projects/:projectId/contracts/sources/:sourceId/branch', guard('The branch could not be changed.', async (req, res) => {
+    const scope = enter(req, res, true);
+    if (!scope || !validId(res, 'source', req.params.sourceId)) return;
+    const branch = req.body?.branch;
+    if (branch !== null && (typeof branch !== 'string' || branch.length > 200)) {
+      return res.status(400).json({ detail: 'Send the branch name, or null to clear it.' });
+    }
+    return forward(res, `/projects/${encodeURIComponent(scope.projectId)}/sources/${req.params.sourceId}/branch`,
+      { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ branch }) });
+  }));
+
   app.delete('/api/projects/:projectId/contracts/sources/:sourceId/versions/:versionId',
     guard('The version could not be removed.', async (req, res) => {
       const scope = enter(req, res, true);

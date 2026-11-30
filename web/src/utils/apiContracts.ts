@@ -55,7 +55,11 @@ export const kindLabel = (kind: SourceKind): string =>
   kind === 'upload' ? 'Uploaded file' : kind === 'repo_path' ? 'File in the project code' : 'Public URL';
 
 export const sourceDetail = (source: ContractSource): string => {
-  if (source.kind === 'repo_path') return source.config.path || '';
+  if (source.kind === 'repo_path') {
+    const branch = (source.config as { branch?: string }).branch;
+    return [source.config.path || '', branch ? `tracks branch ${branch}` : 'tracks the first branch it is indexed from']
+      .filter(Boolean).join(' · ');
+  }
   if (source.kind !== 'url') return '';
   const minutes = source.config.refresh_minutes;
   const every = !minutes ? 'checked on request' : minutes % 1440 === 0 ? `checked every ${minutes / 1440} day(s)`
@@ -70,8 +74,10 @@ export const statusTone = (status: SourceStatus): 'ok' | 'warn' | 'bad' =>
 export const versionLabel = (version: ContractVersion): string => {
   const date = new Date(version.created_at);
   const day = Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  const lane = (version as { lane?: string }).lane;
   return [`${version.title || 'Untitled'} ${version.api_version || ''}`.trim(),
-    `${version.operation_count ?? 0} operation${version.operation_count === 1 ? '' : 's'}`, day].filter(Boolean).join(' · ');
+    `${version.operation_count ?? 0} operation${version.operation_count === 1 ? '' : 's'}`, day,
+    lane ? `on branch ${lane}, not merged` : ''].filter(Boolean).join(' · ');
 };
 
 /** One line saying what a version changed compared with the one before it. */

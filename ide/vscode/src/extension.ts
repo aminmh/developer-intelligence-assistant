@@ -278,6 +278,7 @@ class Controller implements vscode.Disposable {
     const severity = shownSeverity(event);
     if (event.acknowledged || !atLeast(severity, threshold)) return;
     if (event.kind === 'draft' && !setting('drafts.notify', true)) return;
+    if (event.lane && !setting('branches.notify', false)) return;   // listed in the panel; not merged yet
     const text = `Developer Assistant: ${describe(event, this.details.get(event.event_id)?.contract.name)}`;
     const show = severity === 'breaking' ? vscode.window.showErrorMessage : vscode.window.showWarningMessage;
     void show(text, 'Show affected code', 'Details', 'Acknowledge').then((choice) => {

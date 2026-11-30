@@ -289,6 +289,15 @@ def refresh_source(project_id: str, source_id: str, x_internal_secret: Secret = 
     return _guard(lambda: contract_service.refresh(source_id))
 
 
+@router.put("/projects/{project_id}/sources/{source_id}/branch",
+            summary="Choose the branch whose commits define a repository-path contract's latest version")
+def set_source_branch(project_id: str, source_id: str, body: dict, x_internal_secret: Secret = None) -> dict[str, Any]:
+    """``{"branch": "main"}``; ``null`` clears it, and the next indexed branch is adopted again."""
+    _authorize(x_internal_secret)
+    _owned_source(project_id, source_id)
+    return _guard(lambda: contract_service.set_tracked_branch(source_id, body.get("branch")))
+
+
 @router.delete("/projects/{project_id}/sources/{source_id}/versions/{version_id}", summary="Remove one version")
 def delete_version(project_id: str, source_id: str, version_id: str, x_internal_secret: Secret = None) -> dict[str, Any]:
     _authorize(x_internal_secret)

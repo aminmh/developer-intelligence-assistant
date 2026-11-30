@@ -118,3 +118,13 @@ test('the draft summary counts the consumer calls it affects', () => {
   assert.equal(draftSummary(preview, 'Pets API'), 'Your uncommitted change to Pets API affects 3 calls in web.');
   assert.match(draftSummary({ ...preview, consumers: [] }, 'Pets API'), /has 3 breaking or risky changes \(no project follows/);
 });
+
+
+test('changes on another branch are marked not merged and never shown as breaking', () => {
+  const branch: ChangeEvent = { ...base, lane: 'feature/vets' };
+  assert.equal(title(branch, 'Pets API'), 'Pets API changed on branch feature/vets (not merged)');
+  assert.equal(shownSeverity(branch), 'risky');
+  const list = new EventList();
+  list.add(branch);
+  assert.deepEqual(list.open('breaking'), []);
+});

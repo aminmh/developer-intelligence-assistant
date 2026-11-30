@@ -1,0 +1,142 @@
+"""Branch-aware contract versions: @.archcore/frontend-assist/contract-change-notifications.spec.md (branch lanes)."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from api_contracts import events as change_events
+from api_contracts.service import ContractService
+from api_contracts.store import ContractStore
+
+from tests.test_contract_change_events import OLD_ROUTES, breaking_change, contract, routes
+
+
+class BranchRegistry:
+    """Revisions newest first, each with the branch its commit was made on."""
+
+    def __init__(self, rows: list[dict]):
+        self.rows = rows
+
+    def project_revisions(self, project_id):
+        return [row for row in self.rows if row["project_id"] == project_id]
+
+    def get_by_revision_id(self, project_id, revision_id):
+        return next((row for row in self.rows if row["revision_id"] == revision_id), None)
+
+
+def rev(revision_id: str, branch: str | None, project: str = "backend") -> dict:
+    return {"project_id": project, "revision_id": revision_id, "state": "ready", "source_kind": "git",
+            "commit": {"branch": branch} if branch else {}}
+
+
+@pytest.fixture
+def service(tmp_path, monkeypatch) -> ContractService:
+    pushed: list = []
+    monkeypatch.setattr(change_events, "publish_change", lambda event, projects: pushed.append((event, set(projects))))
+    svc = ContractService(ContractStore(tmp_path))
+    svc.pushed = pushed  # type: ignore[attr-defined]
+    return svc
+
+
+def repo_source(service: ContractService) -> dict:
+    source = service.store.create_source("backend", "repo_path", "Pets", {"path": "openapi.json"})
+    service.store.attach(source["source_id"], "web", "consumer")
+    return source
+
+
+def ingest(service: ContractService, source: dict, document: dict, revision: dict) -> dict:
+    source = service.store.get_source(source["source_id"])
+    return service._ingest(source, json.dumps(document).encode(), revision_id=revision["revision_id"],
+                           lane=service._source_lane(source, revision))
+
+
+def test_the_first_branch_seen_becomes_the_tracked_branch(service):
+    source = repo_source(service)
+    assert ingest(service, source, contract(), rev("r1", "release.5.6"))["lane"] == ""
+    assert service.store.get_source(source["source_id"])["config"]["branch"] == "release.5.6"
+    assert ingest(service, source, contract(), rev("r2", None))["lane"] == ""          # unknown branch: tracked
+
+
+def test_a_branch_change_never_moves_latest_and_is_listed_but_not_pushed(service):
+    source = repo_source(service)
+    ingest(service, source, contract(), rev("r1", "main"))
+    tracked = service.store.newest_valid_version(source["source_id"])
+    result = ingest(service, source, breaking_change(), rev("r2", "feature/pets"))
+    assert result["outcome"] == "created" and result["lane"] == "feature/pets"
+    assert service.store.newest_valid_version(source["source_id"])["version_id"] == tracked["version_id"]
+    assert service.store.newest_valid_version(source["source_id"], lane="feature/pets")["lane"] == "feature/pets"
+    assert service.pushed == []                                                          # a heads-up only
+    listed = service.events_for_project("web")["events"]
+    assert [(row["kind"], row["lane"], row["state"]) for row in listed] == [("contract", "feature/pets", "open")]
+    assert listed[0]["max_severity"] == "breaking"          # judged against the tracked branch it would merge into
+
+    # The same branch committing again compares with its own previous version, not with main.
+    again = breaking_change()
+    again["paths"]["/owners"] = {"get": {"responses": {"200": {"description": "ok"}}}}
+    ingest(service, source, again, rev("r3", "feature/pets"))
+    newest = service.events_for_project("web")["events"][0]
+    assert newest["summary"] == {"breaking": 0, "risky": 0, "safe": 1}
+
+    # Merged: main now carries the branch's contract, so the branch's events close and main's change is pushed.
+    ingest(service, source, again, rev("r4", "main"))
+    kinds = [(row["lane"], row["kind"]) for row in service.events_for_project("web")["events"]]
+    assert kinds == [(None, "contract")]
+    assert len(service.pushed) == 1 and service.pushed[0][1] == {"web"}
+
+
+def test_a_branch_that_does_not_change_the_contract_creates_nothing(service):
+    source = repo_source(service)
+    ingest(service, source, contract(), rev("r1", "main"))
+    assert ingest(service, source, contract(), rev("r2", "feature/ui"))["outcome"] == "unchanged"
+    assert len(service.store.list_versions(source["source_id"])) == 1
+
+
+def test_previous_revision_comes_from_the_same_branch(service):
+    service._registry = BranchRegistry([
+        rev("r5", "feature/x"), rev("r4", "main"), rev("r3", "feature/x"), rev("r2", "feature/y"), rev("r1", "main")])
+    head = {"revision_id": "r5"}
+    assert service._previous_ready("backend", head, lane="feature/x", tracked="main")["revision_id"] == "r3"
+    assert service._previous_ready("backend", {"revision_id": "r4"}, tracked="main")["revision_id"] == "r1"
+    assert service._previous_ready("backend", {"revision_id": "r2"}, lane="feature/y", tracked="main")["revision_id"] == "r1"
+    assert service._previous_ready("backend", {"revision_id": "r4"})["revision_id"] == "r3"   # no tracked branch: any
+
+
+def test_code_drift_on_another_branch_is_a_heads_up(service):
+    source = service.store.create_source("backend", "upload", "Pets", {})
+    service.ingest_upload(source["source_id"], json.dumps(contract()).encode())
+    provider = service.store.attach(source["source_id"], "backend", "provider")
+    service.store.set_attachment_branch(provider["attachment_id"], "main")
+    service.store.attach(source["source_id"], "web", "consumer")
+    service._registry = BranchRegistry([rev("r3", "feature/cleanup"), rev("r2", "main"), rev("r1", "main")])
+    without_delete = routes(*[(r["method"], r["path"], r["action"]) for r in OLD_ROUTES["routes"] if r["method"] != "DELETE"])
+    loaded = {"r2": OLD_ROUTES, "r3": without_delete}
+    events = service.detect_code_drift("backend", rev("r3", "feature/cleanup"), routes_loader=lambda p, r: loaded[r])
+    assert len(events) == 1 and events[0]["lane"] == "feature/cleanup" and events[0]["from_revision_id"] == "r2"
+    assert service.pushed == []
+    assert service.events_for_project("web")["events"][0]["headline"][0]["code"] == "route_removed_in_code"
+
+
+def test_the_tracked_branch_can_be_changed_through_the_api(service, monkeypatch):
+    from routers import api_contracts as routes_module
+
+    secret = "s" * 32
+    monkeypatch.setattr(routes_module.settings._env, "internal_secret", secret)
+    monkeypatch.setattr(routes_module, "contract_service", service)
+    app = FastAPI()
+    app.include_router(routes_module.router)
+    client = TestClient(app, headers={"X-Internal-Secret": secret})
+    source = repo_source(service)
+    base = f"/contracts/projects/backend/sources/{source['source_id']}/branch"
+    answer = client.put(base, json={"branch": "release.6"})
+    assert answer.status_code == 200 and answer.json()["config"]["branch"] == "release.6"
+    assert client.put(base, json={"branch": "bad branch!"}).status_code == 400
+    assert client.put(base, json={"branch": None}).status_code == 200
+    assert "branch" not in service.store.get_source(source["source_id"])["config"]
+    assert client.put(f"/contracts/projects/web/sources/{source['source_id']}/branch", json={"branch": "x"}).status_code == 404
+    upload = service.store.create_source("backend", "upload", "Up", {})
+    assert client.put(f"/contracts/projects/backend/sources/{upload['source_id']}/branch",
+                      json={"branch": "main"}).status_code == 400

@@ -33,6 +33,8 @@ EVENT_KINDS = ("contract", "code", "usage", "draft")
 CONSUMER_EVENT_KINDS = ("contract", "code", "draft")
 PROVIDER_EVENT_KINDS = ("usage",)
 DRAFT_LIFETIME_HOURS = 72
+# Events from a branch other than the tracked one are heads-ups: listed while open, for this long.
+BRANCH_EVENT_LIFETIME_DAYS = 14
 
 
 class ContractNotFound(LookupError):
@@ -88,11 +90,18 @@ class ContractStore:
                 from_revision_id TEXT, to_revision_id TEXT, max_severity TEXT, summary TEXT NOT NULL,
                 items TEXT NOT NULL, created_at TEXT NOT NULL)""")
             db.execute("CREATE INDEX IF NOT EXISTS contract_change_events_source ON contract_change_events(source_id, seq)")
-            # Added later: who changed what (origin), the consumer a usage event came from, and draft state.
+            # Added later: who changed what (origin), the consumer a usage event came from, draft and branch state,
+            # and the lane: NULL for the tracked branch, else the other branch the change was made on.
             columns = {row[1] for row in db.execute("PRAGMA table_info(contract_change_events)")}
-            for column in ("origin", "consumer_project_id", "state"):
+            for column in ("origin", "consumer_project_id", "state", "lane"):
                 if column not in columns:
                     db.execute(f"ALTER TABLE contract_change_events ADD COLUMN {column} TEXT")
+            # Versions per lane: '' is the source's tracked branch (what "latest" means); any other value is the
+            # branch a version came from. Attachments remember the branch their own project tracks.
+            if "lane" not in {row[1] for row in db.execute("PRAGMA table_info(contract_versions)")}:
+                db.execute("ALTER TABLE contract_versions ADD COLUMN lane TEXT NOT NULL DEFAULT ''")
+            if "branch" not in {row[1] for row in db.execute("PRAGMA table_info(contract_attachments)")}:
+                db.execute("ALTER TABLE contract_attachments ADD COLUMN branch TEXT")
             db.execute("""CREATE TABLE IF NOT EXISTS contract_change_acks (
                 event_id TEXT NOT NULL, user_id TEXT NOT NULL, acked_at TEXT NOT NULL, PRIMARY KEY(event_id, user_id))""")
 
@@ -124,6 +133,26 @@ class ContractStore:
                           VALUES (?, ?, ?, ?, ?, ?, ?)""",
                        (source_id, project_id, kind, name, json.dumps(config, sort_keys=True), created_by, _now()))
         return self.get_source(source_id)
+
+    def set_branch(self, source_id: str, branch: str | None) -> dict[str, Any]:
+        """Set (or with None, clear) the branch whose commits define the source's latest version."""
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT config FROM contract_sources WHERE source_id=?", (source_id,)).fetchone()
+            if row is None:
+                raise ContractNotFound("No such contract source.")
+            config = {key: value for key, value in _load(row["config"], {}).items() if key != "branch"}
+            if branch:
+                config["branch"] = branch
+            db.execute("UPDATE contract_sources SET config=? WHERE source_id=?", (json.dumps(config, sort_keys=True), source_id))
+        return self.get_source(source_id)
+
+    def set_attachment_branch(self, attachment_id: str, branch: str | None) -> None:
+        """The branch the attached project tracks, for its own changes (usage events, provider code drift)."""
+        with self._connect() as db:
+            if db.execute("UPDATE contract_attachments SET branch=? WHERE attachment_id=?",
+                          (branch, attachment_id)).rowcount == 0:
+                raise ContractNotFound("No such attachment.")
 
     def get_source(self, source_id: str) -> dict[str, Any]:
         with self._connect() as db:
@@ -169,38 +198,51 @@ class ContractStore:
                   "content_hash": row["content_hash"], "dialect": row["dialect"], "title": row["title"],
                   "api_version": row["api_version"], "operation_count": row["operation_count"],
                   "schema_count": row["schema_count"], "revision_id": row["revision_id"],
-                  "changes": _load(row["changes"]), "errors": _load(row["errors"], []), "created_at": row["created_at"]}
+                  "changes": _load(row["changes"]), "errors": _load(row["errors"], []), "created_at": row["created_at"],
+                  "lane": (row["lane"] if "lane" in row.keys() else "") or ""}
         if with_model:
             result["model"] = _load(row["model"])
         return result
 
     @staticmethod
-    def _newest_valid(db: sqlite3.Connection, source_id: str) -> sqlite3.Row | None:
-        return db.execute("SELECT * FROM contract_versions WHERE source_id=? AND state='valid' ORDER BY seq DESC LIMIT 1",
-                          (source_id,)).fetchone()
+    def _newest_valid(db: sqlite3.Connection, source_id: str, lane: str = "") -> sqlite3.Row | None:
+        return db.execute("""SELECT * FROM contract_versions WHERE source_id=? AND state='valid' AND coalesce(lane,'')=?
+                             ORDER BY seq DESC LIMIT 1""", (source_id, lane or "")).fetchone()
 
     def record_valid(self, source_id: str, model: dict[str, Any], content_hash: str,
-                     revision_id: str | None = None) -> tuple[dict[str, Any], bool]:
-        """Store a validated document. Returns ``(version, created)``.
+                     revision_id: str | None = None, *, lane: str = "") -> tuple[dict[str, Any], bool]:
+        """Store a validated document in a lane (``''``: the tracked branch). Returns ``(version, created)``.
 
-        An unchanged document reuses the newest valid version instead of creating one.
+        An unchanged document reuses the newest valid version of its lane. A branch's first version is compared
+        with the tracked branch's newest: a branch that did not change the contract creates nothing.
+        A new tracked version closes open branch events whose contract it now matches (the branch was merged).
         """
         now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM contract_sources WHERE source_id=?", (source_id,)).fetchone() is None:
                 raise ContractNotFound("No such contract source.")
-            newest = self._newest_valid(db, source_id)
+            newest = self._newest_valid(db, source_id, lane) or (self._newest_valid(db, source_id) if lane else None)
             created = newest is None or newest["content_hash"] != content_hash
             if created:
                 version_id = "cv_" + uuid4().hex
                 changes = diff_models(_load(newest["model"]) if newest else None, model)
                 db.execute("""INSERT INTO contract_versions(version_id, source_id, state, content_hash, dialect, title,
-                              api_version, operation_count, schema_count, revision_id, model, changes, created_at)
-                              VALUES (?, ?, 'valid', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                              api_version, operation_count, schema_count, revision_id, model, changes, created_at, lane)
+                              VALUES (?, ?, 'valid', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                            (version_id, source_id, content_hash, model["dialect"], model["title"], model["api_version"],
                             len(model["operations"]), len(model["schemas"]), revision_id,
-                            json.dumps(model, sort_keys=True, separators=(",", ":")), json.dumps(changes), now))
+                            json.dumps(model, sort_keys=True, separators=(",", ":")), json.dumps(changes), now, lane or ""))
+                if not lane:
+                    # A branch whose newest contract is now the tracked one was merged: all its open events close.
+                    merged = [row["lane"] for row in db.execute(
+                        """SELECT v.lane FROM contract_versions v WHERE v.source_id=? AND coalesce(v.lane,'')!=''
+                           AND v.state='valid' AND v.content_hash=? AND v.seq=(SELECT max(seq) FROM contract_versions
+                           WHERE source_id=v.source_id AND lane=v.lane AND state='valid')""",
+                        (source_id, content_hash)).fetchall()]
+                    for branch in merged:
+                        db.execute("""UPDATE contract_change_events SET state='closed'
+                                      WHERE source_id=? AND lane=? AND state='open'""", (source_id, branch))
             else:
                 version_id = newest["version_id"]
             if revision_id:
@@ -254,9 +296,10 @@ class ContractStore:
             raise ContractNotFound("No such contract version.")
         return self._version(row, with_model=with_model)
 
-    def newest_valid_version(self, source_id: str, *, with_model: bool = False) -> dict[str, Any] | None:
+    def newest_valid_version(self, source_id: str, *, with_model: bool = False, lane: str = "") -> dict[str, Any] | None:
+        """The newest valid version of a lane; by default the tracked branch's, which is what "latest" means."""
         with self._connect() as db:
-            row = self._newest_valid(db, source_id)
+            row = self._newest_valid(db, source_id, lane)
         return self._version(row, with_model=with_model) if row else None
 
     def version_for_revision(self, source_id: str, revision_id: str) -> dict[str, Any] | None:
@@ -286,8 +329,10 @@ class ContractStore:
 
     @staticmethod
     def _attachment(row: sqlite3.Row) -> dict[str, Any]:
-        return {key: row[key] for key in ("attachment_id", "source_id", "project_id", "role", "mode",
-                                          "pinned_version_id", "created_by", "created_at")}
+        result = {key: row[key] for key in ("attachment_id", "source_id", "project_id", "role", "mode",
+                                            "pinned_version_id", "created_by", "created_at")}
+        result["branch"] = row["branch"] if "branch" in row.keys() else None
+        return result
 
     @staticmethod
     def _check_pin(db: sqlite3.Connection, source_id: str, mode: str, pinned_version_id: str | None) -> str | None:
@@ -373,7 +418,7 @@ class ContractStore:
     def _event(row: sqlite3.Row, *, with_items: bool = True) -> dict[str, Any]:
         result = {key: row[key] for key in ("seq", "event_id", "source_id", "provider_project_id", "kind",
                                             "from_version_id", "to_version_id", "from_revision_id", "to_revision_id",
-                                            "max_severity", "created_at", "consumer_project_id", "state")}
+                                            "max_severity", "created_at", "consumer_project_id", "state", "lane")}
         result["summary"] = _load(row["summary"], {})
         result["origin"] = _load(row["origin"], None)
         if with_items:
@@ -384,7 +429,7 @@ class ContractStore:
                      max_severity: str | None, summary: dict[str, int], from_version_id: str | None = None,
                      to_version_id: str | None = None, from_revision_id: str | None = None,
                      to_revision_id: str | None = None, origin: dict[str, Any] | None = None,
-                     consumer_project_id: str | None = None) -> dict[str, Any]:
+                     consumer_project_id: str | None = None, lane: str | None = None) -> dict[str, Any]:
         """Store one change event. A draft replaces the same author's open draft for the source."""
         if kind not in EVENT_KINDS:
             raise ValueError("kind must be contract, code, usage, or draft.")
@@ -406,12 +451,12 @@ class ContractStore:
                               WHERE source_id=? AND kind='draft' AND state='open'""", (source_id,))
             db.execute("""INSERT INTO contract_change_events(event_id, source_id, provider_project_id, kind,
                           from_version_id, to_version_id, from_revision_id, to_revision_id, max_severity, summary,
-                          items, created_at, origin, consumer_project_id, state)
-                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                          items, created_at, origin, consumer_project_id, state, lane)
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                        (event_id, source_id, provider_project_id, kind, from_version_id, to_version_id,
                         from_revision_id, to_revision_id, max_severity, json.dumps(summary), json.dumps(items), _now(),
                         json.dumps(origin) if origin else None, consumer_project_id,
-                        "open" if kind == "draft" else None))
+                        "open" if kind == "draft" or lane else None, lane or None))
             row = db.execute("SELECT * FROM contract_change_events WHERE event_id=?", (event_id,)).fetchone()
         return self._event(row)
 
@@ -432,13 +477,16 @@ class ContractStore:
             return []
         marks = ",".join("?" for _ in source_ids)
         kind_marks = ",".join("?" for _ in kinds)
-        draft_cutoff = (datetime.now(timezone.utc) - timedelta(hours=DRAFT_LIFETIME_HOURS)).isoformat(timespec="seconds")
+        now = datetime.now(timezone.utc)
+        draft_cutoff = (now - timedelta(hours=DRAFT_LIFETIME_HOURS)).isoformat(timespec="seconds")
+        branch_cutoff = (now - timedelta(days=BRANCH_EVENT_LIFETIME_DAYS)).isoformat(timespec="seconds")
         with self._connect() as db:
             rows = db.execute(f"""SELECT * FROM contract_change_events WHERE source_id IN ({marks})
                                   AND kind IN ({kind_marks}) AND seq>?
                                   AND (kind!='draft' OR (state='open' AND created_at>?))
+                                  AND (coalesce(lane,'')='' OR (state='open' AND created_at>?))
                                   ORDER BY seq DESC LIMIT ?""",
-                              (*source_ids, *kinds, after_seq, draft_cutoff,
+                              (*source_ids, *kinds, after_seq, draft_cutoff, branch_cutoff,
                                max(1, min(limit, MAX_LISTED_EVENTS)))).fetchall()
         return [self._event(row, with_items=with_items) for row in rows]
 
