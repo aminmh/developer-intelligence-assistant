@@ -10,14 +10,27 @@ are advisory: they inform, never decide
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime
 from typing import Any
 
-from regression.model import SUSPECTED_REGRESSION
+from regression.model import SUSPECTED_REGRESSION, TIER_STATIC
 
 BLOCKS, NEEDS_ACCEPTANCE, ADVISORY = "blocks", "needs_acceptance", "advisory"
 EFFECTS = (BLOCKS, NEEDS_ACCEPTANCE, ADVISORY)
 SEVERITIES = ("blocker", "high", "medium", "low")
 BLOCKING_RULE_SEVERITIES = {"ERROR", "HIGH", "CRITICAL"}  # as regression.static_rules_diff.BLOCKING_SEVERITIES
+
+# Bumped whenever a rule below changes what a given report yields (clause 19).
+POLICY_VERSION = "1"
+
+PASS, CONDITIONAL, BLOCK, INCOMPLETE = "pass", "conditional", "block", "incomplete"
+PASSED, FAILED, SKIPPED, UNAVAILABLE = "passed", "failed", "skipped", "unavailable"
+CHECKS = ("impact", "contracts", "static_rules", "replay", "runtime")
+# The finding categories each check owns; a check fails when one of them needs action.
+_CHECK_CATEGORIES = {"impact": ("equivalence", "coverage"), "contracts": ("api_compatibility",),
+                     "static_rules": ("static_rules",), "replay": ("replay",), "runtime": ("runtime",)}
+# Checks whose findings can block: when one could not run, nothing proves the gate may pass.
+_BLOCKING_CHECKS = ("static_rules",)
 
 
 def _finding(check_id: str, category: str, key: str, *, severity: str, confidence: str, effect: str,
@@ -130,5 +143,99 @@ def findings_from_report(report: dict[str, Any]) -> list[dict[str, Any]]:
     found = [*_contracts(check_id, report), *_static_rules(check_id, report), *_routes(check_id, report),
              *_symbols(check_id, report), *_uncovered(check_id, report)]
     unique = list({f["finding_id"]: f for f in found}.values())
-    unique.sort(key=lambda f: (EFFECTS.index(f["effect"]), SEVERITIES.index(f["severity"]), f["category"], f["summary"]))
+    unique.sort(key=lambda f: (EFFECTS.index(f["effect"]), SEVERITIES.index(f["severity"]), f["category"],
+                               f["summary"], f["finding_id"]))
     return unique
+
+
+# --- outcome and check statuses (clauses 13–15, 18–19, F4–F5, F7–F8) ---------------------------------
+
+def _check_row(name: str, status: str, reason: str = "") -> dict[str, Any]:
+    return {"name": name, "status": status, "reason": reason}
+
+
+def _acts(findings: list[dict[str, Any]], name: str) -> bool:
+    return any(f["effect"] != ADVISORY for f in findings if f["category"] in _CHECK_CATEGORIES[name])
+
+
+def _checks(report: dict[str, Any], findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One row per check; a reason accompanies every status other than ``passed``."""
+    def judged(name: str, failure: str) -> dict[str, Any]:
+        return _check_row(name, FAILED, failure) if _acts(findings, name) else _check_row(name, PASSED)
+
+    coverage = report.get("coverage")
+    if coverage == "unavailable":
+        impact = _check_row("impact", UNAVAILABLE, "Change impact is unavailable for this revision pair.")
+    elif coverage == "partial":
+        impact_info = report.get("impact") or {}
+        reasons = [*(impact_info.get("coverage_reasons") or []),
+                   *(f"{row.get('capability')}: {row.get('affects')}" for row in report.get("partial") or [])]
+        if impact_info.get("truncated") and not reasons:
+            reasons.append("the impact walk was truncated")
+        impact = _check_row("impact", UNAVAILABLE, "Impact coverage is partial: " + ("; ".join(reasons) or "unstated"))
+    else:
+        impact = judged("impact", "Changed code may have changed behavior.")
+
+    scan = report.get("static_rule_changes") or {}
+    if scan.get("state") == "done":
+        rules = judged("static_rules", "The candidate introduces Semgrep findings of blocking severity.")
+    else:
+        rules = _check_row("static_rules", UNAVAILABLE,
+                           scan.get("reason") or "The report carries no Semgrep rule diff.")
+
+    if report.get("tier", TIER_STATIC) == TIER_STATIC:
+        replay = _check_row("replay", SKIPPED, "No replay ran for this check.")
+    else:
+        replay = judged("replay", "Replayed responses differ between baseline and candidate.")
+
+    sentry = report.get("sentry")
+    if not sentry:
+        runtime = _check_row("runtime", UNAVAILABLE, "This check recorded no Sentry evidence.")
+    elif not sentry.get("available"):
+        runtime = _check_row("runtime", UNAVAILABLE, "Sentry evidence could not be read.")
+    else:
+        runtime = _check_row("runtime", PASSED)  # Sentry history is advisory: it informs, never fails
+
+    contracts = judged("contracts", "The API contract changed in a breaking or risky way.")
+    return [impact, contracts, rules, replay, runtime]
+
+
+def _result(check: dict[str, Any], outcome: str, reason: str, findings: list[dict[str, Any]],
+            checks: list[dict[str, Any]]) -> dict[str, Any]:
+    acceptances = [f["acceptance"] for f in findings if f["acceptance"]]
+    return {"outcome": outcome, "reason": reason, "check_id": check.get("check_id"),
+            "policy_version": POLICY_VERSION, "findings": findings, "checks": checks, "acceptances": acceptances}
+
+
+def evaluate(check: dict[str, Any], *, store: Any, now: datetime | None = None) -> dict[str, Any]:
+    """The gate's outcome for one regression check record, with its findings, checks and acceptances.
+
+    ``check`` is a regression store row (``state``, ``error``, ``report``); ``store`` reads acceptances.
+    """
+    state = check.get("state")
+    if state != "done" or not check.get("report"):
+        reason = "check_failed" if state == "failed" else "check_running"
+        why = check.get("error") or ("The regression check failed." if state == "failed"
+                                     else "The regression check has not finished.")
+        return _result(check, INCOMPLETE, reason, [], [_check_row(name, UNAVAILABLE, why) for name in CHECKS])
+
+    report = check["report"]
+    findings = findings_from_report(report)
+    for finding in findings:
+        if finding["effect"] == NEEDS_ACCEPTANCE:  # an acceptance never lifts a block (clause 13)
+            finding["acceptance"] = store.acceptance(check.get("project_id") or report.get("project_id"),
+                                                     check.get("check_id"), finding["finding_id"], now=now)
+    checks = _checks(report, findings)
+    status = {row["name"]: row["status"] for row in checks}
+
+    if any(f["effect"] == BLOCKS for f in findings):
+        return _result(check, BLOCK, "blocking_findings", findings, checks)
+    if report.get("coverage") == "unavailable":
+        return _result(check, INCOMPLETE, "impact_unavailable", findings, checks)
+    for name in _BLOCKING_CHECKS:
+        if status[name] == UNAVAILABLE:
+            return _result(check, INCOMPLETE, f"{name}_unavailable", findings, checks)
+    pending = [f for f in findings if f["effect"] == NEEDS_ACCEPTANCE]
+    if any(f["acceptance"] is None for f in pending):
+        return _result(check, CONDITIONAL, "awaiting_acceptance", findings, checks)
+    return _result(check, PASS, "accepted" if pending else "no_blocking_findings", findings, checks)
