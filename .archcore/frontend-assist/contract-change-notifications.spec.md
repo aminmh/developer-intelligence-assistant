@@ -151,6 +151,13 @@ Token rules are decided in @.archcore/frontend-assist/ide-tokens-are-personal-re
 58. The service MUST NOT write a proposed fragment into any file or contract.
 59. WHEN a contract update is requested, the web server MUST require a personal token of a project operator.
 
+### Freshness
+
+60. WHEN the service returns a consumer event's detail, it MUST name the consumer revision its call sites came from: commit, branch and indexing time.
+61. WHEN those call sites come from a commit other than the developer's checkout, the extension MUST say so.
+62. WHEN the extension writes generated client code, it MUST record the contract version it came from, next to the code.
+63. WHEN recorded generated code is older than the version its project follows, the extension MUST offer to regenerate it.
+
 ## Constraints & Invariants
 
 - An event holds at most 500 items, most severe first, in a stable order.

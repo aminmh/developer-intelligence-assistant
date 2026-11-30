@@ -134,6 +134,15 @@ Verified by unit tests (Python in Docker, web, and the extension). The live chec
 45. Add draft preview and sharing for operators. — the draft routes in @web/src/server/ideRoutes.ts, @ide/vscode/src/drafts.ts
 46. Add a self-hosted frp tunnel option. — @deploy/frp/, @scripts/ide-tunnel-frp.sh
 
+### Phase 9: Keeping contracts accurate
+
+Built on 2026-11-30, after the user asked about projects with no committed OpenAPI file, contracts that lag their code, branches, and stale call sites. The user chose to start with branch-aware versions, then do the other three, one commit each. The rules are clauses 39–63 of @.archcore/frontend-assist/contract-change-notifications.spec.md.
+
+47. Make contract versions branch-aware: a tracked branch per contract, lanes for other branches, and branch events that are listed but not pushed. — @api/Python-Service/app/api_contracts/store.py, @api/Python-Service/app/api_contracts/service.py
+48. Add contracts generated per commit by the project's own tool, uploaded by CI or the commit hook. — `generated` sources, @scripts/upload-contract.py, @scripts/index-commit.sh
+49. Tell providers when their contract falls behind their code, and have the AI propose the matching OpenAPI fragment. — `propose_contract_patch`, @ide/vscode/src/extension.ts
+50. Add freshness notes for call sites and generated clients. — `call_sites_from`, the client manifest in @ide/vscode/src/model.ts
+
 ## Acceptance Criteria
 
 - Phase 1: one contract arrives by each of the three sources; a second back-end sync with a changed contract file yields a second version; a front-end project attached as consumer resolves to it. Tests cover refused addresses and failed validation.

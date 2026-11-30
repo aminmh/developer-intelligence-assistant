@@ -268,3 +268,17 @@ def test_the_contract_patch_route_reports_refused_sharing(service, monkeypatch):
     client = TestClient(app, headers={"X-Internal-Secret": secret})
     answer = client.post("/contracts/projects/backend/events/ce_" + "a" * 32 + "/contract-patch")
     assert answer.status_code == 403 and "turned off" in answer.json()["detail"]
+
+
+def test_event_detail_says_which_commit_the_call_sites_come_from(service):
+    source = service.store.create_source("backend", "upload", "Pets", {})
+    service.store.attach(source["source_id"], "web", "consumer")
+    service.ingest_upload(source["source_id"], json.dumps(contract()).encode())
+    service.ingest_upload(source["source_id"], json.dumps(breaking_change()).encode())
+    event = service.events_for_project("web")["events"][0]
+    service._registry = BranchRegistry([{**rev("rev_web", "develop", project="web"), "commit_sha": "d" * 40,
+                                         "updated_at": "2026-11-30 08:00:00"}])
+    ui_map = {"revision_id": "rev_web", "notes": [], "components": [], "routes": [], "http_calls": []}
+    detail = service.event_detail(event["event_id"], "web", ui_map_loader=lambda *_a: ui_map)
+    assert detail["call_sites_from"] == {"revision_id": "rev_web", "commit_sha": "d" * 40, "branch": "develop",
+                                         "indexed_at": "2026-11-30 08:00:00"}

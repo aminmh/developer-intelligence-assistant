@@ -62,7 +62,9 @@ export class DeveloperAssistantApi {
   /** The project's contract sources and attachments (repository-path sources name their file). */
   contracts(projectId: string) {
     return this.request<{ sources?: Array<{ source_id: string; kind: string; name: string; project_id: string;
-      config?: { path?: string } }> }>(`/projects/${encodeURIComponent(projectId)}/contracts`);
+      config?: { path?: string } }>;
+      attachments?: Array<{ source_id: string; role: string; resolved_version?: { version_id: string } | null }> }>(
+      `/projects/${encodeURIComponent(projectId)}/contracts`);
   }
 
   /** Judge an uncommitted contract document; the server stores nothing. */

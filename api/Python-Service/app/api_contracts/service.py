@@ -851,7 +851,21 @@ class ContractService:
             entry["severity"] = min((item["severity"] for item in items), key=order.__getitem__, default="risky")
         return {"event": event, "consumer_project_id": project_id, "attachment_id": attachment["attachment_id"],
                 "contract": {"source_id": source["source_id"], "name": source["name"], "project_id": source["project_id"]},
-                "revision_id": revision_id, "entries": entries, "notes": notes}
+                "revision_id": revision_id, "call_sites_from": self._revision_summary(project_id, revision_id),
+                "entries": entries, "notes": notes}
+
+    def _revision_summary(self, project_id: str, revision_id: str | None) -> dict[str, Any] | None:
+        """Which commit a consumer's call sites were read from, so the IDE can tell how fresh they are."""
+        if not revision_id:
+            return None
+        try:
+            row = self.registry.get_by_revision_id(project_id, revision_id)
+        except Exception:  # noqa: BLE001 — freshness is a note, never a failure
+            return None
+        if not row:
+            return None
+        return {"revision_id": revision_id, "commit_sha": row.get("commit_sha"), "branch": branch_of(row),
+                "indexed_at": row.get("updated_at")}
 
 
     # ── drafts: an uncommitted contract edit, judged before it lands ─────────

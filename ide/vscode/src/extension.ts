@@ -8,9 +8,10 @@ import * as vscode from 'vscode';
 import { ApiError, DeveloperAssistantApi } from './api';
 import { anchorRequest } from './anchor';
 import { DIAGNOSTIC_SOURCE, ImpactDiagnostics } from './diagnostics';
-import { DraftWatcher } from './drafts';
-import { atLeast, canProposeContractPatch, describe, EventList, originLine, projectOf, shownSeverity, title,
-  type ChangeEvent, type EventDetail, type Severity } from './model';
+import { DraftWatcher, gitHead } from './drafts';
+import { atLeast, callSitesNote, canProposeContractPatch, CLIENT_MANIFEST, clientIsBehind, describe, EventList,
+  originLine, projectOf, shownSeverity, title, type ChangeEvent, type ClientManifest, type EventDetail,
+  type Severity } from './model';
 import { ChangesTree } from './tree';
 
 const TOKEN_KEY = 'developerAssistant.token';
@@ -48,6 +49,10 @@ class Controller implements vscode.Disposable {
   private longPoll: AbortController | undefined;
   private readonly disposables: vscode.Disposable[] = [];
   readonly drafts: DraftWatcher;
+  /** Local HEAD commit per project root, to tell how fresh the server's call sites are. */
+  private readonly heads = new Map<string, string>();
+  /** Per event: a note when its call sites come from another commit than the local checkout. */
+  private readonly freshness = new Map<string, string>();
 
   constructor(private readonly context: vscode.ExtensionContext, log: (line: string) => void = () => undefined) {
     this.drafts = new DraftWatcher(() => this.api, log);
@@ -135,6 +140,41 @@ class Controller implements vscode.Disposable {
     await this.backfill(false);
     this.connect(0);
     void this.drafts.refresh(this.roots);
+    void this.checkGeneratedClients();
+  }
+
+  /** The commit the project's checkout is at (cached per session). */
+  private async localHead(projectId: string): Promise<string | undefined> {
+    const root = this.roots.get(projectId);
+    if (!root) return undefined;
+    const cached = this.heads.get(root.toString());
+    if (cached) return cached;
+    const head = (await gitHead(root))?.commit;
+    if (head) this.heads.set(root.toString(), head);
+    return head;
+  }
+
+  /** Warn once when client code generated here is older than the contract version its project follows. */
+  private async checkGeneratedClients(): Promise<void> {
+    if (!this.api) return;
+    for (const [projectId, root] of this.roots) {
+      const folder = vscode.Uri.joinPath(root, setting('generatedClient.outputDir', 'src/api/generated'));
+      let manifest: ClientManifest | undefined;
+      try {
+        manifest = JSON.parse(new TextDecoder().decode(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(folder, CLIENT_MANIFEST))));
+      } catch { continue; }                                      // nothing generated here, or not by this extension
+      try {
+        const { attachments = [] } = await this.api.contracts(projectId);
+        const followed = attachments.find((row) => row.role === 'consumer' && row.source_id === manifest!.source_id);
+        if (!clientIsBehind(manifest, followed?.resolved_version?.version_id)) continue;
+        const choice = await vscode.window.showWarningMessage(
+          `Developer Assistant: the generated API client in ${vscode.workspace.asRelativePath(folder)} is from an older contract version.`,
+          'Regenerate', 'Not now');
+        if (choice === 'Regenerate') {
+          await this.writeGenerated(root, manifest!.source_id, followed!.resolved_version!.version_id, manifest!.target, 'latest');
+        }
+      } catch { /* the check is a convenience */ }
+    }
   }
 
   /**
@@ -297,6 +337,8 @@ class Controller implements vscode.Disposable {
     try {
       const detail = await this.api.eventDetail(projectOf(event), event.event_id);
       this.details.set(event.event_id, detail);
+      const note = callSitesNote(detail.call_sites_from, await this.localHead(projectOf(event)));
+      if (note) this.freshness.set(event.event_id, note);
       return detail;
     } catch {
       return undefined;
@@ -340,6 +382,8 @@ class Controller implements vscode.Disposable {
       lines.push('');
     }
     for (const note of detail?.notes ?? []) lines.push(`> ${note}`);
+    const freshness = detail && this.freshness.get(eventId);
+    if (freshness) lines.push('', `> ${freshness}`);
     return lines.join('\n');
   }
 
@@ -427,29 +471,42 @@ class Controller implements vscode.Disposable {
     const kind = setting<string>('generatedClient.target', '') || await vscode.window.showQuickPick(
       ['models', 'angular', 'react', 'vue'], { title: 'Generate which client code?' });
     if (!kind) return;
+    if (await this.writeGenerated(root, event.source_id, event.to_version_id, kind, event.event_id)) {
+      void vscode.window.showInformationMessage('Developer Assistant: review the generated files, then acknowledge the change.',
+        'Acknowledge').then((answer) => { if (answer) void this.acknowledge(event.event_id); });
+    }
+  }
+
+  /**
+   * Generate client code for one contract version, preview or write it, and record which version it came from
+   * (CLIENT_MANIFEST), so a later check can tell when it falls behind. Returns true when files were written.
+   */
+  private async writeGenerated(root: vscode.Uri, sourceId: string, versionId: string, kind: string, key: string): Promise<boolean> {
     const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification,
-      title: 'Developer Assistant: generating client code' }, () => this.api!.generate(event.source_id, event.to_version_id!, kind))
+      title: 'Developer Assistant: generating client code' }, () => this.api!.generate(sourceId, versionId, kind))
       .then((value) => value, (error) => { void vscode.window.showErrorMessage(`Developer Assistant: ${error.message}`); return undefined; });
-    if (!result) return;
+    if (!result) return false;
     const folder = vscode.Uri.joinPath(root, setting('generatedClient.outputDir', 'src/api/generated'));
-    for (const file of result.files) this.generated.set(`/${event.event_id}/${file.path}`, file.content);
+    for (const file of result.files) this.generated.set(`/${key}/${file.path}`, file.content);
     const choice = await vscode.window.showInformationMessage(
       `Write ${result.files.length} generated file(s) to ${vscode.workspace.asRelativePath(folder)}?`,
       { modal: true, detail: result.notes.join('\n') || undefined }, 'Write', 'Preview changes');
     if (choice === 'Preview changes') {
       for (const file of result.files) {
-        const generatedUri = vscode.Uri.parse(`${GENERATED_SCHEME}:/${event.event_id}/${file.path}`);
+        const generatedUri = vscode.Uri.parse(`${GENERATED_SCHEME}:/${key}/${file.path}`);
         await vscode.commands.executeCommand('vscode.diff', vscode.Uri.joinPath(folder, file.path), generatedUri,
           `${file.path} (current ↔ generated)`);
       }
-      return;
+      return false;
     }
-    if (choice !== 'Write') return;
+    if (choice !== 'Write') return false;
     for (const file of result.files) {
       await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(folder, file.path), new TextEncoder().encode(file.content));
     }
-    void vscode.window.showInformationMessage(`Developer Assistant: wrote ${result.files.length} file(s). Review them, then acknowledge the change.`,
-      'Acknowledge').then((answer) => { if (answer) void this.acknowledge(event.event_id); });
+    const manifest: ClientManifest = { source_id: sourceId, version_id: versionId, target: kind, generated_at: new Date().toISOString() };
+    await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(folder, CLIENT_MANIFEST),
+      new TextEncoder().encode(JSON.stringify(manifest, null, 2) + '\n'));
+    return true;
   }
 
   private codeActions(): vscode.CodeActionProvider {
