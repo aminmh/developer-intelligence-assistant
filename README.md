@@ -15,6 +15,7 @@ retrieves relevant context and uses a locally configured language model to help 
 - [Features](#features-implemented)
 - [Front-End Assistant](#front-end-assistant)
 - [Code Quality and analyzers](#code-quality-assessment)
+- [Release gate](#release-gate)
 - [Runtime telemetry and PHP packages](#runtime-telemetry)
 - [Architecture](#architecture)
 - [Configuration](#configuration)
@@ -205,6 +206,17 @@ Step-by-step setup, for both the host and an outside developer: [API Change Aler
 Assess a selected project revision with source analysis, semantic evidence, and optional performance
 tests. Results show coverage and limitations; an optional remote SonarQube run adds evidence.
 See the [Code Quality guide](docs/code-quality-overview.md) for setup, results, and data handling.
+
+### Release gate
+
+One answer a CI job can enforce: may this commit replace what runs in an environment? The gate compares the deployed commit (named, recorded by an operator, or the one the runtime monitor sees running) with the candidate, reads the regression check between them, and answers `pass`, `conditional`, `block` or `incomplete`.
+
+- **Only confirmed findings block:** a breaking change to a provided API contract, or a new Semgrep finding of severity ERROR, HIGH or CRITICAL. A differing replayed route or a risky contract change needs an operator's acceptance; model judgments, Sentry history and uncovered code are advisory.
+- **Never a silent pass:** a missing baseline, an unindexed commit, a failed check or unavailable evidence reads `incomplete` with its reason.
+- **In the app:** **Code Quality → Regression → Release gate** reads the gate, lets operators accept findings with a reason and an expiry, and records the commit an environment runs.
+- **In CI and for agents:** `GET /api/ide/projects/<project>/release-gate?candidate=<sha>&environment=<env>` with an IDE token. Only an operator's personal token may start a missing regression check; no token can accept findings.
+
+Step-by-step setup with a CI script: [Release gate](https://aminmh.github.io/developer-intelligence-assistant/release-gate.html) (user guide).
 
 ### Analyzer worker and remote SonarQube
 
