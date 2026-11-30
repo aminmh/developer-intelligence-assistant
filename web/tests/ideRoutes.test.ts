@@ -41,6 +41,11 @@ function setup(access: string[], { tokenUser = { sub: 'alice' } as Record<string
       tokens.push(row);
       return { token: 'ide_teammate', row };
     },
+    issueCiToken: (_user: unknown, projectId: string) => {
+      const row = { token_id: 'd'.repeat(24), name: `CI for ${projectId}`, created_at: '', expires_at: '', last_used_at: null, kind: 'ci' as const, projects: [projectId] };
+      tokens.push(row);
+      return { token: 'ide_ci', row };
+    },
   };
   registerIdeApi(app as any, deps);
   registerIdeTokenRoutes(app as any, deps);
@@ -296,4 +301,102 @@ test('ide token reads gate but cannot start for a teammate', async () => {
   }
   const withBaseline = await gate({}, { candidate: sha, environment: 'production', baseline: 'a'.repeat(40) });
   assert.match(withBaseline.seen[0].url, /&baseline=a{40}$/);
+});
+
+// --- project CI tokens (release gate Phase 4: T13, T14) ------------------------------------------
+
+const CI_USER = { sub: 'ide-ci:' + 'd'.repeat(24), name: 'CI for shop', ci: true, projects: ['shop'], issued_by: { sub: 'alice' } };
+
+test('ci token reaches only the gate, project matching and baselines', async () => {
+  // F9: every other /api/ide route refuses a CI token before it runs.
+  const { call } = setup(['shop'], { tokenUser: CI_USER });
+  for (const [route, path, method] of [['GET /api/ide/me', '/me', 'GET'],
+    ['GET /api/ide/projects/:projectId/events', '/projects/shop/events', 'GET'],
+    ['GET /api/ide/projects/:projectId/contracts', '/projects/shop/contracts', 'GET']] as const) {
+    const res = await call(route, { method, path, params: { projectId: 'shop' } });
+    assert.equal(res.statusCode, 403, route);
+    assert.match(res.body.detail, /CI token/);
+  }
+  await withPython(() => ({ repository: 'acme/shop', projects: [] , sources: [] }), async () => {
+    const match = await call('GET /api/ide/projects/match', { method: 'GET', path: '/projects/match', query: { remote: 'x' } });
+    assert.equal(match.statusCode, 200);
+  });
+});
+
+test('issuing a ci token needs administrator access to its project', async () => {
+  const route = 'POST /api/ide-tokens/ci';
+  const { call } = setup(['shop'], { admin: ['shop'] });
+  assert.equal((await call(route, { headers: { origin: 'http://evil' }, body: { project: 'shop' } })).statusCode, 403);
+  assert.equal((await call(route, { body: { project: '../x' } })).statusCode, 400);
+  assert.equal((await call(route, { body: { project: 'other' } })).statusCode, 403);
+  const ok = await call(route, { body: { project: 'shop' } });
+  assert.equal(ok.statusCode, 200);
+  assert.equal(ok.body.row.kind, 'ci');
+  assert.deepEqual(ok.body.row.projects, ['shop']);
+});
+
+test('ci tokens are scoped to one project and revocable by its administrators', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ide-ci-'));
+  process.env.AUTH_STORE_PATH = path.join(dir, 'auth-store.json');
+  const auth = await import('../src/server/oidcAuth');
+  const alice = { sub: 'alice-ci' };
+  const { token, row } = auth.authIssueCiToken(alice, 'shop');
+  assert.equal(row.kind, 'ci');
+  const user = auth.authUserForIdeToken(`Bearer ${token}`)!;
+  assert.equal(user.sub, `ide-ci:${row.token_id}`);
+  assert.equal(user.ci, true);
+  assert.deepEqual(user.projects, ['shop']);
+  assert.equal(user.issued_by?.sub, 'alice-ci');
+  const adminOfShop = (projectId: string) => projectId === 'shop';
+  assert.deepEqual(auth.authListIdeTokens({ sub: 'bob-ci' }, adminOfShop).map((r) => r.token_id), [row.token_id],
+    'another administrator of the project sees it');
+  assert.equal(auth.authListIdeTokens({ sub: 'carol-ci' }).length, 0);
+  assert.equal(auth.authRevokeIdeToken({ sub: 'carol-ci' }, row.token_id), false);
+  assert.equal(auth.authRevokeIdeToken({ sub: 'bob-ci' }, row.token_id, adminOfShop), true);
+  assert.equal(auth.authUserForIdeToken(`Bearer ${token}`), null);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('ci token starts checks while its issuer operates the project', async () => {
+  const route = 'GET /api/ide/projects/:projectId/release-gate';
+  const query = { candidate: 'b'.repeat(40), environment: 'production' };
+  for (const [operate, expected] of [[['shop'], 'true'], [[], undefined]] as const) {
+    const seen: Record<string, string>[] = [];
+    await withPython((_url, init) => { seen.push(init?.headers as Record<string, string>); return { outcome: 'pass' }; }, async () => {
+      const res = await setup(['shop'], { tokenUser: CI_USER, operate: [...operate] })
+        .call(route, { method: 'GET', path: '/projects/shop/release-gate', params: { projectId: 'shop' }, query });
+      assert.equal(res.statusCode, 200);
+    });
+    assert.equal(seen[0]['X-Release-Can-Start'], expected);
+  }
+});
+
+test('ci token records the deployed commit', async () => {
+  // Clause 23: the commit, the token and its creator are recorded; only a CI token may do it from outside.
+  const route = 'PUT /api/ide/projects/:projectId/release-baselines/:environment';
+  const params = { projectId: 'shop', environment: 'production' };
+  const body = { commit_sha: 'a'.repeat(40), user: 'mallory' };
+  const sent: Array<{ url: string; method?: string; headers: Record<string, string>; body: any }> = [];
+  await withPython((url, init) => {
+    sent.push({ url, method: init?.method, headers: init?.headers as Record<string, string>, body: JSON.parse(String(init?.body)) });
+    return { commit_sha: 'a'.repeat(40) };
+  }, async () => {
+    for (const tokenUser of [{ sub: 'alice' }, { sub: 'bob', issued_by: { sub: 'alice' }, projects: ['shop'] }]) {
+      const refused = await setup(['shop'], { tokenUser, operate: ['shop'] }).call(route, { method: 'PUT', params, body });
+      assert.equal(refused.statusCode, 403);
+    }
+    const ci = setup(['shop'], { tokenUser: CI_USER });
+    const path = '/projects/shop/release-baselines/production';
+    assert.equal((await ci.call(route, { method: 'PUT', path, params: { ...params, environment: 'prod env' }, body })).statusCode, 400);
+    assert.equal((await ci.call(route, { method: 'PUT', path, params, body: { commit_sha: 'main' } })).statusCode, 400);
+    assert.equal((await ci.call(route, { method: 'PUT', path, params: { ...params, projectId: 'other' }, body })).statusCode, 403);
+    assert.equal(sent.length, 0);
+    const recorded = await ci.call(route, { method: 'PUT', path, params, body });
+    assert.equal(recorded.statusCode, 200);
+  });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].url, 'http://python-api/projects/shop/release-baselines/production');
+  assert.equal(sent[0].method, 'PUT');
+  assert.deepEqual(sent[0].body, { commit_sha: 'a'.repeat(40) });
+  assert.equal(sent[0].headers['X-User-Id'], `ide-ci:${'d'.repeat(24)} via alice`);
 });

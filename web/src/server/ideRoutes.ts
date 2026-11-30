@@ -9,14 +9,16 @@
  * - An IDE token reads (events, impact, generated code) and acknowledges events for its owner. A personal
  *   token of a project operator may also preview an uncommitted contract edit and share it as a draft alert;
  *   it never changes a contract.
+ * - A project CI token reads only the release gate and project matching, and records the deployed commit
+ *   (.archcore/release/projects-have-ci-tokens-that-never-accept.adr.md). It never accepts findings.
  * - `/api/ide-tokens` lets a signed-in user create, list, and revoke their own tokens.
  */
 import type { Express, NextFunction, Request, Response } from 'express';
 import { COMMIT_SHA, ENVIRONMENT } from './releaseGateRoutes';
 
-type User = { sub: string; email?: string; name?: string; projects?: string[]; issued_by?: User };
+type User = { sub: string; email?: string; name?: string; projects?: string[]; issued_by?: User; ci?: boolean };
 type TokenRow = { token_id: string; name: string; created_at: string; expires_at: string; last_used_at: string | null;
-  kind?: 'personal' | 'teammate'; projects?: string[] };
+  kind?: 'personal' | 'teammate' | 'ci'; projects?: string[] };
 
 export interface IdeDependencies {
   apiUrl: string;
@@ -34,6 +36,8 @@ export interface IdeDependencies {
   /** Operators and administrators of a project: may preview and share contract drafts for it. */
   canOperateProject: (user: User, projectId: string) => boolean;
   issueTeammateToken: (issuer: User, teammate: string, projects: string[]) => { token: string; row: TokenRow };
+  /** A CI token for one project, issued by one of its administrators. */
+  issueCiToken: (issuer: User, projectId: string) => { token: string; row: TokenRow };
 }
 
 const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
@@ -41,6 +45,12 @@ const EVENT_ID = /^ce_[0-9a-f]{32}$/;
 const SOURCE_ID = /^cs_[0-9a-f]{32}$/;
 const VERSION_ID = /^cv_[0-9a-f]{32}$/;
 const TOKEN_ID = /^[0-9a-f]{24}$/;
+/** The only /api/ide routes a CI token may call (paths relative to /api/ide). */
+const CI_ROUTES: Array<[string, RegExp]> = [
+  ['GET', /^\/projects\/match$/],
+  ['GET', /^\/projects\/[^/]+\/release-gate$/],
+  ['PUT', /^\/projects\/[^/]+\/release-baselines\/[^/]+$/],
+];
 export const MAX_STREAM_PROJECTS = 20;
 export const MAX_DRAFT_BYTES = 2 * 1024 * 1024;
 
@@ -95,6 +105,9 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     if (req.method === 'OPTIONS') return next();
     const user = deps.userForToken(req.get('authorization'));
     if (!user) return res.status(401).json({ detail: 'A valid IDE token is required. Create one in Developer Assistant settings.' });
+    if (user.ci && !CI_ROUTES.some(([method, path]) => method === req.method && path.test(req.path || ''))) {
+      return res.status(403).json({ detail: 'A CI token reads the release gate and records deployed commits only.' });
+    }
     (res.locals as any).ideUser = user;
     return next();
   });
@@ -162,8 +175,30 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     const user = userOf(res);
     const query = new URLSearchParams({ candidate, environment, ...(baseline ? { baseline } : {}) });
     const headers: Record<string, string> = { 'X-User-Id': user.sub };
-    if (!user.issued_by && deps.canOperateProject(user, projectId)) headers['X-Release-Can-Start'] = 'true';
+    // An operator's personal token, or a CI token while its issuer still operates the project.
+    const starter = user.ci ? user.issued_by : user.issued_by ? undefined : user;
+    if (starter && deps.canOperateProject(starter, projectId)) headers['X-Release-Can-Start'] = 'true';
     const { response, data } = await python(`/projects/${encodeURIComponent(projectId)}/release-gate?${query}`, { headers }, 60_000);
+    return res.status(response.status).json(data);
+  }));
+
+  // A deploy job records the commit now running in an environment (release gate spec clause 23). Only a CI token
+  // may: a person records it in the app, and a personal or teammate token never moves what the gate compares with.
+  app.put('/api/ide/projects/:projectId/release-baselines/:environment', guard('The baseline could not be recorded.', async (req, res) => {
+    const user = userOf(res);
+    if (!user.ci) return res.status(403).json({ detail: 'Record deployed commits with a project CI token, or in the app.' });
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const environment = req.params.environment || '';
+    const commit = typeof req.body?.commit_sha === 'string' ? req.body.commit_sha : '';
+    if (!ENVIRONMENT.test(environment) || !COMMIT_SHA.test(commit)) {
+      return res.status(400).json({ detail: 'Name an environment and the full deployed commit SHA.' });
+    }
+    const { response, data } = await python(
+      `/projects/${encodeURIComponent(projectId)}/release-baselines/${encodeURIComponent(environment)}`, {
+        method: 'PUT', body: JSON.stringify({ commit_sha: commit }),
+        headers: { 'Content-Type': 'application/json', 'X-User-Id': `${user.sub} via ${user.issued_by?.sub}` },
+      });
     return res.status(response.status).json(data);
   }));
 
@@ -326,6 +361,23 @@ export function registerIdeTokenRoutes(app: Express, deps: IdeDependencies): voi
     }
     try {
       const { token, row } = deps.issueTeammateToken(user, teammate, projects);
+      return res.json({ token, row });
+    } catch (error: any) {
+      return res.status(409).json({ detail: error?.message || 'The token could not be created.' });
+    }
+  });
+
+  // A CI token for one project; only its administrators issue one.
+  app.post('/api/ide-tokens/ci', (req, res) => {
+    const user = signedIn(res);
+    if (!user || !sameOrigin(req, res)) return;
+    const projectId = typeof req.body?.project === 'string' ? req.body.project.trim() : '';
+    if (!PROJECT_ID.test(projectId)) return res.status(400).json({ detail: 'Choose the project the CI token is for.' });
+    if (!deps.canManageProject(user, projectId)) {
+      return res.status(403).json({ detail: `You need administrator access to ${projectId} to create its CI token.` });
+    }
+    try {
+      const { token, row } = deps.issueCiToken(user, projectId);
       return res.json({ token, row });
     } catch (error: any) {
       return res.status(409).json({ detail: error?.message || 'The token could not be created.' });
