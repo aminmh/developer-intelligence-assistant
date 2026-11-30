@@ -11,8 +11,10 @@
  */
 import type { Express, NextFunction, Request, Response } from 'express';
 
-type User = { sub: string; email?: string; name?: string };
-type TokenRow = { token_id: string; name: string; created_at: string; expires_at: string; last_used_at: string | null };
+type User = { sub: string; email?: string; name?: string; projects?: string[]; issued_by?: User };
+type TokenRow = { token_id: string; name: string; created_at: string; expires_at: string; last_used_at: string | null;
+  kind?: 'personal' | 'teammate'; projects?: string[] };
+
 
 export interface IdeDependencies {
   apiUrl: string;
@@ -25,6 +27,9 @@ export interface IdeDependencies {
   createToken: (user: User, name: string) => { token: string; row: TokenRow };
   listTokens: (user: User) => TokenRow[];
   revokeToken: (user: User, tokenId: string) => boolean;
+  /** Teammate tokens: who may issue one for a project (project administrators), and the issuing itself. */
+  canManageProject: (user: User, projectId: string) => boolean;
+  issueTeammateToken: (issuer: User, teammate: string, projects: string[]) => { token: string; row: TokenRow };
 }
 
 const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
@@ -79,7 +84,9 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
 
   app.get('/api/ide/me', (_req, res) => {
     const user = userOf(res);
-    res.json({ user: { sub: user.sub, name: user.name, email: user.email } });
+    // A teammate token names its projects, so the extension can use them without a git remote match.
+    res.json({ user: { sub: user.sub, name: user.name, email: user.email },
+      projects: user.projects ? user.projects.filter((projectId) => deps.canAccessProject(user, projectId)) : null });
   });
 
   // Which projects a workspace's git remote belongs to, among those the user can read.
@@ -220,6 +227,28 @@ export function registerIdeTokenRoutes(app: Express, deps: IdeDependencies): voi
     try {
       const { token, row } = deps.createToken(user, name);
       // The token text is shown once; only its hash is stored.
+      return res.json({ token, row });
+    } catch (error: any) {
+      return res.status(409).json({ detail: error?.message || 'The token could not be created.' });
+    }
+  });
+
+  // A token for a teammate without an account here; it reads only the chosen projects.
+  app.post('/api/ide-tokens/teammates', (req, res) => {
+    const user = signedIn(res);
+    if (!user || !sameOrigin(req, res)) return;
+    const teammate = typeof req.body?.teammate === 'string' ? req.body.teammate.trim() : '';
+    const projects = Array.isArray(req.body?.projects) ? [...new Set<string>(req.body.projects.filter((p: unknown) => typeof p === 'string'))] : [];
+    if (!teammate) return res.status(400).json({ detail: 'Name the teammate the token is for.' });
+    if (!projects.length || projects.length > MAX_STREAM_PROJECTS || projects.some((projectId) => !PROJECT_ID.test(projectId))) {
+      return res.status(400).json({ detail: `Choose between 1 and ${MAX_STREAM_PROJECTS} projects.` });
+    }
+    const refused = projects.filter((projectId) => !deps.canManageProject(user, projectId));
+    if (refused.length) {
+      return res.status(403).json({ detail: `You need administrator access to ${refused.join(', ')} to give a teammate access.` });
+    }
+    try {
+      const { token, row } = deps.issueTeammateToken(user, teammate, projects);
       return res.json({ token, row });
     } catch (error: any) {
       return res.status(409).json({ detail: error?.message || 'The token could not be created.' });

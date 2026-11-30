@@ -18,7 +18,11 @@ type Store = {
 type IdeTokenRow = {
   token_id: string; token_sha256: string; user: User; name: string;
   created_at: string; expires_at: string; last_used_at: string | null;
+  /** Teammate tokens only: the projects the token may read, and who issued it (their access backs the token). */
+  projects?: string[]; issued_by?: User;
 };
+/** Who an IDE token acts for. A teammate token carries its project scope and its issuer. */
+export type IdeTokenUser = User & { projects?: string[]; issued_by?: User };
 
 const COOKIE = 'devassistant_session';
 const FLOW_COOKIE = 'devassistant_oidc_flow';
@@ -342,7 +346,10 @@ export const IDE_TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 export const MAX_IDE_TOKENS_PER_USER = 20;
 const IDE_TOKEN = /^ide_([0-9a-f]{24})\.([A-Za-z0-9_-]{43})$/;
 const sha256 = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
-const publicToken = ({ token_sha256: _hash, user: _user, ...row }: IdeTokenRow) => row;
+const publicToken = ({ token_sha256: _hash, user, issued_by: issuer, ...row }: IdeTokenRow) =>
+  ({ ...row, kind: issuer ? 'teammate' as const : 'personal' as const, ...(issuer ? { teammate: user.name } : {}) });
+/** The user who manages a token: its owner, or for a teammate token, its issuer. */
+const managerOf = (row: IdeTokenRow) => (row.issued_by ?? row.user).sub;
 
 /** `Bearer ide_<id>.<secret>` → its parts, or null. */
 export function parseIdeToken(header: string | undefined): { tokenId: string; token: string } | null {
@@ -352,30 +359,50 @@ export function parseIdeToken(header: string | undefined): { tokenId: string; to
 }
 
 /** A new token for the user. The token text is returned once and never stored. */
-export function authCreateIdeToken(user: User, name: string): { token: string; row: ReturnType<typeof publicToken> } {
+function storeNewToken(manager: User, build: (tokenId: string, tokenHash: string, now: number) => IdeTokenRow) {
   const store = readStore();
   const now = Date.now();
   store.ide_tokens = store.ide_tokens.filter((row) => Date.parse(row.expires_at) > now);
-  if (store.ide_tokens.filter((row) => row.user.sub === user.sub).length >= MAX_IDE_TOKENS_PER_USER) {
-    throw new Error(`You already have ${MAX_IDE_TOKENS_PER_USER} IDE tokens. Revoke one first.`);
+  if (store.ide_tokens.filter((row) => managerOf(row) === manager.sub).length >= MAX_IDE_TOKENS_PER_USER) {
+    throw new Error(`You already manage ${MAX_IDE_TOKENS_PER_USER} IDE tokens. Revoke one first.`);
   }
   const tokenId = crypto.randomBytes(12).toString('hex');
   const token = `ide_${tokenId}.${crypto.randomBytes(32).toString('base64url')}`;
-  const row: IdeTokenRow = { token_id: tokenId, token_sha256: sha256(token), user: { sub: user.sub, email: user.email, name: user.name },
-    name: name.trim().slice(0, 80) || 'IDE', created_at: new Date(now).toISOString(),
-    expires_at: new Date(now + IDE_TOKEN_TTL_MS).toISOString(), last_used_at: null };
+  const row = build(tokenId, sha256(token), now);
   store.ide_tokens.push(row);
   writeStore(store);
   return { token, row: publicToken(row) };
 }
 
+/** A new token for the user. The token text is returned once and never stored. */
+export function authCreateIdeToken(user: User, name: string): { token: string; row: ReturnType<typeof publicToken> } {
+  return storeNewToken(user, (tokenId, tokenHash, now) => ({
+    token_id: tokenId, token_sha256: tokenHash, user: { sub: user.sub, email: user.email, name: user.name },
+    name: name.trim().slice(0, 80) || 'IDE', created_at: new Date(now).toISOString(),
+    expires_at: new Date(now + IDE_TOKEN_TTL_MS).toISOString(), last_used_at: null }));
+}
+
+/**
+ * A token for a teammate who has no account here (for example a front-end developer on another network).
+ * It reads only `projects`, and only while the issuer can still access each of them.
+ */
+export function authIssueTeammateToken(issuer: User, teammate: string, projects: string[]): { token: string; row: ReturnType<typeof publicToken> } {
+  const label = teammate.trim().slice(0, 80) || 'Teammate';
+  return storeNewToken(issuer, (tokenId, tokenHash, now) => ({
+    token_id: tokenId, token_sha256: tokenHash, user: { sub: `ide-teammate:${tokenId}`, name: label },
+    name: label, created_at: new Date(now).toISOString(), expires_at: new Date(now + IDE_TOKEN_TTL_MS).toISOString(),
+    last_used_at: null, projects: [...new Set(projects)].sort(),
+    issued_by: { sub: issuer.sub, email: issuer.email, name: issuer.name } }));
+}
+
+/** The user's own tokens and the teammate tokens they issued. */
 export function authListIdeTokens(user: User): Array<ReturnType<typeof publicToken>> {
-  return readStore().ide_tokens.filter((row) => row.user.sub === user.sub).map(publicToken);
+  return readStore().ide_tokens.filter((row) => managerOf(row) === user.sub).map(publicToken);
 }
 
 export function authRevokeIdeToken(user: User, tokenId: string): boolean {
   const store = readStore();
-  const kept = store.ide_tokens.filter((row) => !(row.token_id === tokenId && row.user.sub === user.sub));
+  const kept = store.ide_tokens.filter((row) => !(row.token_id === tokenId && managerOf(row) === user.sub));
   if (kept.length === store.ide_tokens.length) return false;
   store.ide_tokens = kept;
   writeStore(store);
@@ -383,7 +410,7 @@ export function authRevokeIdeToken(user: User, tokenId: string): boolean {
 }
 
 /** The user an `Authorization: Bearer ide_…` header acts for, or null when missing, wrong, expired, or revoked. */
-export function authUserForIdeToken(header: string | undefined): User | null {
+export function authUserForIdeToken(header: string | undefined): IdeTokenUser | null {
   const parsed = parseIdeToken(header);
   if (!parsed) return null;
   const store = readStore();
@@ -397,7 +424,7 @@ export function authUserForIdeToken(header: string | undefined): User | null {
     row.last_used_at = new Date().toISOString();
     writeStore(store);
   }
-  return row.user;
+  return row.issued_by ? { ...row.user, projects: row.projects ?? [], issued_by: row.issued_by } : row.user;
 }
 export function authStoreSnapshot(): Store { return readStore(); }
 export function authIsBootstrapAdmin(user: User): boolean {

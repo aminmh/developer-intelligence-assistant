@@ -8,7 +8,7 @@ import { RAGService } from './src/server/rag';
 import { UploadedFile } from './src/types';
 import { openDocument, complete as completeDockerfile, format as formatDockerfile, closeSession as closeDockerfileSession, closeAllSessions, bridgeStatus } from './src/server/dockerfileLanguageBridge';
 import { installOidcAuth, authRoleFor, authIsGlobalAdmin, authCanRunRuntimeSetup, authProjectsFor, authRemoveProjectMemberships,
-  authCreateIdeToken, authListIdeTokens, authRevokeIdeToken, authUserForIdeToken } from './src/server/oidcAuth';
+  authCreateIdeToken, authIssueTeammateToken, authListIdeTokens, authRevokeIdeToken, authUserForIdeToken } from './src/server/oidcAuth';
 import { registerDataAdminRoutes } from './src/server/dataAdminRoutes';
 import { createCredentialHelper, registerCodeQualityRoutes } from './src/server/codeQualityRoutes';
 import { registerSentryRoutes } from './src/server/sentryRoutes';
@@ -285,7 +285,13 @@ async function startServer() {
     internalSecret: INTERNAL_SECRET,
     webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000',
     userForToken: (authorization) => authUserForIdeToken(authorization),
-    canAccessProject: (user, projectId) => Boolean(authIsGlobalAdmin(user) || authRoleFor(user, projectId)),
+    // A teammate token reads only its own projects, and only while its issuer can still access them.
+    canAccessProject: (user, projectId) => {
+      const member = (who: { sub: string }) => Boolean(authIsGlobalAdmin(who) || authRoleFor(who, projectId));
+      return user.issued_by ? Boolean(user.projects?.includes(projectId)) && member(user.issued_by) : member(user);
+    },
+    canManageProject: (user, projectId) => Boolean(authIsGlobalAdmin(user) || authRoleFor(user, projectId) === 'admin'),
+    issueTeammateToken: (issuer, teammate, projects) => authIssueTeammateToken(issuer, teammate, projects),
     getUser: (res) => (res.locals as any).authUser,
     createToken: (user, name) => authCreateIdeToken(user, name),
     listTokens: (user) => authListIdeTokens(user),

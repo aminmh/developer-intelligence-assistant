@@ -12,7 +12,7 @@ const VERSION = 'cv_' + 'c'.repeat(32);
 
 type Handler = (...args: any[]) => any;
 
-function setup(access: string[], { tokenUser = { sub: 'alice' } as { sub: string } | null } = {}) {
+function setup(access: string[], { tokenUser = { sub: 'alice' } as Record<string, any> | null, admin = [] as string[] } = {}) {
   const routes = new Map<string, Handler>();
   let middleware: Handler | undefined;
   const tokens: any[] = [];
@@ -33,6 +33,12 @@ function setup(access: string[], { tokenUser = { sub: 'alice' } as { sub: string
     },
     listTokens: () => tokens,
     revokeToken: (_user: unknown, tokenId: string) => tokens.some((row) => row.token_id === tokenId),
+    canManageProject: (_user: unknown, projectId: string) => admin.includes(projectId),
+    issueTeammateToken: (_user: unknown, teammate: string, projects: string[]) => {
+      const row = { token_id: 'e'.repeat(24), name: teammate, created_at: '', expires_at: '', last_used_at: null, kind: 'teammate' as const, projects };
+      tokens.push(row);
+      return { token: 'ide_teammate', row };
+    },
   };
   registerIdeApi(app as any, deps);
   registerIdeTokenRoutes(app as any, deps);
@@ -164,3 +170,47 @@ test('stored tokens verify, expire, and revoke', async () => {
   assert.equal(auth.authUserForIdeToken(`Bearer ${token}`), null);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('issuing a teammate token needs administrator access to every project it names', async () => {
+  const { call } = setup(['web', 'admin'], { admin: ['web'] });
+  const route = 'POST /api/ide-tokens/teammates';
+  assert.equal((await call(route, { headers: { origin: 'http://evil' }, body: { teammate: 'Sara', projects: ['web'] } })).statusCode, 403);
+  assert.equal((await call(route, { body: { teammate: '', projects: ['web'] } })).statusCode, 400);
+  assert.equal((await call(route, { body: { teammate: 'Sara', projects: [] } })).statusCode, 400);
+  assert.equal((await call(route, { body: { teammate: 'Sara', projects: ['../x'] } })).statusCode, 400);
+  const refused = await call(route, { body: { teammate: 'Sara', projects: ['web', 'admin'] } });
+  assert.equal(refused.statusCode, 403);
+  assert.match(refused.body.detail, /admin/);
+  const ok = await call(route, { body: { teammate: 'Sara', projects: ['web', 'web'] } });
+  assert.equal(ok.statusCode, 200);
+  assert.deepEqual(ok.body.row.projects, ['web']);
+});
+
+test('a teammate token tells the extension its projects', async () => {
+  const { call } = setup(['web'], { tokenUser: { sub: 'ide-teammate:x', name: 'Sara', projects: ['web', 'gone'], issued_by: { sub: 'alice' } } });
+  const me = await call('GET /api/ide/me');
+  assert.deepEqual(me.body.projects, ['web'], 'projects the token can no longer read are left out');
+  const personal = setup(['web']);
+  assert.equal((await personal.call('GET /api/ide/me')).body.projects, null);
+});
+
+test('teammate tokens are scoped, revocable by their issuer, and listed for the issuer', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ide-teammates-'));
+  process.env.AUTH_STORE_PATH = path.join(dir, 'auth-store.json');
+  const auth = await import('../src/server/oidcAuth');
+  const alice = { sub: 'alice-teammates' };
+  const { token, row } = auth.authIssueTeammateToken(alice, 'Sara (front end)', ['web', 'web', 'admin']);
+  assert.equal(row.kind, 'teammate');
+  assert.deepEqual(row.projects, ['admin', 'web']);
+  const user = auth.authUserForIdeToken(`Bearer ${token}`)!;
+  assert.equal(user.sub, `ide-teammate:${row.token_id}`);
+  assert.deepEqual(user.projects, ['admin', 'web']);
+  assert.equal(user.issued_by?.sub, 'alice-teammates');
+  assert.deepEqual(auth.authListIdeTokens(alice).map((r) => r.token_id), [row.token_id]);
+  assert.equal(auth.authListIdeTokens({ sub: `ide-teammate:${row.token_id}` }).length, 0, 'the teammate does not manage it');
+  assert.equal(auth.authRevokeIdeToken({ sub: 'mallory' }, row.token_id), false);
+  assert.equal(auth.authRevokeIdeToken(alice, row.token_id), true);
+  assert.equal(auth.authUserForIdeToken(`Bearer ${token}`), null);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
