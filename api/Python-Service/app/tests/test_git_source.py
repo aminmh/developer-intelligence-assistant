@@ -166,6 +166,35 @@ class GitSourceTests(unittest.TestCase):
         self.registry.finish_job("sample", "a" * 40, success=True)
         self.assertEqual(self.git.status("user-1", "sample")["status"], "ready")
 
+    def test_cancelling_a_queued_index_job_is_never_claimed_and_the_revision_can_be_indexed_again(self):
+        self.git.synchronize("user-1", "sample", "read-only-token")
+
+        self.assertTrue(self.registry.cancel_index("sample", "a" * 40))
+
+        self.assertIsNone(self.registry.claim_job())
+        row = self.registry.get("sample", "a" * 40)
+        self.assertEqual((row["state"], row["error_code"]), ("failed", "indexing_cancelled"))
+        self.assertFalse(self.registry.cancel_index("sample", "a" * 40))   # nothing left to cancel
+
+    def test_a_running_index_job_stops_at_its_next_checkpoint_when_cancelled(self):
+        from index.job_status import IndexCancelled
+        seen = []
+
+        def indexer(_workspace, snapshot):
+            self.registry.cancel_index(snapshot.project_id, snapshot.reference)   # the user cancels mid-run
+            if self.registry.is_cancelled(snapshot.project_id, snapshot.reference):
+                raise IndexCancelled("Indexing was cancelled.")
+            seen.append("finished")
+            return {}
+
+        service = SourceService(self.registry, self.storage, indexer=indexer)
+        self.git.synchronize("user-1", "sample", "read-only-token")
+        service.process_one()
+
+        self.assertEqual(seen, [])
+        row = self.registry.get("sample", "a" * 40)
+        self.assertEqual((row["state"], row["error_code"]), ("failed", "indexing_cancelled"))
+
     def test_reindex_rebuilds_a_ready_git_revision_through_the_worker_with_replace(self):
         calls = []
 

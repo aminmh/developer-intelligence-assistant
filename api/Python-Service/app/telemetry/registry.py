@@ -406,10 +406,15 @@ class SnapshotRegistry:
                 return tuple(row)
         return None
 
-    def finish_job(self, project_id: str, commit_sha: str, *, success: bool) -> None:
+    def finish_job(self, project_id: str, commit_sha: str, *, success: bool, error_code: str | None = None) -> None:
         with self._connect() as db:
             job = db.execute("SELECT state FROM index_jobs WHERE project_id=? AND commit_sha=?",
                              (project_id, commit_sha)).fetchone()
+            if job and job["state"] == "cancelled":
+                # The user cancelled: the job stays cancelled and the revision can be indexed again.
+                db.execute("UPDATE snapshots SET state='failed',error_code='indexing_cancelled',updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND commit_sha=? AND state!='deleting'",
+                           (project_id, commit_sha))
+                return
             if job and job["state"] == "superseded":
                 # A newer working tree replaced this one while it indexed; retention removes it.
                 db.execute("UPDATE snapshots SET state='superseded',updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND commit_sha=? AND state!='deleting'",
@@ -418,7 +423,7 @@ class SnapshotRegistry:
             state = 'done' if success else 'failed'
             db.execute("UPDATE index_jobs SET state=?,reindex=0,stage=NULL,percent=0,detail=NULL,updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND commit_sha=?", (state, project_id, commit_sha))
             db.execute("UPDATE snapshots SET state=?,error_code=?,updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND commit_sha=?",
-                       ('ready' if success else 'failed', None if success else 'snapshot_indexing_failed', project_id, commit_sha))
+                       ('ready' if success else 'failed', None if success else (error_code or 'snapshot_indexing_failed'), project_id, commit_sha))
 
     def expired_archives(self) -> list[tuple[str, str, str]]:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
@@ -523,6 +528,27 @@ class SnapshotRegistry:
                 last_revision_id=COALESCE(?,last_revision_id), error_code=?, updated_at=CURRENT_TIMESTAMP
                 WHERE user_id=? AND project_id=?""",
                 (status, commit_sha, revision_id, error_code, user_id, project_id))
+
+    def cancel_index(self, project_id: str, source_ref: str) -> bool:
+        """Cancel an unfinished index job: a queued one is never claimed; a running one stops between batches.
+
+        The revision becomes 'failed' (code ``indexing_cancelled``) so it can be indexed again. True when
+        something was cancelled.
+        """
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            job = db.execute("UPDATE index_jobs SET state='cancelled',updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND commit_sha=? AND state IN ('queued','running')",
+                             (project_id, source_ref)).rowcount
+            snapshot = db.execute("""UPDATE snapshots SET state='failed',error_code='indexing_cancelled',updated_at=CURRENT_TIMESTAMP
+                WHERE project_id=? AND commit_sha=? AND state IN ('queued','indexing','storing','uploaded','awaiting_deployment')""",
+                                  (project_id, source_ref)).rowcount
+        return bool(job or snapshot)
+
+    def is_cancelled(self, project_id: str, source_ref: str) -> bool:
+        with self._connect() as db:
+            row = db.execute("SELECT state FROM index_jobs WHERE project_id=? AND commit_sha=?",
+                             (project_id, source_ref)).fetchone()
+        return bool(row and row["state"] == "cancelled")
 
     def is_superseded(self, project_id: str, source_ref: str) -> bool:
         with self._connect() as db:

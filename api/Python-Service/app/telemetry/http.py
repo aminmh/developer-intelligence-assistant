@@ -749,7 +749,7 @@ def project_scope(registry: SnapshotRegistry, collections: set[str] | None) -> l
             ready = row.get("state") == "ready"
             indexed = ready and (collections is None or (bool(collection) and collection in collections))
             revisions.append({**revision_label(row, "pinned"), "state": row.get("state"), "indexed": indexed,
-                              "vectors_missing": ready and not indexed})
+                              "error_code": row.get("error_code"), "vectors_missing": ready and not indexed})
         projects.append({"project_id": project_id, "revisions": revisions,
                          "indexed": any(item["indexed"] for item in revisions)})
     return projects

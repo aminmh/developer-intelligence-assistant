@@ -1204,6 +1204,32 @@ async def reindex_revision(project_id: str, revision_id: str, request: Request) 
     return {"queued": True, "revision_id": revision_id}
 
 
+@router.post("/projects/{project_id}/revisions/{revision_id}/cancel-index")
+async def cancel_revision_index(project_id: str, revision_id: str, request: Request) -> dict:
+    """Stop a revision's unfinished index job. A running job stops at its next checkpoint."""
+    from telemetry.registry import default_registry
+    from telemetry.snapshot import Snapshot
+    from index.job_status import cancel_for_collection
+
+    _authorize(request)
+    try:
+        validate_project_id(project_id)
+        validate_revision_id(revision_id)
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid project revision identity.") from exc
+    registry = default_registry()
+    item = await run_in_threadpool(registry.get_by_revision_id, project_id, revision_id)
+    if item is None:
+        raise HTTPException(404, "Project revision was not found.")
+    # An uploaded archive indexes in its own thread, found through the collection its status file names.
+    upload_stopped = await run_in_threadpool(
+        cancel_for_collection, Snapshot.from_row(project_id, item).collection)
+    queued_stopped = await run_in_threadpool(registry.cancel_index, project_id, source_reference(item))
+    if not (upload_stopped or queued_stopped):
+        raise HTTPException(409, "This revision is not being indexed.")
+    return {"cancelled": True, "revision_id": revision_id}
+
+
 @router.get("/projects/{project_id}/revisions/{revision_id}/index-progress")
 async def revision_index_progress(project_id: str, revision_id: str, request: Request) -> dict:
     """Stage and overall percent of a revision's running index job, for the progress bar."""
