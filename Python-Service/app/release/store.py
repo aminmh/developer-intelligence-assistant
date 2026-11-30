@@ -4,10 +4,14 @@ Finding acceptances (clause 16): an operator's recorded reason for letting a
 `needs_acceptance` finding pass. An acceptance binds one finding id on one regression
 check, so a new candidate needs new acceptances, and it expires (F7). Expired rows stay
 stored for audit; reads skip them unless asked.
+
+Recorded baselines (clause 20): the commit an operator says runs in an environment, one
+per project and environment; a new record replaces the old one.
 """
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -16,6 +20,20 @@ from typing import Any
 DEFAULT_EXPIRY_DAYS = 14
 MAX_EXPIRY_DAYS = 90
 MAX_REASON = 500
+ENVIRONMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+
+
+def validate_environment(environment: str) -> None:
+    if not isinstance(environment, str) or not ENVIRONMENT.fullmatch(environment):
+        raise ValueError("Invalid environment name")
+
+
+def validate_commit(project_id: str, commit_sha: str) -> None:
+    from telemetry.snapshot import validate_scope
+
+    if not isinstance(commit_sha, str):
+        raise ValueError("Commit must be a full lowercase Git SHA")
+    validate_scope(project_id, commit_sha)
 
 
 def _default_path() -> Path:
@@ -39,6 +57,9 @@ class ReleaseStore:
                 project_id TEXT NOT NULL, check_id TEXT NOT NULL, finding_id TEXT NOT NULL,
                 user TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
                 PRIMARY KEY(project_id, check_id, finding_id))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS release_baselines (
+                project_id TEXT NOT NULL, environment TEXT NOT NULL, commit_sha TEXT NOT NULL,
+                user TEXT NOT NULL, recorded_at TEXT NOT NULL, PRIMARY KEY(project_id, environment))""")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=30)
@@ -84,6 +105,27 @@ class ReleaseStore:
         with self._connect() as db:
             row = db.execute("SELECT * FROM release_acceptances WHERE project_id=? AND check_id=? AND finding_id=? "
                              "AND expires_at > ?", (project_id, check_id, finding_id, _at(now).isoformat())).fetchone()
+        return dict(row) if row else None
+
+    # --- recorded baselines (clause 20) ---------------------------------------------------------------
+
+    def record_baseline(self, project_id: str, environment: str, commit_sha: str, *, user: str,
+                        now: datetime | None = None) -> dict[str, Any]:
+        """Record (or replace) the commit an operator says runs in ``environment``."""
+        validate_commit(project_id, commit_sha)
+        validate_environment(environment)
+        if not user:
+            raise ValueError("A baseline names the user who recorded it.")
+        row = (project_id, environment, commit_sha, user, _at(now).isoformat())
+        with self._connect() as db:
+            db.execute("INSERT OR REPLACE INTO release_baselines (project_id, environment, commit_sha, user, "
+                       "recorded_at) VALUES (?, ?, ?, ?, ?)", row)
+        return dict(zip(("project_id", "environment", "commit_sha", "user", "recorded_at"), row))
+
+    def baseline(self, project_id: str, environment: str) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM release_baselines WHERE project_id=? AND environment=?",
+                             (project_id, environment)).fetchone()
         return dict(row) if row else None
 
 
