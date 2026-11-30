@@ -218,7 +218,9 @@ One answer a CI job can enforce: may this commit replace what runs in an environ
 - **Only confirmed findings block:** a breaking change to a provided API contract, or a new Semgrep finding of severity ERROR, HIGH or CRITICAL. A differing replayed route or a risky contract change needs an operator's acceptance; model judgments, Sentry history and uncovered code are advisory.
 - **Never a silent pass:** a missing baseline, an unindexed commit, a failed check or unavailable evidence reads `incomplete` with its reason.
 - **In the app:** **Code Quality → Regression → Release gate** reads the gate, lets operators accept findings with a reason and an expiry, and records the commit an environment runs.
-- **In CI and for agents:** `GET /api/ide/projects/<project>/release-gate?candidate=<sha>&environment=<env>` with an IDE token. Only an operator's personal token may start a missing regression check; no token can accept findings.
+- **In CI, in one step:** `uses: aminmh/developer-intelligence-assistant/ide/ci/release-gate@release.1.0` on GitHub Actions, or the `.dia-release-gate` GitLab template. Set the address and a project **CI token**; the project, commit and environment come from the CI run, and the outcome appears as a commit status. A second step after the deploy records what now runs, so nobody records baselines by hand. See `ide/ci/release-gate/README.md`.
+- **Ready before CI asks:** when a commit is indexed, a regression check starts against each environment's recorded baseline. An acceptance carries to later candidates with the same evidence against the same baseline, until it expires.
+- **For agents and other CI:** `GET /api/ide/projects/<project>/release-gate?candidate=<sha>&environment=<env>` with an IDE token. Only an operator's personal token may start a missing regression check; no token can accept findings.
 
 Step-by-step setup with a CI script: [Release gate](https://aminmh.github.io/developer-intelligence-assistant/release-gate.html) (user guide).
 

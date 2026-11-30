@@ -36,8 +36,11 @@ _BLOCKING_CHECKS = ("static_rules",)
 def _finding(check_id: str, category: str, key: str, *, severity: str, confidence: str, effect: str,
              summary: str, evidence: list[dict[str, Any]]) -> dict[str, Any]:
     digest = hashlib.sha256(f"{category}\x1f{check_id}\x1f{key}".encode()).hexdigest()[:24]
-    return {"finding_id": f"fnd_{digest}", "category": category, "severity": severity, "confidence": confidence,
-            "effect": effect, "summary": summary, "evidence": evidence, "acceptance": None}
+    # The same evidence on another check of the same baseline shares this key, so an acceptance carries (clause 25).
+    carried = hashlib.sha256(f"{category}\x1f{key}".encode()).hexdigest()[:24]
+    return {"finding_id": f"fnd_{digest}", "acceptance_key": f"acc_{carried}", "category": category,
+            "severity": severity, "confidence": confidence, "effect": effect, "summary": summary,
+            "evidence": evidence, "acceptance": None}
 
 
 def _route_name(route: dict[str, Any]) -> str:
@@ -221,10 +224,14 @@ def evaluate(check: dict[str, Any], *, store: Any, now: datetime | None = None) 
 
     report = check["report"]
     findings = findings_from_report(report)
+    project_id = check.get("project_id") or report.get("project_id")
+    base_revision_id = check.get("base_revision_id") or report.get("base_revision_id")
     for finding in findings:
         if finding["effect"] == NEEDS_ACCEPTANCE:  # an acceptance never lifts a block (clause 13)
-            finding["acceptance"] = store.acceptance(check.get("project_id") or report.get("project_id"),
-                                                     check.get("check_id"), finding["finding_id"], now=now)
+            finding["acceptance"] = (
+                store.acceptance(project_id, check.get("check_id"), finding["finding_id"], now=now)
+                or (store.carried(project_id, base_revision_id, finding["acceptance_key"], now=now)
+                    if base_revision_id else None))
     checks = _checks(report, findings)
     status = {row["name"]: row["status"] for row in checks}
 

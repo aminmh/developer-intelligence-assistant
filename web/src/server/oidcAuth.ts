@@ -18,11 +18,13 @@ type Store = {
 type IdeTokenRow = {
   token_id: string; token_sha256: string; user: User; name: string;
   created_at: string; expires_at: string; last_used_at: string | null;
-  /** Teammate tokens only: the projects the token may read, and who issued it (their access backs the token). */
+  /** Teammate and CI tokens: the projects the token may read, and who issued it (their access backs the token). */
   projects?: string[]; issued_by?: User;
+  /** CI tokens only: the one project whose release gate the token reads and whose baselines it records. */
+  ci_project?: string;
 };
-/** Who an IDE token acts for. A teammate token carries its project scope and its issuer. */
-export type IdeTokenUser = User & { projects?: string[]; issued_by?: User };
+/** Who an IDE token acts for. Teammate and CI tokens carry their project scope and issuer; `ci` marks a CI token. */
+export type IdeTokenUser = User & { projects?: string[]; issued_by?: User; ci?: boolean };
 
 const COOKIE = 'devassistant_session';
 const FLOW_COOKIE = 'devassistant_oidc_flow';
@@ -351,8 +353,9 @@ export const IDE_TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 export const MAX_IDE_TOKENS_PER_USER = 20;
 const IDE_TOKEN = /^ide_([0-9a-f]{24})\.([A-Za-z0-9_-]{43})$/;
 const sha256 = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
-const publicToken = ({ token_sha256: _hash, user, issued_by: issuer, ...row }: IdeTokenRow) =>
-  ({ ...row, kind: issuer ? 'teammate' as const : 'personal' as const, ...(issuer ? { teammate: user.name } : {}) });
+const publicToken = ({ token_sha256: _hash, user, issued_by: issuer, ci_project: ciProject, ...row }: IdeTokenRow) =>
+  ({ ...row, kind: ciProject ? 'ci' as const : issuer ? 'teammate' as const : 'personal' as const,
+    ...(issuer && !ciProject ? { teammate: user.name } : {}), ...(issuer ? { issued_by: issuer.name || issuer.email || issuer.sub } : {}) });
 /** The user who manages a token: its owner, or for a teammate token, its issuer. */
 const managerOf = (row: IdeTokenRow) => (row.issued_by ?? row.user).sub;
 
@@ -400,14 +403,32 @@ export function authIssueTeammateToken(issuer: User, teammate: string, projects:
     issued_by: { sub: issuer.sub, email: issuer.email, name: issuer.name } }));
 }
 
-/** The user's own tokens and the teammate tokens they issued. */
-export function authListIdeTokens(user: User): Array<ReturnType<typeof publicToken>> {
-  return readStore().ide_tokens.filter((row) => managerOf(row) === user.sub).map(publicToken);
+/**
+ * A CI token for one project (.archcore/release/projects-have-ci-tokens-that-never-accept.adr.md). It reads the
+ * release gate, may start a regression check and records the deployed commit, while its issuer keeps access.
+ */
+export function authIssueCiToken(issuer: User, projectId: string): { token: string; row: ReturnType<typeof publicToken> } {
+  const label = `CI for ${projectId}`;
+  return storeNewToken(issuer, (tokenId, tokenHash, now) => ({
+    token_id: tokenId, token_sha256: tokenHash, user: { sub: `ide-ci:${tokenId}`, name: label },
+    name: label, created_at: new Date(now).toISOString(), expires_at: new Date(now + IDE_TOKEN_TTL_MS).toISOString(),
+    last_used_at: null, projects: [projectId], ci_project: projectId,
+    issued_by: { sub: issuer.sub, email: issuer.email, name: issuer.name } }));
 }
 
-export function authRevokeIdeToken(user: User, tokenId: string): boolean {
+/** Whether the user may manage a project; CI tokens are managed by every administrator of their project. */
+type ManagesProject = (projectId: string) => boolean;
+const manages = (row: IdeTokenRow, user: User, managesProject?: ManagesProject) =>
+  managerOf(row) === user.sub || Boolean(row.ci_project && managesProject?.(row.ci_project));
+
+/** The user's own tokens, the teammate tokens they issued, and the CI tokens of projects they administer. */
+export function authListIdeTokens(user: User, managesProject?: ManagesProject): Array<ReturnType<typeof publicToken>> {
+  return readStore().ide_tokens.filter((row) => manages(row, user, managesProject)).map(publicToken);
+}
+
+export function authRevokeIdeToken(user: User, tokenId: string, managesProject?: ManagesProject): boolean {
   const store = readStore();
-  const kept = store.ide_tokens.filter((row) => !(row.token_id === tokenId && managerOf(row) === user.sub));
+  const kept = store.ide_tokens.filter((row) => !(row.token_id === tokenId && manages(row, user, managesProject)));
   if (kept.length === store.ide_tokens.length) return false;
   store.ide_tokens = kept;
   writeStore(store);
@@ -429,7 +450,8 @@ export function authUserForIdeToken(header: string | undefined): IdeTokenUser | 
     row.last_used_at = new Date().toISOString();
     writeStore(store);
   }
-  return row.issued_by ? { ...row.user, projects: row.projects ?? [], issued_by: row.issued_by } : row.user;
+  if (!row.issued_by) return row.user;
+  return { ...row.user, projects: row.projects ?? [], issued_by: row.issued_by, ...(row.ci_project ? { ci: true } : {}) };
 }
 export function authStoreSnapshot(): Store { return readStore(); }
 /** Projects the user holds any role in (global admins see every project through other checks). */

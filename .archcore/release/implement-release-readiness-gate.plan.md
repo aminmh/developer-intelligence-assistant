@@ -95,6 +95,56 @@ Give a CI job and a coding agent one enforceable answer for "may this commit rep
     - done when: `curl -sf https://aminmh.github.io/developer-intelligence-assistant/release-gate.html` returns the page
     - proof: `curl -sf https://aminmh.github.io/developer-intelligence-assistant/release-gate.html` @ 1047151
 
+### Phase 4: Fewer developer inputs
+
+Goal: a developer adds one CI line and one secret, and opens the app only to accept a finding. Built on the monorepo branch `feature/release-readiness-gate` (pull request #22).
+
+12. [x] T12 One-line CI step that infers project, commit and environment
+
+    - files: @ide/ci/release-gate/release-gate.sh @ide/ci/release-gate/action.yml @ide/ci/release-gate/gitlab-ci.yml @ide/ci/release-gate/test_release_gate_step.py
+    - covers: release-readiness-gate#21-22, release-readiness-gate#F10
+    - done when: `python3 -m unittest ide/ci/release-gate/test_release_gate_step.py` passes
+    - proof: `python3 -m unittest ide/ci/release-gate/test_release_gate_step.py` @ 2f1b457
+
+13. [x] T13 Project CI tokens: issue, check, and limit to gate read, check start, baseline record
+
+    - files: @web/src/server/oidcAuth.ts @web/src/server/ideRoutes.ts @web/server.ts @web/src/components/config/IdeTokensCard.vue @web/tests/ideRoutes.test.ts
+    - covers: release-readiness-gate#F9
+    - done when: `npx tsx --test --test-name-pattern="ci token" tests/ideRoutes.test.ts` in @web/ passes
+    - proof: `npx tsx --test --test-name-pattern="ci token" tests/ideRoutes.test.ts` @ 7f342b0
+
+14. [x] T14 Record the deployed commit from CI after a deploy
+
+    - files: @web/src/server/ideRoutes.ts @ide/ci/release-gate/release-gate.sh @ide/ci/release-gate/action.yml @ide/ci/release-gate/gitlab-ci.yml @web/tests/ideRoutes.test.ts @ide/ci/release-gate/test_release_gate_step.py
+    - covers: release-readiness-gate#23
+    - done when: `npx tsx --test --test-name-pattern="ci token records the deployed commit" tests/ideRoutes.test.ts` in @web/ passes
+    - proof: `npx tsx --test --test-name-pattern="ci token records the deployed commit" tests/ideRoutes.test.ts` @ 7f342b0
+
+15. [x] T15 Publish the outcome as a commit status linking to the panel
+
+    - files: @ide/ci/release-gate/release-gate.sh @ide/ci/release-gate/test_release_gate_step.py
+    - covers: release-readiness-gate#26
+    - done when: `python3 -m unittest ide/ci/release-gate/test_release_gate_step.py -k commit_status` passes
+    - proof: `python3 -m unittest ide/ci/release-gate/test_release_gate_step.py -k commit_status` @ 2f1b457
+
+16. [x] T16 Carry acceptances forward to new candidates against the same baseline
+
+    - files: @api/Python-Service/app/release/gate.py @api/Python-Service/app/release/store.py @api/Python-Service/app/release/http.py @api/Python-Service/app/tests/test_release_gate.py
+    - covers: release-readiness-gate#25
+    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_release_gate.py -k test_acceptance_carries_to_new_candidate` passes
+    - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_release_gate.py -k test_acceptance_carries_to_new_candidate` @ 960019d
+
+17. [x] T17 Start a static check against each baseline when a commit is indexed
+
+    - files: @api/Python-Service/app/release/auto.py @api/Python-Service/app/release/store.py @api/Python-Service/app/index/indexing_service.py @api/Python-Service/app/telemetry/source.py @api/Python-Service/app/tests/test_release_gate.py
+    - covers: release-readiness-gate#24
+    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_release_gate.py -k test_indexed_commit_starts_baseline_checks` passes
+    - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_release_gate.py -k test_indexed_commit_starts_baseline_checks` @ 960019d
+
+### Phase 5: The gate in the editor and replay from previews
+
+Covers: none (gate status in the VS Code extension; preview deployments registered as replay targets); expand when Phase 4 is proven.
+
 ## Waiting on
 
 - A project whose environment reports running deployments, and a CI pipeline that can call `/api/ide`, for the pilot (owner: user).
@@ -123,6 +173,14 @@ Give a CI job and a coding agent one enforceable answer for "may this commit rep
 - none plan organization-platform-later (the multi-project phases of the source plan stay deferred under it)
 
 ## Clarifications
+
+- 2026-11-30 (Phase 4): the user approved the plan and asked to cut developer input to one CI line and one secret. Phase 4 needs a new decision (@.archcore/release/projects-have-ci-tokens-that-never-accept.adr.md) and spec clauses 21–26 and F9–F10. T12 starts first.
+- 2026-11-30 (Phase 4, built): choices made while building it:
+  - A CI token is a teammate-style token for one project with a `ci` flag, so the existing rule applies: it works only while its creator can access the project, and it starts checks only while its creator may operate it. Besides the gate and baselines it may call project matching, which the CI step needs.
+  - Clause 24 counts only recorded baselines: a project whose deployments are only seen by the runtime monitor spends no automatic checks. One active check per project still holds, so a busy project is reported and the next gate read starts the rest.
+  - Clause 25 binds an acceptance to an `acceptance_key` (category and evidence, without the check) and the check's baseline revision.
+  - The commit status is posted only when a GitHub or GitLab token is available, and a status that cannot be posted never fails the step.
+  - `test_indexing_service.py::test_parse_and_index_cleans_workspace_and_delegates` fails on the base branch too (a symbol-export usage error), unrelated to this phase.
 
 - 2026-11-30 (Phase 3): the panel sits below the regression check in Code Quality → Regression; T10 also typed the optional start header in @web/src/server/releaseGateRoutes.ts. T11's proof commit is on the `gh-pages` branch of the GitHub repository, not in the local clones; the page carries a "New after Release 1.0" note until the feature is merged.
 

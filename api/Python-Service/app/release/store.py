@@ -1,9 +1,11 @@
 """Records of the release gate (.archcore/release/release-readiness-gate.spec.md).
 
 Finding acceptances (clause 16): an operator's recorded reason for letting a
-`needs_acceptance` finding pass. An acceptance binds one finding id on one regression
-check, so a new candidate needs new acceptances, and it expires (F7). Expired rows stay
-stored for audit; reads skip them unless asked.
+`needs_acceptance` finding pass. An acceptance binds one finding on one regression check, and
+also its evidence (`acceptance_key`) against that check's baseline revision, so the same
+evidence on a later candidate of the same baseline is accepted too (clause 25). A new
+baseline needs new acceptances, and every acceptance expires (F7). Expired rows stay stored
+for audit; reads skip them unless asked.
 
 Recorded baselines (clause 20): the commit an operator says runs in an environment, one
 per project and environment; a new record replaces the old one.
@@ -57,6 +59,10 @@ class ReleaseStore:
                 project_id TEXT NOT NULL, check_id TEXT NOT NULL, finding_id TEXT NOT NULL,
                 user TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
                 PRIMARY KEY(project_id, check_id, finding_id))""")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(release_acceptances)")}
+            for column in ("acceptance_key", "base_revision_id"):  # added for carried acceptances
+                if column not in columns:
+                    db.execute(f"ALTER TABLE release_acceptances ADD COLUMN {column} TEXT")
             db.execute("""CREATE TABLE IF NOT EXISTS release_baselines (
                 project_id TEXT NOT NULL, environment TEXT NOT NULL, commit_sha TEXT NOT NULL,
                 user TEXT NOT NULL, recorded_at TEXT NOT NULL, PRIMARY KEY(project_id, environment))""")
@@ -69,7 +75,8 @@ class ReleaseStore:
     # --- acceptances (clause 16, F7) ------------------------------------------------------------------
 
     def accept(self, project_id: str, check_id: str, finding_id: str, *, user: str, reason: str,
-               days: int = DEFAULT_EXPIRY_DAYS, now: datetime | None = None) -> dict[str, Any]:
+               days: int = DEFAULT_EXPIRY_DAYS, now: datetime | None = None, acceptance_key: str | None = None,
+               base_revision_id: str | None = None) -> dict[str, Any]:
         """Record (or replace) the acceptance of one finding on one check."""
         reason = (reason or "").strip()
         if not all((project_id, check_id, finding_id)):
@@ -82,11 +89,12 @@ class ReleaseStore:
             raise ValueError(f"An acceptance expires after 1–{MAX_EXPIRY_DAYS} days.")
         created = _at(now)
         row = (project_id, check_id, finding_id, user, reason, created.isoformat(),
-               (created + timedelta(days=int(days))).isoformat())
+               (created + timedelta(days=int(days))).isoformat(), acceptance_key, base_revision_id)
         with self._connect() as db:
             db.execute("INSERT OR REPLACE INTO release_acceptances (project_id, check_id, finding_id, user, reason, "
-                       "created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)", row)
-        return dict(zip(("project_id", "check_id", "finding_id", "user", "reason", "created_at", "expires_at"), row))
+                       "created_at, expires_at, acceptance_key, base_revision_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", row)
+        return dict(zip(("project_id", "check_id", "finding_id", "user", "reason", "created_at", "expires_at",
+                         "acceptance_key", "base_revision_id"), row))
 
     def acceptances(self, project_id: str, check_id: str, *, now: datetime | None = None,
                     include_expired: bool = False) -> list[dict[str, Any]]:
@@ -107,6 +115,15 @@ class ReleaseStore:
                              "AND expires_at > ?", (project_id, check_id, finding_id, _at(now).isoformat())).fetchone()
         return dict(row) if row else None
 
+    def carried(self, project_id: str, base_revision_id: str, acceptance_key: str, *,
+                now: datetime | None = None) -> dict[str, Any] | None:
+        """The newest valid acceptance of the same evidence against the same baseline (clause 25), or None."""
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM release_acceptances WHERE project_id=? AND base_revision_id=? "
+                             "AND acceptance_key=? AND expires_at > ? ORDER BY created_at DESC LIMIT 1",
+                             (project_id, base_revision_id, acceptance_key, _at(now).isoformat())).fetchone()
+        return dict(row) if row else None
+
     # --- recorded baselines (clause 20) ---------------------------------------------------------------
 
     def record_baseline(self, project_id: str, environment: str, commit_sha: str, *, user: str,
@@ -121,6 +138,12 @@ class ReleaseStore:
             db.execute("INSERT OR REPLACE INTO release_baselines (project_id, environment, commit_sha, user, "
                        "recorded_at) VALUES (?, ?, ?, ?, ?)", row)
         return dict(zip(("project_id", "environment", "commit_sha", "user", "recorded_at"), row))
+
+    def baselines(self, project_id: str) -> list[dict[str, Any]]:
+        """Every recorded baseline of the project, by environment."""
+        with self._connect() as db:
+            return [dict(row) for row in db.execute(
+                "SELECT * FROM release_baselines WHERE project_id=? ORDER BY environment", (project_id,))]
 
     def baseline(self, project_id: str, environment: str) -> dict[str, Any] | None:
         with self._connect() as db:
