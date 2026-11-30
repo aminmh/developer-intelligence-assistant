@@ -4,8 +4,21 @@ Contract: .archcore/release/release-readiness-gate.spec.md
 """
 from __future__ import annotations
 
+import copy
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
 from regression.model import CHANGED_EXPECTED, JUDGMENT_LABEL, NOT_COVERED, SUSPECTED_REGRESSION, new_report
-from release.gate import findings_from_report
+from release.gate import POLICY_VERSION, evaluate, findings_from_report
+from release.store import ReleaseStore
+
+NOW = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def store(tmp_path):
+    return ReleaseStore(tmp_path / "release.sqlite")
 
 
 def _report() -> dict:
@@ -95,3 +108,143 @@ def test_finding_effects_by_source():
     assert all(f["finding_id"].startswith("fnd_") and f["evidence"] for f in findings)
     assert len({f["finding_id"] for f in findings}) == len(findings)
     assert [f["effect"] for f in findings][:2] == ["blocks", "blocks"]  # most severe first
+
+
+# --- outcome, check statuses and stability (T4) ------------------------------------------------------
+
+def _check(report: dict, state: str = "done", error: str | None = None) -> dict:
+    return {"check_id": report["check_id"], "project_id": "pizza", "state": state, "error": error,
+            "base_revision_id": report["base_revision_id"], "candidate_revision_id": report["candidate_revision_id"],
+            "report": report}
+
+
+def _replayed(report: dict) -> dict:
+    report["tier"] = "replay"
+    report["sentry"] = {"available": True, "window_days": 14, "symbols_with_errors": 1}
+    return report
+
+
+def _clean() -> dict:
+    report = _replayed(new_report("chk_1", "pizza", "rev_" + "1" * 32, "rev_" + "2" * 32))
+    report["static_rule_changes"] = {"state": "done", "blocking": 0, "introduced": []}
+    return report
+
+
+def _without_blockers(report: dict) -> dict:
+    report["contract_changes"] = [c for c in report["contract_changes"] if c["severity"] != "breaking"]
+    report["static_rule_changes"]["introduced"] = [r for r in report["static_rule_changes"]["introduced"]
+                                                   if r["severity"] != "ERROR"]
+    return report
+
+
+def _status(gate: dict) -> dict:
+    return {c["name"]: c["status"] for c in gate["checks"]}
+
+
+def test_outcome_rules_and_expiry(store):
+    # Clause 13: any finding with effect `blocks` blocks, whatever else is accepted.
+    full = _replayed(_report())
+    gate = evaluate(_check(full), store=store, now=NOW)
+    assert (gate["outcome"], gate["reason"]) == ("block", "blocking_findings")
+    replay_id = _by(gate["findings"], "replay", "GET /orders/{id}")[0]["finding_id"]
+    store.accept("pizza", "chk_1", replay_id, user="user-1", reason="Total rounding is intended.", now=NOW)
+    gate = evaluate(_check(full), store=store, now=NOW)
+    assert gate["outcome"] == "block"
+    assert gate["findings"][0]["effect"] == "blocks" and gate["findings"][0]["evidence"][0]["type"] == "contract_diff"
+
+    # Clause 14: nothing blocks, some needs_acceptance finding is unaccepted -> conditional.
+    report = _without_blockers(_replayed(_report()))
+    gate = evaluate(_check(report), store=store, now=NOW)
+    assert (gate["outcome"], gate["reason"]) == ("conditional", "awaiting_acceptance")
+    pending = [f for f in gate["findings"] if f["effect"] == "needs_acceptance"]
+    assert len(pending) == 3
+    assert [f["finding_id"] for f in pending if f["acceptance"]] == [replay_id]  # accepted above, same check
+
+    # Clause 15: every needs_acceptance finding accepted -> pass, with the acceptances listed.
+    for finding in pending:
+        store.accept("pizza", "chk_1", finding["finding_id"], user="user-1", reason="Reviewed.", now=NOW)
+    gate = evaluate(_check(report), store=store, now=NOW)
+    assert (gate["outcome"], gate["reason"]) == ("pass", "accepted")
+    assert sorted(a["finding_id"] for a in gate["acceptances"]) == sorted(f["finding_id"] for f in pending)
+    assert all(f["acceptance"]["user"] == "user-1" for f in gate["findings"] if f["effect"] == "needs_acceptance")
+
+    # F7: an expired acceptance does not count.
+    later = evaluate(_check(report), store=store, now=NOW + timedelta(days=15))
+    assert later["outcome"] == "conditional" and later["acceptances"] == []
+
+    # Advisory findings alone never stop a pass; nothing to accept means no acceptances.
+    advisory = _clean()
+    advisory["uncovered"] = _report()["uncovered"]
+    gate = evaluate(_check(advisory), store=store, now=NOW)
+    assert (gate["outcome"], gate["reason"], gate["acceptances"]) == ("pass", "no_blocking_findings", [])
+
+
+def test_check_statuses_and_incomplete(store):
+    # Clause 18: every check is listed with a status, and every non-passed status has a reason.
+    gate = evaluate(_check(_replayed(_report())), store=store, now=NOW)
+    assert [c["name"] for c in gate["checks"]] == ["impact", "contracts", "static_rules", "replay", "runtime"]
+    assert _status(gate) == {"impact": "passed", "contracts": "failed", "static_rules": "failed", "replay": "failed",
+                             "runtime": "passed"}
+    assert all(c["reason"] for c in gate["checks"] if c["status"] != "passed")
+
+    # A static-only check skips replay.
+    static = _clean()
+    static["tier"] = "static"
+    gate = evaluate(_check(static), store=store, now=NOW)
+    assert _status(gate)["replay"] == "skipped" and gate["outcome"] == "pass"
+
+    # F4: a failed or unfinished check, or impact coverage unavailable, is incomplete — never a pass.
+    failed = evaluate(_check(_clean(), state="failed", error="RegressionUnavailable: no graph"), store=store, now=NOW)
+    assert (failed["outcome"], failed["reason"], failed["findings"]) == ("incomplete", "check_failed", [])
+    assert all(c["status"] == "unavailable" and c["reason"] for c in failed["checks"])
+    running = evaluate(_check(_clean(), state="running"), store=store, now=NOW)
+    assert (running["outcome"], running["reason"]) == ("incomplete", "check_running")
+    blind = _clean()
+    blind["coverage"] = "unavailable"
+    gate = evaluate(_check(blind), store=store, now=NOW)
+    assert (gate["outcome"], gate["reason"], _status(gate)["impact"]) == ("incomplete", "impact_unavailable", "unavailable")
+
+    # F5: partial coverage marks impact unavailable; the outcome comes from the rest.
+    partial = _clean()
+    partial["coverage"] = "partial"
+    partial["impact"] = {"truncated": True, "coverage": "partial", "coverage_reasons": ["node limit reached"]}
+    gate = evaluate(_check(partial), store=store, now=NOW)
+    assert (_status(gate)["impact"], gate["outcome"]) == ("unavailable", "pass")
+    assert "node limit reached" in [c for c in gate["checks"] if c["name"] == "impact"][0]["reason"]
+    partial["contract_changes"] = _report()["contract_changes"][:1]
+    assert evaluate(_check(partial), store=store, now=NOW)["outcome"] == "block"
+
+    # A check that alone can block but could not run never lets the gate pass.
+    no_rules = _clean()
+    no_rules["static_rule_changes"] = {"state": "unavailable", "reason": "The Semgrep diff scan could not run."}
+    gate = evaluate(_check(no_rules), store=store, now=NOW)
+    assert (_status(gate)["static_rules"], gate["outcome"], gate["reason"]) == (
+        "unavailable", "incomplete", "static_rules_unavailable")
+    no_rules["contract_changes"] = _report()["contract_changes"][:1]
+    assert evaluate(_check(no_rules), store=store, now=NOW)["outcome"] == "block"
+
+    # F8: Sentry unreadable marks runtime unavailable and keeps the outcome.
+    blind_runtime = _clean()
+    blind_runtime["sentry"] = {"available": False}
+    gate = evaluate(_check(blind_runtime), store=store, now=NOW)
+    assert (_status(gate)["runtime"], gate["outcome"]) == ("unavailable", "pass")
+
+
+def test_repeat_read_is_stable(store):
+    # Clause 19: same check and policy version -> same outcome and finding ids, whatever the row order.
+    first = evaluate(_check(_replayed(_report())), store=store, now=NOW)
+    shuffled = copy.deepcopy(_replayed(_report()))
+    for key in ("contract_changes", "routes", "symbols", "uncovered"):
+        shuffled[key].reverse()
+    shuffled["static_rule_changes"]["introduced"].reverse()
+    again = evaluate(_check(shuffled), store=store, now=NOW + timedelta(hours=1))
+    assert first["policy_version"] == again["policy_version"] == POLICY_VERSION
+    assert first["outcome"] == again["outcome"]
+    assert [f["finding_id"] for f in first["findings"]] == [f["finding_id"] for f in again["findings"]]
+    assert first["checks"] == again["checks"]
+
+    # A finding id binds its check: the same evidence on another check needs new acceptances.
+    other = _replayed(_report())
+    other["check_id"] = "chk_2"
+    other_ids = {f["finding_id"] for f in evaluate(_check(other), store=store, now=NOW)["findings"]}
+    assert other_ids.isdisjoint(f["finding_id"] for f in first["findings"])
