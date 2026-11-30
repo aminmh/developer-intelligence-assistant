@@ -278,6 +278,7 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
                reviewer: Callable[..., dict[str, Any]] = _review,
                evidence: Callable[[str, Any], tuple[dict[Any, Any], dict[str, str]]] = _revision_evidence,
                upgrades: Callable[[str, Any, Any], list[dict[str, Any]]] = _package_upgrades,
+               rule_scan: Callable[[str, Any, Any, str | None], dict[str, Any]] | None = None,
                ) -> dict[str, Any]:
     """Run the static part of a check and save the report."""
     store = store or RegressionStore()
@@ -297,6 +298,13 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
         except Exception as exc:  # noqa: BLE001 — the rest of the report stands; the gap is stated
             logger.warning("regression_package_changes_failed error_type=%s", type(exc).__name__)
             report["notes"].append("Locked package versions could not be compared between the two revisions.")
+        try:
+            from regression.static_rules_diff import rule_changes
+
+            report["static_rule_changes"] = (rule_scan or rule_changes)(project_id, base, candidate, check.get("created_by"))
+        except Exception as exc:  # noqa: BLE001 — the rest of the report stands; the gap is stated
+            logger.warning("regression_rule_scan_failed error_type=%s", type(exc).__name__)
+            report["static_rule_changes"] = {"state": "unavailable", "reason": "The Semgrep diff scan could not run."}
         try:
             collections, files = evidence(project_id, candidate)
         except Exception as exc:  # noqa: BLE001 — coverage still runs; the gap is stated
