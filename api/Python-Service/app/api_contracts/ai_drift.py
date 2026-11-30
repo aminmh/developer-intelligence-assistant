@@ -33,6 +33,7 @@ log = logging.getLogger(__name__)
 
 MAX_REVIEWED_OPERATIONS = 12     # operations sent to the model per change (nearest to the changed code first)
 MAX_CHANGED_FILES = 8
+DIFF_CONTEXT_LINES = 8
 MAX_DIFF_CHARS_PER_FILE = 4000
 MAX_PROMPT_DIFF_CHARS = 16000
 MAX_CONTRACT_CHARS = 3000
@@ -112,7 +113,10 @@ def _locate(root: Path, relative: str) -> Path | None:
 def _diff(old_root: Path, new_root: Path, relative: str) -> str:
     new, old = _locate(new_root, relative), _locate(old_root, relative)
     read = lambda path: path.read_text(encoding="utf-8", errors="replace").splitlines() if path else []  # noqa: E731
-    text = "\n".join(difflib.unified_diff(read(old), read(new), f"a/{relative}", f"b/{relative}", n=3, lineterm=""))
+    # Eight lines of context: enough to show the declaration an edited attribute or annotation belongs to, so the
+    # model never has to guess which field a change affects.
+    text = "\n".join(difflib.unified_diff(read(old), read(new), f"a/{relative}", f"b/{relative}", n=DIFF_CONTEXT_LINES,
+                                         lineterm=""))
     return text[:MAX_DIFF_CHARS_PER_FILE] + ("\n… (diff cut)" if len(text) > MAX_DIFF_CHARS_PER_FILE else "")
 
 
