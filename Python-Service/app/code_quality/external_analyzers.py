@@ -36,80 +36,18 @@ def deployment_mode() -> str:
     return value if value in {"developer", "production"} else "invalid"
 
 
-class DeveloperModeStore:
-    """Persist the global administrator-controlled Developer Mode feature gate."""
-
-    def __init__(self, path=None):
-        self.path = path or _store_path()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db:
-            db.execute("""CREATE TABLE IF NOT EXISTS code_quality_runtime_settings (
-                setting_key TEXT PRIMARY KEY, setting_value TEXT NOT NULL, updated_at TEXT NOT NULL)""")
-
-    def _connect(self):
-        db = sqlite3.connect(self.path, timeout=30)
-        db.row_factory = sqlite3.Row
-        return db
-
-    def enabled(self) -> bool:
-        if deployment_mode() != "developer":
-            return False
-        with self._connect() as db:
-            row = db.execute("SELECT setting_value FROM code_quality_runtime_settings WHERE setting_key=?",
-                             ("developer_mode_enabled",)).fetchone()
-        return row["setting_value"] == "true" if row else True
-
-    def set_enabled(self, enabled: Any) -> bool:
-        if deployment_mode() != "developer":
-            raise ExternalAnalyzerError("Developer Mode remote analyzers cannot be changed in Production Mode.")
-        if type(enabled) is not bool:
-            raise ExternalAnalyzerError("Developer Mode must be enabled or disabled with a boolean value.")
-        updated_at = datetime.now(timezone.utc).isoformat()
-        with self._connect() as db:
-            db.execute("""INSERT INTO code_quality_runtime_settings(setting_key,setting_value,updated_at)
-                VALUES(?,?,?) ON CONFLICT(setting_key) DO UPDATE SET setting_value=excluded.setting_value,
-                updated_at=excluded.updated_at""",
-                       ("developer_mode_enabled", "true" if enabled else "false", updated_at))
-        return enabled
-
-
-def developer_mode_enabled() -> bool:
-    """Return whether Developer Mode remote-analyzer features may contact workers."""
-    return DeveloperModeStore().enabled()
-
-
 def effective_worker_target(settings: dict[str, Any]) -> dict[str, Any] | None:
-    """Resolve project-configured Developer Mode targets or the deployment-owned Production target."""
-    mode = deployment_mode()
-    if mode == "production":
-        endpoint = os.environ.get("ANALYZER_WORKER_URL", "").strip()
-        pin = os.environ.get("ANALYZER_WORKER_CERT_SHA256", "").strip().lower()
-        if endpoint and _CERT_SHA256.fullmatch(pin):
-            return {"enabled": True, "endpoint": endpoint, "certificate_sha256": pin,
-                    "source_transfer_consent": True, "deployment_owned": True}
-        return None
-    if mode != "developer" or not developer_mode_enabled():
-        return None
+    """The project's remote analyzer worker, when it is enabled and the project consented to source transfer."""
     worker = settings.get("worker", {})
     if worker.get("enabled") and worker.get("source_transfer_consent"):
         return {"enabled": True, "endpoint": worker.get("endpoint"),
                 "certificate_sha256": worker.get("certificate_sha256"),
-                "source_transfer_consent": True, "deployment_owned": False}
+                "source_transfer_consent": True}
     return None
 
 
 class ExternalAnalyzerError(ValueError):
     """Safe configuration error for optional external analyzers."""
-
-
-def _java_options() -> str:
-    """JVM options for Joern. Joern's graph storage loads a native zstd library from java.io.tmpdir,
-    which fails on the worker's noexec /tmp; ANALYZER_JAVA_TMPDIR names a separate tmpfs that allows it."""
-    options = "-Xms128m -Xmx2g -XX:MaxMetaspaceSize=768m"
-    tmpdir = os.environ.get("ANALYZER_JAVA_TMPDIR", "").strip()
-    if tmpdir and os.path.isdir(tmpdir):
-        options += " -Djava.io.tmpdir=" + tmpdir
-    return options
 
 
 def _limit_analyzer_process() -> None:
@@ -134,37 +72,28 @@ def _normalize_sonar_url(value: Any) -> str:
 def normalize_settings(value: Any, existing: dict[str, Any] | None = None) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ExternalAnalyzerError("External analyzer settings must be an object.")
-    if deployment_mode() == "invalid":
-        raise ExternalAnalyzerError("APP_DEPLOYMENT_MODE must be developer or production.")
     previous = existing or {}
     sonar = value.get("sonarqube", {})
-    joern = value.get("joern", {})
     worker = value.get("worker", {})
-    if not isinstance(sonar, dict) or not isinstance(joern, dict) or not isinstance(worker, dict):
-        raise ExternalAnalyzerError("SonarQube, Joern, and worker settings must be objects.")
+    if not isinstance(sonar, dict) or not isinstance(worker, dict):
+        raise ExternalAnalyzerError("SonarQube and worker settings must be objects.")
     sonar_enabled = sonar.get("enabled", previous.get("sonarqube", {}).get("enabled", False))
-    joern_enabled = joern.get("enabled", previous.get("joern", {}).get("enabled", False))
     consent = sonar.get("source_upload_consent", previous.get("sonarqube", {}).get("source_upload_consent", False))
     worker_enabled = worker.get("enabled", previous.get("worker", {}).get("enabled", False))
     worker_consent = worker.get("source_transfer_consent", previous.get("worker", {}).get("source_transfer_consent", False))
-    if any(type(flag) is not bool for flag in (sonar_enabled, joern_enabled, consent, worker_enabled, worker_consent)):
+    if any(type(flag) is not bool for flag in (sonar_enabled, consent, worker_enabled, worker_consent)):
         raise ExternalAnalyzerError("Analyzer enablement and source upload consent must be true or false.")
     url_value = sonar.get("server_url", previous.get("sonarqube", {}).get("server_url", ""))
     project_key = sonar.get("project_key", previous.get("sonarqube", {}).get("project_key", ""))
     if not isinstance(url_value, str) or not isinstance(project_key, str):
         raise ExternalAnalyzerError("SonarQube server URL and project key must be text values.")
     server_url = _normalize_sonar_url(url_value) if url_value else ""
-    if deployment_mode() == "production" and sonar_enabled:
-        if (urlsplit(server_url).hostname or "").lower() != "sonarqube":
-            raise ExternalAnalyzerError("Production Mode permits SonarQube only on the local sonarqube service.")
     worker_endpoint = worker.get("endpoint", previous.get("worker", {}).get("endpoint", ""))
     certificate_sha256 = worker.get("certificate_sha256", previous.get("worker", {}).get("certificate_sha256", ""))
     if not isinstance(worker_endpoint, str) or not isinstance(certificate_sha256, str):
         raise ExternalAnalyzerError("Worker endpoint and certificate fingerprint must be text values.")
     worker_endpoint = worker_endpoint.strip()
     certificate_sha256 = certificate_sha256.strip().lower()
-    if deployment_mode() == "production" and (worker_enabled or worker_endpoint or certificate_sha256):
-        raise ExternalAnalyzerError("Production Mode uses its deployment-installed local worker; remote worker settings cannot be saved.")
     if worker_endpoint:
         parsed_worker = urlsplit(worker_endpoint.rstrip("/"))
         if (parsed_worker.scheme != "https" or not parsed_worker.hostname or parsed_worker.username
@@ -191,7 +120,6 @@ def normalize_settings(value: Any, existing: dict[str, Any] | None = None) -> di
         "sonarqube": {"enabled": sonar_enabled, "server_url": server_url,
                       "project_key": project_key, "source_upload_consent": consent,
                       "credential_id": credential_id},
-        "joern": {"enabled": joern_enabled},
         "worker": {"enabled": worker_enabled, "endpoint": worker_endpoint,
                    "certificate_sha256": certificate_sha256,
                    "source_transfer_consent": worker_consent},
@@ -222,9 +150,6 @@ class ExternalAnalyzerSettingsStore:
             return normalize_settings({})
         import json
         saved = json.loads(row["settings_json"])
-        if deployment_mode() == "production":
-            saved["worker"] = {"enabled": False, "endpoint": "", "certificate_sha256": "",
-                               "source_transfer_consent": False}
         return normalize_settings(saved)
 
     def save(self, project_id: str, value: Any) -> dict[str, Any]:
@@ -240,21 +165,13 @@ class ExternalAnalyzerSettingsStore:
 
 
 def capability_snapshot(settings: dict[str, Any]) -> dict[str, Any]:
-    """Report execution-worker availability without claiming analyzer coverage."""
+    """Report remote-worker availability without claiming analyzer coverage."""
     target = effective_worker_target(settings)
     if target is None:
-        if deployment_mode() == "production":
-            reason = "Production Mode requires the local analyzer worker deployment and TLS identity."
-        elif deployment_mode() == "developer" and not developer_mode_enabled():
-            reason = "Developer Mode remote analyzers are disabled by the global administrator."
-        else:
-            reason = "Configure a trusted remote worker and consent to source transfer."
-        return {"deployment_mode": deployment_mode(),
-                "worker": {"enabled": False, "status": "unavailable", "reason": reason},
+        reason = "Configure a trusted remote worker and consent to source transfer."
+        return {"worker": {"enabled": False, "status": "unavailable", "reason": reason},
                 "sonarqube": {"enabled": bool(settings.get("sonarqube", {}).get("enabled")),
-                              "status": "unavailable", "reason": reason},
-                "joern": {"enabled": bool(settings.get("joern", {}).get("enabled")),
-                          "status": "unavailable", "reason": reason}}
+                              "status": "unavailable", "reason": reason}}
     try:
         from code_quality.remote_worker import get_worker_capabilities
         capabilities = get_worker_capabilities(target)
@@ -265,13 +182,9 @@ def capability_snapshot(settings: dict[str, Any]) -> dict[str, Any]:
         worker_status = "unavailable"
         worker_reason = str(exc)[:240]
     return {
-        "deployment_mode": deployment_mode(),
-        "worker": {"enabled": bool(target), "status": worker_status, "reason": worker_reason,
-                   "deployment_owned": target["deployment_owned"]},
+        "worker": {"enabled": bool(target), "status": worker_status, "reason": worker_reason},
         "sonarqube": capabilities.get("sonarqube", {"enabled": False, "status": worker_status,
                                                        "reason": worker_reason}),
-        "joern": capabilities.get("joern", {"enabled": False, "status": worker_status,
-                                               "reason": worker_reason}),
         "scip": capabilities.get("scip", {"enabled": False, "status": worker_status,
                                              "reason": worker_reason}),
     }
@@ -596,288 +509,4 @@ def run_sonarqube(settings: dict[str, Any], archive_data: bytes, files: list[str
     except Exception as exc:
         result["status"] = "failed"
         result["reason"] = "SonarQube analysis failed (" + type(exc).__name__ + ")."
-    return result
-
-
-_JOERN_FRONTENDS = {
-    "c": "C", "cpp": "C", "csharp": "CSHARPSRC", "go": "GOLANG",
-    "java": "JAVASRC", "javascript": "JAVASCRIPT", "typescript": "JAVASCRIPT",
-    "kotlin": "KOTLIN", "php": "PHP", "python": "PYTHONSRC", "ruby": "RUBYSRC",
-}
-_DYNAMIC_CALLS = {"eval", "exec", "system", "popen", "passthru", "shell_exec",
-                  "runtime.exec", "processbuilder", "spawn", "child_process.exec"}
-
-
-# PHP request-to-sink data flow (external-analyzer spec clause 31). Application-owned; project
-# files never contribute Joern code. Sources: Laravel request accessors, request(), and $_GET-style
-# superglobal reads. Sinks: raw SQL, shell execution, eval, unserialize, file paths, redirects.
-_PHP_FLOW_SCRIPT = r'''@main def exec(cpgFile: String, outFile: String) = {
-  importCpg(cpgFile)
-  def enc(value: String): String = java.util.Base64.getEncoder.encodeToString(Option(value).getOrElse("").getBytes("UTF-8"))
-  val requestNames = "(input|query|get|post|all|only|except|validated|safe|string|integer|boolean|date|cookie|header|file|json|route|collect)"
-  val requestCalls = cpg.call.name(requestNames).filter { c =>
-    c.methodFullName.startsWith("Illuminate\\Http\\Request") ||
-      c.receiver.code.l.exists(r => r == "$request" || r.startsWith("request()") || r.startsWith("$this->request"))
-  }.l
-  val helperCalls = cpg.call.name("request").filter(_.argument.size > 0).l
-  // $_GET["x"] is an index access on the identifier _GET; the access is the value that flows.
-  val superglobals = cpg.call.name("<operator>.indexAccess")
-    .filter(_.argument.isIdentifier.name("_(GET|POST|REQUEST|COOKIE|FILES|SERVER)").nonEmpty).l
-  val sources: List[io.shiftleft.codepropertygraph.generated.nodes.CfgNode] = requestCalls ++ helperCalls ++ superglobals
-  val sinkKinds: List[(String, String)] = List(
-    "sql" -> "(?i)(raw|whereRaw|selectRaw|orderByRaw|havingRaw|groupByRaw|unprepared|statement|mysqli_query|pg_query)",
-    "command" -> "(exec|system|shell_exec|passthru|proc_open|popen|pcntl_exec)",
-    "code" -> "(eval|assert|create_function)",
-    "deserialization" -> "unserialize",
-    "file_path" -> "(file_get_contents|file_put_contents|fopen|readfile|unlink|include|include_once|require|require_once)",
-    "redirect" -> "(header|away)")
-  val lines = sinkKinds.flatMap { case (kind, pattern) =>
-    cpg.call.name(pattern).argument.reachableByFlows(sources.iterator).take(200).map { path =>
-      val first = path.elements.head
-      val last = path.elements.last
-      // Long paths keep their first steps and always the sink.
-      val steps = if (path.elements.size > 16) path.elements.take(15) :+ last else path.elements
-      val elements = steps.map { e =>
-        enc(e.file.name.headOption.getOrElse("") + "\u001f" + e.lineNumber.getOrElse(0).toString + "\u001f" + e.code.take(160))
-      }
-      (List(enc(kind)) ++ elements).mkString("\t")
-    }.l
-  }.distinct.take(300)
-  lines #> outFile
-}
-'''
-_PHP_FLOW_SEVERITY = {"sql": "error", "command": "error", "code": "error", "deserialization": "error",
-                      "file_path": "warning", "redirect": "warning"}
-_PHP_FLOW_LABEL = {"sql": "raw SQL", "command": "shell command", "code": "code evaluation",
-                   "deserialization": "unserialize", "file_path": "file path", "redirect": "redirect"}
-MAX_PHP_FLOWS = 100
-
-
-def _php_flow_findings(output_path: str, php_files: list[str], version: str) -> list[dict[str, Any]]:
-    """Parse the flow query output into bounded findings, one per (kind, source, sink)."""
-    def match(file_path: str) -> str | None:
-        relative = file_path.replace("\\", "/").lstrip("./")
-        return next((path for path in php_files if relative == path or relative.endswith("/" + path)), None)
-
-    findings: list[dict[str, Any]] = []
-    seen: set[tuple] = set()
-    with open(output_path, encoding="ascii", errors="ignore") as output:
-        for line in output:
-            try:
-                fields = [base64.b64decode(value, validate=True).decode("utf-8", "replace")
-                          for value in line.rstrip("\r\n").split("\t")]
-            except (ValueError, UnicodeError):
-                continue
-            kind, raw_steps = fields[0], fields[1:]
-            if kind not in _PHP_FLOW_SEVERITY or len(raw_steps) < 2:
-                continue
-            steps = []
-            for raw in raw_steps[:16]:
-                parts = raw.split("\x1f")
-                path = match(parts[0]) if len(parts) == 3 else None
-                if path is None or not parts[1].isdigit() or int(parts[1]) < 1:
-                    continue
-                steps.append({"file": path, "line": int(parts[1]), "code": parts[2][:160]})
-            if len(steps) < 2:
-                continue
-            source, sink = steps[0], steps[-1]
-            key = (kind, source["file"], source["line"], sink["file"], sink["line"])
-            if key in seen:
-                continue
-            seen.add(key)
-            findings.append({
-                "rule": "joern:php-request-to-" + kind.replace("_", "-"), "category": "security",
-                "severity": _PHP_FLOW_SEVERITY[kind], "file": sink["file"], "line": sink["line"],
-                "message": (f"Request input from {source['file']}:{source['line']} reaches a "
-                            f"{_PHP_FLOW_LABEL[kind]} sink without passing a recognized sanitizer."),
-                "tool": "joern", "version": version, "trace": steps})
-            if len(findings) >= MAX_PHP_FLOWS:
-                break
-    return findings
-
-
-def _run_php_flows(joern: str, workdir: str, cpg_file: str, php_files: list[str], version: str,
-                   deadline: float, findings: list[dict[str, Any]]) -> str | None:
-    """Run the PHP request-to-sink query on a built CPG; append findings; return an error or None."""
-    script_path = os.path.join(workdir, "php-flows.sc")
-    output_path = os.path.join(workdir, "php-flows.tsv")
-    with open(script_path, "w", encoding="utf-8") as script_file:
-        script_file.write(_PHP_FLOW_SCRIPT)
-    remaining = max(1, min(90, int(deadline - time.monotonic())))
-    try:
-        queried = subprocess.run([joern, "--script", script_path, "--param", "cpgFile=" + cpg_file,
-                                  "--param", "outFile=" + output_path], cwd=workdir,
-                                 env={"PATH": os.environ.get("PATH", ""), "HOME": workdir, "LANG": "C.UTF-8",
-                                      "JAVA_TOOL_OPTIONS": _java_options()},
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=remaining,
-                                 check=False, preexec_fn=_limit_analyzer_process if resource is not None else None)
-    except subprocess.TimeoutExpired:
-        return "php data-flow query exceeded the Joern execution limit"
-    except (OSError, subprocess.SubprocessError):
-        return "php data-flow query could not start"
-    if queried.returncode != 0 or not os.path.isfile(output_path):
-        return "php data-flow query failed"
-    if os.path.getsize(output_path) > 4_000_000:
-        return "php data-flow query output exceeded the limit"
-    findings.extend(_php_flow_findings(output_path, php_files, version))
-    return None
-
-
-def run_joern(settings: dict[str, Any], archive_data: bytes, files: list[str], languages: dict[str, int]) -> dict[str, Any]:
-    """Build bounded Joern CPGs and report dynamic-execution call signals."""
-    result = {"name": "joern", "version": "unknown", "status": "unavailable",
-              "languages": [], "scanned_files": 0, "skipped_files": 0,
-              "findings": [], "reason": None, "unresolved": []}
-    if not settings.get("joern", {}).get("enabled"):
-        result["status"] = "disabled"
-        result["reason"] = "Joern is disabled for this project."
-        return result
-    joern = shutil.which("joern")
-    parser = shutil.which("joern-parse")
-    if not joern or not parser:
-        result["reason"] = "Joern and joern-parse are not both installed in the API runtime."
-        return result
-    from code_quality.service import LANGUAGE_BY_SUFFIX, _safe_archive_path
-    file_languages = {}
-    for relative in files:
-        language = LANGUAGE_BY_SUFFIX.get(Path(relative).suffix.lower())
-        frontend = _JOERN_FRONTENDS.get(language or "")
-        if frontend and language in languages:
-            file_languages.setdefault(language, []).append(relative)
-    result["skipped_files"] = max(0, len(files) - sum(len(paths) for paths in file_languages.values()))
-    if not file_languages:
-        result["status"] = "unavailable"
-        result["reason"] = "No detected source language has an installed Joern frontend mapping."
-        return result
-    try:
-        # `joern --version` opens the shell and prints a banner; read its "Version: x" line.
-        version = subprocess.run([joern, "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                 stdin=subprocess.DEVNULL, timeout=30, check=False,
-                                 env={"PATH": os.environ.get("PATH", ""), "HOME": tempfile.gettempdir()})
-        found = re.search(r"Version:\s*([0-9][0-9A-Za-z.+-]*)", version.stdout.decode("utf-8", "replace"))
-        result["version"] = found.group(1)[:80] if found else "unknown"
-    except (OSError, subprocess.TimeoutExpired):
-        result["version"] = "unknown"
-    findings: list[dict[str, Any]] = []
-    deadline = time.monotonic() + 210
-    languages_completed: list[str] = []
-    failures: list[str] = []
-    with tempfile.TemporaryDirectory(prefix="code-quality-joern-") as workdir:
-        archive_sources = os.path.join(workdir, "source")
-        os.makedirs(archive_sources)
-        from code_quality.service import MAX_FILE_BYTES
-        selected = set(files)
-        with zipfile.ZipFile(__import__("io").BytesIO(archive_data)) as archive:
-            for member in sorted(archive.infolist(), key=lambda item: item.filename):
-                relative = _safe_archive_path(member.filename)
-                if relative not in selected or member.is_dir() or member.file_size > MAX_FILE_BYTES:
-                    continue
-                target = os.path.join(archive_sources, *relative.split("/"))
-                os.makedirs(os.path.dirname(target), exist_ok=True)
-                try:
-                    with open(target, "xb") as output:
-                        output.write(archive.read(member))
-                except FileExistsError:
-                    failures.append("duplicate archive path")
-        script_path = os.path.join(workdir, "dynamic-calls.sc")
-        output_path = os.path.join(workdir, "calls.tsv")
-        script = r'''@main def exec(cpgFile: String, outFile: String) = {
-  importCpg(cpgFile)
-  def enc(value: String): String = java.util.Base64.getEncoder.encodeToString(value.getBytes("UTF-8"))
-  cpg.call.name("(?i)(eval|exec|system|popen|passthru|shell_exec|spawn|processbuilder)").take(500).map { call =>
-    List(call.name, call.file.name.headOption.getOrElse(""), call.lineNumber.getOrElse(0).toString)
-      .map(value => enc(Option(value).getOrElse(""))).mkString("\t")
-  }.l #> outFile
-}
-'''
-        # The regex and script are application-owned; project files never contribute Joern code.
-        with open(script_path, "w", encoding="utf-8") as script_file:
-            script_file.write(script)
-        for language in sorted(file_languages):
-            if time.monotonic() >= deadline:
-                failures.append("overall Joern execution limit reached")
-                break
-            frontend = _JOERN_FRONTENDS[language]
-            result["scanned_files"] += len(file_languages[language])
-            language_root = os.path.join(workdir, "languages", language)
-            os.makedirs(language_root, exist_ok=True)
-            for relative in file_languages[language]:
-                src = os.path.join(archive_sources, *relative.split("/"))
-                if not os.path.isfile(src):
-                    continue
-                dst = os.path.join(language_root, *relative.split("/"))
-                os.makedirs(os.path.dirname(dst), exist_ok=True)
-                try:
-                    os.link(src, dst)
-                except OSError:
-                    shutil.copyfile(src, dst)
-            cpg_file = os.path.join(workdir, language + ".cpg.bin")
-            remaining = max(1, min(75, int(deadline - time.monotonic())))
-            try:
-                parsed = subprocess.run([parser, language_root, "--language", frontend, "--output", cpg_file],
-                                        cwd=workdir, env={"PATH": os.environ.get("PATH", ""),
-                                                          "HOME": workdir, "LANG": "C.UTF-8",
-                                                          "JAVA_TOOL_OPTIONS": _java_options()},
-                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                        timeout=remaining, check=False,
-                                        preexec_fn=_limit_analyzer_process if resource is not None else None)
-                if parsed.returncode != 0 or not os.path.isfile(cpg_file):
-                    failures.append(language + " frontend could not build a CPG")
-                    continue
-                remaining = max(1, min(75, int(deadline - time.monotonic())))
-                queried = subprocess.run([joern, "--script", script_path, "--param", "cpgFile=" + cpg_file,
-                                          "--param", "outFile=" + output_path], cwd=workdir,
-                                         env={"PATH": os.environ.get("PATH", ""), "HOME": workdir,
-                                              "LANG": "C.UTF-8",
-                                              "JAVA_TOOL_OPTIONS": _java_options()}, stdout=subprocess.DEVNULL,
-                                         stderr=subprocess.DEVNULL, timeout=remaining, check=False,
-                                         preexec_fn=_limit_analyzer_process if resource is not None else None)
-                if queried.returncode != 0 or not os.path.isfile(output_path):
-                    failures.append(language + " query execution failed")
-                    continue
-                if os.path.getsize(output_path) > 2_000_000:
-                    failures.append(language + " query output exceeded the limit")
-                    continue
-                with open(output_path, encoding="ascii", errors="ignore") as output:
-                    for line in output:
-                        values = line.rstrip("\r\n").split("\t")
-                        if len(values) != 3:
-                            continue
-                        try:
-                            name, file_path, line_number = [base64.b64decode(value, validate=True).decode("utf-8", "replace") for value in values]
-                            line_number = int(line_number)
-                        except (ValueError, UnicodeError):
-                            continue
-                        relative = file_path.replace("\\", "/").lstrip("./")
-                        matched_file = next((path for path in file_languages[language]
-                                             if relative == path or relative.endswith("/" + path)), None)
-                        normalized_name = name.lower()
-                        if matched_file and normalized_name in _DYNAMIC_CALLS and 0 < line_number:
-                            findings.append({"rule": "joern:dynamic-execution-call", "category": "security",
-                                             "severity": "warning", "file": matched_file,
-                                             "line": line_number, "message": "Dynamic or shell execution call requires review: " + name[:80],
-                                             "tool": "joern", "version": result["version"]})
-                if language == "php":
-                    flow_error = _run_php_flows(joern, workdir, cpg_file, file_languages[language],
-                                                result["version"], deadline, findings)
-                    if flow_error:
-                        failures.append(flow_error)
-                languages_completed.append(language)
-                try:
-                    os.remove(output_path)
-                except OSError:
-                    pass
-            except subprocess.TimeoutExpired:
-                failures.append(language + " exceeded the Joern execution limit")
-            except (OSError, subprocess.SubprocessError):
-                failures.append(language + " Joern process could not start")
-    result["findings"] = findings[:500]
-    result["languages"] = languages_completed
-    result["unresolved"] = failures[:20]
-    if not failures and len(languages_completed) == len(file_languages):
-        result["status"] = "complete"
-        result["reason"] = None
-    else:
-        result["status"] = "partial" if languages_completed else "failed"
-        result["reason"] = "; ".join(failures[:3]) or "Joern did not complete every supported frontend."
     return result

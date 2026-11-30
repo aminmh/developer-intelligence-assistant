@@ -289,6 +289,16 @@ _REVISION_KNOWLEDGE_PREFIX = "knowledge_snapshot_"
 _GENERATION_SUFFIX = re.compile(r"_cohere_[0-9a-f]{32}$")
 
 
+_SHARED_GENERATION_SUFFIX = re.compile(r"_cohere_(?:v5|[0-9a-f]{32})$")
+
+
+def _is_shared_collection(name: str) -> bool:
+    """A collection shared by all projects (or one of its Cohere generations)."""
+    from data_admin.ownership import SHARED_COLLECTIONS
+
+    return _SHARED_GENERATION_SUFFIX.sub("", name or "") in SHARED_COLLECTIONS
+
+
 def graph_collection_of(collection_name: str) -> str:
     """The graph ``collection`` behind a Qdrant collection.
 
@@ -1514,6 +1524,11 @@ class CodePropertyGraph:
                 if col.name.startswith("snapshot_") or col.name.startswith(_REVISION_KNOWLEDGE_PREFIX):
                     continue
                 if col.name in ("code_symbols", "developer_assistant_rag"):
+                    continue
+                # Shared collections hold every project's points (runtime errors, domain
+                # concepts, route feedback); with no project to filter by, a broad search
+                # would ground the answer in another project's data.
+                if _is_shared_collection(col.name):
                     continue
                 target_collections.append(col.name)
         trace["searched_collections"] = target_collections

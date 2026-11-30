@@ -152,7 +152,6 @@ def test_assessment_uses_metric_score_and_persists_no_card_source(monkeypatch, t
     monkeypatch.setattr(outline, "OutlineConnectionStore", lambda: type("Store", (), {"get": lambda *_: None})())
     monkeypatch.setattr(external, "ExternalAnalyzerSettingsStore", lambda: type("Store", (), {"get": lambda *_: {}})())
     monkeypatch.setattr(external, "effective_worker_target", lambda *_: None)
-    monkeypatch.setattr(external, "deployment_mode", lambda: "production")
     monkeypatch.setattr(rules, "CustomRuleStore", lambda: type("Store", (), {"enabled": lambda *_: []})())
     monkeypatch.setattr(service, "_run_static_rules", lambda *_: ([], [], None))
     semantic_summary = {"status": "available", "retriever_version": "test", "query_count": 4, "evidence_count": 0}

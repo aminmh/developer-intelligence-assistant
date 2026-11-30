@@ -48,6 +48,31 @@ def test_keeps_the_latest_n_ready_revisions_and_removes_the_rest():
     assert ids(removable_revisions("shop", registry=Registry(rows), policy=POLICY, reported=set(), git_revisions=set())) == [3, 1]
 
 
+def test_usage_explains_retention_and_agrees_with_cleanup_candidates():
+    rows = [rev(9), rev(8), rev(7, "git"), rev(6), rev(5), rev(4), rev(3), rev(2, state="failed")]
+    registry = Registry(rows, deployed={f"{7:040x}"})
+    kwargs = {"registry": registry, "project_id": "shop", "policy": {"keep_latest": 2, "pinned": [rev(6)["revision_id"]]},
+              "reported": {rev(5)["revision_id"]}, "git_revisions": {rev(4)["revision_id"]}}
+    usage = retention.revision_usage(rows, **kwargs)
+    expected_reasons = {9: "Latest ready", 8: "kept by retention", 7: "running deployment",
+                        6: "Pinned", 5: "assessment report", 4: "Git source"}
+    for n, reason in expected_reasons.items():
+        assert usage[rev(n)["revision_id"]]["status"] == "kept"
+        assert reason in " ".join(usage[rev(n)["revision_id"]]["reasons"])
+    assert usage[rev(3)["revision_id"]]["status"] == "unused"
+    assert usage[rev(2)["revision_id"]]["status"] == "not_ready"
+    assert ids(removable_revisions(**kwargs)) == [3]
+
+
+def test_usage_protects_the_newest_working_tree_separately():
+    rows = [rev(5), rev(4, "working_tree"), rev(3, "working_tree"), rev(2)]
+    usage = retention.revision_usage(rows, registry=Registry(rows), project_id="shop",
+                                     policy=POLICY, reported=set(), git_revisions=set())
+    assert usage[rev(4)["revision_id"]]["status"] == "kept"
+    assert usage[rev(3)["revision_id"]]["status"] == "unused"
+    assert usage[rev(2)["revision_id"]]["status"] == "kept"
+
+
 def test_reports_pins_git_sync_and_deployments_protect_old_revisions():
     rows = [rev(5), rev(4), rev(3, "git"), rev(2), rev(1), rev(0)]
     protected = removable_revisions("shop", registry=Registry(rows, deployed={f"{3:040x}"}),

@@ -668,7 +668,7 @@ def _score(
         settings.local_llm_model or settings.ollama_llm_model
     )
     if effective_limit:
-        from code_quality.assessment_budget import request_token_bound
+        from code_quality.assessment_budget import ASSESSMENT_BUDGET_HELP, request_token_bound
 
         completion_budget = 3072
         safety_margin = max(256, effective_limit // 10)
@@ -679,7 +679,7 @@ def _score(
             if removable_index is None:
                 raise AssessmentError(
                     "The configured model context window or per-request token budget cannot fit the selected "
-                    "category evidence and scoring response. Increase the limit or reduce analyzer evidence."
+                    "category evidence and scoring response. " + ASSESSMENT_BUDGET_HELP
                 )
             model_context["evidence"].pop(removable_index)
             model_context["omitted_evidence_count"] = len(ordered_evidence) - len(model_context["evidence"])
@@ -691,7 +691,7 @@ def _score(
     batch_usages: list[dict[str, Any]] = []
     if overflow:
         from code_quality.assessment_batches import summarize_overflow
-        from code_quality.assessment_budget import request_token_bound
+        from code_quality.assessment_budget import ASSESSMENT_BUDGET_HELP, request_token_bound
 
         def complete_batch(batch_prompt: str, *, system: str, max_tokens: int):
             try:
@@ -724,7 +724,7 @@ def _score(
                 + 3072 + max(256, effective_limit // 10) > effective_limit):
             raise AssessmentError(
                 "The summarized evidence cannot fit the model context window or per-request token budget. "
-                "Reduce the assessment scope or increase the provider limit; no partial report was saved."
+                "No partial report was saved. " + ASSESSMENT_BUDGET_HELP
             )
 
     included_category_evidence = {
@@ -885,14 +885,17 @@ def _run_static_rules(archive_data: bytes, files: list[str], custom_rules: list[
         return [], [{"name": "semgrep", "reason": str(exc)[:240]}], None
     findings = [
         _finding(row["file"], row["line"], row["rule"], row["category"], row["message"])
-        | {"severity": row["severity"], "kind": "finding"}
+        | {"severity": row["severity"], "kind": "finding", "tool": "semgrep", "tool_version": result["version"],
+           "fingerprint": row.get("fingerprint")}
+        | ({"fix_diff": row["fix_diff"]} if row.get("fix_diff") else {})
         for row in result["findings"]
     ]
     return findings, [], result
 
 
 def preview_custom_rule(project_id: str, revision_id: str, snapshot: dict, archive_data: bytes,
-                        user_rule: dict[str, Any], exclusion_patterns: list[str] | None = None) -> dict[str, Any]:
+                        user_rule: dict[str, Any], exclusion_patterns: list[str] | None = None,
+                        sarif: bool = False) -> dict[str, Any]:
     """Run one unsaved user rule against a selected immutable revision."""
     from code_quality.analyzers import AnalyzerUnavailable, run_semgrep
 
@@ -901,17 +904,19 @@ def preview_custom_rule(project_id: str, revision_id: str, snapshot: dict, archi
         return {"revision_id": revision_id, "findings": [], "scanned_files": 0,
                 "reason": "No supported source files were within the scanner limits."}
     try:
-        result = run_semgrep(archive_data, files, [user_rule], include_builtins=False)
+        result = run_semgrep(archive_data, files, [user_rule], include_builtins=False, sarif=sarif)
     except AnalyzerUnavailable as exc:
         raise AssessmentError(str(exc)) from exc
     preview_findings = []
     for row in result["findings"]:
         preview_findings.append({"rule": row["rule"], "category": row["category"],
                                  "severity": row["severity"], "file": row["file"],
-                                 "line": row["line"], "message": row["message"]})
+                                 "line": row["line"], "message": row["message"],
+                                 **({"fix_diff": row["fix_diff"]} if row.get("fix_diff") else {})})
     return {"revision_id": revision_id, "commit_sha": snapshot["commit_sha"],
             "findings": preview_findings[:100], "scanned_files": scan_stats["scanned_files"],
-            "truncated": len(preview_findings) > 100}
+            "truncated": len(preview_findings) > 100, "suppressed": result.get("suppressed", 0),
+            **({"sarif": result.get("sarif")} if sarif else {})}
 
 
 def _suggest_rule_links_from_evidence(project_id: str, revision_id: str, evidence: list[dict[str, Any]]) -> None:
@@ -1003,8 +1008,6 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
         analyzer_failures.append({"name": "evidence-files", "reason": f"The evidence file inventory failed ({type(exc).__name__})."})
     from code_quality.external_analyzers import (
         ExternalAnalyzerSettingsStore,
-        developer_mode_enabled,
-        deployment_mode,
         effective_worker_target,
     )
     from code_quality.remote_worker import run_worker
@@ -1038,7 +1041,6 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     else:
         worker_results = {}
         worker_identity = None
-    developer_mode_disabled = deployment_mode() == "developer" and not developer_mode_enabled()
     def worker_outcome(name: str, enabled: bool) -> dict[str, Any]:
         if name in worker_results:
             return worker_results[name]
@@ -1047,8 +1049,6 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
             reason = f"{name.title()} is disabled for this project."
         elif worker_failure_reason:
             reason = worker_failure_reason
-        elif developer_mode_disabled:
-            reason = "Developer Mode remote analyzers are disabled by the global administrator."
         else:
             reason = "The configured analyzer worker is unavailable; configure its mTLS identity and retry."
         return {"name": name, "version": "unknown", "status": status, "findings": [],
@@ -1062,15 +1062,6 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
         | {"severity": row["severity"], "kind": "finding", "tool": row["tool"],
            "tool_version": row["version"]}
         for row in sonar_result.get("findings", [])
-    ]
-    joern_result = worker_outcome("joern", bool(external_settings.get("joern", {}).get("enabled")))
-    if joern_result["status"] not in {"complete", "disabled"}:
-        analyzer_failures.append({"name": "joern", "reason": str(joern_result.get("reason") or "Joern analysis did not complete.")[:240]})
-    joern_findings = [
-        _finding(row["file"], row["line"], row["rule"], row["category"], row["message"])
-        | {"severity": row["severity"], "kind": "finding", "tool": row["tool"],
-           "tool_version": row["version"]}
-        for row in joern_result.get("findings", [])
     ]
     # Psalm taint analysis: on the worker when one ran it, otherwise here (worker, API fallback).
     psalm_result = worker_results.get("psalm")
@@ -1093,7 +1084,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
            "tool_version": row["version"]}
         for row in psalm_result.get("findings", [])
     ]
-    findings = (findings + sonar_findings + joern_findings + psalm_findings)[:MAX_FINDINGS]
+    findings = (findings + sonar_findings + psalm_findings)[:MAX_FINDINGS]
     # Secrets committed to Git history (plan task 12): Git-synchronized revisions keep recent history
     # next to their archive. On the worker when it offers the scanner, otherwise here.
     from code_quality import history_secrets
@@ -1128,7 +1119,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
         for row in history_secrets.findings(history_result)
     ] + findings)[:MAX_FINDINGS] if history_result.get("findings") else findings
     from code_quality.rules import CustomRuleStore
-    custom_rule_sets = CustomRuleStore().enabled(user_id)
+    custom_rule_sets = CustomRuleStore().enabled(user_id, project_id)
     semgrep_findings, semgrep_failures, semgrep_result = _run_static_rules(archive_data, files, custom_rule_sets)
     findings = (findings + semgrep_findings)[:MAX_FINDINGS]
     analyzer_failures.extend(semgrep_failures)
@@ -1423,6 +1414,8 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
                           "rules_version": BUILTIN_RULESET_VERSION,
                           "languages": semgrep_result["languages"], "selected_languages": semgrep_result["languages"],
                           "categories": semgrep_result["categories"],
+                          "suppressed_findings": semgrep_result.get("suppressed", 0),
+                          "taint_scope": "intraprocedural (Semgrep CE follows data within one function)",
                           "limits": {"timeout_seconds": 90, "output_bytes": 8 * 1024 * 1024,
                                      "findings": MAX_FINDINGS}})
     if frontend_result:
@@ -1464,19 +1457,6 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
                           "worker_identity": worker_identity,
                           "limits": {"timeout_seconds": 180, "memory_bytes": 2 * 1024 * 1024 * 1024,
                                      "temporary_file_bytes": 512 * 1024 * 1024, "findings": 500}})
-    if external_settings.get("joern", {}).get("enabled"):
-        analyzers.append({"name": "joern", "version": joern_result.get("version", "unknown"),
-                          "languages": sorted(languages), "selected_languages": joern_result.get("languages", []),
-                          "categories": ["security"], "status": joern_result["status"],
-                          "scanned_files": joern_result.get("scanned_files", 0),
-                          "skipped_files": joern_result.get("skipped_files", 0),
-                          "finding_count": len(joern_result.get("findings", [])),
-                          "unresolved": joern_result.get("unresolved", []),
-                          "reason": joern_result.get("reason"),
-                          "worker_identity": worker_identity,
-                          "limits": {"execution_seconds": 210, "memory_bytes": 2 * 1024 * 1024 * 1024,
-                                     "temporary_file_bytes": 512 * 1024 * 1024,
-                                     "files_per_language": 20_000, "findings": 500, "output_bytes": 2_000_000}})
     if strict_types_summary:
         analyzers.append({**strict_types_summary, "languages": ["php"], "categories": ["maintainability"]})
     if psalm_result["status"] != "disabled":
@@ -1569,14 +1549,10 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
                      "semantic_flow_tracing": flow_summary,
                      "php_design_signals": php_design_summary,
                      "external_analyzers": {
-                         "deployment_mode": deployment_mode(),
                          "worker_identity": worker_identity,
                          "sonarqube": {key: sonar_result.get(key) for key in
                                        ("status", "version", "server_version", "server_edition", "supported_languages", "unsupported_languages", "scanned_files", "skipped_files", "reason")}
-                                       | {"finding_count": len(sonar_result.get("findings", []))},
-                         "joern": {key: joern_result.get(key) for key in
-                                   ("status", "version", "languages", "scanned_files", "skipped_files", "reason", "unresolved")}
-                                   | {"finding_count": len(joern_result.get("findings", []))}},
+                                       | {"finding_count": len(sonar_result.get("findings", []))}},
                      "business_rule_review": {"status": outline_sync["status"],
                                               "reason": outline_sync.get("reason"),
                                               "collection_id": outline_sync.get("collection_id"),

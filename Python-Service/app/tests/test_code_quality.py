@@ -479,7 +479,7 @@ def test_score_stops_before_model_call_when_required_context_exceeds_configured_
         for category in CATEGORIES
     ]
 
-    with pytest.raises(AssessmentError, match="configured model context window"):
+    with pytest.raises(AssessmentError, match="configured model context window") as error:
         _score(
             evidence=evidence,
             coverage={category: {"supported": True, "reason": None} for category in CATEGORIES},
@@ -487,6 +487,8 @@ def test_score_stops_before_model_call_when_required_context_exceeds_configured_
             scan_stats={"scanned_files": 5, "unsupported_extensions": {}},
             analyzer_failures=[],
         )
+    assert "Settings → Models and providers → Assessment request token limit" in str(error.value)
+    assert "model context window also limits" in str(error.value)
 
     assert model_called is False
 

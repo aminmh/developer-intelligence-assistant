@@ -43,3 +43,23 @@ def test_explicit_collation_is_retained_and_missing_collation_is_unknown():
     columns = schema_from_analysis(profile, "analysis-1").tables[0].columns
     assert columns[0].collation == "pg_catalog.C"
     assert columns[1].collation is None
+
+
+def test_saved_profile_preserves_explicit_auto_increment():
+    profile = {"schema": [{"table": "items", "columns": [
+        {"name": "id", "type": "integer", "nullable": False, "auto_increment": True},
+        {"name": "other", "type": "integer", "nullable": True},
+        {"name": "explicit", "type": "integer", "nullable": True, "auto_increment": False},
+    ]}]}
+    columns = schema_from_analysis(profile, "analysis-1").tables[0].columns
+    assert columns[0].auto_increment is True
+    assert columns[1].auto_increment is None
+    assert columns[2].auto_increment is False
+
+
+def test_saved_profile_rejects_invalid_auto_increment():
+    profile = {"schema": [{"table": "items", "columns": [
+        {"name": "id", "type": "integer", "nullable": False, "auto_increment": "yes"},
+    ]}]}
+    with pytest.raises(ValueError):
+        schema_from_analysis(profile, "analysis-1")

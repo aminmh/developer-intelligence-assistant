@@ -437,11 +437,14 @@ class SnapshotRegistry:
             db.execute("DELETE FROM deployments WHERE state='stopped' AND stopped_at < ?", (cutoff,))
             db.execute("DELETE FROM deployment_events WHERE received_at < datetime('now','-7 days')")
 
-    def register(self, snapshot: Snapshot, *, base_commit_sha: str | None = None) -> None:
+    def register(self, snapshot: Snapshot, *, base_commit_sha: str | None = None,
+                 commit: dict[str, str] | None = None) -> None:
         """Record a revision once; repeats of the same source bytes are no-ops.
 
         ``base_commit_sha`` is the commit a working tree started from. It is lineage
         metadata only and never becomes the revision's ``commit_sha``.
+        ``commit`` is who committed it, when, and on which branch (``telemetry.commit_meta``);
+        a repeat registration adds it when the first one had none.
         """
         if base_commit_sha is not None:
             if not snapshot.dirty:
@@ -465,6 +468,13 @@ class SnapshotRegistry:
                  json.dumps(snapshot.metadata()), snapshot.key, "rev_" + uuid4().hex,
                  snapshot.source_kind, base_commit_sha, parent["revision_id"] if parent else None,
                  datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")))
+            if commit:
+                stored = db.execute("SELECT metadata FROM snapshots WHERE project_id=? AND commit_sha=?",
+                                    (snapshot.project_id, snapshot.reference)).fetchone()
+                metadata = json.loads(stored["metadata"])
+                if not metadata.get("commit"):
+                    db.execute("UPDATE snapshots SET metadata=? WHERE project_id=? AND commit_sha=?",
+                               (json.dumps({**metadata, "commit": commit}), snapshot.project_id, snapshot.reference))
 
     def save_git_source(self, user_id: str, project_id: str, repository: str, branch: str,
                         credential_id: str, remote_url: str | None = None) -> dict:
@@ -596,7 +606,7 @@ class SnapshotRegistry:
         with self._connect() as db:
             job = db.execute("SELECT state,stage,percent,detail FROM index_jobs WHERE project_id=? AND commit_sha=?",
                              (project_id, commit_sha)).fetchone()
-            snapshot = db.execute("SELECT state FROM snapshots WHERE project_id=? AND commit_sha=?",
+            snapshot = db.execute("SELECT state, snapshot_key FROM snapshots WHERE project_id=? AND commit_sha=?",
                                   (project_id, commit_sha)).fetchone()
         state = snapshot["state"] if snapshot else "missing"
         if state == "ready":
@@ -604,6 +614,18 @@ class SnapshotRegistry:
         if job and state in ("queued", "indexing"):
             return {"state": state, "stage": job["stage"] or ("Queued" if state == "queued" else "Starting"),
                     "percent": job["percent"] or 0, "detail": job["detail"]}
+        if snapshot and state in ("queued", "indexing"):
+            # An uploaded archive is indexed by the parse-code thread, which has no job row; its status file has the progress.
+            from index.job_status import latest_for_collection
+            upload = latest_for_collection(f"snapshot_{snapshot['snapshot_key']}")
+            if upload:
+                total = int(upload.get("total") or 0)
+                indexed = int(upload.get("indexed") or 0)
+                percent = min(99, round(indexed * 100 / total)) if total else 0
+                if upload.get("status") == "error":
+                    return {"state": state, "stage": "Interrupted", "percent": percent, "detail": upload.get("error")}
+                return {"state": state, "stage": "Embedding chunks", "percent": percent,
+                        "detail": f"{indexed:,} / {total:,}" if total else None}
         return {"state": state, "stage": None, "percent": 0, "detail": None}
 
     def job_reindex(self, project_id: str, commit_sha: str) -> bool:

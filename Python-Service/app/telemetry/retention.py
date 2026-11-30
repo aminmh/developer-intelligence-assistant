@@ -100,28 +100,56 @@ def set_policy(project_id: str, change: dict[str, Any], *, store: Any = None) ->
     return get_policy(project_id, store=target)
 
 
+def revision_usage(rows: list[dict[str, Any]], *, registry: Any, project_id: str,
+                   policy: dict[str, Any], reported: set[str], git_revisions: set[str]) -> dict[str, dict[str, Any]]:
+    """Explain the same protections used by retention, without changing stored data."""
+    from telemetry.snapshot import source_reference
+
+    ready = [row for row in rows if row.get("state") == "ready"]  # newest first
+    latest = ready[0]["revision_id"] if ready else None
+    kept_trees = kept = 0
+    usage = {}
+    for row in rows:
+        revision_id = row["revision_id"]
+        if row.get("state") != "ready":
+            usage[revision_id] = {"status": "not_ready", "reasons": [f"Revision is {row.get('state') or 'not ready'}."]}
+            continue
+        reasons = []
+        if revision_id == latest:
+            reasons.append("Latest ready revision.")
+        if revision_id in policy["pinned"]:
+            reasons.append("Pinned in Project access.")
+        if revision_id in reported:
+            reasons.append("Has a Code Quality assessment report.")
+        if revision_id in git_revisions:
+            reasons.append("Last synced revision of a Git source.")
+        if registry.has_deployment(project_id, source_reference(row)):
+            reasons.append("Used by a running deployment.")
+        if row.get("source_kind") == "working_tree":
+            kept_trees += 1
+            if kept_trees == 1:
+                reasons.append("Newest working-tree revision.")
+        else:
+            kept += 1
+            if kept <= policy["keep_latest"]:
+                reasons.append(f"Within the latest {policy['keep_latest']} revisions kept by retention.")
+        usage[revision_id] = {"status": "kept" if reasons else "unused",
+                              "reasons": reasons or ["No retention protection or running deployment; eligible for cleanup."]}
+    return usage
+
+
 def removable_revisions(project_id: str, *, registry: Any, policy: dict[str, Any],
                         reported: set[str], git_revisions: set[str]) -> list[dict[str, Any]]:
     """The project's ready revisions retention would remove now, oldest last kept first."""
-    from telemetry.snapshot import source_reference
+    rows = registry.project_revisions(project_id)
+    usage = revision_usage(rows, registry=registry, project_id=project_id, policy=policy,
+                           reported=reported, git_revisions=git_revisions)
+    return [row for row in rows if usage[row["revision_id"]]["status"] == "unused"]
 
-    ready = [row for row in registry.project_revisions(project_id) if row.get("state") == "ready"]  # newest first
-    if not ready:
-        return []
-    protected = {ready[0]["revision_id"], *policy["pinned"], *reported, *git_revisions}
-    kept_trees = kept = 0
-    removable = []
-    for row in ready:
-        if row.get("source_kind") == "working_tree":
-            kept_trees += 1
-            excess = kept_trees > 1
-        else:
-            kept += 1
-            excess = kept > policy["keep_latest"]
-        if (excess and row["revision_id"] not in protected
-                and not registry.has_deployment(project_id, source_reference(row))):
-            removable.append(row)
-    return removable
+
+def project_revision_usage(project_id: str, rows: list[dict[str, Any]], *, registry: Any) -> dict[str, dict[str, Any]]:
+    return revision_usage(rows, registry=registry, project_id=project_id, policy=get_policy(project_id),
+                          reported=_reported_revisions(project_id), git_revisions=_git_revisions(registry, project_id))
 
 
 def _reported_revisions(project_id: str) -> set[str]:

@@ -11,6 +11,7 @@ from rag.intent import extract_intent
 from rag.answer_service import AnswerService, InvalidAnswerRequest
 from pipelines.orchestrator import orchestrator
 from infra.exception_logger import get_exception_logger, install_exception_hooks
+from infra.bug_reporting import capture_exception, reporter
 from index.indexing_service import indexing_service
 from index.upload_service import upload_service
 from infra.settings_store import (
@@ -126,6 +127,11 @@ async def lifespan(app: FastAPI):
     import asyncio
 
     try:
+        reporter().start()
+    except Exception:
+        logging.getLogger(__name__).warning("Automatic bug reporting unavailable")
+
+    try:
         from telemetry.runtime_storage import initialize_runtime_storage
         initialize_runtime_storage()
     except Exception as exc:
@@ -213,7 +219,8 @@ async def lifespan(app: FastAPI):
                     await asyncio.sleep(2)
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as exc:
+                capture_exception(exc, "job", "background", handled=True)
                 await asyncio.sleep(5)
 
     try:
@@ -246,7 +253,13 @@ async def lifespan(app: FastAPI):
         except Exception:
             pass
 
-    yield
+    try:
+        yield
+    finally:
+        try:
+            reporter().close()
+        except Exception:
+            logging.getLogger(__name__).warning("Automatic bug reporting shutdown unavailable")
 
     telemetry_task.cancel()
     try:
@@ -348,6 +361,10 @@ from runs.http import router as runs_router  # noqa: E402 — after app exists
 app.include_router(runs_router)
 from telemetry.sentry.http import router as sentry_router  # noqa: E402 — after app exists
 app.include_router(sentry_router)
+from data_admin.http import router as data_admin_router  # noqa: E402 — after app exists
+app.include_router(data_admin_router)
+from routers.bug_reporting import router as bug_reporting_router
+app.include_router(bug_reporting_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -363,6 +380,8 @@ _exception_logger = get_exception_logger()
 
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
+    if not request.url.path.startswith("/bug-reporting"):
+        capture_exception(exc, "api", "request")
     _exception_logger.error(
         "Unhandled exception in %s %s",
         request.method,
@@ -717,7 +736,31 @@ def indexing_status(download_id: str):
     status_path = Path(settings.download_dir) / f"{download_id}.status.json"
     if not status_path.is_file():
         return {"status": "unknown", "total": 0, "indexed": 0}
-    return json.loads(status_path.read_text())
+    from index.job_status import flag_interrupted
+    return flag_interrupted(json.loads(status_path.read_text()), status_path)
+
+
+
+@app.get(
+    "/api/rag/index-job",
+    tags=["Upload & TUS"],
+    summary="Find the running indexing job of an upload",
+    description=(
+        "Returns the newest indexing status (with its download_id) for an uploaded project ZIP, so a page that was "
+        "reloaded can pick the progress up again. Returns status \"none\" when no job has been started."
+    ),
+)
+def rag_index_job(filename: str, upload_session_id: str | None = None):
+    from index.storage import storage
+    from telemetry.snapshot import Snapshot
+
+    match = storage.find_rag_file(filename, upload_session_id)
+    if not match or not (match.get("project_id") and match.get("archive_sha256")):
+        return {"status": "none", "total": 0, "indexed": 0}
+    collection = Snapshot(match["project_id"], match.get("commit_sha"), match["archive_sha256"]).collection
+    from index.job_status import latest_for_collection
+    newest = latest_for_collection(collection)
+    return newest or {"status": "none", "total": 0, "indexed": 0}
 
 
 # ─── Workspace + RAG upload pipeline (replaces php-ast) ────────────────────────
@@ -1983,6 +2026,11 @@ def _maybe_business_rule_context(body: dict, query: str) -> tuple[str | None, li
     return (context or None), sources
 
 
+def _report_stream_error(exc: Exception):
+    capture_exception(exc, "api", "stream", handled=True)
+    get_exception_logger().error("SSE answer failed: %s", exc)
+
+
 def _answer_service() -> AnswerService:
     return AnswerService(
         answer_context=_answer_context,
@@ -1990,9 +2038,7 @@ def _answer_service() -> AnswerService:
         inspect_context=_maybe_inspect_context,
         domain_context=_maybe_domain_context,
         resolve_preview_mode=_resolve_preview_mode,
-        report_stream_error=lambda exc: get_exception_logger().error(
-            "SSE answer failed: %s", exc
-        ),
+        report_stream_error=_report_stream_error,
         rule_context=_maybe_business_rule_context,
     )
 
@@ -2134,6 +2180,10 @@ def evaluate_prompt(body: dict):
 
 def _coerce_setting(key: str, value):
     default = RAG_CONFIG_DEFAULTS.get(key)
+    if key == "assessmentRequestTokenLimit":
+        if type(value) is not int or not 0 <= value <= 10_000_000:
+            raise HTTPException(status_code=400, detail="Assessment request token limit must be a whole number between 0 and 10000000.")
+        return value
     if key == "embeddingProvider":
         if value not in {"ollama", "openAICompatible", "cohere", "cloudflareWorkersAI"}:
             raise HTTPException(status_code=400, detail="embeddingProvider must be ollama, openAICompatible, cohere, or cloudflareWorkersAI")

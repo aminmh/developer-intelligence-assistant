@@ -107,6 +107,12 @@ def extract_intent(prompt: str) -> PromptIntent:
     """Extract a `PromptIntent` from the prompt, degrading gracefully on failure."""
     if not prompt or not isinstance(prompt, str):
         return PromptIntent(intent="chat")
+    from guardrails.secrets import GuardrailError, redact_or_block
+
+    try:
+        prompt = redact_or_block(prompt).text  # never send a secret to the extraction model
+    except GuardrailError:
+        return PromptIntent(intent="chat")
 
     try:
         result = extract(PromptIntent, _EXTRACTION_PROMPT.format(prompt=prompt))

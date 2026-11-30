@@ -13,7 +13,6 @@ from code_quality.external_analyzers import (
     _sonar_category,
     _sonar_json,
     normalize_settings,
-    run_joern,
     run_sonarqube,
 )
 
@@ -54,7 +53,7 @@ def test_external_analyzer_store_keeps_only_non_secret_configuration(tmp_path):
         "source_upload_consent": True,
         "credential_id": credential_id,
         "token": "must-not-be-persisted",
-    }, "joern": {"enabled": True}})
+    }})
 
     assert store.get("pizza")["sonarqube"]["credential_id"] == credential_id
     assert "must-not-be-persisted" not in str(saved)
@@ -147,13 +146,6 @@ def test_sonarqube_failure_includes_bounded_redacted_scanner_diagnostic(tmp_path
     assert result["status"] == "failed"
     assert "Not authorized" in result["reason"]
     assert "secret-token" not in result["reason"]
-
-
-def test_disabled_joern_does_not_attempt_to_resolve_or_run_tool():
-    result = run_joern({"joern": {"enabled": False}}, b"archive", [], {})
-
-    assert result["status"] == "disabled"
-    assert result["findings"] == []
 
 
 @pytest.mark.parametrize(("issue_type", "expected"), [

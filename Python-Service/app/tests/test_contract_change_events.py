@@ -215,7 +215,7 @@ def test_event_is_recorded_for_a_new_version_only(service):
 
 def test_push_reaches_following_consumers_only(service, monkeypatch):
     pushed = []
-    monkeypatch.setattr(change_events, "publish_change", lambda event, projects: pushed.append((event, set(projects))))
+    monkeypatch.setattr(change_events, "publish_change", lambda event, projects, roles=None: pushed.append((event, set(projects))))
     source = service.store.create_source("backend", "upload", "Pets", {})
     first = upload(service, source["source_id"], contract())
     service.store.attach(source["source_id"], "web", "consumer")
@@ -248,7 +248,7 @@ def test_event_detail_points_at_consumer_calls(service):
 
 def test_code_drift_event_after_a_provider_revision(service, monkeypatch):
     pushed = []
-    monkeypatch.setattr(change_events, "publish_change", lambda event, projects: pushed.append(set(projects)))
+    monkeypatch.setattr(change_events, "publish_change", lambda event, projects, roles=None: pushed.append(set(projects)))
     source = service.store.create_source("backend", "upload", "Pets", {})
     upload(service, source["source_id"], contract())
     service.store.attach(source["source_id"], "backend", "provider")
@@ -264,7 +264,7 @@ def test_code_drift_event_after_a_provider_revision(service, monkeypatch):
                                        routes_loader=lambda project, revision: loaded[revision])
     assert len(events) == 1 and events[0]["kind"] == "code"
     assert events[0]["from_revision_id"] == "rev_1" and events[0]["to_revision_id"] == "rev_2"
-    assert pushed == [{"web"}]
+    assert pushed == [{"web", "backend"}]          # consumers, and the provider whose contract is now behind its code
     assert service.events_for_project("web")["events"][0]["headline"][0]["code"] == "route_removed_in_code"
 
 
@@ -326,3 +326,20 @@ def test_http_routes_are_scoped_to_consumers(service, monkeypatch):
     assert client.get("/contracts/projects/web/events", params={"user_id": "dev-1"}).json()["events"][0]["acknowledged"]
     assert client.get("/contracts/events/stream").status_code == 400
     assert TestClient(app).get("/contracts/projects/web/events").status_code == 401
+
+
+def test_long_poll_waits_for_a_change_and_times_out_without_one():
+    async def run():
+        with change_events.ChangeWaiter(["web"]) as waiter:
+            loop = asyncio.get_running_loop()
+            loop.call_later(0.05, lambda: change_events.publish_change(
+                {"seq": 9, "event_id": "ce_9", "items": []}, ["web"]))
+            woke = await waiter.wait(2)
+        with change_events.ChangeWaiter(["web"]) as idle:
+            change_events.publish_change({"seq": 10, "event_id": "ce_10", "items": []}, ["other"])
+            timed_out = not await idle.wait(0.1)
+        return woke, timed_out
+
+    woke, timed_out = asyncio.run(run())
+    assert woke and timed_out
+    assert change_events.subscriber_count() == 0

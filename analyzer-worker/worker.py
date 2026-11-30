@@ -1,4 +1,4 @@
-"""Isolated HTTPS worker for fixed SonarScanner, Joern, SCIP, LSP indexing, Psalm taint and history secret-scan jobs."""
+"""Isolated HTTPS worker for fixed SonarScanner, SCIP, LSP indexing, Psalm taint and history secret-scan jobs."""
 from __future__ import annotations
 
 import asyncio
@@ -20,7 +20,7 @@ import zipfile
 from fastapi import FastAPI, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
-from code_quality.external_analyzers import check_sonarqube_access, run_joern, run_sonarqube
+from code_quality.external_analyzers import check_sonarqube_access, run_sonarqube
 from code_quality.scip_index import run_scip
 from code_quality.taint_analysis import run_taint_analysis, validate_stubs
 from code_quality import history_secrets
@@ -33,7 +33,7 @@ MAX_ARCHIVE_B64_BYTES = (MAX_ARCHIVE_BYTES * 4 // 3) + 8
 MAX_JOB_FILES = min(MAX_FILES, 20_000)
 _SHA = re.compile(r"^[a-fA-F0-9]{40,64}$")
 _REVISION_ID = re.compile(r"^rev_[0-9a-f]{32}$")
-_ANALYZERS = {"sonarqube", "joern", "scip", "lsp", "psalm"}
+_ANALYZERS = {"sonarqube", "scip", "lsp", "psalm"}
 _ALLOWED_SONAR_HOSTS = {
     host.strip().lower().rstrip(".")
     for host in os.environ.get("ANALYZER_ALLOWED_SONAR_HOSTS", "sonarqube").split(",")
@@ -51,8 +51,6 @@ def _validate_sonar_target(settings: dict[str, Any]) -> None:
     endpoint = sonar.get("server_url")
     parsed = urlsplit(endpoint if isinstance(endpoint, str) else "")
     host = (parsed.hostname or "").lower().rstrip(".")
-    if os.environ.get("APP_DEPLOYMENT_MODE", "developer").strip().lower() == "production" and host != "sonarqube":
-        raise HTTPException(422, "Production Mode permits SonarQube only on the local service.")
     if host not in _ALLOWED_SONAR_HOSTS:
         raise HTTPException(422, "The SonarQube host is not allowed by this worker deployment.")
 
@@ -136,18 +134,15 @@ def _validate_job(payload: dict[str, Any]) -> tuple[str, bytes, list[str], dict[
     if any(name not in _ANALYZERS for name in requested) or len(set(requested)) != len(requested):
         raise HTTPException(422, "Analyzer job selection contains an unsupported analyzer.")
     settings = payload.get("settings")
-    if not isinstance(settings, dict) or not isinstance(settings.get("sonarqube", {}), dict) or not isinstance(settings.get("joern", {}), dict):
+    if not isinstance(settings, dict) or not isinstance(settings.get("sonarqube", {}), dict):
         raise HTTPException(422, "Analyzer settings are invalid.")
-    if (set(settings) != {"sonarqube", "joern"}
-            or set(settings["sonarqube"]) - {"enabled", "server_url", "project_key", "source_upload_consent"}
-            or set(settings["joern"]) - {"enabled"}):
+    if (set(settings) != {"sonarqube"}
+            or set(settings["sonarqube"]) - {"enabled", "server_url", "project_key", "source_upload_consent"}):
         raise HTTPException(422, "Analyzer settings contain unsupported fields.")
     if ("sonarqube" in requested and
             (not settings.get("sonarqube", {}).get("enabled")
              or not settings.get("sonarqube", {}).get("source_upload_consent"))):
         raise HTTPException(422, "SonarQube source-transfer consent is required.")
-    if "joern" in requested and not settings.get("joern", {}).get("enabled"):
-        raise HTTPException(422, "Joern is not enabled for this job.")
     token = payload.get("sonarqube_token")
     if token is not None and (not isinstance(token, str) or len(token) > 8192):
         raise HTTPException(422, "SonarQube credential is invalid.")
@@ -198,8 +193,6 @@ def _run_job(payload: dict[str, Any]) -> dict[str, Any]:
     for name in requested:
         if name == "sonarqube":
             analyzers[name] = run_sonarqube(settings, archive, files, token)
-        elif name == "joern":
-            analyzers[name] = run_joern(settings, archive, files, languages)
         elif name == "scip":
             # Needs no settings: it reads only the bundled source and never builds the project.
             analyzers[name] = run_scip(archive, files, languages)
@@ -218,19 +211,14 @@ def _run_job(payload: dict[str, Any]) -> dict[str, Any]:
 @app.get("/v1/capabilities")
 async def capabilities() -> dict[str, Any]:
     scanner = shutil.which("sonar-scanner")
-    joern = shutil.which("joern")
-    parser = shutil.which("joern-parse")
     snapshot = {
         "sonarqube": {"enabled": False, "scanner_available": bool(scanner),
                       "status": "ready" if scanner else "unavailable",
                       "reason": None if scanner else "The pinned SonarScanner CLI is not installed."},
-        "joern": {"enabled": False, "analyzer_available": bool(joern and parser),
-                  "status": "ready" if joern and parser else "unavailable",
-                  "reason": None if joern and parser else "Pinned Joern commands are not installed."},
     }
-    # Both CLIs print logs or a banner around their version; keep only the version number.
-    patterns = {"sonarqube": r"SonarScanner CLI ([0-9][0-9.]*)", "joern": r"Version:\s*([0-9][0-9A-Za-z.+-]*)"}
-    for name, executable in (("sonarqube", scanner), ("joern", joern)):
+    # The scanner prints logs or a banner around its version; keep only the version number.
+    patterns = {"sonarqube": r"SonarScanner CLI ([0-9][0-9.]*)"}
+    for name, executable in (("sonarqube", scanner),):
         if executable:
             try:
                 version = subprocess.run([executable, "--version"], capture_output=True, stdin=subprocess.DEVNULL,

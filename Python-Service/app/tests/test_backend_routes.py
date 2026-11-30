@@ -303,3 +303,56 @@ Route::prefix('v1/admin')->group(function () {
     actions = {(r["method"], r["path"]): r["action"] for r in result["routes"]}
     assert actions[("GET", "/api/v1/admin/audit-logs")] == "App\\Http\\Controllers\\Api\\Admin\\V1\\AuditLogController@index"
     assert actions[("GET", "/api/v1/admin/dashboard")] == "App\\Http\\Controllers\\Api\\Admin\\V1\\DashboardController"
+
+
+# A layout like skiplanner-api: controllers imported per folder with a prefix, and paths in constants.
+SYMFONY_IMPORTS = {
+    "composer.json": json.dumps({"require": {"symfony/framework-bundle": "^7.0"}}),
+    "config/routes.yaml": (
+        "api_login_check:\n    path: /api/auth/login\n    methods: [POST]\n"
+        "landlord:\n    resource:\n        path: ../src/Controller/Landlord/\n        namespace: App\\Controller\\Landlord\n"
+        "    type: attribute\n    prefix: /api/landlord\n"
+        "share:\n    resource: ../src/Controller/Share/\n    type: attribute\n    prefix: { en: /api, nl: /api }\n"
+        "bundle:\n    resource: '@SomeBundle/Resources/config/routes.yml'\n    prefix: /api\n"),
+    "src/Controller/BaseController.php": (
+        "<?php\nnamespace App\\Controller;\nabstract class BaseController {\n"
+        "    protected const API_ID_ROUTE = '/{id<\\d+>}';\n    public const string LIST = '/';\n}\n"),
+    "src/Controller/Landlord/AdminController.php": (
+        "<?php\nnamespace App\\Controller\\Landlord;\nuse App\\Controller\\BaseController;\n"
+        "#[Route('/admins')]\nclass AdminController extends BaseController\n{\n"
+        "    #[Route(self::LIST, name: 'index', methods: ['GET'])]\n    public function index() {}\n"
+        "    #[Route(self::API_ID_ROUTE, name: 'delete', methods: ['DELETE'])]\n    public function delete() {}\n"
+        "    #[Route(self::API_ID_ROUTE . '/avatar', methods: ['PUT'])]\n    public function avatar() {}\n"
+        "    #[Route(path: parent::API_ID_ROUTE . '/{page?1}', methods: ['GET'])]\n    public function pages() {}\n"
+        "    #[Route($this->dynamic(), methods: ['GET'])]\n    public function dynamic() {}\n"
+        "    #[Route(self::MISSING, methods: ['GET'])]\n    public function missing() {}\n}\n"),
+    "src/Controller/Share/LanguageController.php": (
+        "<?php\nnamespace App\\Controller\\Share;\n#[Route(name: 'languages_')]\nclass LanguageController\n{\n"
+        "    #[Route('/languages/{code<[a-z]{2}>}', methods: ['GET'])]\n    public function show() {}\n}\n"),
+}
+
+
+def test_symfony_import_prefixes_class_constants_and_inline_requirements(tmp_path):
+    routes = {(r["method"], r["path"]): r for r in backend_routes(write(tmp_path, SYMFONY_IMPORTS))["routes"]}
+    assert set(routes) == {
+        ("POST", "/api/auth/login"),
+        ("GET", "/api/landlord/admins"),                 # import prefix + class prefix + self::LIST
+        ("DELETE", "/api/landlord/admins/{id}"),         # constant from the parent class, requirement stripped
+        ("PUT", "/api/landlord/admins/{id}/avatar"),     # constant joined with a string
+        ("GET", "/api/landlord/admins/{id}/{page}"),     # parent::, named path, default stripped
+        ("GET", "/api/languages/{code}"),                # per-locale prefix; a class route with no path
+    }                                                    # run-time and unknown constants are left out
+    assert routes[("DELETE", "/api/landlord/admins/{id}")]["action"] == "AdminController::delete"
+
+
+def test_import_prefixes_let_contract_operations_find_their_routes(tmp_path):
+    from api_contracts.code_drift import handlers_by_operation
+
+    document = backend_routes(write(tmp_path, SYMFONY_IMPORTS))
+    contract = load_contract(json.dumps({"openapi": "3.0.3", "info": {"title": "t", "version": "1"}, "paths": {
+        "/api/landlord/admins/{id}": {"delete": {"responses": {"204": {"description": "gone"}}}},
+        "/api/landlord/admins/": {"get": {"responses": {"200": {"description": "ok"}}}},
+    }}).encode())[0]
+    found = handlers_by_operation(document, contract)
+    assert set(found) == {"DELETE /api/landlord/admins/{id}", "GET /api/landlord/admins/"}
+    assert found["DELETE /api/landlord/admins/{id}"]["file"] == "src/Controller/Landlord/AdminController.php"

@@ -31,6 +31,7 @@ RAG_CONFIG_DEFAULTS: Dict[str, Any] = {
     "llmRemoteBaseUrl": "",
     "llmRemoteModel": "",
     "llmRemoteApiKey": "",
+    "assessmentRequestTokenLimit": int(os.getenv("ASSESSMENT_REQUEST_TOKEN_LIMIT", "0")),
     "docRetrievalEnabled": True,
     "docContext7Enabled": True,
     "docGitmcpEnabled": True,

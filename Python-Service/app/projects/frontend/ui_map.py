@@ -22,11 +22,11 @@ from pathlib import Path
 from typing import Any
 
 from projects.frontend.parsing import (
-    GRAMMARS, Parsed, build_url, call_arguments, call_name, enclosing_symbol, field, object_keys, object_pairs,
+    GRAMMARS, Parsed, build_address, build_url, call_arguments, call_name, enclosing_symbol, field, object_keys, object_pairs,
     parse_file, string_value, text, unwrap, walk,
 )
 
-EXTRACTOR_VERSION = 3
+EXTRACTOR_VERSION = 9
 MAX_FILES = 5000
 MAX_FILE_BYTES = 1_000_000
 MAX_ITEMS = 5000
@@ -124,6 +124,18 @@ class _File:
         self.route_lists: list[tuple[int, list[dict[str, Any]]]] = []
         self.template = ""
         self.identifiers: set[str] = set()
+        self.exports: set[str] = set()                # names this file declares and exports
+        self.reexports: list[tuple[str, list[str] | None]] = []   # (specifier, names or None for `*`)
+
+
+def _export_names(node: Any, source: bytes) -> list[str]:
+    names: list[str] = []
+    for item in walk(node):
+        if item.type == "export_specifier":
+            target = field(item, "alias") or field(item, "name")
+            if target is not None:
+                names.append(text(target, source))
+    return names
 
 
 def _collect_imports(parsed: Parsed, facts: _File) -> None:
@@ -134,6 +146,21 @@ def _collect_imports(parsed: Parsed, facts: _File) -> None:
                 names = [text(n, parsed.source) for n in walk(node) if n.type == "identifier"]
                 facts.imports.setdefault(specifier, []).extend(names)
         elif node.type in ("lexical_declaration", "variable_declaration", "export_statement"):
+            source_node = field(node, "source") if node.type == "export_statement" else None
+            reexport = string_value(source_node, parsed.source) if source_node is not None else None
+            if reexport:                                  # `export * from './x'`: barrels link a path alias to the module
+                facts.imports.setdefault(reexport, [])
+                names = _export_names(node, parsed.source)
+                facts.reexports.append((reexport, names or None))
+            elif node.type == "export_statement":
+                declaration = field(node, "declaration")
+                name = field(declaration, "name") if declaration is not None else None
+                if name is not None:
+                    facts.exports.add(text(name, parsed.source))
+                elif declaration is not None:
+                    for declarator in walk(declaration):
+                        if declarator.type == "variable_declarator" and field(declarator, "name") is not None:
+                            facts.exports.add(text(field(declarator, "name"), parsed.source))
             for declarator in walk(node):
                 if declarator.type != "variable_declarator":
                     continue
@@ -226,6 +253,51 @@ def _http_call(node: Any, parsed: Parsed, facts: _File) -> None:
     })
 
 
+def _class_fields(parsed: Parsed, facts: _File) -> None:
+    """Class fields that hold address text, so calls that read them resolve.
+
+    ``static readonly GetOrderPath = '/api/orders/{id}'`` is stored as ``OrderService.GetOrderPath`` (how
+    generated ng-openapi-gen services refer to it) and ``baseUrl = API + '/orders/'`` as ``this.baseUrl``.
+    A part that cannot be read (another file's constant) stays a ``{placeholder}``.
+    """
+    for node in walk(parsed.root):
+        if node.type != "class_declaration" or field(node, "name") is None or field(node, "body") is None:
+            continue
+        class_name = text(field(node, "name"), parsed.source)
+        for member in field(node, "body").named_children:
+            name, value = field(member, "name"), field(member, "value")
+            if member.type != "public_field_definition" or name is None or value is None:
+                continue
+            if unwrap(value).type not in ("string", "template_string", "binary_expression", "member_expression",
+                                          "identifier"):
+                continue
+            address = build_address(value, parsed.source, facts.constants)
+            if "/" not in address:
+                continue
+            static = any(child.type == "static" for child in member.children)
+            facts.constants[f"{class_name}.{text(name, parsed.source)}" if static else f"this.{text(name, parsed.source)}"] = address
+
+
+def _request_builder(node: Any, parsed: Parsed, facts: _File) -> None:
+    """``new RequestBuilder(this.rootUrl, OrderService.GetOrderPath, 'get')``: a call in an ng-openapi-gen service."""
+    constructor = field(node, "constructor")
+    if constructor is None or text(constructor, parsed.source) != "RequestBuilder":
+        return
+    arguments = call_arguments(node)
+    method = string_value(unwrap(arguments[2]), parsed.source) if len(arguments) >= 3 else None
+    if not method or method.lower() not in HTTP_METHODS:
+        return
+    url, query, _complete = build_url(unwrap(arguments[1]), parsed.source, facts.constants)
+    facts.http_calls.append({
+        "method": method.upper(), "url": url, "raw": text(arguments[1], parsed.source)[:200],
+        "file": facts.path, "line": parsed.line(node), "symbol": enclosing_symbol(node, parsed.source),
+        "client": "RequestBuilder",
+        # Parameters and the body are added later through rb.query()/rb.body(); they are not read here.
+        "query": query, "query_complete": False,
+        "has_body": method.lower() in ("post", "put", "patch"), "body_keys": None, "body_complete": False,
+    })
+
+
 def _model(node: Any, parsed: Parsed, facts: _File) -> None:
     """A TypeScript interface or object type alias: the shape the front end expects from the API."""
     name_node = field(node, "name")
@@ -285,7 +357,7 @@ def _route_objects(array: Any, parsed: Parsed, prefix: str, seen: set[int]) -> l
             continue
         full = _join_route(prefix, path or "")
         target = next((pairs[key] for key in ("component", "Component", "element", "loadComponent", "lazy") if key in pairs), None)
-        route = {"path": full, "line": parsed.line(element), "kind": "config", "children_module": None,
+        route = {"path": full, "segment": path or "", "group": array.id, "line": parsed.line(element), "kind": "config", "children_module": None,
                  "redirect": string_value(unwrap(pairs.get("redirectTo") or pairs.get("redirect")), parsed.source),
                  **_route_component(target, parsed)}
         if "loadChildren" in pairs:
@@ -361,6 +433,7 @@ def _jsx_names(node: Any, parsed: Parsed) -> list[str]:
 
 def _scan(parsed: Parsed, facts: _File, framework: str) -> None:
     _collect_imports(parsed, facts)
+    _class_fields(parsed, facts)
     seen_arrays: set[int] = set()
     uses_zustand = any("zustand" in specifier for specifier in facts.imports)
     for node in walk(parsed.root):
@@ -387,6 +460,8 @@ def _scan(parsed: Parsed, facts: _File, framework: str) -> None:
                 arguments = call_arguments(node)
                 label = owner or (string_value(arguments[0], parsed.source) if arguments else None) or name
                 facts.stores.append({"name": label, "kind": store_kind, "file": facts.path, "line": parsed.line(node)})
+        elif kind == "new_expression" and framework == "angular":
+            _request_builder(node, parsed, facts)
         elif kind == "new_expression" and text(node, parsed.source).startswith("new Vuex.Store"):
             owner = enclosing_symbol(node, parsed.source).split(".")[0]
             facts.stores.append({"name": owner or "store", "kind": "store", "file": facts.path, "line": parsed.line(node)})
@@ -467,10 +542,16 @@ class _Resolver:
     def __init__(self, app_root: Path, files: set[str]) -> None:
         self.files = files
         self.aliases: list[tuple[str, str]] = []
-        for config in ("tsconfig.json", "tsconfig.app.json", "jsconfig.json"):
+        self.exact: dict[str, str] = {}
+        self.bases: list[str] = []
+        for config in ("tsconfig.json", "tsconfig.base.json", "tsconfig.app.json", "jsconfig.json"):
             options = _read_json(app_root / config).get("compilerOptions") or {}
             base = str(options.get("baseUrl") or ".").strip("./")
+            if options.get("baseUrl") is not None and base not in self.bases:
+                self.bases.append(base)
             for pattern, targets in (options.get("paths") or {}).items():
+                if isinstance(targets, list) and targets and "*" not in pattern and "*" not in str(targets[0]):
+                    self.exact.setdefault(pattern, posixpath.normpath(posixpath.join(base, str(targets[0]))).strip("./"))
                 if isinstance(targets, list) and targets and pattern.endswith("/*") and str(targets[0]).endswith("/*"):
                     target = posixpath.normpath(posixpath.join(base, str(targets[0])[:-2])).strip("./")
                     self.aliases.append((pattern[:-1], f"{target}/" if target else ""))
@@ -492,11 +573,19 @@ class _Resolver:
     def resolve(self, specifier: str, importer: str) -> str | None:
         if specifier.startswith("."):
             return self._existing(posixpath.join(posixpath.dirname(importer), specifier))
+        if specifier in self.exact:
+            found = self._existing(self.exact[specifier])
+            if found:
+                return found
         for prefix, target in self.aliases:
             if specifier.startswith(prefix):
                 found = self._existing(target + specifier[len(prefix):])
                 if found:
                     return found
+        for base in self.bases:                      # `import('libs/x/x.module')` is relative to baseUrl
+            found = self._existing(posixpath.join(base, specifier))
+            if found:
+                return found
         return None
 
 
@@ -519,6 +608,56 @@ def _vue_component_name(path: str) -> str:
     if stem.lower() == "index":
         stem = Path(path).parent.name or stem
     return _pascal(stem)
+
+
+def _segments_match(pattern: str, target: str) -> bool:
+    left, right = pattern.strip("/").split("/"), target.strip("/").split("/")
+    return len(left) == len(right) and all(a == b or a.startswith(":") or b.startswith(":") for a, b in zip(left, right))
+
+
+def _resolve_redirects(routes: list[dict[str, Any]]) -> None:
+    """Give each redirect its absolute target path and the component it finally lands on.
+
+    Sets ``redirect_to``, ``redirect_component_id`` and ``redirect_shadowed``. Angular resolves a relative
+    ``redirectTo`` against the route's parent, and uses the first route that matches a path, so a redirect after
+    a component route of the same path in the same list never applies.
+    """
+    landing: list[dict[str, Any]] = [route for route in routes if route.get("component_id")]
+    redirects = [route for route in routes if route.get("redirect") is not None and not route.get("component_id")]
+
+    def land(path: str) -> dict[str, Any] | None:
+        return next((route for route in landing if _segments_match(route["path"], path)), None)
+
+    def target_of(route: dict[str, Any]) -> str:
+        redirect = route["redirect"]
+        if redirect.startswith("/"):
+            return _join_route("", redirect)
+        own, segment = route["path"], (route.get("segment") or "").strip("/")
+        parent = own[: -len(segment)].rstrip("/") if segment and own.endswith(segment) else own
+        return _join_route(parent, redirect)
+
+    for route in routes:
+        route["redirect_to"] = route["redirect_component_id"] = None
+        route["redirect_shadowed"] = False
+    for route in redirects:
+        shadow = next((other for other in landing if other["path"] == route["path"]
+                       and route.get("group") is not None and other.get("group") == route["group"]
+                       and other["line"] < route["line"]), None)
+        if shadow is not None:
+            route["redirect_shadowed"] = True
+            route["redirect_component_id"] = shadow["component_id"]
+            continue
+        target = target_of(route)
+        route["redirect_to"] = target
+        for _hop in range(5):
+            found = land(target)
+            if found is not None:
+                route["redirect_component_id"] = found["component_id"]
+                break
+            nxt = next((item for item in redirects if _segments_match(item["path"], target) and item is not route), None)
+            if nxt is None or nxt["redirect"] is None:
+                break
+            target = target_of(nxt)
 
 
 def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -627,6 +766,37 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
         return candidates[0] if len(candidates) == 1 else None
 
     component_files = set(by_file)
+
+    def defining_files(file: str, name: str, depth: int = 0) -> list[str]:
+        """The file(s) that declare ``name``, followed through ``export ... from`` barrels."""
+        entry = facts.get(file)
+        if entry is None or (not entry.reexports and (name in entry.exports or not entry.exports)):
+            return [file]
+        if name in entry.exports:
+            return [file]
+        if depth >= 5:
+            return []
+        for specifier, names in entry.reexports:
+            if names is not None and name not in names:
+                continue
+            source = resolver.resolve(specifier, file)
+            found = defining_files(source, name, depth + 1) if source else []
+            if found:
+                return found
+        return []
+
+    def imported_files(importer: str, target: str) -> list[str]:
+        """Files a component really depends on through one import: a barrel narrows to the names imported from it."""
+        entry = facts.get(target)
+        names = imported_names.get(importer, {}).get(target, set())
+        if entry is None or not entry.reexports or not names:
+            return [target]
+        found: list[str] = []
+        for name in sorted(names):
+            for file in defining_files(target, name):
+                if file not in found:
+                    found.append(file)
+        return found
     for component in components:
         path = component["file"]
         entry = facts[path]
@@ -652,12 +822,13 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
         for _depth in range(_REACH_DEPTH):
             following = []
             for current in frontier:
-                for target in imports.get(current, []):
-                    if target in visited or target in component_files:
-                        continue
-                    visited.add(target)
-                    following.append(target)
-                    reached.extend(calls_by_file.get(target, []))
+                for edge in imports.get(current, []):
+                    for target in imported_files(current, edge):
+                        if target in visited or target in component_files:
+                            continue
+                        visited.add(target)
+                        following.append(target)
+                        reached.extend(calls_by_file.get(target, []))
             frontier = following
         component["via_imports"] = sorted(set(reached))
         for key in ("tags", "identifiers", "inline_template", "template_url"):
@@ -666,31 +837,80 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
     # Routes: configured lists first, then file-based ones.
     routes: list[dict[str, Any]] = []
     pending = [(path, "", route_list) for path, entry in facts.items() for _line, route_list in entry.route_lists]
-    lazy_children: dict[str, str] = {}
+    route_files = {path for path, _prefix, _list in pending}
+
+    def routing_files(module_file: str) -> list[str]:
+        """The files with route lists a lazily loaded module brings in: itself or its routing module(s)."""
+        if module_file in route_files:
+            return [module_file]
+        found: list[str] = []
+        frontier, seen_files = [module_file], {module_file}
+        for _depth in range(3):
+            following: list[str] = []
+            for current in frontier:
+                for target in imports.get(current, []):
+                    if target in seen_files:
+                        continue
+                    seen_files.add(target)
+                    if target in route_files:
+                        found.append(target)
+                    else:
+                        following.append(target)
+            frontier = following
+            if found:
+                break
+        return found
+
+    # Every path prefix each route file is mounted under. A lazily loaded module's routes are relative to the
+    # route that loads it, and that route may itself sit under another lazy module.
+    mounted: dict[str, set[str]] = {}
+    lazy_targets: set[str] = set()
     for path, _prefix, route_list in pending:
         for route in route_list:
             if route.get("children_module"):
                 target = resolver.resolve(route["children_module"], path)
                 if target:
-                    lazy_children[target] = route["path"]
+                    lazy_targets.update(routing_files(target))
+    work = [(path, "") for path in route_files if path not in lazy_targets]
+    visited: set[tuple[str, str]] = set()
+    while work and len(visited) < 5000:
+        path, prefix = work.pop()
+        if (path, prefix) in visited:
+            continue
+        visited.add((path, prefix))
+        mounted.setdefault(path, set()).add(prefix)
+        for _p, _pf, route_list in (item for item in pending if item[0] == path):
+            for route in route_list:
+                if route.get("children_module"):
+                    target = resolver.resolve(route["children_module"], path)
+                    for child_file in (routing_files(target) if target else []):
+                        work.append((child_file, _join_route(prefix, route["path"].lstrip("/")) if prefix else route["path"]))
+    for path in route_files:
+        mounted.setdefault(path, {""})
+
     for path, _prefix, route_list in pending:
-        prefix = lazy_children.get(path, "")
-        for route in route_list:
-            target_file = resolver.resolve(route["module"], path) if route.get("module") else None
-            component = None
-            if route.get("component"):
-                component = next((c for c in by_file.get(target_file or "", []) if c["name"] == route["component"]), None) \
-                    or pick(route["component"], path)
-            elif target_file and len(by_file.get(target_file, [])) == 1:
-                component = by_file[target_file][0]
-            routes.append({
-                "path": _join_route(prefix, route["path"].lstrip("/")) if prefix else route["path"],
-                "component": component["name"] if component else route.get("component"),
-                "component_id": component["id"] if component else None,
-                "file": component["file"] if component else target_file,
-                "source_file": path, "line": route["line"], "kind": route["kind"], "lazy": bool(route.get("lazy")),
-                "redirect": route.get("redirect"),
-            })
+        for prefix in sorted(mounted[path]):
+            for route in route_list:
+                target_file = resolver.resolve(route["module"], path) if route.get("module") else None
+                if route.get("children_module"):
+                    loaded = resolver.resolve(route["children_module"], path)
+                    if loaded and routing_files(loaded):
+                        continue                         # a container: its own routes are listed with this path as prefix
+                component = None
+                if route.get("component"):
+                    component = next((c for c in by_file.get(target_file or "", []) if c["name"] == route["component"]), None) \
+                        or pick(route["component"], path)
+                elif target_file and len(by_file.get(target_file, [])) == 1:
+                    component = by_file[target_file][0]
+                routes.append({
+                    "path": _join_route(prefix, route["path"].lstrip("/")) if prefix else route["path"],
+                    "component": component["name"] if component else route.get("component"),
+                    "component_id": component["id"] if component else None,
+                    "file": component["file"] if component else target_file,
+                    "source_file": path, "line": route["line"], "kind": route["kind"], "lazy": bool(route.get("lazy")),
+                    "redirect": route.get("redirect"), "segment": route.get("segment") or "",
+                    "group": f"{path}:{route['group']}" if route.get("group") is not None else None,
+                })
     if app.get("meta_framework"):
         for route in _file_routes(paths, app):
             page = by_file.get(route["file"], [])
@@ -698,6 +918,7 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
                            "component": page[0]["name"] if page else None,
                            "component_id": page[0]["id"] if page else None})
     routes.sort(key=lambda route: (route["path"], route["source_file"], route["line"]))
+    _resolve_redirects(routes)
 
     if app.get("inertia") and not routes:
         notes.append("This application uses Inertia: the back end chooses which page to render, "

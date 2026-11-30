@@ -2,7 +2,7 @@
 
 import json
 
-from code_quality.assessment_budget import request_token_bound
+from code_quality.assessment_budget import ASSESSMENT_BUDGET_HELP, request_token_bound
 
 MAX_BATCH_ROWS = 12
 MAX_BATCH_BYTES = 6000
@@ -42,7 +42,7 @@ def summarize_overflow(rows, *, model, context_limit, complete, usage_for):
             request_token_bound(BATCH_SYSTEM, prompt, model) + BATCH_COMPLETION_TOKENS
             + max(256, context_limit // 10) > context_limit
         ):
-            raise ValueError("An evidence batch cannot fit the configured model context window.")
+            raise ValueError("An evidence batch cannot fit the configured model context window or request limit. " + ASSESSMENT_BUDGET_HELP)
         by_id = None
         for _attempt in range(2):  # one retry: a single malformed reply should not discard the whole assessment
             completion = complete(prompt, system=BATCH_SYSTEM, max_tokens=BATCH_COMPLETION_TOKENS)

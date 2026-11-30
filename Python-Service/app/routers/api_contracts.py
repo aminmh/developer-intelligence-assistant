@@ -150,19 +150,34 @@ async def stream_events(projects: str = "", x_internal_secret: Secret = None) ->
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+MAX_WAIT_SECONDS = 25
+
+
 @router.get("/projects/{project_id}/events", summary="Change events of the contracts a project consumes, newest first")
-def list_events(project_id: str, after: int = 0, limit: int = 50, user_id: str | None = None,
-                x_internal_secret: Secret = None) -> dict[str, Any]:
+async def list_events(project_id: str, after: int = 0, limit: int = 50, user_id: str | None = None, wait: int = 0,
+                      x_internal_secret: Secret = None) -> dict[str, Any]:
+    """With ``wait`` (seconds, at most 25) and nothing newer than ``after``, hold the request until a change
+    arrives or the time is up: long-polling for clients whose proxies hold back streamed responses."""
     _authorize(x_internal_secret)
-    return _guard(lambda: contract_service.events_for_project(_project(project_id), user_id, after_seq=max(0, after),
-                                                              limit=limit))
+    from api_contracts.events import ChangeWaiter
+
+    _project(project_id)
+
+    def read() -> dict[str, Any]:
+        return _guard(lambda: contract_service.events_for_project(project_id, user_id, after_seq=max(0, after), limit=limit))
+
+    seconds = max(0, min(wait, MAX_WAIT_SECONDS))
+    if not seconds:
+        return await run_in_threadpool(read)
+    with ChangeWaiter([project_id]) as waiter:  # subscribed before reading, so nothing slips between
+        result = await run_in_threadpool(read)
+        if result["events"] or not await waiter.wait(seconds):
+            return result
+    return await run_in_threadpool(read)
 
 
 def _project_event(project_id: str, event_id: str) -> dict[str, Any]:
-    event = _guard(lambda: contract_service.store.get_event(event_id))
-    if event["source_id"] not in contract_service.consumer_sources(project_id):
-        raise HTTPException(404, "No such contract change for this project.")
-    return event
+    return _guard(lambda: contract_service.event_for_project(event_id, project_id))
 
 
 @router.get("/projects/{project_id}/events/{event_id}", summary="One change event and what it touches in the project")
@@ -181,6 +196,64 @@ def acknowledge_event(project_id: str, event_id: str, body: dict, x_internal_sec
         raise HTTPException(400, "user_id is required.")
     _guard(lambda: contract_service.store.acknowledge(event_id, user))
     return {"acknowledged": True}
+
+
+@router.post("/projects/{project_id}/events/{event_id}/contract-patch",
+             summary="Propose an updated OpenAPI fragment matching the provider's changed code (AI; nothing is written)")
+def propose_contract_patch(project_id: str, event_id: str, x_internal_secret: Secret = None) -> dict[str, Any]:
+    _authorize(x_internal_secret)
+    _project_event(_project(project_id), event_id)
+    try:
+        return _guard(lambda: contract_service.propose_contract_patch(event_id, project_id))
+    except HTTPException:
+        raise
+    except Exception as exc:  # the model or consent refused: say so, without internals
+        from infra.remote_consent import RemoteSourceNotAllowed
+        if isinstance(exc, RemoteSourceNotAllowed):
+            raise HTTPException(403, "Sending source to the AI model is turned off for this project.") from exc
+        raise HTTPException(503, "The AI model is unavailable. Retry later.") from exc
+
+
+# ── drafts: an uncommitted contract edit (the web server checks the caller operates the project) ──
+
+def _served_source(project_id: str, source_id: str) -> dict[str, Any]:
+    if source_id not in contract_service.provider_sources(project_id):
+        raise HTTPException(404, "This project does not serve that contract.")
+    return _guard(lambda: contract_service.store.get_source(source_id))
+
+
+def _draft_bytes(body: dict) -> bytes:
+    content = body.get("content")
+    if not isinstance(content, str) or not content.strip():
+        raise HTTPException(400, "content (the draft document) is required.")
+    return content.encode("utf-8")
+
+
+def _short(value: Any) -> str | None:
+    return value[:200] if isinstance(value, str) and value.strip() else None
+
+
+@router.post("/projects/{project_id}/sources/{source_id}/drafts/preview",
+             summary="Judge an uncommitted contract document against the newest version; nothing is stored")
+def preview_draft(project_id: str, source_id: str, body: dict, x_internal_secret: Secret = None) -> dict[str, Any]:
+    _authorize(x_internal_secret)
+    _served_source(_project(project_id), source_id)
+    data = _draft_bytes(body)
+    return _guard(lambda: contract_service.preview_draft(source_id, data))
+
+
+@router.post("/projects/{project_id}/sources/{source_id}/drafts",
+             summary="Share an uncommitted contract change with consumers as a draft alert")
+def share_draft(project_id: str, source_id: str, body: dict, x_internal_secret: Secret = None) -> dict[str, Any]:
+    _authorize(x_internal_secret)
+    _served_source(_project(project_id), source_id)
+    data = _draft_bytes(body)
+    author = body.get("author") if isinstance(body.get("author"), dict) else {}
+    if not _short(author.get("id")):
+        raise HTTPException(400, "author.id is required.")
+    return _guard(lambda: contract_service.share_draft(
+        source_id, data, {"id": _short(author.get("id")), "name": _short(author.get("name"))},
+        branch=_short(body.get("branch")), base_commit=_short(body.get("base_commit"))))
 
 
 # ── one project's contracts ──────────────────────────────────────────────────
@@ -230,6 +303,15 @@ def refresh_source(project_id: str, source_id: str, x_internal_secret: Secret = 
     _authorize(x_internal_secret)
     _owned_source(project_id, source_id)
     return _guard(lambda: contract_service.refresh(source_id))
+
+
+@router.put("/projects/{project_id}/sources/{source_id}/branch",
+            summary="Choose the branch whose commits define a repository-path contract's latest version")
+def set_source_branch(project_id: str, source_id: str, body: dict, x_internal_secret: Secret = None) -> dict[str, Any]:
+    """``{"branch": "main"}``; ``null`` clears it, and the next indexed branch is adopted again."""
+    _authorize(x_internal_secret)
+    _owned_source(project_id, source_id)
+    return _guard(lambda: contract_service.set_tracked_branch(source_id, body.get("branch")))
 
 
 @router.delete("/projects/{project_id}/sources/{source_id}/versions/{version_id}", summary="Remove one version")

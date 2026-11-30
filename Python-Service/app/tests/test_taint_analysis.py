@@ -193,7 +193,7 @@ def test_worker_accepts_taint_stubs_only_for_psalm(monkeypatch):
                "archive_base64": base64.b64encode(archive).decode("ascii"),
                "bundle_sha256": hashlib.sha256(archive).hexdigest(), "files": ["src/A.php"],
                "file_line_counts": {"src/A.php": 2}, "languages": {"php": 1}, "analyzers": ["psalm"],
-               "settings": {"sonarqube": {}, "joern": {}}, "sonarqube_token": None,
+               "settings": {"sonarqube": {}}, "sonarqube_token": None,
                "taint_stubs": {"laravel.phpstub": "<?php\n"}}
     worker._validate_job(payload)
     with pytest.raises(HTTPException, match="Taint stubs are invalid"):

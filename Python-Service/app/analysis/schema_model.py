@@ -28,10 +28,12 @@ class MySQLColumnDefinition(BaseModel):
 
 class Column(SchemaPart):
     name: Identifier
-    type: Identifier
+    type: Annotated[str, Field(min_length=1, max_length=65536, pattern=r"\S")]
     nullable: bool
     default: str | int | float | bool | None = None
-    auto_increment: bool = False
+    default_expression: str | None = Field(default=None, max_length=65536)
+    identity: str | None = Field(default=None, max_length=65536)
+    auto_increment: bool | None = None
     collation: Identifier | None = None
     mysql_definition: MySQLColumnDefinition | None = None
 
@@ -54,6 +56,7 @@ class Table(SchemaPart):
     columns: list[Column]
     keys: list[Key] = Field(default_factory=list)
     indexes: list[Index] = Field(default_factory=list)
+    inspection_metadata: list[str] = Field(default_factory=list)
 
 
 class Relationship(SchemaPart):

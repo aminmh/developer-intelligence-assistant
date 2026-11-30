@@ -11,7 +11,8 @@ provider project are compared:
 - the handler of a documented operation changed while the contract did not →
   ``handler_changed_contract_unchanged`` (risky: the response may have changed).
 
-Response shapes inside handler code are not inferred; a handler change is only a signal.
+Response shapes are not inferred here. Changes deeper in the code (entities, services, serializers) are found
+through the symbol graph and judged by the AI model in @api/Python-Service/app/api_contracts/ai_drift.py.
 """
 
 from __future__ import annotations
@@ -115,6 +116,24 @@ def drift_items(old_routes: dict[str, Any], new_routes: dict[str, Any], model: d
     order = {"breaking": 0, "risky": 1, "safe": 2}
     items.sort(key=lambda item: (order[item["severity"]], item["operation"] or "", item["pointer"], item["code"]))
     return items[:MAX_ITEMS]
+
+
+def handlers_by_operation(routes_document: dict[str, Any], model: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Contract operation -> the provider file (and line, when known) whose code answers it."""
+    index = ContractIndex(model)
+    routes = routes_document.get("routes") or []
+    framework = routes_document.get("framework")
+    prefix = infer_prefix(index, [{"id": i, "url": r["path"], "method": r["method"]} for i, r in enumerate(routes)])
+    found: dict[str, dict[str, Any]] = {}
+    for route in routes:
+        handler = handler_file(route, framework)
+        location = {"file": handler, "line": None} if handler and handler != route.get("file") else \
+            {"file": route.get("file"), "line": route.get("line")}
+        if not location["file"]:
+            continue
+        for operation in _operations_for(route, index, prefix):
+            found.setdefault(operation, location)
+    return found
 
 
 def _under_api(route: dict[str, Any], index: ContractIndex, prefix: str | None) -> bool:

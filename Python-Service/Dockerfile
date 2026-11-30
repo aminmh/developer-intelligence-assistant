@@ -12,11 +12,14 @@ COPY --from=k6 /usr/bin/k6 /usr/local/bin/k6
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PIP_CACHE_DIR=./tmp/pip-cache
+    PIP_CACHE_DIR=/root/.cache/pip \
+    COMPOSER_CACHE_DIR=/root/.cache/composer
 
 # PHP 8.4 CLI (via the Sury PPA on Debian bookworm) + composer for the in-image
 # pure-PHP CLI tools (AST chunking + project structure export).
-RUN apt-get update \
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean && apt-get update \
     && apt-get install -y --no-install-recommends \
          ca-certificates curl gnupg lsb-release tree openssh-client ripgrep \
     && curl -sSLo /usr/share/keyrings/sury.gpg https://packages.sury.org/php/apt.gpg \
@@ -24,14 +27,13 @@ RUN apt-get update \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
          php8.4-cli php8.4-mbstring php8.4-zip php8.4-curl php8.4-xml \
-         composer git unzip \
-    && rm -rf /var/lib/apt/lists/*
+         composer git unzip
 
 WORKDIR /app
 
 COPY requirements.txt ./
 
-RUN --mount=type=cache,target=./tmp/pip-cache \
+RUN --mount=type=cache,target=/root/.cache/pip \
     pip install --upgrade pip && \
     pip install -r requirements.txt
 
@@ -41,8 +43,8 @@ RUN python -c "from tree_sitter_language_pack import download; download(['javasc
 
 # Code navigation tools for the agent (agent_tools/navigation.py): ast-grep in
 # its own venv like Semgrep, and a pinned, checksum-verified scc release.
-RUN python -m venv /opt/ast-grep \
-    && /opt/ast-grep/bin/pip install --no-cache-dir ast-grep-cli==0.51.1 \
+RUN --mount=type=cache,target=/root/.cache/pip python -m venv /opt/ast-grep \
+    && /opt/ast-grep/bin/pip install ast-grep-cli==0.51.1 \
     && ln -s /opt/ast-grep/bin/ast-grep /usr/local/bin/ast-grep
 ARG TARGETARCH
 RUN set -eu; \
@@ -59,18 +61,18 @@ RUN set -eu; \
 
 # Keep the static analyzer isolated from the API's Python dependencies. Semgrep
 # has its own dependency constraints and must not alter the API's JWT stack.
-RUN python -m venv /opt/semgrep \
-    && /opt/semgrep/bin/pip install --no-cache-dir semgrep==1.181.0 \
+RUN --mount=type=cache,target=/root/.cache/pip python -m venv /opt/semgrep \
+    && /opt/semgrep/bin/pip install semgrep==1.181.0 \
     && ln -s /opt/semgrep/bin/semgrep /usr/local/bin/semgrep
 
 # PHP CLI project (nikic/php-parser etc.). Lives outside /app so the dev
 # bind-mount of ./Python-Service/app/ -> /app does not shadow it.
 COPY php/ /opt/php-cli/
-RUN cd /opt/php-cli && composer install --no-dev --no-interaction --no-progress --optimize-autoloader
+RUN --mount=type=cache,target=/root/.cache/composer cd /opt/php-cli && composer install --no-dev --no-interaction --no-progress --optimize-autoloader
 
 # PHP language-server toolchain (Phpactor + PHPStan) — validates LLM-generated PHP.
 COPY php/lsp/ /opt/php-lsp/
-RUN cd /opt/php-lsp && composer install --no-dev --no-interaction --no-progress --optimize-autoloader \
+RUN --mount=type=cache,target=/root/.cache/composer cd /opt/php-lsp && composer install --no-dev --no-interaction --no-progress --optimize-autoloader \
     && mkdir -p /root/.config/phpactor \
     && cat > /root/.config/phpactor/phpactor.json <<'EOF'
 {

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from infra.php_tools import extract_zip_safely, run_code_parse
+from infra.bug_reporting import capture_exception
 from infra.settings import settings
 
 _libc: Any = None
@@ -220,6 +221,7 @@ class IndexingService:
                 vector_stats={"embedded": result.get("embedded"), "reused": result.get("reused")},
             )
         except Exception as exc:  # noqa: BLE001 — job failure is reported in status
+            capture_exception(exc, "job", "index", handled=True)
             logger.error("Background indexing failed for '%s': %s", collection_name, exc, exc_info=True)
             from index.embeddings import EmbeddingProviderError
             error = (
@@ -300,6 +302,7 @@ class IndexingService:
                     force_reindex=force_reindex,
                 )
         except Exception as exc:  # noqa: BLE001 — job failure is reported in status
+            capture_exception(exc, "job", "index", handled=True)
             logger.error("Parse failed for '%s': %s", collection_name, exc, exc_info=True)
             from infra.php_cli import PhpCliError
             error = (

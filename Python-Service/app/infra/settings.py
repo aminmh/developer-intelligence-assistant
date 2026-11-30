@@ -150,6 +150,7 @@ class RuntimeSettings:
         "llm_remote_base_url": "llmRemoteBaseUrl",
         "llm_remote_model": "llmRemoteModel",
         "llm_remote_api_key": "llmRemoteApiKey",
+        "assessment_request_token_limit": "assessmentRequestTokenLimit",
         "doc_retrieval_enabled": "docRetrievalEnabled",
         "doc_context7_enabled": "docContext7Enabled",
         "doc_gitmcp_enabled": "docGitmcpEnabled",

@@ -323,8 +323,48 @@ def test_runtime_request_list_filters_errors_and_slow_requests_before_the_limit(
     everything = clickhouse.requests("pizza", "rev_test")
     assert "HAVING" not in captured[-1] and everything["outcome"] == "all"
 
+    exclusion = "NOT (route = '(unmatched)' AND ifNull(status_code, 0) = 404 AND span_status != 'Error')"
+    clickhouse.requests("pizza", "rev_test", hide_unmatched_404=True)
+    assert "HAVING " + exclusion + " ORDER BY timestamp DESC LIMIT 50" in captured[-1]
+
+    clickhouse.requests("pizza", "rev_test", "errors", hide_unmatched_404=True)
+    assert "HAVING (span_status = 'Error' OR status_code >= 500) AND " + exclusion in captured[-1]
+
+    clickhouse.requests("pizza", "rev_test", "slow", hide_unmatched_404=True)
+    assert "HAVING " + exclusion + ") AS requests" in captured[-1]
+    assert "WHERE requests.duration_ms >= slow_threshold_ms" in captured[-1]
+
     with pytest.raises(ValueError):
         clickhouse.requests("pizza", "rev_test", "1 OR 1=1")
+
+
+def test_runtime_request_endpoint_validates_and_forwards_unmatched_filter(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from telemetry import http
+
+    class Registry:
+        def get_by_revision_id(self, project_id, revision_id):
+            return {"revision_id": revision_id}
+
+    captured = []
+    monkeypatch.setattr(http, "authorize_internal", lambda _request: None)
+    monkeypatch.setattr(http, "get_registry", Registry)
+    monkeypatch.setattr(
+        ClickHouseRuntime, "requests",
+        lambda self, project_id, revision_id, outcome, **filters:
+            captured.append((outcome, filters)) or {"requests": []},
+    )
+    app = FastAPI()
+    app.include_router(http.runtime_router)
+    client = TestClient(app)
+    path = "/telemetry/runtime/projects/pizza/revisions/rev_" + "c" * 32 + "/requests"
+    assert client.get(path).status_code == 200
+    assert captured[-1] == ("all", {"hide_unmatched_404": False})
+    assert client.get(path + "?outcome=slow&hide_unmatched_404=true").status_code == 200
+    assert captured[-1] == ("slow", {"hide_unmatched_404": True})
+    assert client.get(path + "?hide_unmatched_404=invalid").status_code == 422
+    assert len(captured) == 2
 
 
 def test_runtime_request_detail_rejects_malformed_trace_id(monkeypatch):

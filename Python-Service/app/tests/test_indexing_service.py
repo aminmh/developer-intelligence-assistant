@@ -54,3 +54,4 @@ def test_parse_and_index_cleans_workspace_and_delegates(monkeypatch, tmp_path):
         {"snapshot": None, "vector_collection_name": None},
     )]
     assert not (tmp_path / "parse_job-2").exists()
+

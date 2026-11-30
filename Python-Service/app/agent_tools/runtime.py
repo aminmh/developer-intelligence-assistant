@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 from collections.abc import Iterator
 from typing import Any
@@ -22,6 +23,7 @@ from typing import Any
 from agent_tools.executor import execute_call
 from agent_tools.limits import RunBudget, ToolLimits, load_limits
 from agent_tools.registry import ToolRegistry
+from guardrails.injection import quote_data
 from agent_tools.types import EFFECT_READ_ONLY, USER_WORKFLOWS, ToolCallRejected, ToolContext, ToolDefinition
 
 logger = logging.getLogger(__name__)
@@ -165,7 +167,8 @@ class _ToolBridge:
             result = execute_call(definition, validated, self.context, self.limits, self.budget)
         except ToolCallRejected as exc:
             result = {"ok": False, "tool": name, "error": {"code": exc.code, "message": exc.message}, "duration_ms": 0}
-        return json.dumps(result, ensure_ascii=False)
+        # Tool results are project content: quoted as inert data for the model (prompt guardrails spec #8).
+        return quote_data(json.dumps(result, ensure_ascii=False), f"tool {name}")
 
     def tool(self, definition: ToolDefinition) -> Any:
         from langchain_core.tools import StructuredTool
@@ -184,9 +187,19 @@ class _ToolBridge:
         )
 
 
+_DATA_BLOCK = re.compile(r'\A<data source="[^"]*">\n(.*)\n</data>\Z', re.S)
+
+
+def _unquote(content: Any) -> str:
+    """The JSON inside a quoted tool result (or the content itself when it is not quoted)."""
+    text = content if isinstance(content, str) else ""
+    match = _DATA_BLOCK.match(text)
+    return match.group(1) if match else text
+
+
 def _summary(tool_message: Any) -> dict[str, Any]:
     try:
-        payload = json.loads(tool_message.content if isinstance(tool_message.content, str) else "")
+        payload = json.loads(_unquote(tool_message.content))
     except (TypeError, ValueError):
         payload = {}
     error = payload.get("error") if isinstance(payload, dict) else None

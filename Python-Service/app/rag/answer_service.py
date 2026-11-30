@@ -11,6 +11,13 @@ import json
 from collections.abc import Callable, Iterator
 from typing import Any
 
+from guardrails.injection import flag_instructions
+from guardrails.secrets import GuardrailError, Redaction, notice as secret_notice, redact_or_block
+
+
+def _notice_markdown(notice: str) -> str:
+    return f"> ⚠️ {notice}\n\n"
+
 
 class InvalidAnswerRequest(ValueError):
     """Raised when an answer request has no usable query."""
@@ -37,7 +44,7 @@ class AnswerService:
         self._rule_context = rule_context
 
     def answer(self, body: dict, trace_id: str | None = None, owner: str | None = None) -> dict:
-        query = self._query(body)
+        body, query, redaction = self._guarded(body)
         blocked = self._consent_block(body)
         if blocked is not None:
             response = self._response([], blocked, "off")
@@ -76,10 +83,14 @@ class AnswerService:
         response["tool_calls"] = generated.get("tool_calls") or []
         response["tools"] = tools
         response["revision"] = body.get("resolved_revision")
+        guard = self._guardrails(redaction, results)
+        response["guardrails"] = guard
+        if guard["notice"] and response.get("answer"):
+            response["answer"] = _notice_markdown(guard["notice"]) + response["answer"]
         return response
 
     def stream(self, body: dict, trace_id: str | None = None, owner: str | None = None) -> Iterator[str]:
-        query = self._query(body)
+        body, query, redaction = self._guarded(body)
         blocked = self._consent_block(body)
         if blocked is not None:
             yield f"data: {json.dumps({'type': 'done', **blocked, 'matches': [], 'business_rules': [], 'remote_source_blocked': True})}\n\n"
@@ -93,6 +104,13 @@ class AnswerService:
         from rag.answer import generate_answer_stream
 
         tool_context, tools = self._tools(body)
+        guard = self._guardrails(redaction, results)
+        notice = _notice_markdown(guard["notice"]) if guard["notice"] else ""
+        if guard["notice"] or guard["flagged_sources"]:
+            yield f"data: {json.dumps({'type': 'guardrail', **guard})}\n\n"
+        if notice:
+            # Shown first in any client, which appends deltas; ``done.answer`` repeats it.
+            yield f"data: {json.dumps({'type': 'delta', 'text': notice})}\n\n"
         try:
             for event in generate_answer_stream(
                 query,
@@ -111,6 +129,9 @@ class AnswerService:
                 run_meta=self._run_meta(body, results, rule_sources, tools, owner, trace_id),
             ):
                 if event.get("type") == "done":
+                    if notice and event.get("answer"):
+                        event["answer"] = notice + event["answer"]
+                    event["guardrails"] = guard
                     event["matches"] = self._matches(results, body.get("runtime_symbol_metrics"))
                     event["business_rules"] = rule_sources
                     event["tools"] = tools
@@ -180,6 +201,31 @@ class AnswerService:
         except Exception as exc:  # noqa: BLE001 — tools are optional; answer without them
             self._report_stream_error(exc)
             return None, {"available": False, "code": "error", "reason": "Code tools could not start."}
+
+    def _guarded(self, body: dict) -> tuple[dict, str, Redaction]:
+        """``(body, query, redaction)`` with secrets removed before retrieval or any model call.
+
+        Every downstream callback reads the returned body, so the raw query never reaches the
+        embedding provider, the model or the tools (prompt guardrails spec clause 1).
+        """
+        query = self._query(body)
+        try:
+            redaction = redact_or_block(query)
+        except GuardrailError as exc:
+            raise InvalidAnswerRequest(str(exc)) from exc
+        if redaction.redacted:
+            body = {**body, "query": redaction.text}
+        return body, redaction.text, redaction
+
+    @staticmethod
+    def _guardrails(redaction: Redaction, results: list) -> dict:
+        flagged = []
+        for index, result in enumerate(results):
+            payload = result.get("payload") or {}
+            patterns = flag_instructions(str(payload.get("code") or ""))
+            if patterns:
+                flagged.append({"index": index, "file": payload.get("file") or "", "patterns": patterns})
+        return {"redactions": redaction.summary(), "notice": secret_notice(redaction), "flagged_sources": flagged}
 
     def _query(self, body: dict) -> str:
         query = body.get("query", "")
@@ -257,6 +303,10 @@ class AnswerService:
                 },
                 "score": result.get("score", 0.0),
             }
+            flags = flag_instructions(str(payload.get("code") or ""))
+            if flags:
+                # Instruction-like text in repository content is shown, never silently trusted.
+                match["injection_flags"] = flags
             if symbol_id:
                 match["symbol_id"] = symbol_id
                 metric = runtime_metrics.get(symbol_id)

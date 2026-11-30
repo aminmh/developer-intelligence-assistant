@@ -46,6 +46,7 @@ def schema_from_analysis(profile: dict[str, Any], analysis_id: str) -> Schema:
             table["columns"].append({"id": _id(analysis_id, "column", name, col_name),
                                      "name": col_name, "type": column["type"],
                                      "nullable": column["nullable"], "default": column.get("default"),
+                                     "auto_increment": column.get("auto_increment"),
                                      "collation": column.get("collation"),
                                      "mysql_definition": column.get("mysql_definition")})
         primary = [item["id"] for item, raw_col in zip(table["columns"], columns) if raw_col.get("primary") is True]
