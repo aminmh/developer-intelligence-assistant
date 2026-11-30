@@ -170,6 +170,31 @@ def test_static_evidence_from_impact_and_contracts(tmp_path):
     assert report["coverage"] == "full"
 
 
+def test_static_evidence_keeps_sentry_fields():
+    # The impact engine flags changed and impacted symbols with recent Sentry issues; the report keeps them
+    # for the release gate's advisory runtime findings (@.archcore/release/release-readiness-gate.spec.md #11, F8).
+    errors = {"issues": 2, "events": 17, "last_seen": "2026-11-29T10:00:00Z", "issue_ids": ["41", "42"]}
+    raw = _impact_report()
+    raw["changed"][0]["sentry_errors"] = errors
+    raw["impacted"][0]["sentry_errors"] = {**errors, "issues": 1, "issue_ids": ["43"]}
+    raw["sentry"] = {"available": True, "window_days": 14, "symbols_with_errors": 2}
+    report = service.new_report("rc_1", "pizza", "rev_a", "rev_b")
+    service.static_evidence("pizza", "rev_a", "rev_b", report, impact=lambda *a: raw)
+    assert report["symbols"][0]["sentry_errors"] == errors
+    assert report["impacted"][0]["sentry_errors"]["issue_ids"] == ["43"]
+    assert report["sentry"] == {"available": True, "window_days": 14, "symbols_with_errors": 2}
+
+    # Sentry unreadable is stated, not dropped; no Sentry evidence at all adds nothing.
+    raw = _impact_report()
+    raw["sentry"] = {"available": False}
+    report = service.new_report("rc_2", "pizza", "rev_a", "rev_b")
+    service.static_evidence("pizza", "rev_a", "rev_b", report, impact=lambda *a: raw)
+    assert report["sentry"] == {"available": False} and "sentry_errors" not in report["symbols"][0]
+    report = service.new_report("rc_3", "pizza", "rev_a", "rev_b")
+    service.static_evidence("pizza", "rev_a", "rev_b", report, impact=lambda *a: _impact_report())
+    assert "sentry" not in report and "sentry_errors" not in report["impacted"][0]
+
+
 def test_static_evidence_unavailable_impact_gives_no_unchanged_verdict(tmp_path):
     store = RegressionStore(tmp_path / "r.sqlite")
     registry = Registry()

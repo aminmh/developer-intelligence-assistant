@@ -546,6 +546,51 @@
       "source": "code-quality/semgrep-ce-is-a-shared-engine-across-sections.adr.md",
       "target": "code-quality/bundled-security-rules-are-redistributable.adr.md",
       "type": "depends_on"
+    },
+    {
+      "source": "release/release-readiness-gate.spec.md",
+      "target": "release/release-gate-blocks-only-on-confirmed-findings.adr.md",
+      "type": "implements"
+    },
+    {
+      "source": "release/implement-release-readiness-gate.plan.md",
+      "target": "release/release-readiness-gate.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "release/release-readiness-gate.spec.md",
+      "target": "regression/regression-check.spec.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "release/release-readiness-gate.spec.md",
+      "target": "frontend-assist/ide-tokens-are-personal-read-only-bearer-tokens.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "release/release-readiness-gate.spec.md",
+      "target": "runtime-telemetry/sentry-runtime-evidence.spec.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "release/implement-release-readiness-gate.plan.md",
+      "target": "regression/implement-regression-check.plan.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "release/implement-release-readiness-gate.plan.md",
+      "target": "runs/analysis-run-store.plan.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "release/release-gate-blocks-only-on-confirmed-findings.adr.md",
+      "target": "regression/developer-runs-targets-app-only-sends-http.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "release/release-gate-blocks-only-on-confirmed-findings.adr.md",
+      "target": "platform/organization-platform-later.plan.md",
+      "type": "related"
     }
   ]
 }

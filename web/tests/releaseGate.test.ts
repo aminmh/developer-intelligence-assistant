@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { acceptanceBody, gatePath, groupFindings, outcomeView, shouldPoll, type GateFinding } from '../src/utils/releaseGate';
+
+const SHA = 'b'.repeat(40);
+
+const finding = (id: string, effect: GateFinding['effect'], acceptance: GateFinding['acceptance'] = null): GateFinding => ({
+  finding_id: id, category: 'replay', severity: 'high', confidence: 'confirmed', effect, summary: id, evidence: [], acceptance,
+});
+
+test('the gate request names exact commits and an environment', () => {
+  assert.equal(gatePath('shop', { candidate: SHA, environment: 'production' }),
+    `/api/release/projects/shop/gate?candidate=${SHA}&environment=production`);
+  assert.equal(gatePath('shop', { candidate: ` ${SHA} `, environment: 'staging', baseline: 'a'.repeat(40) }),
+    `/api/release/projects/shop/gate?candidate=${SHA}&environment=staging&baseline=${'a'.repeat(40)}`);
+  for (const bad of [{ candidate: 'main', environment: 'production' }, { candidate: SHA, environment: 'prod env' },
+    { candidate: SHA, environment: 'production', baseline: 'HEAD' }, { candidate: SHA.toUpperCase(), environment: 'production' }]) {
+    assert.throws(() => gatePath('shop', bad), /commit|environment/i);
+  }
+});
+
+test('every outcome reads as what a release may do, and incomplete names its cause', () => {
+  assert.equal(outcomeView({ outcome: 'pass', reason: 'no_blocking_findings' }).tone, 'good');
+  assert.equal(outcomeView({ outcome: 'block', reason: 'blocking_findings' }).tone, 'bad');
+  assert.equal(outcomeView({ outcome: 'conditional', reason: 'awaiting_acceptance' }).tone, 'warn');
+  const incomplete = outcomeView({ outcome: 'incomplete', reason: 'baseline_ambiguous' });
+  assert.equal(incomplete.tone, 'unknown');
+  assert.match(incomplete.detail, /more than one commit/i);
+  assert.match(outcomeView({ outcome: 'incomplete', reason: 'something_new' }).detail, /something_new/);
+  assert.notEqual(outcomeView({ outcome: 'incomplete', reason: 'check_failed' }).tone, 'good', 'incomplete is never a pass');
+});
+
+test('findings group by what a person can do about them', () => {
+  const accepted = { user: 'alice', reason: 'Reviewed.', expires_at: '2026-12-14T00:00:00Z', created_at: '', finding_id: 'r2', check_id: 'rc_1' };
+  const groups = groupFindings([finding('b1', 'blocks'), finding('r1', 'needs_acceptance'), finding('r2', 'needs_acceptance', accepted),
+    finding('a1', 'advisory')]);
+  assert.deepEqual(groups.blocks.map((f) => f.finding_id), ['b1']);
+  assert.deepEqual(groups.pending.map((f) => f.finding_id), ['r1']);
+  assert.deepEqual(groups.accepted.map((f) => f.finding_id), ['r2']);
+  assert.deepEqual(groups.advisory.map((f) => f.finding_id), ['a1']);
+});
+
+test('only a running or just-started check is polled', () => {
+  assert.equal(shouldPoll({ outcome: 'incomplete', reason: 'check_running' }), true);
+  for (const reason of ['check_missing', 'check_failed', 'baseline_unknown', 'check_busy']) {
+    assert.equal(shouldPoll({ outcome: 'incomplete', reason }), false);
+  }
+  assert.equal(shouldPoll({ outcome: 'pass', reason: 'accepted' }), false);
+});
+
+test('an acceptance needs a reason and an expiry the service accepts', () => {
+  assert.deepEqual(acceptanceBody('rc_1', 'fnd_1', '  Rounding is intended. ', 14),
+    { check_id: 'rc_1', finding_id: 'fnd_1', reason: 'Rounding is intended.', days: 14 });
+  assert.throws(() => acceptanceBody('rc_1', 'fnd_1', '   ', 14), /reason/i);
+  assert.throws(() => acceptanceBody('rc_1', 'fnd_1', 'x'.repeat(501), 14), /reason/i);
+  assert.throws(() => acceptanceBody('rc_1', 'fnd_1', 'ok', 0), /days/i);
+  assert.throws(() => acceptanceBody('rc_1', 'fnd_1', 'ok', 91), /days/i);
+  assert.throws(() => acceptanceBody('rc_1', 'fnd_1', 'ok', 1.5), /days/i);
+});
