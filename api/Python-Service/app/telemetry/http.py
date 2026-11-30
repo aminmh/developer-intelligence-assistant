@@ -613,6 +613,22 @@ async def upload(project_id: str, commit_sha: str, request: Request) -> dict:
     return result
 
 
+@router.put("/{project_id}/snapshots/{commit_sha}/contracts/{source_ref}")
+async def upload_generated_contract(project_id: str, commit_sha: str, source_ref: str, request: Request) -> dict:
+    """A contract document the project generated for this commit (CI or the index hook), with the upload token."""
+    check_request(request, project_id, commit_sha)
+    data = bytearray()
+    async for block in request.stream():
+        if len(data) + len(block) > 10 * 1024 * 1024:
+            raise HTTPException(413, "The contract document exceeds 10 MB")
+        data.extend(block)
+    from api_contracts.service import ContractInputError, contract_service
+    try:
+        return await run_in_threadpool(contract_service.receive_generated, project_id, source_ref, commit_sha, bytes(data))
+    except ContractInputError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 def _host_scopes() -> dict:
     try:
         value = json.loads(os.environ.get("TELEMETRY_HOST_SCOPES", "{}"))

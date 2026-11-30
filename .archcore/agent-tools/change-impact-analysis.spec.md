@@ -33,6 +33,7 @@ Not covered: building the graph (@.archcore/agent-tools/language-servers-feed-th
 3. WHEN the input is symbol names, the impact service MUST resolve each name by FQN, then by name, on the selected revision.
 4. WHEN a symbol name matches more than one definition, the impact service MUST treat every match as changed and report the ambiguity.
 5. WHEN the input is a base revision, the impact service MUST mark symbols added, removed, or with a different body hash as changed.
+5a. WHEN a file's changed lines fall outside every definition in it, such as properties, attributes or constants, the impact service MUST also mark the owning type (`Class` of `Class::member`) as changed.
 6. WHEN changed symbols are known, the impact service MUST walk caller, reference, implementation and runtime-caller edges upstream breadth-first.
 7. WHEN the walk reaches a symbol, the impact service MUST record its depth and one shortest `via` path back to a changed symbol.
 8. WHEN several edges reach the same symbol at one depth, the impact service MUST keep the edge in origin order `scip`, `lsp`, parser, `runtime`.
@@ -104,6 +105,7 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 
 ## Clarifications
 
+- 2026-11-29: clause 5a was added. Definitions cover functions and methods only, so an edit to a property's attribute (for example a serialization group on skiplanner-api's `Admin` entity) marked nothing as changed. Contract change alerts (@api/Python-Service/app/api_contracts/ai_drift.py) use the base-revision input.
 - 2026-11-22 (review): Surface brought up to the implemented report, the shared service, the web proxy and producer coverage; the commit-sha constraint added after the live pizza-builder run found that uploads without a commit cannot use diff or revision-pair input.
 - 2026-11-22: the user chose an agent tool plus one HTTP route; no UI in this scope.
 - 2026-11-22: the user chose all three inputs: unified diff, symbol names, and a pair of indexed revisions.

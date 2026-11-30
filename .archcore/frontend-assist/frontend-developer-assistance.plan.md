@@ -112,6 +112,36 @@ Built 2026-11-21. Spec: @.archcore/frontend-assist/contract-change-notifications
 36. Store change events and push them to consumers. — @api/Python-Service/app/api_contracts/store.py, @api/Python-Service/app/api_contracts/events.py
 37. Add IDE tokens and `/api/ide` routes. — @web/src/server/ideRoutes.ts, @web/src/server/oidcAuth.ts, @web/src/components/config/IdeTokensCard.vue
 38. Build the VS Code extension. — @ide/vscode/
+39. Read ng-openapi-gen `RequestBuilder` services and class-field addresses in the UI map (2026-11-29; skiplanner-web HEAD: 363 of 383 operations linked, was 0). — @api/Python-Service/app/projects/frontend/ui_map.py
+40. Issue teammate tokens and expose only the IDE API through a gateway (2026-11-29). — @web/scripts/ide-gateway.mjs, @.archcore/frontend-assist/only-the-ide-api-is-exposed-through-a-gateway.adr.md
+
+### Phase 8: Who changed what, automatic triggers, drafts, and the reverse direction
+
+Built on 2026-11-29 after the user reviewed a ChatGPT design discussion and chose these four pieces:
+- Git hooks and a GitLab webhook (skiplanner-api lives on a self-hosted GitLab);
+- drafts shown to the author first, then shared on request;
+- usage events for providers;
+- frp in place of the Cloudflare tunnel.
+
+The rules are clauses 18–38 of @.archcore/frontend-assist/contract-change-notifications.spec.md.
+
+Verified by unit tests (Python in Docker, web, and the extension). The live checks are recorded in this plan's Clarifications.
+
+41. Record commit author, branch and time on revisions and store them as each event's origin. — @api/Python-Service/app/telemetry/commit_meta.py, @scripts/commit-meta.py, @api/Python-Service/app/api_contracts/service.py
+42. Index each commit from Git hooks (`just install-index-hook`), with `index=now` skipping the deployment gate. — @scripts/index-hook.sh, @scripts/index-commit.sh
+43. Add the GitLab push webhook and let the gateway forward it. — @web/src/server/gitWebhookRoutes.ts, @web/scripts/ide-gateway.mjs
+44. Send usage events (consumer changes) to providers. — @api/Python-Service/app/api_contracts/usage_drift.py
+45. Add draft preview and sharing for operators. — the draft routes in @web/src/server/ideRoutes.ts, @ide/vscode/src/drafts.ts
+46. Add a self-hosted frp tunnel option. — @deploy/frp/, @scripts/ide-tunnel-frp.sh
+
+### Phase 9: Keeping contracts accurate
+
+Built on 2026-11-30, after the user asked about projects with no committed OpenAPI file, contracts that lag their code, branches, and stale call sites. The user chose to start with branch-aware versions, then do the other three, one commit each. The rules are clauses 39–63 of @.archcore/frontend-assist/contract-change-notifications.spec.md.
+
+47. Make contract versions branch-aware: a tracked branch per contract, lanes for other branches, and branch events that are listed but not pushed. — @api/Python-Service/app/api_contracts/store.py, @api/Python-Service/app/api_contracts/service.py
+48. Add contracts generated per commit by the project's own tool, uploaded by CI or the commit hook. — `generated` sources, @scripts/upload-contract.py, @scripts/index-commit.sh
+49. Tell providers when their contract falls behind their code, and have the AI propose the matching OpenAPI fragment. — `propose_contract_patch`, @ide/vscode/src/extension.ts
+50. Add freshness notes for call sites and generated clients. — `call_sites_from`, the client manifest in @ide/vscode/src/model.ts
 
 ## Acceptance Criteria
 
@@ -135,5 +165,15 @@ Built 2026-11-21. Spec: @.archcore/frontend-assist/contract-change-notifications
 
 ## Clarifications
 
+- 2026-11-29: at the user's request, code drift no longer uses framework-specific response rules. A Symfony serialization-group detector was built, then removed again.
+  - Changed code now reaches operations through the language-neutral symbol graph, plus handlers that share a rare identifier with the changed lines. The AI model then judges each candidate operation against its contract (@api/Python-Service/app/api_contracts/ai_drift.py).
+  - AI findings are capped at `risky`. When the model can't run, a plain `code_behind_operation_changed` warning is recorded instead.
+  - Verified on skiplanner-api commit `6166dda`, which removed `Admin.id` from the `LANDLORD_ADMIN_INDEX` group. There were 12 candidate operations; the model flagged only `GET /api/landlord/admins/`, at 0.9 confidence, and the alert reached the skiplanner-web extension.
+- 2026-11-29: the Symfony route reader in @api/Python-Service/app/projects/backend_routes.py now understands three more things:
+  - the `prefix` of YAML imports of controller folders (`resource: {path: ../src/Controller/Landlord/}`, `type: attribute`, `prefix: /api/landlord`);
+  - route paths written as class constants, including ones inherited from a parent class (`self::API_ID_ROUTE`, `parent::`, joined with `.`);
+  - inline requirements and defaults in placeholders (`{id<\d+>}` becomes `{id}`).
+
+  Routes whose path is built at run time are skipped rather than guessed. On skiplanner-api, contract operations matched to a route went from 3 to 369 of 383, so code drift (task 35) now covers almost all of them. The 14 still unmatched come from a vendor bundle, plus contracts that declare both `/x` and `/x/`. A composite Neo4j index on `Symbol(collection, symbol_id)` (@api/Python-Service/app/inspection/graph.py) took runtime aggregation lookups from about 30 ms per row to an index seek.
 - 2026-11-23: committed locally on `feature/agent-code-tools`, split from other uncommitted work. In **api**, aa10243 holds the `api_contracts` package, `projects/frontend`, the frontend plugin, contract and frontend tools and routers, front-end checks, browser telemetry, JS/TS template chunks and their tests. It leaves out data admin, the assessment budget message and the runtime `hide_unmatched_404` filter. On a clean copy of the staged tree the suite had the same 37 failures as HEAD, with 128 more tests passing. In **web**, d9e45ef holds the UI map, the API contracts tab, IDE tokens, the global-administrator list (`authIsGlobalAdmin` everywhere; the user chose to include it because the new routes use it) and the shared toast stack the new components report through. It leaves out data admin, runtime schema loading, the assessment token limit, upload identity editing and file index status. Its staged tree passed `tsc`, 100 of 100 tests (HEAD: 77), and both builds. Not pushed; GitHub already carries this work.
 - 2026-11-22: Laravel routes in @api/Python-Service/app/projects/backend_routes.py now come from the Laravel plugin's PHP facts (`routes_from_facts.provide_routes`), so `use … as Alias` controller imports resolve to the real class; the regex reader (`parse_routes_from_source`) remains only as a fallback when facts cannot be exported, and `Route::view`/`redirect` stay skipped. Found by the change impact evaluation on pizza-builder, whose `routes/api.php` imports admin controllers under aliases (@.archcore/agent-tools/implement-change-impact-analysis.plan.md, T19). The `withRouting` test fixture became a valid Laravel 11 `bootstrap/app.php`. Uncommitted, with this plan's other files.

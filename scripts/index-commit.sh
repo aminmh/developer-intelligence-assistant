@@ -2,16 +2,24 @@
 # Index a checkout's committed HEAD at once (any language), with who committed it and on which branch.
 # Run by the Git hooks that `just install-index-hook` writes; safe to run by hand. Never prompts.
 #
-# Usage: index-commit.sh --project-path PATH --project-id ID
+# Usage: index-commit.sh --project-path PATH --project-id ID [--contract-cmd CMD --contract-source NAME]
+#
+# --contract-cmd runs the project's own OpenAPI generator in the checkout (for example
+# `bin/console nelmio:apidoc:dump --format=yaml`) and uploads what it prints as the generated contract NAME for this
+# commit. It runs only when the working tree is clean, so the document matches the commit exactly.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 project_path=''
 project_id=''
+contract_cmd=''
+contract_source=''
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --project-path) project_path="${2:?}"; shift 2 ;;
     --project-id) project_id="${2:?}"; shift 2 ;;
+    --contract-cmd) contract_cmd="${2:?}"; shift 2 ;;
+    --contract-source) contract_source="${2:?}"; shift 2 ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -53,3 +61,15 @@ git -C "$repo_root" archive --format=tar "$commit_sha" \
       python -c "$(cat "$ROOT_DIR/scripts/upload-php-source-snapshot.py")" "$project_id" "$commit_sha" --index-now --no-wait)
 # Indexing continues in the API; the hook does not wait for it.
 log 'Uploaded; indexing continues in Developer Assistant.'
+
+if [[ -n "$contract_cmd" && -n "$contract_source" ]]; then
+  if [[ -n "$(git -C "$repo_root" status --porcelain --untracked-files=no)" ]]; then
+    log "Uncommitted changes in the checkout: the contract was not generated, so it cannot differ from the commit."
+  elif ! document="$(cd "$repo_root" && bash -c "$contract_cmd" 2>>"$(git -C "$repo_root" rev-parse --absolute-git-dir)/developer-assistant-index.log")"; then
+    log "The contract command failed: $contract_cmd"
+  else
+    state="$(printf '%s' "$document" | (cd "$ROOT_DIR/api" && docker compose exec -T python-api \
+      python -c "$(cat "$ROOT_DIR/scripts/upload-contract.py")" "$project_id" "$commit_sha" "$contract_source"))" \
+      && log "Generated contract '$contract_source': $state" || log "The generated contract could not be uploaded."
+  fi
+fi

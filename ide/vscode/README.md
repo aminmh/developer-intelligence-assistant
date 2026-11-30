@@ -43,7 +43,7 @@ Run `just ide-gateway`, which exposes only the IDE API. Then publish it with one
 - a Cloudflare quick tunnel;
 - your own frp server, using `deploy/frp/` and `just ide-tunnel-frp`.
 
-Give outside developers a teammate token, and set `developerAssistant.serverUrl` to the public address. The full walkthrough is in the wiki: [API Change Alerts in VS Code](https://github.com/aminmh/developer-intelligence-assistant/wiki/API-Change-Alerts-in-VS-Code) (source: `docs/github-wiki/`). Draft checks send the whole contract file, so they work on the local network: the gateway caps requests at 64 KB.
+Give outside developers a teammate token, and set `developerAssistant.serverUrl` to the public address. The full walkthrough is in the user guide: [API change alerts in VS Code](https://aminmh.github.io/developer-intelligence-assistant/api-change-alerts.html). Draft checks send the whole contract file, so they work on the local network: the gateway caps requests at 64 KB.
 
 ## Develop
 

@@ -215,7 +215,7 @@ def test_event_is_recorded_for_a_new_version_only(service):
 
 def test_push_reaches_following_consumers_only(service, monkeypatch):
     pushed = []
-    monkeypatch.setattr(change_events, "publish_change", lambda event, projects: pushed.append((event, set(projects))))
+    monkeypatch.setattr(change_events, "publish_change", lambda event, projects, roles=None: pushed.append((event, set(projects))))
     source = service.store.create_source("backend", "upload", "Pets", {})
     first = upload(service, source["source_id"], contract())
     service.store.attach(source["source_id"], "web", "consumer")
@@ -248,7 +248,7 @@ def test_event_detail_points_at_consumer_calls(service):
 
 def test_code_drift_event_after_a_provider_revision(service, monkeypatch):
     pushed = []
-    monkeypatch.setattr(change_events, "publish_change", lambda event, projects: pushed.append(set(projects)))
+    monkeypatch.setattr(change_events, "publish_change", lambda event, projects, roles=None: pushed.append(set(projects)))
     source = service.store.create_source("backend", "upload", "Pets", {})
     upload(service, source["source_id"], contract())
     service.store.attach(source["source_id"], "backend", "provider")
@@ -264,7 +264,7 @@ def test_code_drift_event_after_a_provider_revision(service, monkeypatch):
                                        routes_loader=lambda project, revision: loaded[revision])
     assert len(events) == 1 and events[0]["kind"] == "code"
     assert events[0]["from_revision_id"] == "rev_1" and events[0]["to_revision_id"] == "rev_2"
-    assert pushed == [{"web"}]
+    assert pushed == [{"web", "backend"}]          # consumers, and the provider whose contract is now behind its code
     assert service.events_for_project("web")["events"][0]["headline"][0]["code"] == "route_removed_in_code"
 
 
