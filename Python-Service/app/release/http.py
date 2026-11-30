@@ -113,3 +113,62 @@ async def get_release_gate(project_id: str, request: Request, candidate: str, en
                                        user_id=user_id, can_start=can_start)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+# --- recorded baselines and acceptances (clauses 16, 20) ---------------------------------------------
+# The web server lets only operators and admins in a browser session reach these (F6).
+
+async def _json_body(request: Request) -> dict[str, Any]:
+    from regression.http import _body
+
+    return await _body(request, limit=64 * 1024)
+
+
+@router.put("/projects/{project_id}/release-baselines/{environment}",
+            summary="Record the commit that runs in an environment")
+async def put_release_baseline(project_id: str, environment: str, request: Request) -> dict[str, Any]:
+    user_id = _authorize(request, project_id)
+    body = await _json_body(request)
+    try:
+        return _release_store().record_baseline(project_id, environment, body.get("commit_sha"), user=user_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+def accept_finding(project_id: str, body: dict[str, Any], *, user_id: str) -> dict[str, Any]:
+    """Accept one ``needs_acceptance`` finding of a finished check; a block is never accepted."""
+    from regression.store import CheckNotFound
+
+    from release.gate import NEEDS_ACCEPTANCE, findings_from_report
+
+    check_id, finding_id = body.get("check_id"), body.get("finding_id")
+    if not isinstance(check_id, str) or not isinstance(finding_id, str):
+        raise HTTPException(422, "Name the check_id and finding_id to accept.")
+    try:
+        check = _regression_store().get(project_id, check_id)
+    except CheckNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    if check["state"] != "done":
+        raise HTTPException(409, "Only findings of a finished check can be accepted.")
+    finding = next((f for f in findings_from_report(check["report"]) if f["finding_id"] == finding_id), None)
+    if finding is None:
+        raise HTTPException(404, "The finding does not exist on this check.")
+    if finding["effect"] != NEEDS_ACCEPTANCE:
+        raise HTTPException(409, f"A finding with effect {finding['effect']} cannot be accepted.")
+    days = body.get("days", 14)
+    if not isinstance(days, int) or isinstance(days, bool):
+        raise HTTPException(422, "days must be a whole number.")
+    try:
+        return _release_store().accept(project_id, check_id, finding_id, user=user_id,
+                                       reason=body.get("reason") if isinstance(body.get("reason"), str) else "",
+                                       days=days)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/release-gate/acceptances", status_code=201,
+             summary="Accept a finding that needs acceptance, with a reason and an expiry")
+async def post_release_acceptance(project_id: str, request: Request) -> dict[str, Any]:
+    user_id = _authorize(request, project_id)
+    body = await _json_body(request)
+    return await run_in_threadpool(accept_finding, project_id, body, user_id=user_id)

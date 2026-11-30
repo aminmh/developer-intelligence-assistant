@@ -351,3 +351,52 @@ def test_reuses_or_starts_static_check(gate_client):
     # Reading again while it runs reuses that check instead of starting another.
     again = _read(client, SHA_OTHER, can_start=True).json()
     assert (again["check_id"], len(started)) == (gate["check_id"], 1)
+
+
+# --- baseline and acceptance routes (T7) -------------------------------------------------------------
+
+def test_baseline_and_acceptance_routes(gate_client):
+    from release import http
+
+    client, checks, _ = gate_client
+    releases = http._release_store()
+
+    # Clause 20 over HTTP: the caller's identity is the recording user.
+    response = client.put("/projects/pizza/release-baselines/production", json={"commit_sha": SHA_CANDIDATE},
+                          headers=HEADERS)
+    assert response.status_code == 200
+    assert (response.json()["commit_sha"], response.json()["user"]) == (SHA_CANDIDATE, "u1")
+    assert releases.baseline("pizza", "production")["commit_sha"] == SHA_CANDIDATE
+    for env, body in (("prod env", {"commit_sha": SHA_BASE}), ("production", {"commit_sha": "main"}),
+                      ("production", {})):
+        assert client.put(f"/projects/pizza/release-baselines/{env}", json=body, headers=HEADERS).status_code == 422
+    assert client.put("/projects/pizza/release-baselines/production", json={"commit_sha": SHA_BASE}).status_code == 401
+
+    # Clause 16 over HTTP: accept a needs_acceptance finding of a finished check.
+    done = checks.create("pizza", REV[SHA_BASE], REV[SHA_CANDIDATE], "u1")
+    report = _replayed(_report())
+    report.update(check_id=done["check_id"])
+    checks.save("pizza", done["check_id"], state="done", report=report)
+    findings = findings_from_report(report)
+    risky = next(f for f in findings if f["effect"] == "needs_acceptance")
+    blocker = next(f for f in findings if f["effect"] == "blocks")
+    advisory = next(f for f in findings if f["effect"] == "advisory")
+
+    def accept(**body):
+        return client.post("/projects/pizza/release-gate/acceptances", headers=HEADERS,
+                           json={"check_id": done["check_id"], "reason": "Reviewed with the API owner.", **body})
+
+    response = accept(finding_id=risky["finding_id"], days=7)
+    assert response.status_code == 201
+    accepted = response.json()
+    assert (accepted["finding_id"], accepted["user"], accepted["check_id"]) == (risky["finding_id"], "u1",
+                                                                               done["check_id"])
+    assert releases.acceptance("pizza", done["check_id"], risky["finding_id"]) is not None
+
+    # Only a finding that needs acceptance can be accepted; a block is never lifted by a person.
+    assert accept(finding_id=blocker["finding_id"]).status_code == 409
+    assert accept(finding_id=advisory["finding_id"]).status_code == 409
+    assert accept(finding_id="fnd_" + "0" * 24).status_code == 404
+    assert accept(finding_id=risky["finding_id"], check_id="rc_missing").status_code == 404
+    assert accept(finding_id=risky["finding_id"], reason="").status_code == 422
+    assert accept(finding_id=risky["finding_id"], days=365).status_code == 422
