@@ -213,6 +213,30 @@ FRAMEWORK_TABLES = frozenset({
 FRAMEWORK_TABLE_PREFIXES = ("telescope_", "pulse_", "horizon_")
 
 
+MAX_QUERY_SHAPE_CHARS = 1000
+MAX_GROUP_SHAPES = 5
+_SHAPE_LITERAL = re.compile(r"'|\d{6,}")
+_SHAPE_HASH = re.compile(r"[0-9a-f]{16,64}")
+
+
+def query_shape(value) -> str | None:
+    """A stored normalized statement (literals replaced by ?), checked again on read.
+
+    A value that is too long or still looks like it holds a literal is dropped, so a bad
+    write can never reach the response or a model prompt.
+    """
+    if not isinstance(value, str):
+        return None
+    shape = " ".join(value.split())
+    if not shape or len(shape) > MAX_QUERY_SHAPE_CHARS or _SHAPE_LITERAL.search(shape):
+        return None
+    return shape
+
+
+def query_shape_hash(value) -> str | None:
+    return value if isinstance(value, str) and _SHAPE_HASH.fullmatch(value) else None
+
+
 def _is_framework_table(table_id: str) -> bool:
     name = str(table_id).rsplit(".", 1)[-1].rsplit(":", 1)[-1].lower()
     return name in FRAMEWORK_TABLES or name.startswith(FRAMEWORK_TABLE_PREFIXES)
@@ -257,7 +281,11 @@ def _database_summary(calls: list[dict], request_duration_ms) -> dict:
                 "total_ms": 0.0,
                 "max_ms": 0.0,
                 "span_ids": [],
+                "shapes": [],
             }
+        shape = call.get("shape")
+        if shape and shape not in group["shapes"] and len(group["shapes"]) < MAX_GROUP_SHAPES:
+            group["shapes"].append(shape)
         duration = ms(call.get("duration_ms"))
         group["count"] += 1
         group["total_ms"] += duration
@@ -541,6 +569,8 @@ class ClickHouseRuntime:
                 "SpanAttributes['db.system.name'] AS db_system, SpanAttributes['db.namespace'] AS db_namespace, "
                 "SpanAttributes['db.operation.name'] AS db_operation, "
                 "SpanAttributes['indexer.table_ids'] AS table_ids, "
+                "SpanAttributes['indexer.db.shape'] AS db_shape, "
+                "SpanAttributes['indexer.db.shape_hash'] AS db_shape_hash, "
                 "SpanAttributes['indexer.symbol_id'] AS symbol_id, "
                 "SpanAttributes['indexer.caller.symbol_id'] AS caller_symbol_id, "
                 "toInt64OrNull(SpanAttributes['indexer.php.cpu_time_us']) AS php_cpu_time_us, "
@@ -611,6 +641,8 @@ class ClickHouseRuntime:
                 "db_namespace": str(row.get("db_namespace", "")) or None,
                 "operation": operation or None,
                 "table_ids": tables,
+                "shape": query_shape(row.get("db_shape")),
+                "shape_hash": query_shape_hash(row.get("db_shape_hash")),
                 "symbol_id": str(row.get("symbol_id", "")) or None,
                 "caller_symbol_id": str(row.get("caller_symbol_id", "")) or None,
                 "span_status": str(row.get("span_status", "")),

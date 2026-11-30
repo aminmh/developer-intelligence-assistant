@@ -18,7 +18,7 @@ import { toast, toastMessage } from '../composables/useToasts';
 import RuleLinksPanel from './code-quality/RuleLinksPanel.vue';
 import RuleImpactResults from './code-quality/RuleImpactResults.vue';
 import { ruleKnowledgePath, ruleRequest, type ImpactResult } from './code-quality/ruleKnowledge';
-import type { RuntimeAnalysisFinding, RuntimeDatabaseCall, RuntimeDatabaseGroup, RuntimeDatabaseSummary, RuntimeDiffPreview, RuntimeProjectRecord, RuntimeRequest, RuntimeRequestAnalysis, RuntimeRequestDetail, RuntimeSnapshotData } from '../types';
+import type { RuntimeAnalysisFinding, RuntimeDatabaseCall, RuntimeDatabaseGroup, RuntimeDatabaseSummary, RuntimeDiffPreview, RuntimeIndexAnalysis, RuntimeProjectRecord, RuntimeRequest, RuntimeRequestAnalysis, RuntimeRequestDetail, RuntimeSnapshotData } from '../types';
 
 const props = defineProps<{ useRemote: boolean }>();
 const runtimePageUrl = window.location.href;
@@ -62,6 +62,9 @@ const requestDetailErrors = ref<Record<string, string>>({});
 const requestAnalyses = ref<Record<string, RuntimeRequestAnalysis>>({});
 const analysisLoading = ref<Record<string, boolean>>({});
 const analysisErrors = ref<Record<string, string>>({});
+const indexAnalyses = ref<Record<string, RuntimeIndexAnalysis>>({});
+const indexLoading = ref<Record<string, boolean>>({});
+const indexErrors = ref<Record<string, string>>({});
 const selectedFindings = ref<Record<string, string>>({});
 const diffPreviews = ref<Record<string, RuntimeDiffPreview | undefined>>({});
 const diffLoading = ref<Record<string, boolean>>({});
@@ -201,6 +204,9 @@ const loadDetail = async () => {
     diffPreviews.value = {};
     diffLoading.value = {};
     diffErrors.value = {};
+    indexAnalyses.value = {};
+    indexLoading.value = {};
+    indexErrors.value = {};
     requestListLoading.value = false;
     loadingDetail.value = false;
     return;
@@ -228,6 +234,9 @@ const loadDetail = async () => {
     diffPreviews.value = {};
     diffLoading.value = {};
     diffErrors.value = {};
+    indexAnalyses.value = {};
+    indexLoading.value = {};
+    indexErrors.value = {};
   }
   try {
     const { project_id, commit_sha, revision_id } = selected.value;
@@ -338,6 +347,37 @@ const analyzeRequest = async (traceId: string, retry = false) => {
   } finally {
     if (selected.value?.key === current.key) analysisLoading.value = { ...analysisLoading.value, [key]: false };
   }
+};
+
+const analyzeIndexes = async (traceId: string, retry = false) => {
+  const current = selected.value;
+  if (!current?.revision_id) return;
+  const key = requestAnalysisKey(traceId);
+  if (indexLoading.value[key]) return;
+  if (indexAnalyses.value[key] && !retry) return;
+  indexLoading.value = { ...indexLoading.value, [key]: true };
+  indexErrors.value = { ...indexErrors.value, [key]: '' };
+  try {
+    const path = `/api/runtime/projects/${encodeURIComponent(current.project_id)}/revisions/${encodeURIComponent(current.revision_id)}/requests/${encodeURIComponent(traceId)}/analysis/indexes`;
+    const response = await makeRequest(path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: props.useRemote ? 'remote' : 'local' }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || 'Index analysis failed. Retry the request.');
+    if (selected.value?.key === current.key) indexAnalyses.value = { ...indexAnalyses.value, [key]: data };
+  } catch (cause: any) {
+    if (selected.value?.key === current.key) indexErrors.value = { ...indexErrors.value, [key]: cause?.message || 'Index analysis failed. Retry the request.' };
+  } finally {
+    if (selected.value?.key === current.key) indexLoading.value = { ...indexLoading.value, [key]: false };
+  }
+};
+
+const indexStatusLabel: Record<string, string> = {
+  missing_index: 'Missing index',
+  suboptimal_index: 'Index could be better',
+  redundant_index: 'Redundant index',
+  index_used: 'Index covers it',
 };
 
 const selectFinding = (traceId: string, finding: RuntimeAnalysisFinding) => {
@@ -1215,9 +1255,35 @@ const setupBannerTone = computed(() => (setupState.value === 'error' ? 'bad' : s
                             </template>
                           </section>
 
+                          <section class="rt-ai-box" :aria-label="`AI index review for ${request.method} ${request.route}`">
+                            <div class="rt-sec-head">
+                              <h3 class="rt-h rt-m0"><Sparkles aria-hidden="true" />Index review</h3>
+                              <button type="button" class="rt-btn rt-btn-sm rt-push" data-variant="ai" :disabled="indexLoading[requestAnalysisKey(request.trace_id)]" @click="analyzeIndexes(request.trace_id, Boolean(indexAnalyses[requestAnalysisKey(request.trace_id)]))">
+                                {{ indexLoading[requestAnalysisKey(request.trace_id)] ? 'Reviewing…' : indexAnalyses[requestAnalysisKey(request.trace_id)] ? 'Review again' : 'Analyze indexes' }}
+                              </button>
+                            </div>
+                            <p v-if="!indexAnalyses[requestAnalysisKey(request.trace_id)]" class="rt-hint">Sends query shapes (statements with literal values replaced by ?), the tables' columns and indexes from your saved database schema, timings and matching source excerpts to the {{ props.useRemote ? 'remote' : 'local' }} chat provider. Raw SQL, bound values and request data are never sent. Suggestions are AI inference, not run against your database.</p>
+                            <p v-if="indexErrors[requestAnalysisKey(request.trace_id)]" role="alert" class="rt-note" data-tone="bad">{{ indexErrors[requestAnalysisKey(request.trace_id)] }} <button type="button" class="rt-link" @click="analyzeIndexes(request.trace_id, true)">Retry</button></p>
+                            <div v-if="indexAnalyses[requestAnalysisKey(request.trace_id)]" aria-live="polite">
+                              <p v-if="indexAnalyses[requestAnalysisKey(request.trace_id)].status === 'no_shapes'" class="rt-note" data-tone="warn"><AlertTriangle aria-hidden="true" />No query shapes were recorded for this request, so indexes can't be reviewed. The PHP library may need updating.</p>
+                              <p v-else-if="indexAnalyses[requestAnalysisKey(request.trace_id)].status === 'no_baseline'" class="rt-note" data-tone="warn"><AlertTriangle aria-hidden="true" />No saved schema matches this database. Load the schema from the database container in the Database schema view, then try again.</p>
+                              <template v-else>
+                                <p class="rt-hint">Based on the schema saved {{ indexAnalyses[requestAnalysisKey(request.trace_id)].baseline?.extracted_at || 'earlier' }}<template v-if="indexAnalyses[requestAnalysisKey(request.trace_id)].baseline?.database"> ({{ indexAnalyses[requestAnalysisKey(request.trace_id)].baseline?.database }})</template>; the live database may differ. Model: {{ indexAnalyses[requestAnalysisKey(request.trace_id)].provider }} · {{ indexAnalyses[requestAnalysisKey(request.trace_id)].model }}</p>
+                                <p v-if="!indexAnalyses[requestAnalysisKey(request.trace_id)].findings.length" class="rt-hint">No index findings were returned for the available evidence.</p>
+                                <article v-for="finding in indexAnalyses[requestAnalysisKey(request.trace_id)].findings" :key="finding.id" class="rt-finding">
+                                  <div class="rt-finding-top"><b>{{ indexStatusLabel[finding.status] }} · {{ finding.table }}<template v-if="finding.columns.length"> ({{ finding.columns.join(', ') }})</template></b><span class="rt-tag">{{ finding.confidence }} confidence</span><i class="rt-kind" data-kind="ai">AI inference</i></div>
+                                  <p>{{ finding.reason }}</p>
+                                  <p v-if="finding.expected_benefit" class="rt-hint">Expected benefit: {{ finding.expected_benefit }}</p>
+                                  <pre v-if="finding.draft_ddl" class="rt-mono" aria-label="Draft index statement, review only">{{ finding.draft_ddl }}</pre>
+                                </article>
+                              </template>
+                              <ul v-if="indexAnalyses[requestAnalysisKey(request.trace_id)].coverage_gaps.length" class="rt-gaps"><li v-for="gap in indexAnalyses[requestAnalysisKey(request.trace_id)].coverage_gaps" :key="gap">Coverage gap: {{ gap }}</li></ul>
+                            </div>
+                          </section>
+
                           <section v-if="requestDetails[request.trace_id].database_summary?.repeated_groups" class="rt-repeat">
                             <h3 class="rt-h rt-m0"><Repeat aria-hidden="true" />Repeated queries</h3>
-                            <p class="rt-hint">The same operation on the same tables from the same method ran {{ requestDetails[request.trace_id].database_summary!.repeated_min }} or more times. This is often an N+1 query or a cache read per call. SQL text isn't stored, so the queries may still differ in columns or conditions.</p>
+                            <p class="rt-hint">The same operation on the same tables from the same method ran {{ requestDetails[request.trace_id].database_summary!.repeated_min }} or more times. This is often an N+1 query or a cache read per call. Raw SQL text isn't stored, so the queries may still differ in columns or conditions.</p>
                             <div v-for="group in requestDetails[request.trace_id].database_summary!.groups.filter((item) => item.repeated)" :key="databaseGroupKey(group)" class="rt-repeat-row">
                               <p><b>{{ group.count }}×</b> {{ databaseShape(group) }} · {{ formatMilliseconds(group.total_ms) }} total</p>
                               <p class="rt-mono">{{ group.symbol_id || 'Not attributed to application code (framework or package)' }}</p>

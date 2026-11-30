@@ -736,6 +736,25 @@ async function startServer() {
     }
   });
 
+  app.post('/api/runtime/projects/:projectId/revisions/:revisionId/requests/:traceId/analysis/indexes', async (req, res) => {
+    try {
+      const user = (res.locals as any).authUser;
+      if (!authIsGlobalAdmin(user) && !authRoleFor(user, req.params.projectId)) {
+        return res.status(403).json({ detail: 'Project access denied.' });
+      }
+      const path = `/telemetry/runtime/projects/${encodeURIComponent(req.params.projectId)}/revisions/${encodeURIComponent(req.params.revisionId)}/requests/${encodeURIComponent(req.params.traceId)}/analysis/indexes`;
+      const pyRes = await fetch(`${PYTHON_API_URL}${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': INTERNAL_SECRET },
+        body: JSON.stringify({ provider: req.body?.provider }),
+      });
+      const data = await pyRes.json().catch(() => ({ detail: 'Index analysis is unavailable.' }));
+      return res.status(pyRes.status).json(data);
+    } catch {
+      return res.status(502).json({ detail: 'Index analysis is unavailable. Retry the request.' });
+    }
+  });
+
   app.post('/api/runtime/projects/:projectId/revisions/:revisionId/requests/:traceId/analysis/diff', async (req, res) => {
     try {
       const user = (res.locals as any).authUser;

@@ -93,6 +93,11 @@ baseline in bytes, only when the runtime supports resetting its peak counter.
 These are estimates for one PHP worker request; they do not measure whole
 container CPU or resident set size. Unsupported measurements are omitted.
 
+The PHP adapter may also report `indexer.db.shape` (a statement with every literal replaced by `?`,
+at most 1,000 characters) and `indexer.db.shape_hash`. The Collector normalizes the shape again, and drops it
+if it is too long or still holds a single quote or a digit run of six or more. Shapes are never sent to a model
+without project consent. See `.archcore/runtime-telemetry/runtime-keeps-normalized-query-shapes-not-raw-sql.adr.md`.
+
 The Runtime Collector allow-list admits these fields explicitly. It continues
 to drop `db.query.text`, raw SQL, bindings, request/response payloads, headers,
 cookies, credentials, and all other unapproved span attributes.

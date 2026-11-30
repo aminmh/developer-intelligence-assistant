@@ -329,6 +329,48 @@ async def runtime_request_analysis(
         raise HTTPException(503, "Request analysis is temporarily unavailable. Retry the request.") from exc
 
 
+@runtime_router.post("/projects/{project_id}/revisions/{revision_id}/requests/{trace_id}/analysis/indexes")
+async def runtime_request_index_analysis(
+    project_id: str, revision_id: str, trace_id: str, request: Request, payload: dict = Body(...),
+) -> dict:
+    authorize_internal(request)
+    try:
+        validate_project_id(project_id)
+        validate_revision_id(revision_id)
+        if not re.fullmatch(r"[0-9a-fA-F]{32}", trace_id):
+            raise ValueError("Invalid trace ID")
+        registry = get_registry()
+        snapshot = registry.get_by_revision_id(project_id, revision_id)
+        if snapshot is None:
+            raise HTTPException(404, "Indexed revision was not found")
+        provider = payload.get("provider") if isinstance(payload, dict) else None
+        if provider not in {"local", "remote"}:
+            raise HTTPException(422, "Choose a valid configured chat provider")
+        from analysis.analysis_store import DB_PATH
+        from analysis.index_baseline import resolve_baseline
+        from analysis.schema_drafts import SchemaDraftStore
+        from telemetry.index_analysis import analyze_indexes
+        from telemetry.runtime import ClickHouseRuntime, snapshot_definitions
+        detail = await run_in_threadpool(ClickHouseRuntime().request_detail, project_id, revision_id, trace_id)
+        revision = {**snapshot, "project_id": project_id, "archive_key": registry.archive_key(project_id, snapshot["commit_sha"])}
+        store = SchemaDraftStore(DB_PATH)
+        return await run_in_threadpool(
+            analyze_indexes, project_id, revision, detail, provider,
+            baseline_loader=lambda pid, system, namespace, tables: resolve_baseline(store, pid, system, namespace, tables),
+            definitions_loader=snapshot_definitions,
+            archive_loader=get_storage().get_snapshot_archive,
+        )
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        from telemetry.analysis import AnalysisError
+        if isinstance(exc, AnalysisError):
+            raise HTTPException(502, str(exc)) from exc
+        raise HTTPException(422, "Invalid request analysis identity") from exc
+    except Exception as exc:
+        raise HTTPException(503, "Index analysis is temporarily unavailable. Retry the request.") from exc
+
+
 @runtime_router.post("/projects/{project_id}/revisions/{revision_id}/requests/{trace_id}/analysis/diff")
 async def runtime_request_diff_preview(
     project_id: str, revision_id: str, trace_id: str, request: Request, payload: dict = Body(...),
