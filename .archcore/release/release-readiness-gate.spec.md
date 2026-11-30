@@ -49,6 +49,12 @@ Not covered: the regression check's own evidence (@.archcore/regression/regressi
 18. WHEN the gate answers, the gate service MUST list every check with its status and the reason for each non-passed status.
 19. WHEN the same baseline, candidate and policy version are asked again, the gate service MUST return the same outcome and finding ids.
 20. WHEN an operator records a baseline for an environment, the gate service MUST store the commit, the user and the time.
+21. WHEN the CI step runs without a project, the CI step MUST infer the project from the repository URL through project matching.
+22. WHEN the CI step runs without an environment, the CI step MUST use the CI deployment environment, else `production`.
+23. WHEN a CI token records a baseline after a deploy, the gate service MUST store the commit, the token and its creator.
+24. WHEN a commit is indexed and an environment has a baseline, the gate service MUST start a static check against that baseline. [assumption]
+25. WHEN a finding's category and evidence key were accepted against the same baseline commit, the gate service MUST apply that acceptance until it expires.
+26. WHEN the CI step finishes, the CI step MUST publish the outcome as a commit status linking to the release gate panel.
 
 ## Constraints & Invariants
 
@@ -57,9 +63,10 @@ Not covered: the regression check's own evidence (@.archcore/regression/regressi
 - Only contract diff classification and the Semgrep rule diff produce effect `blocks`; both are deterministic.
 - Model judgments and Sentry history never change the outcome.
 - A finding id is a hash of category, check id and evidence key, so it is stable across repeated reads.
-- An acceptance binds one finding id and one check id; a new candidate needs new acceptances.
+- An acceptance binds one finding's category and evidence key to one baseline commit; a new baseline needs new acceptances.
 - Acceptances expire after 14 days by default. [assumption]
 - Teammate tokens read gates only; they never start checks or record anything.
+- Project CI tokens read gates, start checks and record baselines; they never accept (@.archcore/release/projects-have-ci-tokens-that-never-accept.adr.md).
 - One gate covers one project and one environment.
 
 ## Failure Behavior
@@ -72,6 +79,8 @@ Not covered: the regression check's own evidence (@.archcore/regression/regressi
 6. IF an acceptance comes from an IDE token or a user without operator access, THEN the web server MUST refuse it with 403.
 7. IF an acceptance has expired, THEN the gate service MUST treat its finding as not accepted.
 8. IF Sentry evidence cannot be read, THEN the gate service MUST mark the `runtime` check `unavailable` and keep the outcome.
+9. IF a CI token requests a route outside its three allowed actions, THEN the web server MUST refuse it with 403.
+10. IF the repository URL matches no project or several, THEN the CI step MUST fail and name the matching projects.
 
 ## Conformance
 
@@ -90,8 +99,10 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 - 17, F6: web/tests/releaseGateRoutes.test.ts "ide token reads gate but cannot accept"
 - 18, F4–F5, F8: test_release_gate.py::test_check_statuses_and_incomplete
 - 19: test_release_gate.py::test_repeat_read_is_stable
+- 21–22, F10: `python3 -m unittest ide/ci/release-gate/test_release_gate_step.py`
 
 ## Clarifications
 
 - 2026-11-30: the user asked to re-scope @prompts/dia-release-intelligence-plan.md to one project between two commits, built on the regression check, change impact, contract changes, introduced static findings and Sentry evidence, with a CI-readable gate and agent read access through IDE tokens.
 - 2026-11-30: whether a gate read may start a missing static check (clause 6) was not asked; recorded as `[assumption]`. The alternative is that CI starts the regression check first and the gate only reads.
+- 2026-11-30: the user asked to cut developer input to one CI line and one secret. Clauses 21–26, F9–F10, the CI token constraint and the acceptance carry-forward were added for Phase 4 of @.archcore/release/implement-release-readiness-gate.plan.md. Clause 25 replaces "an acceptance binds one check". Clause 24 (checks start on indexing) is `[assumption]`: it spends a check per indexed commit and environment.

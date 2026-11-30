@@ -591,6 +591,16 @@
       "source": "release/release-gate-blocks-only-on-confirmed-findings.adr.md",
       "target": "platform/organization-platform-later.plan.md",
       "type": "related"
+    },
+    {
+      "source": "release/projects-have-ci-tokens-that-never-accept.adr.md",
+      "target": "frontend-assist/ide-tokens-are-personal-read-only-bearer-tokens.adr.md",
+      "type": "extends"
+    },
+    {
+      "source": "release/release-readiness-gate.spec.md",
+      "target": "release/projects-have-ci-tokens-that-never-accept.adr.md",
+      "type": "depends_on"
     }
   ]
 }
