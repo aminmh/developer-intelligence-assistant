@@ -1,0 +1,33 @@
+# Developer Assistant release gate for GitLab CI.
+#
+# Include it, then add one job that extends it:
+#
+#   include:
+#     - remote: https://raw.githubusercontent.com/aminmh/developer-intelligence-assistant/release.1.0/ide/ci/release-gate/gitlab-ci.yml
+#   release-gate:
+#     extends: .dia-release-gate
+#     stage: test
+#
+#   record-deploy:            # after your deploy job, in the same environment
+#     extends: .dia-record-baseline
+#     stage: deploy
+#     needs: [deploy]
+#     environment: production
+#
+# Set DIA_URL and DIA_TOKEN (a project CI token) as masked CI/CD variables. The project comes from
+# CI_PROJECT_URL, the commit from CI_COMMIT_SHA and the environment from CI_ENVIRONMENT_NAME, else
+# production. Set DIA_GITLAB_TOKEN (api scope) to publish the outcome as a commit status.
+.dia-release-gate:
+  image: alpine:3.20
+  variables:
+    DIA_SCRIPT_URL: https://raw.githubusercontent.com/aminmh/developer-intelligence-assistant/release.1.0/ide/ci/release-gate/release-gate.sh
+  before_script:
+    - apk add --no-cache bash curl jq git >/dev/null
+  script:
+    - curl -fsSL "$DIA_SCRIPT_URL" -o /tmp/release-gate.sh
+    - bash /tmp/release-gate.sh
+
+.dia-record-baseline:
+  extends: .dia-release-gate
+  variables:
+    DIA_MODE: record-baseline

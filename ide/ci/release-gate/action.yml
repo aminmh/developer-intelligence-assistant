@@ -1,0 +1,63 @@
+name: Developer Assistant release gate
+description: Stop a release on confirmed findings. Infers the project, commit and environment from the run.
+branding:
+  icon: shield
+  color: blue
+inputs:
+  url:
+    description: Developer Assistant address, for example https://dia.example.com
+    required: true
+  token:
+    description: CI or IDE token, from a secret
+    required: true
+  environment:
+    description: Environment the commit would be deployed to
+    required: false
+    default: production
+  project:
+    description: Project ID in Developer Assistant; matched from the repository when empty
+    required: false
+    default: ""
+  allow-conditional:
+    description: Let a `conditional` outcome (findings waiting for acceptance) pass the job
+    required: false
+    default: "false"
+  wait-seconds:
+    description: How long to wait while a regression check runs
+    required: false
+    default: "1800"
+  mode:
+    description: "`gate` reads the gate; `record-baseline` records the deployed commit after a deploy (CI token)"
+    required: false
+    default: gate
+  app-url:
+    description: Address people open Developer Assistant at, for the commit status link; defaults to url
+    required: false
+    default: ""
+  github-token:
+    description: "Token for the commit status (needs `statuses: write`); empty skips the status"
+    required: false
+    default: ${{ github.token }}
+outputs:
+  outcome:
+    description: pass, conditional, block or incomplete
+    value: ${{ steps.gate.outputs.outcome }}
+  reason:
+    description: Why the gate answered as it did
+    value: ${{ steps.gate.outputs.reason }}
+runs:
+  using: composite
+  steps:
+    - id: gate
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/release-gate.sh"
+      env:
+        DIA_URL: ${{ inputs.url }}
+        DIA_TOKEN: ${{ inputs.token }}
+        DEPLOY_ENV: ${{ inputs.environment }}
+        DIA_PROJECT: ${{ inputs.project }}
+        DIA_ALLOW_CONDITIONAL: ${{ inputs.allow-conditional }}
+        DIA_WAIT_SECONDS: ${{ inputs.wait-seconds }}
+        DIA_MODE: ${{ inputs.mode }}
+        DIA_APP_URL: ${{ inputs.app-url }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
