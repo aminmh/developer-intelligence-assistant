@@ -198,7 +198,7 @@ When the back end changes an API, the front-end developers who use it find out r
 - **Automatic:** `just install-index-hook <checkout> <project-id>` indexes each commit in the background. A GitLab push webhook can do the same for the whole team.
 - **Developers outside your network:** run `just ide-gateway`, which exposes only the extension's API, behind a Cloudflare quick tunnel or your own frp server (`just ide-tunnel-frp`). Then give each developer a read-only **teammate token**.
 
-Step-by-step setup, for both the host and an outside developer: [API Change Alerts in VS Code](https://github.com/aminmh/developer-intelligence-assistant/wiki/API-Change-Alerts-in-VS-Code) (wiki).
+Step-by-step setup, for both the host and an outside developer: [API change alerts in VS Code](https://aminmh.github.io/developer-intelligence-assistant/api-change-alerts.html) in the user guide.
 
 ### Code Quality assessment
 
@@ -404,7 +404,6 @@ web/                # Node/Express server + Vue frontend
   scripts/ide-gateway.mjs   # Exposes only the IDE extension API outside your network
 ide/vscode/         # VS Code extension: API change alerts, drafts, regenerate-client quick fix
 deploy/frp/         # Example frps, frpc and Caddy configuration for a self-hosted tunnel
-docs/github-wiki/   # Wiki pages kept with the code (published to the GitHub wiki by publish.sh)
 ```
 
 ## Configuration
