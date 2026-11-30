@@ -2,7 +2,7 @@
 
 export const MAX_CONTRACT_BYTES = 10 * 1024 * 1024;
 
-export type SourceKind = 'upload' | 'repo_path' | 'url';
+export type SourceKind = 'upload' | 'repo_path' | 'url' | 'generated';
 export type SourceStatus = 'ok' | 'empty' | 'failed' | 'missing';
 
 export interface ContractChanges {
@@ -52,13 +52,14 @@ export interface ContractAttachment {
 }
 
 export const kindLabel = (kind: SourceKind): string =>
-  kind === 'upload' ? 'Uploaded file' : kind === 'repo_path' ? 'File in the project code' : 'Public URL';
+  kind === 'upload' ? 'Uploaded file' : kind === 'repo_path' ? 'File in the project code'
+    : kind === 'generated' ? 'Generated per commit' : 'Public URL';
 
 export const sourceDetail = (source: ContractSource): string => {
-  if (source.kind === 'repo_path') {
+  if (source.kind === 'repo_path' || source.kind === 'generated') {
     const branch = (source.config as { branch?: string }).branch;
-    return [source.config.path || '', branch ? `tracks branch ${branch}` : 'tracks the first branch it is indexed from']
-      .filter(Boolean).join(' · ');
+    return [source.kind === 'repo_path' ? source.config.path || '' : 'uploaded by the project for each commit',
+      branch ? `tracks branch ${branch}` : 'tracks the first branch it is indexed from'].filter(Boolean).join(' · ');
   }
   if (source.kind !== 'url') return '';
   const minutes = source.config.refresh_minutes;

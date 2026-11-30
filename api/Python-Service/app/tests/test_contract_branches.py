@@ -140,3 +140,71 @@ def test_the_tracked_branch_can_be_changed_through_the_api(service, monkeypatch)
     upload = service.store.create_source("backend", "upload", "Up", {})
     assert client.put(f"/contracts/projects/backend/sources/{upload['source_id']}/branch",
                       json={"branch": "main"}).status_code == 400
+
+
+# ── contracts generated per commit (CI or the index hook) ──
+
+class CommitRegistry(BranchRegistry):
+    def get(self, project_id, commit_sha):
+        return next((row for row in self.rows if row.get("commit_sha") == commit_sha),
+                    {"project_id": project_id, "commit_sha": commit_sha, "state": "awaiting_source"})
+
+
+def commit_rev(revision_id: str, sha: str, branch: str | None, state: str = "ready") -> dict:
+    return {**rev(revision_id, branch), "commit_sha": sha, "source_ref": sha, "state": state}
+
+
+def test_a_generated_contract_waits_for_its_commit_and_follows_its_branch(service):
+    source = service.store.create_source("backend", "generated", "Pets", {})
+    service.store.attach(source["source_id"], "web", "consumer")
+    first, second, third = "a" * 40, "b" * 40, "c" * 40
+    registry = CommitRegistry([commit_rev("r1", first, "main", state="indexing")])
+    service._registry = registry
+    waiting = service.receive_generated("backend", "Pets", first, json.dumps(contract()).encode())
+    assert waiting["state"] == "waiting_for_revision" and service.store.list_versions(source["source_id"]) == []
+
+    registry.rows[0]["state"] = "ready"                        # the commit finished indexing
+    assert service.on_revision_ready("backend", first) == 1
+    version = service.store.newest_valid_version(source["source_id"])
+    assert version["revision_id"] == "r1" and service.store.get_source(source["source_id"])["config"]["branch"] == "main"
+    assert service.on_revision_ready("backend", first) == 0     # nothing uploaded twice
+
+    registry.rows.insert(0, commit_rev("r2", second, "feature/x"))
+    on_branch = service.receive_generated("backend", source["source_id"], second, json.dumps(breaking_change()).encode())
+    assert on_branch["state"] == "ingested" and on_branch["lane"] == "feature/x"    # already indexed: at once
+    assert service.store.newest_valid_version(source["source_id"])["version_id"] == version["version_id"]
+    assert service.pushed == []
+
+    registry.rows.insert(0, commit_rev("r3", third, "main"))
+    service.receive_generated("backend", "Pets", third, json.dumps(breaking_change()).encode())
+    assert len(service.pushed) == 1                              # the tracked branch changed: consumers hear it
+    assert [row["lane"] for row in service.events_for_project("web")["events"]] == [None]   # the branch event closed
+
+
+def test_generated_contract_input_is_checked(service):
+    service.store.create_source("backend", "generated", "Pets", {})
+    service._registry = CommitRegistry([])
+    with pytest.raises(ValueError, match="commit SHA"):
+        service.receive_generated("backend", "Pets", "abc", b"{}")
+    with pytest.raises(ValueError, match="No single generated contract"):
+        service.receive_generated("backend", "Orders", "a" * 40, b"{}")
+    with pytest.raises(ValueError, match="10 MB"):
+        service.receive_generated("backend", "Pets", "a" * 40, b"")
+    with pytest.raises(ValueError):
+        service.refresh(service.store.list_sources(project_id="backend")[0]["source_id"])
+
+
+def test_the_upload_route_needs_the_project_token(service, monkeypatch):
+    from telemetry import http
+
+    calls = []
+    monkeypatch.setattr("api_contracts.service.contract_service",
+                        type("S", (), {"receive_generated": staticmethod(lambda *a: calls.append(a) or {"state": "ok"})})())
+    app = FastAPI()
+    app.include_router(http.router)
+    client = TestClient(app)
+    path = "/telemetry/projects/backend/snapshots/" + "a" * 40 + "/contracts/Pets"
+    assert client.put(path, content=b"openapi: 3.0.0").status_code == 401
+    monkeypatch.setattr(http, "check_request", lambda *_a: None)
+    assert client.put(path, content=b"openapi: 3.0.0").json() == {"state": "ok"}
+    assert calls == [("backend", "Pets", "a" * 40, b"openapi: 3.0.0")]

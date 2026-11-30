@@ -133,6 +133,15 @@ Token rules are decided in @.archcore/frontend-assist/ide-tokens-are-personal-re
 46. WHEN a project attached as provider or consumer has no tracked branch, the service MUST adopt the branch of its first revision seen.
 47. The extension MUST NOT show a branch event as more severe than `risky`. It MUST NOT notify about one unless the user enables that.
 
+### Generated contracts
+
+48. WHEN a project's OpenAPI document is produced by a library, the project MAY use a `generated` source, whose document the project uploads per commit.
+49. WHEN a generated document arrives for a commit whose revision is ready, the service MUST ingest it at once, with that revision's branch lane.
+50. WHEN a generated document arrives before its revision is ready, the service MUST keep it until the revision becomes ready.
+51. WHEN the commit hook has a contract command, it MUST run the command only if the checkout has no uncommitted changes to tracked files.
+52. The service MUST NOT run project code to produce a contract.
+53. WHEN a generated document is uploaded, the API MUST require the project's upload token and a full commit SHA.
+
 ## Constraints & Invariants
 
 - An event holds at most 500 items, most severe first, in a stable order.

@@ -21,7 +21,12 @@ from uuid import uuid4
 
 from api_contracts.model import diff_models
 
-SOURCE_KINDS = ("upload", "repo_path", "url")
+# generated: the project's own tool (Nelmio, L5-Swagger, FastAPI, ...) produces the document per commit and
+# it is uploaded with the commit SHA; nothing here runs project code.
+SOURCE_KINDS = ("upload", "repo_path", "url", "generated")
+# Sources whose versions follow the project's revisions (and so its branches).
+REVISION_KINDS = ("repo_path", "generated")
+MAX_PENDING_GENERATED = 200
 ROLES = ("provider", "consumer")
 MODES = ("follow_latest", "pinned")
 MAX_SOURCES_PER_PROJECT = 50
@@ -90,6 +95,10 @@ class ContractStore:
                 from_revision_id TEXT, to_revision_id TEXT, max_severity TEXT, summary TEXT NOT NULL,
                 items TEXT NOT NULL, created_at TEXT NOT NULL)""")
             db.execute("CREATE INDEX IF NOT EXISTS contract_change_events_source ON contract_change_events(source_id, seq)")
+            # Generated documents uploaded for a commit that is not indexed (ready) yet; ingested when it is.
+            db.execute("""CREATE TABLE IF NOT EXISTS contract_generated (
+                source_id TEXT NOT NULL, commit_sha TEXT NOT NULL, data BLOB NOT NULL, received_at TEXT NOT NULL,
+                PRIMARY KEY(source_id, commit_sha))""")
             # Added later: who changed what (origin), the consumer a usage event came from, draft and branch state,
             # and the lane: NULL for the tracked branch, else the other branch the change was made on.
             columns = {row[1] for row in db.execute("PRAGMA table_info(contract_change_events)")}
@@ -122,7 +131,7 @@ class ContractStore:
     def create_source(self, project_id: str, kind: str, name: str, config: dict[str, Any],
                       created_by: str | None = None) -> dict[str, Any]:
         if kind not in SOURCE_KINDS:
-            raise ValueError("kind must be upload, repo_path, or url.")
+            raise ValueError("kind must be upload, repo_path, url, or generated.")
         source_id = "cs_" + uuid4().hex
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -187,6 +196,7 @@ class ContractStore:
             db.execute("""DELETE FROM contract_change_acks WHERE event_id IN
                           (SELECT event_id FROM contract_change_events WHERE source_id=?)""", (source_id,))
             for table in ("contract_change_events", "contract_attachments", "contract_revisions", "contract_versions",
+                          "contract_generated",
                           "contract_sources"):
                 db.execute(f"DELETE FROM {table} WHERE source_id=?", (source_id,))
 
@@ -411,6 +421,28 @@ class ContractStore:
                 return None
             return version if version["state"] == "valid" else None
         return self.newest_valid_version(attachment["source_id"], with_model=with_model)
+
+    # ── generated documents waiting for their commit ─────────────────────────
+
+    def put_generated(self, source_id: str, commit_sha: str, data: bytes) -> None:
+        """Keep a generated document until its commit's revision is ready (the newest few hundred are kept)."""
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT OR REPLACE INTO contract_generated(source_id, commit_sha, data, received_at) VALUES (?, ?, ?, ?)",
+                       (source_id, commit_sha, data, _now()))
+            db.execute("""DELETE FROM contract_generated WHERE source_id=? AND commit_sha NOT IN
+                          (SELECT commit_sha FROM contract_generated WHERE source_id=? ORDER BY received_at DESC LIMIT ?)""",
+                       (source_id, source_id, MAX_PENDING_GENERATED))
+
+    def take_generated(self, source_id: str, commit_sha: str) -> bytes | None:
+        """The document uploaded for a commit, removed once read; None when none arrived."""
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT data FROM contract_generated WHERE source_id=? AND commit_sha=?",
+                             (source_id, commit_sha)).fetchone()
+            if row is not None:
+                db.execute("DELETE FROM contract_generated WHERE source_id=? AND commit_sha=?", (source_id, commit_sha))
+        return bytes(row["data"]) if row is not None else None
 
     # ── change events ────────────────────────────────────────────────────────
 

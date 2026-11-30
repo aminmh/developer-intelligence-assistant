@@ -23,7 +23,7 @@ from typing import Any, Callable
 
 from api_contracts.fetch import FetchFailed, FetchRefused, fetch_contract, validate_url
 from api_contracts.model import MAX_DOCUMENT_BYTES, ContractInvalid, load_contract
-from api_contracts.store import ContractStore, default_store
+from api_contracts.store import REVISION_KINDS, ContractStore, default_store
 
 log = logging.getLogger(__name__)
 
@@ -57,8 +57,8 @@ def clean_repo_path(value: Any) -> str:
 
 def clean_source_input(kind: Any, name: Any, body: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
     """Validate a new source's fields and return ``(kind, name, config)``."""
-    if kind not in ("upload", "repo_path", "url"):
-        raise ContractInputError("kind must be upload, repo_path, or url.")
+    if kind not in ("upload", "repo_path", "url", "generated"):
+        raise ContractInputError("kind must be upload, repo_path, url, or generated.")
     if not isinstance(name, str) or not _NAME.match(name.strip()):
         raise ContractInputError("Enter a name of 1 to 120 characters.")
     config: dict[str, Any] = {}
@@ -180,6 +180,38 @@ class ContractService:
         return self._ingest(source, data, revision_id=revision_id, resolver=reader, base_path=path,
                             lane=self._source_lane(source, revision))
 
+    def _ingest_generated(self, source: dict[str, Any], revision: dict[str, Any]) -> dict[str, Any] | None:
+        """Ingest the document uploaded for this revision's commit, if one arrived."""
+        commit_sha = revision.get("commit_sha")
+        data = self.store.take_generated(source["source_id"], commit_sha) if commit_sha else None
+        if data is None:
+            return None
+        return self._ingest(source, data, revision_id=revision.get("revision_id"),
+                            lane=self._source_lane(source, revision))
+
+    def receive_generated(self, project_id: str, source_ref: str, commit_sha: str, data: bytes) -> dict[str, Any]:
+        """A generated document for one commit, from CI or the index hook.
+
+        ``source_ref`` is the source's ID or name. The document is ingested at once when the commit is already
+        indexed, else when it becomes ready, so it is always read with that commit's branch and revision.
+        """
+        if not data or len(data) > MAX_DOCUMENT_BYTES:
+            raise ContractInputError("Send the generated document (at most 10 MB).")
+        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit_sha or ""):
+            raise ContractInputError("A full commit SHA is required.")
+        matches = [row for row in self.store.list_sources(project_id=project_id, kind="generated")
+                   if source_ref in (row["source_id"], row["name"])]
+        if len(matches) != 1:
+            raise ContractInputError(f"No single generated contract named {source_ref!r} in project {project_id}.")
+        source = matches[0]
+        self.store.put_generated(source["source_id"], commit_sha, data)
+        revision = self.registry.get(project_id, commit_sha)
+        if revision.get("state") == "ready":
+            result = self._ingest_generated(source, revision)
+            if result is not None:
+                return {"state": "ingested", **result}
+        return {"state": "waiting_for_revision", "source_id": source["source_id"], "commit_sha": commit_sha}
+
     def refresh(self, source_id: str) -> dict[str, Any]:
         """Check a source now: download a URL, or read the path from the project's newest revision."""
         source = self.store.get_source(source_id)
@@ -195,6 +227,8 @@ class ContractService:
             if revision is None:
                 raise ContractInputError("The project has no indexed revision to read the contract from yet.")
             return self.ingest_revision(source, revision)
+        if source["kind"] == "generated":
+            raise ContractInputError("A generated contract changes when its project uploads the document for a commit.")
         raise ContractInputError("An upload contract changes when you upload a new document.")
 
     # ── branches (@.archcore/frontend-assist/contract-change-notifications.spec.md, branch lanes) ──
@@ -202,9 +236,9 @@ class ContractService:
     def _source_lane(self, source: dict[str, Any], revision: dict[str, Any]) -> str:
         """``''`` when ``revision`` is on the source's tracked branch (or its branch is unknown), else that branch.
 
-        A repository-path source with no tracked branch yet adopts the first branch it sees.
+        A repository-path or generated source with no tracked branch yet adopts the first branch it sees.
         """
-        if source["kind"] != "repo_path":
+        if source["kind"] not in REVISION_KINDS:
             return ""
         branch = branch_of(revision)
         if not branch:
@@ -262,7 +296,8 @@ class ContractService:
         """
         handled = 0
         try:
-            sources = self.store.list_sources(project_id=project_id, kind="repo_path")
+            sources = [*self.store.list_sources(project_id=project_id, kind="repo_path"),
+                       *self.store.list_sources(project_id=project_id, kind="generated")]
             attachments = self.store.list_attachments(project_id=project_id)
             provides = [row for row in attachments if row["role"] == "provider"]
             consumes = [row for row in attachments if row["role"] == "consumer"]
@@ -280,7 +315,11 @@ class ContractService:
                 return 0
             for source in sources:
                 try:
-                    self.ingest_revision(source, revision)
+                    if source["kind"] == "generated":
+                        if self._ingest_generated(source, revision) is None:
+                            continue
+                    else:
+                        self.ingest_revision(source, revision)
                     handled += 1
                 except Exception as exc:  # noqa: BLE001 — one broken source must not stop the others
                     log.warning("contract_revision_ingest_failed source=%s error_type=%s",
@@ -331,8 +370,8 @@ class ContractService:
     def set_tracked_branch(self, source_id: str, branch: Any) -> dict[str, Any]:
         """Choose the branch whose commits define a repository-path contract's latest version."""
         source = self.store.get_source(source_id)
-        if source["kind"] != "repo_path":
-            raise ContractInputError("Only a contract read from the project's code follows a branch.")
+        if source["kind"] not in REVISION_KINDS:
+            raise ContractInputError("Only a contract read from or generated by the project's code follows a branch.")
         if branch is not None and (not isinstance(branch, str) or not re.fullmatch(r"[\w./-]{1,200}", branch.strip())):
             raise ContractInputError("Enter a branch name (letters, digits, '.', '/', '-', '_').")
         return self.describe_source(self.store.set_branch(source_id, branch.strip() if branch else None))
@@ -624,7 +663,8 @@ class ContractService:
 
         source_ids = {row["source_id"] for row in self.store.list_attachments(project_id=project_id)
                       if row["role"] == "provider"}
-        source_ids |= {row["source_id"] for row in self.store.list_sources(project_id=project_id, kind="repo_path")}
+        source_ids |= {row["source_id"] for kind in REVISION_KINDS
+                       for row in self.store.list_sources(project_id=project_id, kind=kind)}
         if not source_ids:
             return []
         if routes_loader is None:
@@ -652,7 +692,7 @@ class ContractService:
             changed = (changed_handlers(Path(old_routes["root"]), Path(new_routes["root"]), new_routes["routes"],
                                         new_routes["framework"]) if both else set())
             contract_changed = False
-            if source["kind"] == "repo_path" and source["project_id"] == project_id:
+            if source["kind"] in REVISION_KINDS and source["project_id"] == project_id:
                 before = self.store.version_for_revision(source_id, previous["revision_id"]) or {}
                 after = self.store.version_for_revision(source_id, revision["revision_id"]) or {}
                 contract_changed = before.get("version_id") != after.get("version_id")
