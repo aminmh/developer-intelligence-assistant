@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref, watch, onMounted, onUnmounted } from 'vue';
+import { computed, defineAsyncComponent, nextTick, ref, watch, onMounted, onUnmounted } from 'vue';
 import {
   Settings,
   X,
@@ -17,6 +17,7 @@ import {
   FolderGit2,
   GitCommitHorizontal,
   FolderSync,
+  HardDrive,
 } from 'lucide-vue-next';
 import BrandLogo from './components/BrandLogo.vue';
 import ProjectSwitcher from './components/ProjectSwitcher.vue';
@@ -44,10 +45,11 @@ const DatabaseSchemaView = defineAsyncComponent(() => import('./components/Datab
 const DomainKnowledgeView = defineAsyncComponent(() => import('./components/DomainKnowledgeView.vue'));
 const RuntimeView = defineAsyncComponent(() => import('./components/RuntimeView.vue'));
 const CodeQualityView = defineAsyncComponent(() => import('./components/CodeQualityView.vue'));
+const DataAdminView = defineAsyncComponent(() => import('./components/DataAdminView.vue'));
 const UiMapView = defineAsyncComponent(() => import('./components/UiMapView.vue'));
 
-type AppTab = 'chat' | 'files' | 'config' | 'logs' | 'schema' | 'domain' | 'runtime' | 'code-quality' | 'ui-map';
-const VALID_TABS: AppTab[] = ['chat', 'files', 'config', 'logs', 'schema', 'domain', 'runtime', 'code-quality', 'ui-map'];
+type AppTab = 'chat' | 'files' | 'config' | 'logs' | 'schema' | 'domain' | 'runtime' | 'code-quality' | 'data' | 'ui-map';
+const VALID_TABS: AppTab[] = ['chat', 'files', 'config', 'logs', 'schema', 'domain', 'runtime', 'code-quality', 'data', 'ui-map'];
 const tabFromUrl = (): AppTab => {
   const value = new URLSearchParams(window.location.search).get('tab');
   return VALID_TABS.includes(value as AppTab) ? value as AppTab : 'chat';
@@ -270,6 +272,7 @@ const config = ref<RAGConfig>({
   llmRemoteBaseUrl: '',
   llmRemoteModel: '',
   llmRemoteApiKey: '',
+  assessmentRequestTokenLimit: 0,
   docRetrievalEnabled: true,
   docContext7Enabled: true,
   docGitmcpEnabled: true,
@@ -392,6 +395,10 @@ const fetchConfig = async () => {
 };
 
 const saveConfig = async () => {
+  if (!Number.isInteger(config.value.assessmentRequestTokenLimit) || config.value.assessmentRequestTokenLimit < 0 || config.value.assessmentRequestTokenLimit > 10000000) {
+    triggerToast('Assessment request token limit must be a whole number between 0 and 10,000,000.', false);
+    return;
+  }
   try {
     const res = await makeRequest('/api/config', {
       method: 'POST',
@@ -881,6 +888,13 @@ const askAboutDomainConcept = (concept: DomainConcept, analysis: AnalysisSession
   );
 };
 
+// Another view (for example a Code quality fix) hands the agent a task: open Chat and send it.
+const askAgentFromView = async (prompt: string) => {
+  activeTab.value = 'chat';
+  await nextTick();
+  await sendMessage(prompt);
+};
+
 const sendMessage = async (text: string, domainRequest?: DomainContextRequest) => {
   if (!text.trim() || loading.value || gatePreview.value) return;
 
@@ -1182,6 +1196,7 @@ const navGroups: Array<{ label: string; items: Array<{ id: AppTab; label: string
     { id: 'ui-map', label: 'UI map', icon: LayoutPanelLeft },
   ] },
   { label: 'system', items: [
+    { id: 'data', label: 'Data management', icon: HardDrive },
     { id: 'logs', label: 'Developer logs', icon: ScrollText },
     { id: 'config', label: 'Settings', icon: Settings },
   ] },
@@ -1190,10 +1205,11 @@ const pageMeta: Record<AppTab, { title: string; description: string }> = {
   chat: { title: 'Codebase chat', description: 'Ask questions about the indexed code' },
   files: { title: 'Knowledge base', description: 'Upload, version and index projects' },
   'code-quality': { title: 'Code quality', description: 'Scores, analyzers and rule reviews' },
-  'ui-map': { title: 'UI map', description: 'Routes, components and requests of a front end' },
   runtime: { title: 'Runtime', description: 'Traces and host telemetry' },
   schema: { title: 'Database schema', description: 'Explore and edit the data model' },
   domain: { title: 'Domain knowledge', description: 'Business entities and rules' },
+  'ui-map': { title: 'UI map', description: 'Routes, components and requests of a front end' },
+  data: { title: 'Data management', description: 'Inspect and remove stored data' },
   logs: { title: 'Developer logs', description: 'Prompts and pipeline output' },
   config: { title: 'Settings', description: 'Models, retrieval and appearance' },
 };
@@ -1529,6 +1545,8 @@ onUnmounted(() => narrowQuery?.removeEventListener('change', syncNarrow));
         @updateAppearance="appearance.updatePreference"
       />
 
+      <DataAdminView v-else-if="activeTab === 'data'" />
+
       <LogsView v-else-if="activeTab === 'logs'" />
 
       <DatabaseSchemaView v-else-if="activeTab === 'schema'" />
@@ -1538,7 +1556,7 @@ onUnmounted(() => narrowQuery?.removeEventListener('change', syncNarrow));
       <UiMapView v-else-if="activeTab === 'ui-map'" />
 
       <RuntimeView v-else-if="activeTab === 'runtime'" :use-remote="useRemote" />
-      <CodeQualityView v-else-if="activeTab === 'code-quality'" :files="files" @open-knowledge-base="activeTab = 'files'" @revision-removed="fetchFiles" />
+      <CodeQualityView v-else-if="activeTab === 'code-quality'" :files="files" @open-knowledge-base="activeTab = 'files'" @revision-removed="fetchFiles" @ask-agent="askAgentFromView" />
       </div>
       </Transition>
       </div>

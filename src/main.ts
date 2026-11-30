@@ -1,5 +1,8 @@
 import { createApp } from 'vue';
 import App from './App.vue';
+import { installBrowserReporting } from './bugReporting';
 import './index.css';
 
-createApp(App).mount('#root');
+const app = createApp(App);
+installBrowserReporting(app);
+app.mount('#root');

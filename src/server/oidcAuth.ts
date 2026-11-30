@@ -287,6 +287,7 @@ export function installOidcAuth(app: express.Express): void {
     const user = sessionUser(req);
     if (!user) return res.status(401).json({ error: 'Authentication required.' });
     (res.locals as any).authUser = user;
+    if (req.method === 'POST' && req.path === '/bug-reporting/events') return next();
     // app.use() never fills route params, so the project in the URL path is read here directly.
     const scope = requestProjectScope(req.path, req.body?.project_id, req.query.project_id);
     if ('error' in scope) return res.status(400).json({ error: scope.error });
@@ -299,6 +300,10 @@ export function installOidcAuth(app: express.Express): void {
     }
     // A user manages their own IDE tokens; the routes check ownership and the application origin.
     if (req.path === '/ide-tokens' || req.path.startsWith('/ide-tokens/')) return next();
+    const safeRequest = ['GET', 'HEAD'].includes(req.method);
+    if (req.path.startsWith('/data-admin') && !safeRequest && !authIsGlobalAdmin(user)) {
+      return res.status(403).json({ error: 'Global administrator access required.' });
+    }
     if (projectId) {
       const role = roleFor(user, projectId);
       if (!role) return res.status(403).json({ error: 'Project access denied.' });
@@ -427,6 +432,19 @@ export function authUserForIdeToken(header: string | undefined): IdeTokenUser | 
   return row.issued_by ? { ...row.user, projects: row.projects ?? [], issued_by: row.issued_by } : row.user;
 }
 export function authStoreSnapshot(): Store { return readStore(); }
+/** Projects the user holds any role in (global admins see every project through other checks). */
+export function authProjectsFor(user: User | null | undefined): string[] {
+  if (!user) return [];
+  return [...new Set(readStore().memberships.filter((row) => row.subject === user.sub).map((row) => row.project_id))];
+}
+/** Drop every membership of a purged project so a later project with the same id starts with no members. */
+export function authRemoveProjectMemberships(projectId: string): void {
+  const store = readStore();
+  const kept = store.memberships.filter((row) => row.project_id !== projectId);
+  if (kept.length === store.memberships.length) return;
+  store.memberships = kept;
+  writeStore(store);
+}
 export function authIsBootstrapAdmin(user: User): boolean {
   return Boolean((developmentMode() && user.sub === developmentUser.sub) || (bootstrapAdmin && user.sub === bootstrapAdmin));
 }

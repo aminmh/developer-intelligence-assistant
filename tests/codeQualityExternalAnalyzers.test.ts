@@ -55,7 +55,7 @@ test('worker connection checks forward only the selected project worker settings
   const calls: Array<{ url: string; init?: RequestInit }> = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     calls.push({ url: String(input), init });
-    return new Response(JSON.stringify({ status: 'ready', analyzers: { joern: { status: 'ready' } } }));
+    return new Response(JSON.stringify({ status: 'ready', analyzers: { sonarqube: { status: 'ready' } } }));
   }) as typeof fetch;
   try {
     const handler = handlers.get('POST /api/code-quality/projects/:projectId/external-analyzers/worker/check');

@@ -259,6 +259,9 @@ export interface RuntimeDatabaseCall {
   db_namespace: string | null;
   operation: string | null;
   table_ids: string[];
+  /** Normalized statement with literals replaced by ?; null when the library sent none or it was dropped. */
+  shape?: string | null;
+  shape_hash?: string | null;
   symbol_id: string | null;
   caller_symbol_id: string | null;
   span_status: string;
@@ -274,6 +277,8 @@ export interface RuntimeDatabaseGroup {
   total_ms: number;
   max_ms: number;
   span_ids: string[];
+  /** Up to 5 distinct normalized statements (literals replaced by ?). */
+  shapes?: string[];
   /** count >= repeated_min: likely N+1 or a per-call cache read. */
   repeated: boolean;
   /** Only framework tables (sessions, cache, queues, Telescope...) and no application method issued it. */
@@ -343,6 +348,33 @@ export interface RuntimeRequestAnalysis {
   model: string;
   revision_id: string;
   source_available: boolean;
+}
+
+export interface RuntimeIndexFinding {
+  id: string;
+  group_ids: string[];
+  table: string;
+  status: 'missing_index' | 'suboptimal_index' | 'redundant_index' | 'index_used';
+  columns: string[];
+  index_name: string | null;
+  reason: string;
+  expected_benefit: string | null;
+  confidence: 'low' | 'medium' | 'high';
+  /** Review-only CREATE INDEX text; never executed. */
+  draft_ddl: string | null;
+}
+
+export interface RuntimeIndexAnalysis {
+  status: 'ok' | 'no_shapes' | 'no_baseline';
+  findings: RuntimeIndexFinding[];
+  coverage_gaps: string[];
+  groups?: { id: string; operation?: string; table_ids?: string[]; shapes?: string[]; count?: number; total_ms?: number }[];
+  provider?: string;
+  requested_provider?: 'local' | 'remote';
+  model?: string;
+  revision_id?: string;
+  baseline?: { extracted_at: string | null; database: string | null; engine: string | null };
+  source_available?: boolean;
 }
 
 export interface RuntimeDiffPreview {

@@ -189,10 +189,11 @@ const ownersOf = (callId: number) => (map.value?.components || [])
 
             <ul v-if="section === 'routes'" class="um-rows" role="tabpanel" aria-label="Routes">
               <li v-for="route in routes" :key="`${route.source_file}:${route.line}:${route.path}`">
-                <button type="button" class="um-row" :disabled="!route.component_id" :aria-current="route.component_id && route.component_id === selectedId ? 'true' : undefined" @click="select(route.component_id)">
+                <button type="button" class="um-row" :disabled="!(route.component_id || route.redirect_component_id)" :aria-current="(route.component_id || route.redirect_component_id) && (route.component_id || route.redirect_component_id) === selectedId ? 'true' : undefined" @click="select(route.component_id || route.redirect_component_id)">
                   <span class="um-path">{{ route.path }}</span>
                   <span class="um-sub">
-                    <template v-if="route.redirect !== null && !route.component">redirects to {{ route.redirect || '/' }}</template>
+                    <template v-if="route.redirect_shadowed">redirect never applies; the route above it handles this path</template>
+                    <template v-else-if="route.redirect !== null && !route.component">redirects to {{ route.redirect_to || route.redirect || '/' }}</template>
                     <template v-else>{{ route.component || route.file || 'component not resolved' }}</template>
                     <template v-if="route.lazy"> · lazy</template><template v-if="route.kind === 'file'"> · file-based</template>
                   </span>

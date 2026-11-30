@@ -33,6 +33,7 @@ let ragConfig: RAGConfig = {
   llmRemoteBaseUrl: '',
   llmRemoteModel: '',
   llmRemoteApiKey: '',
+  assessmentRequestTokenLimit: 0,
   docRetrievalEnabled: true,
   docContext7Enabled: true,
   docGitmcpEnabled: true,

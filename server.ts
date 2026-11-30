@@ -17,6 +17,7 @@ import { registerSchemaDraftRoutes } from './src/server/schemaDraftRoutes';
 import { registerRuntimeSchemaRoutes } from './src/server/runtimeSchemaRoutes';
 import { registerContractRoutes } from './src/server/contractRoutes';
 import { registerIdeApi, registerIdeTokenRoutes, type IdeDependencies } from './src/server/ideRoutes';
+import { registerGitLabWebhook, type GitTarget } from './src/server/gitWebhookRoutes';
 import { registerFrontendRoutes } from './src/server/frontendRoutes';
 import { codeImpactBodyParser, registerCodeImpactRoutes } from './src/server/codeImpactRoutes';
 import { registerRegressionRoutes } from './src/server/regressionRoutes';
@@ -291,6 +292,7 @@ async function startServer() {
       return user.issued_by ? Boolean(user.projects?.includes(projectId)) && member(user.issued_by) : member(user);
     },
     canManageProject: (user, projectId) => Boolean(authIsGlobalAdmin(user) || authRoleFor(user, projectId) === 'admin'),
+    // Teammate tokens are refused by the draft routes themselves; this is the owner's own role.
     canOperateProject: (user, projectId) => Boolean(authIsGlobalAdmin(user)
       || ['operator', 'admin'].includes(authRoleFor(user, projectId) || '')),
     issueTeammateToken: (issuer, teammate, projects) => authIssueTeammateToken(issuer, teammate, projects),
@@ -300,6 +302,10 @@ async function startServer() {
     revokeToken: (user, tokenId) => authRevokeIdeToken(user, tokenId),
   };
   registerIdeApi(app, ide);
+  // Git webhooks carry no session; the code quality routes (registered later) provide the shared sync.
+  const gitSync: { run?: (target: GitTarget, pushedBy?: string) => Promise<boolean> } = {};
+  registerGitLabWebhook(app, { apiUrl: PYTHON_API_URL, internalSecret: INTERNAL_SECRET,
+    syncGitTarget: async (target, pushedBy) => (gitSync.run ? gitSync.run(target, pushedBy) : false) });
   installOidcAuth(app);
   const bugReporter = registerBugReporting(app, PYTHON_API_URL, INTERNAL_SECRET, res => Boolean(res.locals.authUser && authIsGlobalAdmin(res.locals.authUser)));
   process.on('uncaughtExceptionMonitor', error => bugReporter.capture(error, 'process'));
@@ -532,6 +538,45 @@ async function startServer() {
     }
   });
 
+  // Prompt log: off by default, no source text; full-prompt debug mode expires and needs a global
+  // administrator (@.archcore/security/prompt-logs-hold-no-source-by-default.adr.md).
+  app.get('/api/logs/prompt-logging', async (_req, res) => {
+    try {
+      const user = (res.locals as any).authUser;
+      const pyRes = await fetch(`${PYTHON_API_URL}/logs/prompt-logging`, {
+        headers: { 'X-Internal-Secret': INTERNAL_SECRET },
+      });
+      const data = await pyRes.json().catch(() => ({ detail: 'Failed to load prompt logging.' })) as any;
+      return res.status(pyRes.status).json({ ...data, can_manage: Boolean(user && authIsGlobalAdmin(user)) });
+    } catch (error: any) {
+      return res.status(500).json({ detail: error?.message || 'Failed to load prompt logging.' });
+    }
+  });
+
+  app.put('/api/logs/prompt-logging', async (req, res) => {
+    const user = (res.locals as any).authUser;
+    if (!user || !authIsGlobalAdmin(user)) {
+      return res.status(403).json({ detail: 'Only a global administrator can change prompt logging.' });
+    }
+    try {
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const pyRes = await fetch(`${PYTHON_API_URL}/logs/prompt-logging`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Internal-Secret': INTERNAL_SECRET,
+          'X-Global-Admin': 'true',
+          ...(user.sub ? { 'X-User-Id': String(user.sub) } : {}),
+        },
+        body: JSON.stringify({ mode: body.mode, ...(body.hours !== undefined ? { hours: body.hours } : {}) }),
+      });
+      const data = await pyRes.json().catch(() => ({ detail: 'Failed to save prompt logging.' }));
+      return res.status(pyRes.status).json(data);
+    } catch (error: any) {
+      return res.status(500).json({ detail: error?.message || 'Failed to save prompt logging.' });
+    }
+  });
+
   registerDataAdminRoutes(app, {
     apiUrl: PYTHON_API_URL,
     internalSecret: INTERNAL_SECRET,
@@ -556,7 +601,7 @@ async function startServer() {
     canOperateProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user as any) || ['operator', 'admin'].includes(authRoleFor(user as any, projectId) || ''))),
   });
 
-  registerCodeQualityRoutes(app, {
+  gitSync.run = registerCodeQualityRoutes(app, {
     apiUrl: PYTHON_API_URL,
     internalSecret: INTERNAL_SECRET,
     helperUrl: process.env.RUNTIME_HELPER_URL || 'http://127.0.0.1:47831',
@@ -566,7 +611,7 @@ async function startServer() {
     canManageProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId) === 'admin')),
     canOperateProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || ['operator', 'admin'].includes(authRoleFor(user, projectId) || ''))),
     isGlobalAdmin: (user) => Boolean(user && authIsGlobalAdmin(user)),
-  });
+  }).syncGitTarget;
 
   registerSentryRoutes(app, {
     apiUrl: PYTHON_API_URL,
@@ -710,6 +755,25 @@ async function startServer() {
       return res.status(pyRes.status).json(data);
     } catch {
       return res.status(502).json({ detail: 'Request analysis is unavailable. Retry the request.' });
+    }
+  });
+
+  app.post('/api/runtime/projects/:projectId/revisions/:revisionId/requests/:traceId/analysis/indexes', async (req, res) => {
+    try {
+      const user = (res.locals as any).authUser;
+      if (!authIsGlobalAdmin(user) && !authRoleFor(user, req.params.projectId)) {
+        return res.status(403).json({ detail: 'Project access denied.' });
+      }
+      const path = `/telemetry/runtime/projects/${encodeURIComponent(req.params.projectId)}/revisions/${encodeURIComponent(req.params.revisionId)}/requests/${encodeURIComponent(req.params.traceId)}/analysis/indexes`;
+      const pyRes = await fetch(`${PYTHON_API_URL}${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': INTERNAL_SECRET },
+        body: JSON.stringify({ provider: req.body?.provider }),
+      });
+      const data = await pyRes.json().catch(() => ({ detail: 'Index analysis is unavailable.' }));
+      return res.status(pyRes.status).json(data);
+    } catch {
+      return res.status(502).json({ detail: 'Index analysis is unavailable. Retry the request.' });
     }
   });
 
@@ -1377,6 +1441,27 @@ async function startServer() {
       res.json({ success: true, files: visibleFiles });
     } catch (error: any) {
       res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  // After a page reload the browser no longer knows its indexing job; look it up from the upload and re-register ownership.
+  app.get('/api/rag/index-job', async (req, res) => {
+    try {
+      const user = (res.locals as any).authUser;
+      const filename = String(req.query.filename || '');
+      const uploadSessionId = String(req.query.upload_session_id || '');
+      if (!filename || !uploadSessionId) return res.status(400).json({ error: 'filename and upload_session_id are required.' });
+      const file = await findStoredUpload(filename, uploadSessionId);
+      if (!file?.project_id || !authRoleFor(user, file.project_id)) {
+        return res.status(403).json({ error: 'Project access denied.' });
+      }
+      const query = new URLSearchParams({ filename, upload_session_id: uploadSessionId });
+      const response = await fetch(`${PYTHON_API_URL}/api/rag/index-job?${query}`, { headers: { 'X-Internal-Secret': INTERNAL_SECRET } });
+      const job = await response.json() as any;
+      if (job?.download_id) downloadToOwner.set(job.download_id, user.sub);
+      res.status(response.status).json(job);
+    } catch (error: any) {
+      res.status(502).json({ error: error?.message || 'Python service is unavailable.' });
     }
   });
 

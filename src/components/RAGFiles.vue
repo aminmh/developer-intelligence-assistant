@@ -21,6 +21,8 @@ import {
 import type { UploadedFile, RuntimeProjectRecord } from '../types';
 import { makeRequest } from '../ui/makeRequest';
 import ConfirmModal from './ConfirmModal.vue';
+import { useProjectScope } from '../composables/useProjectScope';
+import { fileIndexStatus } from '../utils/fileIndexStatus';
 
 const props = defineProps<{
   files: UploadedFile[];
@@ -44,6 +46,7 @@ const selectedFile = ref<UploadedFile | null>(null);
 const lastIndexedId = ref<string | null>(null);
 const runtimeProjects = ref<RuntimeProjectRecord[]>([]);
 const runtimeLoadError = ref('');
+const scope = useProjectScope();
 
 const progressStageMessage: Record<string, string> = {
   queued: 'Queueing Cohere rebuild…',
@@ -100,13 +103,12 @@ const groups = computed(() => {
 });
 
 // ---- Row state -------------------------------------------------------------
-type RowState = 'indexing' | 'processing' | 'failed' | 'indexed' | 'pending';
+type RowState = 'indexing' | 'processing' | 'failed' | 'indexed' | 'pending' | 'unknown';
 const stateOf = (file: UploadedFile): RowState => {
   if (props.parsingFileId === file.id) return 'indexing';
   if (file.status === 'processing') return 'processing';
   if (file.status === 'failed') return 'failed';
-  if (file.chunkCount > 0) return 'indexed';
-  return 'pending';
+  return fileIndexStatus(file, scope.projects.value, scope.loaded.value && !scope.loadError.value);
 };
 const canRebuildCohere = (file: UploadedFile) => props.embeddingProvider === 'cohere' && !!file.projectId
   && !!(file.commitSha || file.revisionId) && !!file.uploadSessionId && props.parsingFileId !== file.id;
@@ -195,8 +197,9 @@ const handleDeleteCancel = () => {
             <span v-else-if="stateOf(file) === 'processing'" class="kb-tag" data-tone="run"><LoaderCircle class="kb-spin" aria-hidden="true" />Processing</span>
             <span v-else-if="stateOf(file) === 'failed'" class="kb-tag" data-tone="bad"><CircleX aria-hidden="true" />Failed</span>
             <span v-else-if="stateOf(file) === 'indexed'" class="kb-tag" data-tone="ok">
-              <Check aria-hidden="true" />{{ indexedFileIds.has(file.id) ? 'Indexed in Qdrant' : 'Indexed' }} · {{ file.chunkCount.toLocaleString() }} {{ file.chunkCount === 1 ? 'chunk' : 'chunks' }}
+              <Check aria-hidden="true" />Indexed<template v-if="file.chunkCount > 0"> · {{ file.chunkCount.toLocaleString() }} {{ file.chunkCount === 1 ? 'chunk' : 'chunks' }}</template>
             </span>
+            <span v-else-if="stateOf(file) === 'unknown'" class="kb-tag" data-tone="warn">Index status unavailable</span>
             <span v-else class="kb-tag" data-tone="warn">Not indexed</span>
             <span v-if="file.revisionId" class="kb-tag" :title="file.archiveSha256 ? `Archive SHA-256 ${file.archiveSha256}` : file.revisionId">{{ file.revisionId }}</span>
             <span v-else-if="file.projectId" class="kb-tag" data-tone="dim">Revision registration pending</span>
@@ -218,7 +221,7 @@ const handleDeleteCancel = () => {
             <TriangleAlert aria-hidden="true" />{{ file.error || 'Indexing failed.' }}
           </p>
 
-          <div v-if="parsingFileId === file.id" class="kb-progress">
+          <div v-if="parsingFileId === file.id" class="kb-indexing">
             <div class="kb-progress-top" aria-live="polite">
               <span>{{ indexingLabel }}</span>
               <span v-if="indexingProgress.total > 0">{{ indexingPercent }}%</span>
@@ -246,7 +249,7 @@ const handleDeleteCancel = () => {
           <template v-if="parsingFileId !== file.id && file.status !== 'processing'">
             <button v-if="stateOf(file) === 'failed'" type="button" class="kb-btn" data-variant="primary" @click="startIndex(file)"><Cpu aria-hidden="true" />Retry index</button>
             <button v-else-if="stateOf(file) === 'pending'" type="button" class="kb-btn" data-variant="primary" @click="startIndex(file)"><Cpu aria-hidden="true" />Index</button>
-            <button v-else type="button" class="kb-btn" @click="startIndex(file)"><RefreshCw aria-hidden="true" />Re-index</button>
+            <button v-else-if="stateOf(file) === 'indexed'" type="button" class="kb-btn" @click="startIndex(file)"><RefreshCw aria-hidden="true" />Re-index</button>
           </template>
           <button v-if="canRebuildCohere(file)" type="button" class="kb-btn" @click="emit('rebuildCohereEmbeddings', file.id, file.name)"><Sparkles aria-hidden="true" />Rebuild Cohere</button>
           <button type="button" class="kb-btn kb-btn-icon" data-variant="danger" :aria-label="`Delete ${file.name}`" :title="`Delete ${file.name}`" @click="confirmDelete(file)">

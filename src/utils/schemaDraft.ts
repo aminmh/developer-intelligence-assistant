@@ -4,6 +4,8 @@ import { tableMatches } from './erdTransformer';
 export function importDraftSchema(schema: NormalizedSchema) {
   if (!schema.tables.length || schema.warnings.some((item) => item.severity === 'error')) throw new Error('Import a valid schema with at least one table before creating a draft.');
   if (schema.refs.some((ref) => ref.unsupported)) throw new Error('Resolve unsupported references before creating a draft.');
+  // The API validates the complete structured schema before persisting it.
+  if (schema.structuredDraft !== undefined) return structuredClone(schema.structuredDraft);
   const ids = new Set<string>();
   const reserve = (id: string) => {
     if (!id || ids.has(id)) throw new Error(`Duplicate or missing schema ID: ${id}`);
@@ -16,7 +18,9 @@ export function importDraftSchema(schema: NormalizedSchema) {
         throw new Error(`Unsupported default for ${table.name}.${field.name}.`);
       }
       return { id: reserve(field.id), name: field.name, type: field.type, nullable: field.nullable,
-        default: field.default ?? null, auto_increment: Boolean(field.autoIncrement),
+        default: field.default ?? null, auto_increment: field.autoIncrement ?? null,
+        ...(field.defaultExpression !== undefined ? { default_expression: field.defaultExpression } : {}),
+        ...(field.identity !== undefined ? { identity: field.identity } : {}),
         ...(field.collation != null ? { collation: field.collation } : {}),
         ...(field.mysqlDefinition != null ? { mysql_definition: field.mysqlDefinition } : {}) };
     });
@@ -25,7 +29,7 @@ export function importDraftSchema(schema: NormalizedSchema) {
       ...(primary.length ? [{ id: reserve(crypto.randomUUID()), name: null, kind: 'primary', column_ids: primary }] : []),
       ...table.fields.filter((field) => field.unique).map((field) => ({ id: reserve(crypto.randomUUID()), name: null, kind: 'unique', column_ids: [field.id] })),
     ];
-    return { id, name: table.name, namespace: table.schema || null, columns, keys, indexes: [] };
+    return { id, name: table.name, namespace: table.schema || null, columns, keys, indexes: [], ...(table.inspectionMetadata !== undefined ? { inspection_metadata: table.inspectionMetadata } : {}) };
   });
   const relationships = schema.refs.map((ref) => {
     const sources = schema.tables.filter((table) => tableMatches(table, ref.sourceTable));

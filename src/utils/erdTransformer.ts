@@ -1,4 +1,3 @@
-import { DagreLayout } from '@antv/layout';
 import type {
   ErdField,
   ErdRef,
@@ -18,6 +17,7 @@ export interface TransformOptions {
 }
 
 const identifier = (value: unknown) => String(value ?? '').replace(/^['"`\[]|['"`\]]$/g, '').trim();
+const qualifiedIdentifier = (value: unknown) => String(value ?? '').split('.').map(identifier).join('.');
 const stableId = (...parts: unknown[]) => parts.map((part) => identifier(part).toLowerCase()).join('.').replace(/[^a-z0-9_.-]+/g, '_');
 const tableId = (name: string, schema?: string | null) => `table:${stableId(schema ? `${schema}.${name}` : name)}`;
 const fieldId = (table: string, field: string) => `${tableId(table)}:${stableId(field)}`;
@@ -71,13 +71,6 @@ const normaliseType = (type: unknown) => {
   return 'unknown';
 };
 
-const cardinality = (sourceMany: boolean, targetMany: boolean): ErdRef['cardinality'] => {
-  if (sourceMany && targetMany) return 'N:M';
-  if (sourceMany) return '1:N';
-  if (targetMany) return 'N:1';
-  return '1:1';
-};
-
 const addRef = (refs: ErdRef[], ref: Omit<ErdRef, 'id'>) => {
   const id = `ref:${stableId(ref.sourceTable, ref.sourceColumn, ref.targetTable, ref.targetColumn)}`;
   if (!refs.some((item) => item.id === id)) refs.push({ id, ...ref });
@@ -94,50 +87,69 @@ async function fromDbml(input: string, source: ErdSourceMetadata): Promise<Norma
       const name = identifier(rawTable.name);
       const schema = rawTable.schemaName || null;
       const fields: ErdField[] = (rawTable.fields || []).map((rawField: any) => ({
-        id: fieldId(name, rawField.name),
+        id: fieldId(schema ? `${schema}.${name}` : name, rawField.name),
         name: identifier(rawField.name),
         type: normaliseType(rawField.type),
         nullable: rawField.not_null !== true,
         default: rawField.dbdefault?.value ?? rawField.dbdefault ?? null,
         primaryKey: rawField.pk === true,
         unique: rawField.unique === true,
-        autoIncrement: rawField.increment === true,
+        autoIncrement: rawField.increment === true ? true : null,
         foreignKey: false,
         references: null,
         provenance: 'dbml',
       }));
       tables.push({ id: tableId(name, schema), name, schema, fields, provenance: 'dbml' });
     }
-    for (const rawRef of raw.refs || []) {
-      const endpoints = rawRef.endpoints || [];
-      if (endpoints.length < 2) {
-        warnings.push(warning('incomplete-ref', `Reference ${rawRef.name || 'unnamed'} does not have two endpoints.`));
-        continue;
-      }
-      const left = endpoints[0];
-      const right = endpoints[1];
-      const sourceTable = identifier(left.tableName);
-      const targetTable = identifier(right.tableName);
-      const sourceColumn = identifier(left.fieldNames?.[0]);
-      const targetColumn = identifier(right.fieldNames?.[0]);
-      if (!sourceTable || !targetTable || !sourceColumn || !targetColumn) {
-        warnings.push(warning('incomplete-ref', `Reference ${rawRef.name || 'unnamed'} is missing a table or column.`));
-        continue;
-      }
-      const sourceMany = String(left.relation || '').includes('*') || String(left.relation || '').includes('n');
-      const targetMany = String(right.relation || '').includes('*') || String(right.relation || '').includes('n');
-      addRef(refs, {
-        sourceTable,
-        sourceColumn,
-        targetTable,
-        targetColumn,
-        sourceMany,
-        targetMany,
-        cardinality: cardinality(sourceMany, targetMany),
-        description: `${sourceTable}.${sourceColumn} references ${targetTable}.${targetColumn}`,
-        provenance: 'dbml',
+    const draftTables = tables.map((table, tableIndex) => {
+      const rawTable = raw.tables[tableIndex];
+      const columns = table.fields.map(field => {
+        if (field.default != null && !['string', 'number', 'boolean'].includes(typeof field.default)) throw new Error(`Unsupported default for ${table.name}.${field.name}.`);
+        return { id: field.id, name: field.name, type: field.type, nullable: field.nullable, default: field.default ?? null, auto_increment: field.autoIncrement ?? null };
       });
-    }
+      const fieldColumns = (names: unknown[]) => names.map(name => {
+        const field = table.fields.find(item => item.name === identifier(name));
+        if (!field) throw new Error(`Unknown column ${String(name)} in ${table.name}.`);
+        return field.id;
+      });
+      const prefix = encodeURIComponent(table.id);
+      const primary = table.fields.filter(field => field.primaryKey).map(field => field.id);
+      const keys: Array<{ id: string; name: string | null; kind: 'primary' | 'unique'; column_ids: string[] }> = [];
+      const indexes: Array<{ id: string; name: string; column_ids: string[]; unique: boolean }> = [];
+      if (primary.length) keys.push({ id: `key:dbml:${prefix}:primary`, name: null, kind: 'primary', column_ids: primary });
+      table.fields.filter(field => field.unique).forEach(field => keys.push({ id: `key:dbml:${prefix}:unique:${encodeURIComponent(field.id)}`, name: null, kind: 'unique', column_ids: [field.id] }));
+      (rawTable.indexes || []).forEach((index: any, indexPosition: number) => {
+        if (!Array.isArray(index.columns) || !index.columns.length || index.columns.some((column: any) => column.type !== 'column') || index.type) throw new Error(`Index in ${table.name} uses an unsupported expression or index type.`);
+        const column_ids = fieldColumns(index.columns.map((column: any) => column.value));
+        if (index.pk) keys.push({ id: `key:dbml:${prefix}:index:${indexPosition}`, name: index.name || null, kind: 'primary', column_ids });
+        else {
+          if (!index.name) throw new Error(`Name the index in ${table.name} before creating a draft.`);
+          indexes.push({ id: `index:dbml:${prefix}:${indexPosition}`, name: index.name, column_ids, unique: index.unique === true });
+        }
+      });
+      return { id: table.id, name: table.name, namespace: table.schema || null, columns, keys, indexes };
+    });
+    const relationships = (raw.refs || []).map((rawRef: any, index: number) => {
+      const endpoints = rawRef.endpoints || [];
+      if (endpoints.length !== 2) throw new Error('DBML relationships must have two endpoints.');
+      const many = (endpoint: any) => endpoint.relation === '*' || endpoint.relation === 'n';
+      if (many(endpoints[0]) && many(endpoints[1])) throw new Error('Many-to-many relationships require an explicit junction table.');
+      const [left, right] = many(endpoints[1]) ? [endpoints[1], endpoints[0]] : endpoints;
+      const resolve = (endpoint: any) => {
+        const table = tables.find(item => item.id === tableId(endpoint.tableName, endpoint.schemaName));
+        if (!table || !Array.isArray(endpoint.fieldNames) || !endpoint.fieldNames.length) throw new Error(`Cannot resolve relationship ${rawRef.name || index + 1}.`);
+        const columns = endpoint.fieldNames.map((name: string) => {
+          const field = table.fields.find(item => item.name === identifier(name));
+          if (!field) throw new Error(`Cannot resolve relationship column ${name}.`);
+          return field.id;
+        });
+        return { table, columns };
+      };
+      const source = resolve(left), target = resolve(right);
+      if (source.columns.length !== target.columns.length) throw new Error('Relationship column counts must match.');
+      return { id: `relationship:dbml:${index}`, name: rawRef.name || null, source_table_id: source.table.id, source_column_ids: source.columns, target_table_id: target.table.id, target_column_ids: target.columns, on_delete: rawRef.onDelete?.toLowerCase() || null, on_update: rawRef.onUpdate?.toLowerCase() || null };
+    });
+    return fromStructuredDraft({ version: 1, tables: draftTables, relationships }, { kind: 'dbml', ...source });
   } catch (cause: any) {
     warnings.push(warning('parse-error', cause?.message || 'DBML could not be parsed.', { severity: 'error' }));
   }
@@ -149,60 +161,111 @@ function fromSql(input: string, source: ErdSourceMetadata): NormalizedSchema {
   const warnings: ErdWarning[] = [];
   const tables: ErdTable[] = [];
   const refs: ErdRef[] = [];
-  const tableByName = new Map<string, ErdTable>();
+  const constraints = new Map<string, Array<{ name: string | null; kind: 'primary' | 'unique'; columns: string[] }>>();
+  const indexes: Array<{ name: string; table: string; columns: string[]; unique: boolean }> = [];
+  const foreignKeys: Array<{ name: string | null; source: string; columns: string[]; target: string; targets: string[]; onDelete: string | null; onUpdate: string | null }> = [];
+  const addIndex = (name: string, table: string, rawColumns: string, unique: boolean) => {
+    const parts = rawColumns.split(',').map(part => part.trim());
+    if (!parts.length || parts.some(part => !/^(?:[A-Za-z_]\w*|`[A-Za-z_]\w*`|"[A-Za-z_]\w*"|\[[A-Za-z_]\w*\])$/.test(part))) {
+      warnings.push(warning('unsupported-sql', `Index ${name} has unsupported column expressions or attributes.`, { severity: 'error' }));
+      return;
+    }
+    indexes.push({ name: identifier(name), table: qualifiedIdentifier(table), columns: parts.map(identifier), unique });
+  };
+  const addForeignKey = (name: string | null, sourceName: string, columns: string[], target: string, targets: string[], suffix: string) => {
+    const action = (kind: string) => suffix.match(new RegExp(`\\bon\\s+${kind}\\s+(cascade|restrict|set\\s+null|set\\s+default|no\\s+action)\\b`, 'i'))?.[1].toLowerCase().replace(/\s+/g, ' ') || null;
+    if (columns.length !== targets.length || !columns.length || /\b(?:deferrable|match)\b/i.test(suffix) || (/\bon\s+delete\b/i.test(suffix) && !action('delete')) || (/\bon\s+update\b/i.test(suffix) && !action('update'))) {
+      warnings.push(warning('unsupported-sql', 'Foreign key has mismatched columns or unsupported actions or attributes.', { severity: 'error' }));
+      return;
+    }
+    foreignKeys.push({ name, source: sourceName, columns, target, targets, onDelete: action('delete'), onUpdate: action('update') });
+  };
   const statements = input.replace(/\/\*[^]*?\*\//g, '').replace(/--[^\n]*/g, '').split(';').map((item) => item.trim()).filter(Boolean);
   for (const statement of statements) {
+    const createIndex = statement.match(/^create\s+(unique\s+)?index\s+([`"\[\]\w]+)\s+on\s+([`"\[\]\w.]+)\s*\(([^()]*)\)$/i);
+    if (createIndex) {
+      addIndex(createIndex[2], createIndex[3], createIndex[4], Boolean(createIndex[1]));
+      continue;
+    }
     const match = statement.match(/create\s+table\s+(?:if\s+not\s+exists\s+)?([`"\[\]\w.]+)\s*\(([\s\S]*)\)$/i);
-    if (!match) continue;
-    const qualified = identifier(match[1]);
+    if (!match) {
+      if (/^(?:create\s+(?:unique\s+)?index|create\s+table)\b/i.test(statement)) warnings.push(warning('unsupported-sql', 'SQL index or table syntax cannot be preserved in a draft.', { severity: 'error' }));
+      continue;
+    }
+    const qualified = qualifiedIdentifier(match[1]);
     const pieces = splitSqlList(match[2]);
     const schema = qualified.includes('.') ? identifier(qualified.split('.').slice(0, -1).join('.')) : null;
     const name = identifier(qualified.split('.').pop());
     const fields: ErdField[] = [];
+    const tableConstraints: Array<{ name: string | null; kind: 'primary' | 'unique'; columns: string[] }> = [];
     const inlineRefs: Array<{ field: string; table: string; column: string }> = [];
     for (const piece of pieces) {
       const trimmed = piece.trim();
       if (/^(constraint\s+\S+\s+)?primary\s+key/i.test(trimmed)) {
-        const cols = trimmed.match(/\(([^)]+)\)/)?.[1]?.split(',').map(identifier) || [];
+        const primaryConstraint = trimmed.match(/^(?:constraint\s+(\S+)\s+)?primary\s+key\s*\(([^)]+)\)$/i);
+        if (!primaryConstraint) {
+          warnings.push(warning('unsupported-sql', 'Unsupported primary-key attributes.', { severity: 'error' }));
+          continue;
+        }
+        const cols = primaryConstraint[2].split(',').map(identifier);
+        tableConstraints.push({ name: identifier(primaryConstraint[1]) || null, kind: 'primary', columns: cols });
         cols.forEach((column) => { const field = fields.find((item) => item.name === column); if (field) field.primaryKey = true; });
         continue;
       }
-      const tableConstraint = trimmed.match(/(?:constraint\s+\S+\s+)?foreign\s+key\s*\(([^)]+)\)\s+references\s+([`"\[\]\w.]+)\s*\(([^)]+)\)/i);
-      if (tableConstraint) {
-        const sourceColumns = tableConstraint[1].split(',').map(identifier);
-        const targetColumns = tableConstraint[3].split(',').map(identifier);
-        sourceColumns.forEach((column, index) => inlineRefs.push({ field: column, table: identifier(tableConstraint[2]), column: targetColumns[index] || targetColumns[0] }));
+      const uniqueConstraint = trimmed.match(/^(?:constraint\s+(\S+)\s+)?unique\s*\(([^)]+)\)$/i);
+      if (uniqueConstraint) {
+        tableConstraints.push({ name: identifier(uniqueConstraint[1]) || null, kind: 'unique', columns: uniqueConstraint[2].split(',').map(identifier) });
         continue;
       }
-      if (/^(constraint|unique\s*\(|check\s*\(|exclude\s*\(|primary\s+key|foreign\s+key)/i.test(trimmed)) continue;
+      const inlineIndex = trimmed.match(/^(unique\s+)?(?:index|key)\s+([`"\[\]\w]+)\s*\(([^()]*)\)$/i);
+      if (inlineIndex) {
+        addIndex(inlineIndex[2], qualified, inlineIndex[3], Boolean(inlineIndex[1]));
+        continue;
+      }
+      const tableConstraint = trimmed.match(/^(?:constraint\s+(\S+)\s+)?foreign\s+key\s*\(([^)]+)\)\s+references\s+([`"\[\]\w.]+)\s*\(([^)]+)\)(.*)$/i);
+      if (tableConstraint) {
+        const sourceColumns = tableConstraint[2].split(',').map(identifier);
+        const targetColumns = tableConstraint[4].split(',').map(identifier);
+        addForeignKey(identifier(tableConstraint[1]) || null, qualified, sourceColumns, qualifiedIdentifier(tableConstraint[3]), targetColumns, tableConstraint[5]);
+        sourceColumns.forEach((column, index) => inlineRefs.push({ field: column, table: qualifiedIdentifier(tableConstraint[3]), column: targetColumns[index] || targetColumns[0] }));
+        continue;
+      }
+      if (/^(constraint|unique\s*\(|check\s*\(|exclude\s*\(|primary\s+key|foreign\s+key|(?:unique\s+)?(?:index|key)\b)/i.test(trimmed)) {
+        warnings.push(warning('unsupported-sql', `Unsupported table constraint: ${trimmed.slice(0, 80)}.`, { severity: 'error' }));
+        continue;
+      }
       const column = trimmed.match(/^([`"\[\]\w]+)\s+([\w]+(?:\s*\([^)]*\))?(?:\s+unsigned)?(?:\s+without\s+time\s+zone)?)/i);
       if (!column) {
-        warnings.push(warning('unsupported-sql', `Skipped unsupported table definition: ${trimmed.slice(0, 80)}.`));
+        warnings.push(warning('unsupported-sql', `Unsupported table definition: ${trimmed.slice(0, 80)}.`, { severity: 'error' }));
         continue;
       }
       const fieldName = identifier(column[1]);
       const definition = trimmed.slice(column[0].length);
       const inlineRef = definition.match(/references\s+([`"\[\]\w.]+)\s*\(([^)]+)\)/i);
-      if (inlineRef) inlineRefs.push({ field: fieldName, table: identifier(inlineRef[1]), column: identifier(inlineRef[2]) });
+      if (inlineRef) {
+        inlineRefs.push({ field: fieldName, table: qualifiedIdentifier(inlineRef[1]), column: identifier(inlineRef[2]) });
+        addForeignKey(null, qualified, [fieldName], qualifiedIdentifier(inlineRef[1]), [identifier(inlineRef[2])], definition.slice((inlineRef.index || 0) + inlineRef[0].length));
+      }
       fields.push({
-        id: fieldId(name, fieldName), name: fieldName, type: column[2],
+        id: fieldId(schema ? `${schema}.${name}` : name, fieldName), name: fieldName, type: column[2],
         nullable: !/\bnot\s+null\b/i.test(definition),
         default: definition.match(/\bdefault\s+([^\s,]+)/i)?.[1] ?? null,
         primaryKey: /\bprimary\s+key\b/i.test(definition), unique: /\bunique\b/i.test(definition),
-        autoIncrement: /\b(?:auto_increment|serial|identity)\b/i.test(`${column[2]} ${definition}`),
+        autoIncrement: /\b(?:auto_increment|smallserial|serial|bigserial|identity)\b/i.test(`${column[2]} ${definition}`) ? true : null,
         foreignKey: Boolean(inlineRef), references: inlineRef ? { table: identifier(inlineRef[1]), column: identifier(inlineRef[2]) } : null,
         provenance: source.dialect || 'sql',
       });
     }
     const table: ErdTable = { id: tableId(name, schema), name, schema, fields, provenance: source.dialect || 'sql' };
-    tables.push(table); tableByName.set(name.toLowerCase(), table);
+    constraints.set(table.id, tableConstraints);
+    tables.push(table);
     for (const ref of inlineRefs) {
       const sourceField = fields.find((field) => fieldMatches(field, ref.field));
       const oneToOne = Boolean(sourceField?.unique || sourceField?.primaryKey);
       addRef(refs, {
-        sourceTable: name,
+        sourceTable: table.id,
         sourceColumn: ref.field,
-        targetTable: ref.table.split('.').pop() || ref.table,
+        targetTable: qualifiedIdentifier(ref.table),
         targetColumn: ref.column,
         sourceMany: !oneToOne,
         targetMany: false,
@@ -214,12 +277,16 @@ function fromSql(input: string, source: ErdSourceMetadata): NormalizedSchema {
   }
   for (const statement of statements) {
     const alter = statement.match(/alter\s+table\s+([`"\[\]\w.]+)[\s\S]*?foreign\s+key\s*\(([^)]+)\)\s+references\s+([`"\[\]\w.]+)\s*\(([^)]+)\)/i);
-    if (!alter) continue;
-    const sourceTable = identifier(alter[1]).split('.').pop() || identifier(alter[1]);
-    const targetTable = identifier(alter[3]).split('.').pop() || identifier(alter[3]);
+    if (!alter) {
+      if (/^alter\s+table\b/i.test(statement)) warnings.push(warning('unsupported-sql', 'SQL ALTER TABLE operation cannot be preserved in a draft.', { severity: 'error' }));
+      continue;
+    }
+    const sourceTable = qualifiedIdentifier(alter[1]);
+    const targetTable = qualifiedIdentifier(alter[3]);
     const sourceColumns = alter[2].split(',').map(identifier); const targetColumns = alter[4].split(',').map(identifier);
+    addForeignKey(identifier(statement.match(/\badd\s+constraint\s+(\S+)/i)?.[1]) || null, qualifiedIdentifier(alter[1]), sourceColumns, qualifiedIdentifier(alter[3]), targetColumns, statement.slice((alter.index || 0) + alter[0].length));
     sourceColumns.forEach((sourceColumn, index) => {
-      const sourceField = tableByName.get(sourceTable.toLowerCase())?.fields.find((field) => fieldMatches(field, sourceColumn));
+      const sourceField = tables.find((table) => tableMatches(table, sourceTable))?.fields.find((field) => fieldMatches(field, sourceColumn));
       const oneToOne = Boolean(sourceField?.unique || sourceField?.primaryKey);
       addRef(refs, {
         sourceTable,
@@ -236,6 +303,50 @@ function fromSql(input: string, source: ErdSourceMetadata): NormalizedSchema {
   }
   if (!tables.length) warnings.push(warning('no-tables', 'No CREATE TABLE statements were found in the SQL input.'));
   applyRefs(tables, refs, warnings);
+  if (tables.length && !refs.some(ref => ref.unsupported) && !warnings.some(item => item.severity === 'error')) {
+    try {
+      const indexesByTable = new Map<string, typeof indexes>();
+      for (const index of indexes) {
+        const matches = tables.filter(table => tableMatches(table, index.table));
+        if (matches.length !== 1) throw new Error(`Cannot uniquely resolve index table ${index.table}.`);
+        const entries = indexesByTable.get(matches[0].id) || [];
+        entries.push(index); indexesByTable.set(matches[0].id, entries);
+      }
+      const draftTables = tables.map(table => {
+        const lookup = (names: string[]) => names.map(name => {
+          const matches = table.fields.filter(field => fieldMatches(field, name));
+          if (matches.length !== 1) throw new Error(`Cannot resolve constraint column ${table.name}.${name}.`);
+          return matches[0].id;
+        });
+        const defined = constraints.get(table.id) || [];
+        const primary = table.fields.filter(field => field.primaryKey).map(field => field.id);
+        const keys = defined.map((key, index) => ({ id: `key:sql:${encodeURIComponent(table.id)}:${index}`, name: key.name, kind: key.kind, column_ids: lookup(key.columns) }));
+        if (primary.length && !keys.some(key => key.kind === 'primary')) keys.push({ id: `key:sql:${encodeURIComponent(table.id)}:primary`, name: null, kind: 'primary', column_ids: primary });
+        table.fields.filter(field => field.unique).forEach(field => keys.push({ id: `key:sql:${encodeURIComponent(table.id)}:unique:${encodeURIComponent(field.id)}`, name: null, kind: 'unique', column_ids: [field.id] }));
+        const tableIndexes = (indexesByTable.get(table.id) || []).map((index, position) => ({ id: `index:sql:${encodeURIComponent(table.id)}:${position}`, name: index.name, column_ids: lookup(index.columns), unique: index.unique }));
+        return { id: table.id, name: table.name, namespace: table.schema || null, columns: table.fields.map(field => ({ id: field.id, name: field.name, type: field.type, nullable: field.nullable, default: field.default ?? null, auto_increment: field.autoIncrement ?? null })), keys, indexes: tableIndexes };
+      });
+      const relationships = foreignKeys.map((ref, index) => {
+        const resolve = (name: string, columns: string[]) => {
+          const matches = tables.filter(table => tableMatches(table, name));
+          if (matches.length !== 1) throw new Error(`Cannot uniquely resolve table ${name}.`);
+          const table = matches[0];
+          return { table, columns: columns.map(column => {
+            const fields = table.fields.filter(field => fieldMatches(field, column));
+            if (fields.length !== 1) throw new Error(`Cannot resolve relationship column ${table.name}.${column}.`);
+            return fields[0].id;
+          }) };
+        };
+        const left = resolve(ref.source, ref.columns), right = resolve(ref.target, ref.targets);
+        return { id: `relationship:sql:${index}`, name: ref.name, source_table_id: left.table.id, source_column_ids: left.columns, target_table_id: right.table.id, target_column_ids: right.columns, on_delete: ref.onDelete, on_update: ref.onUpdate };
+      });
+      const result = fromStructuredDraft({ version: 1, tables: draftTables, relationships }, { kind: 'sql', ...source });
+      result.warnings.push(...warnings);
+      return result;
+    } catch (cause: any) {
+      warnings.push(warning('unsupported-sql', cause?.message || 'Could not preserve SQL constraints.', { severity: 'error' }));
+    }
+  }
   return { tables, refs, warnings, source: { kind: 'sql', ...source } };
 }
 
@@ -263,13 +374,15 @@ function fromJson(input: unknown, source: ErdSourceMetadata): NormalizedSchema {
     };
   }
   const candidate = value?.normalizedSchema || value?.schema || value;
+  const draft = candidate?.version === 1 && Array.isArray(candidate.relationships) ? candidate : undefined;
+  if (draft !== undefined) return fromStructuredDraft(draft, source);
   if (candidate?.tables && candidate?.refs) {
     const tables = (candidate.tables as any[]).map((item) => ({
       id: item.id || tableId(item.name, item.schema), name: identifier(item.name), schema: item.schema || item.schemaName || null,
       fields: (item.fields || item.columns || []).map((field: any) => ({
         id: field.id || fieldId(item.name, field.name), name: identifier(field.name), type: normaliseType(field.type), nullable: field.nullable !== false && field.not_null !== true,
-        default: field.default ?? field.dbdefault ?? null, primaryKey: Boolean(field.primaryKey ?? field.primary_key ?? field.pk), unique: Boolean(field.unique), indexed: Boolean(field.indexed), autoIncrement: Boolean(field.autoIncrement ?? field.auto_increment ?? field.increment), collation: field.collation ?? null, mysqlDefinition: field.mysql_definition ?? null, foreignKey: Boolean(field.foreignKey || field.references), references: field.references || null, provenance: field.provenance || 'json',
-      })), provenance: item.provenance || 'json',
+        default: field.default ?? field.dbdefault ?? null, defaultExpression: field.defaultExpression ?? field.default_expression, identity: field.identity, primaryKey: Boolean(field.primaryKey ?? field.primary_key ?? field.pk), unique: Boolean(field.unique), indexed: Boolean(field.indexed), autoIncrement: typeof (field.autoIncrement ?? field.auto_increment ?? field.increment) === 'boolean' ? (field.autoIncrement ?? field.auto_increment ?? field.increment) : null, collation: field.collation ?? null, mysqlDefinition: field.mysqlDefinition ?? field.mysql_definition ?? null, foreignKey: Boolean(field.foreignKey || field.references), references: field.references || null, provenance: field.provenance || 'json',
+      })), inspectionMetadata: item.inspectionMetadata ?? item.inspection_metadata, provenance: item.provenance || 'json',
     }));
     const refs = (candidate.refs as any[]).map((item) => ({ id: item.id || `ref:${stableId(item.sourceTable, item.sourceColumn, item.targetTable, item.targetColumn)}`, sourceTable: item.sourceTable || item.source?.table, sourceColumn: item.sourceColumn || item.source?.column, targetTable: item.targetTable || item.target?.table, targetColumn: item.targetColumn || item.target?.column, cardinality: item.cardinality || '1:N', sourceMany: Boolean(item.sourceMany), targetMany: Boolean(item.targetMany), description: item.description, provenance: item.provenance || 'json' }));
     const warnings = [...(candidate.warnings || [])].map((item: any) => typeof item === 'string' ? warning('source-warning', item) : item);
@@ -278,6 +391,33 @@ function fromJson(input: unknown, source: ErdSourceMetadata): NormalizedSchema {
   }
   if (Array.isArray(value?.nodes) && Array.isArray(value?.edges)) return fromLegacy(value as SchemaVisualizationResponse, source);
   throw new Error('JSON must contain normalized tables and refs, or legacy nodes and edges.');
+}
+
+/** Render structured drafts for navigation without converting their migration data. */
+function fromStructuredDraft(draft: any, source: ErdSourceMetadata): NormalizedSchema {
+  if (!draft || draft.version !== 1 || !Array.isArray(draft.tables) || !Array.isArray(draft.relationships)) {
+    throw new Error('Invalid structured schema: expected version 1, tables, and relationships.');
+  }
+  const tables: ErdTable[] = draft.tables.map((table: any) => {
+    if (!table || typeof table.id !== 'string' || typeof table.name !== 'string' || !Array.isArray(table.columns) || !Array.isArray(table.keys) || !Array.isArray(table.indexes)) throw new Error('Invalid structured schema table.');
+    const fields: ErdField[] = table.columns.map((column: any) => {
+      if (!column || typeof column.id !== 'string' || typeof column.name !== 'string' || typeof column.type !== 'string' || typeof column.nullable !== 'boolean') throw new Error(`Invalid column in ${table.name}.`);
+      return { id: column.id, name: column.name, type: column.type, nullable: column.nullable, default: column.default, defaultExpression: column.default_expression, identity: column.identity, autoIncrement: column.auto_increment, collation: column.collation, mysqlDefinition: column.mysql_definition, primaryKey: table.keys.some((key: any) => key?.kind === 'primary' && Array.isArray(key.column_ids) && key.column_ids.includes(column.id)), unique: table.keys.some((key: any) => key?.kind === 'unique' && Array.isArray(key.column_ids) && key.column_ids.length === 1 && key.column_ids[0] === column.id), provenance: 'json' };
+    });
+    return { id: table.id, name: table.name, schema: table.namespace, fields, inspectionMetadata: table.inspection_metadata, provenance: 'json' };
+  });
+  const warnings: ErdWarning[] = [];
+  const refs: ErdRef[] = draft.relationships.map((relation: any) => {
+    const left = tables.find(table => table.id === relation?.source_table_id);
+    const right = tables.find(table => table.id === relation?.target_table_id);
+    const sourceColumn = left?.fields.find(field => field.id === relation?.source_column_ids?.[0]);
+    const targetColumn = right?.fields.find(field => field.id === relation?.target_column_ids?.[0]);
+    if (!relation || typeof relation.id !== 'string' || !left || !right || !sourceColumn || !targetColumn || !Array.isArray(relation.source_column_ids) || !Array.isArray(relation.target_column_ids) || relation.source_column_ids.length !== relation.target_column_ids.length) throw new Error('Invalid structured schema relationship.');
+    if (relation.source_column_ids.length > 1) warnings.push(warning('composite-reference-display', `The preview shows the first column of composite relationship ${relation.name || relation.id}; the draft retains all columns.`));
+    return { id: relation.id, sourceTable: left.id, sourceColumn: sourceColumn.name, targetTable: right.id, targetColumn: targetColumn.name, cardinality: 'N:1', provenance: 'json' };
+  });
+  applyRefs(tables, refs, warnings);
+  return { tables, refs, warnings, source: { kind: 'json', ...source }, structuredDraft: structuredClone(draft) };
 }
 
 function fromLegacy(legacy: SchemaVisualizationResponse, source: ErdSourceMetadata): NormalizedSchema {
@@ -344,6 +484,7 @@ export async function layoutSchema(schema: NormalizedSchema): Promise<Normalized
   const nodes = schema.tables.map((table) => ({ id: table.id, width: tableDimensions(table).width, height: tableDimensions(table).height }));
   const edges = buildErdEdges(schema).map((edge) => ({ id: edge.id, source: edge.source.cell, target: edge.target.cell }));
   try {
+    const { DagreLayout } = await import('@antv/layout');
     const layout = new DagreLayout({
       type: 'dagre',
       rankdir: 'LR',
@@ -393,5 +534,5 @@ export function schemaToDbml(schema: NormalizedSchema) {
 }
 
 export function schemaToJson(schema: NormalizedSchema) {
-  return JSON.stringify({ tables: schema.tables, refs: schema.refs, warnings: schema.warnings, source: schema.source }, null, 2);
+  return JSON.stringify(schema.structuredDraft ?? { tables: schema.tables, refs: schema.refs, warnings: schema.warnings, source: schema.source }, null, 2);
 }

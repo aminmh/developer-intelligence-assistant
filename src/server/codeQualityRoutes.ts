@@ -47,7 +47,9 @@ export function createCredentialHelper(dependencies: { helperUrl: string; webOri
   return { helperAuthorization, callCredentialHelper };
 }
 
-export function registerCodeQualityRoutes(app: Express, dependencies: RouteDependencies) {
+export function registerCodeQualityRoutes(app: Express, dependencies: RouteDependencies): {
+  syncGitTarget: (target: { project_id: string; user_id: string; credential_id: string; branch?: string }, pushedBy?: string) => Promise<boolean>;
+} {
   const userFor = (res: Response) => dependencies.getUser(res);
   const authenticated = (res: Response) => {
     const user = userFor(res);
@@ -77,31 +79,6 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     }
     return user;
   };
-  app.get('/api/code-quality/developer-mode', async (_req, res) => {
-    const user = authenticated(res); if (!user) return;
-    try {
-      const upstream = await forward('/code-quality/developer-mode', user);
-      const data = await upstream.json().catch(() => ({ detail: 'Developer Mode status is unavailable.' })) as any;
-      return res.status(upstream.status).json({ ...data, can_manage: dependencies.isGlobalAdmin(user) });
-    } catch { return res.status(502).json({ detail: 'Developer Mode status is unavailable.' }); }
-  });
-
-  app.put('/api/code-quality/developer-mode', async (req, res) => {
-    const user = authenticated(res); if (!user) return;
-    if (!dependencies.isGlobalAdmin(user)) {
-      return res.status(403).json({ detail: 'Only the global administrator can change Developer Mode.' });
-    }
-    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)
-        || Object.keys(req.body).length !== 1 || typeof req.body.enabled !== 'boolean') {
-      return res.status(400).json({ detail: 'Developer Mode settings must contain an enabled boolean.' });
-    }
-    try {
-      const upstream = await forward('/code-quality/developer-mode', user,
-        { method: 'PUT', body: JSON.stringify({ enabled: req.body.enabled }) });
-      return await reply(res, upstream, 'Developer Mode could not be updated.');
-    } catch { return res.status(502).json({ detail: 'Developer Mode could not be updated.' }); }
-  });
-
   const { helperAuthorization, callCredentialHelper } = createCredentialHelper(dependencies);
   const callGitCredentialHelper = async (projectId: string, targetId: string,
     operation: 'code-quality-github-manage' | 'code-quality-github-fetch',
@@ -245,7 +222,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
   // Fetch the branch with the saved token (from the desktop helper) and sync it as the configuring user.
   // The webhook and the scheduled reconcile share this; neither trusts a pushed commit on its own.
   type GitTarget = { project_id: string; user_id: string; credential_id: string; branch?: string };
-  const syncGitTarget = async (target: GitTarget): Promise<boolean> => {
+  const syncGitTarget = async (target: GitTarget, pushedBy?: string): Promise<boolean> => {
     const credentialStatus = await callGitCredentialHelper(target.project_id, target.credential_id,
       'code-quality-github-manage', 'POST', { action: 'status' });
     if (!credentialStatus.response.ok) return false;
@@ -256,7 +233,8 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
       token = credential.data.token;
     }
     const sync = await forward(`/telemetry/git/projects/${encodeURIComponent(target.project_id)}/sync`,
-      { sub: target.user_id }, { method: 'POST', body: JSON.stringify(token ? { token } : {}) });
+      { sub: target.user_id }, { method: 'POST', body: JSON.stringify({ ...(token ? { token } : {}),
+        ...(pushedBy ? { pushed_by: pushedBy } : {}) }) });
     return sync.ok;
   };
   const runScheduledGitReconcile = async () => {
@@ -1067,26 +1045,55 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     }
   });
 
-  app.get('/api/code-quality/rules', async (_req, res) => {
+  // Project-scoped rule packs apply to everyone's assessments of that project, so listing or
+  // saving one needs access to the project; user packs need only a signed-in user.
+  const ruleUser = (res: Response, projectId: unknown) =>
+    typeof projectId === 'string' && projectId ? allowed(res, projectId) : authenticated(res);
+
+  app.get('/api/code-quality/rules', async (req, res) => {
     try {
-      const user = authenticated(res); if (!user) return;
-      return await reply(res, await forward('/code-quality/rules', user), 'Custom rules are unavailable.');
+      const projectId = typeof req.query.project_id === 'string' ? req.query.project_id : '';
+      const user = ruleUser(res, projectId); if (!user) return;
+      const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+      return await reply(res, await forward(`/code-quality/rules${query}`, user), 'Custom rules are unavailable.');
     } catch { return res.status(502).json({ detail: 'Custom rules are unavailable.' }); }
   });
 
   app.post('/api/code-quality/rules', async (req, res) => {
     try {
-      const user = authenticated(res); if (!user) return;
+      const user = ruleUser(res, req.body?.scope === 'project' ? req.body?.project_id : ''); if (!user) return;
       return await reply(res, await forward('/code-quality/rules', user, { method: 'POST', body: JSON.stringify(req.body) }), 'Rule set could not be saved.');
     } catch { return res.status(502).json({ detail: 'Rule set could not be saved.' }); }
   });
 
-  app.put('/api/code-quality/rules/:ruleId', async (req, res) => {
+  app.post('/api/code-quality/rules/generate', async (req, res) => {
     try {
       const user = authenticated(res); if (!user) return;
+      return await reply(res, await forward('/code-quality/rules/generate', user, { method: 'POST', body: JSON.stringify(req.body) }), 'The rule could not be generated.');
+    } catch { return res.status(502).json({ detail: 'The rule could not be generated. Retry.' }); }
+  });
+
+  app.post('/api/code-quality/rules/test', async (req, res) => {
+    try {
+      const user = authenticated(res); if (!user) return;
+      return await reply(res, await forward('/code-quality/rules/test', user, { method: 'POST', body: JSON.stringify(req.body) }), 'Rule tests could not run.');
+    } catch { return res.status(502).json({ detail: 'Rule tests could not run.' }); }
+  });
+
+  app.put('/api/code-quality/rules/:ruleId', async (req, res) => {
+    try {
+      const user = ruleUser(res, req.body?.scope === 'project' ? req.body?.project_id : ''); if (!user) return;
       return await reply(res, await forward(`/code-quality/rules/${encodeURIComponent(req.params.ruleId)}`, user,
         { method: 'PUT', body: JSON.stringify(req.body) }), 'Rule set could not be updated.');
     } catch { return res.status(502).json({ detail: 'Rule set could not be updated.' }); }
+  });
+
+  app.post('/api/code-quality/rules/:ruleId/test', async (req, res) => {
+    try {
+      const user = authenticated(res); if (!user) return;
+      return await reply(res, await forward(`/code-quality/rules/${encodeURIComponent(req.params.ruleId)}/test`, user,
+        { method: 'POST', body: '{}' }), 'Rule tests could not run.');
+    } catch { return res.status(502).json({ detail: 'Rule tests could not run.' }); }
   });
 
   app.patch('/api/code-quality/rules/:ruleId/enabled', async (req, res) => {
@@ -1112,4 +1119,5 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
       return await reply(res, await forward(path, user, { method: 'POST', body: JSON.stringify(req.body) }), 'Rule preview could not complete. Retry.');
     } catch { return res.status(502).json({ detail: 'Rule preview could not complete. Check the project revision and retry.' }); }
   });
+  return { syncGitTarget };
 }

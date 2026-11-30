@@ -29,6 +29,9 @@ const loadError = ref('');
 const projectId = ref('');
 const revision = ref<ScopeRevisionChoice>('latest');
 let started = false;
+let restoredSelection: { project: string; revision: string } | null = null;
+const startedProjects = new Set<string>();
+let completeInventory = false;
 
 const readStored = (): { project: string; revision: string } => {
   try {
@@ -58,10 +61,23 @@ const persist = (push: boolean) => {
 };
 
 const applyFromUrl = () => {
-  const fromUrl = readFromUrl();
-  if (!fromUrl) return;
-  projectId.value = fromUrl.project.trim();
-  revision.value = fromUrl.revision;
+  const fromUrl = readFromUrl() ?? { project: '', revision: 'latest' };
+  restoredSelection = { project: fromUrl.project.trim(), revision: fromUrl.revision };
+  projectId.value = '';
+  revision.value = 'latest';
+  if (loaded.value && !loadError.value) reconcileRestoredSelection();
+};
+
+const reconcileRestoredSelection = () => {
+  if (!restoredSelection) return;
+  const { project, revision: restoredRevision } = restoredSelection;
+  if (project && !completeInventory && !projects.value.some((item) => item.project_id === project) && !startedProjects.has(project)) return;
+  restoredSelection = null;
+  if (project && (projects.value.some((item) => item.project_id === project) || startedProjects.has(project))) {
+    projectId.value = project;
+    revision.value = restoredRevision;
+  }
+  persist(false);
 };
 
 const toScope = (raw: any[]): ScopeProject[] => raw
@@ -80,6 +96,7 @@ async function load() {
   loadError.value = '';
   try {
     let response = await makeRequest('/api/projects/scope');
+    const hasCompleteInventory = response.status !== 404;
     if (response.status === 404) {
       // Older API without the scope endpoint: fall back to the ready revisions chat already uses.
       response = await makeRequest('/api/chat/revisions');
@@ -87,6 +104,14 @@ async function load() {
     const data = await response.json().catch(() => ({}));
     if (!response.ok || !Array.isArray(data.projects)) throw new Error(data.error || 'Projects are unavailable.');
     projects.value = toScope(data.projects);
+    completeInventory = hasCompleteInventory;
+    for (const project of projects.value) startedProjects.delete(project.project_id);
+    if (completeInventory && projectId.value && !startedProjects.has(projectId.value) && !projects.value.some((item) => item.project_id === projectId.value)) {
+      projectId.value = '';
+      revision.value = 'latest';
+      persist(false);
+    }
+    reconcileRestoredSelection();
   } catch (error: any) {
     loadError.value = error?.message || 'Projects are unavailable.';
   } finally {
@@ -100,9 +125,7 @@ function start() {
   started = true;
   const fromUrl = readFromUrl();
   const stored = fromUrl ?? readStored();
-  projectId.value = stored.project.trim();
-  revision.value = REVISION_PATTERN.test(stored.revision) ? stored.revision : 'latest';
-  persist(false);
+  restoredSelection = { project: stored.project.trim(), revision: REVISION_PATTERN.test(stored.revision) ? stored.revision : 'latest' };
   window.addEventListener('popstate', applyFromUrl);
   void load();
 }
@@ -111,6 +134,8 @@ function start() {
 function select(nextProject: string, nextRevision: ScopeRevisionChoice = 'latest') {
   const project = nextProject.trim();
   const rev = REVISION_PATTERN.test(nextRevision) ? nextRevision : 'latest';
+  restoredSelection = null;
+  if (project && !projects.value.some((item) => item.project_id === project)) startedProjects.add(project);
   if (project === projectId.value && rev === revision.value) return;
   projectId.value = project;
   revision.value = rev;

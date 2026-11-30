@@ -124,6 +124,39 @@ for local testing, not an approved production deployment.
 Recreate an existing editor container to mount the bundled schema plugin:
 `docker compose --profile drawio up -d --force-recreate drawio`.
 
+To load a running database, select its project and environment in **Runtime →
+Containers → Load database schema**, then choose **Find containers** in Database
+Schema. This administrator workflow requires the desktop Runtime setup helper.
+Only containers already reporting for that project are eligible. `just php-otel-setup`
+labels the project's MySQL, MariaDB and PostgreSQL Compose services for reporting; rerun
+it to add a database to a project that is already set up. Reporting recreates the
+database container once. Discovery verifies PostgreSQL, MySQL or MariaDB
+from the inspected container, and defaults to its configured database and PostgreSQL
+`public` schema when available.
+
+Databases on the same machine need no extra setup. For a database on a remote Docker host, the
+loader shows a troubleshooting section ("A database was not verified?") only when a database
+container could not be verified; use its SSH association controls, inspect and
+confirm the fingerprint, and use an account with existing Docker access. The helper
+reuses Runtime's SSH agent and OS-stored credentials; schema host associations are
+separate from ClickHouse storage settings. Directly reachable SSH hosts are supported.
+The container needs an installed `psql`, `mysql` or `mariadb` client and usable
+configured credentials, including supported password secret files. Credentials stay
+on the execution host, and the configured account is never silently replaced.
+
+Select the database and applicable schemas, then click **Load schema in Draw.io**.
+This explicit action reads catalog metadata in a read-only transaction, saves a new
+baseline and editable draft, and opens that draft. Refreshing Runtime or selecting
+a project never extracts a schema. Imports fail after 60 seconds or above 4 MiB;
+select fewer schemas and retry. Unsupported definitions remain visible as inspection
+metadata with coverage warnings and block migrations that cannot preserve them.
+Failed extraction preserves the current draft. A blocked popup or editor outage
+leaves the new draft saved; choose **Open saved draft in Draw.io** to retry.
+
+The **Open Draw.io** shortcuts in Runtime and Database Schema open the configured
+service independently without creating a draft. Missing configuration displays setup
+guidance for `VITE_DRAWIO_ORIGIN`.
+
 Create or open a schema draft, save any structured schema edits, and select
 **Open Draw.io editor**. Use **Extras → Add schema table** or **Add schema
 column**, edit table and column labels, or delete unreferenced tables and
@@ -134,8 +167,62 @@ relationships. These property editors use JSON and stable IDs. Other shapes are
 annotations. Saving in Draw.io updates the draft in the application.
 Select a table and choose **Extras → Show table runtime usage** to see its
 observed operation count for the runtime project selected in the application.
+Use **Extras → Find schema table or column** to select and reveal an entity by
+name in the editor.
+With the editor connected, select an original table or relationship in the
+application and choose **Show selection in Draw.io** to reveal the matching
+stable ID. In Draw.io, select a table, column, or relationship and use
+**Extras → Show original schema details** to select it in the application.
+The application details describe the original schema, not unsaved edits; newly
+added entities have no original details.
 Existing layouts are restored as saved and are not automatically regenerated
 when the schema changes. The original analysis remains unchanged.
+
+Use **Extras → Export schema JSON** in Draw.io to download the current diagram's
+structured schema, including changes not yet saved to the draft. Export does not
+save the draft; use Draw.io's save action separately. Visual annotations are not
+included in the schema JSON.
+**Extras → Export schema DBML** exports the current diagram for interchange;
+DBML does not preserve stable IDs, all column metadata, or the distinction
+between unique keys and indexes. Use JSON when those details must survive
+re-import. DBML export rejects identifiers and types it cannot represent safely.
+
+Structured schema JSON imports retain named and composite keys, indexes,
+relationships, referential actions, and their IDs in the draft. The schema
+preview shows only the first column of a composite relationship; all its
+columns remain in the Draw.io draft and migration comparison. The server
+validates the complete imported structure before creating a draft.
+DBML imports also retain named column indexes, composite primary keys, and
+relationship names, columns, and actions. Index expressions, explicit index
+types, unnamed non-primary indexes, and many-to-many relationships require
+changes to the DBML before creating a draft.
+SQL imports retain supported named primary and unique constraints, named
+column indexes, and composite foreign keys with supported delete and update
+actions. Expression, partial, and ordered indexes, checks, and unsupported
+foreign-key attributes block draft creation. SQL import remains a limited
+parser; verify imported definitions before generating a migration.
+
+Optional database inspection reads column metadata without changing the draft or
+its original baseline. Configure `SCHEMA_INSPECTION_TARGETS` on the Python
+service as a JSON object mapping target names to server-side connection
+settings. For example (supply the password through your deployment secret
+manager and use a database account restricted to metadata reads):
+
+```json
+{"reporting": {"engine": "postgresql", "host": "db.example.org", "port": 5432,
+ "database": "app", "schema": "public", "username": "schema_reader",
+ "password": "<secret>", "ca_file": "/run/secrets/database-ca.pem"}}
+```
+
+For MySQL, set `engine` to `mysql` and the appropriate port and database. The
+service requires verified TLS and executes only fixed metadata queries inside a
+read-only transaction. Restart the service after changing its environment.
+From Draw.io, choose **Extras → Inspect database metadata**, enter the configured
+target name, and consent to the connection. The report includes observed
+columns and a name-only comparison with the original schema. It is limited to
+5,000 columns and does not inspect keys, indexes, relationships, or other
+objects. It cannot certify the baseline or make migration generation safe by
+itself. Target configuration must be controlled by the service administrator.
 
 Use **Rebuild from saved schema** if the diagram is out of date. Rebuilding
 replaces the saved layout, including positions and annotations, so the app asks
@@ -146,9 +233,19 @@ and review and download a candidate Laravel or Symfony/Doctrine migration for
 MySQL or PostgreSQL. Choose the target and migration timestamp, then review
 the displayed changes and generated PHP before downloading. The draft panel
 also offers migration preview. Drops require explicit confirmation. Generation
-supports a limited set of table and column additions and removals, plus some
-isolated named key, index, and relationship additions or removals. Isolated
-column renames are supported on PostgreSQL and MySQL 8.0 or newer; PostgreSQL
+supports a limited set of table and column additions and removals, including
+new unnamespaced tables with named primary and unique keys on supported
+columns, followed by their named indexes. MySQL primary keys must be named
+`PRIMARY`; auto-increment columns still require manual migration. Adding columns with
+explicit collation or MySQL definition metadata is blocked until those
+attributes can be preserved. It also supports some
+isolated named key, index, and relationship additions or removals. Multiple
+independent index additions and adding nullable columns with their named unique
+keys and indexes are also supported; keys and indexes are created after their
+new columns. Mixed index
+additions and removals remain blocked. Unique indexes use index DDL for both
+Laravel and Doctrine. Isolated column renames
+are supported on PostgreSQL and MySQL 8.0 or newer; PostgreSQL
 also supports changes to supported column types and nullability. For a change
 to text, enter the verified target collation in the column properties in
 Draw.io; changes from text to a non-text type remain blocked. For MySQL type,
@@ -161,11 +258,24 @@ object in the column properties, for example:
 ```
 
 Confirm `other_attributes_absent` only after checking the complete target
-definition against the database. Character sets, collations, expressions and
-other unsupported attributes remain blocked. `default_kind` is `none`, `null`,
+definition against the database. For a text column, provide both the character
+set and collation when they are part of the definition; verify that the pair is
+supported by the target database. When both the original and edited definitions
+are known, a change to those attributes is included in the migration preview.
+Adding metadata that was missing from the original baseline only confirms the
+target definition; it does not establish what the original value was.
+Auto-increment is also recorded as unknown when the source does not provide it.
+New columns require an explicit setting, and MySQL column definition changes
+require a confirmed target setting. An unknown baseline cannot establish whether
+auto-increment changed, so such changes require manual migration review. Older
+drafts that already recorded false cannot recover missing source metadata.
+Expressions and other unsupported attributes
+remain blocked. `default_kind` is `none`, `null`,
 or `literal`; a literal uses the column's `default` value. PostgreSQL supports
 numeric and boolean defaults and dropping a default; string or expression
-defaults, auto-increment changes and unsupported combinations remain blocked. Review the
+defaults and auto-increment changes remain blocked. PostgreSQL can combine
+independent nullability and default changes across columns; dependent combinations
+remain blocked. Review the
 baseline, migration ordering, and generated code against the target project and
 database. The application does not write or run migrations in that project.
 Preview asks the configured model to generate a migration from the structured
