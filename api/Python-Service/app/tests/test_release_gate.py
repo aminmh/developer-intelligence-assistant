@@ -248,3 +248,106 @@ def test_repeat_read_is_stable(store):
     other["check_id"] = "chk_2"
     other_ids = {f["finding_id"] for f in evaluate(_check(other), store=store, now=NOW)["findings"]}
     assert other_ids.isdisjoint(f["finding_id"] for f in first["findings"])
+
+
+# --- HTTP route (T5) ---------------------------------------------------------------------------------
+
+SECRET = "s" * 40
+HEADERS = {"x-internal-secret": SECRET, "x-user-id": "u1"}
+SHA_BASE, SHA_CANDIDATE, SHA_OTHER, SHA_UNKNOWN = "a" * 40, "b" * 40, "c" * 40, "d" * 40
+REV = {SHA_BASE: "rev_" + "1" * 32, SHA_CANDIDATE: "rev_" + "2" * 32, SHA_OTHER: "rev_" + "3" * 32}
+
+
+class GateRegistry:
+    def get(self, project_id, commit_sha):
+        if commit_sha in REV:
+            return {"commit_sha": commit_sha, "revision_id": REV[commit_sha], "state": "ready"}
+        return {"commit_sha": commit_sha, "state": "awaiting_source"}
+
+    def running_deployments(self, project_id, commit_sha=None):
+        return [{"project_id": project_id, "environment": "production", "commit_sha": SHA_BASE, "service": "web"}]
+
+
+@pytest.fixture
+def gate_client(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from regression.store import RegressionStore
+    from release import http
+
+    monkeypatch.setenv("RAG_CALLBACK_SECRET", SECRET)
+    checks = RegressionStore(tmp_path / "regression.sqlite")
+    releases = ReleaseStore(tmp_path / "release.sqlite")
+    started = []
+
+    def start(project_id, base, candidate, *, created_by=None, store=None):
+        started.append((project_id, base, candidate, created_by))
+        return store.create(project_id, base, candidate, created_by)
+
+    monkeypatch.setattr(http, "_registry", lambda: GateRegistry())
+    monkeypatch.setattr(http, "_regression_store", lambda: checks)
+    monkeypatch.setattr(http, "_release_store", lambda: releases)
+    monkeypatch.setattr(http, "start_static", start)
+    app = FastAPI()
+    app.include_router(http.router)
+    return TestClient(app), checks, started
+
+
+def _read(client, candidate, *, can_start=False, **params):
+    headers = {**HEADERS, **({"x-release-can-start": "true"} if can_start else {})}
+    return client.get("/projects/pizza/release-gate", params={"candidate": candidate, "environment": "production",
+                                                              **params}, headers=headers)
+
+
+def test_candidate_must_be_indexed(gate_client):
+    client, _, started = gate_client
+
+    # F1: a candidate without a ready revision is incomplete, never a pass, and starts nothing.
+    response = _read(client, SHA_UNKNOWN, can_start=True)
+    assert response.status_code == 200
+    gate = response.json()
+    assert (gate["outcome"], gate["reason"]) == ("incomplete", "candidate_not_indexed")
+    assert gate["candidate"] == {"commit_sha": SHA_UNKNOWN, "revision_id": None} and started == []
+
+    # Clause 1: the request names one project and exact commits; anything else is refused.
+    assert _read(client, "main").status_code == 422
+    assert client.get("/projects/pizza/release-gate", params={"candidate": SHA_CANDIDATE, "environment": "prod env"},
+                      headers=HEADERS).status_code == 422
+    assert client.get("/projects/pizza/release-gate", params={"candidate": SHA_CANDIDATE,
+                                                              "environment": "production"}).status_code == 401
+
+    # An unresolved or unindexed baseline is incomplete as well.
+    gate = _read(client, SHA_CANDIDATE, environment="qa").json()
+    assert (gate["outcome"], gate["reason"]) == ("incomplete", "baseline_unknown")
+    gate = _read(client, SHA_CANDIDATE, baseline=SHA_UNKNOWN).json()
+    assert (gate["outcome"], gate["reason"]) == ("incomplete", "baseline_not_indexed")
+
+
+def test_reuses_or_starts_static_check(gate_client):
+    client, checks, started = gate_client
+
+    # Clause 5: a finished check for the baseline and candidate revisions decides the outcome.
+    done = checks.create("pizza", REV[SHA_BASE], REV[SHA_CANDIDATE], "u1")
+    report = _clean()
+    report.update(check_id=done["check_id"], base_revision_id=REV[SHA_BASE], candidate_revision_id=REV[SHA_CANDIDATE])
+    report["contract_changes"] = _report()["contract_changes"][:1]
+    checks.save("pizza", done["check_id"], state="done", report=report)
+    gate = _read(client, SHA_CANDIDATE, can_start=True).json()
+    assert (gate["outcome"], gate["check_id"], started) == ("block", done["check_id"], [])
+    assert gate["baseline"]["source"] == "deployment" and gate["baseline"]["revision_id"] == REV[SHA_BASE]
+    assert gate["candidate"] == {"commit_sha": SHA_CANDIDATE, "revision_id": REV[SHA_CANDIDATE]}
+    assert (gate["project_id"], gate["environment"]) == ("pizza", "production")
+
+    # A caller that may not start checks (a teammate token) reads incomplete and starts nothing.
+    gate = _read(client, SHA_OTHER).json()
+    assert (gate["outcome"], gate["reason"], gate["check_id"], started) == ("incomplete", "check_missing", None, [])
+
+    # Clause 6: a caller that may start one starts a static check and reads incomplete with its id.
+    gate = _read(client, SHA_OTHER, can_start=True).json()
+    assert started == [("pizza", REV[SHA_BASE], REV[SHA_OTHER], "u1")]
+    assert (gate["outcome"], gate["reason"]) == ("incomplete", "check_running") and gate["check_id"].startswith("rc_")
+
+    # Reading again while it runs reuses that check instead of starting another.
+    again = _read(client, SHA_OTHER, can_start=True).json()
+    assert (again["check_id"], len(started)) == (gate["check_id"], 1)
