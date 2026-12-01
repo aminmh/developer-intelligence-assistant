@@ -903,11 +903,40 @@ watch([requestOutcome, hideUnmatched404], () => {
   void loadRequestList();
 });
 watch(autoRefresh, updateRuntimeSubscription);
+// A setup, install or cleanup keeps running in the local helper after this page is left or reloaded. When the page comes back it
+// finds the helper still busy and follows it, so the operation never seems to have vanished.
+let followingHelper = true;
+const resumeHelperOperation = async () => {
+  if (activeOperation.value || setupState.value === 'starting' || setupState.value === 'running') return;
+  try {
+    let token = await getRuntimeHelperAuth();
+    let authorizationAt = Date.now();
+    const readStatus = async () => {
+      if (Date.now() - authorizationAt > 120_000) { token = await getRuntimeHelperAuth(); authorizationAt = Date.now(); }
+      const response = await fetch('http://127.0.0.1:47831/status', { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
+      return response.ok ? await response.json().catch(() => null) : null;
+    };
+    let status = await readStatus();
+    if (!status || !['starting', 'running'].includes(status.status) || !followingHelper) return;
+    activeOperation.value = 'setup';
+    setupState.value = status.status;
+    while (followingHelper && status && ['starting', 'running'].includes(status.status)) {
+      setupMessage.value = status.message || 'A Runtime operation is still running on this computer…';
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      status = await readStatus();
+    }
+    if (!followingHelper) return;
+    setupState.value = status?.status === 'complete' ? 'complete' : status?.status === 'cancelled' ? 'cancelled' : 'error';
+    setupMessage.value = status?.message || 'The Runtime operation ended.';
+    await Promise.all([refresh(), loadSavedSetup(false)]);
+  } catch { /* no helper running, or authorization unavailable: the page works without it */ }
+};
 onMounted(async () => {
   await Promise.all([refresh(), loadSavedSetup()]);
   updateRuntimeSubscription(autoRefresh.value);
+  void resumeHelperOperation();
 });
-onUnmounted(() => stopRuntimeUpdates?.());
+onUnmounted(() => { followingHelper = false; stopRuntimeUpdates?.(); });
 
 // ---- Presentation helpers ----------------------------------------------------
 const requestDetailIcons: Record<RequestDetailTab, unknown> = { overview: LayoutDashboard, database: Database, methods: GitFork, analysis: Sparkles };

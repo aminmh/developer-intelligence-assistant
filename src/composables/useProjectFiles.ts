@@ -219,6 +219,12 @@ export function useProjectFiles({ triggerToast, getUploadIdentity }: UseProjectF
           await fetchFiles();
           parsingFileId.value = null;
           indexingProgress.value = { total: 0, indexed: 0, status: '' };
+        } else if (status.status === 'cancelled') {
+          clearInterval(poll);
+          triggerToast(`Indexing of "${name}" was cancelled.`, true);
+          parsingFileId.value = null;
+          indexingProgress.value = { total: 0, indexed: 0, status: '' };
+          await fetchFiles();
         } else if (status.status === 'error') {
           clearInterval(poll);
           triggerToast(status.error || 'Embedding failed. Check the API service and retry.', false);
@@ -250,7 +256,7 @@ export function useProjectFiles({ triggerToast, getUploadIdentity }: UseProjectF
         const res = await makeRequest(`/api/rag/index-job?${query}`);
         if (!res.ok) continue;
         const job = await res.json();
-        if (job.download_id && !['done', 'error', 'unknown', 'none'].includes(job.status)) {
+        if (job.download_id && !['done', 'error', 'unknown', 'none', 'cancelled'].includes(job.status)) {
           parsingFileId.value = file.id;
           activeFileName.value = file.name;
           indexingProgress.value = job;
@@ -331,12 +337,17 @@ export function useProjectFiles({ triggerToast, getUploadIdentity }: UseProjectF
         throw new Error(created.detail || created.error || 'Could not start the Cohere rebuild.');
       }
 
-      for (let attempt = 0; attempt < 300; attempt++) {
+      // A rebuild legitimately takes many minutes: give up only after it has made no progress for INDEX_STALL_MS.
+      let lastKey = '';
+      let lastChange = Date.now();
+      for (;;) {
         await new Promise((resolve) => setTimeout(resolve, 1000));
         const statusResponse = await makeRequest(`/api/embeddings/rebuild/${encodeURIComponent(created.job_id)}`);
         const status = await statusResponse.json();
         if (!statusResponse.ok) throw new Error(status.detail || 'Could not read rebuild progress.');
         indexingProgress.value = status;
+        const key = `${status.status}|${status.stage ?? ''}|${status.indexed}|${status.total}`;
+        if (key !== lastKey) { lastKey = key; lastChange = Date.now(); }
         if (status.status === 'done') {
           triggerToast(`Cohere embeddings rebuilt for ${name}.`, true);
           indexedFileIds.value = new Set(indexedFileIds.value).add(id);
@@ -347,8 +358,10 @@ export function useProjectFiles({ triggerToast, getUploadIdentity }: UseProjectF
         if (status.status === 'error') {
           throw new Error(status.error || 'Cohere embedding rebuild failed. Retry the rebuild.');
         }
+        if (Date.now() - lastChange > INDEX_STALL_MS) {
+          throw new Error(`Cohere rebuild has made no progress for ${INDEX_STALL_MS / 60_000} minutes. Check the API service before retrying.`);
+        }
       }
-      throw new Error('Cohere rebuild timed out. Check the API service before retrying.');
     } catch (err: any) {
       indexingProgress.value = { ...indexingProgress.value, status: 'error', stage: 'error', error: err.message };
       triggerToast(err.message, false);

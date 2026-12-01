@@ -972,6 +972,19 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'The revision could not be re-indexed. Check API availability and retry.' }); }
   });
 
+  // Stop an unfinished index job of a revision. Whoever may start indexing (operator or admin) may stop it.
+  app.post('/api/code-quality/projects/:projectId/revisions/:revisionId/cancel-index', async (req, res) => {
+    const user = allowed(res, req.params.projectId);
+    if (!user) return;
+    if (dependencies.canOperateProject && !dependencies.canOperateProject(user, req.params.projectId)) {
+      return res.status(403).json({ detail: 'Only a project operator or administrator can cancel indexing.' });
+    }
+    try {
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/revisions/${encodeURIComponent(req.params.revisionId)}/cancel-index`;
+      return await reply(res, await forward(path, user, { method: 'POST' }), 'Indexing could not be cancelled.');
+    } catch { return res.status(502).json({ detail: 'Indexing could not be cancelled. Check API availability and retry.' }); }
+  });
+
   app.delete('/api/code-quality/projects/:projectId/revisions/:revisionId', async (req, res) => {
     const user = allowed(res, req.params.projectId);
     if (!user) return;
@@ -1001,11 +1014,86 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     }
   });
 
+  // False-positive marks: a reviewer says a finding's rule is not a real problem, with a short reason. Later assessments
+  // leave it out of the score and tell the model. Reading needs project access; changing marks needs an operator, and a mark
+  // for all projects needs the global administrator because it changes other projects' scores.
+  app.get('/api/code-quality/projects/:projectId/false-positives', async (req, res) => {
+    const user = allowed(res, req.params.projectId);
+    if (!user) return;
+    try {
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/false-positives`;
+      return await reply(res, await forward(path, user), 'The false-positive marks could not be read.');
+    } catch { return res.status(502).json({ detail: 'The false-positive marks could not be read. Check API availability and retry.' }); }
+  });
+
+  app.post('/api/code-quality/projects/:projectId/false-positives', async (req, res) => {
+    const user = allowed(res, req.params.projectId);
+    if (!user) return;
+    if (dependencies.canOperateProject && !dependencies.canOperateProject(user, req.params.projectId)) {
+      return res.status(403).json({ detail: 'Only a project operator or administrator can mark false positives.' });
+    }
+    if (req.body?.scope === 'global' && !dependencies.isGlobalAdmin(user)) {
+      return res.status(403).json({ detail: 'Only the global administrator can mark a false positive for all projects.' });
+    }
+    try {
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/false-positives`;
+      return await reply(res, await forward(path, user, { method: 'POST', body: JSON.stringify(req.body ?? {}) }), 'The false positive could not be saved.');
+    } catch { return res.status(502).json({ detail: 'The false positive could not be saved. Check API availability and retry.' }); }
+  });
+
+  app.delete('/api/code-quality/projects/:projectId/false-positives/:markId', async (req, res) => {
+    const user = allowed(res, req.params.projectId);
+    if (!user) return;
+    if (dependencies.canOperateProject && !dependencies.canOperateProject(user, req.params.projectId)) {
+      return res.status(403).json({ detail: 'Only a project operator or administrator can remove a false-positive mark.' });
+    }
+    try {
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/false-positives/${encodeURIComponent(req.params.markId)}`;
+      return await reply(res, await forward(path, user, { method: 'DELETE' }), 'The false-positive mark could not be removed.');
+    } catch { return res.status(502).json({ detail: 'The false-positive mark could not be removed. Check API availability and retry.' }); }
+  });
+
+  // AI suggestions on a report: a fix for one piece of evidence, or an improvement plan for the whole assessment. A developer
+  // starts each with a button; nothing is applied. Starting one sends report text and source to the remote model, so it needs
+  // an operator (and the project's remote-model consent, which the API checks).
+  app.get('/api/code-quality/projects/:projectId/reports/:reportId/suggestions', async (req, res) => {
+    const user = allowed(res, req.params.projectId);
+    if (!user) return;
+    try {
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/reports/${encodeURIComponent(req.params.reportId)}/suggestions`;
+      return await reply(res, await forward(path, user), 'The AI suggestions could not be read.');
+    } catch { return res.status(502).json({ detail: 'The AI suggestions could not be read. Check API availability and retry.' }); }
+  });
+
+  app.post('/api/code-quality/projects/:projectId/reports/:reportId/suggestions', async (req, res) => {
+    const user = allowed(res, req.params.projectId);
+    if (!user) return;
+    if (dependencies.canOperateProject && !dependencies.canOperateProject(user, req.params.projectId)) {
+      return res.status(403).json({ detail: 'Only a project operator or administrator can ask for AI suggestions.' });
+    }
+    try {
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/reports/${encodeURIComponent(req.params.reportId)}/suggestions`;
+      return await reply(res, await forward(path, user, { method: 'POST', body: JSON.stringify(req.body ?? {}) }), 'The AI suggestion could not be started.');
+    } catch { return res.status(502).json({ detail: 'The AI suggestion could not be started. Check API availability and retry.' }); }
+  });
+
+  // The newest background assessment of a revision: lets a reloaded or re-opened page follow a run it started.
+  app.get('/api/code-quality/projects/:projectId/revisions/:revisionId/assessment-run', async (req, res) => {
+    const user = allowed(res, req.params.projectId);
+    if (!user) return;
+    try {
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/revisions/${encodeURIComponent(req.params.revisionId)}/assessment-run`;
+      return await reply(res, await forward(path, user), 'The assessment status could not be read.');
+    } catch { return res.status(502).json({ detail: 'The assessment status could not be read. Check API availability and retry.' }); }
+  });
+
   app.post('/api/code-quality/projects/:projectId/revisions/:revisionId/assess', async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId);
       if (!user) return;
-      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/revisions/${encodeURIComponent(req.params.revisionId)}/assess`;
+      // `?background=true` starts the assessment as a run and answers at once; the page then follows the run.
+      const background = req.query?.background === 'true' ? '?background=true' : '';
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/revisions/${encodeURIComponent(req.params.revisionId)}/assess${background}`;
       const projectPath = '/code-quality/projects/' + encodeURIComponent(req.params.projectId) + '/outline';
       const configResponse = await forward(projectPath, user);
       const config = await configResponse.json().catch(() => ({})) as any;

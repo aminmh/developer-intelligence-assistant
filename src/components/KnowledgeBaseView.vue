@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue';
-import { Files, FileJson, GitBranch, Scale, UploadCloud, FileArchive, CircleCheck, CircleAlert, Filter, GitCommitHorizontal, TriangleAlert, Check, RefreshCw, LoaderCircle } from 'lucide-vue-next';
+import { Files, FileJson, GitBranch, Scale, UploadCloud, FileArchive, CircleCheck, CircleAlert, Filter, GitCommitHorizontal, TriangleAlert, Check, RefreshCw, LoaderCircle, X } from 'lucide-vue-next';
 import type { UploadedFile, RAGConfig } from '../types';
 import { useUrlTab } from '../composables/useUrlTab';
 import { makeRequest } from '../ui/makeRequest';
@@ -81,6 +81,21 @@ const reindexRevision = async (rev: ScopeRevision) => {
     await scope.load();
   } catch (cause: any) { reindexError.value = cause?.message || 'The revision could not be re-indexed.'; }
   finally { reindexing.value = false; }
+};
+// Cancel an unfinished index job. A running one stops at its next checkpoint, so the revision reads "Failed" right away.
+const cancelling = ref<Record<string, boolean>>({});
+const cancelIndex = async (projectId: string | undefined, revisionId: string | undefined) => {
+  const project = (projectId || props.projectId).trim();
+  if (!project || !revisionId || cancelling.value[revisionId]) return;
+  cancelling.value = { ...cancelling.value, [revisionId]: true };
+  try {
+    const response = await makeRequest(`/api/code-quality/projects/${encodeURIComponent(project)}/revisions/${encodeURIComponent(revisionId)}/cancel-index`, { method: 'POST' });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.detail || 'Indexing could not be cancelled.');
+    reindexNotice.value = 'Indexing cancelled. Index the revision again whenever you are ready.';
+    await scope.load();
+  } catch (cause: any) { reindexError.value = cause?.message || 'Indexing could not be cancelled.'; }
+  finally { cancelling.value = { ...cancelling.value, [revisionId]: false }; }
 };
 // While any revision of the project is indexing, poll its progress; refresh the list once it finishes.
 let progressTimer: ReturnType<typeof setInterval> | null = null;
@@ -242,9 +257,10 @@ const tabs = computed(() => [
               </span>
               <span class="kb-rev-actions">
                 <button v-if="rev.source_kind === 'git' && !isIndexing(rev) && (rev.indexed || rev.state === 'failed')" type="button" class="kb-btn" :disabled="reindexing" :title="'Delete and rebuild this revision\'s index'" @click="reindexRevision(rev)"><LoaderCircle v-if="reindexing" class="kb-spin" aria-hidden="true" /><RefreshCw v-else aria-hidden="true" />Re-index</button>
-                <span v-if="isIndexing(rev)" class="kb-tag" data-tone="warn"><LoaderCircle class="kb-spin" aria-hidden="true" />{{ progressOf(rev).percent }}%</span>
+                <button v-if="isIndexing(rev)" type="button" class="kb-btn" :disabled="cancelling[rev.revision_id]" title="Stop indexing this revision" @click="cancelIndex(props.projectId, rev.revision_id)"><X aria-hidden="true" />Cancel</button>
+                <span v-if="isIndexing(rev)" class="kb-tag" data-tone="warn"><LoaderCircle class="kb-spin-live" aria-hidden="true" />{{ progressOf(rev).percent }}%</span>
                 <span v-else-if="rev.indexed" class="kb-tag" data-tone="ok"><Check aria-hidden="true" />Indexed</span>
-                <span v-else class="kb-tag" data-tone="warn"><TriangleAlert aria-hidden="true" />{{ rev.vectors_missing ? 'Data missing' : rev.state === 'failed' ? 'Failed' : 'Not indexed' }}</span>
+                <span v-else class="kb-tag" data-tone="warn"><TriangleAlert aria-hidden="true" />{{ rev.vectors_missing ? 'Data missing' : rev.state === 'failed' ? (rev.error_code === 'indexing_cancelled' ? 'Cancelled' : 'Failed') : 'Not indexed' }}</span>
               </span>
               <div v-if="isIndexing(rev)" class="kb-progress-row">
                 <div class="kb-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="progressOf(rev).percent" :aria-label="`Indexing ${progressOf(rev).percent}%`"><span :style="{ width: progressOf(rev).percent + '%' }"></span></div>
@@ -265,6 +281,7 @@ const tabs = computed(() => [
           @connect-git="activeTab = 'git-source'"
           @delete-file="(id, name) => emit('deleteFile', id, name)"
           @index-file="(id, name) => emit('indexFile', id, name)"
+          @cancel-index="(file) => cancelIndex(file.projectId, file.revisionId)"
           @rebuild-cohere-embeddings="(id, name) => emit('rebuildCohereEmbeddings', id, name)"
         />
         </div>
