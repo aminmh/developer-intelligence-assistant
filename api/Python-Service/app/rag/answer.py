@@ -251,6 +251,8 @@ def resume_answer_stream(approval: Any) -> Any:
             elif event.get("type") == "agent_done":
                 done = _agent_done(event, run.get("question", ""), run.get("prompt", ""), run.get("route", "chat"), started)
                 yield {"type": "validation", "code_validation": done["code_validation"]}
+                from agent_tools.conversations import remember
+                remember(run.get("owner"), run.get("conversation_id"), run.get("question", ""), done.get("answer"))
                 yield {"type": "done", **done, **extras}
                 return
             else:

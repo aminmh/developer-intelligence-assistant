@@ -1992,6 +1992,18 @@ async function startServer() {
     }
   });
 
+  // Forget a chat conversation: the earlier questions and answers the service remembers for follow-ups.
+  app.delete('/api/conversations/:conversationId', async (req, res) => {
+    try {
+      const response = await fetch(`${PYTHON_API_URL}/answer/conversations/${encodeURIComponent(req.params.conversationId)}`, {
+        method: 'DELETE', headers: { ...answerOwnerHeaders(res) },
+      });
+      res.status(response.status).json(await response.json().catch(() => ({})));
+    } catch (error: any) {
+      res.status(502).json({ success: false, error: error?.message || 'The conversation could not be cleared.' });
+    }
+  });
+
   // Attach again to an answer that is generating (or finished): the page was reloaded or left meanwhile.
   app.get('/api/query/stream/:jobId', (req, res) => {
     const job = answerJobs.get(req.params.jobId);
