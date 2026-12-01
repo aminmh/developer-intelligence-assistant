@@ -45,7 +45,19 @@ POLICY = {"keep_latest": 2, "pinned": []}
 
 def test_keeps_the_latest_n_ready_revisions_and_removes_the_rest():
     rows = [rev(6), rev(5, state="indexing"), rev(4), rev(3), rev(2, state="failed"), rev(1)]
-    assert ids(removable_revisions("shop", registry=Registry(rows), policy=POLICY, reported=set(), git_revisions=set())) == [3, 1]
+    # 2 failed and a newer revision is ready, so its failure is only clutter; 5 is still indexing and is left alone.
+    assert ids(removable_revisions("shop", registry=Registry(rows), policy=POLICY, reported=set(), git_revisions=set())) == [3, 2, 1]
+
+
+def test_a_failed_revision_is_kept_until_a_newer_one_is_ready_and_protections_still_apply():
+    newest_failed = [rev(3, "git", "failed"), rev(2, "git"), rev(1, "git", "failed")]
+    removable = removable_revisions("shop", registry=Registry(newest_failed), policy={"keep_latest": 3, "pinned": []},
+                                    reported=set(), git_revisions=set())
+    assert ids(removable) == [1]   # 3 is the newest push and its failure stays visible; 1 is older than ready 2
+
+    protected = removable_revisions("shop", registry=Registry(newest_failed, deployed={f"{1:040x}"}),
+                                    policy={"keep_latest": 3, "pinned": []}, reported=set(), git_revisions=set())
+    assert protected == []         # a failed revision with a running deployment is never removed
 
 
 def test_usage_explains_retention_and_agrees_with_cleanup_candidates():
@@ -60,8 +72,8 @@ def test_usage_explains_retention_and_agrees_with_cleanup_candidates():
         assert usage[rev(n)["revision_id"]]["status"] == "kept"
         assert reason in " ".join(usage[rev(n)["revision_id"]]["reasons"])
     assert usage[rev(3)["revision_id"]]["status"] == "unused"
-    assert usage[rev(2)["revision_id"]]["status"] == "not_ready"
-    assert ids(removable_revisions(**kwargs)) == [3]
+    assert usage[rev(2)["revision_id"]]["status"] == "unused"   # failed, and a newer revision is ready
+    assert ids(removable_revisions(**kwargs)) == [3, 2]
 
 
 def test_usage_protects_the_newest_working_tree_separately():

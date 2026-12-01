@@ -11,6 +11,7 @@ from typing import Any
 from infra.php_tools import extract_zip_safely, run_code_parse
 from infra.bug_reporting import capture_exception
 from infra.settings import settings
+from index.job_status import IndexCancelled, raise_if_cancelled
 
 _libc: Any = None
 
@@ -136,6 +137,7 @@ class IndexingService:
             from index.llamaindex_layer import CodePropertyGraph
 
             def report_progress(stage: str, completed: int, total: int) -> None:
+                raise_if_cancelled(download_id)   # stops ingest between embedding batches
                 self.write_status(
                     download_id, stage, total, completed, collection_name,
                 )
@@ -220,6 +222,10 @@ class IndexingService:
                 graph_status="ready",
                 vector_stats={"embedded": result.get("embedded"), "reused": result.get("reused")},
             )
+        except IndexCancelled:
+            logger.info("Background indexing cancelled: collection=%s", collection_name)
+            self.write_status(download_id, "cancelled", len(chunks), 0, collection_name,
+                              error="Indexing was cancelled.", graph_status="unverified")
         except Exception as exc:  # noqa: BLE001 — job failure is reported in status
             capture_exception(exc, "job", "index", handled=True)
             logger.error("Background indexing failed for '%s': %s", collection_name, exc, exc_info=True)
@@ -249,11 +255,15 @@ class IndexingService:
             self.write_status(download_id, "embedding", 0, 0, collection_name)
             file_count = extract_zip_safely(zip_data, str(workdir))
             logger.info("Parse extracted %s files: %s", file_count, collection_name)
+            raise_if_cancelled(download_id)
             chunks, index, parse_error = self._parse_source(str(workdir), filename)
+            raise_if_cancelled(download_id)
             if chunks and identity:
                 index = self._with_scip(index, zip_data, identity)
+            raise_if_cancelled(download_id)
             if chunks:
                 index = self._with_lsp(index, zip_data, str(workdir), identity)
+            raise_if_cancelled(download_id)
             snapshot = None
             if identity:
                 from telemetry.snapshot import Snapshot
@@ -301,6 +311,9 @@ class IndexingService:
                     vector_collection_name=vector_collection_name,
                     force_reindex=force_reindex,
                 )
+        except IndexCancelled:
+            logger.info("Parse cancelled: %s", collection_name)
+            self.write_status(download_id, "cancelled", 0, 0, collection_name, error="Indexing was cancelled.")
         except Exception as exc:  # noqa: BLE001 — job failure is reported in status
             capture_exception(exc, "job", "index", handled=True)
             logger.error("Parse failed for '%s': %s", collection_name, exc, exc_info=True)
