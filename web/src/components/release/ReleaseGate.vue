@@ -4,7 +4,7 @@
  * Reads the outcome a CI job enforces, lets an operator accept findings that need acceptance and record
  * the commit an environment runs. The service decides; a block cannot be accepted here.
  */
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { makeRequest } from '../../ui/makeRequest';
 import {
   acceptanceBody, gatePath, groupFindings, outcomeView, shouldPoll, type Gate, type GateFinding,
@@ -22,6 +22,23 @@ const notice = ref('');
 const drafts = reactive<Record<string, { reason: string; days: number; open: boolean }>>({});
 const recordCommit = ref('');
 let timer: ReturnType<typeof setTimeout> | null = null;
+
+// The gate the user last read for this project, so coming back to the tab (or reloading) shows it again instead of an empty form.
+// Reading is idempotent: it finds the regression check that already exists for the pair.
+const rememberKey = () => `releaseGate:${props.projectId}`;
+const remember = () => {
+  try { sessionStorage.setItem(rememberKey(), JSON.stringify({ candidate: candidate.value, environment: environment.value, baseline: baseline.value })); } catch { /* optional */ }
+};
+onMounted(() => {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(rememberKey()) || 'null');
+    if (!saved || typeof saved.candidate !== 'string' || !saved.candidate) return;
+    candidate.value = saved.candidate;
+    environment.value = typeof saved.environment === 'string' ? saved.environment : environment.value;
+    baseline.value = typeof saved.baseline === 'string' ? saved.baseline : '';
+    void read(true);
+  } catch { /* nothing remembered */ }
+});
 
 watch(() => props.candidateCommit, (value) => { candidate.value = value; gate.value = null; });
 watch(() => props.projectId, () => { gate.value = null; });
@@ -56,6 +73,7 @@ async function read(quiet = false) {
     const response = await makeRequest(path);
     if (!response.ok) { error.value = await detail(response, 'The release gate is unavailable.'); return; }
     gate.value = await response.json();
+    remember();
     if (gate.value && shouldPoll(gate.value)) timer = setTimeout(() => void read(true), 5000);
   } catch {
     error.value = 'The release gate is unavailable.';
