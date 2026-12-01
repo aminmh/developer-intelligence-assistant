@@ -248,6 +248,9 @@ const deleteProjectMember = async (subject: string) => {
 };
 const logout = async () => {
   await makeRequest('/api/auth/logout', { method: 'POST' });
+  // The kept conversation holds code and answers: it does not outlive the sign-in.
+  try { const key = chatStoreKey(); if (key) localStorage.removeItem(key); } catch { /* nothing to clear */ }
+  messages.value = [];
   authUser.value = null;
 };
 
@@ -333,6 +336,11 @@ interface Message {
   approval?: ApprovalView | null;
   /** The project revision the answer was read from (revision mode only). */
   revision?: RevisionView | null;
+  /** The server-side answer job generating this message, so a reloaded page can attach to it again. */
+  jobId?: string;
+  /** What the message held when this job started (a continuation after an approval appends to earlier text). */
+  jobBase?: string;
+  jobBaseTools?: ToolCallView[];
 }
 
 const ROUTES = ['code_explain', 'code_refactor', 'debug', 'search', 'knowledge', 'chat'];
@@ -493,7 +501,11 @@ const consumeAnswerStream = async (res: Response, msgId: string) => {
       }
       const m = messages.value.find((x) => x.id === msgId);
       if (!m) return;
-      if (evt.type === 'start') {
+      if (evt.type === 'job') {
+        m.jobId = String(evt.job_id);
+        m.jobBase = m.content;
+        m.jobBaseTools = [...(m.toolCalls ?? [])];
+      } else if (evt.type === 'start') {
         llmUsed = evt.provider === 'remote'
           ? `Remote GPU LLM (${evt.model})`
           : `Local LLM (${evt.model})`;
@@ -1159,6 +1171,76 @@ const openProjectAccess = () => {
   void loadProjectMembers();
 };
 
+// ---- The conversation survives a reload -------------------------------------------------------------------------------
+// Messages are kept in this browser, per signed-in user. An answer that was still generating is attached to again through
+// its server-side job; one that cannot be (the job is gone, or it ran through the orchestration poll) says so and keeps the
+// question so it can be asked again.
+const CHAT_STORE_LIMIT = 3_000_000;
+const chatStoreKey = () => (authUser.value ? `dev-assistant-chat:v1:${authUser.value.sub}` : '');
+let chatSaveTimer: ReturnType<typeof setTimeout> | null = null;
+const saveConversation = () => {
+  const key = chatStoreKey();
+  if (!key) return;
+  try {
+    let kept = messages.value.slice(-200);
+    let json = JSON.stringify(kept);
+    while (json.length > CHAT_STORE_LIMIT && kept.length > 1) { kept = kept.slice(Math.ceil(kept.length / 4)); json = JSON.stringify(kept); }
+    localStorage.setItem(key, json);
+  } catch { /* storage full or unavailable: the conversation just is not kept */ }
+};
+watch(messages, () => {
+  if (chatSaveTimer) clearTimeout(chatSaveTimer);
+  chatSaveTimer = setTimeout(saveConversation, 400);
+}, { deep: true });
+
+const INTERRUPTED_ANSWER = '_The page was reloaded before this answer finished. Send the question again to retry._';
+// Attach to the server-side answer job of a message and replay it from its start.
+const resumeAnswer = async (msgId: string) => {
+  const m = messages.value.find((x) => x.id === msgId);
+  if (!m?.jobId) return;
+  loading.value = true;
+  try {
+    const res = await makeRequest(`/api/query/stream/${encodeURIComponent(m.jobId)}`);
+    if (!res.ok || !res.body) throw new Error('gone');
+    m.content = m.jobBase ?? '';
+    m.toolCalls = m.jobBaseTools ? [...m.jobBaseTools] : undefined;
+    m.streaming = true;
+    await consumeAnswerStream(res, msgId);
+    const done = messages.value.find((x) => x.id === msgId);
+    if (done) { done.streaming = false; if (!done.content && !done.approval) done.content = '_(empty response)_'; }
+  } catch {
+    const lost = messages.value.find((x) => x.id === msgId);
+    if (lost) { lost.streaming = false; lost.content = lost.content || INTERRUPTED_ANSWER; }
+  } finally {
+    loading.value = false;
+    scrollToBottom();
+  }
+};
+
+const restoreConversation = async () => {
+  const key = chatStoreKey();
+  if (!key || messages.value.length) return;
+  let restored: Message[] = [];
+  try {
+    const parsed = JSON.parse(localStorage.getItem(key) || '[]');
+    if (Array.isArray(parsed)) restored = parsed.filter((item) => item && typeof item.id === 'string' && typeof item.role === 'string');
+  } catch { return; }
+  if (!restored.length) return;
+  const resumable: string[] = [];
+  for (const item of restored) {
+    if (!item.streaming) continue;
+    if (item.jobId) resumable.push(item.id);
+    else { item.streaming = false; item.content = item.content || INTERRUPTED_ANSWER; }
+  }
+  // A question whose answer never arrived (it ran as an orchestration job, which a reload cannot rejoin).
+  const last = restored[restored.length - 1];
+  if (last.role === 'user') {
+    restored.push({ id: `assistant_${Date.now()}`, role: 'assistant', content: INTERRUPTED_ANSWER, timestamp: new Date().toLocaleTimeString(), query: last.content });
+  }
+  messages.value = restored;
+  for (const id of resumable) await resumeAnswer(id);
+};
+
 onMounted(async () => {
   window.addEventListener('popstate', syncTabFromHistory);
   try {
@@ -1174,6 +1256,7 @@ onMounted(async () => {
   if (!authUser.value) return;
   sidebarCollapsed.value = localStorage.getItem('dev-assistant-sidebar-collapsed') === 'true';
   fetchConfig();
+  void restoreConversation();
   await fetchFiles();
   if (files.value.some((f) => f.status === 'processing')) {
     pollWhileProcessing();
