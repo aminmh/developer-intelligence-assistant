@@ -3208,3 +3208,7 @@ details[open] > summary > .sc-chev { transform: rotate(180deg); }
   .dm-bars li { grid-template-columns: minmax(5rem, 8rem) 1fr auto; }
   .dm-project-stats { margin-left: 0; width: 100%; }
 }
+
+/* Chat: the bar above the conversation with "New conversation". */
+.chat-convo-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.75rem; }
+.chat-convo-hint { font-size: 0.75rem; color: var(--shell-text-3); }

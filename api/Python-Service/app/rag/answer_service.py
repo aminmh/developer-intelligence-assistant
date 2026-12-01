@@ -8,6 +8,7 @@ serialization, and SSE framing.
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -52,7 +53,10 @@ class AnswerService:
                             remote_source_blocked=True)
             return response
         doc_chunks = self._doc_chunks(body)
-        results, contexts, extra_context, rule_sources = self._ground(body, query, trace_id)
+        history = self._history(body, owner)
+        from agent_tools.conversations import retrieval_query
+        results, contexts, extra_context, rule_sources = self._ground(
+            body, query, trace_id, retrieval_query(query, history), history)
         preview_mode = self._resolve_preview_mode(body)
         preview_only = preview_mode == "gate" and body.get("preview") is True
 
@@ -79,6 +83,9 @@ class AnswerService:
         if generated.get("paused"):
             response["paused"] = True
             response["approval"] = generated.get("approval")
+        if not preview_only and not generated.get("paused"):
+            from agent_tools.conversations import remember
+            remember(owner, body.get("conversation_id"), query, response.get("answer"))
         response["business_rules"] = rule_sources
         response["tool_calls"] = generated.get("tool_calls") or []
         response["tools"] = tools
@@ -96,7 +103,10 @@ class AnswerService:
             yield f"data: {json.dumps({'type': 'done', **blocked, 'matches': [], 'business_rules': [], 'remote_source_blocked': True})}\n\n"
             return
         doc_chunks = self._doc_chunks(body)
-        results, contexts, extra_context, rule_sources = self._ground(body, query, trace_id)
+        history = self._history(body, owner)
+        from agent_tools.conversations import remember, retrieval_query
+        results, contexts, extra_context, rule_sources = self._ground(
+            body, query, trace_id, retrieval_query(query, history), history)
         preview_mode = self._resolve_preview_mode(body)
         preview_only = preview_mode == "gate" and body.get("preview") is True
         profile = self._resolve_profile(body, query)
@@ -137,6 +147,8 @@ class AnswerService:
                     event["tools"] = tools
                     # The revision that answered, so the chat can label it and pin follow-ups to it.
                     event["revision"] = body.get("resolved_revision")
+                    if not preview_only and not event.get("paused"):
+                        remember(owner, body.get("conversation_id"), query, event.get("answer"))
                 yield f"data: {json.dumps(event)}\n\n"
         except Exception as exc:  # noqa: BLE001 — preserve SSE error contract
             self._report_stream_error(exc)
@@ -148,7 +160,7 @@ class AnswerService:
 
         ``trace_id`` lets the agent add its tool calls to this answer's retrieval trace.
         """
-        return {"owner": owner, "trace_id": trace_id, "extras": {
+        return {"owner": owner, "trace_id": trace_id, "conversation_id": body.get("conversation_id"), "extras": {
             "matches": self._matches(results, body.get("runtime_symbol_metrics")),
             "business_rules": rule_sources, "tools": tools, "revision": body.get("resolved_revision")}}
 
@@ -240,8 +252,20 @@ class AnswerService:
             return None
         return [value for value in values if isinstance(value, str) and value.strip()]
 
-    def _ground(self, body: dict, query: str, trace_id: str | None) -> tuple[list, list, Any, list[dict]]:
-        results, contexts, extra_context = self._answer_context(body, query, trace_id)
+    @staticmethod
+    def _history(body: dict, owner: str | None) -> list[dict[str, str]]:
+        """The earlier turns of this chat, for a follow-up; empty without a conversation id or a signed-in owner."""
+        from agent_tools.conversations import ConversationStore
+
+        try:
+            return ConversationStore().history(owner, body.get("conversation_id"))
+        except Exception as exc:  # noqa: BLE001 — memory is an enhancement
+            logging.getLogger(__name__).warning("Conversation memory unavailable: %s", type(exc).__name__)
+            return []
+
+    def _ground(self, body: dict, query: str, trace_id: str | None, retrieval_query: str | None = None,
+                history: list[dict[str, str]] | None = None) -> tuple[list, list, Any, list[dict]]:
+        results, contexts, extra_context = self._answer_context(body, retrieval_query or query, trace_id)
         rule_text, rule_sources = None, []
         if self._rule_context is not None:
             try:
@@ -255,6 +279,10 @@ class AnswerService:
                     if isinstance(extra_context, str) and extra_context.strip()
                     else enrichment
                 )
+        if history:
+            from agent_tools.conversations import with_history
+
+            extra_context = with_history(extra_context if isinstance(extra_context, str) else None, history)
         return results, contexts, extra_context, rule_sources
 
     @staticmethod
