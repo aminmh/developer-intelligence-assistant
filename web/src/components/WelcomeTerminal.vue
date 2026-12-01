@@ -14,7 +14,7 @@ Codebase intelligence for understanding, searching, and explaining projects.
 [ok] Upload documents and project ZIPs
 [ok] Search indexed code with semantic RAG
 [ok] Analyze Laravel structure, routes, models, and migrations
-[ok] Explore schema, domain knowledge, definitions, and logs
+[ok] Explore schema, definitions, and logs
 [ok] Inspect project structure and runtime behavior
 [ok] Tune configuration and model controls
 

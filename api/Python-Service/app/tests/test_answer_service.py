@@ -18,7 +18,6 @@ def _service():
         ),
         resolve_profile=lambda body, query: {"framework": "laravel"},
         inspect_context=lambda results, body: None,
-        domain_context=lambda results, body: None,
         resolve_preview_mode=lambda body: "off",
         report_stream_error=lambda exc: None,
     )
@@ -75,7 +74,6 @@ def test_business_rule_context_is_added_and_returned_as_sources(monkeypatch):
         answer_context=lambda body, query, trace: ([], [], "base context"),
         resolve_profile=lambda body, query: None,
         inspect_context=lambda results, body: None,
-        domain_context=lambda results, body: None,
         resolve_preview_mode=lambda body: "off",
         report_stream_error=lambda exc: None,
         rule_context=lambda body, query: ("[R1] Refunds", [source]),
@@ -100,7 +98,6 @@ def test_business_rule_failure_does_not_break_the_answer(monkeypatch):
         answer_context=lambda body, query, trace: ([], [], None),
         resolve_profile=lambda body, query: None,
         inspect_context=lambda results, body: None,
-        domain_context=lambda results, body: None,
         resolve_preview_mode=lambda body: "off",
         report_stream_error=errors.append,
         rule_context=broken,

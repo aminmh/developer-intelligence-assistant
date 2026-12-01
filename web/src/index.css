@@ -89,7 +89,7 @@ select:not([multiple]) {
   background-size: 1rem;
 }
 
-/* ==========================================================================
+/* ===================================================================
    Theme: palette, accent and neon settings feed these variables.
    ========================================================================== */
 .app-shell {
@@ -195,7 +195,7 @@ select:not([multiple]) {
   background: linear-gradient(180deg, var(--accent-primary), var(--accent-strong)) padding-box;
 }
 
-/* ==========================================================================
+/* ===================================================================
    Background orbs: static gradients behind the glass; never animated.
    ========================================================================== */
 .app-orbs {
@@ -214,7 +214,7 @@ select:not([multiple]) {
 .app-orb-b { width: 460px; height: 460px; left: 120px; top: -180px; background: radial-gradient(circle, rgb(var(--shell-grad-b-rgb) / 0.24), transparent 65%); }
 .app-orb-c { width: 600px; height: 600px; right: -200px; bottom: -260px; background: radial-gradient(circle, rgb(var(--shell-grad-b-rgb) / 0.16), transparent 65%); }
 
-/* ==========================================================================
+/* ===================================================================
    Glass: used only on the frame (sidebar, header, panels, toasts).
    ========================================================================== */
 .app-glass {
@@ -225,7 +225,7 @@ select:not([multiple]) {
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), var(--shell-glass-shadow), 0 0 0 1px rgb(var(--shell-grad-a-rgb) / 0.06);
 }
 
-/* ==========================================================================
+/* ===================================================================
    Sidebar: a floating glass panel.
    ========================================================================== */
 .app-sidebar {
@@ -438,7 +438,7 @@ select:not([multiple]) {
 .app-user small { display: block; font-size: 0.6875rem; color: #fbbf24; }
 .app-shell[data-theme="light"] .app-user small { color: #b45309; }
 
-/* ==========================================================================
+/* ===================================================================
    Main area and header
    ========================================================================== */
 .app-main { position: relative; z-index: 1; background: transparent; }
@@ -743,7 +743,7 @@ button.app-chip[aria-expanded="true"] { border-color: rgb(var(--shell-grad-a-rgb
   outline-offset: 2px;
 }
 
-/* ==========================================================================
+/* ===================================================================
    Chat page
    ========================================================================== */
 .chat-page {
@@ -1230,7 +1230,7 @@ button.chat-tag:hover { border-color: rgb(var(--shell-grad-a-rgb) / 0.5); color:
 .app-shell[data-theme="light"] .chat-tag[data-tone="bad"],
 .app-shell[data-theme="light"] .chat-steps-failed { color: #be123c; }
 
-/* ==========================================================================
+/* ===================================================================
    Knowledge base page
    ========================================================================== */
 .kb-page {
@@ -1495,7 +1495,7 @@ select.kb-input { padding-right: 2.25rem; }
 .app-shell[data-theme="light"] .kb-upload-title svg { color: #0e7490; }
 .app-shell[data-theme="light"] .kb-upload-row .kb-progress-top { color: var(--shell-text-2); }
 
-/* ==========================================================================
+/* ===================================================================
    Code quality page
    ========================================================================== */
 .cq-page {
@@ -1865,7 +1865,7 @@ ul.cq-diag-body, .cq-diag-body ul { list-style: none; }
 .app-shell[data-theme="light"] .cq-rev select option,
 .app-shell[data-theme="light"] .cq-input option { background: #fff; color: #0f172a; }
 
-/* ==========================================================================
+/* ===================================================================
    Runtime page
    ========================================================================== */
 .rt-page {
@@ -2233,7 +2233,7 @@ ul.cq-diag-body, .cq-diag-body ul { list-style: none; }
 .app-shell[data-theme="light"] .rt-shape-op { color: #4338ca; }
 .app-shell[data-theme="light"] .rt-hot-frame { color: #c2410c; }
 
-/* ==========================================================================
+/* ===================================================================
    Database schema page
    ========================================================================== */
 .sc-page {
@@ -2542,7 +2542,7 @@ details[open] > summary > .sc-chev { transform: rotate(180deg); }
 .app-shell[data-theme="light"] .sc-fk,
 .app-shell[data-theme="light"] .sc-rel > svg { color: #4f46e5; }
 
-/* ==========================================================================
+/* ===================================================================
    Settings (st-): section menu, Appearance, shared restyle for config cards.
    ========================================================================== */
 .st-page {
@@ -2715,7 +2715,7 @@ details[open] > summary > .sc-chev { transform: rotate(180deg); }
 .app-shell[data-theme="light"] .st-savebar { box-shadow: 0 -10px 30px rgb(15 23 42 / 0.08); }
 .app-shell[data-theme="light"] .st-nav-item[aria-current="page"] { box-shadow: 0 10px 22px rgb(15 23 42 / 0.08); }
 
-/* ==========================================================================
+/* ===================================================================
    Developer logs (lg-): filters, clear menu, day-grouped event stream.
    ========================================================================== */
 .lg-page {
@@ -2883,7 +2883,7 @@ details[open] > summary > .sc-chev { transform: rotate(180deg); }
 .app-shell[data-theme="light"] .lg-warn { color: #b45309; }
 .app-shell[data-theme="light"] .lg-menu { box-shadow: 0 18px 48px rgb(15 23 42 / 0.14); }
 
-/* ==========================================================================
+/* ===================================================================
    Child views: existing dark utility classes are re-mapped onto the theme
    until each view is redesigned. Borders are static — no infinite pulses.
    ========================================================================== */
@@ -2956,7 +2956,7 @@ details[open] > summary > .sc-chev { transform: rotate(180deg); }
 }
 .app-gate-card { max-width: 28rem; padding: 2rem; border-radius: 1.25rem; }
 
-/* ==========================================================================
+/* ===================================================================
    Low performance mode: stop every looping animation, drop the glass blur
    and hover glows. Reduced motion (OS setting) turns all motion off.
    ========================================================================== */
@@ -3093,7 +3093,7 @@ details[open] > summary > .sc-chev { transform: rotate(180deg); }
   color: rgb(165 243 252);
 }
 
-/* ==========================================================================
+/* ===================================================================
    Data management (dm-): store inventory, project purge, orphans, audit.
    Built on the developer-logs page shell (lg-page, lg-btn, lg-chip).
    ========================================================================== */
@@ -3212,3 +3212,30 @@ details[open] > summary > .sc-chev { transform: rotate(180deg); }
 /* Chat: the bar above the conversation with "New conversation". */
 .chat-convo-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.75rem; }
 .chat-convo-hint { font-size: 0.75rem; color: var(--shell-text-3); }
+
+/* False-positive marks on assessment findings. */
+.cq-fp { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.5rem; }
+.cq-fp-reason { font-size: 0.8125rem; color: var(--shell-text-2); }
+.cq-fp-form { display: flex; flex-direction: column; gap: 0.5rem; width: 100%; padding: 0.625rem; border: 1px solid var(--shell-line); border-radius: 0.5rem; }
+.cq-fp-form label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.75rem; color: var(--shell-text-2); }
+.cq-fp-actions { display: flex; gap: 0.5rem; }
+.cq-fp-list { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.75rem; }
+.cq-fp-item { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.375rem 0; border-top: 1px solid var(--shell-line); }
+
+/* AI suggested fixes and the improvement plan on an assessment report. */
+.cq-ai { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.5rem; margin-top: 0.5rem; }
+.cq-ai-fix { width: 100%; }
+.cq-plan-phase { margin-top: 0.75rem; }
+.cq-plan-phase h4 { margin: 0 0 0.125rem; font-size: 0.9375rem; font-weight: 600; }
+.cq-plan-task { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.5rem 0; border-top: 1px solid var(--shell-line); }
+.cq-plan-task .cq-finding-text, .cq-plan-task .cq-hint { flex-basis: 100%; margin: 0; }
+
+/* Sections of one assessment report, as tabs under its scores. */
+.cq-subtabs { display: flex; flex-wrap: wrap; gap: 0.25rem; margin: 0.75rem 0; padding: 0.25rem; border: 1px solid var(--shell-line); border-radius: 0.75rem; width: fit-content; max-width: 100%; }
+.cq-subtabs button { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.25rem; padding: 0 0.875rem; border: 0; border-radius: 0.5rem; background: transparent; color: var(--shell-text-2); font: inherit; font-size: 0.8125rem; font-weight: 500; cursor: pointer; }
+.cq-subtabs button svg { width: 0.9375rem; height: 0.9375rem; }
+.cq-subtabs button:hover { color: var(--shell-text); }
+.cq-subtabs button[aria-selected="true"] { background: rgb(var(--shell-grad-a-rgb) / 0.14); color: var(--shell-text); }
+.cq-subtabs button:focus-visible { outline: 2px solid rgb(var(--shell-grad-a-rgb) / 0.7); outline-offset: 1px; }
+.cq-tab-count { padding: 0 0.375rem; border-radius: 999px; background: var(--shell-field); font-size: 0.6875rem; }
+.cq-tab-dot { width: 0.4375rem; height: 0.4375rem; border-radius: 999px; background: rgb(var(--shell-grad-a-rgb)); }

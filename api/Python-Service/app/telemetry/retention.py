@@ -12,8 +12,10 @@ removed by retention when it is:
 - pinned by a project administrator (the ``pinned`` list);
 - a Git source's last synced revision.
 
-Only ready revisions are chosen: queued, indexing, failed and deployment-waiting
-rows have their own lifecycles. A removal interrupted part-way (state ``deleting``)
+Ready revisions are chosen by the rules above. A failed or cancelled revision is removed once a
+newer revision is ready (unless it is pinned, reported or deployed), so a push whose indexing
+failed leaves its failure visible only until the next good revision; queued, indexing and
+deployment-waiting rows have their own lifecycles. A removal interrupted part-way (state ``deleting``)
 is retried on every pass until it completes, and so is a working tree a newer one
 superseded (state ``superseded``). Cleanup runs in the index worker loop between jobs,
 because ``remove_revision`` refuses while a job holds the worker lock; a busy
@@ -108,12 +110,26 @@ def revision_usage(rows: list[dict[str, Any]], *, registry: Any, project_id: str
     ready = [row for row in rows if row.get("state") == "ready"]  # newest first
     latest = ready[0]["revision_id"] if ready else None
     kept_trees = kept = 0
+    newer_ready = False   # rows are newest first: a ready row seen earlier is newer than the row at hand
     usage = {}
     for row in rows:
         revision_id = row["revision_id"]
         if row.get("state") != "ready":
-            usage[revision_id] = {"status": "not_ready", "reasons": [f"Revision is {row.get('state') or 'not ready'}."]}
+            if row.get("state") == "failed" and newer_ready:
+                # A failed or cancelled index that a newer ready revision has replaced is only clutter.
+                reasons = []
+                if revision_id in policy["pinned"]:
+                    reasons.append("Pinned in Project access.")
+                if revision_id in reported:
+                    reasons.append("Has a Code Quality assessment report.")
+                if registry.has_deployment(project_id, source_reference(row)):
+                    reasons.append("Used by a running deployment.")
+                usage[revision_id] = {"status": "kept" if reasons else "unused",
+                                      "reasons": reasons or ["Failed indexing, replaced by a newer ready revision; eligible for cleanup."]}
+            else:
+                usage[revision_id] = {"status": "not_ready", "reasons": [f"Revision is {row.get('state') or 'not ready'}."]}
             continue
+        newer_ready = True
         reasons = []
         if revision_id == latest:
             reasons.append("Latest ready revision.")

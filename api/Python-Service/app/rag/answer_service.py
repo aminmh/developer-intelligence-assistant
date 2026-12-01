@@ -31,7 +31,6 @@ class AnswerService:
         answer_context: Callable[[dict, str, str | None], tuple[list, list, Any]],
         resolve_profile: Callable[[dict, str], dict | None],
         inspect_context: Callable[[list, dict], str | None],
-        domain_context: Callable[[list, dict], str | None],
         resolve_preview_mode: Callable[[dict], str],
         report_stream_error: Callable[[Exception], None],
         rule_context: Callable[[dict, str], tuple[str | None, list[dict]]] | None = None,
@@ -39,7 +38,6 @@ class AnswerService:
         self._answer_context = answer_context
         self._resolve_profile = resolve_profile
         self._inspect_context = inspect_context
-        self._domain_context = domain_context
         self._resolve_preview_mode = resolve_preview_mode
         self._report_stream_error = report_stream_error
         self._rule_context = rule_context
@@ -272,7 +270,7 @@ class AnswerService:
                 rule_text, rule_sources = self._rule_context(body, query)
             except Exception as exc:  # noqa: BLE001 — business rules are optional grounding
                 self._report_stream_error(exc)
-        for enrichment in (self._inspect_context(results, body), self._domain_context(results, body), rule_text):
+        for enrichment in (self._inspect_context(results, body), rule_text):
             if enrichment:
                 extra_context = (
                     f"{extra_context}\n\n{enrichment}"

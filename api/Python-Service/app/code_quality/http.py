@@ -5,6 +5,7 @@ import hmac
 import json
 import logging
 import os
+import re
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from starlette.concurrency import run_in_threadpool
@@ -917,6 +918,141 @@ def get_report(project_id: str, report_id: str, request: Request) -> dict:
     return report
 
 
+_REPORT_ID = re.compile(r"^qa_[0-9a-f]{32}$")
+_EVIDENCE_ID = re.compile(r"^[\w.:\-]{1,120}$")
+
+
+def _run_suggestion_in_background(run_id: str, project_id: str, report: dict, kind: str, evidence_id: str | None,
+                                  finding: dict | None, window: dict | None) -> None:
+    """Generate one suggestion on its own thread and save it; the run row carries the outcome."""
+    from code_quality.ai_suggestions import SuggestionError, SuggestionStore, generate_fix, generate_plan
+    from runs.model import FAILED, SUCCEEDED
+    from runs.store import default_store
+
+    store = default_store()
+    try:
+        if kind == "fix":
+            content, model, provider = generate_fix(finding or {}, window)
+        else:
+            from code_quality.false_positives import FalsePositiveStore
+
+            # The marks current now, not only the ones the assessment used: findings marked afterwards must not be planned.
+            content, model, provider = generate_plan(report, FalsePositiveStore().active_for(project_id))
+        saved = SuggestionStore().save(project_id, report["report_id"], kind, evidence_id, content, model, provider)
+        store.finish(run_id, SUCCEEDED, result_ref=saved["output_id"])
+    except SuggestionError as exc:
+        store.finish(run_id, FAILED, error=str(exc), error_code="suggestion_failed")
+    except Exception as exc:  # noqa: BLE001 — every failure becomes the run's recorded outcome
+        category, _status, detail = model_failure_diagnostic(exc)
+        logger.warning("code_quality_ai_suggestion_failed project=%s kind=%s category=%s error_type=%s",
+                       project_id, kind, category, type(exc).__name__)
+        store.finish(run_id, FAILED, error=detail.replace("scoring", "this suggestion").replace("assessment", "request"),
+                     error_code=category)
+
+
+@router.get("/projects/{project_id}/reports/{report_id}/suggestions")
+async def list_suggestions(project_id: str, report_id: str, request: Request) -> dict:
+    """Saved AI fixes and plan of a report, the ones being written now, and recent failures."""
+    from code_quality.ai_suggestions import SuggestionStore
+    from datetime import datetime, timedelta, timezone
+    from runs.model import AI_SUGGESTION
+    from runs.store import default_store
+
+    _authorize(request)
+    try:
+        validate_project_id(project_id)
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid project identity.") from exc
+    if not _REPORT_ID.fullmatch(report_id):
+        raise HTTPException(422, "Invalid report identity.")
+    outputs = await run_in_threadpool(SuggestionStore().for_report, project_id, report_id)
+    runs = await run_in_threadpool(default_store().list, project_id=project_id, analysis_type=AI_SUGGESTION, limit=100)
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat()
+    running, failed = [], []
+    for run in runs:
+        parts = (run.get("detail") or "").split("|")
+        if len(parts) != 3 or parts[0] != report_id:
+            continue
+        item = {"run_id": run["id"], "kind": parts[1], "evidence_id": parts[2] or None}
+        if run["status"] in ("queued", "running"):
+            running.append(item)
+        elif run["status"] == "failed" and (run.get("finished_at") or "") >= cutoff:
+            failed.append({**item, "error": run.get("error") or "The suggestion failed. Try again."})
+    return {"outputs": outputs, "running": running, "failed": failed}
+
+
+@router.post("/projects/{project_id}/reports/{report_id}/suggestions")
+async def start_suggestion(project_id: str, report_id: str, request: Request) -> dict:
+    """Start an AI fix for one piece of evidence, or an improvement plan for the report. Nothing is applied."""
+    import threading
+    from uuid import uuid4
+    from code_quality.ai_suggestions import KINDS, SuggestionError, find_finding
+    from infra.remote_consent import NOT_ALLOWED_REASON, RemoteSourceNotAllowed, require_remote_source_allowed
+    from runs.model import AI_SUGGESTION
+    from runs.store import RunBusy, default_store
+
+    user_id = _authorize(request)
+    try:
+        validate_project_id(project_id)
+        if not _REPORT_ID.fullmatch(report_id):
+            raise HTTPException(422, "Invalid report identity.")
+        raw = await request.body()
+        payload = json.loads(raw or b"{}") if len(raw) <= 2_000 else None
+        if not isinstance(payload, dict) or payload.get("kind") not in KINDS:
+            raise HTTPException(422, "Choose a fix or a plan.")
+        kind = payload["kind"]
+        evidence_id = payload.get("evidence_id") if kind == "fix" else None
+        if kind == "fix" and (not isinstance(evidence_id, str) or not _EVIDENCE_ID.fullmatch(evidence_id)):
+            raise HTTPException(422, "Choose the evidence to fix.")
+        report = await run_in_threadpool(ReportStore().get_report, project_id, report_id)
+        if report is None:
+            raise HTTPException(404, "Assessment report was not found.")
+        try:
+            await run_in_threadpool(require_remote_source_allowed, project_id)   # the suggestion sends report text and source to the model
+        except RemoteSourceNotAllowed as exc:
+            raise HTTPException(409, NOT_ALLOWED_REASON) from exc
+        finding = window = None
+        if kind == "fix":
+            finding = find_finding(report, evidence_id)
+            window = await run_in_threadpool(_source_window_for, project_id, report, finding)
+        run_id = f"ais_{uuid4().hex}"
+        try:
+            await run_in_threadpool(
+                default_store().claim, run_id, AI_SUGGESTION, project_id,
+                limits=[(f"ai_suggestion:{report_id}:{kind}:{evidence_id or ''}", 1)], revision_id=report.get("revision_id"),
+                owner_sub=user_id, detail=f"{report_id}|{kind}|{evidence_id or ''}")
+        except RunBusy as exc:
+            raise HTTPException(409, "This suggestion is already being written.") from exc
+        threading.Thread(target=_run_suggestion_in_background, name=f"suggestion-{run_id}", daemon=True,
+                         args=(run_id, project_id, report, kind, evidence_id, finding, window)).start()
+        return {"run_id": run_id, "status": "running", "kind": kind, "evidence_id": evidence_id}
+    except HTTPException:
+        raise
+    except SuggestionError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise HTTPException(422, "The suggestion request is invalid.") from exc
+
+
+def _source_window_for(project_id: str, report: dict, finding: dict) -> dict | None:
+    """The source around a finding, or None when the revision or file is no longer available."""
+    from index.storage import storage
+    from telemetry.registry import default_registry
+
+    file, line = finding.get("file"), finding.get("line")
+    if not isinstance(file, str) or type(line) is not int or line < 1:
+        return None
+    try:
+        registry = default_registry()
+        snapshot = registry.get_by_revision_id(project_id, report["revision_id"])
+        key = registry.archive_key(project_id, source_reference(snapshot)) if snapshot else None
+        if not key:
+            return None
+        return read_source_window(storage.get_snapshot_archive(key), file, line)
+    except Exception:  # noqa: BLE001 — the suggestion then rests on the finding text alone
+        return None
+
+
 @router.delete("/projects/{project_id}/reports/{report_id}")
 def delete_report(project_id: str, report_id: str, request: Request) -> dict:
     _authorize(request)
@@ -926,6 +1062,8 @@ def delete_report(project_id: str, report_id: str, request: Request) -> dict:
         raise HTTPException(422, "Invalid project identity.") from exc
     if not ReportStore().delete_report(project_id, report_id):
         raise HTTPException(404, "Assessment report was not found.")
+    from code_quality.ai_suggestions import SuggestionStore
+    SuggestionStore().delete_for_report(project_id, report_id)   # its AI fixes and plan go with it
     return {"deleted": True}
 
 
@@ -1258,8 +1396,142 @@ def _assess_locked(registry, project_id, revision_id, snapshot, archive, user_id
                                None, outline_token, outline_credential_error, sonarqube_token)
 
 
+def _assessment_http_error(exc: Exception, project_id: str, revision_id: str) -> HTTPException:
+    """The HTTP error an assessment failure maps to, shared by the blocking and the background path."""
+    if isinstance(exc, HTTPException):
+        return exc
+    if isinstance(exc, AssessmentError):
+        return HTTPException(422, str(exc))
+    if isinstance(exc, ValueError):
+        return HTTPException(422, "Invalid indexed revision identity.")
+    if isinstance(exc, AssessmentModelUnavailable):
+        category, provider_status, detail = model_failure_diagnostic(exc.__cause__)
+        logger.warning(
+            "code_quality_model_unavailable project=%s revision=%s category=%s provider_status=%s error_type=%s",
+            project_id, revision_id, category, provider_status,
+            type(exc.__cause__).__name__ if exc.__cause__ else type(exc).__name__,
+        )
+        return HTTPException(503, detail)
+    if isinstance(exc, AssessmentReportStoreUnavailable):
+        logger.error(
+            "code_quality_report_store_unavailable project=%s revision=%s error_type=%s",
+            project_id, revision_id, type(exc.__cause__).__name__ if exc.__cause__ else type(exc).__name__,
+        )
+        return HTTPException(
+            503, "The assessment completed but its report could not be saved. Check API storage and retry.")
+    logger.error("code_quality_unexpected_failure project=%s revision=%s error_type=%s",
+                 project_id, revision_id, type(exc).__name__)
+    return HTTPException(503, "The assessment failed during internal processing. Check API logs and retry.")
+
+
+def _run_assessment_in_background(run_id: str, project_id: str, revision_id: str, *assessment_args) -> None:
+    """Run one assessment on its own thread; the run row, not this request, carries the outcome."""
+    from runs.model import FAILED, SUCCEEDED
+    from runs.store import default_store
+
+    store = default_store()
+    try:
+        report = _assess_locked(*assessment_args)
+        store.finish(run_id, SUCCEEDED, result_ref=str(report.get("report_id") or "") or None)
+    except Exception as exc:  # noqa: BLE001 — every failure becomes the run's recorded outcome
+        failure = _assessment_http_error(exc, project_id, revision_id)
+        store.finish(run_id, FAILED, error=str(failure.detail), error_code=f"http_{failure.status_code}")
+
+
+def _start_background_assessment(project_id: str, revision_id: str, user_id: str, *assessment_args) -> dict:
+    import threading
+    from uuid import uuid4
+    from runs.model import ASSESSMENT
+    from runs.store import RunBusy, default_store
+
+    run_id = f"asr_{uuid4().hex}"
+    try:
+        run = default_store().claim(run_id, ASSESSMENT, project_id,
+                                    limits=[(f"assessment:{project_id}:{revision_id}", 1)],
+                                    revision_id=revision_id, owner_sub=user_id)
+    except RunBusy as exc:
+        raise HTTPException(409, "An assessment of this revision is already running.") from exc
+    threading.Thread(target=_run_assessment_in_background, args=(run_id, project_id, revision_id, *assessment_args),
+                     name=f"assessment-{run_id}", daemon=True).start()
+    return {"run_id": run_id, "status": run["status"]}
+
+
+@router.get("/projects/{project_id}/false-positives")
+async def list_false_positives(project_id: str, request: Request) -> dict:
+    """This project's false-positive marks plus the ones marked for all projects."""
+    from code_quality.false_positives import FalsePositiveStore
+
+    _authorize(request)
+    try:
+        validate_project_id(project_id)
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid project identity.") from exc
+    return {"marks": await run_in_threadpool(FalsePositiveStore().active_for, project_id)}
+
+
+@router.post("/projects/{project_id}/false-positives")
+async def add_false_positive(project_id: str, request: Request) -> dict:
+    """Mark a finding's rule as a false positive, with a short reason, for this project or all projects."""
+    from code_quality.false_positives import FalsePositiveError, FalsePositiveStore
+
+    user_id = _authorize(request)
+    try:
+        validate_project_id(project_id)
+        raw = await request.body()
+        if len(raw) > 8_000:
+            raise HTTPException(413, "The false-positive mark exceeds the size limit.")
+        payload = json.loads(raw or b"{}")
+        if not isinstance(payload, dict):
+            raise HTTPException(422, "The false-positive mark is invalid.")
+        return {"mark": await run_in_threadpool(FalsePositiveStore().add, project_id, user_id, payload)}
+    except HTTPException:
+        raise
+    except FalsePositiveError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise HTTPException(422, "The false-positive mark is invalid.") from exc
+
+
+@router.delete("/projects/{project_id}/false-positives/{mark_id}")
+async def revoke_false_positive(project_id: str, mark_id: str, request: Request) -> dict:
+    from code_quality.false_positives import FalsePositiveStore
+
+    _authorize(request)
+    try:
+        validate_project_id(project_id)
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid project identity.") from exc
+    if not re.fullmatch(r"fp_[0-9a-f]{32}", mark_id):
+        raise HTTPException(422, "Invalid false-positive identity.")
+    if not await run_in_threadpool(FalsePositiveStore().revoke, project_id, mark_id):
+        raise HTTPException(404, "The false-positive mark was not found.")
+    return {"revoked": True}
+
+
+@router.get("/projects/{project_id}/revisions/{revision_id}/assessment-run")
+async def latest_assessment_run(project_id: str, revision_id: str, request: Request) -> dict:
+    """The newest background assessment of a revision, so a reloaded page can pick it up again."""
+    from runs.model import ASSESSMENT
+    from runs.store import default_store
+
+    _authorize(request)
+    try:
+        validate_project_id(project_id)
+        validate_revision_id(revision_id)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, "Invalid project revision identity.") from exc
+    runs = await run_in_threadpool(default_store().list, project_id=project_id, analysis_type=ASSESSMENT, limit=20)
+    run = next((item for item in runs if item.get("revision_id") == revision_id), None)
+    if run is None:
+        return {"run": None}
+    keys = ("id", "status", "stage", "percent", "detail", "error", "error_code", "result_ref", "created_at",
+            "started_at", "finished_at")
+    return {"run": {key: run.get(key) for key in keys}}
+
+
 @router.post("/projects/{project_id}/revisions/{revision_id}/assess")
-async def assess(project_id: str, revision_id: str, request: Request) -> dict:
+async def assess(project_id: str, revision_id: str, request: Request, background: bool = False) -> dict:
+    """Assess a revision. With ``background=true`` it starts a run and returns its id at once."""
     user_id = _authorize(request)
     try:
         validate_project_id(project_id)
@@ -1300,8 +1572,12 @@ async def assess(project_id: str, revision_id: str, request: Request) -> dict:
                 503,
                 "The selected revision's source archive could not be retrieved. Retry or re-index the project.",
             ) from exc
-        return await run_in_threadpool(_assess_locked, registry, project_id, revision_id, snapshot, archive, user_id,
-                                       outline_token, outline_credential_error, sonarqube_token)
+        assessment_args = (registry, project_id, revision_id, snapshot, archive, user_id,
+                           outline_token, outline_credential_error, sonarqube_token)
+        if background:
+            return await run_in_threadpool(_start_background_assessment, project_id, revision_id, user_id,
+                                           *assessment_args)
+        return await run_in_threadpool(_assess_locked, *assessment_args)
     except HTTPException:
         raise
     except AssessmentError as exc:
