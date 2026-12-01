@@ -601,6 +601,11 @@
       "source": "release/release-readiness-gate.spec.md",
       "target": "release/projects-have-ci-tokens-that-never-accept.adr.md",
       "type": "depends_on"
+    },
+    {
+      "source": "knowledge-base/domain-knowledge-is-removed.adr.md",
+      "target": "knowledge-base/project-scoped-graph-identity.spec.md",
+      "type": "extends"
     }
   ]
 }

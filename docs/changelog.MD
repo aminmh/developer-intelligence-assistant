@@ -5,7 +5,6 @@
 - **Database Schema** shows how busy each table is (reads and writes), with busy tables highlighted. Clicking a table lists the code and routes that use it.
 - **Knowledge Base (Files)** shows, for each project, whether it's running in Docker right now, and warns you if the running code differs from the code you uploaded.
 - **Settings** gets a new "Runtime telemetry" card for the connection details, how long data is kept, and how much of the traffic is recorded.
-- **Domain Knowledge** comes later: its entities and behaviors will show usage numbers too.
 
 **One new tab, Runtime,** is the control center for live data:
 
