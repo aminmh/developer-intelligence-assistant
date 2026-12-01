@@ -249,7 +249,8 @@ const deleteProjectMember = async (subject: string) => {
 const logout = async () => {
   await makeRequest('/api/auth/logout', { method: 'POST' });
   // The kept conversation holds code and answers: it does not outlive the sign-in.
-  try { const key = chatStoreKey(); if (key) localStorage.removeItem(key); } catch { /* nothing to clear */ }
+  try { const key = chatStoreKey(); if (key) localStorage.removeItem(key); const idKey = conversationIdKey(); if (idKey) localStorage.removeItem(idKey); } catch { /* nothing to clear */ }
+  conversationId.value = '';
   messages.value = [];
   authUser.value = null;
 };
@@ -571,7 +572,7 @@ const streamAnswer = async (text: string, domainRequest?: DomainContextRequest) 
     const res = await makeRequest('/api/query/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: text, use_remote: useRemote.value, ...activeSourceFields(), ...domainRequestFields(domainRequest) }),
+      body: JSON.stringify({ query: text, use_remote: useRemote.value, conversation_id: ensureConversationId(), ...activeSourceFields(), ...domainRequestFields(domainRequest) }),
     });
     if (!res.ok || !res.body) {
       throw new Error(`Stream unavailable (${res.status})`);
@@ -1193,6 +1194,26 @@ watch(messages, () => {
   chatSaveTimer = setTimeout(saveConversation, 400);
 }, { deep: true });
 
+// The id of this chat for follow-up memory: the service keeps the last few questions and answers under it. A new conversation
+// gets a new id and the old one is forgotten.
+const conversationIdKey = () => (authUser.value ? `dev-assistant-chat-id:v1:${authUser.value.sub}` : '');
+const conversationId = ref('');
+const ensureConversationId = () => {
+  if (!conversationId.value) {
+    const saved = (() => { try { return localStorage.getItem(conversationIdKey()) || ''; } catch { return ''; } })();
+    conversationId.value = saved || crypto.randomUUID();
+    try { if (conversationIdKey()) localStorage.setItem(conversationIdKey(), conversationId.value); } catch { /* the chat still works without it */ }
+  }
+  return conversationId.value;
+};
+const newConversation = async () => {
+  if (loading.value) return;
+  const old = conversationId.value || (() => { try { return localStorage.getItem(conversationIdKey()) || ''; } catch { return ''; } })();
+  if (old) void makeRequest(`/api/conversations/${encodeURIComponent(old)}`, { method: 'DELETE' }).catch(() => {});
+  conversationId.value = '';
+  try { localStorage.removeItem(conversationIdKey()); localStorage.removeItem(chatStoreKey()); } catch { /* nothing kept */ }
+  messages.value = [];
+};
 const INTERRUPTED_ANSWER = '_The page was reloaded before this answer finished. Send the question again to retry._';
 // Attach to the server-side answer job of a message and replay it from its start.
 const resumeAnswer = async (msgId: string) => {
@@ -1584,6 +1605,7 @@ onUnmounted(() => narrowQuery?.removeEventListener('change', syncNarrow));
         :showWelcomeBanner="appearance.preferences.showWelcomeBanner"
         :lowPerformanceMode="appearance.preferences.lowPerformanceMode"
         @sendMessage="sendMessage"
+        @newConversation="newConversation"
         @attachZip="attachZip"
         @clearAttach="clearAttach"
         @feedback="submitFeedback"

@@ -102,6 +102,7 @@ const emit = defineEmits<{
   (e: 'openCitation', path: string, line: number, messageId?: string): void;
   (e: 'decideApproval', messageId: string, decision: 'approve' | 'deny'): void;
   (e: 'openKnowledgeBase'): void;
+  (e: 'newConversation'): void;
 }>();
 
 const ROUTES = ['code_explain', 'code_refactor', 'debug', 'search', 'knowledge', 'chat'];
@@ -362,6 +363,11 @@ const answerSource = computed(() => {
           <span v-if="!scope.projectId.value">Choose a project in the header to ask about its code.</span>
           <span v-else><b>{{ scope.projectId.value }}</b> has no indexed revision yet. Index it before asking about its code.</span>
           <button type="button" class="chat-btn" @click="emit('openKnowledgeBase')">Open knowledge base</button>
+        </div>
+
+        <div v-if="messages.length" class="chat-convo-bar">
+          <span class="chat-convo-hint">Follow-up questions use the last few questions and answers of this chat.</span>
+          <button type="button" class="chat-btn" :disabled="loading" @click="emit('newConversation')">New conversation</button>
         </div>
 
         <!-- Conversation -->

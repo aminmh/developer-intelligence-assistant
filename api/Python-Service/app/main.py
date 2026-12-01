@@ -132,6 +132,12 @@ async def lifespan(app: FastAPI):
         logging.getLogger(__name__).warning("Automatic bug reporting unavailable")
 
     try:
+        from agent_tools.conversations import ConversationStore
+        ConversationStore().prune()   # conversations idle for a month
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Chat conversation cleanup skipped: %s", type(exc).__name__)
+
+    try:
         from telemetry.runtime_storage import initialize_runtime_storage
         initialize_runtime_storage()
     except Exception as exc:
@@ -2120,6 +2126,27 @@ def answer_stream(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@app.delete(
+    "/answer/conversations/{conversation_id}",
+    tags=["Code Intelligence"],
+    summary="Forget a chat conversation",
+    description="Deletes the remembered questions and answers of one chat conversation of the calling user.",
+)
+def forget_conversation(
+    conversation_id: str,
+    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
+    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
+):
+    from agent_tools.conversations import ConversationStore, valid_id
+
+    if not valid_id(conversation_id):
+        raise HTTPException(status_code=422, detail="Invalid conversation identity.")
+    owner = _request_owner(x_internal_secret, x_user_id)
+    if not owner:
+        raise HTTPException(status_code=401, detail="Authenticated user identity required")
+    return {"deleted": ConversationStore().delete(owner, conversation_id)}
 
 
 @app.post(
