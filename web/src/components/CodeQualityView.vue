@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import {
-  AlertCircle, ArrowDownRight, ArrowRight, ArrowUpRight, Boxes, Bug, Calendar, ChevronDown, ChevronsUpDown, CircleCheck, Code, Cpu,
+  AlertCircle, Copy, Flag, ArrowDownRight, ArrowRight, ArrowUpRight, Boxes, Bug, Calendar, ChevronDown, ChevronsUpDown, CircleCheck, Code, Cpu,
   Eye, Files, FileSearch, FlaskConical, Gauge, GitBranch, GitCommitHorizontal, GitCompareArrows, Library, LifeBuoy, ListChecks,
   LoaderCircle, Play, Plug, Radar, RefreshCw, Save, SearchCode, ShieldAlert, SlidersHorizontal, Sparkles, Trash2, TriangleAlert,
   Waypoints, Wrench, X, Zap, Workflow, BookOpen, Languages, Accessibility, ShieldCheck,
@@ -68,8 +68,11 @@ type Report = {
   evidence: AssessmentEvidence[];
   business_rules?: BusinessRuleSnapshot[];
   business_rule_reviews?: BusinessRuleReview[];
+  false_positives?: { suppressed: SuppressedFinding[] };
   rubric_version: string; scoring_parameters?: { temperature: number; top_p: number }; model: string; provider: string;
 };
+type FalsePositiveMark = { mark_id: string; scope: 'project' | 'global'; project_id: string | null; rule: string; category: string; file?: string | null; line?: number | null; message?: string | null; reason: string; updated_at?: string };
+type SuppressedFinding = { evidence_id: string; category: CategoryId; rule: string; file?: string; line?: number; message: string; false_positive: { mark_id: string; scope: 'project' | 'global'; reason: string } };
 type ReportFinding = Report['findings'][number];
 type ReportEvidenceRow = { evidenceId: string; evidence: AssessmentEvidence | null; finding: ReportFinding | null };
 type HistoryRow = Pick<Report, 'report_id' | 'project_id' | 'revision_id' | 'commit_sha' | 'created_at' | 'overall_score' | 'categories' | 'weights' | 'rubric_version' | 'scoring_parameters' | 'model' | 'provider' | 'token_usage'> & { coverage: number; languages: Record<string, number> };
@@ -77,6 +80,9 @@ type HistoryRow = Pick<Report, 'report_id' | 'project_id' | 'revision_id' | 'com
 const registeredRevisions = ref<ProjectRevision[]>([]);
 const projects = computed(() => assessmentRevisions(props.files, registeredRevisions.value));
 type QualityTab = 'assessment' | 'compare' | 'regression' | 'performance' | 'rules' | 'external';
+type ReportSection = 'diagnostics' | 'plan' | 'findings';
+// The sections of one report, as tabs under the scores; kept in the URL (?section=) so a reload or a shared link opens the same one.
+const reportSection = useUrlTab<ReportSection>({ values: ['diagnostics', 'plan', 'findings'], fallback: 'findings', queryKey: 'section' });
 const activeTab = useUrlTab<QualityTab>({ values: ['assessment', 'compare', 'regression', 'performance', 'rules', 'external'], fallback: 'assessment' });
 const selectedRevision = ref('');
 // The header switcher picks the project; this page lists that project's revisions.
@@ -288,6 +294,7 @@ const evidenceLabel = (evidenceId: string, index: number) => {
   return `${category} · Retrieved code context · ${index + 1}`;
 };
 const openFindingSource = (file: string, line: number | null | undefined, evidenceId?: string) => {
+  if (evidenceId) reportSection.value = 'findings';
   selectedSource.value = { file, line: line && line > 0 ? line : 1 };
   selectedEvidenceId.value = evidenceId && currentReport.value?.evidence.some((item) => item.evidence_id === evidenceId)
     ? evidenceId : null;
@@ -454,6 +461,120 @@ const saveProjectExclusions = async (): Promise<boolean> => {
   }
 };
 
+// ---- AI suggestions: a fix for one piece of evidence, and an improvement plan for the report -------------------------------------
+// Both are started by a developer with a button and only advise; nothing is applied. They run on the server and are saved with the
+// report, so they are still there after leaving this page.
+type AiFix = { summary: string; fix: string; patch: string | null; steps: string[]; risks: string[]; tests: string[]; confidence: 'high' | 'medium' | 'low' };
+type AiPlanTask = { title: string; why: string; category: CategoryId | null; evidence_ids: string[]; effort: 'S' | 'M' | 'L'; impact: 'high' | 'medium' | 'low' };
+type AiPlan = { summary: string; phases: Array<{ name: string; goal: string; tasks: AiPlanTask[] }>; risks: string[] };
+type AiOutput = { output_id: string; kind: 'fix' | 'plan'; evidence_id: string | null; content: any; model: string; provider: string; created_at: string };
+type AiPending = { run_id: string; kind: 'fix' | 'plan'; evidence_id: string | null; error?: string };
+const aiOutputs = ref<AiOutput[]>([]);
+const aiRunning = ref<AiPending[]>([]);
+const aiFailed = ref<AiPending[]>([]);
+const aiError = ref('');
+let aiPoll: ReturnType<typeof setTimeout> | null = null;
+const aiPath = () => `/api/code-quality/projects/${encodeURIComponent(currentReport.value?.project_id || '')}/reports/${encodeURIComponent(currentReport.value?.report_id || '')}/suggestions`;
+const stopAiPoll = () => { if (aiPoll) clearTimeout(aiPoll); aiPoll = null; };
+const loadAiOutputs = async () => {
+  stopAiPoll();
+  const reportId = currentReport.value?.report_id;
+  if (!reportId) { aiOutputs.value = []; aiRunning.value = []; aiFailed.value = []; return; }
+  try {
+    const response = await makeRequest(aiPath());
+    if (!response.ok || currentReport.value?.report_id !== reportId) return;
+    const data = await response.json();
+    aiOutputs.value = data.outputs || []; aiRunning.value = data.running || []; aiFailed.value = data.failed || [];
+    if (aiRunning.value.length) aiPoll = setTimeout(() => void loadAiOutputs(), 2500);
+  } catch { /* suggestions are optional */ }
+};
+watch(() => currentReport.value?.report_id, () => { aiError.value = ''; void loadAiOutputs(); }, { immediate: true });
+onUnmounted(stopAiPoll);
+const startAi = async (kind: 'fix' | 'plan', evidenceId?: string) => {
+  aiError.value = '';
+  try {
+    const response = await makeRequest(aiPath(), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, evidence_id: evidenceId }),
+    });
+    if (!response.ok) throw new Error(await readError(response, 'The AI suggestion could not be started.'));
+    await loadAiOutputs();
+  } catch (cause: any) { aiError.value = cause?.message || 'The AI suggestion could not be started.'; }
+};
+const aiFixFor = (evidenceId: string): AiFix | null =>
+  (aiOutputs.value.find((item) => item.kind === 'fix' && item.evidence_id === evidenceId)?.content as AiFix) || null;
+const aiFixRunning = (evidenceId: string) => aiRunning.value.some((item) => item.kind === 'fix' && item.evidence_id === evidenceId);
+const aiFixFailure = (evidenceId: string) => aiFailed.value.find((item) => item.kind === 'fix' && item.evidence_id === evidenceId)?.error || '';
+const aiPlan = computed<AiPlan | null>(() => (aiOutputs.value.find((item) => item.kind === 'plan')?.content as AiPlan) || null);
+const aiPlanRunning = computed(() => aiRunning.value.some((item) => item.kind === 'plan'));
+const aiPlanFailure = computed(() => aiFailed.value.find((item) => item.kind === 'plan')?.error || '');
+const aiModelOf = (kind: 'fix' | 'plan', evidenceId?: string) => {
+  const item = aiOutputs.value.find((row) => row.kind === kind && (kind === 'plan' || row.evidence_id === evidenceId));
+  return item ? `${item.model}` : '';
+};
+const planMarkdown = (plan: AiPlan) => [
+  `# Improvement plan`, '', plan.summary, '',
+  ...plan.phases.flatMap((phase) => [`## ${phase.name}`, phase.goal, '', ...phase.tasks.map((task) =>
+    `- [ ] **${task.title}** (effort ${task.effort}, impact ${task.impact}${task.category ? `, ${categoryLabel(task.category)}` : ''}) — ${task.why}`), '']),
+  ...(plan.risks.length ? ['## Risks', ...plan.risks.map((risk) => `- ${risk}`)] : []),
+].join('\n');
+const planCopied = ref(false);
+// A plan made before the latest false-positive mark still lists what that mark has since ruled out.
+const planIsStale = computed(() => {
+  const made = aiOutputs.value.find((item) => item.kind === 'plan')?.created_at;
+  return Boolean(made && falsePositiveMarks.value.some((mark) => mark.updated_at && mark.updated_at > made));
+});
+const copyPlan = async (plan: AiPlan) => {
+  try { await navigator.clipboard.writeText(planMarkdown(plan)); planCopied.value = true; setTimeout(() => { planCopied.value = false; }, 1800); }
+  catch { aiError.value = 'Clipboard access is unavailable. Select the plan text and copy it manually.'; }
+};
+const askAgentToApplyAiFix = (finding: ReportFinding, fix: AiFix) => {
+  emit('askAgent', `Apply this suggested fix in ${finding.file}:${finding.line} (rule ${finding.rule}: ${finding.message}). `
+    + `Show me the change as a preview before writing it.\n\n${fix.fix}\n\n${fix.patch ? `\`\`\`diff\n${fix.patch}\n\`\`\`` : ''}`);
+};
+const jumpToEvidence = (evidenceId: string) => { reportSection.value = 'findings'; findingFilter.value = 'all'; void nextTick(() => document.getElementById(evidenceId)?.scrollIntoView({ block: 'center' })); };
+
+// ---- False positives: a reviewer's reason is remembered and applied to later assessments ----------------------------------
+const falsePositiveMarks = ref<FalsePositiveMark[]>([]);
+const fpDraft = ref<{ evidenceId: string; reason: string; scope: 'project' | 'global' } | null>(null);
+const fpSaving = ref(false);
+const fpError = ref('');
+const fpPath = (suffix = '') => `/api/code-quality/projects/${encodeURIComponent(selectedProject.value?.project_id || '')}/false-positives${suffix}`;
+const loadFalsePositives = async () => {
+  falsePositiveMarks.value = [];
+  if (!selectedProject.value) return;
+  try {
+    const response = await makeRequest(fpPath());
+    if (response.ok) falsePositiveMarks.value = (await response.json()).marks || [];
+  } catch { /* marks are optional context */ }
+};
+const markFor = (finding: ReportFinding | null) =>
+  finding ? falsePositiveMarks.value.find((mark) => mark.rule === finding.rule && mark.category === finding.category) || null : null;
+const openFalsePositive = (row: ReportEvidenceRow) => { fpError.value = ''; fpDraft.value = { evidenceId: row.evidenceId, reason: '', scope: 'project' }; };
+const saveFalsePositive = async (finding: ReportFinding) => {
+  if (!fpDraft.value || fpSaving.value) return;
+  fpSaving.value = true; fpError.value = '';
+  try {
+    const response = await makeRequest(fpPath(), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rule: finding.rule, category: finding.category, file: finding.file, line: finding.line, message: finding.message,
+        reason: fpDraft.value.reason, scope: fpDraft.value.scope }),
+    });
+    if (!response.ok) throw new Error(await readError(response, 'The false positive could not be saved.'));
+    fpDraft.value = null;
+    await loadFalsePositives();
+  } catch (cause: any) { fpError.value = cause?.message || 'The false positive could not be saved.'; }
+  finally { fpSaving.value = false; }
+};
+const removeFalsePositive = async (markId: string) => {
+  fpError.value = '';
+  try {
+    const response = await makeRequest(fpPath(`/${encodeURIComponent(markId)}`), { method: 'DELETE' });
+    if (!response.ok) throw new Error(await readError(response, 'The false-positive mark could not be removed.'));
+    await loadFalsePositives();
+  } catch (cause: any) { fpError.value = cause?.message || 'The false-positive mark could not be removed.'; }
+};
+watch(selectedProject, () => { void loadFalsePositives(); }, { immediate: true });
+
 const loadHistory = async (options: { preserveReport?: boolean; preferredReportId?: string } = {}) => {
   const requestId = ++historyRequest;
   const project = selectedProject.value;
@@ -578,6 +699,7 @@ const runAssessment = async () => {
   if (!(await checkIndex())) return;
   assessing.value = true;
   error.value = '';
+  let handedOver = false;   // once the run has started, followAssessment owns `assessing`
   try {
     if (totalWeight.value !== 100) throw new Error('Category weights must total 100% before assessment.');
     if (exclusionsChanged.value && !(await saveProjectExclusions())) return;
@@ -590,18 +712,72 @@ const runAssessment = async () => {
       weights.value = preference.weights;
       savedWeights.value = { ...preference.weights };
     }
-    const response = await makeRequest(`/api/code-quality/projects/${encodeURIComponent(project.project_id)}/revisions/${encodeURIComponent(project.revision_id)}/assess`, { method: 'POST' });
+    // The assessment runs on the server as a background run, so it keeps going when this tab is left or the page is reloaded.
+    const response = await makeRequest(`/api/code-quality/projects/${encodeURIComponent(project.project_id)}/revisions/${encodeURIComponent(project.revision_id)}/assess?background=true`, { method: 'POST' });
     if (!response.ok) throw new Error(await readError(response, 'Assessment failed. Check the configured model and retry.'));
-    const report = await response.json() as Report;
-    reportRequest += 1;
-    loadingReport.value = false;
-    selectedReportId.value = report.report_id;
-    currentReport.value = report;
-    assessing.value = false;
-    void loadHistory({ preserveReport: true, preferredReportId: report.report_id });
+    handedOver = true;
+    await followAssessment(project.project_id, project.revision_id);
   } catch (cause: any) { recoveryAction.value = 'assessment'; error.value = cause?.message || 'Assessment failed. Retry the request.'; }
-  finally { assessing.value = false; }
+  finally { if (!handedOver) assessing.value = false; }
 };
+
+type AssessmentRun = { id: string; status: string; error?: string | null; result_ref?: string | null; finished_at?: string | null };
+let assessmentFollow = 0;
+const assessmentRunPath = (projectId: string, revisionId: string) =>
+  `/api/code-quality/projects/${encodeURIComponent(projectId)}/revisions/${encodeURIComponent(revisionId)}/assessment-run`;
+// Follow a background assessment until it ends. Starting a new follow (or leaving the page) stops the previous one.
+const followAssessment = async (projectId: string, revisionId: string) => {
+  const token = ++assessmentFollow;
+  assessing.value = true;
+  try {
+    for (;;) {
+      let run: AssessmentRun | null | undefined;
+      try {
+        const response = await makeRequest(assessmentRunPath(projectId, revisionId));
+        if (response.ok) run = (await response.json() as { run: AssessmentRun | null }).run;
+      } catch { /* the API may be restarting; keep following */ }
+      if (token !== assessmentFollow) return;
+      if (run === null) return;
+      if (run && run.status === 'succeeded') {
+        const reportId = run.result_ref || '';
+        const report = reportId ? await loadFullReport(reportId) : null;
+        if (token !== assessmentFollow) return;
+        assessing.value = false;
+        if (report) {
+          reportRequest += 1;
+          loadingReport.value = false;
+          selectedReportId.value = report.report_id;
+          currentReport.value = report;
+        }
+        void loadHistory({ preserveReport: true, preferredReportId: report?.report_id });
+        return;
+      }
+      if (run && run.status !== 'queued' && run.status !== 'running') {
+        throw new Error(run.error || 'Assessment failed. Retry the request.');
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      if (token !== assessmentFollow) return;
+    }
+  } catch (cause: any) {
+    if (token === assessmentFollow) { recoveryAction.value = 'assessment'; error.value = cause?.message || 'Assessment failed. Retry the request.'; }
+  } finally {
+    if (token === assessmentFollow) assessing.value = false;
+  }
+};
+// Pick up an assessment of the selected revision that is already running (the page was reloaded, or this tab was left).
+const resumeAssessment = async () => {
+  assessmentFollow += 1;
+  assessing.value = false;
+  const project = selectedProject.value;
+  if (!project?.revision_id) return;
+  try {
+    const response = await makeRequest(assessmentRunPath(project.project_id, project.revision_id));
+    if (!response.ok) return;
+    const { run } = await response.json() as { run: AssessmentRun | null };
+    if (run && (run.status === 'queued' || run.status === 'running')) void followAssessment(project.project_id, project.revision_id);
+  } catch { /* the page still works without it */ }
+};
+onUnmounted(() => { assessmentFollow += 1; });
 
 const retryLastAction = () => {
   error.value = '';
@@ -655,6 +831,7 @@ watch(selectedProject, () => {
   void loadHistory();
   void loadSourceDirectories();
   void checkIndex();
+  void resumeAssessment();
 });
 watch(projects, () => applyScope(false));
 watch(() => selectedProject.value?.project_id, (projectId) => loadProjectExclusions(projectId), { immediate: true });
@@ -949,8 +1126,14 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
             </div>
             <p v-else-if="currentReport.coverage.business_rule_review && currentReport.business_rules?.length" class="cq-hint">Outline snapshot: {{ currentReport.coverage.business_rule_review.imported_count }} documents reviewed from collection {{ currentReport.coverage.business_rule_review.collection_id }}.</p>
 
+            <nav class="cq-subtabs" role="tablist" aria-label="Report sections">
+              <button type="button" role="tab" :aria-selected="reportSection === 'diagnostics'" @click="reportSection = 'diagnostics'"><Radar aria-hidden="true" />Coverage and diagnostics</button>
+              <button type="button" role="tab" :aria-selected="reportSection === 'plan'" @click="reportSection = 'plan'"><ListChecks aria-hidden="true" />Improvement plan<span v-if="aiPlan" class="cq-tab-dot" aria-label="A plan has been made"></span></button>
+              <button type="button" role="tab" :aria-selected="reportSection === 'findings'" @click="reportSection = 'findings'"><Bug aria-hidden="true" />Findings and evidence<span class="cq-tab-count">{{ reportEvidenceRows.length }}</span></button>
+            </nav>
+
             <!-- Coverage and diagnostics -->
-            <section class="cq-card" aria-labelledby="cq-diag-title">
+            <section v-if="reportSection === 'diagnostics'" class="cq-card" role="tabpanel" aria-labelledby="cq-diag-title">
               <div class="cq-sec-head"><h3 id="cq-diag-title" class="cq-sec-title"><Radar aria-hidden="true" />Coverage and diagnostics</h3><span class="cq-hint cq-push">How the scores were produced</span></div>
 
               <details v-if="currentReport.coverage.user_exclusion_patterns?.length" class="cq-diag">
@@ -1049,7 +1232,38 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
             <SourcePreview v-if="selectedSource && !selectedEvidenceId" :key="`${currentReport.report_id}:${selectedSource.file}:${selectedSource.line}`" :project-id="currentReport.project_id" :revision-id="currentReport.revision_id" :commit-sha="currentReport.commit_sha" :file-path="selectedSource.file" :line="selectedSource.line" @close="closeSourcePreview" />
 
             <!-- Findings -->
-            <section id="assessment-evidence" class="cq-card" aria-labelledby="cq-findings-title">
+            <section v-if="reportSection === 'plan'" id="assessment-plan" class="cq-card" role="tabpanel" aria-labelledby="cq-plan-title">
+              <div class="cq-sec-head">
+                <h3 id="cq-plan-title" class="cq-sec-title"><ListChecks aria-hidden="true" />Improvement plan</h3>
+                <button type="button" class="cq-btn cq-btn-sm cq-push" :disabled="aiPlanRunning" @click="startAi('plan')">
+                  <LoaderCircle v-if="aiPlanRunning" class="cq-spin-live" aria-hidden="true" /><Sparkles v-else aria-hidden="true" />{{ aiPlanRunning ? 'Making the plan…' : aiPlan ? 'Make a new plan' : 'Make plan' }}
+                </button>
+              </div>
+              <p v-if="!aiPlan && !aiPlanRunning" class="cq-hint">Ask the AI for an improvement plan built from this assessment: phases of tasks ordered by value for effort, each tied to its evidence.</p>
+              <p v-if="aiPlanFailure" class="cq-note" data-tone="bad" role="alert">{{ aiPlanFailure }}</p>
+              <p v-if="aiPlan && planIsStale" class="cq-note" data-tone="warn">Findings were marked false positive after this plan was made. Make a new plan to leave them out.</p>
+              <p v-if="aiError" class="cq-note" data-tone="bad" role="alert">{{ aiError }}</p>
+              <template v-if="aiPlan">
+                <p class="cq-finding-text">{{ aiPlan.summary }}</p>
+                <div v-for="phase in aiPlan.phases" :key="phase.name" class="cq-plan-phase">
+                  <h4>{{ phase.name }}</h4>
+                  <p class="cq-hint">{{ phase.goal }}</p>
+                  <article v-for="task in phase.tasks" :key="task.title" class="cq-plan-task">
+                    <b>{{ task.title }}</b>
+                    <span class="cq-tag">effort {{ task.effort }}</span>
+                    <span class="cq-tag" :data-tone="task.impact === 'high' ? 'ok' : undefined">impact {{ task.impact }}</span>
+                    <span v-if="task.category" class="cq-tag">{{ categoryLabel(task.category) }}</span>
+                    <p class="cq-finding-text">{{ task.why }}</p>
+                    <p v-if="task.evidence_ids.length" class="cq-hint">Evidence: <button v-for="id in task.evidence_ids" :key="id" type="button" class="cq-btn cq-btn-sm" @click="jumpToEvidence(id)">{{ id.slice(0, 10) }}</button></p>
+                  </article>
+                </div>
+                <p v-if="aiPlan.risks.length" class="cq-hint">Risks: {{ aiPlan.risks.join(' · ') }}</p>
+                <p class="cq-hint">AI advice from {{ aiModelOf('plan') }}, based on this report. Nothing is changed by it.</p>
+                <button type="button" class="cq-btn cq-btn-sm" @click="copyPlan(aiPlan)"><Copy aria-hidden="true" />{{ planCopied ? 'Copied' : 'Copy as Markdown' }}</button>
+              </template>
+            </section>
+
+            <section v-if="reportSection === 'findings'" id="assessment-evidence" class="cq-card" role="tabpanel" aria-labelledby="cq-findings-title">
               <div class="cq-sec-head">
                 <h3 id="cq-findings-title" class="cq-sec-title"><Bug aria-hidden="true" />Findings and evidence</h3>
                 <span class="cq-tag">{{ reportEvidenceRows.length }}</span>
@@ -1082,6 +1296,47 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
                     <span v-if="row.finding?.line === 1">· file-level anchor</span>
                     <button v-if="(row.finding?.file || row.evidence?.file) && (row.finding?.line || row.evidence?.line)" type="button" class="cq-btn cq-btn-sm" @click="openFindingSource(row.finding?.file || row.evidence?.file || '', row.finding?.line || row.evidence?.line, row.evidenceId)"><Eye aria-hidden="true" />View source</button>
                   </div>
+                  <div v-if="row.finding" class="cq-fp">
+                    <template v-if="markFor(row.finding)">
+                      <span class="cq-tag" data-tone="ok">False positive<template v-if="markFor(row.finding)?.scope === 'global'"> · all projects</template></span>
+                      <span class="cq-fp-reason">{{ markFor(row.finding)?.reason }}</span>
+                      <span class="cq-hint">Left out of the score from the next assessment.</span>
+                      <button type="button" class="cq-btn cq-btn-sm" @click="removeFalsePositive(markFor(row.finding)!.mark_id)">Unmark</button>
+                    </template>
+                    <button v-else-if="fpDraft?.evidenceId !== row.evidenceId" type="button" class="cq-btn cq-btn-sm" @click="openFalsePositive(row)"><Flag aria-hidden="true" />Mark false positive</button>
+                    <form v-if="fpDraft?.evidenceId === row.evidenceId && row.finding" class="cq-fp-form" @submit.prevent="saveFalsePositive(row.finding)">
+                      <label>Why is this a false positive?
+                        <textarea v-model="fpDraft.reason" class="cq-input" rows="2" maxlength="300" required placeholder="Short reason, e.g. generated code that is never deployed"></textarea>
+                      </label>
+                      <label>Remember it for
+                        <select v-model="fpDraft.scope" class="cq-input"><option value="project">This project</option><option value="global">All projects</option></select>
+                      </label>
+                      <p class="cq-hint">Matches this rule in this category, not this file or line. Later assessments leave it out of the score and tell the AI your reason.</p>
+                      <div class="cq-fp-actions">
+                        <button type="submit" class="cq-btn cq-btn-sm" data-variant="primary" :disabled="fpSaving || fpDraft.reason.trim().length < 3"><LoaderCircle v-if="fpSaving" class="cq-spin" aria-hidden="true" />Save</button>
+                        <button type="button" class="cq-btn cq-btn-sm" :disabled="fpSaving" @click="fpDraft = null">Cancel</button>
+                      </div>
+                    </form>
+                  </div>
+                  <div v-if="row.finding && row.finding.file" class="cq-ai">
+                    <button v-if="!aiFixFor(row.evidenceId) && !aiFixRunning(row.evidenceId)" type="button" class="cq-btn cq-btn-sm" @click="startAi('fix', row.evidenceId)"><Sparkles aria-hidden="true" />Suggest fix</button>
+                    <span v-if="aiFixRunning(row.evidenceId)" class="cq-tag" data-tone="warn" role="status"><LoaderCircle class="cq-spin-live" aria-hidden="true" />Writing a fix…</span>
+                    <span v-if="aiFixFailure(row.evidenceId)" class="cq-note" data-tone="bad" role="alert">{{ aiFixFailure(row.evidenceId) }}</span>
+                    <details v-if="aiFixFor(row.evidenceId)" class="cq-finding-more cq-ai-fix" open>
+                      <summary>AI suggested fix · {{ aiFixFor(row.evidenceId)!.confidence }} confidence</summary>
+                      <p><b>{{ aiFixFor(row.evidenceId)!.summary }}</b></p>
+                      <p>{{ aiFixFor(row.evidenceId)!.fix }}</p>
+                      <ol v-if="aiFixFor(row.evidenceId)!.steps.length"><li v-for="step in aiFixFor(row.evidenceId)!.steps" :key="step">{{ step }}</li></ol>
+                      <pre v-if="aiFixFor(row.evidenceId)!.patch" class="cq-fix-diff">{{ aiFixFor(row.evidenceId)!.patch }}</pre>
+                      <p v-if="aiFixFor(row.evidenceId)!.risks.length" class="cq-hint">Risks: {{ aiFixFor(row.evidenceId)!.risks.join(' · ') }}</p>
+                      <p v-if="aiFixFor(row.evidenceId)!.tests.length" class="cq-hint">Test: {{ aiFixFor(row.evidenceId)!.tests.join(' · ') }}</p>
+                      <p class="cq-hint">AI advice from {{ aiModelOf('fix', row.evidenceId) }}. It is not applied; review it before using it.</p>
+                      <div class="cq-fp-actions">
+                        <button type="button" class="cq-btn cq-btn-sm" @click="askAgentToApplyAiFix(row.finding, aiFixFor(row.evidenceId)!)">Ask the agent to apply</button>
+                        <button type="button" class="cq-btn cq-btn-sm" @click="startAi('fix', row.evidenceId)"><RefreshCw aria-hidden="true" />Regenerate</button>
+                      </div>
+                    </details>
+                  </div>
                   <details v-if="row.finding?.fix_diff" class="cq-finding-more">
                     <summary>Suggested fix from {{ ruleLabel(row.finding.rule) }}</summary>
                     <pre class="cq-fix-diff">{{ row.finding.fix_diff }}</pre>
@@ -1099,6 +1354,19 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
                 </div>
               </article>
               <p v-if="reportEvidenceRows.length && !visibleEvidenceRows.length" class="cq-note">No findings match this filter.</p>
+              <p v-if="fpError" role="alert" class="cq-note" data-tone="bad">{{ fpError }}</p>
+              <div v-if="currentReport.false_positives?.suppressed?.length" class="cq-card cq-fp-list">
+                <h3>Marked false positive · left out of this score ({{ currentReport.false_positives.suppressed.length }})</h3>
+                <p class="cq-hint">Reviewers marked these as false positives. They are kept here for transparency and were not counted.</p>
+                <article v-for="item in currentReport.false_positives.suppressed" :key="item.evidence_id" class="cq-fp-item">
+                  <span class="cq-tag">{{ categoryLabel(item.category) }}</span>
+                  <b>{{ ruleLabel(item.rule) }}</b>
+                  <span v-if="item.file" class="cq-file">{{ item.file }}<template v-if="item.line">:{{ item.line }}</template></span>
+                  <span class="cq-fp-reason">{{ item.false_positive.reason }}</span>
+                  <span v-if="item.false_positive.scope === 'global'" class="cq-tag" data-tone="ok">all projects</span>
+                  <button type="button" class="cq-btn cq-btn-sm" @click="removeFalsePositive(item.false_positive.mark_id)">Unmark</button>
+                </article>
+              </div>
             </section>
           </template>
 
