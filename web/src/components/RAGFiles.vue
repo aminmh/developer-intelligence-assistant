@@ -137,7 +137,6 @@ const indexingLabel = computed(() => {
   if (props.indexingProgress.total > 0) {
     if (stage === 'upserting') return 'Saving embeddings…';
     if (stage === 'activating') return 'Activating Cohere embeddings…';
-    if (stage === 'domain_embedding') return `Embedding domain concepts: ${props.indexingProgress.indexed}/${props.indexingProgress.total}`;
     return `Embedding chunks: ${props.indexingProgress.indexed.toLocaleString()} / ${props.indexingProgress.total.toLocaleString()}`;
   }
   return progressStageMessage[stage] || 'Extracting PHP code…';

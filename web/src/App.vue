@@ -5,7 +5,7 @@ import {
   X,
   ScrollText,
   Database,
-  Network, LayoutPanelLeft,
+  LayoutPanelLeft,
   Activity,
   PanelLeftClose,
   PanelLeftOpen,
@@ -35,21 +35,19 @@ import { useAppearancePreferences } from './composables/useAppearancePreferences
 
 import RAGChat from './components/RAGChat.vue';
 import CodeCitationModal from './components/CodeCitationModal.vue';
-import type { DomainConcept, AnalysisSession } from './types';
 import type { PipelineStep } from './components/PipelineProgress.vue';
 
 const KnowledgeBaseView = defineAsyncComponent(() => import('./components/KnowledgeBaseView.vue'));
 const RAGConfigComponent = defineAsyncComponent(() => import('./components/RAGConfig.vue'));
 const LogsView = defineAsyncComponent(() => import('./components/LogsView.vue'));
 const DatabaseSchemaView = defineAsyncComponent(() => import('./components/DatabaseSchemaView.vue'));
-const DomainKnowledgeView = defineAsyncComponent(() => import('./components/DomainKnowledgeView.vue'));
 const RuntimeView = defineAsyncComponent(() => import('./components/RuntimeView.vue'));
 const CodeQualityView = defineAsyncComponent(() => import('./components/CodeQualityView.vue'));
 const DataAdminView = defineAsyncComponent(() => import('./components/DataAdminView.vue'));
 const UiMapView = defineAsyncComponent(() => import('./components/UiMapView.vue'));
 
-type AppTab = 'chat' | 'files' | 'config' | 'logs' | 'schema' | 'domain' | 'runtime' | 'code-quality' | 'data' | 'ui-map';
-const VALID_TABS: AppTab[] = ['chat', 'files', 'config', 'logs', 'schema', 'domain', 'runtime', 'code-quality', 'data', 'ui-map'];
+type AppTab = 'chat' | 'files' | 'config' | 'logs' | 'schema' | 'runtime' | 'code-quality' | 'data' | 'ui-map';
+const VALID_TABS: AppTab[] = ['chat', 'files', 'config', 'logs', 'schema', 'runtime', 'code-quality', 'data', 'ui-map'];
 const tabFromUrl = (): AppTab => {
   const value = new URLSearchParams(window.location.search).get('tab');
   return VALID_TABS.includes(value as AppTab) ? value as AppTab : 'chat';
@@ -452,24 +450,8 @@ interface GateTurn {
   markdown: string;
   jobId: string | null;
   queryId?: string;
-  domainRequest?: DomainContextRequest;
 }
 const gatePreview = ref<GateTurn | null>(null);
-
-interface DomainContextRequest {
-  filename: string;
-  conceptId: string;
-  analysisId: string;
-}
-
-const domainRequestFields = (request?: DomainContextRequest) => request
-  ? {
-      filename: request.filename,
-      domain_context_mode: 'expanded',
-      domain_concept_id: request.conceptId,
-      domain_analysis_id: request.analysisId,
-    }
-  : {};
 
 // Stream an answer via SSE (no orchestration job, no polling). The leading
 // `context` event (emitted whenever preview mode != off) is captured so the
@@ -555,7 +537,7 @@ const consumeAnswerStream = async (res: Response, msgId: string) => {
 // Stream an answer via SSE (no orchestration job, no polling). The leading
 // `context` event (emitted whenever preview mode != off) is captured so the
 // answer message can carry the collapsible context window disclosure.
-const streamAnswer = async (text: string, domainRequest?: DomainContextRequest) => {
+const streamAnswer = async (text: string) => {
   const msgId = `assistant_${Date.now()}`;
   messages.value.push({
     id: msgId,
@@ -571,7 +553,7 @@ const streamAnswer = async (text: string, domainRequest?: DomainContextRequest) 
     const res = await makeRequest('/api/query/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: text, use_remote: useRemote.value, ...activeSourceFields(), ...domainRequestFields(domainRequest) }),
+      body: JSON.stringify({ query: text, use_remote: useRemote.value, ...activeSourceFields() }),
     });
     if (!res.ok || !res.body) {
       throw new Error(`Stream unavailable (${res.status})`);
@@ -741,7 +723,7 @@ Details: ${err.message}`,
 
 // GATE, project attached: orchestration runs first (retrieval/indexing — no
 // model call); once the job is done, ask python for a preview-only answer.
-const gatePreviewJob = async (jobId: string, queryId: string | undefined, text: string, domainRequest?: DomainContextRequest) => {
+const gatePreviewJob = async (jobId: string, queryId: string | undefined, text: string) => {
   let stopped = false;
 
   const poll = async () => {
@@ -756,7 +738,6 @@ const gatePreviewJob = async (jobId: string, queryId: string | undefined, text: 
           use_remote: useRemote.value,
           preview: true,
           preview_mode: 'gate',
-          ...domainRequestFields(domainRequest),
         }),
       });
       const rData = await rRes.json();
@@ -772,7 +753,7 @@ const gatePreviewJob = async (jobId: string, queryId: string | undefined, text: 
         orchestrationSteps.value = [];
         generatingAnswer.value = false;
         if (rData.context_preview && rData.preview_only) {
-          gatePreview.value = { text, markdown: rData.context_preview, jobId, queryId, domainRequest };
+          gatePreview.value = { text, markdown: rData.context_preview, jobId, queryId };
         } else if (rData.answer) {
           // Real answer instead of preview (server mode off) — surface normally.
           pushJobAnswer(rData, queryId, text);
@@ -814,7 +795,7 @@ const gatePreviewJob = async (jobId: string, queryId: string | undefined, text: 
 // GATE confirm for an orchestrated project: re-poll the SAME job without the
 // preview flag so python runs the model now.
 const generateAnswerForJob = async (turn: GateTurn) => {
-  const { jobId, queryId, text, domainRequest } = turn;
+  const { jobId, queryId, text } = turn;
   if (!jobId) return;
   loading.value = true;
   generatingAnswer.value = true;
@@ -829,7 +810,7 @@ const generateAnswerForJob = async (turn: GateTurn) => {
       const rRes = await makeRequest('/api/query/result', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ job_id: jobId, user_query: text, use_remote: useRemote.value, ...domainRequestFields(domainRequest) }),
+        body: JSON.stringify({ job_id: jobId, user_query: text, use_remote: useRemote.value }),
       });
       const rData = await rRes.json();
 
@@ -879,7 +860,7 @@ const confirmGateSend = async () => {
     loadingStartedAt = Date.now();
     orchestrationSteps.value = [];
     generatingAnswer.value = false;
-    await streamAnswer(turn.text, turn.domainRequest);
+    await streamAnswer(turn.text);
     loading.value = false;
     generatingAnswer.value = false;
     scrollToBottom();
@@ -892,14 +873,6 @@ const cancelGateSend = () => {
   triggerToast('Preview cancelled — no model request was sent.');
 };
 
-const askAboutDomainConcept = (concept: DomainConcept, analysis: AnalysisSession) => {
-  activeTab.value = 'chat';
-  void sendMessage(
-    `Explain the domain concept "${concept.canonical_name}" and how it is used in this project.`,
-    { filename: analysis.filename, conceptId: concept.identity_key, analysisId: analysis.id },
-  );
-};
-
 // Another view (for example a Code quality fix) hands the agent a task: open Chat and send it.
 const askAgentFromView = async (prompt: string) => {
   activeTab.value = 'chat';
@@ -907,7 +880,7 @@ const askAgentFromView = async (prompt: string) => {
   await sendMessage(prompt);
 };
 
-const sendMessage = async (text: string, domainRequest?: DomainContextRequest) => {
+const sendMessage = async (text: string) => {
   if (!text.trim() || loading.value || gatePreview.value) return;
 
   messages.value.push({
@@ -926,17 +899,7 @@ const sendMessage = async (text: string, domainRequest?: DomainContextRequest) =
 
   const previewMode: RAGConfig['contextPreviewMode'] = config.value.contextPreviewMode || 'off';
   // A revision is answered on the streaming path; only uploaded files run the orchestration job.
-  const requestFilename = domainRequest?.filename || (activeRevision.value ? null : activeFileName.value);
-
-  // Explicit saved-analysis explanations use the durable analysis bundle;
-  // they must not re-extract an upload that may already have expired.
-  if (domainRequest) {
-    await streamAnswer(text, domainRequest);
-    loading.value = false;
-    generatingAnswer.value = false;
-    scrollToBottom();
-    return;
-  }
+  const requestFilename = activeRevision.value ? null : activeFileName.value;
 
   // ---- GATE + attached project: orchestrate (retrieval, no model call) then
   // ask python for the context window before any model runs.
@@ -951,12 +914,11 @@ const sendMessage = async (text: string, domainRequest?: DomainContextRequest) =
           filename: requestFilename,
           use_remote: useRemote.value,
           ...activeSourceFields(),
-          ...domainRequestFields(domainRequest),
         }),
       });
       const data = await res.json();
       if (data.phase === 'orchestrating' && data.job_id) {
-        await gatePreviewJob(data.job_id, data.query_id, text, domainRequest);
+        await gatePreviewJob(data.job_id, data.query_id, text);
         return;
       }
       // Orchestration did not start — fall through to the JSON preview path.
@@ -974,7 +936,7 @@ const sendMessage = async (text: string, domainRequest?: DomainContextRequest) =
   // ---- off / inline — existing send flow (inline additionally captures the
   // `context` SSE event / context_preview JSON field onto the answer bubble).
   if (!requestFilename) {
-    await streamAnswer(text, domainRequest);
+    await streamAnswer(text);
     loading.value = false;
     generatingAnswer.value = false;
     scrollToBottom();
@@ -991,7 +953,6 @@ const sendMessage = async (text: string, domainRequest?: DomainContextRequest) =
         filename: requestFilename || undefined,
         use_remote: useRemote.value,
         ...activeSourceFields(),
-        ...domainRequestFields(domainRequest),
       }),
     });
 
@@ -1017,8 +978,7 @@ const sendMessage = async (text: string, domainRequest?: DomainContextRequest) =
               user_query: text,
               use_remote: useRemote.value,
               ...activeSourceFields(),
-              ...domainRequestFields(domainRequest),
-            }),
+                }),
           });
 
           const rData = await rRes.json();
@@ -1275,7 +1235,6 @@ const navGroups: Array<{ label: string; items: Array<{ id: AppTab; label: string
     { id: 'code-quality', label: 'Code quality', icon: ShieldCheck },
     { id: 'runtime', label: 'Runtime', icon: Activity },
     { id: 'schema', label: 'Database schema', icon: Database },
-    { id: 'domain', label: 'Domain knowledge', icon: Network },
     { id: 'ui-map', label: 'UI map', icon: LayoutPanelLeft },
   ] },
   { label: 'system', items: [
@@ -1290,7 +1249,6 @@ const pageMeta: Record<AppTab, { title: string; description: string }> = {
   'code-quality': { title: 'Code quality', description: 'Scores, analyzers and rule reviews' },
   runtime: { title: 'Runtime', description: 'Traces and host telemetry' },
   schema: { title: 'Database schema', description: 'Explore and edit the data model' },
-  domain: { title: 'Domain knowledge', description: 'Business entities and rules' },
   'ui-map': { title: 'UI map', description: 'Routes, components and requests of a front end' },
   data: { title: 'Data management', description: 'Inspect and remove stored data' },
   logs: { title: 'Developer logs', description: 'Prompts and pipeline output' },
@@ -1634,7 +1592,6 @@ onUnmounted(() => narrowQuery?.removeEventListener('change', syncNarrow));
 
       <DatabaseSchemaView v-else-if="activeTab === 'schema'" />
 
-      <DomainKnowledgeView v-else-if="activeTab === 'domain'" @ask-about-concept="askAboutDomainConcept" />
 
       <UiMapView v-else-if="activeTab === 'ui-map'" />
 

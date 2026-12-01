@@ -1140,102 +1140,6 @@ async function startServer() {
     }
   });
 
-  // Read-only domain knowledge browsing for a saved analysis.
-  app.get('/api/analysis/:id/domain-concepts', async (req, res) => {
-    try {
-      const params = new URLSearchParams();
-      for (const key of ['search', 'concept_type', 'type', 'offset', 'limit']) {
-        const value = req.query?.[key];
-        if (typeof value === 'string' && value) params.set(key, value);
-      }
-      const suffix = params.toString() ? `?${params.toString()}` : '';
-      const pyRes = await fetch(`${PYTHON_API_URL}/analysis/${encodeURIComponent(req.params.id)}/domain-concepts${suffix}`);
-      const data = await pyRes.json().catch(() => ({ detail: 'Failed to load domain concepts.' }));
-      return res.status(pyRes.status).json(data);
-    } catch (error: any) {
-      console.error('Failed to fetch domain concepts via Python:', error.message);
-      return res.status(500).json({ detail: error?.message || 'Failed to load domain concepts.' });
-    }
-  });
-
-  app.get('/api/analysis/:id/domain-context', async (req, res) => {
-    try {
-      const params = new URLSearchParams();
-      for (const key of ['query', 'concept_id']) {
-        const value = req.query?.[key];
-        if (typeof value === 'string' && value) params.set(key, value);
-      }
-      const suffix = params.toString() ? `?${params.toString()}` : '';
-      const pyRes = await fetch(`${PYTHON_API_URL}/analysis/${encodeURIComponent(req.params.id)}/domain-context${suffix}`);
-      const data = await pyRes.json().catch(() => ({ detail: 'Failed to load domain context.' }));
-      return res.status(pyRes.status).json(data);
-    } catch (error: any) {
-      console.error('Failed to fetch domain context via Python:', error.message);
-      return res.status(500).json({ detail: error?.message || 'Failed to load domain context.' });
-    }
-  });
-
-  // Deterministic entity model and explicit, session-scoped LLM enrichment.
-  app.get('/api/analysis/:id/domain-model', async (req, res) => {
-    try {
-      const pyRes = await fetch(`${PYTHON_API_URL}/analysis/${encodeURIComponent(req.params.id)}/domain-model`);
-      const data = await pyRes.json().catch(() => ({ detail: 'Failed to load domain model.' }));
-      return res.status(pyRes.status).json(data);
-    } catch (error: any) {
-      console.error('Failed to fetch domain model via Python:', error.message);
-      return res.status(500).json({ detail: error?.message || 'Failed to load domain model.' });
-    }
-  });
-
-  app.get('/api/analysis/:id/domain-model/usages', async (req, res) => {
-    try {
-      const params = new URLSearchParams();
-      for (const key of ['entity', 'behavior', 'offset', 'limit']) {
-        const value = req.query?.[key];
-        if (typeof value === 'string' && value) params.set(key, value);
-      }
-      const suffix = params.toString() ? `?${params.toString()}` : '';
-      const pyRes = await fetch(`${PYTHON_API_URL}/analysis/${encodeURIComponent(req.params.id)}/domain-model/usages${suffix}`);
-      const data = await pyRes.json().catch(() => ({ detail: 'Failed to load behavior usages.' }));
-      return res.status(pyRes.status).json(data);
-    } catch (error: any) {
-      console.error('Failed to fetch domain behavior usages via Python:', error.message);
-      return res.status(500).json({ detail: error?.message || 'Failed to load behavior usages.' });
-    }
-  });
-
-  app.post('/api/analysis/:id/domain-model/enrich', async (req, res) => {
-    try {
-      const pyRes = await fetch(`${PYTHON_API_URL}/analysis/${encodeURIComponent(req.params.id)}/domain-model/enrich`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(req.body ?? {}),
-      });
-      const data = await pyRes.json().catch(() => ({ detail: 'Failed to enrich domain model.' }));
-      return res.status(pyRes.status).json(data);
-    } catch (error: any) {
-      console.error('Failed to enrich domain model via Python:', error.message);
-      return res.status(500).json({ detail: error?.message || 'Failed to enrich domain model.' });
-    }
-  });
-
-  app.get('/api/domain/dictionary', async (req, res) => {
-    try {
-      const params = new URLSearchParams();
-      for (const key of ['search', 'offset', 'limit']) {
-        const value = req.query?.[key];
-        if (typeof value === 'string' && value) params.set(key, value);
-      }
-      const suffix = params.toString() ? `?${params.toString()}` : '';
-      const pyRes = await fetch(`${PYTHON_API_URL}/domain/dictionary${suffix}`);
-      const data = await pyRes.json().catch(() => ({ detail: 'Failed to load domain dictionary.' }));
-      return res.status(pyRes.status).json(data);
-    } catch (error: any) {
-      console.error('Failed to fetch domain dictionary via Python:', error.message);
-      return res.status(500).json({ detail: error?.message || 'Failed to load domain dictionary.' });
-    }
-  });
-
   // Delete a saved analysis (row + artifact files).
   app.delete('/api/analysis/:id', async (req, res) => {
     try {
@@ -1702,7 +1606,7 @@ async function startServer() {
     try {
       const { query, filename, use_remote, upload_session_id, project_id, commit_sha } = req.body;
       if (!await authorizeAttachedUpload(res, filename, upload_session_id, project_id, commit_sha,
-        Boolean(req.body?.domain_analysis_id))) return;
+        false)) return;
       if (!query || query.trim() === '') {
         return res.status(400).json({ success: false, error: 'Query parameter is required.' });
       }
@@ -1978,7 +1882,7 @@ async function startServer() {
       const revisionError = revisionModeError(req.body);
       if (revisionError) return res.status(400).json({ success: false, error: revisionError });
       if (!await authorizeAttachedUpload(res, filename, upload_session_id, project_id, commit_sha,
-        Boolean(req.body?.domain_analysis_id))) return;
+        false)) return;
       if (!query || query.trim() === '') {
         return res.status(400).json({ success: false, error: 'Query parameter is required.' });
       }
@@ -2205,15 +2109,6 @@ async function startServer() {
             // indexed revision instead of a retained upload workspace.
             ...((status as any).project_id
               ? { project_id: (status as any).project_id, commit_sha: (status as any).commit_sha || undefined }
-              : {}),
-            ...(typeof req.body?.domain_context_mode === 'string'
-              ? { domain_context_mode: req.body.domain_context_mode }
-              : {}),
-            ...(typeof req.body?.domain_concept_id === 'string'
-              ? { domain_concept_id: req.body.domain_concept_id }
-              : {}),
-            ...(typeof req.body?.domain_analysis_id === 'string'
-              ? { domain_analysis_id: req.body.domain_analysis_id }
               : {}),
             ...(previewRequested ? { preview: true } : {}),
             ...(previewModeParam ? { preview_mode: previewModeParam } : {}),

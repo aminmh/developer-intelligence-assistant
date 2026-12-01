@@ -104,7 +104,7 @@ def _service(monkeypatch, seen: dict, results: list | None = None):
         return results, contexts, None
 
     service = AnswerService(answer_context=answer_context, resolve_profile=lambda body, q: None,
-                            inspect_context=lambda r, b: None, domain_context=lambda r, b: None,
+                            inspect_context=lambda r, b: None,
                             resolve_preview_mode=lambda body: "off", report_stream_error=lambda exc: None)
     monkeypatch.setattr(AnswerService, "_tools", lambda self, body: (None, {"available": False, "code": "test"}))
     return service

@@ -252,7 +252,6 @@ pre { margin: 12px 0 0; padding: 12px 14px; border-radius: 10px; background: #08
       <button class="nav-item" data-page="quality" title="Code quality"><i data-lucide="shield-check"></i><span class="label">Code quality</span></button>
       <button class="nav-item" data-page="runtime" title="Runtime"><i data-lucide="activity"></i><span class="label">Runtime</span></button>
       <button class="nav-item" data-page="schema" title="Database schema"><i data-lucide="database"></i><span class="label">Database schema</span></button>
-      <button class="nav-item" data-page="domain" title="Domain knowledge"><i data-lucide="network"></i><span class="label">Domain knowledge</span></button>
       <div class="group">system</div>
       <button class="nav-item" data-page="logs" title="Developer logs"><i data-lucide="scroll-text"></i><span class="label">Developer logs</span></button>
       <button class="nav-item" data-page="settings" title="Settings"><i data-lucide="settings"></i><span class="label">Settings</span></button>
@@ -311,7 +310,6 @@ const pages = {
   quality: ['Code quality', 'Scores, analyzers and rule reviews', statsPage(['Overall score','82'],['Issues','134'],['Analyzers','5'],['Rules reviewed','61'])],
   runtime: ['Runtime', 'Traces and host telemetry', statsPage(['Requests / min','1,204'],['p95 latency','182 ms'],['Error rate','0.4%'],['Hosts','3'])],
   schema: ['Database schema', 'Explore and edit the data model', statsPage(['Tables','48'],['Relations','71'],['Drafts','2'],['Migrations','9'])],
-  domain: ['Domain knowledge', 'Business entities and rules', statsPage(['Entities','36'],['Rules','112'],['Synced','Today'],['Conflicts','0'])],
   logs: ['Developer logs', 'Prompts and pipeline output', statsPage(['Prompts today','214'],['Tokens','1.2M'],['Errors','3'],['Avg answer','4.1 s'])],
   settings: ['Settings', 'Models, retrieval and appearance', statsPage(['Model','remote'],['Embeddings','bge-m3'],['Theme','neon'],['Low power','off'])],
 };

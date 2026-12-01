@@ -74,12 +74,6 @@ class Settings(BaseModel):
     # Context-window preview toggle: "off" | "inline" | "gate".
     context_preview_mode: str = os.getenv("CONTEXT_PREVIEW_MODE", "off")
 
-    # Auto-index extracted domain concepts (concept store + Qdrant mirror) after
-    # a save, and enrich /answer prompts with recognized domain concepts.
-    domain_concepts_enabled: bool = os.getenv(
-        "DOMAIN_CONCEPTS_ENABLED", "true"
-    ).strip().lower() in ("1", "true", "yes", "on")
-
     reranker_enabled: bool = os.getenv(
         "RERANKER_ENABLED", "false"
     ).strip().lower() in ("1", "true", "yes", "on")
@@ -162,7 +156,6 @@ class RuntimeSettings:
         "temperature": "temperature",
         "top_p": "topP",
         "context_preview_mode": "contextPreviewMode",
-        "domain_concepts_enabled": "domainConceptsEnabled",
         "reranker_enabled": "rerankerEnabled",
         "reranker_model": "rerankerModel",
         "reranker_max_candidates": "rerankerMaxCandidates",

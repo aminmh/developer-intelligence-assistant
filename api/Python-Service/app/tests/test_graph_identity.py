@@ -444,46 +444,9 @@ def test_stem_is_never_turned_into_an_inspection_collection():
     assert _collection({"collection": "sym_snapshot_abc"}) == "sym_snapshot_abc"
 
 
-@pytest.mark.parametrize("saved_collection, expected", [
-    ("knowledge_snapshot_abc", "sym_snapshot_abc"),
-    ("proj_knowledge_Archive", ""),
-])
-def test_behavior_usages_read_the_saved_revision_graph(monkeypatch, saved_collection, expected):
-    import main
-    import agent.domain_model as domain_model
-    from analysis.analysis_store import analysis_store
-
-    behavior = {"name": "store", "lookup_key": "App\\Order::store", "usage_available": True,
-                "has_source_identity": True}
-    monkeypatch.setattr(analysis_store, "get", lambda _id: {"filename": "Archive.zip",
-                                                            "collection_name": saved_collection})
-    monkeypatch.setattr(domain_model, "profile_for_saved_analysis", lambda row, _store: ({}, None))
-    monkeypatch.setattr(domain_model, "build_domain_model", lambda *_a, **_k: {})
-    monkeypatch.setattr(main, "_domain_behavior_lookup", lambda *_a: ({"name": "Order"}, behavior, None))
-    read = []
-
-    class Graph:
-        def list_projects(self):
-            return [{"collection": "sym_Archive"}, {"collection": "sym_snapshot_abc"}]
-
-        def resolve_symbol(self, collection, _key):
-            read.append(collection)
-            return [{"fqn": "App\\Order::store"}]
-
-        def find_references(self, collection, _key):
-            read.append(collection)
-            return []
-
-    monkeypatch.setattr("inspection.service.inspection_service", lambda: Graph())
-    out = main.get_domain_behavior_usages("a1", entity="Order", behavior="store", offset=0, limit=25)
-    assert out["index"]["collection"] == expected
-    assert out["index"]["available"] is bool(expected)
-    assert set(read) == ({expected} if expected else set())
-    if not expected:
-        assert [w["code"] for w in out["warnings"]] == ["unavailable-index"]
 
 
-# --- Phase 3: startup warning, profile cache, domain concepts --------------------------------
+# --- Phase 3: startup warning, profile cache --------------------------------
 
 
 @pytest.fixture
@@ -549,52 +512,5 @@ def test_profile_cache_is_keyed_by_revision_not_archive_name():
     knowledge_cache.clear()
 
 
-def test_domain_concepts_index_reads_the_revision_source_under_its_project(monkeypatch, tmp_path):
-    from analysis import analysis_service
-
-    registry = _registry(monkeypatch, tmp_path)
-    identity = _identity(registry, "pizza")
-    snapshot = analysis_service.bundle_snapshot({"snapshot_identity": identity})
-    contexts = []
-
-    def revision_root(context):
-        contexts.append(context)
-        (tmp_path / "src" / "app").mkdir(parents=True, exist_ok=True)
-        return SimpleNamespace(path=tmp_path / "src")
-
-    monkeypatch.setattr("agent_tools.source._revision_root", revision_root)
-    assert analysis_service._revision_source(snapshot) == str(tmp_path / "src")
-    assert (contexts[0].project_id, contexts[0].revision_id) == ("pizza", snapshot.revision_id)
-
-    from agent_tools.types import ToolCallRejected
-
-    def rejected(_context):
-        raise ToolCallRejected("no_source", "not ready")
-
-    monkeypatch.setattr("agent_tools.source._revision_root", rejected)
-    assert analysis_service._revision_source(snapshot) is None
 
 
-def test_domain_concepts_read_by_the_pinned_or_saved_revision(monkeypatch, tmp_path):
-    import main
-
-    registry = _registry(monkeypatch, tmp_path)
-    from telemetry.snapshot import Snapshot
-
-    pizza = Snapshot("pizza", None, hashlib.sha256(b"same archive bytes").hexdigest())
-    _identity(registry, "pizza")
-    _identity(registry, "burger")
-    burger = Snapshot("burger", None, pizza.source_archive_sha256)
-    unready = Snapshot("soup", None, "c" * 64)
-    registry.register(unready)
-
-    assert main._domain_project_id({"collection": pizza.collection}) == "pizza"
-    assert main._domain_project_id({"collection": "knowledge_" + burger.collection}) == "burger"
-    assert main._domain_project_id({"collection": unready.collection}) is None
-    for body in ({"filename": "Archive.zip"}, {"collection": "chunk_code_Archive"},
-                 {"collection": "proj_knowledge_Archive"}, {}):
-        assert main._domain_project_id(body) is None
-    assert main._saved_analysis_project_id({"filename": "Archive.zip",
-                                            "collection_name": "knowledge_" + pizza.collection}) == "pizza"
-    assert main._saved_analysis_project_id({"filename": "Archive.zip",
-                                            "collection_name": "proj_knowledge_Archive"}) is None

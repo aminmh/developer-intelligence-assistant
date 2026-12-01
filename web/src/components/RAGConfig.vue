@@ -8,7 +8,6 @@ import LlmProvidersCard from './config/LlmProvidersCard.vue';
 import ExternalModelCard from './config/ExternalModelCard.vue';
 import VectorStoreCard from './config/VectorStoreCard.vue';
 import DocRetrievalCard from './config/DocRetrievalCard.vue';
-import DomainConceptsCard from './config/DomainConceptsCard.vue';
 import PreviewCard from './config/PreviewCard.vue';
 import RerankerCard from './config/RerankerCard.vue';
 import LlmToolsCard from './config/LlmToolsCard.vue';
@@ -101,7 +100,6 @@ const updateAppearance = <K extends keyof AppearancePreferences>(
           <div v-else-if="activeSection === 'retrieval'" class="st-legacy">
             <VectorStoreCard :config="config" :update-field="updateField" />
             <DocRetrievalCard :config="config" :update-field="updateField" />
-            <DomainConceptsCard :config="config" :update-field="updateField" />
             <RerankerCard :config="config" :update-field="updateField" />
             <PreviewCard :config="config" :update-field="updateField" />
           </div>

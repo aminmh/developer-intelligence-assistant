@@ -199,7 +199,7 @@ def test_stream_done_event_carries_tool_status(monkeypatch):
     monkeypatch.setattr(answer_module, "generate_answer_stream", lambda *a, **k: iter([{"type": "done", "answer": "ok"}]))
     service = AnswerService(
         answer_context=lambda body, query, trace: ([], [], None), resolve_profile=lambda b, q: None,
-        inspect_context=lambda r, b: None, domain_context=lambda r, b: None,
+        inspect_context=lambda r, b: None,
         resolve_preview_mode=lambda b: "off", report_stream_error=lambda exc: None,
     )
 
@@ -225,7 +225,7 @@ def test_no_project_source_means_no_tools(monkeypatch):
     monkeypatch.setattr(answer_module, "generate_answer_stream", fake_stream)
     service = AnswerService(
         answer_context=lambda body, query, trace: ([], [], None), resolve_profile=lambda b, q: None,
-        inspect_context=lambda r, b: None, domain_context=lambda r, b: None,
+        inspect_context=lambda r, b: None,
         resolve_preview_mode=lambda b: "off", report_stream_error=lambda exc: None,
     )
 
