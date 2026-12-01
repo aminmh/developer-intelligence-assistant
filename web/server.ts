@@ -53,6 +53,40 @@ const evaluationCache = new Map<string, { query: string; answer: string | null; 
 // Orchestration job_id -> queryId, so /api/query/result can attach the answer.
 const jobToQueryId = new Map<string, string>();
 const jobToOwner = new Map<string, string>();
+
+/**
+ * An answer being generated, kept apart from the browser connection that asked for it: if the page is reloaded or
+ * closed, the answer keeps generating and the page can attach again and replay it from the start.
+ */
+type AnswerJob = {
+  owner: string; chunks: Buffer[]; done: boolean; listeners: Set<() => void>; cancel: () => void; finishedAt: number;
+};
+const answerJobs = new Map<string, AnswerJob>();
+const ANSWER_JOB_TTL_MS = 30 * 60_000;
+const MAX_ANSWER_JOBS = 200;
+const pruneAnswerJobs = () => {
+  const now = Date.now();
+  for (const [id, job] of answerJobs) if (job.done && now - job.finishedAt > ANSWER_JOB_TTL_MS) answerJobs.delete(id);
+  while (answerJobs.size > MAX_ANSWER_JOBS) {
+    const oldest = [...answerJobs].find(([, job]) => job.done);
+    if (!oldest) break;
+    answerJobs.delete(oldest[0]);
+  }
+};
+/** Send a job's frames to one connection: everything so far, then the rest as it arrives. Leaving never stops the job. */
+const attachToAnswerJob = (job: AnswerJob, res: express.Response, req: express.Request) => {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'Connection': 'keep-alive', 'X-Accel-Buffering': 'no' });
+  let sent = 0;
+  let closed = false;
+  const flush = () => {
+    if (closed) return;
+    while (sent < job.chunks.length) res.write(job.chunks[sent++]);
+    if (job.done) { closed = true; job.listeners.delete(flush); res.end(); }
+  };
+  job.listeners.add(flush);
+  req.on('close', () => { closed = true; job.listeners.delete(flush); });
+  flush();
+};
 const queryToOwner = new Map<string, string>();
 const downloadToOwner = new Map<string, string>();
 const embeddingJobToOwner = new Map<string, string>();
@@ -2015,32 +2049,35 @@ async function startServer() {
         });
       }
 
-      res.writeHead(200, {
-        'Content-Type': 'text/event-stream',
-        'Cache-Control': 'no-cache',
-        'Connection': 'keep-alive',
-        'X-Accel-Buffering': 'no',
-      });
-
-      // Pipe the Python SSE stream straight through to the browser.
+      // The answer is generated as a job that outlives this connection (see AnswerJob); this request just attaches to it.
+      pruneAnswerJobs();
       const reader = (pyRes.body as any).getReader();
+      const jobId = `ans_${crypto.randomUUID()}`;
+      const job: AnswerJob = {
+        owner: (res.locals as any).authUser.sub, chunks: [], done: false, listeners: new Set(), finishedAt: 0,
+        cancel: () => { reader.cancel().catch(() => {}); },
+      };
+      answerJobs.set(jobId, job);
+      const notify = () => { for (const listener of [...job.listeners]) listener(); };
+      // The first frame names the job so the page can attach again after a reload.
+      job.chunks.push(Buffer.from(`data: ${JSON.stringify({ type: 'job', job_id: jobId })}\n\n`));
       const pump = async () => {
         try {
           for (;;) {
             const { done, value } = await reader.read();
             if (done) break;
-            res.write(Buffer.from(value));
+            job.chunks.push(Buffer.from(value));
+            notify();
           }
         } catch {
-          // Client disconnected or upstream died — close quietly.
+          // Upstream died — the job ends with what it has.
         }
-        res.end();
+        job.done = true;
+        job.finishedAt = Date.now();
+        notify();
       };
-      pump();
-
-      req.on('close', () => {
-        reader.cancel().catch(() => {});
-      });
+      void pump();
+      attachToAnswerJob(job, res, req);
     } catch (error: any) {
       console.error('Stream query error:', error);
       if (!res.headersSent) {
@@ -2049,6 +2086,15 @@ async function startServer() {
         res.end();
       }
     }
+  });
+
+  // Attach again to an answer that is generating (or finished): the page was reloaded or left meanwhile.
+  app.get('/api/query/stream/:jobId', (req, res) => {
+    const job = answerJobs.get(req.params.jobId);
+    if (!job || job.owner !== (res.locals as any).authUser.sub) {
+      return res.status(404).json({ success: false, error: 'This answer is no longer available.' });
+    }
+    attachToAnswerJob(job, res, req);
   });
 
   // Poll orchestration status + get final LLM answer
