@@ -5,6 +5,8 @@ import type { RevisionView } from '../utils/chatRevisions';
 /** A revision as the project switcher sees it. `indexed` is false when its vectors are missing. */
 export interface ScopeRevision extends RevisionView {
   state?: string;
+  /** Why a failed revision failed; `indexing_cancelled` when the user stopped it. */
+  error_code?: string | null;
   indexed: boolean;
   vectors_missing?: boolean;
 }

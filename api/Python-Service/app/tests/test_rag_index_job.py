@@ -51,3 +51,19 @@ def test_silent_job_is_reported_interrupted(tmp_path, monkeypatch):
     path.write_text(json.dumps({"status": "embedding", "total": 9, "indexed": 3, "collection_name": "snapshot_z"}))
     os.utime(path, (time.time() - 3600,) * 2)
     assert job_status.latest_for_collection("snapshot_z")["status"] == "error"
+
+
+def test_cancel_marker_stops_an_unfinished_upload_job_only(tmp_path, monkeypatch):
+    import pytest
+    from index import job_status
+    monkeypatch.setattr(job_status.settings, "download_dir", str(tmp_path))
+    (tmp_path / "run.status.json").write_text(json.dumps(
+        {"status": "embedding", "total": 9, "indexed": 3, "collection_name": "snapshot_c"}))
+    (tmp_path / "old.status.json").write_text(json.dumps({"status": "done", "collection_name": "snapshot_d"}))
+
+    job_status.raise_if_cancelled("run")                                   # not cancelled yet
+    assert job_status.cancel_for_collection("snapshot_c") is True
+    with pytest.raises(job_status.IndexCancelled):
+        job_status.raise_if_cancelled("run")
+    assert job_status.cancel_for_collection("snapshot_d") is False         # a finished job is left alone
+    assert job_status.cancel_for_collection("snapshot_none") is False

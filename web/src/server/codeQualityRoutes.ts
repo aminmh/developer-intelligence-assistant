@@ -972,6 +972,19 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'The revision could not be re-indexed. Check API availability and retry.' }); }
   });
 
+  // Stop an unfinished index job of a revision. Whoever may start indexing (operator or admin) may stop it.
+  app.post('/api/code-quality/projects/:projectId/revisions/:revisionId/cancel-index', async (req, res) => {
+    const user = allowed(res, req.params.projectId);
+    if (!user) return;
+    if (dependencies.canOperateProject && !dependencies.canOperateProject(user, req.params.projectId)) {
+      return res.status(403).json({ detail: 'Only a project operator or administrator can cancel indexing.' });
+    }
+    try {
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/revisions/${encodeURIComponent(req.params.revisionId)}/cancel-index`;
+      return await reply(res, await forward(path, user, { method: 'POST' }), 'Indexing could not be cancelled.');
+    } catch { return res.status(502).json({ detail: 'Indexing could not be cancelled. Check API availability and retry.' }); }
+  });
+
   app.delete('/api/code-quality/projects/:projectId/revisions/:revisionId', async (req, res) => {
     const user = allowed(res, req.params.projectId);
     if (!user) return;

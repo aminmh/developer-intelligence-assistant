@@ -219,6 +219,12 @@ export function useProjectFiles({ triggerToast, getUploadIdentity }: UseProjectF
           await fetchFiles();
           parsingFileId.value = null;
           indexingProgress.value = { total: 0, indexed: 0, status: '' };
+        } else if (status.status === 'cancelled') {
+          clearInterval(poll);
+          triggerToast(`Indexing of "${name}" was cancelled.`, true);
+          parsingFileId.value = null;
+          indexingProgress.value = { total: 0, indexed: 0, status: '' };
+          await fetchFiles();
         } else if (status.status === 'error') {
           clearInterval(poll);
           triggerToast(status.error || 'Embedding failed. Check the API service and retry.', false);

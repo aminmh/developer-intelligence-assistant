@@ -14,7 +14,7 @@ INTERRUPTED = "Indexing was interrupted (the service restarted or stopped). Star
 
 
 def flag_interrupted(status: dict, path: Path) -> dict:
-    if status.get("status") in {"done", "error", "unknown"}:
+    if status.get("status") in {"done", "error", "unknown", "cancelled"}:
         return status
     try:
         silent = time.time() - path.stat().st_mtime
@@ -40,3 +40,30 @@ def latest_for_collection(collection: str) -> dict | None:
             newest = {"download_id": path.name[: -len(".status.json")], **flag_interrupted(data, path)}
             newest_time = mtime
     return newest
+
+
+class IndexCancelled(RuntimeError):
+    """The user cancelled this indexing job; it stops at the next checkpoint."""
+
+
+def _cancel_marker(download_id: str) -> Path:
+    return Path(settings.download_dir) / f"{download_id}.cancel"
+
+
+def request_cancel(download_id: str) -> None:
+    """Ask a running upload indexing job to stop; it checks between batches."""
+    _cancel_marker(download_id).write_text("1")
+
+
+def raise_if_cancelled(download_id: str) -> None:
+    if _cancel_marker(download_id).exists():
+        raise IndexCancelled("Indexing was cancelled.")
+
+
+def cancel_for_collection(collection: str) -> bool:
+    """Cancel the newest unfinished upload job that targets ``collection``. True when one was running."""
+    job = latest_for_collection(collection)
+    if not job or job.get("status") in {"done", "error", "unknown", "cancelled"}:
+        return False
+    request_cancel(job["download_id"])
+    return True

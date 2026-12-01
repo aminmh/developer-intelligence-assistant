@@ -19,6 +19,7 @@ from infra.php_tools import extract_zip_safely
 from telemetry.registry import SnapshotRegistry, default_registry
 from telemetry.snapshot import Snapshot
 from telemetry.symbols import relative_path
+from index.job_status import IndexCancelled
 
 MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
 MAX_EXPANDED_BYTES = 256 * 1024 * 1024
@@ -161,6 +162,8 @@ def index_source(workspace: str, snapshot: Snapshot, force_reindex: bool = False
 
     def progress(stage: str = "", done: int = 0, total: int = 0, *_):
         nonlocal last_percent
+        if registry.is_cancelled(snapshot.project_id, snapshot.reference):
+            raise IndexCancelled("Indexing was cancelled.")
         if snapshot.dirty and registry.is_superseded(snapshot.project_id, snapshot.reference):
             # Working trees: latest wins. Stop between embedding batches once a newer one arrived.
             raise Superseded("A newer working tree replaced this one")
@@ -319,8 +322,8 @@ class SourceService:
                     raise RuntimeError("Incomplete snapshot indexing")
                 self.registry.finish_job(project_id, commit_sha, success=True)
                 self._contracts_ready(project_id, commit_sha)
-            except Superseded:
-                self.registry.finish_job(project_id, commit_sha, success=False)  # recorded as superseded
+            except (Superseded, IndexCancelled):
+                self.registry.finish_job(project_id, commit_sha, success=False)  # recorded as superseded or cancelled
             except Exception as exc:
                 logging.getLogger(__name__).error(
                     "Snapshot indexing failed for project=%s revision_id=%s: %s",
@@ -380,6 +383,7 @@ def index_uploaded_snapshot(
             registry.finish_job(snapshot.project_id, snapshot.reference, success=True)
             SourceService._contracts_ready(snapshot.project_id, snapshot.reference)
             return result
-        except Exception:
-            registry.finish_job(snapshot.project_id, snapshot.reference, success=False)
+        except Exception as exc:
+            registry.finish_job(snapshot.project_id, snapshot.reference, success=False,
+                                error_code="indexing_cancelled" if isinstance(exc, IndexCancelled) else None)
             raise
