@@ -78,7 +78,7 @@ def _service(seen):
 
     return AnswerService(
         answer_context=answer_context, resolve_profile=lambda body, query: None, inspect_context=lambda results, body: None,
-        domain_context=lambda results, body: None, resolve_preview_mode=lambda body: "off", report_stream_error=lambda exc: None)
+        resolve_preview_mode=lambda body: "off", report_stream_error=lambda exc: None)
 
 
 def test_a_streamed_answer_sees_the_earlier_turns_and_is_remembered(store, monkeypatch):
