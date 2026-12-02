@@ -8,6 +8,9 @@ A developer assistant for exploring source code, assessing code quality, and inv
 behavior. Upload a project, index its code, and ask questions in natural language. The application
 retrieves relevant context and uses a locally configured language model to help answer.
 
+https://github.com/user-attachments/assets/32b5506e-93f9-42e9-baa6-1e068a45313d
+
+
 ## Topics
 
 - [Screenshots](#screenshots)
