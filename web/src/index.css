@@ -2646,6 +2646,22 @@ details[open] > summary > .sc-chev { transform: rotate(180deg); }
 .st-toggles > button { min-height: 3.5rem; }
 .st-toggle-icon { width: 1rem; height: 1rem; flex-shrink: 0; color: rgb(var(--shell-grad-a-rgb)); }
 
+/* Automatic bug reporting */
+.br-card p { margin: 0; font-size: 0.875rem; color: var(--shell-text-2); }
+.br-card p + p { margin-top: 0.5rem; }
+.br-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.br-text { display: flex; align-items: center; gap: 0.625rem; font-size: 0.9375rem; }
+.br-status { padding: 0.125rem 0.625rem; border-radius: 999px; background: var(--shell-field); color: var(--shell-text-2); font-size: 0.75rem; font-weight: 600; }
+.br-status[data-on="true"] { background: rgb(var(--shell-grad-a-rgb) / 0.18); color: var(--shell-text); }
+.br-switch { position: relative; flex-shrink: 0; width: 2.75rem; height: 1.5rem; border: 1px solid var(--shell-line-strong); border-radius: 999px; background: var(--shell-field); cursor: pointer; transition: background 160ms; }
+.br-switch i { position: absolute; top: 0.1875rem; left: 0.1875rem; width: 1.0625rem; height: 1.0625rem; border-radius: 50%; background: var(--shell-text-2); transition: transform 160ms; }
+.br-switch[aria-checked="true"] { background: var(--shell-grad); border-color: transparent; }
+.br-switch[aria-checked="true"] i { transform: translateX(1.25rem); background: #fff; }
+.br-switch:disabled { opacity: 0.5; cursor: progress; }
+.br-switch:focus-visible { outline: 2px solid rgb(var(--shell-grad-a-rgb) / 0.7); outline-offset: 2px; }
+.br-hint { margin-top: 0.75rem !important; }
+.br-meta { margin-top: 0.5rem !important; }
+
 /* Save bar: only on sections that write the server config */
 .st-savebar { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-left: 1rem; padding: 0.75rem 0.875rem; border: 1px solid rgb(var(--shell-grad-a-rgb) / 0.3); border-radius: 0.875rem; background: color-mix(in srgb, var(--st-solid) 94%, transparent); box-shadow: 0 -10px 30px rgb(0 0 0 / 0.25); }
 .st-savebar span { flex: 1 1 14rem; font-size: 0.8125rem; color: var(--shell-text-2); }
