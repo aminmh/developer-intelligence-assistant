@@ -17,6 +17,7 @@ import {
   UploadCloud,
   GitBranch,
   Archive,
+  X,
 } from 'lucide-vue-next';
 import type { UploadedFile, RuntimeProjectRecord } from '../types';
 import { makeRequest } from '../ui/makeRequest';
@@ -35,6 +36,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'deleteFile', id: string, name: string): void;
   (e: 'indexFile', id: string, name: string): void;
+  (e: 'cancelIndex', file: UploadedFile): void;
   (e: 'rebuildCohereEmbeddings', id: string, name: string): void;
   (e: 'chooseUpload'): void;
   (e: 'connectGit'): void;
@@ -135,7 +137,6 @@ const indexingLabel = computed(() => {
   if (props.indexingProgress.total > 0) {
     if (stage === 'upserting') return 'Saving embeddings…';
     if (stage === 'activating') return 'Activating Cohere embeddings…';
-    if (stage === 'domain_embedding') return `Embedding domain concepts: ${props.indexingProgress.indexed}/${props.indexingProgress.total}`;
     return `Embedding chunks: ${props.indexingProgress.indexed.toLocaleString()} / ${props.indexingProgress.total.toLocaleString()}`;
   }
   return progressStageMessage[stage] || 'Extracting PHP code…';
@@ -221,7 +222,7 @@ const handleDeleteCancel = () => {
             <TriangleAlert aria-hidden="true" />{{ file.error || 'Indexing failed.' }}
           </p>
 
-          <div v-if="parsingFileId === file.id" class="kb-progress">
+          <div v-if="parsingFileId === file.id" class="kb-indexing">
             <div class="kb-progress-top" aria-live="polite">
               <span>{{ indexingLabel }}</span>
               <span v-if="indexingProgress.total > 0">{{ indexingPercent }}%</span>
@@ -251,6 +252,7 @@ const handleDeleteCancel = () => {
             <button v-else-if="stateOf(file) === 'pending'" type="button" class="kb-btn" data-variant="primary" @click="startIndex(file)"><Cpu aria-hidden="true" />Index</button>
             <button v-else-if="stateOf(file) === 'indexed'" type="button" class="kb-btn" @click="startIndex(file)"><RefreshCw aria-hidden="true" />Re-index</button>
           </template>
+          <button v-else-if="parsingFileId === file.id" type="button" class="kb-btn" @click="emit('cancelIndex', file)"><X aria-hidden="true" />Cancel indexing</button>
           <button v-if="canRebuildCohere(file)" type="button" class="kb-btn" @click="emit('rebuildCohereEmbeddings', file.id, file.name)"><Sparkles aria-hidden="true" />Rebuild Cohere</button>
           <button type="button" class="kb-btn kb-btn-icon" data-variant="danger" :aria-label="`Delete ${file.name}`" :title="`Delete ${file.name}`" @click="confirmDelete(file)">
             <Trash2 aria-hidden="true" />

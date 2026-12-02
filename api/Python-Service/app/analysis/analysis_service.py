@@ -93,6 +93,46 @@ def knowledge_collection(filename: str) -> str:
     return f"proj_knowledge_{project_stem(filename)}"
 
 
+# --- revision scope (.archcore/knowledge-base/project-scoped-graph-identity.spec.md) ---
+
+KNOWLEDGE_SNAPSHOT_PREFIX = "knowledge_"
+
+
+class LegacyBundleError(ValueError):
+    """A run of an upload made without a project id; it has no revision to save into."""
+
+
+def bundle_snapshot(bundle: dict[str, Any]):
+    """The registered revision a result bundle belongs to (clause 7: none → refuse)."""
+    identity = bundle.get("snapshot_identity") or {}
+    if not identity.get("project_id") or not identity.get("source_archive_sha256"):
+        raise LegacyBundleError(
+            "This run used an archive uploaded without a project ID. Upload it again with a project ID."
+        )
+    from telemetry.snapshot import Snapshot, resolve_registered_revision
+
+    snapshot = Snapshot(identity["project_id"], identity.get("commit_sha"), identity["source_archive_sha256"])
+    return resolve_registered_revision(snapshot)
+
+
+def revision_knowledge_collection(snapshot) -> str:
+    """``knowledge_snapshot_<key>`` — saved-analysis knowledge of one revision (clause 4)."""
+    return KNOWLEDGE_SNAPSHOT_PREFIX + snapshot.collection
+
+
+def scope_knowledge_chunks(chunks: list[dict[str, Any]], snapshot) -> list[dict[str, Any]]:
+    """Give each knowledge chunk a revision-scoped id and the revision's identity (clause 5)."""
+    from index.llamaindex_layer import node_id_for
+    from telemetry.snapshot import storage_id
+
+    metadata = snapshot.metadata()
+    for chunk in chunks:
+        local = node_id_for(chunk.get("class_fqn") or chunk.get("class"), chunk.get("name"))
+        chunk.update(metadata)
+        chunk["storage_id"] = storage_id(snapshot.project_id, snapshot.reference, f"knowledge:{local}")
+    return chunks
+
+
 def build_counts(profile: dict[str, Any] | None, runtime: dict[str, Any] | None) -> dict[str, Any]:
     """Counts for the saved-analysis list/summary rendering."""
     profile = profile or {}
@@ -140,14 +180,17 @@ def link_knowledge_to_graph(
         # File paths may be relative either to the workspace or to its
         # wrapped top dir — match exact or by suffix.
         code_collection = collection_name
-        if collection_name.startswith(_KNOWLEDGE_PREFIX):
+        if collection_name.startswith(KNOWLEDGE_SNAPSHOT_PREFIX + "snapshot_"):
+            code_collection = collection_name[len(KNOWLEDGE_SNAPSHOT_PREFIX):]
+        elif collection_name.startswith(_KNOWLEDGE_PREFIX):
             code_collection = _CODE_PREFIX + collection_name[len(_KNOWLEDGE_PREFIX):]
+        # The edge carries the knowledge collection so reads can filter it (clause 9).
         cypher = (
             "MATCH (c:CodeSymbol {collection: $code_collection}) "
             "MATCH (k:CodeSymbol {collection: $collection_name}) "
             "WHERE k.file <> '' AND c <> k "
             "AND (c.file = k.file OR c.file ENDS WITH k.file) "
-            "MERGE (c)-[:HAS_KNOWLEDGE]->(k)"
+            "MERGE (c)-[r:HAS_KNOWLEDGE {collection: $collection_name}]->(k)"
         )
         # property-graph stores expose the driver under `.driver` (llama-index
         # keeps the live handle private as `._driver`)
@@ -180,9 +223,10 @@ def persist_analysis(job_id: str, label: str = "") -> dict[str, Any] | None:
 
     profile = bundle.get("project_profile") or {}
     filename = bundle.get("filename") or "unknown.zip"
-    collection = knowledge_collection(filename)
+    snapshot = bundle_snapshot(bundle)
+    collection = revision_knowledge_collection(snapshot)
 
-    # Knowledge chunks (LLM-valuable facts) → sibling Qdrant collection.
+    # Knowledge chunks (LLM-valuable facts) → the revision's knowledge collection.
     ingest: dict[str, Any] = {"ingested": 0, "skipped": "no knowledge chunks"}
     link: dict[str, Any] = {"linked": 0}
     chunks: list[dict[str, Any]] = []
@@ -193,7 +237,7 @@ def persist_analysis(job_id: str, label: str = "") -> dict[str, Any] | None:
                 build_knowledge_chunks,
             )
 
-            chunks = build_knowledge_chunks(profile, project_stem(filename))
+            chunks = scope_knowledge_chunks(build_knowledge_chunks(profile, project_stem(filename)), snapshot)
             if chunks:
                 from index.llamaindex_layer import CodePropertyGraph
 
@@ -351,56 +395,6 @@ def _structure_grounding(facts: list[tuple[str, str]]) -> str:
     return "\n".join(lines)
 
 
-def _retained_workspace(filename: str) -> str | None:
-    """Newest registered workspace pinned to ``filename`` that still exists."""
-    try:
-        from projects.workspace_registry import list_workspaces
-
-        for entry in list_workspaces():
-            if entry.get("filename") != filename:
-                continue
-            path = entry.get("path")
-            if path and os.path.isdir(path):
-                return path
-    except Exception:  # noqa: BLE001 — retention lookup is best-effort
-        return None
-    return None
-
-
-def _prepare_workspace_http(filename: str) -> str | None:
-    """HTTP workspace prepare (mirrors orchestrator._prepare_workspace)."""
-    try:
-        import requests
-
-        base = os.environ.get("PYTHON_API_URL", "http://python-api:9002")
-        response = requests.post(
-            f"{base.rstrip('/')}/api/workspace/prepare",
-            json={"filename": filename},
-            timeout=120,
-        )
-        if response.status_code >= 400:
-            return None
-        payload = response.json()
-        return payload.get("extracted_path") if isinstance(payload, dict) else None
-    except Exception:  # noqa: BLE001 — prepare is best-effort
-        return None
-
-
-def _index_sym_graph(workspace_path: str, stem: str, exported: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Best-effort symbol graph (sym_<stem>); graph down → skipped dict.
-
-    PHP runs the PHP inspector; ``exported`` is a producer's own symbol export
-    (the Tree-sitter producer for Go, Java, C#, Ruby, and Rust).
-    """
-    try:
-        from inspection.service import inspection_service
-
-        return inspection_service().index(workspace_path, stem, exported=exported)
-    except Exception as exc:  # noqa: BLE001 — sym graph is enhancement-only
-        get_exception_logger().warning("Sym graph index skipped: %s", exc)
-        return {"indexed": False, "error": str(exc)[:200]}
-
-
 def persist_structure(job_id: str, label: str = "") -> dict[str, Any] | None:
     """Save a structure_analyze run: structure facts → proj_knowledge_<stem>.
 
@@ -414,7 +408,8 @@ def persist_structure(job_id: str, label: str = "") -> dict[str, Any] | None:
         return None
     profile = bundle.get("structure_profile") or bundle.get("project_profile") or {}
     filename = bundle.get("filename") or "unknown.zip"
-    collection = knowledge_collection(filename)
+    snapshot = bundle_snapshot(bundle)
+    collection = revision_knowledge_collection(snapshot)
     stem = project_stem(filename)
 
     ingest: dict[str, Any] = {"ingested": 0, "skipped": "no structure profile"}
@@ -425,7 +420,7 @@ def persist_structure(job_id: str, label: str = "") -> dict[str, Any] | None:
             from projects.project_context import build_grounding_md
 
             facts = _structure_facts(profile)
-            chunks = _structure_chunks(profile, stem)
+            chunks = scope_knowledge_chunks(_structure_chunks(profile, stem), snapshot)
             if chunks:
                 from index.llamaindex_layer import CodePropertyGraph
 
@@ -472,119 +467,44 @@ def persist_structure(job_id: str, label: str = "") -> dict[str, Any] | None:
 
 
 def persist_code_index(job_id: str, label: str = "") -> dict[str, Any] | None:
-    """Save an index_code run: parsed chunks → chunk_code_<stem> (destructive).
+    """Save an index_code run as a pointer to its revision's code index.
 
-    The parse is re-produced here from the retained workspace (or a scratch
-    HTTP extract that is deleted afterwards) so the durable record always
-    matches the current source. The Qdrant collection is recreated on every
-    save (CodePropertyGraph.ingest wipes chunk_code_*), so re-saving the same
-    job is idempotent per job_id but reflects the newest source.
+    The run already indexed its revision into ``snapshot_<key>`` (vectors and
+    ``CodeSymbol`` graph) and ``sym_snapshot_<key>`` through snapshot indexing,
+    so a save records that index rather than re-ingesting it; re-ingesting
+    would recreate the revision's collection
+    (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 6).
     Returns the stored row or None when no durable bundle exists.
     """
     bundle = load_bundle(job_id)
     if not bundle:
         return None
     filename = bundle.get("filename") or "unknown.zip"
-    stem = project_stem(filename)
-    collection = code_collection(filename)
+    snapshot = bundle_snapshot(bundle)
+    collection = snapshot.collection
 
-    workspace_path = _retained_workspace(filename)
-    scratch = workspace_path is None
-    if scratch:
-        workspace_path = _prepare_workspace_http(filename)
+    from telemetry.registry import default_registry
 
-    result: dict[str, Any] = {}
-    ingest: dict[str, Any] = {"ingested": 0, "error": "indexer produced no source chunks"}
-    sym: dict[str, Any] | None = None
-    try:
-        if not workspace_path:
-            result = {
-                "language": None,
-                "chunks": [],
-                "files": 0,
-                "producer": None,
-                "error": "workspace unavailable",
-            }
-        else:
-            from projects.lang_index import produce_chunks
-
-            result = produce_chunks(workspace_path)
-            chunks = result.get("chunks") or []
-            if chunks and not result.get("error"):
-                from index.llamaindex_layer import CodePropertyGraph
-
-                ingest = CodePropertyGraph().ingest(chunks, collection) or {}
-                if result.get("producer") == "code-parse":
-                    sym = _index_sym_graph(workspace_path, stem)
-                elif result.get("symbol_index"):
-                    sym = _index_sym_graph(workspace_path, stem, result["symbol_index"])
-    except Exception as exc:  # noqa: BLE001 — persistence must not hard-fail the run
-        get_exception_logger().error(
-            "Code index ingest failed for analysis %s: %s", job_id, exc
-        )
-        result = result or {
-            "language": None,
-            "chunks": [],
-            "files": 0,
-            "producer": None,
-        }
-        ingest = {"ingested": 0, "error": str(exc)[:300]}
-    finally:
-        if scratch and workspace_path:
-            from infra.php_tools import safe_rmtree
-
-            safe_rmtree(workspace_path)
-
-    chunks = result.get("chunks") or []
-    language = result.get("language")
-    producer = result.get("producer")
-    expected_chunks = int(ingest.get("chunk_count", len(chunks)) or 0)
-    graph_nodes = int(ingest.get("graph_nodes", 0) or 0)
-    graph_index_complete = expected_chunks > 0 and graph_nodes == expected_chunks
-    error = result.get("error") or ingest.get("error")
-    if not error and chunks and not graph_index_complete:
-        error = "Neo4j graph persistence did not verify every indexed source chunk"
-
+    revision = default_registry().get(snapshot.project_id, snapshot.reference)
+    state = revision.get("state")
+    ready = state == "ready"
     counts: dict[str, Any] = {
-        "chunks": len(chunks),
-        "files": int(result.get("files") or 0),
-        "language": language,
-        "producer": producer,
-        "graph_index_complete": graph_index_complete,
-        "source_coverage": result.get("coverage") or "unknown",
-        "unsupported_construct_count": len(result.get("unsupported_constructs") or []),
-        "unsupported_constructs": (result.get("unsupported_constructs") or [])[:50],
-        "malformed_file_count": len(result.get("malformed_files") or []),
-        "malformed_files": (result.get("malformed_files") or [])[:50],
-        "vector_index_complete": expected_chunks > 0 and int(ingest.get("ingested", 0) or 0) == expected_chunks,
+        "project_id": snapshot.project_id,
+        "revision_id": snapshot.revision_id or revision.get("revision_id"),
+        "revision_state": state,
+        "reused_revision_index": True,
     }
-    for key in ("ingested", "chunk_count", "graph_nodes", "graph_relations", "embed_fails"):
-        counts[key] = ingest.get(key, 0)
-    if sym:
-        counts["sym_nodes"] = int(sym.get("nodes") or 0)
-    if error:
-        counts["error"] = str(error)[:200]
-
-    if error:
-        summary = f"code index failed: {error}"[:500]
+    if ready:
+        summary = f"Code index of revision {counts['revision_id']} ({snapshot.reference[:12]})."
     else:
-        summary = (
-            f"{len(chunks)} {language or ''} chunk(s) via {producer or '?'}; "
-            f"Neo4j graph verified ({graph_nodes} symbols, "
-            f"{int(ingest.get('graph_relations', 0) or 0)} relationships); "
-            f"source coverage {result.get('coverage') or 'unknown'}"
-        ).strip()[:500]
+        counts["error"] = f"revision index is {state or 'unavailable'}"
+        summary = f"code index unavailable: revision is {state or 'unavailable'}"
     grounding_md = (
-        f"Code index: {len(chunks)} {language or ''} chunk(s) via {producer or '?'}.\n"
+        f"Code index: revision {counts['revision_id']} of project {snapshot.project_id}.\n"
         f"Collection: {collection}\n"
-        f"Neo4j graph complete: {graph_index_complete}; source coverage: {result.get('coverage') or 'unknown'}"
+        f"Symbol graph: sym_{collection}\n"
+        f"Revision state: {state or 'unavailable'}"
     )
-    if result.get("unsupported_constructs"):
-        grounding_md += f"\nUnsupported constructs: {json.dumps(result['unsupported_constructs'][:50], ensure_ascii=False)}"
-    if result.get("malformed_files"):
-        grounding_md += f"\nMalformed files: {', '.join(result['malformed_files'][:50])}"
-    if sym and sym.get("collection"):
-        grounding_md += f"\nSymbol graph: {sym.get('collection')}"
 
     profile = bundle.get("structure_profile") or bundle.get("project_profile")
     existing = analysis_store.get_by_job(job_id)
@@ -595,7 +515,7 @@ def persist_code_index(job_id: str, label: str = "") -> dict[str, Any] | None:
         filename=filename,
         collection_name=collection,
         label=(label or "").strip()[:120],
-        summary=summary,
+        summary=summary[:500],
         profile=profile,
         grounding_md=grounding_md,
         runtime=None,
@@ -603,9 +523,7 @@ def persist_code_index(job_id: str, label: str = "") -> dict[str, Any] | None:
         kind="code_index",
     )
     row = analysis_store.get(session_id) or {}
-    row["ingest"] = ingest
-    if sym is not None:
-        row["sym"] = sym
+    row["ingest"] = {"ingested": 0, "reused": collection}
     return row
 
 
@@ -615,9 +533,6 @@ def persist_for_bundle(job_id: str, label: str = "") -> dict[str, Any] | None:
     Chooses the persist strategy from the durable bundle's manifest route:
     ``structure_analyze`` → structure facts, ``index_code`` → code index, every
     other route → the legacy knowledge analysis (kind defaults to 'analysis').
-    After the kind-save succeeds and ``settings.domain_concepts_enabled`` is
-    on, the workspace's domain concepts are best-effort extracted and mirrored
-    (auto-index); a mirror failure never fails the already-saved row.
     """
     bundle = load_bundle(job_id)
     if not bundle:
@@ -631,157 +546,4 @@ def persist_for_bundle(job_id: str, label: str = "") -> dict[str, Any] | None:
     else:
         row = persist_analysis(job_id, label)
 
-    if row is not None and settings.domain_concepts_enabled:
-        filename = bundle.get("filename") or "unknown.zip"
-        domain = index_domain_for_workspace(filename)
-        if isinstance(domain, dict):
-            row["domain_index"] = domain
     return row
-
-
-def _recover_workspace(filename: str) -> tuple[str | None, bool]:
-    """Resolve a workspace for ``filename``; ``(path, scratch)``.
-
-    Mirrors ``persist_code_index``: prefer the retained registry entry, else
-    re-prepare from HTTP. ``scratch=True`` means the caller must delete the
-    directory afterwards (safe_rmtree).
-    """
-    workspace_path = _retained_workspace(filename)
-    scratch = workspace_path is None
-    if scratch:
-        workspace_path = _prepare_workspace_http(filename)
-    return workspace_path, scratch
-
-
-def index_domain_for_workspace(
-    filename: str, stem: str | None = None
-) -> dict[str, Any]:
-    """Best-effort auto-index of domain concepts for a saved workspace.
-
-    ``stem`` (default: ``project_stem(filename)``) is the concept project id.
-    Recovers the workspace (retained or HTTP-prepared), runs the composed
-    extraction, upserts concepts/relationships into the concept store, then
-    mirrors the canonical rows into the Qdrant domain collection. Never raises:
-    every failure returns ``{"ok": False, "error": <truncated>}`` and a
-    HTTP-prepared scratch workspace is always removed.
-    """
-    try:
-        project_id = stem or project_stem(filename)
-        if not project_id:
-            return {"ok": False, "error": "missing filename"}
-        workspace_path, scratch = _recover_workspace(filename)
-        try:
-            if not workspace_path:
-                return {
-                    "ok": False,
-                    "error": "workspace unavailable",
-                    "project_id": project_id,
-                }
-            from projects.domain.extractor import extract_for_workspace
-            from projects.domain.indexer import (
-                CONCEPT_COLLECTION,
-                ensure_collection,
-                index_project_concepts,
-            )
-            from projects.domain.store import concept_store
-
-            extraction = extract_for_workspace(project_id, workspace_path)
-            store = concept_store
-            saved = store.upsert_extraction(project_id, extraction)
-            ensure_collection(CONCEPT_COLLECTION)
-            indexed = index_project_concepts(
-                project_id,
-                store.list_concepts(project_id),
-                CONCEPT_COLLECTION,
-            )
-            note = saved.get("error")
-            if not note and isinstance(extraction.error, str) and extraction.error:
-                note = extraction.error[:300]
-            return {
-                "ok": True,
-                "project_id": project_id,
-                "concepts": int(saved.get("concepts") or 0),
-                "relationships": int(saved.get("relationships") or 0),
-                "indexed": int(indexed.get("indexed") or 0),
-                "error": note,
-            }
-        finally:
-            if scratch and workspace_path:
-                from infra.php_tools import safe_rmtree
-
-                safe_rmtree(workspace_path)
-    except Exception as exc:  # noqa: BLE001 — helper is total by contract
-        get_exception_logger().warning("Domain auto-index skipped: %s", exc)
-        return {"ok": False, "error": str(exc)[:300]}
-
-
-def reconcile_domain_index(filename: str) -> dict[str, Any]:
-    """Full rebuild of one project's domain concept index. Never raises.
-
-    The canonical SQLite store and the mirrored Qdrant collection are both
-    reconciled from a fresh extraction, not just the mirror: stale canonical
-    concepts absent from the extraction are removed after the upsert (reconcile
-    is the explicit full-rebuild path). Ordering avoids the indexer's skip trap
-    (documented in indexer.py): the store's ``index_state`` is cleared BEFORE
-    the Qdrant purge so unchanged canonical rows are re-embedded instead of
-    skipped, then stale vectors are purged and every remaining canonical row is
-    re-mirrored.
-    """
-    try:
-        project_id = project_stem(filename)
-        if not project_id:
-            return {"success": False, "error": "missing filename"}
-        workspace_path, scratch = _recover_workspace(filename)
-        try:
-            if not workspace_path:
-                return {
-                    "success": False,
-                    "project_id": project_id,
-                    "error": "workspace unavailable",
-                }
-            from projects.domain.extractor import extract_for_workspace
-            from projects.domain.indexer import (
-                CONCEPT_COLLECTION,
-                ensure_collection,
-                index_project_concepts,
-                purge_project_vectors,
-            )
-            from projects.domain.store import concept_store
-
-            store = concept_store
-            store.clear_index_states(project_id)
-            extraction = extract_for_workspace(project_id, workspace_path)
-            saved = store.upsert_extraction(project_id, extraction)
-            keep_keys = {
-                str(concept.identity_key)
-                for concept in (getattr(extraction, "concepts", None) or [])
-                if getattr(concept, "identity_key", None)
-            }
-            removed = store.remove_concepts_not_in(project_id, keep_keys)
-            purged = purge_project_vectors(project_id, CONCEPT_COLLECTION)
-            ensure_collection(CONCEPT_COLLECTION)
-            indexed = index_project_concepts(
-                project_id,
-                store.list_concepts(project_id),
-                CONCEPT_COLLECTION,
-            )
-            error = saved.get("error") or indexed.get("error")
-            if not error and isinstance(extraction.error, str) and extraction.error:
-                error = extraction.error[:300]
-            return {
-                "success": True,
-                "project_id": project_id,
-                "concepts": store.counts(project_id),
-                "removed": int(removed),
-                "indexed": int(indexed.get("indexed") or 0),
-                "purged": int(purged.get("deleted") or 0),
-                "error": error,
-            }
-        finally:
-            if scratch and workspace_path:
-                from infra.php_tools import safe_rmtree
-
-                safe_rmtree(workspace_path)
-    except Exception as exc:  # noqa: BLE001 — reconcile is total by contract
-        get_exception_logger().warning("Domain reconcile failed: %s", exc)
-        return {"success": False, "error": str(exc)[:300]}

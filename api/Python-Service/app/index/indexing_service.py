@@ -9,7 +9,32 @@ from pathlib import Path
 from typing import Any
 
 from infra.php_tools import extract_zip_safely, run_code_parse
+from infra.bug_reporting import capture_exception
 from infra.settings import settings
+from index.job_status import IndexCancelled, raise_if_cancelled
+
+_libc: Any = None
+
+
+def release_memory() -> None:
+    """Collect garbage and hand freed heap pages back to the OS (glibc only; best-effort).
+
+    An index job allocates hundreds of MiB of chunks in a worker thread; without a trim the
+    API keeps that memory resident after the job ends.
+    """
+    import ctypes
+    import gc
+
+    global _libc
+    gc.collect()
+    if _libc is False:
+        return
+    try:
+        if _libc is None:
+            _libc = ctypes.CDLL("libc.so.6")
+        _libc.malloc_trim(0)
+    except (OSError, AttributeError):
+        _libc = False
 
 logger = logging.getLogger("download_jobs")
 
@@ -104,6 +129,7 @@ class IndexingService:
         snapshot: Any = None,
         vector_collection_name: str | None = None,
         force_reindex: bool = False,
+        symbol_producers: dict[str, Any] | None = None,
     ) -> None:
         logger.info("Background indexing started: collection=%s count=%s", collection_name, len(chunks))
         self.write_status(download_id, "embedding", len(chunks), 0, collection_name)
@@ -111,6 +137,7 @@ class IndexingService:
             from index.llamaindex_layer import CodePropertyGraph
 
             def report_progress(stage: str, completed: int, total: int) -> None:
+                raise_if_cancelled(download_id)   # stops ingest between embedding batches
                 self.write_status(
                     download_id, stage, total, completed, collection_name,
                 )
@@ -140,6 +167,7 @@ class IndexingService:
                     symbol_definitions,
                     symbol_references,
                     snapshot,
+                    producers=symbol_producers,
                 )
                 return result
 
@@ -166,6 +194,8 @@ class IndexingService:
                         registry.finish_job(snapshot.project_id, snapshot.reference, success=True)
                         from api_contracts.service import contract_service
                         contract_service.on_revision_ready(snapshot.project_id, snapshot.reference)
+                        from release.auto import start_checks_quietly
+                        start_checks_quietly(snapshot.project_id, snapshot.reference)
                     from index.embedding_rebuild import activate_generation
                     activate_generation(collection_name, vector_collection_name)
             else:
@@ -194,7 +224,12 @@ class IndexingService:
                 graph_status="ready",
                 vector_stats={"embedded": result.get("embedded"), "reused": result.get("reused")},
             )
+        except IndexCancelled:
+            logger.info("Background indexing cancelled: collection=%s", collection_name)
+            self.write_status(download_id, "cancelled", len(chunks), 0, collection_name,
+                              error="Indexing was cancelled.", graph_status="unverified")
         except Exception as exc:  # noqa: BLE001 — job failure is reported in status
+            capture_exception(exc, "job", "index", handled=True)
             logger.error("Background indexing failed for '%s': %s", collection_name, exc, exc_info=True)
             from index.embeddings import EmbeddingProviderError
             error = (
@@ -222,9 +257,15 @@ class IndexingService:
             self.write_status(download_id, "embedding", 0, 0, collection_name)
             file_count = extract_zip_safely(zip_data, str(workdir))
             logger.info("Parse extracted %s files: %s", file_count, collection_name)
+            raise_if_cancelled(download_id)
             chunks, index, parse_error = self._parse_source(str(workdir), filename)
+            raise_if_cancelled(download_id)
             if chunks and identity:
                 index = self._with_scip(index, zip_data, identity)
+            raise_if_cancelled(download_id)
+            if chunks:
+                index = self._with_lsp(index, zip_data, str(workdir), identity)
+            raise_if_cancelled(download_id)
             snapshot = None
             if identity:
                 from telemetry.snapshot import Snapshot
@@ -239,6 +280,7 @@ class IndexingService:
                     chunk["symbol_id"] = from_chunk(chunk)
             if chunks and identity:
                 self._store_repo_map(identity.get("source_archive_sha256"), chunks)
+                self._store_language_facts(identity.get("source_archive_sha256"), str(workdir))
             if not chunks:
                 logger.warning("No chunks produced: %s (%s)", collection_name, parse_error)
                 self.write_status(
@@ -262,6 +304,7 @@ class IndexingService:
                     snapshot=snapshot,
                     vector_collection_name=vector_collection_name,
                     force_reindex=force_reindex,
+                    symbol_producers=index.get("producers"),
                 )
             else:
                 self.index_chunks_background(
@@ -270,7 +313,11 @@ class IndexingService:
                     vector_collection_name=vector_collection_name,
                     force_reindex=force_reindex,
                 )
+        except IndexCancelled:
+            logger.info("Parse cancelled: %s", collection_name)
+            self.write_status(download_id, "cancelled", 0, 0, collection_name, error="Indexing was cancelled.")
         except Exception as exc:  # noqa: BLE001 — job failure is reported in status
+            capture_exception(exc, "job", "index", handled=True)
             logger.error("Parse failed for '%s': %s", collection_name, exc, exc_info=True)
             from infra.php_cli import PhpCliError
             error = (
@@ -281,6 +328,9 @@ class IndexingService:
             self.write_status(download_id, "error", 0, 0, collection_name, error=error)
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
+            # Drop this job's chunks and symbol export before returning freed memory to the OS.
+            chunks = index = definitions = references = zip_data = None  # noqa: F841
+            release_memory()
 
     @staticmethod
     def _with_scip(index: dict[str, Any], zip_data: bytes, identity: dict[str, Any]) -> dict[str, Any]:
@@ -308,11 +358,32 @@ class IndexingService:
             return index
         logger.info("SCIP added %s definitions and %s references for %s (%s)", len(export["definitions"]),
                     len(export["references"]), identity["project_id"], export["languages"])
+        from lsp.jobs import record_producer
+
         definitions = list(index.get("definitions") or [])
         known = {(d.get("kind"), d.get("fqn")) for d in definitions}
         definitions += [d for d in export["definitions"] if (d.get("kind"), d.get("fqn")) not in known]
-        return {"definitions": definitions,
-                "references": [*(index.get("references") or []), *export["references"]]}
+        return record_producer({**index, "definitions": definitions,
+                                "references": [*(index.get("references") or []), *export["references"]]},
+                               "scip", export)
+
+    @staticmethod
+    def _with_lsp(index: dict[str, Any], zip_data: bytes, workdir: str,
+                  identity: dict[str, Any] | None) -> dict[str, Any]:
+        """Add language-server definitions and references (origin `lsp`); see ``lsp.jobs.enrich_export``."""
+        from lsp.jobs import enrich_export
+
+        return enrich_export(index, workdir, zip_data=zip_data, identity=identity)
+
+    @staticmethod
+    def _store_language_facts(archive_sha256: str | None, workdir: str) -> None:
+        """Export and store the revision's language facts for framework plugins. Best-effort."""
+        try:
+            from agent.core.facts import facts_for_workspace
+
+            facts_for_workspace(workdir, archive_sha256)
+        except Exception as exc:  # noqa: BLE001 — providers export on first use when this fails
+            logger.warning("Language facts not stored: %s", exc)
 
     @staticmethod
     def _store_repo_map(archive_sha256: str | None, chunks: list[dict[str, Any]]) -> None:
@@ -371,6 +442,7 @@ class IndexingService:
         definitions: list[dict[str, Any]] | None,
         references: list[dict[str, Any]] | None,
         snapshot: Any = None,
+        producers: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Best-effort precise symbol graph indexing alongside vectors."""
         if not workspace_path or not definitions and not references:
@@ -385,6 +457,7 @@ class IndexingService:
                 exported={
                     "definitions": definitions or [],
                     "references": references or [],
+                    **({"producers": producers} if producers else {}),
                 },
                 snapshot=snapshot,
             )

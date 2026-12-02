@@ -1,0 +1,410 @@
+/**
+ * IDE extension API: contract change notifications for front-end developers.
+ * Spec: .archcore/frontend-assist/contract-change-notifications.spec.md
+ * Decision: .archcore/frontend-assist/ide-tokens-are-personal-read-only-bearer-tokens.adr.md
+ *
+ * - `/api/ide/*` has no browser session. It authenticates with a personal IDE token
+ *   (`Authorization: Bearer ide_…`) and acts as the token's owner, re-checking project access on
+ *   every request, so removing a membership stops the IDE at once.
+ * - An IDE token reads (events, impact, generated code) and acknowledges events for its owner. A personal
+ *   token of a project operator may also preview an uncommitted contract edit and share it as a draft alert;
+ *   it never changes a contract.
+ * - A project CI token reads only the release gate and project matching, and records the deployed commit
+ *   (.archcore/release/projects-have-ci-tokens-that-never-accept.adr.md). It never accepts findings.
+ * - `/api/ide-tokens` lets a signed-in user create, list, and revoke their own tokens.
+ */
+import type { Express, NextFunction, Request, Response } from 'express';
+import { COMMIT_SHA, ENVIRONMENT } from './releaseGateRoutes';
+
+type User = { sub: string; email?: string; name?: string; projects?: string[]; issued_by?: User; ci?: boolean };
+type TokenRow = { token_id: string; name: string; created_at: string; expires_at: string; last_used_at: string | null;
+  kind?: 'personal' | 'teammate' | 'ci'; projects?: string[] };
+
+export interface IdeDependencies {
+  apiUrl: string;
+  internalSecret: string;
+  webOrigin: string;
+  userForToken: (authorization: string | undefined) => User | null;
+  canAccessProject: (user: User, projectId: string) => boolean;
+  /** Session user, for token management routes registered after session authentication. */
+  getUser: (res: Response) => User | undefined;
+  createToken: (user: User, name: string) => { token: string; row: TokenRow };
+  listTokens: (user: User) => TokenRow[];
+  revokeToken: (user: User, tokenId: string) => boolean;
+  /** Teammate tokens: who may issue one for a project (project administrators), and the issuing itself. */
+  canManageProject: (user: User, projectId: string) => boolean;
+  /** Operators and administrators of a project: may preview and share contract drafts for it. */
+  canOperateProject: (user: User, projectId: string) => boolean;
+  issueTeammateToken: (issuer: User, teammate: string, projects: string[]) => { token: string; row: TokenRow };
+  /** A CI token for one project, issued by one of its administrators. */
+  issueCiToken: (issuer: User, projectId: string) => { token: string; row: TokenRow };
+}
+
+const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+const EVENT_ID = /^ce_[0-9a-f]{32}$/;
+const SOURCE_ID = /^cs_[0-9a-f]{32}$/;
+const VERSION_ID = /^cv_[0-9a-f]{32}$/;
+const TOKEN_ID = /^[0-9a-f]{24}$/;
+/** The only /api/ide routes a CI token may call (paths relative to /api/ide). */
+const CI_ROUTES: Array<[string, RegExp]> = [
+  ['GET', /^\/projects\/match$/],
+  ['GET', /^\/projects\/[^/]+\/release-gate$/],
+  ['PUT', /^\/projects\/[^/]+\/release-baselines\/[^/]+$/],
+];
+export const MAX_STREAM_PROJECTS = 20;
+export const MAX_DRAFT_BYTES = 2 * 1024 * 1024;
+
+/** A git remote URL → GitHub `owner/name`, the form project Git sources are stored in; null otherwise. */
+export function githubRepository(remote: string): string | null {
+  const text = remote.trim();
+  const match = /^(?:https?:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i.exec(text);
+  return match ? `${match[1]}/${match[2]}` : null;
+}
+
+/**
+ * A git remote URL → the repository identity project Git sources are stored under: `owner/name` on
+ * github.com, `host/path` (lower case) elsewhere, as in the Python service's `Remote.identity`.
+ */
+export function repositoryIdentity(remote: string): string | null {
+  const github = githubRepository(remote);
+  if (github) return github;
+  const text = remote.trim();
+  const match = /^(?:https?:\/\/(?:[^@/]+@)?|ssh:\/\/(?:[^@/]+@)?|[A-Za-z0-9_.-]+@)([A-Za-z0-9.-]+)(?::\d+)?[/:]((?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(text);
+  return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
+}
+
+export function registerIdeApi(app: Express, deps: IdeDependencies): void {
+  const python = async (path: string, init: RequestInit = {}, timeoutMs = 30_000) => {
+    const response = await fetch(`${deps.apiUrl}${path}`, {
+      ...init,
+      headers: { 'X-Internal-Secret': deps.internalSecret, ...(init.headers as Record<string, string> || {}) },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const data = await response.json().catch(() => ({ detail: 'The service returned an invalid response.' }));
+    return { response, data };
+  };
+  const userOf = (res: Response) => (res.locals as any).ideUser as User;
+  const guard = (unavailable: string, handler: (req: Request, res: Response) => Promise<unknown>) =>
+    async (req: Request, res: Response) => {
+      try { return await handler(req, res); } catch { return res.status(502).json({ detail: unavailable }); }
+    };
+  /** The project in the path, when valid and readable by the token's owner. */
+  const project = (req: Request, res: Response) => {
+    const projectId = req.params.projectId;
+    if (!PROJECT_ID.test(projectId || '')) { res.status(400).json({ detail: 'Invalid project identity.' }); return null; }
+    if (!deps.canAccessProject(userOf(res), projectId)) { res.status(403).json({ detail: 'Project access denied.' }); return null; }
+    return projectId;
+  };
+  const event = (req: Request, res: Response) => {
+    if (EVENT_ID.test(req.params.eventId || '')) return req.params.eventId;
+    res.status(400).json({ detail: 'Invalid contract change.' });
+    return null;
+  };
+
+  app.use('/api/ide', (req: Request, res: Response, next: NextFunction) => {
+    if (req.method === 'OPTIONS') return next();
+    const user = deps.userForToken(req.get('authorization'));
+    if (!user) return res.status(401).json({ detail: 'A valid IDE token is required. Create one in Developer Assistant settings.' });
+    if (user.ci && !CI_ROUTES.some(([method, path]) => method === req.method && path.test(req.path || ''))) {
+      return res.status(403).json({ detail: 'A CI token reads the release gate and records deployed commits only.' });
+    }
+    (res.locals as any).ideUser = user;
+    return next();
+  });
+
+  app.get('/api/ide/me', (_req, res) => {
+    const user = userOf(res);
+    // A teammate token names its projects, so the extension can use them without a git remote match.
+    res.json({ user: { sub: user.sub, name: user.name, email: user.email },
+      projects: user.projects ? user.projects.filter((projectId) => deps.canAccessProject(user, projectId)) : null });
+  });
+
+  // Which projects a workspace's git remote belongs to, among those the user can read.
+  app.get('/api/ide/projects/match', guard('Project matching is unavailable.', async (req, res) => {
+    const remote = typeof req.query.remote === 'string' ? req.query.remote : '';
+    const repository = repositoryIdentity(remote);
+    if (!repository) return res.json({ repository: null, projects: [] });
+    const { response, data } = await python('/telemetry/git/sources');
+    if (!response.ok) return res.status(502).json({ detail: 'Project matching is unavailable.' });
+    const projects = [...new Set<string>((data.sources || [])
+      .filter((row: any) => String(row.repository).toLowerCase() === repository.toLowerCase())
+      .map((row: any) => row.project_id))]
+      .filter((projectId) => deps.canAccessProject(userOf(res), projectId))
+      .sort();
+    return res.json({ repository, projects });
+  }));
+
+  app.get('/api/ide/projects/:projectId/contracts', guard('API contracts are unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const { response, data } = await python(`/contracts/projects/${encodeURIComponent(projectId)}`);
+    return res.status(response.status).json(data);
+  }));
+
+  app.get('/api/ide/projects/:projectId/events', guard('Contract changes are unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const after = Number.parseInt(String(req.query.after ?? '0'), 10);
+    // `wait` turns this into a long poll (at most 25 s): it answers as soon as a change arrives. It is how
+    // extensions get changes through tunnels and proxies that hold back the live stream.
+    const wait = Math.min(Math.max(Number.parseInt(String(req.query.wait ?? '0'), 10) || 0, 0), 25);
+    const query = new URLSearchParams({ after: String(Number.isFinite(after) && after > 0 ? after : 0),
+      limit: '50', user_id: userOf(res).sub, wait: String(wait) });
+    const { response, data } = await python(`/contracts/projects/${encodeURIComponent(projectId)}/events?${query}`, {}, (wait + 15) * 1000);
+    return res.status(response.status).json(data);
+  }));
+
+  app.get('/api/ide/projects/:projectId/events/:eventId', guard('The contract change is unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    const eventId = projectId && event(req, res);
+    if (!eventId) return;
+    const { response, data } = await python(`/contracts/projects/${encodeURIComponent(projectId!)}/events/${eventId}`, {}, 90_000);
+    return res.status(response.status).json(data);
+  }));
+
+  // Release readiness of a candidate commit (.archcore/release/release-readiness-gate.spec.md, clause 17). Any
+  // reader may read it; only an operator's personal token may let the gate start a missing regression check.
+  app.get('/api/ide/projects/:projectId/release-gate', guard('The release gate is unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const text = (name: string) => (typeof req.query[name] === 'string' ? req.query[name] as string : '');
+    const candidate = text('candidate'), environment = text('environment'), baseline = text('baseline');
+    if (!COMMIT_SHA.test(candidate) || !ENVIRONMENT.test(environment) || (baseline && !COMMIT_SHA.test(baseline))) {
+      return res.status(400).json({ detail: 'Name a full candidate commit SHA, an environment and, optionally, a baseline commit SHA.' });
+    }
+    const user = userOf(res);
+    const query = new URLSearchParams({ candidate, environment, ...(baseline ? { baseline } : {}) });
+    const headers: Record<string, string> = { 'X-User-Id': user.sub };
+    // An operator's personal token, or a CI token while its issuer still operates the project.
+    const starter = user.ci ? user.issued_by : user.issued_by ? undefined : user;
+    if (starter && deps.canOperateProject(starter, projectId)) headers['X-Release-Can-Start'] = 'true';
+    const { response, data } = await python(`/projects/${encodeURIComponent(projectId)}/release-gate?${query}`, { headers }, 60_000);
+    return res.status(response.status).json(data);
+  }));
+
+  // A deploy job records the commit now running in an environment (release gate spec clause 23). Only a CI token
+  // may: a person records it in the app, and a personal or teammate token never moves what the gate compares with.
+  app.put('/api/ide/projects/:projectId/release-baselines/:environment', guard('The baseline could not be recorded.', async (req, res) => {
+    const user = userOf(res);
+    if (!user.ci) return res.status(403).json({ detail: 'Record deployed commits with a project CI token, or in the app.' });
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const environment = req.params.environment || '';
+    const commit = typeof req.body?.commit_sha === 'string' ? req.body.commit_sha : '';
+    if (!ENVIRONMENT.test(environment) || !COMMIT_SHA.test(commit)) {
+      return res.status(400).json({ detail: 'Name an environment and the full deployed commit SHA.' });
+    }
+    const { response, data } = await python(
+      `/projects/${encodeURIComponent(projectId)}/release-baselines/${encodeURIComponent(environment)}`, {
+        method: 'PUT', body: JSON.stringify({ commit_sha: commit }),
+        headers: { 'Content-Type': 'application/json', 'X-User-Id': `${user.sub} via ${user.issued_by?.sub}` },
+      });
+    return res.status(response.status).json(data);
+  }));
+
+  app.post('/api/ide/projects/:projectId/events/:eventId/ack', guard('The change could not be acknowledged.', async (req, res) => {
+    const projectId = project(req, res);
+    const eventId = projectId && event(req, res);
+    if (!eventId) return;
+    const { response, data } = await python(`/contracts/projects/${encodeURIComponent(projectId!)}/events/${eventId}/ack`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user_id: userOf(res).sub }),
+    });
+    return res.status(response.status).json(data);
+  }));
+
+  // Regenerate typed client code from a contract version the user can see through one of their projects.
+  app.post('/api/ide/contracts/sources/:sourceId/versions/:versionId/generate', guard('Code could not be generated.', async (req, res) => {
+    const { sourceId, versionId } = req.params;
+    if (!SOURCE_ID.test(sourceId || '') || !VERSION_ID.test(versionId || '')) return res.status(400).json({ detail: 'Invalid contract version.' });
+    const found = await python(`/contracts/sources/${sourceId}`);
+    const source = found.data.source;
+    const projects = found.response.ok ? [source.project_id, ...(source.attachments || []).map((row: any) => row.project_id)] : [];
+    if (!projects.some((projectId: string) => deps.canAccessProject(userOf(res), projectId))) {
+      return res.status(404).json({ detail: 'No such contract.' });
+    }
+    const { target, base_url, search } = req.body || {};
+    const { response, data } = await python(`/contracts/sources/${sourceId}/versions/${versionId}/generate`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target, base_url, search }),
+    });
+    return res.status(response.status).json(data);
+  }));
+
+  // Drafts: an operator's uncommitted contract edit, judged before it lands (preview stores nothing), and
+  // shared with consumers as a draft alert on request. Personal tokens only: a teammate token stays read-only.
+  const draftRequest = (req: Request, res: Response) => {
+    const projectId = project(req, res);
+    if (!projectId) return null;
+    const user = userOf(res);
+    if (user.issued_by || !deps.canOperateProject(user, projectId)) {
+      res.status(403).json({ detail: 'Previewing and sharing drafts needs operator access with a personal IDE token.' });
+      return null;
+    }
+    if (!SOURCE_ID.test(req.params.sourceId || '')) { res.status(400).json({ detail: 'Invalid contract.' }); return null; }
+    const content = req.body?.content;
+    if (typeof content !== 'string' || !content.trim()) { res.status(400).json({ detail: 'Send the draft document as content.' }); return null; }
+    if (Buffer.byteLength(content) > MAX_DRAFT_BYTES) { res.status(413).json({ detail: 'The draft exceeds the 2 MB limit.' }); return null; }
+    return { projectId, user, content };
+  };
+  const short = (value: unknown) => (typeof value === 'string' && value.trim() ? value.slice(0, 200) : undefined);
+
+  app.post('/api/ide/projects/:projectId/contracts/:sourceId/drafts/preview', guard('The draft could not be checked.', async (req, res) => {
+    const draft = draftRequest(req, res);
+    if (!draft) return;
+    const { response, data } = await python(
+      `/contracts/projects/${encodeURIComponent(draft.projectId)}/sources/${req.params.sourceId}/drafts/preview`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: draft.content }) },
+      90_000);
+    return res.status(response.status).json(data);
+  }));
+
+  app.post('/api/ide/projects/:projectId/contracts/:sourceId/drafts', guard('The draft could not be shared.', async (req, res) => {
+    const draft = draftRequest(req, res);
+    if (!draft) return;
+    const { response, data } = await python(
+      `/contracts/projects/${encodeURIComponent(draft.projectId)}/sources/${req.params.sourceId}/drafts`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+        content: draft.content, author: { id: draft.user.sub, name: draft.user.name || draft.user.email || draft.user.sub },
+        branch: short(req.body?.branch), base_commit: short(req.body?.base_commit) }) }, 90_000);
+    return res.status(response.status).json(data);
+  }));
+
+  // For a back-end developer whose code moved away from the contract: an AI-proposed OpenAPI fragment to review.
+  // It sends code to the configured model, so it needs a personal token of a project operator, like drafts.
+  app.post('/api/ide/projects/:projectId/events/:eventId/contract-patch', guard('A contract update could not be proposed.', async (req, res) => {
+    const projectId = project(req, res);
+    const eventId = projectId && event(req, res);
+    if (!eventId) return;
+    const user = userOf(res);
+    if (user.issued_by || !deps.canOperateProject(user, projectId!)) {
+      return res.status(403).json({ detail: 'Proposing contract updates needs operator access with a personal IDE token.' });
+    }
+    const { response, data } = await python(`/contracts/projects/${encodeURIComponent(projectId!)}/events/${eventId}/contract-patch`,
+      { method: 'POST' }, 180_000);
+    return res.status(response.status).json(data);
+  }));
+
+  // Live events for up to MAX_STREAM_PROJECTS projects, as server-sent events.
+  app.get('/api/ide/events/stream', async (req, res) => {
+    const projects = [...new Set(String(req.query.projects || '').split(',').map((part) => part.trim()).filter(Boolean))];
+    if (!projects.length || projects.length > MAX_STREAM_PROJECTS || projects.some((id) => !PROJECT_ID.test(id))) {
+      return res.status(400).json({ detail: `Name between 1 and ${MAX_STREAM_PROJECTS} projects.` });
+    }
+    if (projects.some((projectId) => !deps.canAccessProject(userOf(res), projectId))) {
+      return res.status(403).json({ detail: 'Project access denied.' });
+    }
+    await pipeEventStream(res, `${deps.apiUrl}/contracts/events/stream?projects=${encodeURIComponent(projects.join(','))}`,
+      deps.internalSecret);
+  });
+}
+
+/** Forward a server-sent event stream from the Python service until either side closes. */
+export async function pipeEventStream(res: Response, url: string, internalSecret: string): Promise<void> {
+  const controller = new AbortController();
+  res.on('close', () => controller.abort());
+  try {
+    const upstream = await fetch(url, {
+      headers: { 'X-Internal-Secret': internalSecret, Accept: 'text/event-stream' }, signal: controller.signal });
+    if (!upstream.ok || !upstream.body) {
+      res.status(upstream.status || 502).json({ detail: 'The update stream is unavailable.' });
+      return;
+    }
+    res.status(200);
+    res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no' });
+    res.flushHeaders();
+    const reader = upstream.body.getReader();
+    try {
+      while (!controller.signal.aborted) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!res.write(Buffer.from(value))) await new Promise<void>((resolve) => res.once('drain', resolve));
+      }
+    } finally {
+      await reader.cancel().catch(() => undefined);
+      if (!res.writableEnded) res.end();
+    }
+  } catch {
+    if (!res.headersSent) res.status(502).json({ detail: 'The update stream is unavailable.' });
+    else if (!res.writableEnded) res.end();
+  }
+}
+
+/** Token management for the signed-in user (registered after session authentication). */
+export function registerIdeTokenRoutes(app: Express, deps: IdeDependencies): void {
+  const signedIn = (res: Response) => {
+    const user = deps.getUser(res);
+    if (!user?.sub) { res.status(401).json({ detail: 'Sign in to manage IDE tokens.' }); return null; }
+    return user;
+  };
+  const sameOrigin = (req: Request, res: Response) => {
+    if (req.get('origin') === deps.webOrigin) return true;
+    res.status(403).json({ detail: 'Requests must come from the application origin.' });
+    return false;
+  };
+
+  app.get('/api/ide-tokens', (_req, res) => {
+    const user = signedIn(res);
+    if (user) res.json({ tokens: deps.listTokens(user) });
+  });
+
+  app.post('/api/ide-tokens', (req, res) => {
+    const user = signedIn(res);
+    if (!user || !sameOrigin(req, res)) return;
+    const name = typeof req.body?.name === 'string' ? req.body.name : '';
+    try {
+      const { token, row } = deps.createToken(user, name);
+      // The token text is shown once; only its hash is stored.
+      return res.json({ token, row });
+    } catch (error: any) {
+      return res.status(409).json({ detail: error?.message || 'The token could not be created.' });
+    }
+  });
+
+  // A token for a teammate without an account here; it reads only the chosen projects.
+  app.post('/api/ide-tokens/teammates', (req, res) => {
+    const user = signedIn(res);
+    if (!user || !sameOrigin(req, res)) return;
+    const teammate = typeof req.body?.teammate === 'string' ? req.body.teammate.trim() : '';
+    const projects = Array.isArray(req.body?.projects) ? [...new Set<string>(req.body.projects.filter((p: unknown) => typeof p === 'string'))] : [];
+    if (!teammate) return res.status(400).json({ detail: 'Name the teammate the token is for.' });
+    if (!projects.length || projects.length > MAX_STREAM_PROJECTS || projects.some((projectId) => !PROJECT_ID.test(projectId))) {
+      return res.status(400).json({ detail: `Choose between 1 and ${MAX_STREAM_PROJECTS} projects.` });
+    }
+    const refused = projects.filter((projectId) => !deps.canManageProject(user, projectId));
+    if (refused.length) {
+      return res.status(403).json({ detail: `You need administrator access to ${refused.join(', ')} to give a teammate access.` });
+    }
+    try {
+      const { token, row } = deps.issueTeammateToken(user, teammate, projects);
+      return res.json({ token, row });
+    } catch (error: any) {
+      return res.status(409).json({ detail: error?.message || 'The token could not be created.' });
+    }
+  });
+
+  // A CI token for one project; only its administrators issue one.
+  app.post('/api/ide-tokens/ci', (req, res) => {
+    const user = signedIn(res);
+    if (!user || !sameOrigin(req, res)) return;
+    const projectId = typeof req.body?.project === 'string' ? req.body.project.trim() : '';
+    if (!PROJECT_ID.test(projectId)) return res.status(400).json({ detail: 'Choose the project the CI token is for.' });
+    if (!deps.canManageProject(user, projectId)) {
+      return res.status(403).json({ detail: `You need administrator access to ${projectId} to create its CI token.` });
+    }
+    try {
+      const { token, row } = deps.issueCiToken(user, projectId);
+      return res.json({ token, row });
+    } catch (error: any) {
+      return res.status(409).json({ detail: error?.message || 'The token could not be created.' });
+    }
+  });
+
+  app.delete('/api/ide-tokens/:tokenId', (req, res) => {
+    const user = signedIn(res);
+    if (!user || !sameOrigin(req, res)) return;
+    if (!TOKEN_ID.test(req.params.tokenId || '')) return res.status(400).json({ detail: 'Invalid token.' });
+    return deps.revokeToken(user, req.params.tokenId)
+      ? res.json({ revoked: true })
+      : res.status(404).json({ detail: 'No such token.' });
+  });
+}

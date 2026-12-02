@@ -26,6 +26,7 @@ COPY package.json package-lock.json* ./
 RUN --mount=type=cache,target=/root/.npm if [ -f package-lock.json ]; then npm ci --omit=dev; else npm install --omit=dev; fi
 
 COPY --from=builder /app/dist ./dist
+RUN find dist/assets -type f -name '*.map' -delete
 
 RUN mkdir -p data
 
@@ -33,4 +34,4 @@ EXPOSE 3000
 
 ENV NODE_ENV=production
 
-CMD ["node", "dist/server.cjs"]
+CMD ["node", "--enable-source-maps", "dist/server.cjs"]

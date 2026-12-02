@@ -65,10 +65,27 @@ def test_scoping_and_ambiguous_closures():
             prepared = prepare_chunks([chunk], snapshot)[0]
             assert prepared["symbol_id"] == "closure@routes/web.php:42"
             ids.add(prepared["storage_id"])
+            method = {"type": "method", "class_fqn": "App\\Foo", "method_name": "bar", "file": "src/Foo.php"}
             with pytest.raises(ValueError, match="Ambiguous"):
-                prepare_chunks([chunk, chunk], snapshot)
+                prepare_chunks([method, method], snapshot)
     assert len(ids) == 4
     assert storage_id("ab", "a" * 40, "c") != storage_id("a", "a" * 40, "bc")
+
+
+def test_closures_nested_on_one_line_keep_one_runtime_id():
+    # `static fn ($j) => array_map(static fn ($x) => $x->get(), $j)` exports two
+    # closures with the same file, start line and source text.
+    path = "tests/Unit/ClientIndexSearchTest.php"
+    outer = {"type": "arrow_function", "file": path, "start_line": 177, "end_line": 177, "name": "{closure}"}
+    snapshot = Snapshot("one", "a" * 40, "c" * 64)
+    prepared = prepare_chunks([outer, dict(outer)], snapshot)
+    assert [c["symbol_id"] for c in prepared] == [f"closure@{path}:177"]
+
+    # A multi-line closure that opens on the same line as an inner one.
+    wide = {**outer, "end_line": 181}
+    prepared = prepare_chunks([wide, outer], snapshot)
+    assert [c["symbol_id"] for c in prepared] == [f"closure@{path}:177", None]
+    assert len({c["storage_id"] for c in prepared}) == 2
 
 
 def test_anonymous_class_methods_are_indexed_without_runtime_identity():
@@ -87,6 +104,11 @@ def test_anonymous_class_methods_are_indexed_without_runtime_identity():
     prepared = prepare_chunks([chunk], Snapshot("pizza", "a" * 40, "c" * 64))[0]
     assert prepared["symbol_id"] is None
     assert prepared["storage_id"]
+    # In a namespace (test doubles such as `new class extends Repository {}`) the class is Ns\(anonymous).
+    namespaced = {**chunk, "class_fqn": "App\\Tests\\Functional\\(anonymous)", "fq_symbol_name": "App\\Tests\\Functional\\(anonymous)::flush",
+                  "file_path": "tests/Functional/WebhookTest.php"}
+    assert from_chunk(namespaced) is None
+    assert prepare_chunks([namespaced], Snapshot("pizza", "a" * 40, "c" * 64))[0]["symbol_id"] is None
 
 
 def test_indexed_chunks_carry_registered_immutable_revision_id(tmp_path, monkeypatch):
@@ -111,3 +133,34 @@ def test_invalid_snapshot_metadata_rejected(kwargs):
     with pytest.raises(ValueError):
         Snapshot(**({"project_id": "one", "commit_sha": "a" * 40,
                      "source_archive_sha256": "b" * 64} | kwargs))
+
+
+def test_a_name_without_a_php_identity_in_another_language_gets_no_symbol_id_instead_of_failing():
+    rxjs = {"node_type": "function", "name": "visitorSchoolName$", "namespace": "js_libs_auth_visitor",
+            "file_path": "libs/auth/components/visitor-school.ts"}
+    assert from_chunk(rxjs) is None
+    assert from_chunk({"node_type": "function", "name": "load", "namespace": "", "file_path": "libs/auth/load.ts"}) == "\\load"
+
+
+def test_an_invalid_identity_in_a_php_file_or_a_chunk_without_a_file_still_fails():
+    import pytest
+
+    for chunk in ({"node_type": "function", "name": "bad$name", "namespace": "App", "file_path": "app/Helpers.php"},
+                  {"node_type": "function", "name": "bad$name", "namespace": "App"}):
+        with pytest.raises(ValueError):
+            from_chunk(chunk)
+
+
+def test_a_repeated_name_outside_php_keeps_the_first_id_and_a_repeat_in_php_still_fails():
+    import pytest
+    from telemetry.snapshot import Snapshot, prepare_chunks
+
+    snapshot = Snapshot("web", "a" * 40, "b" * 64)
+    getter = {"node_type": "method", "class_fqn": "ui\\Palette", "method_name": "color", "file_path": "src/palette.ts", "start_line": 3, "end_line": 5}
+    setter = {**getter, "start_line": 7, "end_line": 9}
+    prepared = prepare_chunks([getter, setter, dict(setter)], snapshot)
+
+    assert [chunk["symbol_id"] for chunk in prepared] == ["ui\\Palette::color", None]  # the repeat of the same span adds nothing
+    php = {**getter, "file_path": "src/Palette.php"}
+    with pytest.raises(ValueError, match="Ambiguous duplicate identity"):
+        prepare_chunks([php, {**php, "start_line": 7, "end_line": 9}], snapshot)

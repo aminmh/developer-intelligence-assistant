@@ -97,7 +97,7 @@ def _service(calls):
 
     return AnswerService(
         answer_context=answer_context, resolve_profile=lambda b, q: None,
-        inspect_context=lambda r, b: None, domain_context=lambda r, b: None,
+        inspect_context=lambda r, b: None,
         resolve_preview_mode=lambda b: "off", report_stream_error=lambda exc: None,
     )
 

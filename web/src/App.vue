@@ -1,13 +1,11 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref, watch, onMounted, onUnmounted } from 'vue';
+import { computed, defineAsyncComponent, nextTick, ref, watch, onMounted, onUnmounted } from 'vue';
 import {
   Settings,
   X,
-  CheckCircle,
-  AlertTriangle,
   ScrollText,
   Database,
-  Network, LayoutPanelLeft,
+  LayoutPanelLeft,
   Activity,
   PanelLeftClose,
   PanelLeftOpen,
@@ -23,6 +21,8 @@ import {
 } from 'lucide-vue-next';
 import BrandLogo from './components/BrandLogo.vue';
 import ProjectSwitcher from './components/ProjectSwitcher.vue';
+import ToastStack from './components/ToastStack.vue';
+import { toast } from './composables/useToasts';
 import { useProjectScope } from './composables/useProjectScope';
 import ToggleCard from './components/ToggleCard.vue';
 import type { RAGConfig, SearchMatch, LLMUsage, ContextUsage, ChatBusinessRuleSource, ToolCallView, ToolAvailability, CitationPreview, ApprovalView } from './types';
@@ -35,21 +35,19 @@ import { useAppearancePreferences } from './composables/useAppearancePreferences
 
 import RAGChat from './components/RAGChat.vue';
 import CodeCitationModal from './components/CodeCitationModal.vue';
-import type { DomainConcept, AnalysisSession } from './types';
 import type { PipelineStep } from './components/PipelineProgress.vue';
 
 const KnowledgeBaseView = defineAsyncComponent(() => import('./components/KnowledgeBaseView.vue'));
 const RAGConfigComponent = defineAsyncComponent(() => import('./components/RAGConfig.vue'));
 const LogsView = defineAsyncComponent(() => import('./components/LogsView.vue'));
 const DatabaseSchemaView = defineAsyncComponent(() => import('./components/DatabaseSchemaView.vue'));
-const DomainKnowledgeView = defineAsyncComponent(() => import('./components/DomainKnowledgeView.vue'));
 const RuntimeView = defineAsyncComponent(() => import('./components/RuntimeView.vue'));
 const CodeQualityView = defineAsyncComponent(() => import('./components/CodeQualityView.vue'));
 const DataAdminView = defineAsyncComponent(() => import('./components/DataAdminView.vue'));
 const UiMapView = defineAsyncComponent(() => import('./components/UiMapView.vue'));
 
-type AppTab = 'chat' | 'files' | 'config' | 'logs' | 'schema' | 'domain' | 'runtime' | 'code-quality' | 'data' | 'ui-map';
-const VALID_TABS: AppTab[] = ['chat', 'files', 'config', 'logs', 'schema', 'domain', 'runtime', 'code-quality', 'data', 'ui-map'];
+type AppTab = 'chat' | 'files' | 'config' | 'logs' | 'schema' | 'runtime' | 'code-quality' | 'data' | 'ui-map';
+const VALID_TABS: AppTab[] = ['chat', 'files', 'config', 'logs', 'schema', 'runtime', 'code-quality', 'data', 'ui-map'];
 const tabFromUrl = (): AppTab => {
   const value = new URLSearchParams(window.location.search).get('tab');
   return VALID_TABS.includes(value as AppTab) ? value as AppTab : 'chat';
@@ -248,6 +246,10 @@ const deleteProjectMember = async (subject: string) => {
 };
 const logout = async () => {
   await makeRequest('/api/auth/logout', { method: 'POST' });
+  // The kept conversation holds code and answers: it does not outlive the sign-in.
+  try { const key = chatStoreKey(); if (key) localStorage.removeItem(key); const idKey = conversationIdKey(); if (idKey) localStorage.removeItem(idKey); } catch { /* nothing to clear */ }
+  conversationId.value = '';
+  messages.value = [];
   authUser.value = null;
 };
 
@@ -302,10 +304,6 @@ watch(
 );
 
 const loading = ref(false);
-const showSuccessToast = ref(false);
-const successMessage = ref('');
-const showErrorToast = ref(false);
-const errorMessage = ref('');
 const orchestrationSteps = ref<PipelineStep[]>([]);
 const generatingAnswer = ref(false);
 let pollTimerId: ReturnType<typeof setTimeout> | null = null;
@@ -337,22 +335,20 @@ interface Message {
   approval?: ApprovalView | null;
   /** The project revision the answer was read from (revision mode only). */
   revision?: RevisionView | null;
+  /** The server-side answer job generating this message, so a reloaded page can attach to it again. */
+  jobId?: string;
+  /** What the message held when this job started (a continuation after an approval appends to earlier text). */
+  jobBase?: string;
+  jobBaseTools?: ToolCallView[];
 }
 
 const ROUTES = ['code_explain', 'code_refactor', 'debug', 'search', 'knowledge', 'chat'];
 
 const messages = ref<Message[]>([]);
 
+// Every success and error message in the app goes to the shared toast stack.
 const triggerToast = (msg: string, isSuccess = true) => {
-  if (isSuccess) {
-    successMessage.value = msg;
-    showSuccessToast.value = true;
-    setTimeout(() => { showSuccessToast.value = false; }, 3000);
-  } else {
-    errorMessage.value = msg;
-    showErrorToast.value = true;
-    setTimeout(() => { showErrorToast.value = false; }, 4000);
-  }
+  if (isSuccess) toast.success(msg); else toast.error(msg);
 };
 
 const {
@@ -455,24 +451,8 @@ interface GateTurn {
   markdown: string;
   jobId: string | null;
   queryId?: string;
-  domainRequest?: DomainContextRequest;
 }
 const gatePreview = ref<GateTurn | null>(null);
-
-interface DomainContextRequest {
-  filename: string;
-  conceptId: string;
-  analysisId: string;
-}
-
-const domainRequestFields = (request?: DomainContextRequest) => request
-  ? {
-      filename: request.filename,
-      domain_context_mode: 'expanded',
-      domain_concept_id: request.conceptId,
-      domain_analysis_id: request.analysisId,
-    }
-  : {};
 
 // Stream an answer via SSE (no orchestration job, no polling). The leading
 // `context` event (emitted whenever preview mode != off) is captured so the
@@ -504,7 +484,11 @@ const consumeAnswerStream = async (res: Response, msgId: string) => {
       }
       const m = messages.value.find((x) => x.id === msgId);
       if (!m) return;
-      if (evt.type === 'start') {
+      if (evt.type === 'job') {
+        m.jobId = String(evt.job_id);
+        m.jobBase = m.content;
+        m.jobBaseTools = [...(m.toolCalls ?? [])];
+      } else if (evt.type === 'start') {
         llmUsed = evt.provider === 'remote'
           ? `Remote GPU LLM (${evt.model})`
           : `Local LLM (${evt.model})`;
@@ -554,7 +538,7 @@ const consumeAnswerStream = async (res: Response, msgId: string) => {
 // Stream an answer via SSE (no orchestration job, no polling). The leading
 // `context` event (emitted whenever preview mode != off) is captured so the
 // answer message can carry the collapsible context window disclosure.
-const streamAnswer = async (text: string, domainRequest?: DomainContextRequest) => {
+const streamAnswer = async (text: string) => {
   const msgId = `assistant_${Date.now()}`;
   messages.value.push({
     id: msgId,
@@ -570,7 +554,7 @@ const streamAnswer = async (text: string, domainRequest?: DomainContextRequest) 
     const res = await makeRequest('/api/query/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: text, use_remote: useRemote.value, ...activeSourceFields(), ...domainRequestFields(domainRequest) }),
+      body: JSON.stringify({ query: text, use_remote: useRemote.value, conversation_id: ensureConversationId(), ...activeSourceFields() }),
     });
     if (!res.ok || !res.body) {
       throw new Error(`Stream unavailable (${res.status})`);
@@ -740,7 +724,7 @@ Details: ${err.message}`,
 
 // GATE, project attached: orchestration runs first (retrieval/indexing — no
 // model call); once the job is done, ask python for a preview-only answer.
-const gatePreviewJob = async (jobId: string, queryId: string | undefined, text: string, domainRequest?: DomainContextRequest) => {
+const gatePreviewJob = async (jobId: string, queryId: string | undefined, text: string) => {
   let stopped = false;
 
   const poll = async () => {
@@ -755,7 +739,6 @@ const gatePreviewJob = async (jobId: string, queryId: string | undefined, text: 
           use_remote: useRemote.value,
           preview: true,
           preview_mode: 'gate',
-          ...domainRequestFields(domainRequest),
         }),
       });
       const rData = await rRes.json();
@@ -771,7 +754,7 @@ const gatePreviewJob = async (jobId: string, queryId: string | undefined, text: 
         orchestrationSteps.value = [];
         generatingAnswer.value = false;
         if (rData.context_preview && rData.preview_only) {
-          gatePreview.value = { text, markdown: rData.context_preview, jobId, queryId, domainRequest };
+          gatePreview.value = { text, markdown: rData.context_preview, jobId, queryId };
         } else if (rData.answer) {
           // Real answer instead of preview (server mode off) — surface normally.
           pushJobAnswer(rData, queryId, text);
@@ -813,7 +796,7 @@ const gatePreviewJob = async (jobId: string, queryId: string | undefined, text: 
 // GATE confirm for an orchestrated project: re-poll the SAME job without the
 // preview flag so python runs the model now.
 const generateAnswerForJob = async (turn: GateTurn) => {
-  const { jobId, queryId, text, domainRequest } = turn;
+  const { jobId, queryId, text } = turn;
   if (!jobId) return;
   loading.value = true;
   generatingAnswer.value = true;
@@ -828,7 +811,7 @@ const generateAnswerForJob = async (turn: GateTurn) => {
       const rRes = await makeRequest('/api/query/result', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ job_id: jobId, user_query: text, use_remote: useRemote.value, ...domainRequestFields(domainRequest) }),
+        body: JSON.stringify({ job_id: jobId, user_query: text, use_remote: useRemote.value }),
       });
       const rData = await rRes.json();
 
@@ -878,7 +861,7 @@ const confirmGateSend = async () => {
     loadingStartedAt = Date.now();
     orchestrationSteps.value = [];
     generatingAnswer.value = false;
-    await streamAnswer(turn.text, turn.domainRequest);
+    await streamAnswer(turn.text);
     loading.value = false;
     generatingAnswer.value = false;
     scrollToBottom();
@@ -891,15 +874,14 @@ const cancelGateSend = () => {
   triggerToast('Preview cancelled — no model request was sent.');
 };
 
-const askAboutDomainConcept = (concept: DomainConcept, analysis: AnalysisSession) => {
+// Another view (for example a Code quality fix) hands the agent a task: open Chat and send it.
+const askAgentFromView = async (prompt: string) => {
   activeTab.value = 'chat';
-  void sendMessage(
-    `Explain the domain concept "${concept.canonical_name}" and how it is used in this project.`,
-    { filename: analysis.filename, conceptId: concept.identity_key, analysisId: analysis.id },
-  );
+  await nextTick();
+  await sendMessage(prompt);
 };
 
-const sendMessage = async (text: string, domainRequest?: DomainContextRequest) => {
+const sendMessage = async (text: string) => {
   if (!text.trim() || loading.value || gatePreview.value) return;
 
   messages.value.push({
@@ -918,17 +900,7 @@ const sendMessage = async (text: string, domainRequest?: DomainContextRequest) =
 
   const previewMode: RAGConfig['contextPreviewMode'] = config.value.contextPreviewMode || 'off';
   // A revision is answered on the streaming path; only uploaded files run the orchestration job.
-  const requestFilename = domainRequest?.filename || (activeRevision.value ? null : activeFileName.value);
-
-  // Explicit saved-analysis explanations use the durable analysis bundle;
-  // they must not re-extract an upload that may already have expired.
-  if (domainRequest) {
-    await streamAnswer(text, domainRequest);
-    loading.value = false;
-    generatingAnswer.value = false;
-    scrollToBottom();
-    return;
-  }
+  const requestFilename = activeRevision.value ? null : activeFileName.value;
 
   // ---- GATE + attached project: orchestrate (retrieval, no model call) then
   // ask python for the context window before any model runs.
@@ -943,12 +915,11 @@ const sendMessage = async (text: string, domainRequest?: DomainContextRequest) =
           filename: requestFilename,
           use_remote: useRemote.value,
           ...activeSourceFields(),
-          ...domainRequestFields(domainRequest),
         }),
       });
       const data = await res.json();
       if (data.phase === 'orchestrating' && data.job_id) {
-        await gatePreviewJob(data.job_id, data.query_id, text, domainRequest);
+        await gatePreviewJob(data.job_id, data.query_id, text);
         return;
       }
       // Orchestration did not start — fall through to the JSON preview path.
@@ -966,7 +937,7 @@ const sendMessage = async (text: string, domainRequest?: DomainContextRequest) =
   // ---- off / inline — existing send flow (inline additionally captures the
   // `context` SSE event / context_preview JSON field onto the answer bubble).
   if (!requestFilename) {
-    await streamAnswer(text, domainRequest);
+    await streamAnswer(text);
     loading.value = false;
     generatingAnswer.value = false;
     scrollToBottom();
@@ -983,7 +954,6 @@ const sendMessage = async (text: string, domainRequest?: DomainContextRequest) =
         filename: requestFilename || undefined,
         use_remote: useRemote.value,
         ...activeSourceFields(),
-        ...domainRequestFields(domainRequest),
       }),
     });
 
@@ -1009,8 +979,7 @@ const sendMessage = async (text: string, domainRequest?: DomainContextRequest) =
               user_query: text,
               use_remote: useRemote.value,
               ...activeSourceFields(),
-              ...domainRequestFields(domainRequest),
-            }),
+                }),
           });
 
           const rData = await rRes.json();
@@ -1163,6 +1132,96 @@ const openProjectAccess = () => {
   void loadProjectMembers();
 };
 
+// ---- The conversation survives a reload -------------------------------------------------------------------------------
+// Messages are kept in this browser, per signed-in user. An answer that was still generating is attached to again through
+// its server-side job; one that cannot be (the job is gone, or it ran through the orchestration poll) says so and keeps the
+// question so it can be asked again.
+const CHAT_STORE_LIMIT = 3_000_000;
+const chatStoreKey = () => (authUser.value ? `dev-assistant-chat:v1:${authUser.value.sub}` : '');
+let chatSaveTimer: ReturnType<typeof setTimeout> | null = null;
+const saveConversation = () => {
+  const key = chatStoreKey();
+  if (!key) return;
+  try {
+    let kept = messages.value.slice(-200);
+    let json = JSON.stringify(kept);
+    while (json.length > CHAT_STORE_LIMIT && kept.length > 1) { kept = kept.slice(Math.ceil(kept.length / 4)); json = JSON.stringify(kept); }
+    localStorage.setItem(key, json);
+  } catch { /* storage full or unavailable: the conversation just is not kept */ }
+};
+watch(messages, () => {
+  if (chatSaveTimer) clearTimeout(chatSaveTimer);
+  chatSaveTimer = setTimeout(saveConversation, 400);
+}, { deep: true });
+
+// The id of this chat for follow-up memory: the service keeps the last few questions and answers under it. A new conversation
+// gets a new id and the old one is forgotten.
+const conversationIdKey = () => (authUser.value ? `dev-assistant-chat-id:v1:${authUser.value.sub}` : '');
+const conversationId = ref('');
+const ensureConversationId = () => {
+  if (!conversationId.value) {
+    const saved = (() => { try { return localStorage.getItem(conversationIdKey()) || ''; } catch { return ''; } })();
+    conversationId.value = saved || crypto.randomUUID();
+    try { if (conversationIdKey()) localStorage.setItem(conversationIdKey(), conversationId.value); } catch { /* the chat still works without it */ }
+  }
+  return conversationId.value;
+};
+const newConversation = async () => {
+  if (loading.value) return;
+  const old = conversationId.value || (() => { try { return localStorage.getItem(conversationIdKey()) || ''; } catch { return ''; } })();
+  if (old) void makeRequest(`/api/conversations/${encodeURIComponent(old)}`, { method: 'DELETE' }).catch(() => {});
+  conversationId.value = '';
+  try { localStorage.removeItem(conversationIdKey()); localStorage.removeItem(chatStoreKey()); } catch { /* nothing kept */ }
+  messages.value = [];
+};
+const INTERRUPTED_ANSWER = '_The page was reloaded before this answer finished. Send the question again to retry._';
+// Attach to the server-side answer job of a message and replay it from its start.
+const resumeAnswer = async (msgId: string) => {
+  const m = messages.value.find((x) => x.id === msgId);
+  if (!m?.jobId) return;
+  loading.value = true;
+  try {
+    const res = await makeRequest(`/api/query/stream/${encodeURIComponent(m.jobId)}`);
+    if (!res.ok || !res.body) throw new Error('gone');
+    m.content = m.jobBase ?? '';
+    m.toolCalls = m.jobBaseTools ? [...m.jobBaseTools] : undefined;
+    m.streaming = true;
+    await consumeAnswerStream(res, msgId);
+    const done = messages.value.find((x) => x.id === msgId);
+    if (done) { done.streaming = false; if (!done.content && !done.approval) done.content = '_(empty response)_'; }
+  } catch {
+    const lost = messages.value.find((x) => x.id === msgId);
+    if (lost) { lost.streaming = false; lost.content = lost.content || INTERRUPTED_ANSWER; }
+  } finally {
+    loading.value = false;
+    scrollToBottom();
+  }
+};
+
+const restoreConversation = async () => {
+  const key = chatStoreKey();
+  if (!key || messages.value.length) return;
+  let restored: Message[] = [];
+  try {
+    const parsed = JSON.parse(localStorage.getItem(key) || '[]');
+    if (Array.isArray(parsed)) restored = parsed.filter((item) => item && typeof item.id === 'string' && typeof item.role === 'string');
+  } catch { return; }
+  if (!restored.length) return;
+  const resumable: string[] = [];
+  for (const item of restored) {
+    if (!item.streaming) continue;
+    if (item.jobId) resumable.push(item.id);
+    else { item.streaming = false; item.content = item.content || INTERRUPTED_ANSWER; }
+  }
+  // A question whose answer never arrived (it ran as an orchestration job, which a reload cannot rejoin).
+  const last = restored[restored.length - 1];
+  if (last.role === 'user') {
+    restored.push({ id: `assistant_${Date.now()}`, role: 'assistant', content: INTERRUPTED_ANSWER, timestamp: new Date().toLocaleTimeString(), query: last.content });
+  }
+  messages.value = restored;
+  for (const id of resumable) await resumeAnswer(id);
+};
+
 onMounted(async () => {
   window.addEventListener('popstate', syncTabFromHistory);
   try {
@@ -1178,6 +1237,7 @@ onMounted(async () => {
   if (!authUser.value) return;
   sidebarCollapsed.value = localStorage.getItem('dev-assistant-sidebar-collapsed') === 'true';
   fetchConfig();
+  void restoreConversation();
   await fetchFiles();
   if (files.value.some((f) => f.status === 'processing')) {
     pollWhileProcessing();
@@ -1196,7 +1256,6 @@ const navGroups: Array<{ label: string; items: Array<{ id: AppTab; label: string
     { id: 'code-quality', label: 'Code quality', icon: ShieldCheck },
     { id: 'runtime', label: 'Runtime', icon: Activity },
     { id: 'schema', label: 'Database schema', icon: Database },
-    { id: 'domain', label: 'Domain knowledge', icon: Network },
     { id: 'ui-map', label: 'UI map', icon: LayoutPanelLeft },
   ] },
   { label: 'system', items: [
@@ -1211,7 +1270,6 @@ const pageMeta: Record<AppTab, { title: string; description: string }> = {
   'code-quality': { title: 'Code quality', description: 'Scores, analyzers and rule reviews' },
   runtime: { title: 'Runtime', description: 'Traces and host telemetry' },
   schema: { title: 'Database schema', description: 'Explore and edit the data model' },
-  domain: { title: 'Domain knowledge', description: 'Business entities and rules' },
   'ui-map': { title: 'UI map', description: 'Routes, components and requests of a front end' },
   data: { title: 'Data management', description: 'Inspect and remove stored data' },
   logs: { title: 'Developer logs', description: 'Prompts and pipeline output' },
@@ -1505,6 +1563,7 @@ onUnmounted(() => narrowQuery?.removeEventListener('change', syncNarrow));
         :showWelcomeBanner="appearance.preferences.showWelcomeBanner"
         :lowPerformanceMode="appearance.preferences.lowPerformanceMode"
         @sendMessage="sendMessage"
+        @newConversation="newConversation"
         @attachZip="attachZip"
         @clearAttach="clearAttach"
         @feedback="submitFeedback"
@@ -1555,44 +1614,17 @@ onUnmounted(() => narrowQuery?.removeEventListener('change', syncNarrow));
 
       <DatabaseSchemaView v-else-if="activeTab === 'schema'" />
 
-      <DomainKnowledgeView v-else-if="activeTab === 'domain'" @ask-about-concept="askAboutDomainConcept" />
 
       <UiMapView v-else-if="activeTab === 'ui-map'" />
 
       <RuntimeView v-else-if="activeTab === 'runtime'" :use-remote="useRemote" />
-      <CodeQualityView v-else-if="activeTab === 'code-quality'" :files="files" @open-knowledge-base="activeTab = 'files'" @revision-removed="fetchFiles" />
+      <CodeQualityView v-else-if="activeTab === 'code-quality'" :files="files" @open-knowledge-base="activeTab = 'files'" @revision-removed="fetchFiles" @ask-agent="askAgentFromView" />
       </div>
       </Transition>
       </div>
     </main>
 
-    <!-- Success toast -->
-    <Transition name="app-toast">
-      <div v-if="showSuccessToast" role="status" aria-live="polite" class="app-toast app-glass pointer-events-auto fixed bottom-6 right-6 z-50 flex w-full max-w-sm items-start gap-3 p-4">
-        <CheckCircle class="h-5 w-5 shrink-0 text-emerald-400" aria-hidden="true" />
-        <div class="flex-1 text-left">
-          <p class="app-toast-title">Done</p>
-          <p class="app-toast-body mt-1">{{ successMessage }}</p>
-        </div>
-        <button type="button" class="app-icon-btn -m-1.5" aria-label="Dismiss" @click="showSuccessToast = false">
-          <X aria-hidden="true" />
-        </button>
-      </div>
-    </Transition>
-
-    <!-- Error toast -->
-    <Transition name="app-toast">
-      <div v-if="showErrorToast" role="alert" class="app-toast app-glass pointer-events-auto fixed bottom-6 right-6 z-50 flex w-full max-w-sm items-start gap-3 p-4" style="border-color: rgb(251 113 133 / 0.35)">
-        <AlertTriangle class="h-5 w-5 shrink-0 text-rose-400" aria-hidden="true" />
-        <div class="flex-1 text-left">
-          <p class="app-toast-title">Something went wrong</p>
-          <p class="app-toast-body mt-1">{{ errorMessage }}</p>
-        </div>
-        <button type="button" class="app-icon-btn -m-1.5" aria-label="Dismiss" @click="showErrorToast = false">
-          <X aria-hidden="true" />
-        </button>
-      </div>
-    </Transition>
+    <ToastStack />
 
   </div>
 </template>

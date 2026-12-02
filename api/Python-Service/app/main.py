@@ -11,6 +11,7 @@ from rag.intent import extract_intent
 from rag.answer_service import AnswerService, InvalidAnswerRequest
 from pipelines.orchestrator import orchestrator
 from infra.exception_logger import get_exception_logger, install_exception_hooks
+from infra.bug_reporting import capture_exception, reporter
 from index.indexing_service import indexing_service
 from index.upload_service import upload_service
 from infra.settings_store import (
@@ -49,6 +50,7 @@ from jinja2 import Template
 
 # Matches tusd's `-max-size` (2 GiB).
 MAX_UPLOAD_SIZE = 2 * 1024 * 1024 * 1024
+LEGACY_UPLOAD_DETAIL = "This archive was uploaded without a project ID. Upload it again with a project ID."
 
 
 def sanitize_collection_name(filename: str) -> str:
@@ -125,10 +127,29 @@ async def lifespan(app: FastAPI):
     import asyncio
 
     try:
+        reporter().start()
+    except Exception:
+        logging.getLogger(__name__).warning("Automatic bug reporting unavailable")
+
+    try:
+        from agent_tools.conversations import ConversationStore
+        ConversationStore().prune()   # conversations idle for a month
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Chat conversation cleanup skipped: %s", type(exc).__name__)
+
+    try:
         from telemetry.runtime_storage import initialize_runtime_storage
         initialize_runtime_storage()
     except Exception as exc:
         logging.getLogger(__name__).warning("Runtime Collector target configuration was not applied: %s", exc)
+
+    try:
+        # One warning when filename-keyed graph data is still stored
+        # (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 15).
+        from index.legacy_data import start_legacy_data_check
+        start_legacy_data_check()
+    except Exception:
+        logging.getLogger(__name__).warning("Legacy graph data check unavailable")
 
     async def telemetry_jobs():
         import time
@@ -204,16 +225,23 @@ async def lifespan(app: FastAPI):
                     await asyncio.sleep(2)
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as exc:
+                capture_exception(exc, "job", "background", handled=True)
                 await asyncio.sleep(5)
 
     try:
         # Benchmarks run in API threads: none survive a restart, and their k6 scripts may hold secrets.
-        from code_quality.performance import PerformanceStore, cleanup_stale_scripts
+        from code_quality.performance import cleanup_stale_scripts
         cleanup_stale_scripts()
-        PerformanceStore().recover_interrupted()
     except Exception as exc:  # noqa: BLE001 — never block API startup on benchmark housekeeping
         logging.getLogger(__name__).warning("performance_startup_cleanup_failed error_type=%s", type(exc).__name__)
+    try:
+        # Background runs live in API threads, so none survive a restart: fail them once, here,
+        # for every feature (.archcore/runs/analysis-run-store.spec.md clauses 10–12).
+        from runs.store import default_store
+        default_store().recover_interrupted()
+    except Exception as exc:  # noqa: BLE001 — never block API startup on run recovery (F2)
+        logging.getLogger(__name__).warning("run_recovery_failed error_type=%s", type(exc).__name__)
     telemetry_task = asyncio.create_task(telemetry_jobs())
     try:
         if Path(settings.report_path).is_file():
@@ -231,7 +259,13 @@ async def lifespan(app: FastAPI):
         except Exception:
             pass
 
-    yield
+    try:
+        yield
+    finally:
+        try:
+            reporter().close()
+        except Exception:
+            logging.getLogger(__name__).warning("Automatic bug reporting shutdown unavailable")
 
     telemetry_task.cancel()
     try:
@@ -319,14 +353,24 @@ from routers.code_tools import router as code_tools_router  # noqa: E402 — aft
 from routers.remote_consent import router as remote_consent_router  # noqa: E402 — after app exists
 from routers.tool_approvals import router as tool_approvals_router  # noqa: E402 — after app exists
 app.include_router(code_tools_router)
+from regression.http import router as regression_router  # noqa: E402 — after app exists
+app.include_router(regression_router)
+from release.http import router as release_router  # noqa: E402 — after app exists
+app.include_router(release_router)
 app.include_router(remote_consent_router)
 app.include_router(tool_approvals_router)
 from routers.api_contracts import router as api_contracts_router  # noqa: E402 — after app exists
 app.include_router(api_contracts_router)
 from routers.frontend import router as frontend_router  # noqa: E402 — after app exists
 app.include_router(frontend_router)
+from runs.http import router as runs_router  # noqa: E402 — after app exists
+app.include_router(runs_router)
+from telemetry.sentry.http import router as sentry_router  # noqa: E402 — after app exists
+app.include_router(sentry_router)
 from data_admin.http import router as data_admin_router  # noqa: E402 — after app exists
 app.include_router(data_admin_router)
+from routers.bug_reporting import router as bug_reporting_router
+app.include_router(bug_reporting_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -342,6 +386,8 @@ _exception_logger = get_exception_logger()
 
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
+    if not request.url.path.startswith("/bug-reporting"):
+        capture_exception(exc, "api", "request")
     _exception_logger.error(
         "Unhandled exception in %s %s",
         request.method,
@@ -696,7 +742,31 @@ def indexing_status(download_id: str):
     status_path = Path(settings.download_dir) / f"{download_id}.status.json"
     if not status_path.is_file():
         return {"status": "unknown", "total": 0, "indexed": 0}
-    return json.loads(status_path.read_text())
+    from index.job_status import flag_interrupted
+    return flag_interrupted(json.loads(status_path.read_text()), status_path)
+
+
+
+@app.get(
+    "/api/rag/index-job",
+    tags=["Upload & TUS"],
+    summary="Find the running indexing job of an upload",
+    description=(
+        "Returns the newest indexing status (with its download_id) for an uploaded project ZIP, so a page that was "
+        "reloaded can pick the progress up again. Returns status \"none\" when no job has been started."
+    ),
+)
+def rag_index_job(filename: str, upload_session_id: str | None = None):
+    from index.storage import storage
+    from telemetry.snapshot import Snapshot
+
+    match = storage.find_rag_file(filename, upload_session_id)
+    if not match or not (match.get("project_id") and match.get("archive_sha256")):
+        return {"status": "none", "total": 0, "indexed": 0}
+    collection = Snapshot(match["project_id"], match.get("commit_sha"), match["archive_sha256"]).collection
+    from index.job_status import latest_for_collection
+    newest = latest_for_collection(collection)
+    return newest or {"status": "none", "total": 0, "indexed": 0}
 
 
 # ─── Workspace + RAG upload pipeline (replaces php-ast) ────────────────────────
@@ -929,6 +999,8 @@ def rag_parse_code(body: dict):
         }
     elif body.get("project_id") or body.get("commit_sha"):
         raise HTTPException(status_code=409, detail="Legacy uploads cannot be assigned an inferred project identity.")
+    if identity is None:
+        raise HTTPException(status_code=409, detail=LEGACY_UPLOAD_DETAIL)
 
     data = storage.get_rag_file_bytes(filename, session_id)
     if data is None:
@@ -1329,7 +1401,9 @@ def _answer_context(
         return [], [], extra_context
 
     graph_legs = ["calls", "has_knowledge"]
-    if plan.get("has_sym") and plan.get("stem"):
+    if plan.get("has_sym"):
+        # Only a pinned revision's sym_snapshot_<key> graph sets has_sym
+        # (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 14).
         graph_legs.append("sym")
 
     outputs = []
@@ -1411,7 +1485,8 @@ def _resolve_project_profile(body: dict, query: str) -> dict | None:
     """Auto-inject framework knowledge for project-aware questions.
 
     Priority: explicit ``project_profile`` in the request body, else the
-    per-project knowledge cache keyed by the Qdrant collection. Only attached
+    knowledge cache keyed by the pinned revision collection (clause 17 of
+    .archcore/knowledge-base/project-scoped-graph-identity.spec.md). Only attached
     when the query looks project-knowledge oriented (auto-detect intent — no
     UI mode needed) and the collection/profile belongs to an analyzed upload.
     """
@@ -1433,492 +1508,32 @@ def _resolve_project_profile(body: dict, query: str) -> dict | None:
 def _maybe_inspect_context(results: list, body: dict) -> str | None:
     """Agent-style symbol-graph grounding for /answer requests.
 
-    Opt-in via ``auto_inspect: true`` + ``project_dir``/``stem`` in the body.
+    Opt-in via ``auto_inspect: true`` + ``project_dir``, ``project_id`` and
+    ``revision_id`` in the body; reads that ready revision's symbol graph
+    (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 14).
     Bounded, best-effort; any failure degrades to None (no inspection block).
     """
     if not body.get("auto_inspect"):
         return None
     project_dir = body.get("project_dir")
-    stem = body.get("stem")
-    if not isinstance(project_dir, str) or not project_dir or not isinstance(stem, str):
+    project_id = body.get("project_id")
+    revision_id = body.get("revision_id")
+    if not all(isinstance(v, str) and v for v in (project_dir, project_id, revision_id)):
         return None
     if not results:
         return None
     try:
         from inspection.auto import build_inspection_grounding
+        from telemetry.registry import default_registry
+        from telemetry.snapshot import Snapshot
 
-        return build_inspection_grounding(results, project_dir, stem)
+        row = default_registry().get_by_revision_id(project_id, revision_id)
+        if not row or row.get("state") != "ready":
+            return None
+        collection = "sym_" + Snapshot.from_row(project_id, row).collection
+        return build_inspection_grounding(results, project_dir, collection)
     except Exception:  # noqa: BLE001 — inspection is optional enrichment
         get_exception_logger().warning("Auto-inspection grounding skipped", exc_info=True)
-        return None
-
-
-def _domain_project_id(body: dict) -> str | None:
-    """Concept-store project id anchored to an answer request body.
-
-    Mirrors ``_resolve_project_profile``/``knowledge_cache`` anchoring: prefer
-    the upload ``filename`` (project_stem of the zip), else strip the known
-    Qdrant prefixes off a pinned ``collection`` name. The derived id matches
-    what ``analysis.analysis_service.index_domain_for_workspace`` writes.
-    """
-    filename = body.get("filename")
-    if isinstance(filename, str) and filename.strip():
-        try:
-            from analysis.analysis_service import project_stem
-
-            return project_stem(filename)
-        except Exception:  # noqa: BLE001 — enrichment is best-effort
-            return None
-    collection = body.get("collection") or body.get("collection_name")
-    if not isinstance(collection, str) or not collection.strip():
-        return None
-    value = collection.strip()
-    for prefix in ("chunk_code_", "proj_knowledge_", "sym_"):
-        if value.startswith(prefix):
-            value = value[len(prefix):].strip()
-            break
-    if not value:
-        return None
-    try:
-        from analysis.analysis_service import project_stem
-
-        return project_stem(value)
-    except Exception:  # noqa: BLE001 — enrichment is best-effort
-        return None
-
-
-def _render_domain_block(result: Any) -> str | None:
-    """Markdown grounding block for a RecognitionResult (or None).
-
-    Renders only recognized concepts (+ verified relationship facts when the
-    recognizer expanded any); ambiguous/rejected evidence never appears and the
-    raw query is never echoed. ``result`` is duck-typed so a recognizer-shaped
-    fake is renderable without importing the domain layer.
-    """
-    recognized = list(getattr(result, "recognized", None) or [])
-    if not recognized:
-        return None
-    lines = ["# Recognized domain concepts", ""]
-    for row in recognized[:10]:
-        if not isinstance(row, dict):
-            continue
-        canonical = str(row.get("canonical_name") or row.get("identity_key") or "?")
-        concept_type = str(row.get("concept_type") or "concept")
-        label = str(row.get("qualified_name") or row.get("normalized_name") or canonical)
-        lines.append(f"- **{canonical}** ({concept_type}) — {label}")
-
-    relationships = list(getattr(result, "relationships", None) or [])
-    if relationships:
-        lines.extend(["", "# Verified related facts", ""])
-        for edge in relationships:
-            if not isinstance(edge, dict):
-                continue
-            source = edge.get("source") or {}
-            target = edge.get("target") or {}
-            source_name = (
-                str(source.get("canonical_name") or source.get("identity_key") or "?")
-                if isinstance(source, dict)
-                else "?"
-            )
-            target_name = (
-                str(target.get("canonical_name") or target.get("identity_key") or "?")
-                if isinstance(target, dict)
-                else "?"
-            )
-            lines.append(
-                f"- {source_name} {edge.get('relation_type')} {target_name}"
-            )
-    return "\n".join(lines)
-
-
-def _domain_store_has_concepts(project_id: str) -> bool:
-    """Cheap guard: has the project been domain-indexed at all?
-
-    Avoids a pointless (and potentially network-backed) recognition attempt on
-    every project /answer when the concept store has no rows yet. Best-effort:
-    a store failure returns True so the guarded recognizer decides.
-    """
-    try:
-        from projects.domain.store import concept_store
-
-        counts = concept_store.counts(project_id) or {}
-        return int(counts.get("concepts") or 0) > 0
-    except Exception:  # noqa: BLE001 — guard degrades to the recognizer attempt
-        return True
-
-
-# Read-only domain browsing is intentionally kept behind small composition
-# helpers. The SQLite concept store remains the semantic owner; HTTP only adds
-# pagination, redaction, and bounded response shaping.
-_DOMAIN_CONCEPT_LIMIT = 200
-_DOMAIN_CONTEXT_NODE_CAP = 50
-_DOMAIN_CONTEXT_EDGE_CAP = 50
-_DOMAIN_EVIDENCE_CAP = 100
-_DOMAIN_TEXT_CAP = 500
-
-
-def _analysis_domain_source(analysis_id: str) -> tuple[dict[str, Any], str, str]:
-    from analysis.analysis_service import project_stem
-    from analysis.analysis_store import analysis_store
-
-    row = analysis_store.get(analysis_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Analysis not found")
-    filename = str(row.get("filename") or "")
-    project_id = project_stem(filename)
-    if not project_id:
-        raise HTTPException(status_code=422, detail="Analysis has no project filename")
-    profile = row.get("profile") if isinstance(row.get("profile"), dict) else {}
-    framework = profile.get("framework") if isinstance(profile, dict) else None
-    if isinstance(framework, dict):
-        framework = framework.get("name") or framework.get("id")
-    source = {
-        "analysis_id": analysis_id,
-        "filename": filename,
-        "project_id": project_id,
-        "framework": str(framework or "unknown"),
-        "provenance": ["saved_analysis", "domain_concept_store"],
-        "generated_at": datetime.now(timezone.utc).isoformat(),
-    }
-    return source, project_id, filename
-
-
-def _public_domain_concept(row: dict[str, Any], store: Any) -> dict[str, Any]:
-    """Return a bounded, non-code representation of one concept row."""
-    concept_id = str(row.get("id") or "")
-    aliases: list[dict[str, Any]] = []
-    sources: list[dict[str, Any]] = []
-    try:
-        if concept_id and hasattr(store, "aliases_for_concept"):
-            aliases = list(store.aliases_for_concept(concept_id, limit=50) or [])
-    except Exception:
-        aliases = []
-    try:
-        project_id = str(row.get("project_id") or "")
-        identity_key = str(row.get("identity_key") or "")
-        if project_id and identity_key and hasattr(store, "find_sources_for_concept"):
-            sources = list(store.find_sources_for_concept(project_id, identity_key) or [])
-    except Exception:
-        sources = []
-    clean_sources = [
-        {
-            "file": str(item.get("source_file") or item.get("file") or "")[:300],
-            "start_line": item.get("start_line"),
-            "end_line": item.get("end_line"),
-            "method": str(item.get("extraction_method") or item.get("method") or "")[:80],
-            "confidence": item.get("confidence"),
-        }
-        for item in sources[:50]
-        if isinstance(item, dict)
-    ]
-    metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
-    safe_metadata = {
-        str(key)[:80]: value
-        for key, value in list(metadata.items())[:20]
-        if str(key).casefold() not in {"code", "raw", "source_hash", "excerpt"}
-        and isinstance(value, (str, int, float, bool, type(None), list, dict))
-    }
-    return {
-        "id": concept_id,
-        "identity_key": str(row.get("identity_key") or ""),
-        "canonical_name": str(row.get("canonical_name") or "")[:200],
-        "qualified_name": str(row.get("qualified_name") or "")[:300],
-        "concept_type": str(row.get("concept_type") or "")[:80],
-        "roles": [str(role)[:80] for role in (row.get("roles") or [])[:20]],
-        "normalized_name": str(row.get("normalized_name") or "")[:200],
-        "description": str(row.get("description") or "")[:_DOMAIN_TEXT_CAP] or None,
-        "aliases": [
-            {
-                "alias": str(item.get("alias") or "")[:200],
-                "alias_type": str(item.get("alias_type") or "")[:80],
-                "confidence": item.get("confidence"),
-            }
-            for item in aliases[:50]
-            if isinstance(item, dict)
-        ],
-        "sources": clean_sources,
-        "metadata": safe_metadata,
-        "relationship_count": 0,
-    }
-
-
-def _domain_relationship_public(edge: dict[str, Any]) -> dict[str, Any]:
-    source_identity = str(edge.get("source_identity") or "")
-    target_identity = str(edge.get("target_identity") or "")
-    relation_id = str(edge.get("id") or "")
-    return {
-        "id": relation_id or None,
-        "relation_type": str(edge.get("relation_type") or "")[:100],
-        "source_identity": source_identity,
-        "target_identity": target_identity,
-        "source": {
-            "id": str(edge.get("source_concept_id") or ""),
-            "identity_key": source_identity,
-            "canonical_name": str(edge.get("source_canonical_name") or ""),
-        },
-        "target": {
-            "id": str(edge.get("target_concept_id") or ""),
-            "identity_key": target_identity,
-            "canonical_name": str(edge.get("target_canonical_name") or ""),
-        },
-        "confidence": edge.get("confidence"),
-    }
-
-
-def _domain_evidence(concepts: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    evidence: list[dict[str, Any]] = []
-    for concept in concepts:
-        score = concept.get("final_score")
-        try:
-            score = round(float(score), 6) if score is not None else None
-        except (TypeError, ValueError):
-            score = None
-        sources = concept.get("sources") or []
-        if not sources:
-            evidence.append(
-                {
-                    "kind": "concept",
-                    "name": concept.get("canonical_name") or concept.get("identity_key"),
-                    "file": None,
-                    "start_line": None,
-                    "end_line": None,
-                    "score": score,
-                    "excerpt": (concept.get("description") or "")[:_DOMAIN_TEXT_CAP] or None,
-                }
-            )
-            continue
-        for source in sources[:20]:
-            evidence.append(
-                {
-                    "kind": "source",
-                    "name": concept.get("canonical_name") or concept.get("identity_key"),
-                    "file": source.get("file"),
-                    "start_line": source.get("start_line"),
-                    "end_line": source.get("end_line"),
-                    "score": score,
-                    "excerpt": (concept.get("description") or "")[:_DOMAIN_TEXT_CAP] or None,
-                }
-            )
-            if len(evidence) >= _DOMAIN_EVIDENCE_CAP:
-                return evidence
-    return evidence
-
-
-def _expanded_domain_payload(
-    project_id: str,
-    *,
-    query: str | None = None,
-    concept_id: str | None = None,
-    source: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Build expanded domain context without exceeding fixed graph/text caps."""
-    from projects.domain.recognizer import recognize
-    from projects.domain.store import concept_store
-
-    warnings: list[str] = []
-    recognized: list[dict[str, Any]] = []
-    ambiguous: list[dict[str, Any]] = []
-    rejected: list[dict[str, Any]] = []
-    relationships: list[dict[str, Any]] = []
-    truncated = False
-    degraded = False
-    try:
-        if concept_id:
-            concept = concept_store.find_by_id(project_id, concept_id)
-            if concept is None:
-                concept = concept_store.find_by_identity(project_id, concept_id)
-            if concept is None:
-                return {
-                    "success": True,
-                    "source": source,
-                    "recognized": [],
-                    "ambiguous": [],
-                    "rejected": [],
-                    "relationships": [],
-                    "evidence": [],
-                    "warnings": ["concept not found"],
-                    "truncated": False,
-                    "degraded": False,
-                }
-            recognized = [dict(concept)]
-        elif isinstance(query, str) and query.strip():
-            result = recognize(query, project_id, expand_relationships=False)
-            recognized = list(result.recognized or [])
-            ambiguous = list(result.ambiguous or [])
-            rejected = list(result.rejected or [])
-            degraded = bool(result.degraded)
-            if result.error:
-                warnings.append(str(result.error)[:_DOMAIN_TEXT_CAP])
-            if result.query_note:
-                warnings.append(str(result.query_note)[:_DOMAIN_TEXT_CAP])
-        else:
-            warnings.append("query or concept_id is required")
-    except Exception:  # noqa: BLE001 — read-only context is best effort
-        degraded = True
-        warnings.append("domain recognition unavailable")
-
-    expanded_rows: list[dict[str, Any]] = []
-    for row in recognized[:5]:
-        public = _public_domain_concept(row, concept_store)
-        try:
-            if hasattr(concept_store, "related_nodes") and row.get("id"):
-                graph = concept_store.related_nodes(
-                    project_id,
-                    str(row["id"]),
-                    depth=1,
-                    node_cap=_DOMAIN_CONTEXT_NODE_CAP,
-                    edge_cap=_DOMAIN_CONTEXT_EDGE_CAP,
-                )
-                if graph.get("truncated"):
-                    truncated = True
-                for node in graph.get("nodes") or []:
-                    expanded_rows.append(_public_domain_concept(node, concept_store))
-                for edge in graph.get("edges") or []:
-                    relationships.append(_domain_relationship_public(edge))
-        except Exception:  # noqa: BLE001 — graph expansion is optional
-            degraded = True
-            warnings.append("relationship expansion unavailable")
-        expanded_rows.append(public)
-
-    by_id = {str(row.get("id")): row for row in expanded_rows if row.get("id")}
-    for row in by_id.values():
-        row["relationship_count"] = sum(
-            1
-            for edge in relationships
-            if edge["source"].get("id") == row.get("id")
-            or edge["target"].get("id") == row.get("id")
-        )
-    if truncated:
-        warnings.append("context expansion was bounded")
-    return {
-        "success": True,
-        "source": source,
-        "recognized": [_public_domain_concept(row, concept_store) for row in recognized[:5]],
-        "ambiguous": [_public_domain_concept(row, concept_store) for row in ambiguous[:5]],
-        "rejected": rejected[:5],
-        "relationships": relationships[:_DOMAIN_CONTEXT_EDGE_CAP],
-        "evidence": _domain_evidence(
-            [_public_domain_concept(row, concept_store) for row in recognized[:5]]
-            + list(by_id.values())[: _DOMAIN_CONTEXT_NODE_CAP]
-        ),
-        "warnings": warnings[:20],
-        "truncated": truncated,
-        "degraded": degraded,
-    }
-
-
-def _render_expanded_domain_block(payload: dict[str, Any]) -> str | None:
-    recognized = payload.get("recognized") or []
-    relationships = payload.get("relationships") or []
-    analysis_context = payload.get("analysis_context")
-    if not recognized and not relationships and not (isinstance(analysis_context, str) and analysis_context.strip()):
-        return None
-    lines = ["# Expanded domain context", ""]
-    for row in recognized[:5]:
-        lines.append(
-            f"- {row.get('canonical_name') or row.get('identity_key')} "
-            f"({row.get('concept_type') or 'concept'})"
-        )
-        if row.get("description"):
-            lines.append(f"  Description: {str(row['description'])[:_DOMAIN_TEXT_CAP]}")
-    if relationships:
-        lines.extend(["", "## Verified relationships", ""])
-        for edge in relationships[:_DOMAIN_CONTEXT_EDGE_CAP]:
-            source = edge.get("source") or {}
-            target = edge.get("target") or {}
-            lines.append(
-                f"- {source.get('canonical_name') or source.get('identity_key')} "
-                f"{edge.get('relation_type')} "
-                f"{target.get('canonical_name') or target.get('identity_key')}"
-            )
-    if isinstance(analysis_context, str) and analysis_context.strip():
-        lines.extend(["", "## Saved analysis context", "", analysis_context[:4000]])
-    return "\n".join(lines)
-
-
-def _saved_analysis_context(analysis_id: str, project_id: str) -> str | None:
-    """Return bounded, already-normalized saved-analysis facts for grounding."""
-    from analysis.analysis_service import project_stem
-    from analysis.analysis_store import analysis_store
-
-    row = analysis_store.get(analysis_id)
-    if not row or project_stem(str(row.get("filename") or "")) != project_id:
-        return None
-    profile = row.get("profile") if isinstance(row.get("profile"), dict) else {}
-    grounding = str(row.get("grounding_md") or "").strip()
-    facts: list[str] = []
-    if isinstance(profile, dict):
-        for key in ("summary", "routes", "schema", "models", "behavior", "wiring", "config"):
-            value = profile.get(key)
-            if value:
-                rendered = (
-                    json.dumps(value, ensure_ascii=False, default=str)
-                    if isinstance(value, (dict, list))
-                    else str(value)
-                )
-                facts.append(f"{key}: {rendered[:700]}")
-    if grounding:
-        facts.append(grounding[:2200])
-    return "\n\n".join(facts)[:4000] or None
-
-
-def _maybe_expanded_domain_context(results: list, body: dict) -> str | None:
-    if body.get("domain_context_mode") != "expanded":
-        return None
-    project_id = _domain_project_id(body)
-    if not project_id:
-        return None
-    from analysis.analysis_service import project_stem
-    payload = _expanded_domain_payload(
-        project_id,
-        query=body.get("query") if isinstance(body.get("query"), str) else None,
-        concept_id=(
-            str(body.get("domain_concept_id")).strip()
-            if body.get("domain_concept_id")
-            else None
-        ),
-    )
-    analysis_id = str(body.get("domain_analysis_id") or "").strip()
-    if analysis_id:
-        try:
-            saved_context = _saved_analysis_context(analysis_id, project_id)
-            if saved_context:
-                payload["analysis_context"] = saved_context
-        except Exception:  # noqa: BLE001 — saved context is optional enrichment
-            payload.setdefault("warnings", []).append("saved analysis context unavailable")
-    return _render_expanded_domain_block(payload)
-
-
-def _maybe_domain_context(results: list, body: dict) -> str | None:
-    """Recognized-domain-concept grounding for /answer requests.
-
-    Opt-in via ``settings.domain_concepts_enabled`` plus a project anchor
-    (``filename`` or pinned ``collection``). Runs the bounded recognizer over
-    the project's indexed domain concepts and renders a block only when at
-    least one concept is recognized. Best-effort: disabled, no anchor, an
-    unindexed project, only rejected evidence, or any failure degrades to None
-    (no block).
-    """
-    if not settings.domain_concepts_enabled:
-        return None
-    if not isinstance(body, dict):
-        return None
-    if body.get("domain_context_mode") == "expanded":
-        return _maybe_expanded_domain_context(results, body)
-    query = body.get("query")
-    if not isinstance(query, str) or not query.strip():
-        return None
-    project_id = _domain_project_id(body)
-    if not project_id or not _domain_store_has_concepts(project_id):
-        return None
-    try:
-        from projects.domain.recognizer import recognize
-
-        return _render_domain_block(recognize(query, project_id))
-    except Exception:  # noqa: BLE001 — recognition is optional enrichment
-        get_exception_logger().warning(
-            "Domain-context grounding skipped", exc_info=True
-        )
         return None
 
 
@@ -1959,16 +1574,18 @@ def _maybe_business_rule_context(body: dict, query: str) -> tuple[str | None, li
     return (context or None), sources
 
 
+def _report_stream_error(exc: Exception):
+    capture_exception(exc, "api", "stream", handled=True)
+    get_exception_logger().error("SSE answer failed: %s", exc)
+
+
 def _answer_service() -> AnswerService:
     return AnswerService(
         answer_context=_answer_context,
         resolve_profile=_resolve_project_profile,
         inspect_context=_maybe_inspect_context,
-        domain_context=_maybe_domain_context,
         resolve_preview_mode=_resolve_preview_mode,
-        report_stream_error=lambda exc: get_exception_logger().error(
-            "SSE answer failed: %s", exc
-        ),
+        report_stream_error=_report_stream_error,
         rule_context=_maybe_business_rule_context,
     )
 
@@ -2050,6 +1667,27 @@ def answer_stream(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@app.delete(
+    "/answer/conversations/{conversation_id}",
+    tags=["Code Intelligence"],
+    summary="Forget a chat conversation",
+    description="Deletes the remembered questions and answers of one chat conversation of the calling user.",
+)
+def forget_conversation(
+    conversation_id: str,
+    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
+    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
+):
+    from agent_tools.conversations import ConversationStore, valid_id
+
+    if not valid_id(conversation_id):
+        raise HTTPException(status_code=422, detail="Invalid conversation identity.")
+    owner = _request_owner(x_internal_secret, x_user_id)
+    if not owner:
+        raise HTTPException(status_code=401, detail="Authenticated user identity required")
+    return {"deleted": ConversationStore().delete(owner, conversation_id)}
 
 
 @app.post(
@@ -2303,6 +1941,10 @@ def start_orchestration(body: dict):
             }
         elif body.get("project_id") or body.get("commit_sha"):
             raise HTTPException(status_code=409, detail="Legacy uploads cannot be assigned an inferred project identity.")
+    if snapshot_identity is None:
+        # Filename-keyed uploads are retired
+        # (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 2).
+        raise HTTPException(status_code=409, detail=LEGACY_UPLOAD_DETAIL)
 
     job_id = str(uuid.uuid4())
     orchestrator.start_job(
@@ -2494,9 +2136,11 @@ def save_analysis(body: dict):
     if not job_id:
         raise HTTPException(status_code=400, detail="Missing job_id")
     try:
-        from analysis.analysis_service import persist_for_bundle
+        from analysis.analysis_service import LegacyBundleError, persist_for_bundle
 
         row = persist_for_bundle(str(job_id), label=str(label or ""))
+    except LegacyBundleError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Save failed: {exc}") from exc
     if row is None:
@@ -2565,255 +2209,6 @@ def get_schema_visualization(analysis_id: str):
     return build_schema_visualization(profile, analysis_id)
 
 
-@app.get(
-    "/analysis/{analysis_id}/domain-model",
-    tags=["Analysis"],
-    summary="Build Domain Entity Model",
-    description=(
-        "Returns a deterministic framework-neutral entity/class model from the "
-        "saved analysis profile. No database or LLM is queried; optional domain "
-        "concept facts are read from the verified concept store."
-    ),
-)
-def get_domain_model(analysis_id: str):
-    try:
-        from analysis.analysis_store import analysis_store
-
-        row = analysis_store.get(analysis_id)
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Get failed: {exc}") from exc
-    if row is None:
-        raise HTTPException(status_code=404, detail="Analysis not found")
-    from analysis.analysis_service import project_stem
-    from agent.domain_model import build_domain_model, profile_for_saved_analysis
-
-    profile, fallback_id = profile_for_saved_analysis(row, analysis_store)
-    project_id = project_stem(str(row.get("filename") or ""))
-    result = build_domain_model(profile, analysis_id, project_id=project_id or None)
-    if fallback_id:
-        result.setdefault("warnings", []).append({
-            "code": "profile-fallback",
-            "message": "This saved code-index run had no profile; reused authoritative metadata from a same-file structure analysis.",
-        })
-        result.setdefault("source", {})["profile_analysis_id"] = fallback_id
-    return result
-
-
-def _relative_usage_file(value: Any) -> str | None:
-    """Return a safe project-relative-looking path, never an absolute path."""
-    if not isinstance(value, str) or not value.strip():
-        return None
-    path = value.replace("\\", "/").strip()
-    if not os.path.isabs(path):
-        return path.lstrip("./") or None
-    # Inspection exports currently carry absolute workspace paths. Preserve a
-    # useful source suffix while refusing to expose the workspace root.
-    parts = [part for part in path.split("/") if part]
-    markers = {"app", "src", "routes", "database", "config", "resources", "public", "bin", "tests", "lib", "modules", "packages"}
-    # An extracted upload is commonly rooted at
-    # ``/app/workspaces/<id>/<project>/app/...``.  Prefer the *deepest*
-    # project-root marker so the response exposes ``app/...`` rather than the
-    # container's temporary workspace path.
-    marker_indexes = [
-        index for index, part in enumerate(parts)
-        if part.casefold() in markers
-    ]
-    if marker_indexes:
-        return "/".join(parts[marker_indexes[-1]:])
-    return parts[-1] if parts else None
-
-
-def _domain_behavior_lookup(model: dict[str, Any], entity_name: str, behavior: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None, str | None]:
-    """Resolve an entity behavior only against normalized model metadata."""
-    entity = next(
-        (item for item in model.get("entities", [])
-         if str(item.get("name") or "").casefold() == entity_name.casefold()),
-        None,
-    )
-    if entity is None:
-        return None, None, "unknown-entity"
-    candidates = [item for item in (entity.get("methods") or []) if isinstance(item, dict)]
-    needle = behavior.strip()
-    selected = next(
-        (item for item in candidates if str(item.get("behavior_key") or "") == needle),
-        None,
-    )
-    if selected is None:
-        selected = next(
-            (item for item in candidates if str(item.get("signature") or "") == needle),
-            None,
-        )
-    if selected is None:
-        same_name = [item for item in candidates if str(item.get("name") or "") == needle]
-        selected = same_name[0] if len(same_name) == 1 else None
-    if selected is None:
-        return entity, None, "unknown-behavior"
-    return entity, selected, None
-
-
-@app.get(
-    "/analysis/{analysis_id}/domain-model/usages",
-    tags=["Analysis"],
-    summary="Get Verified Domain Behavior Usages",
-    description=(
-        "Returns verified incoming reference sites for one domain-model behavior. "
-        "Results come only from the saved project's indexed symbol graph; no "
-        "text-search fallback is used."
-    ),
-)
-def get_domain_behavior_usages(
-    analysis_id: str,
-    entity: str = Query(..., min_length=1, max_length=240),
-    behavior: str = Query(..., min_length=1, max_length=400),
-    offset: int = Query(0, ge=0, le=100000),
-    limit: int = Query(25, ge=1, le=25),
-):
-    from analysis.analysis_store import analysis_store
-    from analysis.analysis_service import project_stem
-    from agent.domain_model import build_domain_model, profile_for_saved_analysis
-
-    row = analysis_store.get(analysis_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Analysis not found")
-    profile, fallback_id = profile_for_saved_analysis(row, analysis_store)
-    stem = project_stem(str(row.get("filename") or ""))
-    model = build_domain_model(profile, analysis_id, project_id=stem or None)
-    entity_row, selected, resolution_error = _domain_behavior_lookup(model, entity, behavior)
-    warnings: list[dict[str, str]] = []
-    if fallback_id:
-        warnings.append({"code": "profile-fallback", "message": "Behavior metadata reused a same-file structure analysis profile."})
-    if resolution_error == "unknown-entity":
-        warnings.append({"code": "unknown-entity", "message": f"Entity {entity!r} is not present in the saved domain model."})
-    elif resolution_error == "unknown-behavior":
-        warnings.append({"code": "unknown-behavior", "message": f"Behavior {behavior!r} is not present on entity {entity!r}."})
-
-    definition = None
-    if selected:
-        definition = {
-            "entity": entity_row.get("name") if entity_row else entity,
-            "name": selected.get("name"),
-            "signature": selected.get("signature") or selected.get("name"),
-            "owner": selected.get("owner"),
-            "file": _relative_usage_file(selected.get("source_file")),
-            "line": selected.get("definition_line"),
-            "lookup_key": selected.get("lookup_key"),
-            "behavior_key": selected.get("behavior_key"),
-            "has_source_identity": bool(selected.get("has_source_identity")),
-            "usage_available": bool(selected.get("usage_available")),
-        }
-
-    usages: list[dict[str, Any]] = []
-    collection = f"sym_{stem or 'unnamed'}"
-    index_available = False
-    if selected and not resolution_error and selected.get("usage_available"):
-        try:
-            from inspection.service import inspection_service, sym_collection_for
-
-            collection = sym_collection_for(stem)
-            service = inspection_service()
-            projects = service.list_projects()
-            index_available = any(str(item.get("collection") or "") == collection for item in projects)
-            if not index_available:
-                warnings.append({"code": "unavailable-index", "message": "No verified reference index is available for this saved analysis."})
-            else:
-                lookup_key = str(selected.get("lookup_key") or "")
-                resolved = service.resolve_symbol(collection, lookup_key) if lookup_key else []
-                if not resolved:
-                    warnings.append({"code": "behavior-not-indexed", "message": "The behavior has source metadata but no matching indexed symbol."})
-                else:
-                    for caller in service.find_references(collection, lookup_key):
-                        ref = caller.get("ref") if isinstance(caller, dict) else {}
-                        file_name = _relative_usage_file((ref or {}).get("file"))
-                        line = (ref or {}).get("line")
-                        if not file_name or not isinstance(line, int):
-                            continue
-                        usages.append({
-                            "file": file_name,
-                            "line": line,
-                            "location": f"{file_name}:{line}",
-                            "usage_kind": str((ref or {}).get("kind") or "reference"),
-                            "caller_class": caller.get("owner") or None,
-                            "caller_method": caller.get("name") or None,
-                            "caller_fqn": caller.get("fqn") or None,
-                        })
-        except Exception as exc:  # noqa: BLE001 — graph reads are honest degradation
-            warnings.append({"code": "unavailable-index", "message": f"Verified usage index could not be read: {str(exc)[:180]}"})
-    elif selected and not selected.get("has_source_identity"):
-        warnings.append({"code": "no-source-identity", "message": "No verified usage data is available because this synthesized behavior has no indexed source symbol."})
-
-    usages.sort(key=lambda item: (
-        str(item.get("file") or ""),
-        int(item.get("line") or 0),
-        str(item.get("usage_kind") or ""),
-        str(item.get("caller_class") or ""),
-        str(item.get("caller_method") or ""),
-    ))
-    total = len(usages)
-    page = usages[offset : offset + limit]
-    next_offset = offset + len(page) if offset + len(page) < total else None
-    if next_offset is not None:
-        warnings.append({"code": "truncated", "message": "More verified usage locations are available."})
-    return {
-        "success": True,
-        "analysis_id": analysis_id,
-        "entity": entity_row.get("name") if entity_row else entity,
-        "behavior": definition,
-        "definition": definition,
-        "usages": page,
-        "total": total,
-        "offset": offset,
-        "limit": limit,
-        "has_more": next_offset is not None,
-        "next_offset": next_offset,
-        "index": {"available": index_available, "collection": collection},
-        "warnings": warnings,
-    }
-
-
-@app.post(
-    "/analysis/{analysis_id}/domain-model/enrich",
-    tags=["Analysis"],
-    summary="Enrich Domain Entity Model",
-    description=(
-        "Explicitly asks the configured LLM to enrich a deterministic entity "
-        "model with bounded descriptions, behaviors, or ambiguous relationship "
-        "labels. Authoritative schema and key metadata are never overwritten; "
-        "errors return the deterministic model with warnings."
-    ),
-)
-def enrich_domain_model_endpoint(analysis_id: str):
-    try:
-        from analysis.analysis_store import analysis_store
-
-        row = analysis_store.get(analysis_id)
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Get failed: {exc}") from exc
-    if row is None:
-        raise HTTPException(status_code=404, detail="Analysis not found")
-    from analysis.analysis_service import project_stem
-    from agent.domain_model import build_domain_model, enrich_domain_model, profile_for_saved_analysis
-
-    profile, fallback_id = profile_for_saved_analysis(row, analysis_store)
-    project_id = project_stem(str(row.get("filename") or ""))
-    deterministic = build_domain_model(profile, analysis_id, project_id=project_id or None)
-    if fallback_id:
-        deterministic.setdefault("warnings", []).append({
-            "code": "profile-fallback",
-            "message": "This saved code-index run had no profile; reused authoritative metadata from a same-file structure analysis.",
-        })
-        deterministic.setdefault("source", {})["profile_analysis_id"] = fallback_id
-    try:
-        enriched = enrich_domain_model(deterministic, profile)
-        return enriched
-    except Exception as exc:  # enrichment is explicitly optional
-        degraded = dict(deterministic)
-        degraded["status"] = "degraded"
-        degraded["warnings"] = list(degraded.get("warnings") or []) + [
-            {"code": "enrichment-failed", "message": str(exc)[:300]}
-        ]
-        return degraded
-
-
 @app.delete(
     "/analysis/{analysis_id}",
     tags=["Analysis"],
@@ -2830,249 +2225,6 @@ def delete_analysis(analysis_id: str):
     if not deleted:
         raise HTTPException(status_code=404, detail="Analysis not found")
     return {"success": True}
-
-
-@app.get(
-    "/analysis/{analysis_id}/domain-concepts",
-    tags=["Domain Concepts"],
-    summary="Browse Saved Analysis Domain Concepts",
-    description=(
-        "Returns the bounded, read-only canonical domain concepts associated "
-        "with a saved analysis. Search and type filters are project-scoped."
-    ),
-)
-def analysis_domain_concepts(
-    analysis_id: str,
-    search: str = Query("", max_length=200),
-    concept_type: str | None = Query(None, max_length=80),
-    type_filter: str | None = Query(None, alias="type", max_length=80),
-    offset: int = Query(0, ge=0, le=100000),
-    limit: int = Query(50, ge=1, le=_DOMAIN_CONCEPT_LIMIT),
-):
-    source, project_id, _filename = _analysis_domain_source(analysis_id)
-    from projects.domain.store import concept_store
-
-    search = search.strip()
-    concept_type = concept_type or type_filter
-    concept_type = concept_type.strip() if isinstance(concept_type, str) else None
-    warnings: list[str] = []
-    try:
-        total = (
-            concept_store.count_concepts(
-                project_id, search=search or None, concept_type=concept_type or None
-            )
-            if hasattr(concept_store, "count_concepts")
-            else len(concept_store.list_concepts(project_id, limit=10000))
-        )
-        try:
-            rows = concept_store.list_concepts(
-                project_id,
-                limit=limit,
-                search=search or None,
-                concept_type=concept_type or None,
-                offset=offset,
-            )
-        except TypeError:
-            # Keep endpoint seams easy to fake in hermetic tests and compatible
-            # with older store adapters while the canonical store evolves.
-            all_rows = list(concept_store.list_concepts(project_id, limit=10000) or [])
-            needle = search.casefold()
-            filtered_rows = [
-                row
-                for row in all_rows
-                if (not needle or needle in " ".join(
-                    str(row.get(key) or "")
-                    for key in ("identity_key", "canonical_name", "qualified_name", "normalized_name")
-                ).casefold())
-                and (not concept_type or str(row.get("concept_type") or "") == concept_type)
-            ]
-            rows = filtered_rows[offset : offset + limit]
-            total = len(filtered_rows)
-        items = [_public_domain_concept(dict(row), concept_store) for row in rows]
-        if hasattr(concept_store, "relationships_for"):
-            for item in items:
-                if item.get("id"):
-                    item["relationship_count"] = len(
-                        concept_store.relationships_for(
-                            project_id, concept_id=str(item["id"]), limit=5000
-                        )
-                        or []
-                    )
-    except Exception as exc:  # noqa: BLE001 — browsing must not expose internals
-        raise HTTPException(status_code=500, detail=f"Domain concepts unavailable: {str(exc)[:200]}") from exc
-    if offset + len(items) < total:
-        warnings.append("more concepts available")
-    return {
-        "success": True,
-        "source": source,
-        "items": items,
-        "total": int(total),
-        "offset": offset,
-        "limit": limit,
-        "warnings": warnings,
-    }
-
-
-@app.get(
-    "/analysis/{analysis_id}/domain-context",
-    tags=["Domain Concepts"],
-    summary="Get Bounded Expanded Domain Context",
-    description=(
-        "Recognizes a query or expands one saved-analysis concept through its "
-        "verified one-hop relationship neighborhood. Output is bounded and "
-        "contains no raw source code."
-    ),
-)
-def analysis_domain_context(
-    analysis_id: str,
-    query: str = Query("", max_length=500),
-    concept_id: str | None = Query(None, max_length=200),
-):
-    source, project_id, _filename = _analysis_domain_source(analysis_id)
-    query = query.strip()
-    concept_id = concept_id.strip() if isinstance(concept_id, str) else None
-    if not query and not concept_id:
-        raise HTTPException(status_code=400, detail="Missing query or concept_id")
-    payload = _expanded_domain_payload(
-        project_id,
-        query=query or None,
-        concept_id=concept_id or None,
-        source=source,
-    )
-    saved_context = _saved_analysis_context(analysis_id, project_id)
-    if saved_context:
-        payload["analysis_context"] = saved_context
-    return payload
-
-
-def _read_domain_dictionary(
-    *, search: str, offset: int, limit: int
-) -> tuple[list[dict[str, Any]], int, list[str]]:
-    from rag.domain_dictionary import DICTIONARY_PATH
-
-    warnings: list[str] = []
-    rows: list[dict[str, Any]] = []
-    try:
-        with DICTIONARY_PATH.open("r", encoding="utf-8") as handle:
-            for line_number, raw in enumerate(handle, 1):
-                line = raw.strip()
-                if not line:
-                    continue
-                term, separator, count = line.partition("\t")
-                if not separator or not term.strip():
-                    warnings.append(f"ignored malformed dictionary line {line_number}")
-                    continue
-                try:
-                    count_value = int(count.strip())
-                except (TypeError, ValueError):
-                    warnings.append(f"ignored malformed dictionary count at line {line_number}")
-                    continue
-                rows.append({"term": term.strip()[:200], "count": max(0, count_value)})
-    except OSError:
-        warnings.append("domain dictionary unavailable")
-    needle = search.casefold()
-    if needle:
-        rows = [row for row in rows if needle in row["term"].casefold()]
-    rows.sort(key=lambda row: row["term"])
-    return rows[offset : offset + limit], len(rows), warnings[:20]
-
-
-@app.get(
-    "/domain/dictionary",
-    tags=["Domain Concepts"],
-    summary="Browse Global Domain Dictionary",
-    description="Returns the generated global term-frequency dictionary used by typo correction.",
-)
-def domain_dictionary(
-    search: str = Query("", max_length=200),
-    offset: int = Query(0, ge=0, le=100000),
-    limit: int = Query(50, ge=1, le=_DOMAIN_CONCEPT_LIMIT),
-):
-    items, total, warnings = _read_domain_dictionary(
-        search=search.strip(), offset=offset, limit=limit
-    )
-    return {
-        "success": True,
-        "scope": "global",
-        "source": "domain_dictionary.txt",
-        "items": items,
-        "total": total,
-        "offset": offset,
-        "limit": limit,
-        "warnings": warnings,
-    }
-
-
-@app.get(
-    "/domain/recognize",
-    tags=["Domain Concepts"],
-    summary="Recognize Domain Concepts in a Query",
-    description=(
-        "Maps a free-form query onto a project's indexed domain concepts "
-        "(exact/alias/identity matches plus a bounded semantic search). "
-        "Returns recognized/ambiguous/rejected hints with verified related "
-        "facts. The raw query text is never persisted or logged; any reported "
-        "matched alias carries the canonical store's own stored spelling."
-    ),
-)
-def domain_recognize(
-    query: str = "",
-    project_id: str = "",
-    type_hint: str | None = None,
-    fuzzy: bool = False,
-):
-    project_id = project_id.strip() if isinstance(project_id, str) else ""
-    if not project_id:
-        raise HTTPException(status_code=400, detail="Missing project_id")
-    try:
-        from projects.domain.recognizer import recognize
-
-        result = recognize(
-            str(query or ""),
-            project_id,
-            type_hint=(
-                type_hint.strip()
-                if isinstance(type_hint, str) and type_hint.strip()
-                else None
-            ),
-            fuzzy=bool(fuzzy),
-        )
-    except Exception as exc:  # noqa: BLE001 — recognition stays total over HTTP
-        return {"success": False, "error": f"Recognition failed: {exc}"[:300]}
-    return {
-        "success": True,
-        "result": {
-            "recognized": list(result.recognized),
-            "ambiguous": list(result.ambiguous),
-            "rejected": list(result.rejected),
-            "relationships": list(result.relationships),
-            "degraded": bool(result.degraded),
-            "error": result.error,
-            "query_note": result.query_note,
-        },
-    }
-
-
-@app.post(
-    "/domain/reconcile",
-    tags=["Domain Concepts"],
-    summary="Rebuild a Project's Domain Concept Index",
-    description=(
-        "Full rebuild of one project's domain concept index from its retained "
-        "or HTTP-prepared workspace: clears index state (before the purge so "
-        "unchanged rows are re-embedded), re-extracts + upserts concepts, "
-        "removes canonical concepts absent from the fresh extraction, then "
-        "purges and re-mirrors the Qdrant collection. Never raises; failures "
-        "are reported with success:false."
-    ),
-)
-def domain_reconcile(body: dict):
-    filename = (body.get("filename") or "") if isinstance(body, dict) else ""
-    if not isinstance(filename, str) or not filename.strip():
-        raise HTTPException(status_code=400, detail="Missing filename")
-    from analysis.analysis_service import reconcile_domain_index
-
-    return reconcile_domain_index(filename.strip())
 
 
 @app.get(

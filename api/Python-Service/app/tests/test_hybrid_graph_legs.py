@@ -88,13 +88,20 @@ class FakeStore:
         self.sym_edges: list[dict] = []
         self.fail = False
 
-    def add_calls_edge(self, src, tgt, collection):
-        self.calls_edges.append({"src": src, "tgt": tgt, "collection": collection})
+    def add_calls_edge(self, src, tgt, collection, node_collection=None):
+        """``node_collection`` is the collection both endpoints live in (the
+        edge's own collection unless given; legacy edges carry none)."""
+        self.calls_edges.append({"src": src, "tgt": tgt, "collection": collection,
+                                 "node_collection": node_collection or collection})
 
-    def add_knowledge_edge(self, chunk_id, knowledge_id):
-        self.knowledge_edges.append((chunk_id, knowledge_id))
+    def add_knowledge_edge(self, chunk_id, knowledge_id, collection="knowledge_snapshot_a",
+                           code_collection="snapshot_a"):
+        """``collection`` is the edge's (and knowledge node's) collection; None
+        models an edge written before edges carried one."""
+        self.knowledge_edges.append((chunk_id, knowledge_id, collection,
+                                     code_collection, collection))
 
-    def add_sym_node(self, kind, name, fqn, file="", line=None, collection="sym_A"):
+    def add_sym_node(self, kind, name, fqn, file="", line=None, collection="sym_snapshot_a"):
         node_id = f"sym:{kind}:{fqn}"
         self.sym_nodes[node_id] = {
             "id": node_id, "kind": kind, "name": name, "fqn": fqn,
@@ -117,7 +124,7 @@ class FakeStore:
             return self._q_has_knowledge(p)
         if "CALLS" in cypher:
             return self._q_calls(p)
-        if "PhpSymbol" in cypher:
+        if ":Symbol" in cypher:
             return self._q_sym(p)
         return []
 
@@ -128,9 +135,11 @@ class FakeStore:
         for e in self.calls_edges:
             if e["src"] not in ids and e["tgt"] not in ids:
                 continue
-            # Edge is scoped out only when a collection is requested and the
-            # edge names a different one; legacy (None) edges always match.
-            if collection and e["collection"] is not None and e["collection"] != collection:
+            # Like the Cypher: the neighbour node must be in the searched
+            # collection, and a collection-carrying edge must name it.
+            if not collection or e["node_collection"] != collection:
+                continue
+            if e["collection"] is not None and e["collection"] != collection:
                 continue
             src, tgt = (e["src"], e["tgt"]) if e["src"] in ids else (e["tgt"], e["src"])
             out.append({"src": src, "tgt": tgt, "rel": "CALLS", "collection": e["collection"]})
@@ -139,10 +148,14 @@ class FakeStore:
     def _q_has_knowledge(self, p):
         ids = set(p.get("ids") or [])
         out = []
-        for chunk_id, knowledge_id in self.knowledge_edges:
-            if chunk_id in ids:
+        for chunk_id, knowledge_id, edge_col, code_col, kn_col in self.knowledge_edges:
+            # Like the Cypher: the edge carries the pair's knowledge collection
+            # and the far node belongs to the counterpart collection.
+            if edge_col is None or edge_col != p.get("knowledge"):
+                continue
+            if chunk_id in ids and kn_col == p.get("counterpart"):
                 out.append({"src": chunk_id, "tgt": knowledge_id, "rel": "HAS_KNOWLEDGE"})
-            elif knowledge_id in ids:
+            elif knowledge_id in ids and code_col == p.get("counterpart"):
                 out.append({"src": knowledge_id, "tgt": chunk_id, "rel": "HAS_KNOWLEDGE"})
         return out
 
@@ -221,8 +234,12 @@ def _retrieve(monkeypatch, qdrant, store, *, sym_exists=None, **kwargs):
     monkeypatch.setattr(lli.CodePropertyGraph, "_get_graph_store", lambda self: store)
     monkeypatch.setattr(lli, "record_retrieval_trace",
                         lambda trace_id, trace: traces.append(trace))
+    # Every revision in these tests is ready for retrieval.
+    monkeypatch.setattr("telemetry.registry.default_registry",
+                        lambda: SimpleNamespace(is_ready_collection=lambda _name: True))
+    monkeypatch.setattr(lli.settings, "embedding_provider", "openAICompatible", raising=False)
     if sym_exists is not None:
-        monkeypatch.setattr(lli, "sym_collection_exists", lambda stem: sym_exists)
+        monkeypatch.setattr(lli, "sym_collection_exists", lambda collection: sym_exists)
     out = lli.CodePropertyGraph().hybrid_retrieve(**kwargs)
     return out, (traces[-1] if traces else {})
 
@@ -265,19 +282,19 @@ class TestDefaultLegacy:
                        code="function charge() {}")
         nbr = _payload("code:Helper", name="helper", class_fqn="App\\Service",
                        code="function helper() {}")
-        store.add_calls_edge("code:Service", "code:Helper", "chunk_code_A")
+        store.add_calls_edge("code:Service", "code:Helper", "snapshot_a")
         qdrant = FakeQdrant()
-        qdrant.add_point("chunk_code_A", src)
-        qdrant.add_point("chunk_code_A", nbr)
-        qdrant.set_hits("chunk_code_A", [("code:Service", 0.9)])
+        qdrant.add_point("snapshot_a", src)
+        qdrant.add_point("snapshot_a", nbr)
+        qdrant.set_hits("snapshot_a", [("code:Service", 0.9)])
 
         default_out, default_trace = _retrieve(
             monkeypatch, qdrant, store,
-            query="charge?", collection_name="chunk_code_A", graph_legs=None,
+            query="charge?", collection_name="snapshot_a", graph_legs=None,
         )
         explicit_out, _ = _retrieve(
             monkeypatch, qdrant, store,
-            query="charge?", collection_name="chunk_code_A", graph_legs=["calls"],
+            query="charge?", collection_name="snapshot_a", graph_legs=["calls"],
         )
 
         assert default_out == explicit_out
@@ -288,7 +305,7 @@ class TestDefaultLegacy:
         # graph neighbours carry a stable graph_key identity (merge key when a
         # payload has no qdrant node_id).
         assert by_node["code:Helper"]["payload"]["graph_key"] == (
-            "calls|chunk_code_A|code:Helper"
+            "calls|snapshot_a|code:Helper"
         )
         # graph neighbours rank just below the weakest vector hit
         assert by_node["code:Helper"]["score"] == 0.89
@@ -298,14 +315,14 @@ class TestDefaultLegacy:
         src = _payload("code:Service", name="charge", class_fqn="App\\Service", code="x")
         store.add_knowledge_edge("code:Service", "kn:route:checkout")
         qdrant = FakeQdrant()
-        qdrant.add_point("chunk_code_A", src)
-        qdrant.add_point("proj_knowledge_A", _payload(
+        qdrant.add_point("snapshot_a", src)
+        qdrant.add_point("knowledge_snapshot_a", _payload(
             "kn:route:checkout", name="route:checkout", file="routes.php"))
-        qdrant.set_hits("chunk_code_A", [("code:Service", 0.9)])
+        qdrant.set_hits("snapshot_a", [("code:Service", 0.9)])
 
         out, trace = _retrieve(
             monkeypatch, qdrant, store,
-            query="charge?", collection_name="chunk_code_A",
+            query="charge?", collection_name="snapshot_a",
         )
         by_node = _by_node(out["results"])
         assert "kn:route:checkout" not in by_node
@@ -314,12 +331,12 @@ class TestDefaultLegacy:
 
     def test_unknown_leg_name_fails_fast(self, monkeypatch):
         qdrant = FakeQdrant()
-        qdrant.add_point("chunk_code_A", _payload("code:S"))
-        qdrant.set_hits("chunk_code_A", [("code:S", 0.9)])
+        qdrant.add_point("snapshot_a", _payload("code:S"))
+        qdrant.set_hits("snapshot_a", [("code:S", 0.9)])
         try:
             _retrieve(
                 monkeypatch, qdrant, FakeStore(),
-                query="q", collection_name="chunk_code_A", graph_legs=["bogus"],
+                query="q", collection_name="snapshot_a", graph_legs=["bogus"],
             )
         except ValueError as exc:
             assert "bogus" in str(exc)
@@ -335,15 +352,15 @@ class TestScopedCalls:
         store = FakeStore()
         src = _payload("code:S", name="charge", class_fqn="App\\S", code="a")
         nbr = _payload("code:T", name="target", class_fqn="App\\S", code="b")
-        store.add_calls_edge("code:S", "code:T", "chunk_code_A")
+        store.add_calls_edge("code:S", "code:T", "snapshot_a")
         qdrant = FakeQdrant()
-        qdrant.add_point("chunk_code_A", src)
-        qdrant.add_point("chunk_code_A", nbr)
-        qdrant.set_hits("chunk_code_A", [("code:S", 0.9)])
+        qdrant.add_point("snapshot_a", src)
+        qdrant.add_point("snapshot_a", nbr)
+        qdrant.set_hits("snapshot_a", [("code:S", 0.9)])
 
         out, _ = _retrieve(
             monkeypatch, qdrant, store,
-            query="q", collection_name="chunk_code_A",
+            query="q", collection_name="snapshot_a",
         )
         assert "code:T" in _by_node(out["results"])
 
@@ -353,33 +370,33 @@ class TestScopedCalls:
         store = FakeStore()
         src = _payload("code:S", name="charge", class_fqn="App\\S", code="a")
         foreign = _payload("code:X", name="other", class_fqn="App\\S", code="c")
-        store.add_calls_edge("code:S", "code:X", "chunk_code_B")
+        store.add_calls_edge("code:S", "code:X", "snapshot_b")
         qdrant = FakeQdrant()
-        qdrant.add_point("chunk_code_A", src)
-        qdrant.add_point("chunk_code_B", src)
-        qdrant.add_point("chunk_code_B", foreign)
-        qdrant.set_hits("chunk_code_A", [("code:S", 0.9)])
+        qdrant.add_point("snapshot_a", src)
+        qdrant.add_point("snapshot_b", src)
+        qdrant.add_point("snapshot_b", foreign)
+        qdrant.set_hits("snapshot_a", [("code:S", 0.9)])
 
         out, trace = _retrieve(
             monkeypatch, qdrant, store,
-            query="q", collection_name="chunk_code_A",
+            query="q", collection_name="snapshot_a",
         )
         assert "code:X" not in _by_node(out["results"])
         assert trace["graph_neighbor_count"] == 0
 
-    def test_legacy_collectionless_edge_still_returned(self, monkeypatch):
+    def test_collectionless_edge_between_nodes_of_the_collection_returned(self, monkeypatch):
         store = FakeStore()
         src = _payload("code:S", name="charge", class_fqn="App\\S", code="a")
         legacy = _payload("code:L", name="legacy", class_fqn="App\\S", code="b")
-        store.add_calls_edge("code:S", "code:L", None)
+        store.add_calls_edge("code:S", "code:L", None, node_collection="snapshot_a")
         qdrant = FakeQdrant()
-        qdrant.add_point("chunk_code_A", src)
-        qdrant.add_point("chunk_code_A", legacy)
-        qdrant.set_hits("chunk_code_A", [("code:S", 0.9)])
+        qdrant.add_point("snapshot_a", src)
+        qdrant.add_point("snapshot_a", legacy)
+        qdrant.set_hits("snapshot_a", [("code:S", 0.9)])
 
         out, _ = _retrieve(
             monkeypatch, qdrant, store,
-            query="q", collection_name="chunk_code_A",
+            query="q", collection_name="snapshot_a",
         )
         assert "code:L" in _by_node(out["results"])
 
@@ -400,21 +417,21 @@ class TestJoinSibling:
                       file="routes.php", class_fqn="kn:route:A")
         store.add_knowledge_edge("code:S", "kn:route:checkout")
         qdrant = FakeQdrant()
-        qdrant.add_point("chunk_code_A", src)
-        qdrant.add_point("proj_knowledge_A", kn)
-        qdrant.set_hits("chunk_code_A", [("code:S", 0.9)])
-        qdrant.set_hits("proj_knowledge_A", [("kn:route:checkout", 0.8)])
+        qdrant.add_point("snapshot_a", src)
+        qdrant.add_point("knowledge_snapshot_a", kn)
+        qdrant.set_hits("snapshot_a", [("code:S", 0.9)])
+        qdrant.set_hits("knowledge_snapshot_a", [("kn:route:checkout", 0.8)])
         return store, qdrant
 
     def test_default_joins_knowledge_sibling(self, monkeypatch):
         store, qdrant = self._world()
         out, _ = _retrieve(
             monkeypatch, qdrant, store,
-            query="checkout?", collection_name="chunk_code_A",
+            query="checkout?", collection_name="snapshot_a",
             graph_legs=["calls", "has_knowledge"],
         )
         assert out["searched_collections"] == [
-            "chunk_code_A", "proj_knowledge_A"
+            "snapshot_a", "knowledge_snapshot_a"
         ]
         assert "kn:route:checkout" in _by_node(out["results"])
 
@@ -423,13 +440,13 @@ class TestJoinSibling:
         store, qdrant = self._world()
         out, _ = _retrieve(
             monkeypatch, qdrant, store,
-            query="checkout?", collection_name="chunk_code_A",
+            query="checkout?", collection_name="snapshot_a",
             graph_legs=["calls", "has_knowledge"],
             join_sibling=False,
         )
         # One distinct vector collection searched — the sibling is searched by
         # its own separate plan call instead of being double-scanned here.
-        assert out["searched_collections"] == ["chunk_code_A"]
+        assert out["searched_collections"] == ["snapshot_a"]
         # The sibling's knowledge point is still reachable through the
         # HAS_KNOWLEDGE leg (graph rehydration) — but only as a via_graph row,
         # never as a duplicate vector hit from a second vector search.
@@ -452,19 +469,19 @@ class TestHasKnowledgeLeg:
                       file="routes.php", class_fqn="kn:route:A")
         store.add_knowledge_edge("code:Service", "kn:route:checkout")
         qdrant = FakeQdrant()
-        qdrant.add_point("chunk_code_A", src)
-        qdrant.add_point("proj_knowledge_A", kn)
-        qdrant.set_hits("chunk_code_A", [("code:Service", 0.9)])
+        qdrant.add_point("snapshot_a", src)
+        qdrant.add_point("knowledge_snapshot_a", kn)
+        qdrant.set_hits("snapshot_a", [("code:Service", 0.9)])
 
         out, trace = _retrieve(
             monkeypatch, qdrant, store,
-            query="checkout wiring?", collection_name="chunk_code_A",
+            query="checkout wiring?", collection_name="snapshot_a",
             graph_legs=["has_knowledge"],
         )
         result = _by_node(out["results"])["kn:route:checkout"]
         assert result["via_graph"] is True
         assert result["graph_leg"] == "has_knowledge"
-        assert result["collection"] == "proj_knowledge_A"
+        assert result["collection"] == "knowledge_snapshot_a"
         assert result["payload"]["name"] == "route:checkout"
         assert trace["has_knowledge_count"] == 1
 
@@ -475,32 +492,53 @@ class TestHasKnowledgeLeg:
         src = _payload("code:Service", name="charge", class_fqn="App\\Service", code="a")
         store.add_knowledge_edge("code:Service", "kn:route:checkout")
         qdrant = FakeQdrant()
-        qdrant.add_point("proj_knowledge_A", kn)
-        qdrant.add_point("chunk_code_A", src)
-        qdrant.set_hits("proj_knowledge_A", [("kn:route:checkout", 0.9)])
+        qdrant.add_point("knowledge_snapshot_a", kn)
+        qdrant.add_point("snapshot_a", src)
+        qdrant.set_hits("knowledge_snapshot_a", [("kn:route:checkout", 0.9)])
 
         out, trace = _retrieve(
             monkeypatch, qdrant, store,
-            query="checkout wiring?", collection_name="proj_knowledge_A",
+            query="checkout wiring?", collection_name="knowledge_snapshot_a",
             graph_legs=["has_knowledge"],
         )
         result = _by_node(out["results"])["code:Service"]
         assert result["via_graph"] is True
         assert result["graph_leg"] == "has_knowledge"
-        assert result["collection"] == "chunk_code_A"
+        assert result["collection"] == "snapshot_a"
         assert trace["has_knowledge_count"] == 1
+
+    def test_legacy_knowledge_edge_without_collection_is_not_read(self, monkeypatch):
+        # project-scoped-graph-identity clause 11: only edges written for the
+        # pair's knowledge collection count.
+        store = FakeStore()
+        src = _payload("code:Service", name="charge", class_fqn="App\\Service", code="a")
+        kn = _payload("kn:route:checkout", name="route:checkout", file="routes.php")
+        store.add_knowledge_edge("code:Service", "kn:route:checkout", collection=None,
+                                 code_collection="chunk_code_A")
+        qdrant = FakeQdrant()
+        qdrant.add_point("chunk_code_A", src)
+        qdrant.add_point("proj_knowledge_A", kn)
+        qdrant.set_hits("chunk_code_A", [("code:Service", 0.9)])
+
+        out, trace = _retrieve(
+            monkeypatch, qdrant, store,
+            query="checkout wiring?", collection_name="chunk_code_A",
+            graph_legs=["has_knowledge"],
+        )
+        assert "kn:route:checkout" not in _by_node(out["results"])
+        assert trace["has_knowledge_count"] == 0
 
     def test_code_without_knowledge_sibling_skips_leg(self, monkeypatch):
         store = FakeStore()
         src = _payload("code:S", name="charge", class_fqn="App\\S", code="a")
         store.add_knowledge_edge("code:S", "kn:x")
         qdrant = FakeQdrant()
-        qdrant.add_point("chunk_code_A", src)
-        qdrant.set_hits("chunk_code_A", [("code:S", 0.9)])
+        qdrant.add_point("snapshot_a", src)
+        qdrant.set_hits("snapshot_a", [("code:S", 0.9)])
 
         out, trace = _retrieve(
             monkeypatch, qdrant, store,
-            query="q", collection_name="chunk_code_A",
+            query="q", collection_name="snapshot_a",
             graph_legs=["has_knowledge"],
         )
         assert "kn:x" not in _by_node(out["results"])
@@ -530,12 +568,12 @@ class TestSymLeg:
         hit = _payload("code:Invoice", name="Invoice", class_fqn="App\\Pay\\Invoice",
                        file="/p/Invoice.php", code="class Invoice {}")
         qdrant = FakeQdrant()
-        qdrant.add_point("chunk_code_A", hit)
-        qdrant.set_hits("chunk_code_A", [("code:Invoice", 0.9)])
+        qdrant.add_point("snapshot_a", hit)
+        qdrant.set_hits("snapshot_a", [("code:Invoice", 0.9)])
 
         out, trace = _retrieve(
             monkeypatch, qdrant, store,
-            query="invoice?", collection_name="chunk_code_A", graph_legs=["sym"],
+            query="invoice?", collection_name="snapshot_a", graph_legs=["sym"],
             sym_exists=True,
         )
         sym_results = [r for r in out["results"] if r.get("graph_leg") == "sym"]
@@ -547,7 +585,7 @@ class TestSymLeg:
             assert payload["graph_sym"] is True
             assert payload["via_graph"] is True
             assert "code" not in payload
-            assert payload["collection"] == "sym_A"
+            assert payload["collection"] == "sym_snapshot_a"
             assert payload["fqn"] and payload["file"] is not None
             # Sym rows are Neo4j-only (no node_id); the graph_key is the stable
             # cross-call identity the answer-path merge dedupes on.
@@ -566,12 +604,12 @@ class TestSymLeg:
             store.add_sym_edge(bus, target, rel="REFERENCES", rel_kind="method_call")
         hit = _payload("code:Bus", name="Bus", class_fqn="App\\Bus", code="class Bus {}")
         qdrant = FakeQdrant()
-        qdrant.add_point("chunk_code_A", hit)
-        qdrant.set_hits("chunk_code_A", [("code:Bus", 0.9)])
+        qdrant.add_point("snapshot_a", hit)
+        qdrant.set_hits("snapshot_a", [("code:Bus", 0.9)])
 
         out, trace = _retrieve(
             monkeypatch, qdrant, store,
-            query="bus?", collection_name="chunk_code_A", graph_legs=["sym"],
+            query="bus?", collection_name="snapshot_a", graph_legs=["sym"],
             sym_exists=True,
         )
         sym_results = [r for r in out["results"] if r.get("graph_leg") == "sym"]
@@ -582,12 +620,12 @@ class TestSymLeg:
         store = FakeStore()
         hit = _payload("code:Invoice", name="Invoice", class_fqn="App\\Pay\\Invoice", code="x")
         qdrant = FakeQdrant()
-        qdrant.add_point("chunk_code_A", hit)
-        qdrant.set_hits("chunk_code_A", [("code:Invoice", 0.9)])
+        qdrant.add_point("snapshot_a", hit)
+        qdrant.set_hits("snapshot_a", [("code:Invoice", 0.9)])
 
         out, trace = _retrieve(
             monkeypatch, qdrant, store,
-            query="invoice?", collection_name="chunk_code_A", graph_legs=["sym"],
+            query="invoice?", collection_name="snapshot_a", graph_legs=["sym"],
             sym_exists=False,
         )
         assert all(r.get("graph_leg") != "sym" for r in out["results"])
@@ -598,12 +636,12 @@ class TestSymLeg:
         store.add_sym_node("class", "Other", "App\\Other", file="/p/O.php", line=1)
         hit = _payload("code:Invoice", name="Invoice", class_fqn="App\\Pay\\Invoice", code="x")
         qdrant = FakeQdrant()
-        qdrant.add_point("chunk_code_A", hit)
-        qdrant.set_hits("chunk_code_A", [("code:Invoice", 0.9)])
+        qdrant.add_point("snapshot_a", hit)
+        qdrant.set_hits("snapshot_a", [("code:Invoice", 0.9)])
 
         out, trace = _retrieve(
             monkeypatch, qdrant, store,
-            query="invoice?", collection_name="chunk_code_A", graph_legs=["sym"],
+            query="invoice?", collection_name="snapshot_a", graph_legs=["sym"],
             sym_exists=True,
         )
         assert all(r.get("graph_leg") != "sym" for r in out["results"])
@@ -618,18 +656,18 @@ class TestMergeRanking:
         store = FakeStore()
         src = _payload("code:S", name="charge", class_fqn="App\\S", code="a")
         shared = _payload("code:K", name="payment", class_fqn="App\\S", code="b")
-        store.add_calls_edge("code:S", "code:K", "chunk_code_A")
+        store.add_calls_edge("code:S", "code:K", "snapshot_a")
         # Same linked node reachable through both the CALLS and knowledge legs.
         store.add_knowledge_edge("code:S", "code:K")
         qdrant = FakeQdrant()
-        qdrant.add_point("chunk_code_A", src)
-        qdrant.add_point("chunk_code_A", shared)
-        qdrant.add_point("proj_knowledge_A", dict(shared))
-        qdrant.set_hits("chunk_code_A", [("code:S", 0.9)])
+        qdrant.add_point("snapshot_a", src)
+        qdrant.add_point("snapshot_a", shared)
+        qdrant.add_point("knowledge_snapshot_a", dict(shared))
+        qdrant.set_hits("snapshot_a", [("code:S", 0.9)])
 
         out, trace = _retrieve(
             monkeypatch, qdrant, store,
-            query="q", collection_name="chunk_code_A",
+            query="q", collection_name="snapshot_a",
             graph_legs=["calls", "has_knowledge"],
         )
         by_node = _by_node(out["results"])
@@ -643,7 +681,7 @@ class TestMergeRanking:
         store = FakeStore()
         src = _payload("code:Bus", name="Bus", class_fqn="App\\Bus", code="class Bus {}")
         nbr = _payload("code:Wheel", name="Wheel", class_fqn="App\\Bus", code="b")
-        store.add_calls_edge("code:Bus", "code:Wheel", "chunk_code_A")
+        store.add_calls_edge("code:Bus", "code:Wheel", "snapshot_a")
         store.add_sym_node("class", "Bus", "App\\Bus", file="/p/Bus.php", line=1)
         bus = "sym:class:App\\Bus"
         store.add_sym_node("interface", "Drivable", "App\\Contracts\\Drivable",
@@ -651,13 +689,13 @@ class TestMergeRanking:
         drivable = "sym:interface:App\\Contracts\\Drivable"
         store.add_sym_edge(bus, drivable, rel="DECLARES", rel_kind="implements")
         qdrant = FakeQdrant()
-        qdrant.add_point("chunk_code_A", src)
-        qdrant.add_point("chunk_code_A", nbr)
-        qdrant.set_hits("chunk_code_A", [("code:Bus", 0.9)])
+        qdrant.add_point("snapshot_a", src)
+        qdrant.add_point("snapshot_a", nbr)
+        qdrant.set_hits("snapshot_a", [("code:Bus", 0.9)])
 
         out, trace = _retrieve(
             monkeypatch, qdrant, store,
-            query="bus?", collection_name="chunk_code_A",
+            query="bus?", collection_name="snapshot_a",
             graph_legs=["calls", "sym"], sym_exists=True,
         )
         graph_results = [r for r in out["results"] if r.get("via_graph")]
@@ -673,8 +711,8 @@ class TestGuards:
     def test_store_absent_keeps_vector_only(self, monkeypatch):
         qdrant = FakeQdrant()
         hit = _payload("code:S", name="charge", class_fqn="App\\S", code="a")
-        qdrant.add_point("chunk_code_A", hit)
-        qdrant.set_hits("chunk_code_A", [("code:S", 0.9)])
+        qdrant.add_point("snapshot_a", hit)
+        qdrant.set_hits("snapshot_a", [("code:S", 0.9)])
 
         def _fail_if_called(stem):
             raise AssertionError("sym probe must not run without a store")
@@ -682,7 +720,7 @@ class TestGuards:
         monkeypatch.setattr(lli, "sym_collection_exists", _fail_if_called)
         out, trace = _retrieve(
             monkeypatch, qdrant, None,
-            query="q", collection_name="chunk_code_A",
+            query="q", collection_name="snapshot_a",
             graph_legs=["calls", "has_knowledge", "sym"],
         )
         assert out["results"] and all(not r.get("via_graph") for r in out["results"])
@@ -694,12 +732,12 @@ class TestGuards:
         store.fail = True
         qdrant = FakeQdrant()
         hit = _payload("code:S", name="charge", class_fqn="App\\S", code="a")
-        qdrant.add_point("chunk_code_A", hit)
-        qdrant.set_hits("chunk_code_A", [("code:S", 0.9)])
+        qdrant.add_point("snapshot_a", hit)
+        qdrant.set_hits("snapshot_a", [("code:S", 0.9)])
 
         out, trace = _retrieve(
             monkeypatch, qdrant, store,
-            query="q", collection_name="chunk_code_A",
+            query="q", collection_name="snapshot_a",
         )
         assert out["results"] and all(not r.get("via_graph") for r in out["results"])
         assert trace["graph_neighbor_count"] == 0

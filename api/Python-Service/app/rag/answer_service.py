@@ -8,8 +8,16 @@ serialization, and SSE framing.
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable, Iterator
 from typing import Any
+
+from guardrails.injection import flag_instructions
+from guardrails.secrets import GuardrailError, Redaction, notice as secret_notice, redact_or_block
+
+
+def _notice_markdown(notice: str) -> str:
+    return f"> ⚠️ {notice}\n\n"
 
 
 class InvalidAnswerRequest(ValueError):
@@ -23,7 +31,6 @@ class AnswerService:
         answer_context: Callable[[dict, str, str | None], tuple[list, list, Any]],
         resolve_profile: Callable[[dict, str], dict | None],
         inspect_context: Callable[[list, dict], str | None],
-        domain_context: Callable[[list, dict], str | None],
         resolve_preview_mode: Callable[[dict], str],
         report_stream_error: Callable[[Exception], None],
         rule_context: Callable[[dict, str], tuple[str | None, list[dict]]] | None = None,
@@ -31,13 +38,12 @@ class AnswerService:
         self._answer_context = answer_context
         self._resolve_profile = resolve_profile
         self._inspect_context = inspect_context
-        self._domain_context = domain_context
         self._resolve_preview_mode = resolve_preview_mode
         self._report_stream_error = report_stream_error
         self._rule_context = rule_context
 
     def answer(self, body: dict, trace_id: str | None = None, owner: str | None = None) -> dict:
-        query = self._query(body)
+        body, query, redaction = self._guarded(body)
         blocked = self._consent_block(body)
         if blocked is not None:
             response = self._response([], blocked, "off")
@@ -45,7 +51,10 @@ class AnswerService:
                             remote_source_blocked=True)
             return response
         doc_chunks = self._doc_chunks(body)
-        results, contexts, extra_context, rule_sources = self._ground(body, query, trace_id)
+        history = self._history(body, owner)
+        from agent_tools.conversations import retrieval_query
+        results, contexts, extra_context, rule_sources = self._ground(
+            body, query, trace_id, retrieval_query(query, history), history)
         preview_mode = self._resolve_preview_mode(body)
         preview_only = preview_mode == "gate" and body.get("preview") is True
 
@@ -72,20 +81,30 @@ class AnswerService:
         if generated.get("paused"):
             response["paused"] = True
             response["approval"] = generated.get("approval")
+        if not preview_only and not generated.get("paused"):
+            from agent_tools.conversations import remember
+            remember(owner, body.get("conversation_id"), query, response.get("answer"))
         response["business_rules"] = rule_sources
         response["tool_calls"] = generated.get("tool_calls") or []
         response["tools"] = tools
         response["revision"] = body.get("resolved_revision")
+        guard = self._guardrails(redaction, results)
+        response["guardrails"] = guard
+        if guard["notice"] and response.get("answer"):
+            response["answer"] = _notice_markdown(guard["notice"]) + response["answer"]
         return response
 
     def stream(self, body: dict, trace_id: str | None = None, owner: str | None = None) -> Iterator[str]:
-        query = self._query(body)
+        body, query, redaction = self._guarded(body)
         blocked = self._consent_block(body)
         if blocked is not None:
             yield f"data: {json.dumps({'type': 'done', **blocked, 'matches': [], 'business_rules': [], 'remote_source_blocked': True})}\n\n"
             return
         doc_chunks = self._doc_chunks(body)
-        results, contexts, extra_context, rule_sources = self._ground(body, query, trace_id)
+        history = self._history(body, owner)
+        from agent_tools.conversations import remember, retrieval_query
+        results, contexts, extra_context, rule_sources = self._ground(
+            body, query, trace_id, retrieval_query(query, history), history)
         preview_mode = self._resolve_preview_mode(body)
         preview_only = preview_mode == "gate" and body.get("preview") is True
         profile = self._resolve_profile(body, query)
@@ -93,6 +112,13 @@ class AnswerService:
         from rag.answer import generate_answer_stream
 
         tool_context, tools = self._tools(body)
+        guard = self._guardrails(redaction, results)
+        notice = _notice_markdown(guard["notice"]) if guard["notice"] else ""
+        if guard["notice"] or guard["flagged_sources"]:
+            yield f"data: {json.dumps({'type': 'guardrail', **guard})}\n\n"
+        if notice:
+            # Shown first in any client, which appends deltas; ``done.answer`` repeats it.
+            yield f"data: {json.dumps({'type': 'delta', 'text': notice})}\n\n"
         try:
             for event in generate_answer_stream(
                 query,
@@ -111,11 +137,16 @@ class AnswerService:
                 run_meta=self._run_meta(body, results, rule_sources, tools, owner, trace_id),
             ):
                 if event.get("type") == "done":
+                    if notice and event.get("answer"):
+                        event["answer"] = notice + event["answer"]
+                    event["guardrails"] = guard
                     event["matches"] = self._matches(results, body.get("runtime_symbol_metrics"))
                     event["business_rules"] = rule_sources
                     event["tools"] = tools
                     # The revision that answered, so the chat can label it and pin follow-ups to it.
                     event["revision"] = body.get("resolved_revision")
+                    if not preview_only and not event.get("paused"):
+                        remember(owner, body.get("conversation_id"), query, event.get("answer"))
                 yield f"data: {json.dumps(event)}\n\n"
         except Exception as exc:  # noqa: BLE001 — preserve SSE error contract
             self._report_stream_error(exc)
@@ -127,7 +158,7 @@ class AnswerService:
 
         ``trace_id`` lets the agent add its tool calls to this answer's retrieval trace.
         """
-        return {"owner": owner, "trace_id": trace_id, "extras": {
+        return {"owner": owner, "trace_id": trace_id, "conversation_id": body.get("conversation_id"), "extras": {
             "matches": self._matches(results, body.get("runtime_symbol_metrics")),
             "business_rules": rule_sources, "tools": tools, "revision": body.get("resolved_revision")}}
 
@@ -181,6 +212,31 @@ class AnswerService:
             self._report_stream_error(exc)
             return None, {"available": False, "code": "error", "reason": "Code tools could not start."}
 
+    def _guarded(self, body: dict) -> tuple[dict, str, Redaction]:
+        """``(body, query, redaction)`` with secrets removed before retrieval or any model call.
+
+        Every downstream callback reads the returned body, so the raw query never reaches the
+        embedding provider, the model or the tools (prompt guardrails spec clause 1).
+        """
+        query = self._query(body)
+        try:
+            redaction = redact_or_block(query)
+        except GuardrailError as exc:
+            raise InvalidAnswerRequest(str(exc)) from exc
+        if redaction.redacted:
+            body = {**body, "query": redaction.text}
+        return body, redaction.text, redaction
+
+    @staticmethod
+    def _guardrails(redaction: Redaction, results: list) -> dict:
+        flagged = []
+        for index, result in enumerate(results):
+            payload = result.get("payload") or {}
+            patterns = flag_instructions(str(payload.get("code") or ""))
+            if patterns:
+                flagged.append({"index": index, "file": payload.get("file") or "", "patterns": patterns})
+        return {"redactions": redaction.summary(), "notice": secret_notice(redaction), "flagged_sources": flagged}
+
     def _query(self, body: dict) -> str:
         query = body.get("query", "")
         if not query or not isinstance(query, str):
@@ -194,21 +250,37 @@ class AnswerService:
             return None
         return [value for value in values if isinstance(value, str) and value.strip()]
 
-    def _ground(self, body: dict, query: str, trace_id: str | None) -> tuple[list, list, Any, list[dict]]:
-        results, contexts, extra_context = self._answer_context(body, query, trace_id)
+    @staticmethod
+    def _history(body: dict, owner: str | None) -> list[dict[str, str]]:
+        """The earlier turns of this chat, for a follow-up; empty without a conversation id or a signed-in owner."""
+        from agent_tools.conversations import ConversationStore
+
+        try:
+            return ConversationStore().history(owner, body.get("conversation_id"))
+        except Exception as exc:  # noqa: BLE001 — memory is an enhancement
+            logging.getLogger(__name__).warning("Conversation memory unavailable: %s", type(exc).__name__)
+            return []
+
+    def _ground(self, body: dict, query: str, trace_id: str | None, retrieval_query: str | None = None,
+                history: list[dict[str, str]] | None = None) -> tuple[list, list, Any, list[dict]]:
+        results, contexts, extra_context = self._answer_context(body, retrieval_query or query, trace_id)
         rule_text, rule_sources = None, []
         if self._rule_context is not None:
             try:
                 rule_text, rule_sources = self._rule_context(body, query)
             except Exception as exc:  # noqa: BLE001 — business rules are optional grounding
                 self._report_stream_error(exc)
-        for enrichment in (self._inspect_context(results, body), self._domain_context(results, body), rule_text):
+        for enrichment in (self._inspect_context(results, body), rule_text):
             if enrichment:
                 extra_context = (
                     f"{extra_context}\n\n{enrichment}"
                     if isinstance(extra_context, str) and extra_context.strip()
                     else enrichment
                 )
+        if history:
+            from agent_tools.conversations import with_history
+
+            extra_context = with_history(extra_context if isinstance(extra_context, str) else None, history)
         return results, contexts, extra_context, rule_sources
 
     @staticmethod
@@ -257,6 +329,10 @@ class AnswerService:
                 },
                 "score": result.get("score", 0.0),
             }
+            flags = flag_instructions(str(payload.get("code") or ""))
+            if flags:
+                # Instruction-like text in repository content is shown, never silently trusted.
+                match["injection_flags"] = flags
             if symbol_id:
                 match["symbol_id"] = symbol_id
                 metric = runtime_metrics.get(symbol_id)

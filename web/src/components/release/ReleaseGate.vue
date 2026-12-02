@@ -1,0 +1,233 @@
+<script setup lang="ts">
+/**
+ * Release gate for the selected candidate commit (@.archcore/release/release-readiness-gate.spec.md).
+ * Reads the outcome a CI job enforces, lets an operator accept findings that need acceptance and record
+ * the commit an environment runs. The service decides; a block cannot be accepted here.
+ */
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { makeRequest } from '../../ui/makeRequest';
+import {
+  acceptanceBody, gatePath, groupFindings, outcomeView, shouldPoll, type Gate, type GateFinding,
+} from '../../utils/releaseGate';
+
+const props = defineProps<{ projectId: string; candidateCommit: string }>();
+
+const environment = ref('production');
+const candidate = ref(props.candidateCommit);
+const baseline = ref('');
+const gate = ref<Gate | null>(null);
+const busy = ref(false);
+const error = ref('');
+const notice = ref('');
+const drafts = reactive<Record<string, { reason: string; days: number; open: boolean }>>({});
+const recordCommit = ref('');
+let timer: ReturnType<typeof setTimeout> | null = null;
+
+// The gate the user last read for this project, so coming back to the tab (or reloading) shows it again instead of an empty form.
+// Reading is idempotent: it finds the regression check that already exists for the pair.
+const rememberKey = () => `releaseGate:${props.projectId}`;
+const remember = () => {
+  try { sessionStorage.setItem(rememberKey(), JSON.stringify({ candidate: candidate.value, environment: environment.value, baseline: baseline.value })); } catch { /* optional */ }
+};
+onMounted(() => {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(rememberKey()) || 'null');
+    if (!saved || typeof saved.candidate !== 'string' || !saved.candidate) return;
+    candidate.value = saved.candidate;
+    environment.value = typeof saved.environment === 'string' ? saved.environment : environment.value;
+    baseline.value = typeof saved.baseline === 'string' ? saved.baseline : '';
+    void read(true);
+  } catch { /* nothing remembered */ }
+});
+
+watch(() => props.candidateCommit, (value) => { candidate.value = value; gate.value = null; });
+watch(() => props.projectId, () => { gate.value = null; });
+onBeforeUnmount(() => { if (timer) clearTimeout(timer); });
+
+const view = computed(() => (gate.value ? outcomeView(gate.value) : null));
+const groups = computed(() => groupFindings(gate.value?.findings ?? []));
+const TONE: Record<string, string> = {
+  good: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200', warn: 'border-amber-500/40 bg-amber-500/10 text-amber-200',
+  bad: 'border-rose-500/40 bg-rose-500/10 text-rose-200', unknown: 'border-slate-600 bg-slate-800/60 text-slate-200',
+};
+const STATUS: Record<string, string> = {
+  passed: 'text-emerald-300', failed: 'text-rose-300', skipped: 'text-slate-400', unavailable: 'text-amber-300',
+};
+const SOURCE: Record<string, string> = { request: 'named in this request', recorded: 'recorded by an operator', deployment: 'running in the environment' };
+const short = (sha?: string | null) => (sha ? sha.slice(0, 12) : '—');
+const draftFor = (finding: GateFinding) => (drafts[finding.finding_id] ??= { reason: '', days: 14, open: false });
+
+async function detail(response: Response, fallback: string) {
+  const data = await response.json().catch(() => ({}));
+  return typeof data.detail === 'string' ? data.detail : typeof data.error === 'string' ? data.error : fallback;
+}
+
+async function read(quiet = false) {
+  if (timer) { clearTimeout(timer); timer = null; }
+  let path: string;
+  try {
+    path = gatePath(props.projectId, { candidate: candidate.value, environment: environment.value, baseline: baseline.value });
+  } catch (exc: any) { error.value = exc.message; return; }
+  if (!quiet) { busy.value = true; error.value = ''; notice.value = ''; }
+  try {
+    const response = await makeRequest(path);
+    if (!response.ok) { error.value = await detail(response, 'The release gate is unavailable.'); return; }
+    gate.value = await response.json();
+    remember();
+    if (gate.value && shouldPoll(gate.value)) timer = setTimeout(() => void read(true), 5000);
+  } catch {
+    error.value = 'The release gate is unavailable.';
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function accept(finding: GateFinding) {
+  if (!gate.value?.check_id) return;
+  const draft = draftFor(finding);
+  let body;
+  try { body = acceptanceBody(gate.value.check_id, finding.finding_id, draft.reason, Number(draft.days)); }
+  catch (exc: any) { error.value = exc.message; return; }
+  busy.value = true; error.value = '';
+  try {
+    const response = await makeRequest(`/api/release/projects/${encodeURIComponent(props.projectId)}/acceptances`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    if (!response.ok) { error.value = await detail(response, 'The finding could not be accepted.'); return; }
+    delete drafts[finding.finding_id];
+    notice.value = 'Accepted. The gate below is read again.';
+  } finally {
+    busy.value = false;
+  }
+  await read(true);
+}
+
+async function recordBaseline() {
+  const commit = recordCommit.value.trim();
+  busy.value = true; error.value = ''; notice.value = '';
+  try {
+    const response = await makeRequest(
+      `/api/release/projects/${encodeURIComponent(props.projectId)}/baselines/${encodeURIComponent(environment.value.trim())}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ commit_sha: commit }),
+      });
+    if (!response.ok) { error.value = await detail(response, 'The baseline could not be recorded.'); return; }
+    notice.value = `Recorded ${short(commit)} as the commit running in ${environment.value.trim()}.`;
+    recordCommit.value = '';
+  } finally {
+    busy.value = false;
+  }
+  if (gate.value) await read(true);
+}
+</script>
+
+<template>
+  <section class="rounded-2xl border border-slate-800 bg-slate-900/65 p-5 sm:p-6" aria-label="Release gate">
+    <h3 class="text-lg font-semibold">Release gate</h3>
+    <p class="mt-1 text-xs text-slate-500">
+      May this commit replace what runs in an environment? The answer is built from the regression check between the deployed
+      commit and this one. A CI job reads the same answer; only confirmed contract breaks and new Semgrep findings of blocking
+      severity block a release.
+    </p>
+
+    <form class="mt-4 grid gap-3 sm:grid-cols-[10rem_1fr_1fr_auto] sm:items-end" @submit.prevent="read()">
+      <label class="text-xs text-slate-400">Environment
+        <input v-model="environment" class="mt-1.5 min-h-10 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm" maxlength="64" required />
+      </label>
+      <label class="min-w-0 text-xs text-slate-400">Candidate commit
+        <input v-model="candidate" class="mt-1.5 min-h-10 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 font-mono text-sm" spellcheck="false" required />
+      </label>
+      <label class="min-w-0 text-xs text-slate-400">Baseline commit (optional)
+        <input v-model="baseline" class="mt-1.5 min-h-10 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 font-mono text-sm"
+               spellcheck="false" placeholder="Recorded or running commit" />
+      </label>
+      <button type="submit" class="min-h-10 rounded-lg bg-indigo-500 px-4 text-sm font-medium text-white disabled:opacity-50"
+              :disabled="busy || !projectId">{{ busy ? 'Reading…' : 'Read gate' }}</button>
+    </form>
+    <p v-if="error" class="mt-3 text-sm text-rose-300" role="alert">{{ error }}</p>
+    <p v-if="notice" class="mt-3 text-sm text-emerald-300" role="status">{{ notice }}</p>
+
+    <template v-if="gate && view">
+      <div class="mt-5 rounded-xl border p-4" :class="TONE[view.tone]" role="status">
+        <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <span class="text-base font-semibold">{{ view.label }}</span>
+          <span class="font-mono text-xs opacity-80">{{ gate.outcome }} · {{ gate.reason }}</span>
+        </div>
+        <p class="mt-1 text-sm">{{ view.detail }}</p>
+        <p v-if="gate.message && gate.outcome === 'incomplete'" class="mt-1 text-xs opacity-80">{{ gate.message }}</p>
+        <p v-if="gate.deployed_commits?.length" class="mt-1 font-mono text-xs opacity-80">Running: {{ gate.deployed_commits.map(short).join(', ') }}</p>
+      </div>
+
+      <dl class="mt-3 grid gap-x-6 gap-y-1 text-xs text-slate-400 sm:grid-cols-2">
+        <div><dt class="inline">Baseline: </dt><dd class="inline font-mono text-slate-200">{{ short(gate.baseline?.commit_sha) }}</dd>
+          <span v-if="gate.baseline"> ({{ SOURCE[gate.baseline.source] }}<template v-if="gate.baseline.recorded_by"> by {{ gate.baseline.recorded_by }}</template>)</span></div>
+        <div><dt class="inline">Candidate: </dt><dd class="inline font-mono text-slate-200">{{ short(gate.candidate?.commit_sha) }}</dd></div>
+        <div v-if="gate.check_id" class="min-w-0"><dt class="inline">Regression check: </dt><dd class="inline break-all font-mono text-slate-200">{{ gate.check_id }}</dd></div>
+        <div v-if="gate.policy_version"><dt class="inline">Policy: </dt><dd class="inline text-slate-200">v{{ gate.policy_version }}</dd></div>
+      </dl>
+
+      <h4 class="mt-6 text-sm font-semibold">Checks</h4>
+      <ul class="mt-2 divide-y divide-slate-800 rounded-lg border border-slate-800 text-xs">
+        <li v-for="check in gate.checks" :key="check.name" class="flex flex-wrap gap-x-3 gap-y-1 px-3 py-2">
+          <span class="w-24 font-mono text-slate-300">{{ check.name }}</span>
+          <span class="w-20 font-medium" :class="STATUS[check.status]">{{ check.status }}</span>
+          <span class="min-w-0 flex-1 text-slate-400">{{ check.reason }}</span>
+        </li>
+      </ul>
+
+      <template v-for="section in ([
+        ['Blocks this release', groups.blocks, 'Fix these; a blocking finding cannot be accepted.'],
+        ['Needs acceptance', groups.pending, 'An operator may accept each with a reason. The acceptance holds for this check only and expires.'],
+        ['Accepted', groups.accepted, ''],
+        ['Advisory', groups.advisory, 'Model judgments, Sentry history and uncovered code: they inform, never decide.'],
+      ] as const)" :key="section[0]">
+        <template v-if="section[1].length">
+          <h4 class="mt-6 text-sm font-semibold">{{ section[0] }} ({{ section[1].length }})</h4>
+          <p v-if="section[2]" class="mt-1 text-xs text-slate-500">{{ section[2] }}</p>
+          <ul class="mt-2 space-y-2">
+            <li v-for="finding in section[1]" :key="finding.finding_id" class="rounded-lg border border-slate-800 p-3 text-xs">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="rounded-full bg-slate-800 px-2 py-0.5 text-slate-300">{{ finding.category.replace(/_/g, ' ') }}</span>
+                <span class="text-slate-400">{{ finding.severity }} · {{ finding.confidence }}</span>
+              </div>
+              <p class="mt-1.5 break-words text-sm text-slate-200">{{ finding.summary }}</p>
+              <details v-if="finding.evidence.length" class="mt-1">
+                <summary class="cursor-pointer text-slate-400">Evidence</summary>
+                <pre class="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-slate-950/70 p-2 font-mono text-[11px] text-slate-300">{{ JSON.stringify(finding.evidence, null, 2) }}</pre>
+              </details>
+              <p v-if="finding.acceptance" class="mt-1.5 text-emerald-300">
+                Accepted by {{ finding.acceptance.user }} until {{ new Date(finding.acceptance.expires_at).toLocaleDateString() }}: {{ finding.acceptance.reason }}
+              </p>
+              <template v-else-if="finding.effect === 'needs_acceptance'">
+                <button v-if="!draftFor(finding).open" type="button" class="mt-2 min-h-9 rounded-lg border border-slate-700 px-3 text-xs"
+                        @click="draftFor(finding).open = true">Accept…</button>
+                <form v-else class="mt-2 grid gap-2 sm:grid-cols-[1fr_6rem_auto] sm:items-end" @submit.prevent="accept(finding)">
+                  <label class="text-slate-400">Reason
+                    <input v-model="draftFor(finding).reason" maxlength="500" required class="mt-1 min-h-9 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 text-sm" />
+                  </label>
+                  <label class="text-slate-400">Days
+                    <input v-model.number="draftFor(finding).days" type="number" min="1" max="90" required class="mt-1 min-h-9 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 text-sm" />
+                  </label>
+                  <button type="submit" class="min-h-9 rounded-lg bg-amber-500/90 px-3 text-xs font-medium text-slate-950 disabled:opacity-50" :disabled="busy">Accept finding</button>
+                </form>
+              </template>
+            </li>
+          </ul>
+        </template>
+      </template>
+    </template>
+
+    <details class="mt-6 rounded-lg border border-slate-800 p-3 text-xs">
+      <summary class="cursor-pointer text-sm font-semibold text-slate-200">Record the commit running in {{ environment || 'an environment' }}</summary>
+      <p class="mt-2 text-slate-500">
+        Operators record which commit runs in an environment when the runtime monitor cannot tell, or reports more than one.
+        A recorded commit is used as the baseline until a newer one is recorded.
+      </p>
+      <form class="mt-3 flex flex-wrap items-end gap-2" @submit.prevent="recordBaseline">
+        <label class="min-w-0 flex-1 text-slate-400">Deployed commit
+          <input v-model="recordCommit" spellcheck="false" required class="mt-1 min-h-9 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 font-mono text-sm" />
+        </label>
+        <button type="submit" class="min-h-9 rounded-lg border border-slate-700 px-3 disabled:opacity-50" :disabled="busy || !projectId">Record baseline</button>
+      </form>
+    </details>
+  </section>
+</template>

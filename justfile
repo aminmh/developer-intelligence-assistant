@@ -148,6 +148,16 @@ php-otel-install *args:
 php-otel-index *args:
     @bash "{{root_dir}}/scripts/index-php-source-snapshot.sh" "$@"
 
+# Index every new commit of a checkout in the background (Git hooks), so API consumers hear about changes.
+# Usage: just install-index-hook ~/Projects/my-api my-api [--force] [--configure-credentials]
+[positional-arguments]
+install-index-hook path project_id *flags:
+    @bash "{{root_dir}}/scripts/index-hook.sh" install "$@"
+
+# Remove the hooks that `just install-index-hook` wrote (other hooks are left alone).
+uninstall-index-hook path:
+    @bash "{{root_dir}}/scripts/index-hook.sh" uninstall "{{path}}"
+
 # Remove indexed revisions of a Runtime project, keeping the newest ready one. Pass --help for options.
 [positional-arguments]
 php-otel-prune *args:
@@ -328,7 +338,7 @@ _ensure-runtime-helper:
     helper_state="$(curl -fsS -m 1 "$helper_url" 2>/dev/null || true)"
     api_version="$(printf '%s' "$helper_state" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("api_version", 0))' 2>/dev/null || true)"
     helper_bind="$(printf '%s' "$helper_state" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("helper_bind", ""))' 2>/dev/null || true)"
-    if [[ "$api_version" == "29" && "$helper_bind" == "0.0.0.0" ]]; then
+    if [[ "$api_version" == "43" && "$helper_bind" == "0.0.0.0" ]]; then
       echo "runtime setup helper already running (API v${api_version})"
       exit 0
     fi
@@ -368,3 +378,11 @@ _stop-runtime-helper:
       kill -TERM "$pid" 2>/dev/null || true
     fi
     rm -f "$helper_pid_file"
+
+# Serve only the IDE API (/api/ide/*) on 127.0.0.1:3080 for an HTTPS tunnel; everything else answers 404.
+ide-gateway port="3080":
+    @IDE_GATEWAY_PORT={{port}} node "{{web_dir}}/scripts/ide-gateway.mjs"
+
+# Publish the IDE gateway through your own frp server (see deploy/frp/), instead of a Cloudflare quick tunnel.
+ide-tunnel-frp port="3080":
+    @bash "{{root_dir}}/scripts/ide-tunnel-frp.sh" "{{port}}"

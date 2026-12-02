@@ -17,6 +17,7 @@ Read the [user guide](https://aminmh.github.io/developer-intelligence-assistant/
 - [Features](#features-implemented)
 - [Front-End Assistant](#front-end-assistant)
 - [Code Quality and analyzers](#code-quality-assessment)
+- [Release gate](#release-gate)
 - [Runtime telemetry and PHP packages](#runtime-telemetry)
 - [Architecture](#architecture)
 - [Configuration](#configuration)
@@ -38,14 +39,21 @@ The examples below show the frontend with a fictional project and simulated serv
 
 The local installer supports macOS and Ubuntu/Debian. It requires Docker, Ollama, and other host
 tools; allow at least 40 GiB of free disk space, four Docker CPUs, and 8 GiB of Docker memory
-(16 GiB for analyzers). See the [installation guide](docs/installation.md) for the complete
+See the [installation guide](docs/installation.md) for the complete
 requirements, supported versions, configuration, credentials, and recovery instructions.
 
 **Local embedding resources.** The default Ollama `bge-m3` model uses about 1.2 GB of disk
 space. Budget about 4 GiB of available host RAM for one embedding worker, separate from Docker's
 memory allocation. This is a planning estimate; peak usage depends on input length and concurrency.
-A GPU is optional. For the standard setup with a remote chat model, 16 GiB of total host RAM is a
-starting point to test. Allow more memory if you also run the chat model or analyzers locally.
+A GPU is optional. Allow more memory if you also run the chat model or analyzers locally.
+
+**Measured footprint with hosted models.** With hosted embedding and chat models, the stack uses
+about 1.7 GiB of Docker memory when idle. While indexing a 14,000-chunk PHP project it peaked at about
+3 GiB, including Keycloak and the web app. Indexing runs the PHP language server inside the API
+container, so the API is limited to 1.5 GiB. Neo4j uses a 384 MiB heap and a 256 MiB page cache
+within its 1 GiB limit. Budget memory for your own project's containers too; they used another
+1.2–1.6 GiB in this measurement. A machine with 8 GB of RAM can run the application if Docker gets
+4 GiB. 16 GB is recommended. The installer still checks for 8 GiB of Docker memory and Ollama.
 
 ### AI-assisted installation
 
@@ -106,6 +114,17 @@ Code is indexed into Qdrant *and* a Neo4j property graph. Retrieval does a vecto
 walks the graph to pull callee/caller neighbours of the top hits, merges and reranks. If the graph
 is unavailable it degrades to vector-only search.
 
+### Change impact analysis
+See what a change affects before you make it. Give the symbols you plan to change, a unified diff,
+or an older revision to compare against, and the assistant walks the indexed symbol graph upstream:
+callers, references, implementations, callers through subclasses that inherit the method, and calls
+seen at runtime. The report lists each affected symbol with its distance from the change and the
+producer of the edge (SCIP, language server, parser, or runtime), the routes that reach it, and the
+tests that cover it. Coverage is reported as partial when a limit stops the walk or when language-server
+or SCIP indexing did not finish. The model uses it through the read-only `code_impact` tool; the same
+report is available from `POST /api/code/impact`. Business-rule impact checks also review rules linked
+to code up to two calls away from the change. Diff and revision comparisons need revisions with a commit.
+
 ### Intent & entity extraction
 Before answering, an LLM extracts structured intent and entities (file, class, method, error code,
 framework) via Instructor + Pydantic (`app/intent.py`), used to filter retrieval and enrich the prompt.
@@ -161,23 +180,72 @@ Explore Angular, React, and Vue projects alongside their back-end APIs:
 - **Conformance and impact:** compare front-end calls and back-end routes with a contract, review live route and status-code observations, and see which front-end code a contract change affects.
 - **Code generation:** generate TypeScript models, Angular services, React hooks, Vue composables, and mock handlers from a contract.
 - **Live browser views:** inspect reported screen views and related requests when browser telemetry is configured; the supplied relay is available for Laravel.
+- **API change alerts in VS Code:** see the next section.
 
 To get started, upload or sync and index a front-end project in **Knowledge Base**, add and attach its
 API contract under **API contracts**, then open **UI map** or the contract's checks and generation panels.
 Static analysis depends on what the index can resolve. Runtime contract checks compare observed routes
 and status codes; they do not compare response bodies.
 
+### API change alerts in VS Code
+
+When the back end changes an API, the front-end developers who use it find out right away, in their editor, even on another network.
+
+- **What counts as a change:**
+  - **Contract changes:** a field, type, required parameter or operation changes in the OpenAPI file.
+  - **Code changes behind an unchanged contract:** the changed code is followed through the code graph, and through identifiers it shares with route handlers, to the endpoints that use it. An AI model then reads the diff and each endpoint's contract, and says what changes for consumers. AI findings are warnings, never errors. Without a model, the affected endpoints are still listed.
+- **Who changed what, where, when:** every alert names the author, branch, commit and time.
+- **In the editor** (`ide/vscode/`): a notification, an **API changes** panel, a warning on each line of front-end code that calls the changed endpoint, and quick fixes to see the change, acknowledge it, or regenerate the typed client.
+- **Both directions:** back-end developers hear when a front-end commit calls something the contract lacks, relies on a deprecated operation, or stops using one.
+- **Contract behind the code:** when back-end code changes but the contract doesn't, the back-end developer is told too ("your code changed; the contract was not updated"), and **Propose contract update** asks the AI for the matching OpenAPI fragment to review. Nothing is written for you.
+- **Drafts:** saving an uncommitted contract change shows its author what it would break. **Warn consumers** shares it as a draft alert, which closes when the change is committed.
+- **Automatic:** `just install-index-hook <checkout> <project-id>` indexes each commit in the background. A GitLab push webhook can do the same for the whole team.
+- **Contracts generated by a library** (Nelmio, L5-Swagger, FastAPI, …): use a *Generated by the project's code* contract. The hook can run your generator after each clean commit and upload its output for that commit; add `--contract-cmd "bin/console nelmio:apidoc:dump --format=yaml" --contract-source "Orders API"`. Developer Assistant never runs project code.
+- **Branches:** each contract follows one branch, adopted from the first indexed commit and changeable under **API contracts**. Changes on other branches appear as "on branch X (not merged)", are never pushed, and close when merged.
+- **Freshness:** a change's details say which front-end commit its call sites come from and flag it when your checkout is elsewhere. Client code regenerated by the extension records its contract version, and you're offered a regeneration when the project follows a newer one.
+- **Developers outside your network:** run `just ide-gateway`, which exposes only the extension's API, behind a Cloudflare quick tunnel or your own frp server (`just ide-tunnel-frp`). Then give each developer a read-only **teammate token**.
+
+Step-by-step setup, for both the host and an outside developer: [API change alerts in VS Code](https://aminmh.github.io/developer-intelligence-assistant/api-change-alerts.html) in the user guide.
+
+### Chat conversations
+
+- **Memory:** follow-up questions use the last few questions and answers of the conversation, so "and where is it validated?" works. Memory is per signed-in user; **New conversation** starts clean.
+- **Survives a reload:** the conversation and an answer still being written come back when you reload or switch tabs.
+
+### Indexing and revisions
+
+- **Cancel:** an indexing run shows live progress and a **Cancel** button; a cancelled revision reads "Cancelled".
+- **One revision per update:** a Git webhook or hook re-indexes the project and replaces the old revision only when the new one finishes successfully. Failed or cancelled revisions that a newer revision replaced are removed automatically.
+- **Long-running work stays running** when you leave a page or reload: assessments, data deletion, the Runtime helper and embedding rebuilds report their state when you return.
+
 ### Code Quality assessment
 
 Assess a selected project revision with source analysis, semantic evidence, and optional performance
-tests. Results show coverage and limitations; optional SonarQube and Joern runs add evidence.
+tests. Results show coverage and limitations; an optional remote SonarQube run adds evidence.
 See the [Code Quality guide](docs/code-quality-overview.md) for setup, results, and data handling.
+
+- **False positives:** mark a finding with a reason, for this project or all projects. It is left out of the score from the next assessment, listed under the report for transparency, and given to the AI as context for later assessments. **Unmark** reverses it.
+- **Suggest fix:** ask the AI for a proposed fix for one finding. Nothing is applied for you.
+- **Make plan:** the AI orders the whole report's findings into an improvement plan, leaving out false positives. A plan made before a later mark says so and can be remade.
+- **Report tabs:** *Coverage and diagnostics*, *Improvement plan* and *Findings and evidence*.
+
+### Release gate
+
+One answer a CI job can enforce: may this commit replace what runs in an environment? The gate compares the deployed commit (named, recorded by an operator, or the one the runtime monitor sees running) with the candidate, reads the regression check between them, and answers `pass`, `conditional`, `block` or `incomplete`.
+
+- **Only confirmed findings block:** a breaking change to a provided API contract, or a new Semgrep finding of severity ERROR, HIGH or CRITICAL. A differing replayed route or a risky contract change needs an operator's acceptance; model judgments, Sentry history and uncovered code are advisory.
+- **Never a silent pass:** a missing baseline, an unindexed commit, a failed check or unavailable evidence reads `incomplete` with its reason.
+- **In the app:** **Code Quality → Regression → Release gate** reads the gate, lets operators accept findings with a reason and an expiry, and records the commit an environment runs.
+- **In CI, in one step:** `uses: aminmh/developer-intelligence-assistant/ide/ci/release-gate@release.1.0` on GitHub Actions, or the `.dia-release-gate` GitLab template. Set the address and a project **CI token**; the project, commit and environment come from the CI run, and the outcome appears as a commit status. A second step after the deploy records what now runs, so nobody records baselines by hand. See `ide/ci/release-gate/README.md`.
+- **Ready before CI asks:** when a commit is indexed, a regression check starts against each environment's recorded baseline. An acceptance carries to later candidates with the same evidence against the same baseline, until it expires.
+- **For agents and other CI:** `GET /api/ide/projects/<project>/release-gate?candidate=<sha>&environment=<env>` with an IDE token. Only an operator's personal token may start a missing regression check; no token can accept findings.
+
+Step-by-step setup with a CI script: [Release gate](https://aminmh.github.io/developer-intelligence-assistant/release-gate.html) (user guide).
 
 ### Analyzer worker and remote SonarQube
 
-Optional SonarQube and Joern analysis runs in an isolated worker. Developer Mode supports a remote
-worker over mutual TLS with explicit project consent; SonarQube source upload requires separate consent.
-Production Mode uses the deployment-local worker. See the [analyzer and Git source guide](docs/analyzer-worker-and-git-source.md)
+Optional SonarQube analysis runs in an isolated remote worker over mutual TLS with explicit project
+consent; SonarQube source upload requires separate consent. There is no local worker. See the [analyzer and Git source guide](docs/analyzer-worker-and-git-source.md)
 for certificates, deployment, Git synchronization, and webhook setup.
 
 ### Configurable settings
@@ -369,6 +437,9 @@ api/                # Python service + in-image PHP CLI, shared docker-compose, 
   Python-Service/php/lsp/   # Phpactor + PHPStan toolchain (LSP validation of LLM-generated PHP)
   Python-Service/scripts/  # generate_domain_dictionary.py (rebuilds the typo-correction dictionary; runs automatically after code indexing)
 web/                # Node/Express server + Vue frontend
+  scripts/ide-gateway.mjs   # Exposes only the IDE extension API outside your network
+ide/vscode/         # VS Code extension: API change alerts, drafts, regenerate-client quick fix
+deploy/frp/         # Example frps, frpc and Caddy configuration for a self-hosted tunnel
 ```
 
 ## Configuration

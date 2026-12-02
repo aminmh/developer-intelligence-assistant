@@ -96,6 +96,9 @@ if ! commit_sha="$(git -C "$repo_root" rev-parse --verify HEAD 2>/dev/null)" || 
   exit 2
 fi
 
+# Who committed it, when, and on which branch: shown with any API change it causes.
+commit_meta="$(python3 "$ROOT_DIR/scripts/commit-meta.py" "$repo_root")" || commit_meta=''
+
 default_project_id="$(basename "$target_dir" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9._-]+/-/g; s/^[^a-z0-9]+//; s/[-._]+$//')"
 valid_project_id "$default_project_id" || default_project_id='php-project'
 ui_require "$project_id" '--project-id'
@@ -152,7 +155,8 @@ if ! git -C "$repo_root" archive --format=tar "$commit_sha" \
   | python3 "$ROOT_DIR/scripts/package-git-source-zip.py" \
   | (
   cd "$ROOT_DIR/api"
-  docker compose exec -T python-api python -c "$(cat "$ROOT_DIR/scripts/upload-php-source-snapshot.py")" \
+  docker compose exec -T -e COMMIT_META="$commit_meta" python-api \
+    python -c "$(cat "$ROOT_DIR/scripts/upload-php-source-snapshot.py")" \
     "$project_id" "$commit_sha"
 ); then
   ui_error 'Source indexing did not complete successfully. Review the message above and correct the reported issue.'

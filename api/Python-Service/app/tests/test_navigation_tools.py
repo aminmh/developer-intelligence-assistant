@@ -69,7 +69,8 @@ def _output(result):
 
 def test_all_navigation_tools_are_read_only_builtins():
     assert set(TOOLS) == {"code_text_search", "code_structural_search", "code_read", "code_outline",
-                          "code_symbol_lookup", "code_stats", "code_repo_map"}
+                          "code_symbol_lookup", "code_impact", "code_stats", "code_repo_map", "evidence_files",
+                          "evidence_read"}
     assert {t.effect for t in NAVIGATION_TOOLS} == {"read_only"}
 
 
@@ -177,7 +178,10 @@ class _FakeInspection:
         self.root = root
 
     def list_projects(self):
-        return [{"collection": "sym_armaiti_api_develop", "project_id": None, "commit_sha": None}]
+        # Graphs belong to a project revision, never to the archive file name
+        # (project-scoped-graph-identity clause 14).
+        return [{"collection": "sym_armaiti_api_develop", "project_id": None, "commit_sha": None},
+                {"collection": "sym_snapshot_armaiti", "project_id": "armaiti", "commit_sha": None}]
 
     def resolve_symbol(self, collection, symbol):
         return [{"fqn": "App\\Models\\User", "kind": "class", "file": f"{self.root}/app/Models/User.php", "line": 4}]
@@ -194,11 +198,11 @@ def test_symbol_lookup_relativizes_paths_and_skips_excluded(monkeypatch, project
     import inspection.service as inspection
 
     monkeypatch.setattr(inspection, "inspection_service", lambda: _FakeInspection(project))
-    kwargs = {"filename": "armaiti-api-develop.zip"}
+    kwargs = {"filename": "armaiti-api-develop.zip", "project_id": "armaiti"}
 
     definition = _output(_run("code_symbol_lookup", {"symbol": "User"}, project, **kwargs))
     assert definition["items"] == [{"path": "app/Models/User.php", "line": 4, "kind": "class",
-                                    "symbol": "App\\Models\\User", "origin": "php-parser"}]
+                                    "symbol": "App\\Models\\User", "origin": "php-parser", "language": "php"}]
 
     refs = _output(_run("code_symbol_lookup", {"symbol": "User", "relation": "references"}, project, **kwargs))
     assert [i["path"] for i in refs["items"]] == ["app/Http/Controllers/UserController.php"]
@@ -349,3 +353,98 @@ def test_wrapper_detection_never_skips_project_folders(tmp_path, layout, expecte
     root, prefix = project_root(tmp_path)
 
     assert prefix == expected_prefix and root == tmp_path / expected_prefix if expected_prefix else root == tmp_path
+
+
+# --- code_impact (change impact analysis, spec clause 14) ------------------------------------------
+
+def test_code_impact_items_cite_path_and_line(monkeypatch, project):
+    import agent_tools.navigation as navigation
+
+    report = {"revision_id": "rev_1", "project_id": "pizza", "coverage": "complete",
+              "changed": [{"fqn": "App\\Repo::find", "path": "app/Repo.php", "line": 10}],
+              "impacted": [{"fqn": "App\\Http\\OrderController::show", "kind": "method", "path": "app/Http/OrderController.php",
+                            "line": 20, "depth": 1, "origin": "lsp", "confirmed": None, "test": False,
+                            "edge": {"path": "app/Http/OrderController.php", "line": 22}},
+                           {"fqn": "App\\Ghost::x", "kind": "method", "path": "", "line": 3, "depth": 2,
+                            "origin": "lsp", "confirmed": None, "test": False, "edge": {"path": "", "line": None}}],
+              "routes": [{"source": "static", "method": "GET", "path": "/orders/{id}", "fqn": "App\\Http\\OrderController::show",
+                          "depth": 1, "handler_path": "app/Http/OrderController.php", "handler_line": 20}],
+              "tests": [], "truncated": False, "limit_reached": None}
+    seen = {}
+
+    def fake_run(project_id, revision_id, args):
+        seen.update(project_id=project_id, revision_id=revision_id, args=args)
+        return report
+
+    monkeypatch.setattr("inspection.impact_service.run_impact", fake_run)
+    from agent_tools.types import EFFECT_READ_ONLY
+
+    definition = TOOLS["code_impact"]
+    assert definition.effect == EFFECT_READ_ONLY
+    out = _output(_run("code_impact", {"symbols": ["App\\Repo::find"]}, project, project_id="pizza", revision_id="rev_1"))
+    assert seen == {"project_id": "pizza", "revision_id": "rev_1", "args": {"symbols": ["App\\Repo::find"]}}
+    assert out["items"] == [
+        {"path": "app/Http/OrderController.php", "line": 20, "symbol": "App\\Http\\OrderController::show",
+         "kind": "method", "depth": 1, "origin": "lsp", "confirmed": None, "test": False},
+        {"path": "app/Http/OrderController.php", "line": 20, "symbol": "GET /orders/{id}", "kind": "route",
+         "depth": 1, "origin": "static", "confirmed": None, "test": False}]
+    assert out["impacted"][1]["fqn"] == "App\\Ghost::x"      # the full report stays; uncitable rows get no item
+
+
+def test_code_impact_needs_an_indexed_revision(project):
+    out = _output(_run("code_impact", {"symbols": ["X"]}, project, filename="armaiti-api-develop.zip"))
+    assert out["coverage"] == "unavailable" and out["items"] == []
+
+
+# --- regression_check (regression-check spec clause 22) --------------------------------------------
+
+def test_regression_check_cites(tmp_path):
+    from agent_tools.regression import REGRESSION_TOOLS, regression_check
+    from agent_tools.types import ToolContext
+    from regression.store import RegressionStore
+
+    store = RegressionStore(tmp_path / "r.sqlite")
+    context = ToolContext(workflow="code_refactor", project_id="pizza", revision_id="rev_b")
+    started = []
+
+    def start(project_id, base, candidate, store_):
+        started.append((project_id, base, candidate))
+        return store_.create(project_id, base, candidate)
+
+    first = regression_check({"base_revision_id": "rev_a"}, context, store=store, start=start)
+    assert first["state"] == "pending" and started == [("pizza", "rev_a", "rev_b")]
+    check_id = first["check_id"]
+    report = store.get("pizza", check_id)["report"]
+    report["symbols"] = [{"fqn": "App\\Repo::find", "path": "app/Repo.php", "line": 10, "change": "modified",
+                          "verdict": "suspected_regression", "coverage": [],
+                          "evidence": [{"reasons": [{"text": "returns null now", "path": "app/Repo.php", "line": 12}]}]}]
+    report["routes"] = [{"method": "GET", "path": "/orders/{id}", "handler_path": "app/OrderController.php",
+                         "handler_line": 20, "verdict": "suspected_regression", "depends_on": ["App\\Repo::find"]}]
+    store.save("pizza", check_id, state="done", report=report)
+    out = regression_check({"base_revision_id": "rev_a"}, context, store=store, start=start)
+    assert out["state"] == "done" and len(started) == 1
+    symbol, route = out["items"]
+    assert (symbol["path"], symbol["line"], symbol["verdict"]) == ("app/Repo.php", 10, "suspected_regression")
+    assert symbol["reasons"][0]["line"] == 12
+    assert (route["route"], route["path"], route["line"]) == ("GET /orders/{id}", "app/OrderController.php", 20)
+    assert out["counts"]["suspected_regression"] == 2 and "not proof" in out["judgment_label"]
+    assert out["characterization_tests"].startswith("Record a baseline")
+    definition = REGRESSION_TOOLS[0]
+    assert definition.effect == "read_only" and "code_refactor" in definition.workflows
+
+
+def test_regression_check_needs_a_revision_and_base(tmp_path):
+    import pytest as _pytest
+
+    from agent_tools.regression import regression_check
+    from agent_tools.types import ToolCallRejected, ToolContext
+    from regression.store import RegressionStore
+
+    store = RegressionStore(tmp_path / "r.sqlite")
+    assert regression_check({"base_revision_id": "rev_a"}, ToolContext(workflow="chat"), store=store)["state"] \
+        == "unavailable"
+    with _pytest.raises(ToolCallRejected):
+        regression_check({}, ToolContext(workflow="chat", project_id="p", revision_id="r"), store=store)
+    none = regression_check({"base_revision_id": "rev_a", "start": False},
+                            ToolContext(workflow="chat", project_id="p", revision_id="r"), store=store)
+    assert none["state"] == "none"

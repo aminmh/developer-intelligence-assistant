@@ -105,13 +105,33 @@ async def configure_git_source(project_id: str, request: Request) -> dict:
         raise HTTPException(503, "Git source configuration could not be saved.") from exc
 
 
+@git_router.post("/inspect")
+async def inspect_git_remote(request: Request) -> dict:
+    """Branches and a short summary of a repository URL, so the developer picks a branch before saving."""
+    from telemetry.git_source import GitSourceService, GitSyncError
+    _git_user(request)
+    payload = await _read_git_source_json(request)
+    token = payload.get("token")
+    try:
+        return await run_in_threadpool(GitSourceService().inspect, payload.get("repository"), token if isinstance(token, str) else None)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except GitSyncError as exc:
+        raise HTTPException(422 if exc.code in {"git_host_blocked", "git_host_unresolved", "git_credential_invalid", "git_token_required",
+                                         "git_token_rejected", "git_access_forbidden", "git_repository_not_found",
+                                         "git_ssh_key_rejected", "git_host_key_mismatch"} else 502,
+                            str(exc)) from exc
+
+
 @git_router.post("/projects/{project_id}/sync")
 async def synchronize_git_source(project_id: str, request: Request) -> dict:
     from telemetry.git_source import GitSourceService, GitSyncError
     user_id = _git_user(request)
     try:
         payload = await _read_git_source_json(request)
-        result = await run_in_threadpool(GitSourceService().synchronize, user_id, project_id, payload.get("token"))
+        pushed_by = payload.get("pushed_by") if isinstance(payload.get("pushed_by"), str) else None
+        result = await run_in_threadpool(lambda: GitSourceService().synchronize(
+            user_id, project_id, payload.get("token"), pushed_by=pushed_by))
         return result
     except GitSyncError as exc:
         raise HTTPException(422 if exc.code in {"git_source_missing", "git_credential_invalid"} else 503,
@@ -309,6 +329,48 @@ async def runtime_request_analysis(
         raise HTTPException(422, "Invalid request analysis identity") from exc
     except Exception as exc:
         raise HTTPException(503, "Request analysis is temporarily unavailable. Retry the request.") from exc
+
+
+@runtime_router.post("/projects/{project_id}/revisions/{revision_id}/requests/{trace_id}/analysis/indexes")
+async def runtime_request_index_analysis(
+    project_id: str, revision_id: str, trace_id: str, request: Request, payload: dict = Body(...),
+) -> dict:
+    authorize_internal(request)
+    try:
+        validate_project_id(project_id)
+        validate_revision_id(revision_id)
+        if not re.fullmatch(r"[0-9a-fA-F]{32}", trace_id):
+            raise ValueError("Invalid trace ID")
+        registry = get_registry()
+        snapshot = registry.get_by_revision_id(project_id, revision_id)
+        if snapshot is None:
+            raise HTTPException(404, "Indexed revision was not found")
+        provider = payload.get("provider") if isinstance(payload, dict) else None
+        if provider not in {"local", "remote"}:
+            raise HTTPException(422, "Choose a valid configured chat provider")
+        from analysis.analysis_store import DB_PATH
+        from analysis.index_baseline import resolve_baseline
+        from analysis.schema_drafts import SchemaDraftStore
+        from telemetry.index_analysis import analyze_indexes
+        from telemetry.runtime import ClickHouseRuntime, snapshot_definitions
+        detail = await run_in_threadpool(ClickHouseRuntime().request_detail, project_id, revision_id, trace_id)
+        revision = {**snapshot, "project_id": project_id, "archive_key": registry.archive_key(project_id, snapshot["commit_sha"])}
+        store = SchemaDraftStore(DB_PATH)
+        return await run_in_threadpool(
+            analyze_indexes, project_id, revision, detail, provider,
+            baseline_loader=lambda pid, system, namespace, tables: resolve_baseline(store, pid, system, namespace, tables),
+            definitions_loader=snapshot_definitions,
+            archive_loader=get_storage().get_snapshot_archive,
+        )
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        from telemetry.analysis import AnalysisError
+        if isinstance(exc, AnalysisError):
+            raise HTTPException(502, str(exc)) from exc
+        raise HTTPException(422, "Invalid request analysis identity") from exc
+    except Exception as exc:
+        raise HTTPException(503, "Index analysis is temporarily unavailable. Retry the request.") from exc
 
 
 @runtime_router.post("/projects/{project_id}/revisions/{revision_id}/requests/{trace_id}/analysis/diff")
@@ -537,14 +599,34 @@ async def upload(project_id: str, commit_sha: str, request: Request) -> dict:
         if len(data) + len(block) > MAX_ARCHIVE_BYTES:
             raise HTTPException(413, "Source archive exceeds limit")
         data.extend(block)
+    from telemetry.commit_meta import decode_header
+    commit = decode_header(request.headers.get("x-commit-meta"))
+    index_now = request.query_params.get("index") == "now"
     service = SourceService(get_registry(), get_storage())
     try:
-        result = await run_in_threadpool(service.upload, project_id, commit_sha, bytes(data))
+        result = await run_in_threadpool(lambda: service.upload(project_id, commit_sha, bytes(data),
+                                                                commit=commit, index_now=index_now))
     except SnapshotConflict as exc:
         raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     return result
+
+
+@router.put("/{project_id}/snapshots/{commit_sha}/contracts/{source_ref}")
+async def upload_generated_contract(project_id: str, commit_sha: str, source_ref: str, request: Request) -> dict:
+    """A contract document the project generated for this commit (CI or the index hook), with the upload token."""
+    check_request(request, project_id, commit_sha)
+    data = bytearray()
+    async for block in request.stream():
+        if len(data) + len(block) > 10 * 1024 * 1024:
+            raise HTTPException(413, "The contract document exceeds 10 MB")
+        data.extend(block)
+    from api_contracts.service import ContractInputError, contract_service
+    try:
+        return await run_in_threadpool(contract_service.receive_generated, project_id, source_ref, commit_sha, bytes(data))
+    except ContractInputError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 def _host_scopes() -> dict:
@@ -667,7 +749,7 @@ def project_scope(registry: SnapshotRegistry, collections: set[str] | None) -> l
             ready = row.get("state") == "ready"
             indexed = ready and (collections is None or (bool(collection) and collection in collections))
             revisions.append({**revision_label(row, "pinned"), "state": row.get("state"), "indexed": indexed,
-                              "vectors_missing": ready and not indexed})
+                              "error_code": row.get("error_code"), "vectors_missing": ready and not indexed})
         projects.append({"project_id": project_id, "revisions": revisions,
                          "indexed": any(item["indexed"] for item in revisions)})
     return projects

@@ -1,24 +1,21 @@
 <script setup lang="ts">
-import { ref } from 'vue';
 import { ExternalLink } from 'lucide-vue-next';
 import { editorUrl } from '../../utils/drawioBridge';
-defineProps<{ buttonClass?: string }>();
-const error = ref('');
+import { toast } from '../../composables/useToasts';
+withDefaults(defineProps<{ buttonClass?: string; label?: string; hint?: string }>(), { label: 'Open Draw.io', hint: '' });
 function open() {
-  error.value = '';
   try {
     const url = editorUrl(import.meta.env.VITE_DRAWIO_ORIGIN || '', window.location.origin);
     // Standalone editing has no draft or application message bridge.
     const popup = window.open(url.origin, '_blank');
     if (popup) popup.opener = null;
-    else error.value = 'The browser blocked Draw.io. Allow popups and try again.';
-  } catch (cause: any) { error.value = cause.message || 'Configure the Draw.io service in application setup.'; }
+    else toast.error('The browser blocked Draw.io. Allow popups and try again. Set up the Draw.io service and reload the application.');
+  } catch (cause: any) { toast.error(`${cause.message || 'Configure the Draw.io service in application setup.'} Set up the Draw.io service and reload the application.`); }
 }
 </script>
 <template>
   <div class="drawio-launch">
-    <button type="button" :class="buttonClass || 'sc-btn'" @click="open"><ExternalLink aria-hidden="true" />Open Draw.io</button>
-    <p v-if="error" role="alert">{{ error }} Set up the Draw.io service and reload the application.</p>
+    <button type="button" :class="buttonClass || 'sc-btn'" :title="hint || undefined" @click="open"><ExternalLink aria-hidden="true" />{{ label }}</button>
   </div>
 </template>
 <style scoped>

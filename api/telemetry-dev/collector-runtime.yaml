@@ -34,7 +34,7 @@ processors:
           - 'set(version, "1")'
       - context: span
         statements:
-          - 'keep_keys(attributes, ["indexer.symbol_id", "indexer.caller.symbol_id", "indexer.route_id", "indexer.table_ids", "indexer.db.table", "indexer.command.name", "indexer.exception.type", "indexer.exception.normalized_message", "indexer.exception.top_frames", "indexer.php.cpu_time_us", "indexer.php.peak_memory_bytes", "indexer.method_hook_counts", "indexer.dropped.hook_calls", "indexer.benchmark_run_id", "profiler.profile_id", "profiler.top_frames", "profiler.sample_period_ms", "http.route", "http.request.method", "http.response.status_code", "db.system.name", "db.namespace", "db.operation.name", "db.collection.name", "server.address", "url.scheme", "rpc.system", "messaging.system", "error.type", "browser.route", "browser.vital.lcp_ms", "browser.vital.inp_ms", "browser.vital.cls", "browser.frontend.project_id", "browser.frontend.revision_id", "indexer.browser.trace_id", "indexer.browser.span_id"])'
+          - 'keep_keys(attributes, ["indexer.symbol_id", "indexer.caller.symbol_id", "indexer.route_id", "indexer.table_ids", "indexer.db.table", "indexer.db.shape", "indexer.db.shape_hash", "indexer.command.name", "indexer.exception.type", "indexer.exception.normalized_message", "indexer.exception.top_frames", "indexer.php.cpu_time_us", "indexer.php.peak_memory_bytes", "indexer.method_hook_counts", "indexer.dropped.hook_calls", "indexer.benchmark_run_id", "profiler.profile_id", "profiler.top_frames", "profiler.sample_period_ms", "http.route", "http.request.method", "http.response.status_code", "db.system.name", "db.namespace", "db.operation.name", "db.collection.name", "server.address", "url.scheme", "rpc.system", "messaging.system", "error.type", "browser.route", "browser.vital.lcp_ms", "browser.vital.inp_ms", "browser.vital.cls", "browser.frontend.project_id", "browser.frontend.revision_id", "indexer.browser.trace_id", "indexer.browser.span_id"])'
           # Benchmark tags come from a request header: keep only well-formed run ids.
           - 'delete_key(attributes, "indexer.benchmark_run_id") where attributes["indexer.benchmark_run_id"] != nil and not IsMatch(attributes["indexer.benchmark_run_id"], "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")'
           # error.type carries an exception class or status code; drop anything else (free text could hold data).
@@ -48,6 +48,19 @@ processors:
           # A request span may name the browser screen view that sent it: two hex IDs, nothing else.
           - 'delete_key(attributes, "indexer.browser.trace_id") where attributes["indexer.browser.trace_id"] != nil and not IsMatch(attributes["indexer.browser.trace_id"], "^[0-9a-f]{32}$")'
           - 'delete_key(attributes, "indexer.browser.span_id") where attributes["indexer.browser.span_id"] != nil and not IsMatch(attributes["indexer.browser.span_id"], "^[0-9a-f]{16}$")'
+          # Query shapes: the SDK already replaces literals with ?. Normalize again here so an SDK that sends raw
+          # values cannot store them, then drop any shape that still looks like it holds data or is too long.
+          # See .archcore/runtime-telemetry/runtime-keeps-normalized-query-shapes-not-raw-sql.adr.md
+          - 'replace_pattern(attributes["indexer.db.shape"], "/\\*.*?\\*/", " ") where attributes["indexer.db.shape"] != nil'
+          - 'replace_pattern(attributes["indexer.db.shape"], "--[^\\n]*", " ") where attributes["indexer.db.shape"] != nil'
+          - 'replace_pattern(attributes["indexer.db.shape"], "''[^'']*''", "?") where attributes["indexer.db.shape"] != nil'
+          - 'replace_pattern(attributes["indexer.db.shape"], "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+", "?") where attributes["indexer.db.shape"] != nil'
+          - 'replace_pattern(attributes["indexer.db.shape"], "\\b0[xX][0-9a-fA-F]+\\b", "?") where attributes["indexer.db.shape"] != nil'
+          - 'replace_pattern(attributes["indexer.db.shape"], "\\b\\d+(?:\\.\\d+)?\\b", "?") where attributes["indexer.db.shape"] != nil'
+          - 'replace_pattern(attributes["indexer.db.shape"], "(?i)\\bIN\\s*\\((?:\\s*\\?\\s*,?)+\\)", "IN (?)") where attributes["indexer.db.shape"] != nil'
+          - 'replace_pattern(attributes["indexer.db.shape"], "\\s+", " ") where attributes["indexer.db.shape"] != nil'
+          - 'delete_key(attributes, "indexer.db.shape") where attributes["indexer.db.shape"] != nil and (Len(attributes["indexer.db.shape"]) > 1000 or IsMatch(attributes["indexer.db.shape"], "''|\\d{6,}"))'
+          - 'delete_key(attributes, "indexer.db.shape_hash") where attributes["indexer.db.shape_hash"] != nil and not IsMatch(attributes["indexer.db.shape_hash"], "^[0-9a-f]{16,64}$")'
           # Keep the bounded set of span names the indexr library creates; rewrite anything else,
           # since auto-instrumentation names can contain URLs or SQL.
           - 'set(name, "runtime.span") where not IsMatch(name, "^(http\\.server|db\\.query|messaging\\.process|cli\\.command|browser\\.page|browser\\.interaction|browser\\.error)$")'

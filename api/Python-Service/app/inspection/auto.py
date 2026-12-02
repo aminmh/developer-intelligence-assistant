@@ -1,18 +1,18 @@
 """Agent-style auto-inspection for answer grounding.
 
-Invoked when a chat request carries ``auto_inspect: true`` alongside an
-indexed workspace (``project_dir`` + ``stem``) and hybrid retrieval produced
-symbol matches. Pipeline mirrors the prompt's Tier protocol:
+Invoked when a chat request carries ``auto_inspect: true`` alongside a
+registered revision (``project_id`` + ``revision_id``) whose symbol graph was
+built at index time, and hybrid retrieval produced symbol matches:
 
-    1. index the project symbol graph once (per process + project),
-    2. resolve the top candidate method symbols,
-    3. read the exact method bodies that matter most,
-    4. pull one hop of call-hierarchy / references facts from the graph.
+    1. resolve the top candidate method symbols in the revision's graph,
+    2. read the exact method bodies that matter most,
+    3. pull one hop of call-hierarchy / references facts from the graph.
 
-Everything is bounded (few candidates, hard row caps, source cap per method)
-and best-effort: any failure degrades to a shorter section or None — never an
-exception into the answer path. Absence of indexable symbols is reported
-honestly ("no PHP symbols indexed") instead of guessed.
+The graph is never built here: filename-keyed ``sym_<stem>`` graphs are
+retired (.archcore/knowledge-base/project-scoped-graph-identity.spec.md
+clauses 8 and 14). Everything is bounded (few candidates, hard row caps,
+source cap per method) and best-effort: any failure degrades to a shorter
+section or None — never an exception into the answer path.
 """
 
 from __future__ import annotations
@@ -29,43 +29,6 @@ MAX_CANDIDATES = 4
 MAX_ROWS = 60
 MAX_SOURCE_CHARS = 500
 MAX_METHOD_READS = 2
-INDEX_RETRY_GUARD_S = 300.0
-
-# Trees that add noise to symbol-graph grounding (test doubles, generated
-# coverage/stub output) — excluded from the auto-index by default.
-DEFAULT_EXCLUDE = ("tests", "coverage", "stubs", "fixtures")
-
-# project_dir|stem -> (ok_at_timestamp | None while in flight)
-_indexed: dict[str, bool | float] = {}
-_inflight: set[str] = set()
-
-
-def _key(project_dir: str, stem: str) -> str:
-    return f"{project_dir}|{stem}"
-
-
-def _ensure_indexed(
-    svc: InspectionService,
-    project_dir: str,
-    stem: str,
-    exclude: list[str] | None = None,
-) -> bool:
-    """Index once per process/project; repeat after a short failure guard."""
-    key = _key(project_dir, stem)
-    if key in _indexed:
-        return bool(_indexed[key])
-    if key in _inflight:
-        return False
-    _inflight.add(key)
-    try:
-        result = svc.index(project_dir, stem, exclude=exclude)
-        _indexed[key] = bool(result.get("indexed")) and result.get("nodes", 0) > 0
-    except Exception as exc:  # noqa: BLE001 — exporter failures are not fatal
-        logger.warning("Auto-inspection index failed for %s: %s", key, exc)
-        _indexed[key] = False
-    finally:
-        _inflight.discard(key)
-    return bool(_indexed.get(key))
 
 
 def _abs(project_dir: str, rel: str) -> str:
@@ -101,19 +64,14 @@ def _extract_candidates(results: list[dict[str, Any]]) -> list[tuple[str, str, s
 def build_inspection_grounding(
     results: list[dict[str, Any]],
     project_dir: str,
-    stem: str,
+    collection: str,
     *,
     service: InspectionService | None = None,
 ) -> str | None:
-    """Render a markdown grounding block for the /answer prompt context."""
-    if not results:
+    """Render a markdown grounding block from one revision's symbol graph."""
+    if not results or not collection.startswith("sym_snapshot_"):
         return None
     svc = service or inspection_service()
-    from inspection.service import sym_collection_for
-
-    collection = sym_collection_for(stem)
-    if not _ensure_indexed(svc, project_dir, stem, list(DEFAULT_EXCLUDE)):
-        return None
 
     lines: list[str] = []
     method_reads: list[tuple[str, str, str]] = []

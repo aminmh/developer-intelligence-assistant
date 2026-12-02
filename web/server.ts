@@ -7,14 +7,22 @@ import dotenv from 'dotenv';
 import { RAGService } from './src/server/rag';
 import { UploadedFile } from './src/types';
 import { openDocument, complete as completeDockerfile, format as formatDockerfile, closeSession as closeDockerfileSession, closeAllSessions, bridgeStatus } from './src/server/dockerfileLanguageBridge';
-import { installOidcAuth, authRoleFor, authIsGlobalAdmin, authCanRunRuntimeSetup, authProjectsFor, authRemoveProjectMemberships } from './src/server/oidcAuth';
+import { installOidcAuth, authRoleFor, authIsGlobalAdmin, authCanRunRuntimeSetup, authProjectsFor, authRemoveProjectMemberships,
+  authCreateIdeToken, authIssueCiToken, authIssueTeammateToken, authListIdeTokens, authRevokeIdeToken, authUserForIdeToken } from './src/server/oidcAuth';
 import { registerDataAdminRoutes } from './src/server/dataAdminRoutes';
-import { registerCodeQualityRoutes } from './src/server/codeQualityRoutes';
+import { createCredentialHelper, registerCodeQualityRoutes } from './src/server/codeQualityRoutes';
+import { registerSentryRoutes } from './src/server/sentryRoutes';
 import { registerWorkingTreeGrants, registerWorkingTreeUpload, type WorkingTreeDependencies } from './src/server/workingTreeRoutes';
 import { registerSchemaDraftRoutes } from './src/server/schemaDraftRoutes';
 import { registerRuntimeSchemaRoutes } from './src/server/runtimeSchemaRoutes';
 import { registerContractRoutes } from './src/server/contractRoutes';
+import { registerIdeApi, registerIdeTokenRoutes, type IdeDependencies } from './src/server/ideRoutes';
+import { registerGitLabWebhook, type GitTarget } from './src/server/gitWebhookRoutes';
 import { registerFrontendRoutes } from './src/server/frontendRoutes';
+import { codeImpactBodyParser, registerCodeImpactRoutes } from './src/server/codeImpactRoutes';
+import { registerRegressionRoutes } from './src/server/regressionRoutes';
+import { registerReleaseGateRoutes } from './src/server/releaseGateRoutes';
+import { registerBugReporting } from './src/server/bugReportingRoutes';
 
 dotenv.config();
 
@@ -45,6 +53,40 @@ const evaluationCache = new Map<string, { query: string; answer: string | null; 
 // Orchestration job_id -> queryId, so /api/query/result can attach the answer.
 const jobToQueryId = new Map<string, string>();
 const jobToOwner = new Map<string, string>();
+
+/**
+ * An answer being generated, kept apart from the browser connection that asked for it: if the page is reloaded or
+ * closed, the answer keeps generating and the page can attach again and replay it from the start.
+ */
+type AnswerJob = {
+  owner: string; chunks: Buffer[]; done: boolean; listeners: Set<() => void>; cancel: () => void; finishedAt: number;
+};
+const answerJobs = new Map<string, AnswerJob>();
+const ANSWER_JOB_TTL_MS = 30 * 60_000;
+const MAX_ANSWER_JOBS = 200;
+const pruneAnswerJobs = () => {
+  const now = Date.now();
+  for (const [id, job] of answerJobs) if (job.done && now - job.finishedAt > ANSWER_JOB_TTL_MS) answerJobs.delete(id);
+  while (answerJobs.size > MAX_ANSWER_JOBS) {
+    const oldest = [...answerJobs].find(([, job]) => job.done);
+    if (!oldest) break;
+    answerJobs.delete(oldest[0]);
+  }
+};
+/** Send a job's frames to one connection: everything so far, then the rest as it arrives. Leaving never stops the job. */
+const attachToAnswerJob = (job: AnswerJob, res: express.Response, req: express.Request) => {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'Connection': 'keep-alive', 'X-Accel-Buffering': 'no' });
+  let sent = 0;
+  let closed = false;
+  const flush = () => {
+    if (closed) return;
+    while (sent < job.chunks.length) res.write(job.chunks[sent++]);
+    if (job.done) { closed = true; job.listeners.delete(flush); res.end(); }
+  };
+  job.listeners.add(flush);
+  req.on('close', () => { closed = true; job.listeners.delete(flush); });
+  flush();
+};
 const queryToOwner = new Map<string, string>();
 const downloadToOwner = new Map<string, string>();
 const embeddingJobToOwner = new Map<string, string>();
@@ -226,6 +268,9 @@ async function startServer() {
 
   // Set large JSON limit for uploading larger documents (including base64 PDF strings,
   // and extracted plain text handed back by python-api's large-file TUS pipeline)
+  // Impact requests carry at most a 200 KB diff, so they get their own cap before the general parser.
+  app.use('/api/code/impact', codeImpactBodyParser());
+  app.use('/api/bug-reporting', express.json({ limit: '4kb' }));
   app.use(express.json({ limit: '100mb', verify: (req, _res, buf) => {
     if ((req as any).path === '/api/code-quality/github/webhook') (req as any).rawBody = Buffer.from(buf);
   } }));
@@ -269,7 +314,38 @@ async function startServer() {
   };
   // The desktop helper's upload authenticates with its grant, so it is registered before sessions.
   registerWorkingTreeUpload(app, workingTree);
+  // IDE extensions authenticate with a personal IDE token, not a session, so they are registered before sessions too.
+  const ide: IdeDependencies = {
+    apiUrl: PYTHON_API_URL,
+    internalSecret: INTERNAL_SECRET,
+    webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000',
+    userForToken: (authorization) => authUserForIdeToken(authorization),
+    // A teammate token reads only its own projects, and only while its issuer can still access them.
+    canAccessProject: (user, projectId) => {
+      const member = (who: { sub: string }) => Boolean(authIsGlobalAdmin(who) || authRoleFor(who, projectId));
+      return user.issued_by ? Boolean(user.projects?.includes(projectId)) && member(user.issued_by) : member(user);
+    },
+    canManageProject: (user, projectId) => Boolean(authIsGlobalAdmin(user) || authRoleFor(user, projectId) === 'admin'),
+    // Teammate tokens are refused by the draft routes themselves; this is the owner's own role.
+    canOperateProject: (user, projectId) => Boolean(authIsGlobalAdmin(user)
+      || ['operator', 'admin'].includes(authRoleFor(user, projectId) || '')),
+    issueTeammateToken: (issuer, teammate, projects) => authIssueTeammateToken(issuer, teammate, projects),
+    issueCiToken: (issuer, projectId) => authIssueCiToken(issuer, projectId),
+    getUser: (res) => (res.locals as any).authUser,
+    createToken: (user, name) => authCreateIdeToken(user, name),
+    // CI tokens belong to a project: every administrator of it sees and revokes them.
+    listTokens: (user) => authListIdeTokens(user, (projectId) => ide.canManageProject(user, projectId)),
+    revokeToken: (user, tokenId) => authRevokeIdeToken(user, tokenId, (projectId) => ide.canManageProject(user, projectId)),
+  };
+  registerIdeApi(app, ide);
+  // Git webhooks carry no session; the code quality routes (registered later) provide the shared sync.
+  const gitSync: { run?: (target: GitTarget, pushedBy?: string) => Promise<boolean> } = {};
+  registerGitLabWebhook(app, { apiUrl: PYTHON_API_URL, internalSecret: INTERNAL_SECRET,
+    syncGitTarget: async (target, pushedBy) => (gitSync.run ? gitSync.run(target, pushedBy) : false) });
   installOidcAuth(app);
+  const bugReporter = registerBugReporting(app, PYTHON_API_URL, INTERNAL_SECRET, res => Boolean(res.locals.authUser && authIsGlobalAdmin(res.locals.authUser)));
+  process.on('uncaughtExceptionMonitor', error => bugReporter.capture(error, 'process'));
+  registerIdeTokenRoutes(app, ide);
   registerRuntimeSchemaRoutes(app, {
     apiUrl: PYTHON_API_URL,
     internalSecret: INTERNAL_SECRET,
@@ -278,6 +354,35 @@ async function startServer() {
     isGlobalAdmin: (user) => Boolean(user && authIsGlobalAdmin(user)),
   });
   registerWorkingTreeGrants(app, workingTree);
+  registerCodeImpactRoutes(app, {
+    apiUrl: PYTHON_API_URL,
+    getUser: (res) => (res.locals as any).authUser,
+    canReadProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId))),
+  });
+  registerRegressionRoutes(app, {
+    apiUrl: PYTHON_API_URL,
+    internalSecret: INTERNAL_SECRET,
+    getUser: (res) => (res.locals as any).authUser,
+    canReadProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId))),
+    canOperateProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || ['operator', 'admin'].includes(authRoleFor(user, projectId) || ''))),
+    bearerToken: async (targetId) => {
+      const helper = createCredentialHelper({ helperUrl: process.env.RUNTIME_HELPER_URL || 'http://127.0.0.1:47831',
+        webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000', internalSecret: INTERNAL_SECRET });
+      try {
+        const { response, data } = await helper.callCredentialHelper(targetId, 'code-quality-benchmark-use', 'POST', {});
+        return { status: response.status, token: typeof data.token === 'string' ? data.token : undefined, detail: data.detail };
+      } catch {
+        return { status: 503, detail: 'The desktop OS credential helper is unavailable. Start or restart Developer Assistant and retry.' };
+      }
+    },
+  });
+  registerReleaseGateRoutes(app, {
+    apiUrl: PYTHON_API_URL,
+    internalSecret: INTERNAL_SECRET,
+    getUser: (res) => (res.locals as any).authUser,
+    canReadProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId))),
+    canOperateProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || ['operator', 'admin'].includes(authRoleFor(user, projectId) || ''))),
+  });
   registerSchemaDraftRoutes(app, {
     apiUrl: PYTHON_API_URL,
     internalSecret: INTERNAL_SECRET,
@@ -469,6 +574,45 @@ async function startServer() {
     }
   });
 
+  // Prompt log: off by default, no source text; full-prompt debug mode expires and needs a global
+  // administrator (@.archcore/security/prompt-logs-hold-no-source-by-default.adr.md).
+  app.get('/api/logs/prompt-logging', async (_req, res) => {
+    try {
+      const user = (res.locals as any).authUser;
+      const pyRes = await fetch(`${PYTHON_API_URL}/logs/prompt-logging`, {
+        headers: { 'X-Internal-Secret': INTERNAL_SECRET },
+      });
+      const data = await pyRes.json().catch(() => ({ detail: 'Failed to load prompt logging.' })) as any;
+      return res.status(pyRes.status).json({ ...data, can_manage: Boolean(user && authIsGlobalAdmin(user)) });
+    } catch (error: any) {
+      return res.status(500).json({ detail: error?.message || 'Failed to load prompt logging.' });
+    }
+  });
+
+  app.put('/api/logs/prompt-logging', async (req, res) => {
+    const user = (res.locals as any).authUser;
+    if (!user || !authIsGlobalAdmin(user)) {
+      return res.status(403).json({ detail: 'Only a global administrator can change prompt logging.' });
+    }
+    try {
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const pyRes = await fetch(`${PYTHON_API_URL}/logs/prompt-logging`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Internal-Secret': INTERNAL_SECRET,
+          'X-Global-Admin': 'true',
+          ...(user.sub ? { 'X-User-Id': String(user.sub) } : {}),
+        },
+        body: JSON.stringify({ mode: body.mode, ...(body.hours !== undefined ? { hours: body.hours } : {}) }),
+      });
+      const data = await pyRes.json().catch(() => ({ detail: 'Failed to save prompt logging.' }));
+      return res.status(pyRes.status).json(data);
+    } catch (error: any) {
+      return res.status(500).json({ detail: error?.message || 'Failed to save prompt logging.' });
+    }
+  });
+
   registerDataAdminRoutes(app, {
     apiUrl: PYTHON_API_URL,
     internalSecret: INTERNAL_SECRET,
@@ -493,7 +637,7 @@ async function startServer() {
     canOperateProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user as any) || ['operator', 'admin'].includes(authRoleFor(user as any, projectId) || ''))),
   });
 
-  registerCodeQualityRoutes(app, {
+  gitSync.run = registerCodeQualityRoutes(app, {
     apiUrl: PYTHON_API_URL,
     internalSecret: INTERNAL_SECRET,
     helperUrl: process.env.RUNTIME_HELPER_URL || 'http://127.0.0.1:47831',
@@ -503,6 +647,16 @@ async function startServer() {
     canManageProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId) === 'admin')),
     canOperateProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || ['operator', 'admin'].includes(authRoleFor(user, projectId) || ''))),
     isGlobalAdmin: (user) => Boolean(user && authIsGlobalAdmin(user)),
+  }).syncGitTarget;
+
+  registerSentryRoutes(app, {
+    apiUrl: PYTHON_API_URL,
+    internalSecret: INTERNAL_SECRET,
+    helperUrl: process.env.RUNTIME_HELPER_URL || 'http://127.0.0.1:47831',
+    webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000',
+    getUser: (res) => (res.locals as any).authUser,
+    canAccessProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId))),
+    canOperateProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || ['operator', 'admin'].includes(authRoleFor(user, projectId) || ''))),
   });
 
   app.get('/api/runtime/projects', async (_req, res) => {
@@ -637,6 +791,25 @@ async function startServer() {
       return res.status(pyRes.status).json(data);
     } catch {
       return res.status(502).json({ detail: 'Request analysis is unavailable. Retry the request.' });
+    }
+  });
+
+  app.post('/api/runtime/projects/:projectId/revisions/:revisionId/requests/:traceId/analysis/indexes', async (req, res) => {
+    try {
+      const user = (res.locals as any).authUser;
+      if (!authIsGlobalAdmin(user) && !authRoleFor(user, req.params.projectId)) {
+        return res.status(403).json({ detail: 'Project access denied.' });
+      }
+      const path = `/telemetry/runtime/projects/${encodeURIComponent(req.params.projectId)}/revisions/${encodeURIComponent(req.params.revisionId)}/requests/${encodeURIComponent(req.params.traceId)}/analysis/indexes`;
+      const pyRes = await fetch(`${PYTHON_API_URL}${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': INTERNAL_SECRET },
+        body: JSON.stringify({ provider: req.body?.provider }),
+      });
+      const data = await pyRes.json().catch(() => ({ detail: 'Index analysis is unavailable.' }));
+      return res.status(pyRes.status).json(data);
+    } catch {
+      return res.status(502).json({ detail: 'Index analysis is unavailable. Retry the request.' });
     }
   });
 
@@ -967,102 +1140,6 @@ async function startServer() {
     }
   });
 
-  // Read-only domain knowledge browsing for a saved analysis.
-  app.get('/api/analysis/:id/domain-concepts', async (req, res) => {
-    try {
-      const params = new URLSearchParams();
-      for (const key of ['search', 'concept_type', 'type', 'offset', 'limit']) {
-        const value = req.query?.[key];
-        if (typeof value === 'string' && value) params.set(key, value);
-      }
-      const suffix = params.toString() ? `?${params.toString()}` : '';
-      const pyRes = await fetch(`${PYTHON_API_URL}/analysis/${encodeURIComponent(req.params.id)}/domain-concepts${suffix}`);
-      const data = await pyRes.json().catch(() => ({ detail: 'Failed to load domain concepts.' }));
-      return res.status(pyRes.status).json(data);
-    } catch (error: any) {
-      console.error('Failed to fetch domain concepts via Python:', error.message);
-      return res.status(500).json({ detail: error?.message || 'Failed to load domain concepts.' });
-    }
-  });
-
-  app.get('/api/analysis/:id/domain-context', async (req, res) => {
-    try {
-      const params = new URLSearchParams();
-      for (const key of ['query', 'concept_id']) {
-        const value = req.query?.[key];
-        if (typeof value === 'string' && value) params.set(key, value);
-      }
-      const suffix = params.toString() ? `?${params.toString()}` : '';
-      const pyRes = await fetch(`${PYTHON_API_URL}/analysis/${encodeURIComponent(req.params.id)}/domain-context${suffix}`);
-      const data = await pyRes.json().catch(() => ({ detail: 'Failed to load domain context.' }));
-      return res.status(pyRes.status).json(data);
-    } catch (error: any) {
-      console.error('Failed to fetch domain context via Python:', error.message);
-      return res.status(500).json({ detail: error?.message || 'Failed to load domain context.' });
-    }
-  });
-
-  // Deterministic entity model and explicit, session-scoped LLM enrichment.
-  app.get('/api/analysis/:id/domain-model', async (req, res) => {
-    try {
-      const pyRes = await fetch(`${PYTHON_API_URL}/analysis/${encodeURIComponent(req.params.id)}/domain-model`);
-      const data = await pyRes.json().catch(() => ({ detail: 'Failed to load domain model.' }));
-      return res.status(pyRes.status).json(data);
-    } catch (error: any) {
-      console.error('Failed to fetch domain model via Python:', error.message);
-      return res.status(500).json({ detail: error?.message || 'Failed to load domain model.' });
-    }
-  });
-
-  app.get('/api/analysis/:id/domain-model/usages', async (req, res) => {
-    try {
-      const params = new URLSearchParams();
-      for (const key of ['entity', 'behavior', 'offset', 'limit']) {
-        const value = req.query?.[key];
-        if (typeof value === 'string' && value) params.set(key, value);
-      }
-      const suffix = params.toString() ? `?${params.toString()}` : '';
-      const pyRes = await fetch(`${PYTHON_API_URL}/analysis/${encodeURIComponent(req.params.id)}/domain-model/usages${suffix}`);
-      const data = await pyRes.json().catch(() => ({ detail: 'Failed to load behavior usages.' }));
-      return res.status(pyRes.status).json(data);
-    } catch (error: any) {
-      console.error('Failed to fetch domain behavior usages via Python:', error.message);
-      return res.status(500).json({ detail: error?.message || 'Failed to load behavior usages.' });
-    }
-  });
-
-  app.post('/api/analysis/:id/domain-model/enrich', async (req, res) => {
-    try {
-      const pyRes = await fetch(`${PYTHON_API_URL}/analysis/${encodeURIComponent(req.params.id)}/domain-model/enrich`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(req.body ?? {}),
-      });
-      const data = await pyRes.json().catch(() => ({ detail: 'Failed to enrich domain model.' }));
-      return res.status(pyRes.status).json(data);
-    } catch (error: any) {
-      console.error('Failed to enrich domain model via Python:', error.message);
-      return res.status(500).json({ detail: error?.message || 'Failed to enrich domain model.' });
-    }
-  });
-
-  app.get('/api/domain/dictionary', async (req, res) => {
-    try {
-      const params = new URLSearchParams();
-      for (const key of ['search', 'offset', 'limit']) {
-        const value = req.query?.[key];
-        if (typeof value === 'string' && value) params.set(key, value);
-      }
-      const suffix = params.toString() ? `?${params.toString()}` : '';
-      const pyRes = await fetch(`${PYTHON_API_URL}/domain/dictionary${suffix}`);
-      const data = await pyRes.json().catch(() => ({ detail: 'Failed to load domain dictionary.' }));
-      return res.status(pyRes.status).json(data);
-    } catch (error: any) {
-      console.error('Failed to fetch domain dictionary via Python:', error.message);
-      return res.status(500).json({ detail: error?.message || 'Failed to load domain dictionary.' });
-    }
-  });
-
   // Delete a saved analysis (row + artifact files).
   app.delete('/api/analysis/:id', async (req, res) => {
     try {
@@ -1173,7 +1250,11 @@ async function startServer() {
       const pyRes = await fetch(`${PYTHON_API_URL}/health/test/remote`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(req.body ?? {}),
+        // Only the unsaved form values go through; a secret from the browser is never forwarded.
+        body: JSON.stringify({
+          ...(typeof req.body?.base_url === 'string' ? { base_url: req.body.base_url } : {}),
+          ...(typeof req.body?.model === 'string' ? { model: req.body.model } : {}),
+        }),
       });
       if (!pyRes.ok) {
         return res.status(pyRes.status).json({ success: false, error: 'Remote connection test failed.' });
@@ -1300,6 +1381,27 @@ async function startServer() {
       res.json({ success: true, files: visibleFiles });
     } catch (error: any) {
       res.status(500).json({ success: false, error: error.message });
+    }
+  });
+
+  // After a page reload the browser no longer knows its indexing job; look it up from the upload and re-register ownership.
+  app.get('/api/rag/index-job', async (req, res) => {
+    try {
+      const user = (res.locals as any).authUser;
+      const filename = String(req.query.filename || '');
+      const uploadSessionId = String(req.query.upload_session_id || '');
+      if (!filename || !uploadSessionId) return res.status(400).json({ error: 'filename and upload_session_id are required.' });
+      const file = await findStoredUpload(filename, uploadSessionId);
+      if (!file?.project_id || !authRoleFor(user, file.project_id)) {
+        return res.status(403).json({ error: 'Project access denied.' });
+      }
+      const query = new URLSearchParams({ filename, upload_session_id: uploadSessionId });
+      const response = await fetch(`${PYTHON_API_URL}/api/rag/index-job?${query}`, { headers: { 'X-Internal-Secret': INTERNAL_SECRET } });
+      const job = await response.json() as any;
+      if (job?.download_id) downloadToOwner.set(job.download_id, user.sub);
+      res.status(response.status).json(job);
+    } catch (error: any) {
+      res.status(502).json({ error: error?.message || 'Python service is unavailable.' });
     }
   });
 
@@ -1504,7 +1606,7 @@ async function startServer() {
     try {
       const { query, filename, use_remote, upload_session_id, project_id, commit_sha } = req.body;
       if (!await authorizeAttachedUpload(res, filename, upload_session_id, project_id, commit_sha,
-        Boolean(req.body?.domain_analysis_id))) return;
+        false)) return;
       if (!query || query.trim() === '') {
         return res.status(400).json({ success: false, error: 'Query parameter is required.' });
       }
@@ -1780,7 +1882,7 @@ async function startServer() {
       const revisionError = revisionModeError(req.body);
       if (revisionError) return res.status(400).json({ success: false, error: revisionError });
       if (!await authorizeAttachedUpload(res, filename, upload_session_id, project_id, commit_sha,
-        Boolean(req.body?.domain_analysis_id))) return;
+        false)) return;
       if (!query || query.trim() === '') {
         return res.status(400).json({ success: false, error: 'Query parameter is required.' });
       }
@@ -1851,32 +1953,35 @@ async function startServer() {
         });
       }
 
-      res.writeHead(200, {
-        'Content-Type': 'text/event-stream',
-        'Cache-Control': 'no-cache',
-        'Connection': 'keep-alive',
-        'X-Accel-Buffering': 'no',
-      });
-
-      // Pipe the Python SSE stream straight through to the browser.
+      // The answer is generated as a job that outlives this connection (see AnswerJob); this request just attaches to it.
+      pruneAnswerJobs();
       const reader = (pyRes.body as any).getReader();
+      const jobId = `ans_${crypto.randomUUID()}`;
+      const job: AnswerJob = {
+        owner: (res.locals as any).authUser.sub, chunks: [], done: false, listeners: new Set(), finishedAt: 0,
+        cancel: () => { reader.cancel().catch(() => {}); },
+      };
+      answerJobs.set(jobId, job);
+      const notify = () => { for (const listener of [...job.listeners]) listener(); };
+      // The first frame names the job so the page can attach again after a reload.
+      job.chunks.push(Buffer.from(`data: ${JSON.stringify({ type: 'job', job_id: jobId })}\n\n`));
       const pump = async () => {
         try {
           for (;;) {
             const { done, value } = await reader.read();
             if (done) break;
-            res.write(Buffer.from(value));
+            job.chunks.push(Buffer.from(value));
+            notify();
           }
         } catch {
-          // Client disconnected or upstream died — close quietly.
+          // Upstream died — the job ends with what it has.
         }
-        res.end();
+        job.done = true;
+        job.finishedAt = Date.now();
+        notify();
       };
-      pump();
-
-      req.on('close', () => {
-        reader.cancel().catch(() => {});
-      });
+      void pump();
+      attachToAnswerJob(job, res, req);
     } catch (error: any) {
       console.error('Stream query error:', error);
       if (!res.headersSent) {
@@ -1885,6 +1990,27 @@ async function startServer() {
         res.end();
       }
     }
+  });
+
+  // Forget a chat conversation: the earlier questions and answers the service remembers for follow-ups.
+  app.delete('/api/conversations/:conversationId', async (req, res) => {
+    try {
+      const response = await fetch(`${PYTHON_API_URL}/answer/conversations/${encodeURIComponent(req.params.conversationId)}`, {
+        method: 'DELETE', headers: { ...answerOwnerHeaders(res) },
+      });
+      res.status(response.status).json(await response.json().catch(() => ({})));
+    } catch (error: any) {
+      res.status(502).json({ success: false, error: error?.message || 'The conversation could not be cleared.' });
+    }
+  });
+
+  // Attach again to an answer that is generating (or finished): the page was reloaded or left meanwhile.
+  app.get('/api/query/stream/:jobId', (req, res) => {
+    const job = answerJobs.get(req.params.jobId);
+    if (!job || job.owner !== (res.locals as any).authUser.sub) {
+      return res.status(404).json({ success: false, error: 'This answer is no longer available.' });
+    }
+    attachToAnswerJob(job, res, req);
   });
 
   // Poll orchestration status + get final LLM answer
@@ -1996,15 +2122,6 @@ async function startServer() {
             ...((status as any).project_id
               ? { project_id: (status as any).project_id, commit_sha: (status as any).commit_sha || undefined }
               : {}),
-            ...(typeof req.body?.domain_context_mode === 'string'
-              ? { domain_context_mode: req.body.domain_context_mode }
-              : {}),
-            ...(typeof req.body?.domain_concept_id === 'string'
-              ? { domain_concept_id: req.body.domain_concept_id }
-              : {}),
-            ...(typeof req.body?.domain_analysis_id === 'string'
-              ? { domain_analysis_id: req.body.domain_analysis_id }
-              : {}),
             ...(previewRequested ? { preview: true } : {}),
             ...(previewModeParam ? { preview_mode: previewModeParam } : {}),
           }),
@@ -2070,6 +2187,7 @@ async function startServer() {
 
       res.json({ success: true, ...result });
     } catch (error: any) {
+      bugReporter.capture(error, 'request');
       res.status(500).json({ success: false, error: error.message });
     }
   });
@@ -2169,6 +2287,7 @@ async function startServer() {
       res.json(data);
     } catch (error: any) {
       console.error('Evaluation error:', error.message);
+      bugReporter.capture(error, 'request');
       res.status(500).json({ success: false, error: error.message });
     }
   });
@@ -2183,13 +2302,15 @@ async function startServer() {
   } else {
     // Serve production static assets from dist folder
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
+    app.get(/^\/assets\/[\w.-]+\.(?:js|css|woff2?|png|svg|ttf|wasm)$/, express.static(distPath));
+    app.get('/favicon.svg', (_req, res) => res.sendFile(path.join(distPath, 'favicon.svg')));
     app.get('*', (req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
 
   const listenHost = process.env.WEB_LISTEN_HOST || (process.env.NODE_ENV === 'development' ? '127.0.0.1' : '0.0.0.0');
+  app.use(bugReporter.middleware);
   app.listen(PORT, listenHost, () => {
     console.log(`[RAG Server] Running on http://localhost:${PORT}`);
   });

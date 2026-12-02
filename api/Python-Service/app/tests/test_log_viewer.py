@@ -7,6 +7,7 @@ from infra import log_viewer
 
 def test_list_logs_parses_all_formats_and_filters(tmp_path, monkeypatch):
     monkeypatch.setattr(log_viewer.settings, "log_dir", str(tmp_path))
+    monkeypatch.setenv("PROMPT_LOG_RETENTION_DAYS", "365")  # keep the fixed-date fixture
     (tmp_path / "llm-prompts.log").write_text(
         "[2026-09-08T10:00:00+00:00]\nUSER_QUERY: explain auth\nFINAL_PROMPT:\nSystem\nCode\n"
         + "-" * 120 + "\n",
@@ -28,7 +29,9 @@ def test_list_logs_parses_all_formats_and_filters(tmp_path, monkeypatch):
     result = log_viewer.list_logs(search="auth")
     assert result["total"] == 1
     assert result["events"][0]["type"] == "llm_prompt"
-    assert result["events"][0]["details"]["prompt"] == "System\nCode"
+    # Legacy entries held source code: the viewer hides their prompt (prompt guardrails spec #17).
+    assert "prompt" not in result["events"][0]["details"]
+    assert result["events"][0]["details"]["legacy"] is True
     assert log_viewer.list_logs(severity="warning")["total"] == 3
 
 

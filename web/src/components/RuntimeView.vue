@@ -7,18 +7,18 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import ConfirmModal from './ConfirmModal.vue';
 import RemoteHostMonitor from './RemoteHostMonitor.vue';
 import RuntimeSetupWizard from './runtime/RuntimeSetupWizard.vue';
-import OpenDrawioButton from './runtime/OpenDrawioButton.vue';
-import { runtimeSchemaNavigation } from '../utils/runtimeSchema';
+import SentryPanel from './runtime/SentryPanel.vue';
 import ToggleCard from './ToggleCard.vue';
 import { makeRequest } from '../ui/makeRequest';
-import { runtimeProjectOptions } from '../utils/runtimeProjects';
+import { runtimeOptionLabel, runtimeProjectOptions } from '../utils/runtimeProjects';
 import { subscribeRuntimeUpdates } from '../ui/runtimeEvents';
 import { useUrlTab } from '../composables/useUrlTab';
 import { useProjectScope } from '../composables/useProjectScope';
+import { toast, toastMessage } from '../composables/useToasts';
 import RuleLinksPanel from './code-quality/RuleLinksPanel.vue';
 import RuleImpactResults from './code-quality/RuleImpactResults.vue';
 import { ruleKnowledgePath, ruleRequest, type ImpactResult } from './code-quality/ruleKnowledge';
-import type { RuntimeAnalysisFinding, RuntimeDatabaseCall, RuntimeDatabaseGroup, RuntimeDatabaseSummary, RuntimeDiffPreview, RuntimeProjectRecord, RuntimeRequest, RuntimeRequestAnalysis, RuntimeRequestDetail, RuntimeSnapshotData } from '../types';
+import type { RuntimeAnalysisFinding, RuntimeDatabaseCall, RuntimeDatabaseGroup, RuntimeDatabaseSummary, RuntimeDiffPreview, RuntimeIndexAnalysis, RuntimeProjectRecord, RuntimeRequest, RuntimeRequestAnalysis, RuntimeRequestDetail, RuntimeSnapshotData } from '../types';
 
 const props = defineProps<{ useRemote: boolean }>();
 const runtimePageUrl = window.location.href;
@@ -46,7 +46,7 @@ const hiddenTraceIds = ref(new Set<string>());
 const deleteTarget = ref<{ key: string; projectId: string; revisionId: string; traceIds: string[] } | null>(null);
 const deletingRequests = ref(false);
 const requestDeleteError = ref('');
-const requestDeleteNotice = ref('');
+const requestDeleteNotice = toastMessage('success');
 const expandedTraceId = ref('');
 const requestDetailTabs = [
   { id: 'overview', label: 'Overview' },
@@ -62,6 +62,9 @@ const requestDetailErrors = ref<Record<string, string>>({});
 const requestAnalyses = ref<Record<string, RuntimeRequestAnalysis>>({});
 const analysisLoading = ref<Record<string, boolean>>({});
 const analysisErrors = ref<Record<string, string>>({});
+const indexAnalyses = ref<Record<string, RuntimeIndexAnalysis>>({});
+const indexLoading = ref<Record<string, boolean>>({});
+const indexErrors = ref<Record<string, string>>({});
 const selectedFindings = ref<Record<string, string>>({});
 const diffPreviews = ref<Record<string, RuntimeDiffPreview | undefined>>({});
 const diffLoading = ref<Record<string, boolean>>({});
@@ -71,8 +74,14 @@ const loadingDetail = ref(false);
 const error = ref('');
 const setupState = ref<'idle' | 'starting' | 'running' | 'complete' | 'cancelled' | 'error'>('idle');
 const setupMessage = ref('');
-const activeOperation = ref<'setup' | 'cleanup' | 'remove' | ''>('');
-const savedSetup = ref<any>(null);
+const activeOperation = ref<'setup' | 'cleanup' | 'remove' | 'install' | 'extension' | ''>('');
+type SavedSetup = { phase: string; project_id: string; environment: string; commit?: string | null; compose_project?: string | null; services?: string[] };
+const savedSetups = ref<SavedSetup[]>([]);
+const setupKey = (item: Pick<SavedSetup, 'project_id' | 'environment'>) => `${item.project_id}@${item.environment}`;
+const setupLabel = (item: Pick<SavedSetup, 'project_id' | 'environment'>) => `${item.project_id} · ${item.environment}`;
+// The first setup, for the banner that describes the most relevant one.
+const savedSetup = computed(() => savedSetups.value[0] ?? null);
+const unfinishedSetup = computed(() => savedSetups.value.find((item) => (item.phase || 'incomplete') !== 'active') ?? null);
 const loadingSetup = ref(true);
 const showSetupWizard = ref(false);
 const showGuide = ref(false);
@@ -111,6 +120,8 @@ const options = computed(() => runtimeProjectOptions(projects.value));
 const selected = computed(() => options.value.find((item) => item.key === selectedKey.value) || null);
 // The header switcher picks the project; this page lists that project's revisions and deployments.
 const scope = useProjectScope();
+// Sentry evidence needs no collector data, so its panel follows the project alone.
+const sentryProjectId = computed(() => scope.projectId.value || selected.value?.project_id || '');
 const scopedOptions = computed(() => scope.projectId.value
   ? options.value.filter((item) => item.project_id === scope.projectId.value)
   : options.value);
@@ -156,7 +167,7 @@ const deleteTargetMessage = computed(() => {
   const count = deleteTarget.value?.traceIds.length || 0;
   return `Delete telemetry for ${count} loaded request trace${count === 1 ? '' : 's'}? This removes all stored spans for these traces in the selected project and revision, including database-call spans. Runtime aggregate metrics for those spans will decrease. This cannot be undone.`;
 });
-const loadProjects = async () => {
+const loadProjects = async (quiet = false) => {
   loadingProjects.value = true;
   try {
     const response = await makeRequest('/api/runtime/projects');
@@ -167,6 +178,7 @@ const loadProjects = async () => {
     applyScope(false);
   } catch (cause: any) {
     error.value = cause?.message || 'Could not load runtime project inventory.';
+    if (!quiet) toast.error(error.value);
   } finally {
     loadingProjects.value = false;
   }
@@ -192,6 +204,9 @@ const loadDetail = async () => {
     diffPreviews.value = {};
     diffLoading.value = {};
     diffErrors.value = {};
+    indexAnalyses.value = {};
+    indexLoading.value = {};
+    indexErrors.value = {};
     requestListLoading.value = false;
     loadingDetail.value = false;
     return;
@@ -219,6 +234,9 @@ const loadDetail = async () => {
     diffPreviews.value = {};
     diffLoading.value = {};
     diffErrors.value = {};
+    indexAnalyses.value = {};
+    indexLoading.value = {};
+    indexErrors.value = {};
   }
   try {
     const { project_id, commit_sha, revision_id } = selected.value;
@@ -239,6 +257,7 @@ const loadDetail = async () => {
       if (!detail.value || loadedDetailKey.value !== selectedKeyAtStart) {
         detail.value = null;
         error.value = cause?.message || 'Could not load runtime snapshot.';
+        toast.error(error.value);
       }
     }
   } finally {
@@ -330,6 +349,37 @@ const analyzeRequest = async (traceId: string, retry = false) => {
   }
 };
 
+const analyzeIndexes = async (traceId: string, retry = false) => {
+  const current = selected.value;
+  if (!current?.revision_id) return;
+  const key = requestAnalysisKey(traceId);
+  if (indexLoading.value[key]) return;
+  if (indexAnalyses.value[key] && !retry) return;
+  indexLoading.value = { ...indexLoading.value, [key]: true };
+  indexErrors.value = { ...indexErrors.value, [key]: '' };
+  try {
+    const path = `/api/runtime/projects/${encodeURIComponent(current.project_id)}/revisions/${encodeURIComponent(current.revision_id)}/requests/${encodeURIComponent(traceId)}/analysis/indexes`;
+    const response = await makeRequest(path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: props.useRemote ? 'remote' : 'local' }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || 'Index analysis failed. Retry the request.');
+    if (selected.value?.key === current.key) indexAnalyses.value = { ...indexAnalyses.value, [key]: data };
+  } catch (cause: any) {
+    if (selected.value?.key === current.key) indexErrors.value = { ...indexErrors.value, [key]: cause?.message || 'Index analysis failed. Retry the request.' };
+  } finally {
+    if (selected.value?.key === current.key) indexLoading.value = { ...indexLoading.value, [key]: false };
+  }
+};
+
+const indexStatusLabel: Record<string, string> = {
+  missing_index: 'Missing index',
+  suboptimal_index: 'Index could be better',
+  redundant_index: 'Redundant index',
+  index_used: 'Index covers it',
+};
+
 const selectFinding = (traceId: string, finding: RuntimeAnalysisFinding) => {
   const key = requestAnalysisKey(traceId);
   selectedFindings.value = { ...selectedFindings.value, [key]: finding.id };
@@ -357,7 +407,10 @@ const previewFindingDiff = async (traceId: string) => {
     if (!response.ok) throw new Error(data.detail || 'Diff preview failed. Retry the request.');
     if (selected.value?.key === current.key) diffPreviews.value = { ...diffPreviews.value, [key]: data };
   } catch (cause: any) {
-    if (selected.value?.key === current.key) diffErrors.value = { ...diffErrors.value, [key]: cause?.message || 'Diff preview failed. Retry the request.' };
+    if (selected.value?.key === current.key) {
+      diffErrors.value = { ...diffErrors.value, [key]: cause?.message || 'Diff preview failed. Retry the request.' };
+      toast.error(diffErrors.value[key]);
+    }
   } finally {
     if (selected.value?.key === current.key) diffLoading.value = { ...diffLoading.value, [key]: false };
   }
@@ -388,11 +441,19 @@ const checkDiffAgainstRules = async (traceId: string) => {
       { method: 'POST', json: { revision_id: current.revision_id, diff: preview.diff } });
     if (selected.value?.key === current.key) ruleImpacts.value = { ...ruleImpacts.value, [key]: result };
   } catch (cause: any) {
-    if (selected.value?.key === current.key) ruleImpactErrors.value = { ...ruleImpactErrors.value, [key]: cause?.message || 'The diff could not be checked against business rules.' };
+    if (selected.value?.key === current.key) {
+      ruleImpactErrors.value = { ...ruleImpactErrors.value, [key]: cause?.message || 'The diff could not be checked against business rules.' };
+      toast.error(ruleImpactErrors.value[key]);
+    }
   } finally { ruleImpactLoading.value = { ...ruleImpactLoading.value, [key]: false }; }
 };
 
 const formatMilliseconds = (value: number | null) => value == null ? 'Unavailable' : `${Number(value).toFixed(2)} ms`;
+
+// Spans in the raw retention window by origin: the app's own collector or imported Sentry traces.
+const spanSourceText = (sources: { collector: number; sentry: number }) => sources.collector
+  ? `${sources.sentry.toLocaleString()} of ${(sources.collector + sources.sentry).toLocaleString()} recent spans came from Sentry traces, for hours the collector did not report. Sentry samples traces at the SDK's traces_sample_rate.`
+  : `All ${sources.sentry.toLocaleString()} recent spans came from Sentry traces, sampled at the SDK's traces_sample_rate. Coverage depends on what the Sentry SDK records.`;
 const formatPercent = (ratio: number) => `${Number((ratio * 100).toFixed(2))}%`;
 const formatPhpCpu = (value: number | null) => value == null ? 'Unavailable' : `${(value / 1000).toFixed(2)} ms`;
 const formatPhpMemory = (value: number | null) => value == null ? 'Unavailable' : value >= 1024 * 1024 ? `${(value / 1024 / 1024).toFixed(2)} MiB` : `${(value / 1024).toFixed(1)} KiB`;
@@ -430,23 +491,36 @@ const handleRequestDetailTabKeydown = (event: KeyboardEvent, index: number) => {
 };
 
 const refresh = async () => { await loadProjects(); await loadDetail(); };
+// Setup and cleanup recreate python-api, so the inventory is briefly unavailable. Retry quietly until it answers.
+const refreshWhenApiIsBack = async (timeoutMs = 60_000) => {
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    await loadProjects(true);
+    if (!error.value) return loadDetail();
+    if (Date.now() >= deadline) { toast.error(error.value); return; }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+};
 // Setup restarts python-api, and the host agent's first report arrives some seconds later.
 // Keep reloading the inventory until that project reports running containers, then select it.
 const FIRST_REPORT_TIMEOUT_MS = 120_000;
 const waitingForFirstReport = ref('');
-const waitForFirstReport = async (projectId: string) => {
+const waitForFirstReport = async (projectId: string, commit?: string | null) => {
   waitingForFirstReport.value = projectId;
   try {
     const deadline = Date.now() + FIRST_REPORT_TIMEOUT_MS;
     while (Date.now() < deadline) {
       await loadProjects();
-      const reported = options.value.find((item) => item.project_id === projectId && (item.running_project_containers || 0) > 0);
+      // Containers from before the setup may still be reporting: wait for ones labeled with the applied commit.
+      const reporting = options.value.filter((item) => item.project_id === projectId && (item.running_project_containers || 0) > 0
+        && (!commit || (item.running_commit_shas || []).includes(commit)));
+      const reported = reporting.find((item) => item.commit_sha === commit) || reporting[0];
       if (!error.value && reported) {
         if (selectedKey.value === reported.key) await loadDetail();
         else selectedKey.value = reported.key; // the selectedKey watcher loads its containers
         return true;
       }
-      await new Promise((resolve) => setTimeout(resolve, 3000));
+      await new Promise((resolve) => setTimeout(resolve, 2000));
     }
     await refresh();
     return false;
@@ -553,10 +627,14 @@ const loadSavedSetup = async (showExistingNotice = true) => {
     });
     const data = await response.json().catch(() => ({}));
     if (response.ok) {
-      savedSetup.value = data.configured ? data : null;
-      if (data.configured && showExistingNotice && !setupBusy.value) {
-        setupState.value = data.phase === 'active' ? 'complete' : 'error';
-        setupMessage.value = `Existing setup: ${data.project_id} · ${data.environment} (${data.phase}).`;
+      // Older helpers return one setup at the top level; newer ones return `setups`.
+      savedSetups.value = Array.isArray(data.setups) ? data.setups : data.configured ? [data] : [];
+      if (savedSetups.value.length && showExistingNotice && !setupBusy.value) {
+        const unfinished = unfinishedSetup.value;
+        setupState.value = unfinished ? 'error' : 'complete';
+        setupMessage.value = unfinished
+          ? `Setup needs attention: ${setupLabel(unfinished)} (${unfinished.phase}). Clean it up before starting another setup.`
+          : `Existing setups: ${savedSetups.value.map(setupLabel).join(', ')}.`;
       }
     }
   } catch {
@@ -566,12 +644,10 @@ const loadSavedSetup = async (showExistingNotice = true) => {
   }
 };
 const startRuntimeSetup = async () => {
-  if (savedSetup.value) {
-    const phase = savedSetup.value.phase || 'incomplete';
-    setupState.value = phase === 'active' ? 'complete' : 'error';
-    setupMessage.value = phase === 'active'
-      ? `Runtime is already active for ${savedSetup.value.project_id} · ${savedSetup.value.environment}. Clean it up before setting up a different project.`
-      : `Runtime recovery is in phase '${phase}'. Run just runtime-status, then Clean up Runtime before starting another setup.`;
+  // Several setups can be active together; only an unfinished one (it may have left files half changed) must be cleaned up first.
+  if (unfinishedSetup.value) {
+    setupState.value = 'error';
+    setupMessage.value = `Runtime recovery for ${setupLabel(unfinishedSetup.value)} is in phase '${unfinishedSetup.value.phase || 'incomplete'}'. Run just runtime-status, then clean it up before starting another setup.`;
     return;
   }
   setupState.value = 'idle';
@@ -584,6 +660,7 @@ const applySetupPlan = async (planId: string) => {
   activeOperation.value = 'setup';
   setupState.value = 'starting';
   setupMessage.value = 'Authorizing local Runtime setup…';
+  const knownSetups = new Set(savedSetups.value.map(setupKey));
   try {
     let token = await getRuntimeHelperAuth();
     const helperUrl = 'http://127.0.0.1:47831';
@@ -609,10 +686,11 @@ const applySetupPlan = async (planId: string) => {
       setupMessage.value = status.message || 'Runtime setup is running…';
       if (status.status === 'complete') {
         await loadSavedSetup(false);
-        const projectId = savedSetup.value?.project_id;
+        const created = savedSetups.value.find((item) => !knownSetups.has(setupKey(item))) ?? savedSetups.value[savedSetups.value.length - 1];
+        const projectId = created?.project_id;
         if (projectId) {
           setupMessage.value = `Setup applied. Waiting for the host agent's first report for ${projectId}…`;
-          const reported = await waitForFirstReport(projectId);
+          const reported = await waitForFirstReport(projectId, created?.commit);
           setupMessage.value = reported
             ? `${status.message || 'Runtime setup is complete.'} Containers for ${projectId} are reporting.`
             : `${status.message || 'Runtime setup is complete.'} No containers have reported for ${projectId} yet; select Refresh in a minute, or check docker logs devassistant-telemetry-agent-agent-1.`;
@@ -632,16 +710,92 @@ const applySetupPlan = async (planId: string) => {
     setupMessage.value = cause?.message || 'Runtime setup failed.';
   }
 };
-const cleanupRuntime = async () => {
-  activeOperation.value = 'cleanup';
+// Install the Indexr library in the app with the helper; it asks for approval in a dialog on this computer.
+const installIndexrLibrary = async (request: { project_name: string; project_id: string }) => {
+  showSetupWizard.value = false;
+  activeOperation.value = 'install';
   setupState.value = 'starting';
-  setupMessage.value = 'Authorizing local Runtime cleanup…';
+  setupMessage.value = 'Authorizing the library install…';
   try {
     let token = await getRuntimeHelperAuth();
     const helperUrl = 'http://127.0.0.1:47831';
     let authorizationAt = Date.now();
     const headers = () => ({ Authorization: `Bearer ${token}` });
-    const startResponse = await fetch(`${helperUrl}/cleanup`, { method: 'POST', headers: headers(), cache: 'no-store' });
+    const startResponse = await fetch(`${helperUrl}/instrumentation/install`, {
+      method: 'POST', cache: 'no-store', headers: { ...headers(), 'Content-Type': 'application/json' },
+      body: JSON.stringify(request),
+    });
+    const started = await startResponse.json().catch(() => ({}));
+    if (startResponse.status === 404) throw new Error('The local Runtime helper is out of date. Run just up to restart it, then reload this page.');
+    if (!startResponse.ok) throw new Error(started.detail || 'Could not start the library install.');
+    setupState.value = 'running';
+    while (true) {
+      if (Date.now() - authorizationAt > 120_000) { token = await getRuntimeHelperAuth(); authorizationAt = Date.now(); }
+      const statusResponse = await fetch(`${helperUrl}/status`, { headers: headers(), cache: 'no-store' });
+      const status = await statusResponse.json().catch(() => ({}));
+      if (!statusResponse.ok) throw new Error(status.detail || 'Could not read the install progress.');
+      setupMessage.value = status.message || 'Installing the Indexr library…';
+      if (status.status === 'complete') { setupState.value = 'complete'; await refreshWhenApiIsBack(); break; }
+      if (status.status === 'cancelled') { setupState.value = 'cancelled'; break; }
+      if (status.status === 'error') { setupState.value = 'error'; break; }
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+  } catch (cause: any) {
+    setupState.value = 'error';
+    setupMessage.value = cause?.message || 'The library install failed.';
+  }
+};
+// Add ext-opentelemetry to the app's PHP service without rebuilding its image; the helper asks for approval on this computer.
+const installPhpExtension = async (request: { project_name: string }) => {
+  showSetupWizard.value = false;
+  activeOperation.value = 'extension';
+  setupState.value = 'starting';
+  setupMessage.value = 'Authorizing the PHP extension install…';
+  try {
+    let token = await getRuntimeHelperAuth();
+    const helperUrl = 'http://127.0.0.1:47831';
+    let authorizationAt = Date.now();
+    const headers = () => ({ Authorization: `Bearer ${token}` });
+    const startResponse = await fetch(`${helperUrl}/instrumentation/install-extension`, {
+      method: 'POST', cache: 'no-store', headers: { ...headers(), 'Content-Type': 'application/json' },
+      body: JSON.stringify(request),
+    });
+    const started = await startResponse.json().catch(() => ({}));
+    if (startResponse.status === 404) throw new Error('The local Runtime helper is out of date. Run just up to restart it, then reload this page.');
+    if (!startResponse.ok) throw new Error(started.detail || 'Could not start the PHP extension install.');
+    setupState.value = 'running';
+    while (true) {
+      if (Date.now() - authorizationAt > 120_000) { token = await getRuntimeHelperAuth(); authorizationAt = Date.now(); }
+      const statusResponse = await fetch(`${helperUrl}/status`, { headers: headers(), cache: 'no-store' });
+      const status = await statusResponse.json().catch(() => ({}));
+      if (!statusResponse.ok) throw new Error(status.detail || 'Could not read the install progress.');
+      setupMessage.value = status.message || 'Adding ext-opentelemetry…';
+      if (status.status === 'complete') { setupState.value = 'complete'; await refreshWhenApiIsBack(); break; }
+      if (status.status === 'cancelled') { setupState.value = 'cancelled'; break; }
+      if (status.status === 'error') { setupState.value = 'error'; break; }
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
+  } catch (cause: any) {
+    setupState.value = 'error';
+    setupMessage.value = cause?.message || 'The PHP extension install failed.';
+  }
+};
+const cleanupRuntime = async (target?: Pick<SavedSetup, 'project_id' | 'environment'>) => {
+  // With one setup there is nothing to choose; with several, each has its own button.
+  const chosen = target ?? (savedSetups.value.length === 1 ? savedSetups.value[0] : undefined);
+  activeOperation.value = 'cleanup';
+  setupState.value = 'starting';
+  setupMessage.value = chosen ? `Authorizing local Runtime cleanup for ${setupLabel(chosen)}…` : 'Authorizing local Runtime cleanup…';
+  try {
+    let token = await getRuntimeHelperAuth();
+    const helperUrl = 'http://127.0.0.1:47831';
+    let authorizationAt = Date.now();
+    const headers = () => ({ Authorization: `Bearer ${token}` });
+    const startResponse = await fetch(`${helperUrl}/cleanup`, {
+      method: 'POST', cache: 'no-store',
+      headers: { ...headers(), 'Content-Type': 'application/json' },
+      body: JSON.stringify(chosen ? { project_id: chosen.project_id, environment: chosen.environment } : {}),
+    });
     const started = await startResponse.json().catch(() => ({}));
     if (startResponse.status === 404) throw new Error('The local Runtime helper is out of date. Run just up to restart it, then reload this page.');
     if (!startResponse.ok) throw new Error(started.detail || 'Could not start local Runtime cleanup.');
@@ -661,7 +815,7 @@ const cleanupRuntime = async () => {
         // Cleanup recreates selected services before stopping the host reporter;
         // give its event reconciliation a moment to close the old deployment rows.
         if (activeOperation.value === 'cleanup') await new Promise((resolve) => setTimeout(resolve, 1500));
-        await refresh();
+        await refreshWhenApiIsBack();
         break;
       }
       if (status.status === 'cancelled') { setupState.value = 'cancelled'; await loadSavedSetup(false); break; }
@@ -749,11 +903,40 @@ watch([requestOutcome, hideUnmatched404], () => {
   void loadRequestList();
 });
 watch(autoRefresh, updateRuntimeSubscription);
+// A setup, install or cleanup keeps running in the local helper after this page is left or reloaded. When the page comes back it
+// finds the helper still busy and follows it, so the operation never seems to have vanished.
+let followingHelper = true;
+const resumeHelperOperation = async () => {
+  if (activeOperation.value || setupState.value === 'starting' || setupState.value === 'running') return;
+  try {
+    let token = await getRuntimeHelperAuth();
+    let authorizationAt = Date.now();
+    const readStatus = async () => {
+      if (Date.now() - authorizationAt > 120_000) { token = await getRuntimeHelperAuth(); authorizationAt = Date.now(); }
+      const response = await fetch('http://127.0.0.1:47831/status', { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
+      return response.ok ? await response.json().catch(() => null) : null;
+    };
+    let status = await readStatus();
+    if (!status || !['starting', 'running'].includes(status.status) || !followingHelper) return;
+    activeOperation.value = 'setup';
+    setupState.value = status.status;
+    while (followingHelper && status && ['starting', 'running'].includes(status.status)) {
+      setupMessage.value = status.message || 'A Runtime operation is still running on this computer…';
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      status = await readStatus();
+    }
+    if (!followingHelper) return;
+    setupState.value = status?.status === 'complete' ? 'complete' : status?.status === 'cancelled' ? 'cancelled' : 'error';
+    setupMessage.value = status?.message || 'The Runtime operation ended.';
+    await Promise.all([refresh(), loadSavedSetup(false)]);
+  } catch { /* no helper running, or authorization unavailable: the page works without it */ }
+};
 onMounted(async () => {
   await Promise.all([refresh(), loadSavedSetup()]);
   updateRuntimeSubscription(autoRefresh.value);
+  void resumeHelperOperation();
 });
-onUnmounted(() => stopRuntimeUpdates?.());
+onUnmounted(() => { followingHelper = false; stopRuntimeUpdates?.(); });
 
 // ---- Presentation helpers ----------------------------------------------------
 const requestDetailIcons: Record<RequestDetailTab, unknown> = { overview: LayoutDashboard, database: Database, methods: GitFork, analysis: Sparkles };
@@ -812,7 +995,7 @@ const setupBannerTone = computed(() => (setupState.value === 'error' ? 'bad' : s
           <span class="sr-only">Project and indexed revision</span>
           <select v-model="selectedKey" :disabled="setupBusy">
             <option value="">{{ scope.projectId.value && !scopedOptions.length ? `No runtime data for ${scope.projectId.value}` : 'Select project / indexed revision' }}</option>
-            <option v-for="item in scopedOptions" :key="item.key" :value="item.key">{{ item.project_id }} · {{ item.revision_id ? `Revision ${item.revision_id.slice(4, 12)}` : 'Docker only · no indexed revision' }}</option>
+            <option v-for="item in scopedOptions" :key="item.key" :value="item.key">{{ runtimeOptionLabel(item) }}</option>
           </select>
           <ChevronsUpDown aria-hidden="true" />
         </label>
@@ -822,15 +1005,19 @@ const setupBannerTone = computed(() => (setupState.value === 'error' ? 'bad' : s
         <ToggleCard v-model="autoRefresh" class="rt-toggle" label="Auto-refresh" description="Live Runtime updates" density="compact" />
 
         <div class="rt-bar-end">
-          <OpenDrawioButton button-class="rt-btn" />
           <div class="rt-group" role="group" aria-label="Runtime setup">
-            <button type="button" class="rt-btn" :disabled="loadingSetup || !!savedSetup || showSetupWizard || setupBusy" @click="startRuntimeSetup">
+            <button type="button" class="rt-btn" :disabled="loadingSetup || showSetupWizard || setupBusy" @click="startRuntimeSetup">
               <RefreshCw v-if="loadingSetup || (setupBusy && activeOperation === 'setup')" class="rt-spin" aria-hidden="true" /><WandSparkles v-else aria-hidden="true" />{{ loadingSetup ? 'Checking setup…' : setupBusy && activeOperation === 'setup' ? 'Setting up…' : 'Set up Runtime' }}
             </button>
             <button type="button" class="rt-btn" :aria-expanded="showGuide" @click="showGuide = !showGuide">
               <BookOpen aria-hidden="true" />{{ showGuide ? 'Hide guide' : 'Get started' }}
             </button>
-            <button type="button" class="rt-btn" :disabled="setupBusy" title="Restores your Compose files and stops the local agent after you allow it in a dialog on this computer. Cancel keeps the recovery record." @click="cleanupRuntime">
+            <template v-if="savedSetups.length > 1">
+              <button v-for="item in savedSetups" :key="setupKey(item)" type="button" class="rt-btn" :disabled="setupBusy" :title="`Restores the Compose files of ${setupLabel(item)} after you allow it in a dialog on this computer. The other setups keep running. Cancel keeps the recovery record.`" @click="cleanupRuntime(item)">
+                <Eraser :class="{ 'rt-pulse': setupBusy && activeOperation === 'cleanup' }" aria-hidden="true" />{{ setupBusy && activeOperation === 'cleanup' ? 'Cleaning up…' : `Clean up ${setupLabel(item)}` }}
+              </button>
+            </template>
+            <button v-else type="button" class="rt-btn" :disabled="setupBusy" title="Restores your Compose files and stops the local agent after you allow it in a dialog on this computer. Cancel keeps the recovery record." @click="cleanupRuntime()">
               <Eraser :class="{ 'rt-pulse': setupBusy && activeOperation === 'cleanup' }" aria-hidden="true" />{{ setupBusy && activeOperation === 'cleanup' ? 'Cleaning up…' : 'Clean up Runtime' }}
             </button>
           </div>
@@ -845,23 +1032,25 @@ const setupBannerTone = computed(() => (setupState.value === 'error' ? 'bad' : s
         <AlertTriangle v-else-if="setupState === 'error' || setupState === 'cancelled'" aria-hidden="true" />
         <RefreshCw v-else class="rt-spin" aria-hidden="true" />
         <div class="rt-banner-text">
-          <b>{{ setupState === 'complete' ? (activeOperation === 'cleanup' ? 'Cleanup complete' : activeOperation === 'remove' ? 'Local container removal complete' : activeOperation === 'setup' ? 'Setup complete' : savedSetup ? 'Existing setup record' : 'Setup complete') : setupState === 'cancelled' ? (activeOperation === 'cleanup' ? 'Cleanup cancelled' : activeOperation === 'remove' ? 'Local container removal cancelled' : 'Setup cancelled') : setupState === 'error' ? (activeOperation === 'cleanup' ? 'Cleanup needs attention' : activeOperation === 'remove' ? 'Local container removal needs attention' : 'Setup failed') : activeOperation === 'cleanup' ? 'Runtime cleanup' : activeOperation === 'remove' ? 'Local container removal' : 'Runtime setup' }}</b>
+          <b v-if="activeOperation === 'extension'">{{ setupState === 'complete' ? 'ext-opentelemetry added' : setupState === 'cancelled' ? 'Install cancelled' : setupState === 'error' ? 'PHP extension install needs attention' : 'Adding ext-opentelemetry' }}</b>
+          <b v-else-if="activeOperation === 'install'">{{ setupState === 'complete' ? 'Indexr library installed' : setupState === 'cancelled' ? 'Install cancelled' : setupState === 'error' ? 'Library install needs attention' : 'Installing the Indexr library' }}</b>
+          <b v-else>{{ setupState === 'complete' ? (activeOperation === 'cleanup' ? 'Cleanup complete' : activeOperation === 'remove' ? 'Local container removal complete' : activeOperation === 'setup' ? 'Setup complete' : savedSetup ? 'Existing setup record' : 'Setup complete') : setupState === 'cancelled' ? (activeOperation === 'cleanup' ? 'Cleanup cancelled' : activeOperation === 'remove' ? 'Local container removal cancelled' : 'Setup cancelled') : setupState === 'error' ? (activeOperation === 'cleanup' ? 'Cleanup needs attention' : activeOperation === 'remove' ? 'Local container removal needs attention' : 'Setup failed') : activeOperation === 'cleanup' ? 'Runtime cleanup' : activeOperation === 'remove' ? 'Local container removal' : 'Runtime setup' }}</b>
           <span class="rt-block">{{ setupMessage }}</span>
-          <span v-if="savedSetup" class="rt-block">Compose project: {{ savedSetup.compose_project || 'unknown' }} · Services: {{ (savedSetup.services || []).join(', ') || 'none recorded' }}. Available containers are listed below.</span>
+          <span v-for="item in savedSetups" :key="setupKey(item)" class="rt-block">{{ setupLabel(item) }} — Compose project: {{ item.compose_project || 'unknown' }} · Services: {{ (item.services || []).join(', ') || 'none recorded' }}.</span>
+          <span v-if="savedSetups.length" class="rt-block">Available containers are listed below.</span>
         </div>
       </div>
 
       <RemoteHostMonitor />
 
-      <RuntimeSetupWizard v-if="showSetupWizard" :authorize="getRuntimeHelperAuth" :known-project-ids="knownProjectIds" :indexed-revisions="projects" :inventory-available="!loadingProjects && !error" @close="showSetupWizard = false" @apply="applySetupPlan" />
+      <RuntimeSetupWizard v-if="showSetupWizard" :authorize="getRuntimeHelperAuth" :known-project-ids="knownProjectIds" :indexed-revisions="projects" :inventory-available="!loadingProjects && !error" @close="showSetupWizard = false" @apply="applySetupPlan" @install="installIndexrLibrary" @install-extension="installPhpExtension" />
 
-      <div v-if="error" class="rt-banner" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span class="rt-banner-text">{{ error }}</span></div>
-      <div v-else-if="!options.length && !loadingProjects && !waitingForFirstReport" class="rt-empty">
+      <div v-if="!error && !options.length && !loadingProjects && !waitingForFirstReport" class="rt-empty">
         <span class="rt-empty-icon"><Server aria-hidden="true" /></span>
         <h2>No Docker containers are reporting yet</h2>
         <p>Start the local host agent and opt in your Compose services. You don't need to upload source code to see containers.</p>
         <div class="rt-empty-actions">
-          <button type="button" class="rt-btn" data-variant="primary" :disabled="loadingSetup || !!savedSetup || showSetupWizard || setupBusy" @click="startRuntimeSetup"><WandSparkles aria-hidden="true" />Set up Runtime</button>
+          <button type="button" class="rt-btn" data-variant="primary" :disabled="loadingSetup || showSetupWizard || setupBusy" @click="startRuntimeSetup"><WandSparkles aria-hidden="true" />Set up Runtime</button>
           <button v-if="!showGuide" type="button" class="rt-btn" @click="showGuide = true"><BookOpen aria-hidden="true" />Open the guide</button>
         </div>
       </div>
@@ -919,15 +1108,17 @@ const setupBannerTone = computed(() => (setupState.value === 'error' ? 'bad' : s
         <div class="rt-containers"><div v-for="row in 2" :key="row" class="rt-skeleton"></div></div>
       </section>
 
+      <SentryPanel v-if="sentryProjectId" :key="sentryProjectId" :project-id="sentryProjectId" />
+
       <template v-if="options.length && detail && !error">
         <div v-if="detail.snapshot.state !== 'awaiting_source' && detail.telemetry.reason" class="rt-banner" data-tone="warn"><AlertTriangle aria-hidden="true" /><span class="rt-banner-text">{{ detail.telemetry.reason }} Start the local runtime telemetry profile and instrument the PHP application with the Phase 1 identity attributes. The synthetic Phase 0 collector doesn't accept application spans.</span></div>
+        <p v-if="detail.telemetry.span_sources?.sentry" class="rt-hint">{{ spanSourceText(detail.telemetry.span_sources) }}</p>
         <div v-if="detail.snapshot.state !== 'awaiting_source' && detail.symbol_index_available === false" class="rt-banner" data-tone="warn"><AlertTriangle aria-hidden="true" /><span class="rt-banner-text">{{ detail.symbol_index_reason || 'The symbol index is unavailable.' }} Runtime spans may still be present, but source-linked request details and code analysis need the indexed snapshot.</span></div>
 
         <!-- Containers (directly before the request list) -->
         <section class="rt-card" aria-labelledby="rt-containers-title">
           <div class="rt-sec-head">
             <h2 id="rt-containers-title" class="rt-sec-title"><Container aria-hidden="true" />Containers</h2>
-            <a v-if="selected" class="rt-btn" :href="runtimeSchemaNavigation(runtimePageUrl, selected.project_id, detail.deployments.every(item => item.environment === detail.deployments[0]?.environment) ? detail.deployments[0]?.environment || '' : '')"><Database aria-hidden="true" />Load database schema</a>
             <span v-if="detail.deployments.length" class="rt-tag">{{ detail.deployments.length }} reporting</span>
             <span class="rt-hint rt-m0 rt-push">Deployment reports refresh every 60 seconds at the host agent</span>
           </div>
@@ -944,7 +1135,6 @@ const setupBannerTone = computed(() => (setupState.value === 'error' ? 'bad' : s
               <span v-if="isDatabaseContainer(container)" class="rt-tag"><Database aria-hidden="true" />database</span>
               <span v-else-if="container.commit_sha !== detail.commit_sha" class="rt-tag" data-tone="warn"><AlertTriangle aria-hidden="true" />other revision</span>
               <span v-else class="rt-tag" data-tone="ok"><Check aria-hidden="true" />match</span>
-              <a v-if="selected" class="rt-btn" :href="runtimeSchemaNavigation(runtimePageUrl, selected.project_id, container.environment, container.container_id)" :aria-label="`Load database schema from ${container.service}`"><Database aria-hidden="true" />Load schema</a>
             </div>
           </div>
         </section>
@@ -969,7 +1159,6 @@ const setupBannerTone = computed(() => (setupState.value === 'error' ? 'bad' : s
             <p class="rt-hint">10 requests per page, up to 50 from the last {{ requestList?.window_hours || detail.telemetry.aggregation_window_hours }} hours. PHP CPU and memory are worker-level estimates.</p>
 
             <p v-if="hideUnmatched404" class="rt-hint">Unmatched 404s are hidden unless marked Error. Stored traces and other response statuses are unchanged. Turn off the filter to review missing pages.</p>
-            <p v-if="requestDeleteNotice" role="status" class="rt-note" data-tone="ok"><CheckCircle2 aria-hidden="true" />{{ requestDeleteNotice }}</p>
             <p v-if="requestListLoading && !requestList" class="rt-hint">Loading recent sampled requests…</p>
             <div v-if="requestListError" class="rt-note" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span>{{ requestListError }}</span><button type="button" class="rt-link" @click="loadRequestList()">Retry</button></div>
             <p v-if="requestList?.available !== false && requestList?.requests.length && requestList.sampling_ratio != null && requestList.sampling_ratio < 1" class="rt-banner rt-banner-sm" data-tone="warn"><AlertTriangle aria-hidden="true" /><span class="rt-banner-text">The app records {{ formatPercent(requestList.sampling_ratio) }} of requests (head sampling), so real traffic is about {{ Math.round(1 / requestList.sampling_ratio) }}× what's listed here.</span></p>
@@ -1095,9 +1284,35 @@ const setupBannerTone = computed(() => (setupState.value === 'error' ? 'bad' : s
                             </template>
                           </section>
 
+                          <section class="rt-ai-box" :aria-label="`AI index review for ${request.method} ${request.route}`">
+                            <div class="rt-sec-head">
+                              <h3 class="rt-h rt-m0"><Sparkles aria-hidden="true" />Index review</h3>
+                              <button type="button" class="rt-btn rt-btn-sm rt-push" data-variant="ai" :disabled="indexLoading[requestAnalysisKey(request.trace_id)]" @click="analyzeIndexes(request.trace_id, Boolean(indexAnalyses[requestAnalysisKey(request.trace_id)]))">
+                                {{ indexLoading[requestAnalysisKey(request.trace_id)] ? 'Reviewing…' : indexAnalyses[requestAnalysisKey(request.trace_id)] ? 'Review again' : 'Analyze indexes' }}
+                              </button>
+                            </div>
+                            <p v-if="!indexAnalyses[requestAnalysisKey(request.trace_id)]" class="rt-hint">Sends query shapes (statements with literal values replaced by ?), the tables' columns and indexes from your saved database schema, timings and matching source excerpts to the {{ props.useRemote ? 'remote' : 'local' }} chat provider. Raw SQL, bound values and request data are never sent. Suggestions are AI inference, not run against your database.</p>
+                            <p v-if="indexErrors[requestAnalysisKey(request.trace_id)]" role="alert" class="rt-note" data-tone="bad">{{ indexErrors[requestAnalysisKey(request.trace_id)] }} <button type="button" class="rt-link" @click="analyzeIndexes(request.trace_id, true)">Retry</button></p>
+                            <div v-if="indexAnalyses[requestAnalysisKey(request.trace_id)]" aria-live="polite">
+                              <p v-if="indexAnalyses[requestAnalysisKey(request.trace_id)].status === 'no_shapes'" class="rt-note" data-tone="warn"><AlertTriangle aria-hidden="true" />No query shapes were recorded for this request, so indexes can't be reviewed. The PHP library may need updating.</p>
+                              <p v-else-if="indexAnalyses[requestAnalysisKey(request.trace_id)].status === 'no_baseline'" class="rt-note" data-tone="warn"><AlertTriangle aria-hidden="true" />No saved schema matches this database. Load the schema from the database container in the Database schema view, then try again.</p>
+                              <template v-else>
+                                <p class="rt-hint">Based on the schema saved {{ indexAnalyses[requestAnalysisKey(request.trace_id)].baseline?.extracted_at || 'earlier' }}<template v-if="indexAnalyses[requestAnalysisKey(request.trace_id)].baseline?.database"> ({{ indexAnalyses[requestAnalysisKey(request.trace_id)].baseline?.database }})</template>; the live database may differ. Model: {{ indexAnalyses[requestAnalysisKey(request.trace_id)].provider }} · {{ indexAnalyses[requestAnalysisKey(request.trace_id)].model }}</p>
+                                <p v-if="!indexAnalyses[requestAnalysisKey(request.trace_id)].findings.length" class="rt-hint">No index findings were returned for the available evidence.</p>
+                                <article v-for="finding in indexAnalyses[requestAnalysisKey(request.trace_id)].findings" :key="finding.id" class="rt-finding">
+                                  <div class="rt-finding-top"><b>{{ indexStatusLabel[finding.status] }} · {{ finding.table }}<template v-if="finding.columns.length"> ({{ finding.columns.join(', ') }})</template></b><span class="rt-tag">{{ finding.confidence }} confidence</span><i class="rt-kind" data-kind="ai">AI inference</i></div>
+                                  <p>{{ finding.reason }}</p>
+                                  <p v-if="finding.expected_benefit" class="rt-hint">Expected benefit: {{ finding.expected_benefit }}</p>
+                                  <pre v-if="finding.draft_ddl" class="rt-mono" aria-label="Draft index statement, review only">{{ finding.draft_ddl }}</pre>
+                                </article>
+                              </template>
+                              <ul v-if="indexAnalyses[requestAnalysisKey(request.trace_id)].coverage_gaps.length" class="rt-gaps"><li v-for="gap in indexAnalyses[requestAnalysisKey(request.trace_id)].coverage_gaps" :key="gap">Coverage gap: {{ gap }}</li></ul>
+                            </div>
+                          </section>
+
                           <section v-if="requestDetails[request.trace_id].database_summary?.repeated_groups" class="rt-repeat">
                             <h3 class="rt-h rt-m0"><Repeat aria-hidden="true" />Repeated queries</h3>
-                            <p class="rt-hint">The same operation on the same tables from the same method ran {{ requestDetails[request.trace_id].database_summary!.repeated_min }} or more times. This is often an N+1 query or a cache read per call. SQL text isn't stored, so the queries may still differ in columns or conditions.</p>
+                            <p class="rt-hint">The same operation on the same tables from the same method ran {{ requestDetails[request.trace_id].database_summary!.repeated_min }} or more times. This is often an N+1 query or a cache read per call. Raw SQL text isn't stored, so the queries may still differ in columns or conditions.</p>
                             <div v-for="group in requestDetails[request.trace_id].database_summary!.groups.filter((item) => item.repeated)" :key="databaseGroupKey(group)" class="rt-repeat-row">
                               <p><b>{{ group.count }}×</b> {{ databaseShape(group) }} · {{ formatMilliseconds(group.total_ms) }} total</p>
                               <p class="rt-mono">{{ group.symbol_id || 'Not attributed to application code (framework or package)' }}</p>
@@ -1199,13 +1414,11 @@ const setupBannerTone = computed(() => (setupState.value === 'error' ? 'bad' : s
                           <div v-if="selectedFindings[requestAnalysisKey(request.trace_id)]" class="rt-diff-area">
                             <button type="button" class="rt-btn rt-btn-sm" :disabled="diffLoading[requestAnalysisKey(request.trace_id)] || !requestAnalyses[requestAnalysisKey(request.trace_id)].source_available" @click="previewFindingDiff(request.trace_id)"><FileDiff aria-hidden="true" />{{ diffLoading[requestAnalysisKey(request.trace_id)] ? 'Preparing preview…' : 'Preview code diff' }}</button>
                             <p v-if="!requestAnalyses[requestAnalysisKey(request.trace_id)].source_available" class="rt-note" data-tone="warn"><AlertTriangle aria-hidden="true" />No exact-revision source mapping is available, so diff preview is disabled.</p>
-                            <p v-if="diffErrors[requestAnalysisKey(request.trace_id)]" role="alert" class="rt-note" data-tone="bad">{{ diffErrors[requestAnalysisKey(request.trace_id)] }}</p>
                             <div v-if="diffPreviews[requestAnalysisKey(request.trace_id)]" class="rt-diff">
                               <div class="rt-diff-head"><FileCode aria-hidden="true" />Read-only preview · {{ diffPreviews[requestAnalysisKey(request.trace_id)].file_path }} · revision {{ diffPreviews[requestAnalysisKey(request.trace_id)].revision_id }} · {{ diffPreviews[requestAnalysisKey(request.trace_id)].provider }} / {{ diffPreviews[requestAnalysisKey(request.trace_id)].model }}</div>
                               <pre tabindex="0"><span v-for="(line, index) in diffPreviews[requestAnalysisKey(request.trace_id)].diff.split('\n')" :key="index" :data-line="line.startsWith('@@') ? 'hunk' : line.startsWith('+') && !line.startsWith('+++') ? 'add' : line.startsWith('-') && !line.startsWith('---') ? 'remove' : undefined">{{ line || ' ' }}</span></pre>
                               <div class="rt-diff-foot">
                                 <button type="button" class="rt-btn rt-btn-sm" :disabled="ruleImpactLoading[requestAnalysisKey(request.trace_id)]" @click="checkDiffAgainstRules(request.trace_id)"><Scale aria-hidden="true" />{{ ruleImpactLoading[requestAnalysisKey(request.trace_id)] ? 'Checking business rules…' : 'Check against business rules' }}</button>
-                                <p v-if="ruleImpactErrors[requestAnalysisKey(request.trace_id)]" role="alert" class="rt-note" data-tone="bad">{{ ruleImpactErrors[requestAnalysisKey(request.trace_id)] }}</p>
                                 <RuleImpactResults v-if="ruleImpacts[requestAnalysisKey(request.trace_id)]" :result="ruleImpacts[requestAnalysisKey(request.trace_id)]!" :instance-url="null" />
                               </div>
                             </div>

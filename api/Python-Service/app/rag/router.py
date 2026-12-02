@@ -22,6 +22,7 @@ from semantic_router.layer import RouteLayer
 from semantic_router.route import Route
 
 from infra.settings import settings
+from guardrails.secrets import GuardrailError, redact_or_block
 from rag.query_normalizer import normalize_query
 from rag.code_query_signals import specific_symbol_route
 from rag.route_registry import (
@@ -450,6 +451,21 @@ def classify(prompt: str) -> dict:
     after an adjudicator call, ``candidate_routes``. Consumers must treat the
     response as additive — new keys may be added without notice.
     """
+    # 0) Secrets never reach the embedding provider or the adjudicator model
+    #    (@.archcore/security/prompt-guardrails.spec.md clause 1).
+    try:
+        redaction = redact_or_block(prompt)
+    except GuardrailError as exc:
+        return {"route": "chat", "confidence": 0.0, "reason": str(exc), "needs_clarification": True,
+                "source": "guardrail"}
+    prompt = redaction.text
+    result = _classify(prompt)
+    if redaction.redacted:
+        result["redactions"] = redaction.summary()
+    return result
+
+
+def _classify(prompt: str) -> dict:
     # 1) Deterministic degradation: no router, no embeddings => safe chat route.
     if not _init_router():
         return {

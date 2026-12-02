@@ -5,6 +5,7 @@ import {
 } from 'lucide-vue-next';
 import { makeRequest } from '../ui/makeRequest';
 import { useUrlTab } from '../composables/useUrlTab';
+import { toastMessage } from '../composables/useToasts';
 import DeletionDialog from './data-admin/DeletionDialog.vue';
 import {
   STORE_LABELS, STORE_UNITS, formatBytes, formatCount, readJson,
@@ -17,7 +18,7 @@ const STORES = Object.keys(STORE_LABELS) as StoreName[];
 const panel = useUrlTab<Panel>({ values: ['overview', 'projects', 'stores', 'orphans', 'audit', 'admins'], fallback: 'overview' });
 const globalAdmin = ref(false);
 const loading = ref(false);
-const error = ref('');
+const error = toastMessage('error');
 const summary = ref<{ stores: Record<string, StoreSummary>; orphans: number; projects: number; generated_at?: string } | null>(null);
 const projects = ref<any[]>([]);
 const expanded = ref(new Set<string>());
@@ -34,7 +35,7 @@ const knownUsers = ref<Array<{ sub: string; email?: string; name?: string }>>([]
 const newAdmin = ref('');
 const preview = ref<{ item: InventoryItem; samples: any[] } | null>(null);
 const previewError = ref('');
-const deletion = ref<{ target: DeletionTarget; title: string } | null>(null);
+const deletion = ref<{ target: DeletionTarget; title: string; resumeJobId?: string } | null>(null);
 
 const panels = computed(() => [
   { id: 'overview' as Panel, label: 'Overview' },
@@ -155,7 +156,17 @@ const targetLabel = (target: any) => {
 
 watch(panel, loadPanel);
 watch([store, projectFilter, ownerFilter], () => { if (panel.value === 'stores') loadStore(); });
-onMounted(async () => { await loadOverview(); await loadPanel(); });
+// A deletion that was started before this page was left or reloaded is still running on the server: follow it again.
+const resumeRunningDeletion = async () => {
+  try {
+    const response = await makeRequest('/api/data-admin/jobs');
+    if (!response.ok) return;
+    const { jobs } = await response.json() as { jobs: Array<{ job_id: string; state: string; target: DeletionTarget }> };
+    const running = (jobs || []).find((job) => job.state === 'running');
+    if (running && !deletion.value) deletion.value = { target: running.target, title: 'Deletion in progress', resumeJobId: running.job_id };
+  } catch { /* the page still works without it */ }
+};
+onMounted(async () => { await loadOverview(); await loadPanel(); void resumeRunningDeletion(); });
 </script>
 
 <template>
@@ -181,8 +192,6 @@ onMounted(async () => { await loadOverview(); await loadPanel(); });
           {{ item.label }}
         </button>
       </nav>
-
-      <p v-if="error" class="dm-error dm-banner" role="alert">{{ error }}</p>
 
       <!-- Overview -->
       <section v-if="panel === 'overview'" class="dm-section">
@@ -381,6 +390,6 @@ onMounted(async () => { await loadOverview(); await loadPanel(); });
       </Transition>
     </Teleport>
 
-    <DeletionDialog :target="deletion?.target || null" :title="deletion?.title || ''" @close="deletion = null" @finished="afterDeletion" />
+    <DeletionDialog :target="deletion?.target || null" :title="deletion?.title || ''" :resume-job-id="deletion?.resumeJobId || null" @close="deletion = null" @finished="afterDeletion" />
   </div>
 </template>

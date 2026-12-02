@@ -4,7 +4,7 @@ import { AlertTriangle, CheckCircle2, CircleDashed, Loader2, X, XCircle } from '
 import { makeRequest } from '../../ui/makeRequest';
 import { formatCount, readJson, type DeletionTarget, type PlanStep } from './types';
 
-const props = defineProps<{ target: DeletionTarget | null; title: string }>();
+const props = defineProps<{ target: DeletionTarget | null; title: string; resumeJobId?: string | null }>();
 const emit = defineEmits<{ (e: 'close'): void; (e: 'finished'): void }>();
 
 type Plan = { hash: string; steps: PlanStep[]; warnings: string[]; totals: Record<string, number> };
@@ -71,7 +71,18 @@ const execute = async () => {
 
 const close = () => { if (!running.value) { stop(); emit('close'); } };
 
-watch(() => props.target, (value) => { if (value) loadPlan(); else stop(); }, { immediate: true });
+// A deletion keeps running on the server after the page that started it is gone; reopening follows it instead of planning again.
+const resume = async (jobId: string) => {
+  stop();
+  plan.value = null; job.value = null; error.value = ''; typed.value = '';
+  await follow(jobId);
+};
+
+watch(() => props.target, (value) => {
+  if (!value) stop();
+  else if (props.resumeJobId) void resume(props.resumeJobId);
+  else loadPlan();
+}, { immediate: true });
 onBeforeUnmount(stop);
 </script>
 

@@ -1,27 +1,26 @@
-"""Pinned, offline Semgrep execution over the assessed source inventory."""
+"""Code quality's use of the shared static-rule engine (pinned, offline Semgrep CE).
+
+Execution, sandboxing and normalization live in :mod:`static_rules.engine`; this module adds
+the assessment's built-in ruleset, the per-run rule merge and the scored-category filter.
+"""
 from __future__ import annotations
 
-import json
-import os
-from pathlib import Path, PurePosixPath
-import resource
-import signal
-import shutil
-import subprocess
-import tempfile
+from pathlib import Path
+import shutil  # noqa: F401 - kept for tests that patch analyzers.shutil
+import subprocess  # noqa: F401 - kept for tests that patch analyzers.subprocess
 from typing import Any
-import zipfile
 
 import yaml
 
-from code_quality.rules import validate_rule_yaml
+from code_quality.rules import framework_gate_matches, validate_rule_yaml
 from code_quality.service import AssessmentError, MAX_FINDINGS
+from static_rules.engine import (
+    MAX_OUTPUT_BYTES, SEMGREP_VERSION, TIMEOUT_SECONDS, EngineUnavailable, RuleRejected, default_engine,
+)
 
-SEMGREP_VERSION = "1.181.0"
-BUILTIN_RULESET_VERSION = "code-quality-builtins-5"
-TIMEOUT_SECONDS = 90
-MAX_OUTPUT_BYTES = 8 * 1024 * 1024
+BUILTIN_RULESET_VERSION = "code-quality-builtins-6"
 MAX_RESULT_COUNT = MAX_FINDINGS // 2
+SCORED_CATEGORIES = {"security", "clean_code", "maintainability", "reliability", "performance"}
 ANALYZER_REGISTRY = {
     "semgrep": {
         "version": SEMGREP_VERSION,
@@ -39,55 +38,44 @@ class AnalyzerUnavailable(RuntimeError):
     pass
 
 
-def _limits() -> None:
-    resource.setrlimit(resource.RLIMIT_CPU, (45, 45))
-    # Semgrep needs more than 1.5 GB of virtual address space here; the API
-    # container's 1 GB memory limit still caps resident usage.
-    resource.setrlimit(resource.RLIMIT_AS, (4_000_000_000, 4_000_000_000))
-    resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_OUTPUT_BYTES, MAX_OUTPUT_BYTES))
-    resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
-
-
 def validate_semgrep_yaml(document: str) -> None:
-    """Use the pinned local CLI to reject invalid rule syntax before saving it."""
-    executable = shutil.which("semgrep")
-    if not executable:
-        raise AssessmentError("The pinned Semgrep validator is unavailable in this API runtime.")
+    """Check the app's rule format, then let the pinned local CLI reject invalid syntax."""
     validate_rule_yaml(document)
     try:
-        with tempfile.TemporaryDirectory(prefix="code-quality-rule-validation-") as temp_root:
-            root = Path(temp_root)
-            config = root / "rules.yml"
-            config.write_text(document, encoding="utf-8")
-            source_root = root / "source"
-            source_root.mkdir()
-            (source_root / "validation.py").write_text("value = None\n", encoding="utf-8")
-            output = subprocess.run(
-                [executable, "scan", "--json", "--config", str(config), "--metrics=off",
-                 "--no-git-ignore", "--quiet", "--jobs=1", "--timeout=10", str(source_root)],
-                cwd=root, env={**os.environ, "SEMGREP_SEND_METRICS": "off", "SEMGREP_ENABLE_VERSION_CHECK": "0",
-                               "SEMGREP_APP_TOKEN": "", "HOME": str(root)},
-                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                timeout=15, check=False, preexec_fn=_limits if os.name == "posix" else None,
-            )
-            if len(output.stdout) + len(output.stderr) > 256_000:
-                raise AssessmentError("Semgrep rule validation returned oversized output.")
-            if output.returncode not in (0, 1):
-                raise AssessmentError("Semgrep rejected the rule syntax. Check pattern and language names.")
-            try:
-                payload = json.loads(output.stdout.decode("utf-8"))
-            except (UnicodeDecodeError, ValueError) as exc:
-                raise AssessmentError("Semgrep returned malformed validation output.") from exc
-            if payload.get("errors"):
-                raise AssessmentError("Semgrep rejected the rule syntax. Check pattern and language names.")
-    except AssessmentError:
-        raise
-    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
-        raise AssessmentError("Semgrep could not validate this rule set. Check the rule syntax and retry.") from exc
+        default_engine().validate(document)
+    except EngineUnavailable as exc:
+        raise AssessmentError("The pinned Semgrep validator is unavailable in this API runtime. " + str(exc)) from exc
+    except RuleRejected as exc:
+        raise AssessmentError(str(exc)) from exc
 
 
-def _rule_document(custom_rule_sets: list[dict[str, Any]], include_builtins: bool) -> tuple[str, list[dict[str, Any]], list[str], list[str]]:
-    merged = yaml.safe_load(BUILTIN_RULES_PATH.read_text(encoding="utf-8"))["rules"] if include_builtins else []
+def builtin_rules() -> list[dict[str, Any]]:
+    return yaml.safe_load(BUILTIN_RULES_PATH.read_text(encoding="utf-8"))["rules"]
+
+
+def installed_versions(archive_data: bytes) -> dict[str, str] | None:
+    """Installed package versions (lowercased name -> version) for version-gated rules; None when unknown."""
+    try:
+        from knowledge.service import installed_packages
+
+        records, _ = installed_packages(archive_data)
+    except Exception:  # noqa: BLE001 - gated rules are then skipped, never run against an unknown version
+        return None
+    versions = {}
+    for record in records:
+        name, version = getattr(record, "name", None), getattr(record, "version", None)
+        if name and version:
+            versions[str(name).lower()] = str(version)
+    return versions
+
+
+def needs_installed_versions(custom_rule_sets: list[dict[str, Any]]) -> bool:
+    return any("framework-versions" in item.get("yaml", "") for item in custom_rule_sets)
+
+
+def _rule_document(custom_rule_sets: list[dict[str, Any]], include_builtins: bool,
+                   installed: dict[str, str] | None = None) -> tuple[str, list[dict[str, Any]], list[str], list[str]]:
+    merged = builtin_rules() if include_builtins else []
     categories = {rule["metadata"]["category"] for rule in merged}
     languages = {language for rule in merged for language in rule["languages"]}
     snapshots = []
@@ -98,109 +86,52 @@ def _rule_document(custom_rule_sets: list[dict[str, Any]], include_builtins: boo
         if len(merged) + len(parsed) > 100:
             raise AssessmentError("At most 100 rules can run in one assessment.")
         for index, rule in enumerate(parsed):
+            if not framework_gate_matches(rule, installed):
+                continue
             copied = dict(rule)
             copied["id"] = f"custom-{item['rule_id']}-{index}"
             merged.append(copied)
-            categories.add(copied["metadata"]["category"])
+            category = (copied.get("metadata") or {}).get("category")
+            if category:
+                categories.add(category)
             languages.update(copied["languages"])
     return yaml.safe_dump({"rules": merged}, sort_keys=False, allow_unicode=True), snapshots, sorted(categories), sorted(languages)
 
 
-def _normalize_results(payload: dict[str, Any], allowed_files: set[str]) -> list[dict[str, Any]]:
+def _normalize_results(findings: list[dict[str, Any]], allowed_files: set[str]) -> list[dict[str, Any]]:
+    """Keep engine matches on inventoried files in a scored category, in the assessment shape."""
     normalized = []
-    for item in payload.get("results", [])[:MAX_RESULT_COUNT]:
-        extra = item.get("extra") if isinstance(item, dict) else None
-        if not isinstance(extra, dict):
+    for item in findings:
+        category = (item.get("metadata") or {}).get("category")
+        if item.get("path") not in allowed_files or category not in SCORED_CATEGORIES:
             continue
-        raw_path = item.get("path")
-        if not isinstance(raw_path, str):
-            continue
-        path = PurePosixPath(raw_path).as_posix()
-        if "/source/" in path:
-            path = path.split("/source/", 1)[1]
-        elif path.startswith("source/"):
-            path = path[len("source/"):]
-        while path.startswith("./"):
-            path = path[2:]
-        if path not in allowed_files:
-            continue
-        metadata = extra.get("metadata") if isinstance(extra.get("metadata"), dict) else {}
-        category = metadata.get("category")
-        if category not in {"security", "clean_code", "maintainability", "reliability", "performance"}:
-            continue
-        rule_id = str(item.get("check_id", "semgrep-rule"))[-120:]
-        line = (item.get("start") or {}).get("line", 1)
-        message = str(extra.get("message", "Static analyzer finding"))[:240]
-        normalized.append({"file": path, "line": line if isinstance(line, int) and line > 0 else 1,
-                           "rule": rule_id, "category": category, "message": message,
-                           "severity": str(extra.get("severity", "WARNING"))[:20], "kind": "finding"})
+        row = {"file": item["path"], "line": item["line"], "rule": item["rule"], "category": category,
+               "message": str(item.get("message", ""))[:240], "severity": item.get("severity", "WARNING"),
+               "kind": "finding", "fingerprint": item.get("fingerprint"),
+               "context_fingerprint": item.get("context_fingerprint")}
+        if item.get("fix_diff"):
+            row["fix_diff"] = item["fix_diff"]
+        normalized.append(row)
         if len(normalized) >= MAX_RESULT_COUNT:
             break
     return normalized
 
 
 def run_semgrep(archive_data: bytes, source_files: list[str], custom_rule_sets: list[dict[str, Any]],
-                include_builtins: bool = True) -> dict[str, Any]:
-    executable = shutil.which("semgrep")
-    if not executable:
-        raise AnalyzerUnavailable("Pinned Semgrep is not installed in the API runtime.")
-    rules_yaml, snapshots, categories, languages = _rule_document(custom_rule_sets, include_builtins)
+                include_builtins: bool = True, autofix: bool = True, sarif: bool = False,
+                installed: dict[str, str] | None = None) -> dict[str, Any]:
+    if installed is None and needs_installed_versions(custom_rule_sets):
+        installed = installed_versions(archive_data)
+    rules_yaml, snapshots, categories, languages = _rule_document(custom_rule_sets, include_builtins, installed)
     allowed = set(source_files)
-    if not allowed:
-        return {"findings": [], "rules": snapshots, "categories": categories,
-                "languages": languages, "version": ANALYZER_REGISTRY["semgrep"]["version"]}
+    base = {"findings": [], "rules": snapshots, "categories": categories, "languages": languages,
+            "version": ANALYZER_REGISTRY["semgrep"]["version"], "suppressed": 0, "sarif": None}
+    if not allowed or yaml.safe_load(rules_yaml).get("rules") == []:
+        return base
     try:
-        with tempfile.TemporaryDirectory(prefix="code-quality-") as temp_root:
-            root = Path(temp_root)
-            source_root = root / "source"
-            source_root.mkdir()
-            with zipfile.ZipFile(__import__("io").BytesIO(archive_data)) as archive:
-                for relative in source_files:
-                    path = PurePosixPath(relative)
-                    if path.is_absolute() or ".." in path.parts or "\\" in relative:
-                        raise AssessmentError("The source inventory contains an unsafe path.")
-                    target = source_root.joinpath(*path.parts)
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(archive.read(relative))
-            config = root / "rules.yml"
-            config.write_text(rules_yaml, encoding="utf-8")
-            output_file = root / "semgrep.json"
-            env = {**os.environ, "SEMGREP_SEND_METRICS": "off", "SEMGREP_ENABLE_VERSION_CHECK": "0",
-                   "SEMGREP_APP_TOKEN": "", "HOME": str(root)}
-            try:
-                with output_file.open("wb") as output:
-                    process = subprocess.Popen(
-                        [executable, "scan", "--json", "--config", str(config), "--metrics=off",
-                         "--no-git-ignore", "--quiet", "--jobs=1", "--timeout=10", str(source_root)],
-                        cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=output,
-                        stderr=subprocess.DEVNULL, start_new_session=(os.name == "posix"),
-                        preexec_fn=_limits if os.name == "posix" else None,
-                    )
-                    try:
-                        return_code = process.wait(timeout=TIMEOUT_SECONDS)
-                    except subprocess.TimeoutExpired as exc:
-                        if os.name == "posix":
-                            os.killpg(process.pid, signal.SIGKILL)
-                        else:
-                            process.kill()
-                        process.wait()
-                        raise AnalyzerUnavailable("Semgrep exceeded its 90 second time limit.") from exc
-            except subprocess.TimeoutExpired as exc:
-                raise AnalyzerUnavailable("Semgrep exceeded its 90 second time limit.") from exc
-            except OSError as exc:
-                raise AnalyzerUnavailable("Semgrep could not start the configured offline scan.") from exc
-            if output_file.stat().st_size > MAX_OUTPUT_BYTES:
-                raise AnalyzerUnavailable("Semgrep output exceeded its size limit.")
-            if return_code not in (0, 1):
-                raise AnalyzerUnavailable("Semgrep could not complete the configured offline scan.")
-            try:
-                payload = json.loads(output_file.read_text(encoding="utf-8"))
-            except (ValueError, OSError) as exc:
-                raise AnalyzerUnavailable("Semgrep returned malformed or unreadable structured output.") from exc
-            if payload.get("errors"):
-                raise AnalyzerUnavailable("Semgrep reported one or more incomplete or invalid analyzer passes.")
-            return {"findings": _normalize_results(payload, allowed), "rules": snapshots,
-                    "categories": categories, "languages": languages,
-                    "version": ANALYZER_REGISTRY["semgrep"]["version"]}
-    except (OSError, zipfile.BadZipFile) as exc:
-        raise AnalyzerUnavailable("The source archive could not be prepared for static analysis.") from exc
+        result = default_engine().scan(archive_data, source_files, rules_yaml, autofix=autofix, sarif=sarif,
+                                       max_results=MAX_RESULT_COUNT * 2)
+    except EngineUnavailable as exc:
+        raise AnalyzerUnavailable(str(exc)) from exc
+    return {**base, "findings": _normalize_results(result["findings"], allowed),
+            "suppressed": result["suppressed"], "version": result["version"], "sarif": result.get("sarif")}

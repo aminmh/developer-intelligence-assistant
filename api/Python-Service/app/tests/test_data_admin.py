@@ -172,3 +172,16 @@ def test_a_running_job_blocks_another_deletion(client, local_stores):
                            json={"target": planned["target"], "hash": planned["hash"]})
     assert response.status_code == 409
     assert _count(local_stores["files"]["code_quality"], "SELECT count(*) FROM performance_targets") == 3
+
+
+# Saved-analysis knowledge collections follow their revision
+# (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 12).
+def test_knowledge_ownership_follows_its_revision():
+    from data_admin.ownership import Owners, classify_collection
+
+    rev = "rev_" + "1" * 32
+    owners = Owners(projects={"shop"}, revisions={rev: "shop"}, collections={"snapshot_abc": ("shop", rev)})
+    assert classify_collection("knowledge_snapshot_abc", owners) == classify_collection("snapshot_abc", owners)
+    assert classify_collection("knowledge_snapshot_abc", owners)["revision_id"] == rev
+    assert classify_collection("knowledge_snapshot_gone", owners)["owner"] == "orphan"
+    assert classify_collection("proj_knowledge_Archive", owners)["owner"] == "legacy"

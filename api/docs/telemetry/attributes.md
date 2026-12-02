@@ -70,7 +70,7 @@ by Developer Assistant, `indexer.code_dirty=false`, and
 `indexer.schema.version=indexer-telemetry-v2`. The PHP installer selects a ready
 revision and verifies the target Git checkout internally. Git SHA remains
 internal source/deployment provenance. The runtime summary joins
-`indexer.symbol_id` to the exact immutable `PhpSymbol` snapshot for that
+`indexer.symbol_id` to the exact immutable `Symbol` snapshot for that
 project/revision. Caller, route, and table relationships are inferred only
 within a shared trace ID; they remain observations, not static graph edges.
 
@@ -92,6 +92,11 @@ worker user-plus-system CPU time in microseconds, from `getrusage()`. It reports
 baseline in bytes, only when the runtime supports resetting its peak counter.
 These are estimates for one PHP worker request; they do not measure whole
 container CPU or resident set size. Unsupported measurements are omitted.
+
+The PHP adapter may also report `indexer.db.shape` (a statement with every literal replaced by `?`,
+at most 1,000 characters) and `indexer.db.shape_hash`. The Collector normalizes the shape again, and drops it
+if it is too long or still holds a single quote or a digit run of six or more. Shapes are never sent to a model
+without project consent. See `.archcore/runtime-telemetry/runtime-keeps-normalized-query-shapes-not-raw-sql.adr.md`.
 
 The Runtime Collector allow-list admits these fields explicitly. It continues
 to drop `db.query.text`, raw SQL, bindings, request/response payloads, headers,

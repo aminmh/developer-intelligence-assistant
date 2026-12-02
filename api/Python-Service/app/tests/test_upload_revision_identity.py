@@ -65,6 +65,16 @@ def test_upload_validation_accepts_omitted_commit_but_rejects_malformed_metadata
         UploadService.validate_identity("../pizza", None)
 
 
+def test_upload_service_requires_project_for_direct_and_resumable_uploads(uploads):
+    service, storage, _ = uploads
+    for project in (None, "", "  "):
+        with pytest.raises(ValueError, match="project_id"):
+            service.store_direct(storage, "project.zip", base64.b64encode(b"zip").decode(), project, None)
+        with pytest.raises(ValueError, match="project_id"):
+            service.create_tus_session("project.zip", 3, project, None)
+    assert storage.objects == {}
+
+
 def test_direct_upload_registers_checksum_and_reuses_only_matching_project_source(uploads):
     service, storage, registry = uploads
     first = upload(service, storage)

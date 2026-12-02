@@ -1,0 +1,48 @@
+---
+title: "IDE Tokens Are Personal, Read-Only Bearer Tokens Checked by the Web Server"
+status: draft
+tags:
+  - "api"
+  - "auth"
+  - "frontend"
+---
+
+## Context
+
+The VS Code extension must read contract change events outside a browser session. Sessions are OIDC cookies (@web/src/server/oidcAuth.ts), and the Python service trusts only the web server's internal secret. Working-tree grants (@web/src/server/workingTreeRoutes.ts) are per project and upload-only.
+
+## Decision
+
+- A signed-in user creates personal IDE tokens in Settings → IDE extension, in the form `ide_<id>.<secret>`. The web server stores only a SHA-256 of the token in its auth store, together with the owner, a name and a 90-day expiry. A user may have at most 20 tokens.
+- `/api/ide/*` is registered before session authentication and accepts only `Authorization: Bearer ide_…`. A token acts as its owner and re-checks project access on every request, so removing a membership stops the IDE at once.
+- A token can do the following:
+  - read events, impact and generated code;
+  - acknowledge events for its owner;
+  - preview and share contract drafts, as described below.
+
+  It cannot change contracts or anything else.
+- A workspace is matched to a project by its Git remote, compared with the configured Git sources: `owner/name` on GitHub, `host/path` on other hosts such as a self-hosted GitLab. Otherwise the user chooses the project by hand.
+- **Teammate tokens** (added 2026-11-29):
+  - A project administrator issues one for someone with no account here, such as a front-end developer on another network.
+  - It names its projects and acts as `ide-teammate:<id>`.
+  - It reads a project only while the issuer still has access to that project.
+  - `/api/ide/me` returns those projects, so the extension uses them without a Git remote match.
+  - They are issued in Settings → IDE extension → Tokens for teammates; the issuer lists and revokes them.
+- **Drafts** (added 2026-11-29, amending "read-only"):
+  - A personal token may preview an uncommitted contract document for a project it operates (operator or admin), and may share it with that contract's consumers as a draft alert.
+  - Preview stores nothing. Sharing records one `draft` event, which never becomes a contract version.
+  - Teammate tokens are refused, so they stay read-only.
+
+## Alternatives
+
+- **Reuse OIDC in the IDE (device flow):** the web server has no session refresh path yet, so this is more work for the same reach.
+- **Per-project scoped tokens for every user:** stricter, but a developer would manage one token per project, and access is already re-checked on every request. Scoping is used only for teammate tokens, where there is no membership to check.
+- **Let the extension call the Python service directly:** that service has no per-user authentication.
+- **A separate upload-scoped token for drafts:** a second secret to manage for one action. The operator check on the personal token gives the same limit.
+
+## Consequences
+
+- One token works for all of a user's projects. Revoking it in Settings stops every extension that uses it.
+- Tokens live in the JSON auth store beside sessions. A store with many users may need a database later.
+- The extension stores the token in VS Code secret storage.
+- A leaked personal token of an operator can send misleading draft alerts until it is revoked. It still cannot change any contract.

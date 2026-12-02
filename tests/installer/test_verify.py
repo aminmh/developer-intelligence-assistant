@@ -45,25 +45,6 @@ class VerifyTest(unittest.TestCase):
                 self.verify.configure_oidc(None, self.choices, self.read_env('web'))
         self.assertEqual(request.call_count, 1)
 
-    def test_existing_sonarqube_password_mismatch_never_uses_factory_password_or_resets_account(self):
-        self.state.save(self.state.STATE / 'sonarqube-bootstrap.json', {'fresh': False})
-        with mock.patch.object(self.verify, 'request', return_value=(200, b'{"valid":false}', {})) as request:
-            with self.assertRaisesRegex(RuntimeError, 'Existing account preserved'):
-                self.verify.sonarqube_check(None, self.choices)
-        self.assertEqual(request.call_count, 1)
-        self.assertNotIn('data', request.call_args.kwargs)
-
-    def test_fresh_sonarqube_password_initialization_is_reentrant_without_second_reset(self):
-        self.state.save(self.state.STATE / 'sonarqube-bootstrap.json', {'fresh': True})
-        responses = [(200, b'{"valid":false}', {}), (200, b'{"valid":true}', {}),
-                     (204, b'', {}), (200, b'{"valid":true}', {})]
-        with mock.patch.object(self.verify, 'request', side_effect=responses):
-            self.verify.sonarqube_check(None, self.choices)
-        self.assertEqual(self.state.load(self.state.STATE / 'sonarqube-bootstrap.json'), {'fresh': False})
-        with mock.patch.object(self.verify, 'request', return_value=(200, b'{"valid":true}', {})) as request:
-            self.verify.sonarqube_check(None, self.choices)
-        self.assertEqual(request.call_count, 1)
-
     def test_existing_oidc_secret_mismatch_never_issues_a_write(self):
         responses = [(200, b'{"access_token":"ephemeral"}', {}),
                      (200, b'[{"id":"existing"}]', {}), (200, b'{"value":"different"}', {})]

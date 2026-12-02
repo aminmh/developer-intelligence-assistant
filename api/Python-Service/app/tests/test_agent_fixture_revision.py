@@ -83,7 +83,10 @@ def test_agent_answers_from_real_tool_output_on_a_fixture_revision(revision):
                         "read": ("success", None), "secret": ("error", "excluded_path")}
 
     def output(value):
-        payload = json.loads(value)["output"]
+        from agent_tools.runtime import _unquote
+
+        assert value.startswith('<data source="tool ')  # tool results reach the model as quoted data
+        payload = json.loads(_unquote(value))["output"]
         return json.loads(payload) if isinstance(payload, str) else payload
 
     results = {key: output(value) for key, value in seen["results"].items() if key != "secret"}

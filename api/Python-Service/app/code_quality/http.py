@@ -5,6 +5,7 @@ import hmac
 import json
 import logging
 import os
+import re
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from starlette.concurrency import run_in_threadpool
@@ -42,12 +43,9 @@ from code_quality.source_view import (
 from code_quality.business_rules import BusinessRuleStore
 from code_quality.outline import OutlineConnectionStore, OutlineError, discover_collections, fetch_business_rule_documents
 from code_quality.external_analyzers import (
-    DeveloperModeStore,
     ExternalAnalyzerError,
     ExternalAnalyzerSettingsStore,
     capability_snapshot,
-    developer_mode_enabled,
-    deployment_mode,
     effective_worker_target,
     normalize_settings,
 )
@@ -64,11 +62,10 @@ router = APIRouter(prefix="/code-quality", tags=["Code quality assessment"])
 MAX_PERFORMANCE_REQUEST_BYTES = 100_000
 MAX_EXCLUSION_REQUEST_BYTES = 32_000
 logger = logging.getLogger(__name__)
-MAX_RULE_REQUEST_BYTES = MAX_RULE_BYTES + 2_000
+MAX_RULE_REQUEST_BYTES = MAX_RULE_BYTES + 10 * 64_000 + 8_000  # rule document plus test fixtures
 MAX_BUSINESS_RULE_REQUEST_BYTES = 4_000
 MAX_OUTLINE_REQUEST_BYTES = 12_000
 MAX_EXTERNAL_ANALYZER_REQUEST_BYTES = 8_000
-MAX_DEVELOPER_MODE_REQUEST_BYTES = 2_000
 
 
 def _authorize(request: Request) -> str:
@@ -109,21 +106,6 @@ async def _read_outline_payload(request: Request) -> dict:
     if not isinstance(payload, dict):
         raise HTTPException(422, "Outline settings are invalid.")
     return payload
-
-
-def _developer_mode_snapshot() -> dict:
-    mode = deployment_mode()
-    enabled = developer_mode_enabled()
-    if mode == "production":
-        reason = "Production Mode is locked to its deployment-installed local analyzer worker."
-    elif mode != "developer":
-        reason = "APP_DEPLOYMENT_MODE must be developer or production."
-    elif not enabled:
-        reason = "Developer Mode remote analyzers are disabled by the global administrator."
-    else:
-        reason = None
-    return {"deployment_mode": mode, "enabled": enabled,
-            "locked": mode != "developer", "reason": reason}
 
 
 @router.get("/projects/{project_id}/outline")
@@ -171,33 +153,7 @@ def get_external_analyzer_settings(project_id: str, request: Request) -> dict:
     except ValueError as exc:
         raise HTTPException(422, "Invalid project identity.") from exc
     settings = ExternalAnalyzerSettingsStore().get(project_id)
-    return {"settings": settings, "deployment_mode": deployment_mode(),
-            "capabilities": capability_snapshot(settings)}
-
-
-@router.get("/developer-mode")
-def get_developer_mode(request: Request) -> dict:
-    _authorize(request)
-    return _developer_mode_snapshot()
-
-
-@router.put("/developer-mode")
-async def put_developer_mode(request: Request) -> dict:
-    _authorize(request)
-    raw = await request.body()
-    if len(raw) > MAX_DEVELOPER_MODE_REQUEST_BYTES:
-        raise HTTPException(413, "Developer Mode settings exceed the size limit.")
-    try:
-        payload = json.loads(raw or b"{}")
-        if not isinstance(payload, dict) or set(payload) != {"enabled"}:
-            raise ExternalAnalyzerError("Developer Mode settings must contain only an enabled boolean.")
-        DeveloperModeStore().set_enabled(payload["enabled"])
-        return _developer_mode_snapshot()
-    except ExternalAnalyzerError as exc:
-        status_code = 409 if deployment_mode() == "production" else 422
-        raise HTTPException(status_code, str(exc)) from exc
-    except (ValueError, TypeError, json.JSONDecodeError) as exc:
-        raise HTTPException(422, "Developer Mode settings are invalid.") from exc
+    return {"settings": settings, "capabilities": capability_snapshot(settings)}
 
 
 @router.post("/projects/{project_id}/external-analyzers/worker/check")
@@ -205,38 +161,28 @@ async def check_external_analyzer_worker(project_id: str, request: Request) -> d
     _authorize(request)
     try:
         validate_project_id(project_id)
-        if deployment_mode() == "invalid":
-            raise HTTPException(503, "APP_DEPLOYMENT_MODE must be developer or production.")
-        if deployment_mode() == "developer" and not developer_mode_enabled():
-            raise HTTPException(409, "Developer Mode remote analyzers are disabled by the global administrator.")
         raw = await request.body()
         if len(raw) > 4_000:
             raise HTTPException(413, "Worker settings exceed the size limit.")
         payload = json.loads(raw or b"{}")
         if not isinstance(payload, dict):
             raise HTTPException(422, "Worker settings are invalid.")
-        if deployment_mode() == "production":
-            target = effective_worker_target({})
-            if target is None:
-                raise HTTPException(503, "The production analyzer worker is not installed or its TLS identity is missing.")
-        else:
-            submitted_worker = payload.get("worker", {})
-            if not isinstance(submitted_worker, dict):
-                raise ExternalAnalyzerError("Worker settings must be an object.")
-            # This endpoint checks capabilities only and never transfers source.
-            # Keep it independent from the project's separate source-consent gate.
-            normalized = normalize_settings({"worker": {
-                **submitted_worker,
-                "enabled": False,
-                "source_transfer_consent": False,
-            }})
-            worker = normalized["worker"]
-            if not worker["endpoint"] or not worker["certificate_sha256"]:
-                raise ExternalAnalyzerError("Enter the worker HTTPS address and certificate fingerprint before testing.")
-            target = {"enabled": True, "endpoint": worker["endpoint"],
-                      "certificate_sha256": worker["certificate_sha256"],
-                      "source_transfer_consent": False,
-                      "deployment_owned": False}
+        submitted_worker = payload.get("worker", {})
+        if not isinstance(submitted_worker, dict):
+            raise ExternalAnalyzerError("Worker settings must be an object.")
+        # This endpoint checks capabilities only and never transfers source.
+        # Keep it independent from the project's separate source-consent gate.
+        normalized = normalize_settings({"worker": {
+            **submitted_worker,
+            "enabled": False,
+            "source_transfer_consent": False,
+        }})
+        worker = normalized["worker"]
+        if not worker["endpoint"] or not worker["certificate_sha256"]:
+            raise ExternalAnalyzerError("Enter the worker HTTPS address and certificate fingerprint before testing.")
+        target = {"enabled": True, "endpoint": worker["endpoint"],
+                  "certificate_sha256": worker["certificate_sha256"],
+                  "source_transfer_consent": False}
         return check_worker(target)
     except HTTPException:
         raise
@@ -251,13 +197,6 @@ async def get_external_analyzer_worker_fingerprint(project_id: str, request: Req
     _authorize(request)
     try:
         validate_project_id(project_id)
-        mode = deployment_mode()
-        if mode == "invalid":
-            raise HTTPException(503, "APP_DEPLOYMENT_MODE must be developer or production.")
-        if mode != "developer":
-            raise HTTPException(409, "Remote worker fingerprint discovery is available only in Developer Mode.")
-        if not developer_mode_enabled():
-            raise HTTPException(409, "Developer Mode remote analyzers are disabled by the global administrator.")
         raw = await request.body()
         if len(raw) > 4_000:
             raise HTTPException(413, "Worker settings exceed the size limit.")
@@ -285,10 +224,6 @@ async def check_external_sonarqube_access(project_id: str, request: Request) -> 
     _authorize(request)
     try:
         validate_project_id(project_id)
-        if deployment_mode() == "invalid":
-            raise HTTPException(503, "APP_DEPLOYMENT_MODE must be developer or production.")
-        if deployment_mode() == "developer" and not developer_mode_enabled():
-            raise HTTPException(409, "Developer Mode remote analyzers are disabled by the global administrator.")
         raw = await request.body()
         if len(raw) > 16_000:
             raise HTTPException(413, "SonarQube access-check request exceeds the size limit.")
@@ -309,24 +244,19 @@ async def check_external_sonarqube_access(project_id: str, request: Request) -> 
             "source_upload_consent": False,
         }}, saved)["sonarqube"]
 
-        if deployment_mode() == "production":
-            target = effective_worker_target(saved)
-            if target is None:
-                raise HTTPException(503, "The production analyzer worker is not installed or its TLS identity is missing.")
-        else:
-            submitted_worker = payload.get("worker", saved.get("worker", {}))
-            if not isinstance(submitted_worker, dict):
-                raise ExternalAnalyzerError("Worker settings must be an object.")
-            normalized_worker = normalize_settings({"worker": {
-                **submitted_worker,
-                "enabled": False,
-                "source_transfer_consent": False,
-            }}, saved)["worker"]
-            if not normalized_worker["endpoint"] or not normalized_worker["certificate_sha256"]:
-                raise ExternalAnalyzerError("Configure the worker HTTPS address and certificate fingerprint before testing SonarQube access.")
-            target = {"enabled": True, "endpoint": normalized_worker["endpoint"],
-                      "certificate_sha256": normalized_worker["certificate_sha256"],
-                      "source_transfer_consent": False, "deployment_owned": False}
+        submitted_worker = payload.get("worker", saved.get("worker", {}))
+        if not isinstance(submitted_worker, dict):
+            raise ExternalAnalyzerError("Worker settings must be an object.")
+        normalized_worker = normalize_settings({"worker": {
+            **submitted_worker,
+            "enabled": False,
+            "source_transfer_consent": False,
+        }}, saved)["worker"]
+        if not normalized_worker["endpoint"] or not normalized_worker["certificate_sha256"]:
+            raise ExternalAnalyzerError("Configure the worker HTTPS address and certificate fingerprint before testing SonarQube access.")
+        target = {"enabled": True, "endpoint": normalized_worker["endpoint"],
+                  "certificate_sha256": normalized_worker["certificate_sha256"],
+                  "source_transfer_consent": False}
 
         return await run_in_threadpool(
             check_worker_sonarqube_access, target, sonar["server_url"], sonar["project_key"], token,
@@ -351,8 +281,7 @@ async def put_external_analyzer_settings(project_id: str, request: Request) -> d
         store = ExternalAnalyzerSettingsStore()
         settings = normalize_settings(payload, store.get(project_id))
         target = effective_worker_target(settings)
-        if (deployment_mode() == "developer" and developer_mode_enabled()
-                and settings.get("worker", {}).get("enabled")):
+        if settings.get("worker", {}).get("enabled"):
             try:
                 check_worker(target)
             except RemoteWorkerError as exc:
@@ -671,6 +600,17 @@ async def check_rule_impact(project_id: str, request: Request) -> dict:
         raise _rule_error(exc, "impact_check", project_id) from exc
 
 
+def _sentry_errors(project_id: str) -> dict[str, dict]:
+    """Recent Sentry issues per symbol; rule health stands without them (spec clause 33)."""
+    try:
+        from telemetry.sentry.store import SentryIssueStore
+
+        return SentryIssueStore().errors_by_symbol(project_id)
+    except Exception:  # noqa: BLE001 — informational
+        logger.warning("Sentry errors could not be read for rule health", exc_info=True)
+        return {}
+
+
 @router.get("/projects/{project_id}/rule-knowledge/runtime")
 async def get_rule_runtime(project_id: str, request: Request, revision_id: str = Query(...)) -> dict:
     _authorize(request)
@@ -684,7 +624,9 @@ async def get_rule_runtime(project_id: str, request: Request, revision_id: str =
             runtime = await run_in_threadpool(project_runtime_by_revision, project_id, revision_id, default_registry())
         except KeyError as exc:
             raise HTTPException(404, "The selected revision is not indexed.") from exc
-        return {"revision_id": revision_id, **runtime_health(project_id, runtime.get("telemetry") or runtime)}
+        sentry_errors = await run_in_threadpool(_sentry_errors, project_id)
+        return {"revision_id": revision_id, **runtime_health(project_id, runtime.get("telemetry") or runtime,
+                                                             sentry_errors=sentry_errors)}
     except Exception as exc:
         raise _rule_error(exc, "runtime", project_id) from exc
 
@@ -705,9 +647,11 @@ async def generate_rule_tests(project_id: str, doc_id: str, request: Request) ->
 
 
 @router.get("/rules")
-def list_custom_rules(request: Request) -> dict:
+def list_custom_rules(request: Request, project_id: str | None = Query(None)) -> dict:
     user_id = _authorize(request)
-    return {"rules": CustomRuleStore().list(user_id)}
+    if project_id:
+        validate_project_id(project_id)
+    return {"rules": CustomRuleStore().list(user_id, project_id)}
 
 
 async def _read_rule_payload(request: Request) -> dict:
@@ -723,13 +667,29 @@ async def _read_rule_payload(request: Request) -> dict:
     return payload
 
 
+def _run_rule_tests(document: str, tests: dict) -> dict:
+    from code_quality.rules import validate_rule_yaml, validate_test_files
+    from static_rules.engine import EngineUnavailable, RuleRejected, default_engine
+
+    validate_rule_yaml(document)
+    files = validate_test_files(tests)
+    try:
+        return default_engine().test(document, files)
+    except RuleRejected as exc:
+        raise AssessmentError(str(exc)) from exc
+    except EngineUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
 @router.post("/rules")
 async def create_custom_rule(request: Request) -> dict:
     user_id = _authorize(request)
     payload = await _read_rule_payload(request)
     try:
         await run_in_threadpool(validate_semgrep_yaml, payload.get("yaml"))
-        return {"rule": CustomRuleStore().save(user_id, payload.get("title"), payload.get("yaml"))}
+        return {"rule": CustomRuleStore().save(user_id, payload.get("title"), payload.get("yaml"),
+                                               scope=payload.get("scope"), project_id=payload.get("project_id"),
+                                               tests=payload.get("tests"))}
     except AssessmentError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -740,12 +700,61 @@ async def update_custom_rule(rule_id: str, request: Request) -> dict:
     payload = await _read_rule_payload(request)
     try:
         await run_in_threadpool(validate_semgrep_yaml, payload.get("yaml"))
-        rule = CustomRuleStore().save(user_id, payload.get("title"), payload.get("yaml"), rule_id)
+        rule = CustomRuleStore().save(user_id, payload.get("title"), payload.get("yaml"), rule_id,
+                                      scope=payload.get("scope"), project_id=payload.get("project_id"),
+                                      tests=payload.get("tests"))
     except AssessmentError as exc:
         raise HTTPException(422, str(exc)) from exc
     if rule is None:
         raise HTTPException(404, "Custom rule set was not found.")
     return {"rule": rule}
+
+
+@router.post("/rules/test")
+async def test_unsaved_rule(request: Request) -> dict:
+    """Run ``semgrep --test`` for a rule document and its annotated fixtures without saving."""
+    _authorize(request)
+    payload = await _read_rule_payload(request)
+    try:
+        return {"result": await run_in_threadpool(_run_rule_tests, payload.get("yaml"), payload.get("tests") or {})}
+    except AssessmentError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/rules/generate")
+async def generate_rule_draft(request: Request) -> dict:
+    """Draft a rule set and tests from a plain-language request; the draft is tested, not saved."""
+    _authorize(request)
+    payload = await _read_rule_payload(request)
+    from code_quality.rule_generation import RuleGenerationError, generate_rule
+    from static_rules.engine import EngineUnavailable
+
+    try:
+        return {"draft": await run_in_threadpool(
+            generate_rule, payload.get("prompt"), languages=payload.get("languages") or None,
+            category=payload.get("category") or None, example=payload.get("example") or None,
+            current_yaml=payload.get("current_yaml") or None)}
+    except AssessmentError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except RuleGenerationError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except EngineUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
+@router.post("/rules/{rule_id}/test")
+async def test_saved_rule(rule_id: str, request: Request) -> dict:
+    user_id = _authorize(request)
+    store = CustomRuleStore()
+    rule = store.get(user_id, rule_id)
+    if rule is None:
+        raise HTTPException(404, "Custom rule set was not found.")
+    try:
+        result = await run_in_threadpool(_run_rule_tests, rule["yaml"], rule["tests"])
+    except AssessmentError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    store.record_test_result(user_id, rule_id, result)
+    return {"result": result}
 
 
 @router.patch("/rules/{rule_id}/enabled")
@@ -792,7 +801,7 @@ async def preview_rule(project_id: str, revision_id: str, request: Request) -> d
                      "content_hash": sha256(document.encode("utf-8")).hexdigest()}
         exclusion_patterns = ReportStore().exclusions(project_id)
         return await run_in_threadpool(preview_custom_rule, project_id, revision_id, snapshot, archive,
-                                       user_rule, exclusion_patterns)
+                                       user_rule, exclusion_patterns, payload.get("sarif") is True)
     except HTTPException:
         raise
     except AssessmentError as exc:
@@ -853,6 +862,39 @@ async def put_project_exclusions(project_id: str, request: Request) -> dict:
         raise HTTPException(422, str(exc) or "Assessment exclusion settings are invalid.") from exc
 
 
+@router.get("/projects/{project_id}/public-routes")
+def get_project_public_routes(project_id: str, request: Request) -> dict:
+    """Routes the project declares intentionally public (code_quality/public_routes.py)."""
+    _authorize(request)
+    try:
+        validate_project_id(project_id)
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid project identity.") from exc
+    from code_quality.public_routes import PublicRouteStore
+
+    return {"patterns": PublicRouteStore().patterns(project_id)}
+
+
+@router.put("/projects/{project_id}/public-routes")
+async def put_project_public_routes(project_id: str, request: Request) -> dict:
+    _authorize(request)
+    from code_quality.public_routes import PublicRouteStore
+
+    try:
+        validate_project_id(project_id)
+        raw = await request.body()
+        if len(raw) > MAX_EXCLUSION_REQUEST_BYTES:
+            raise HTTPException(413, "Public route settings exceed the size limit.")
+        payload = json.loads(raw)
+        if not isinstance(payload, dict):
+            raise ValueError("Public route settings must be an object.")
+        return {"patterns": PublicRouteStore().save(project_id, payload.get("patterns"))}
+    except HTTPException:
+        raise
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise HTTPException(422, str(exc) or "Public route settings are invalid.") from exc
+
+
 @router.get("/projects/{project_id}/reports")
 def list_reports(project_id: str, request: Request) -> dict:
     _authorize(request)
@@ -876,6 +918,141 @@ def get_report(project_id: str, report_id: str, request: Request) -> dict:
     return report
 
 
+_REPORT_ID = re.compile(r"^qa_[0-9a-f]{32}$")
+_EVIDENCE_ID = re.compile(r"^[\w.:\-]{1,120}$")
+
+
+def _run_suggestion_in_background(run_id: str, project_id: str, report: dict, kind: str, evidence_id: str | None,
+                                  finding: dict | None, window: dict | None) -> None:
+    """Generate one suggestion on its own thread and save it; the run row carries the outcome."""
+    from code_quality.ai_suggestions import SuggestionError, SuggestionStore, generate_fix, generate_plan
+    from runs.model import FAILED, SUCCEEDED
+    from runs.store import default_store
+
+    store = default_store()
+    try:
+        if kind == "fix":
+            content, model, provider = generate_fix(finding or {}, window)
+        else:
+            from code_quality.false_positives import FalsePositiveStore
+
+            # The marks current now, not only the ones the assessment used: findings marked afterwards must not be planned.
+            content, model, provider = generate_plan(report, FalsePositiveStore().active_for(project_id))
+        saved = SuggestionStore().save(project_id, report["report_id"], kind, evidence_id, content, model, provider)
+        store.finish(run_id, SUCCEEDED, result_ref=saved["output_id"])
+    except SuggestionError as exc:
+        store.finish(run_id, FAILED, error=str(exc), error_code="suggestion_failed")
+    except Exception as exc:  # noqa: BLE001 — every failure becomes the run's recorded outcome
+        category, _status, detail = model_failure_diagnostic(exc)
+        logger.warning("code_quality_ai_suggestion_failed project=%s kind=%s category=%s error_type=%s",
+                       project_id, kind, category, type(exc).__name__)
+        store.finish(run_id, FAILED, error=detail.replace("scoring", "this suggestion").replace("assessment", "request"),
+                     error_code=category)
+
+
+@router.get("/projects/{project_id}/reports/{report_id}/suggestions")
+async def list_suggestions(project_id: str, report_id: str, request: Request) -> dict:
+    """Saved AI fixes and plan of a report, the ones being written now, and recent failures."""
+    from code_quality.ai_suggestions import SuggestionStore
+    from datetime import datetime, timedelta, timezone
+    from runs.model import AI_SUGGESTION
+    from runs.store import default_store
+
+    _authorize(request)
+    try:
+        validate_project_id(project_id)
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid project identity.") from exc
+    if not _REPORT_ID.fullmatch(report_id):
+        raise HTTPException(422, "Invalid report identity.")
+    outputs = await run_in_threadpool(SuggestionStore().for_report, project_id, report_id)
+    runs = await run_in_threadpool(default_store().list, project_id=project_id, analysis_type=AI_SUGGESTION, limit=100)
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat()
+    running, failed = [], []
+    for run in runs:
+        parts = (run.get("detail") or "").split("|")
+        if len(parts) != 3 or parts[0] != report_id:
+            continue
+        item = {"run_id": run["id"], "kind": parts[1], "evidence_id": parts[2] or None}
+        if run["status"] in ("queued", "running"):
+            running.append(item)
+        elif run["status"] == "failed" and (run.get("finished_at") or "") >= cutoff:
+            failed.append({**item, "error": run.get("error") or "The suggestion failed. Try again."})
+    return {"outputs": outputs, "running": running, "failed": failed}
+
+
+@router.post("/projects/{project_id}/reports/{report_id}/suggestions")
+async def start_suggestion(project_id: str, report_id: str, request: Request) -> dict:
+    """Start an AI fix for one piece of evidence, or an improvement plan for the report. Nothing is applied."""
+    import threading
+    from uuid import uuid4
+    from code_quality.ai_suggestions import KINDS, SuggestionError, find_finding
+    from infra.remote_consent import NOT_ALLOWED_REASON, RemoteSourceNotAllowed, require_remote_source_allowed
+    from runs.model import AI_SUGGESTION
+    from runs.store import RunBusy, default_store
+
+    user_id = _authorize(request)
+    try:
+        validate_project_id(project_id)
+        if not _REPORT_ID.fullmatch(report_id):
+            raise HTTPException(422, "Invalid report identity.")
+        raw = await request.body()
+        payload = json.loads(raw or b"{}") if len(raw) <= 2_000 else None
+        if not isinstance(payload, dict) or payload.get("kind") not in KINDS:
+            raise HTTPException(422, "Choose a fix or a plan.")
+        kind = payload["kind"]
+        evidence_id = payload.get("evidence_id") if kind == "fix" else None
+        if kind == "fix" and (not isinstance(evidence_id, str) or not _EVIDENCE_ID.fullmatch(evidence_id)):
+            raise HTTPException(422, "Choose the evidence to fix.")
+        report = await run_in_threadpool(ReportStore().get_report, project_id, report_id)
+        if report is None:
+            raise HTTPException(404, "Assessment report was not found.")
+        try:
+            await run_in_threadpool(require_remote_source_allowed, project_id)   # the suggestion sends report text and source to the model
+        except RemoteSourceNotAllowed as exc:
+            raise HTTPException(409, NOT_ALLOWED_REASON) from exc
+        finding = window = None
+        if kind == "fix":
+            finding = find_finding(report, evidence_id)
+            window = await run_in_threadpool(_source_window_for, project_id, report, finding)
+        run_id = f"ais_{uuid4().hex}"
+        try:
+            await run_in_threadpool(
+                default_store().claim, run_id, AI_SUGGESTION, project_id,
+                limits=[(f"ai_suggestion:{report_id}:{kind}:{evidence_id or ''}", 1)], revision_id=report.get("revision_id"),
+                owner_sub=user_id, detail=f"{report_id}|{kind}|{evidence_id or ''}")
+        except RunBusy as exc:
+            raise HTTPException(409, "This suggestion is already being written.") from exc
+        threading.Thread(target=_run_suggestion_in_background, name=f"suggestion-{run_id}", daemon=True,
+                         args=(run_id, project_id, report, kind, evidence_id, finding, window)).start()
+        return {"run_id": run_id, "status": "running", "kind": kind, "evidence_id": evidence_id}
+    except HTTPException:
+        raise
+    except SuggestionError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise HTTPException(422, "The suggestion request is invalid.") from exc
+
+
+def _source_window_for(project_id: str, report: dict, finding: dict) -> dict | None:
+    """The source around a finding, or None when the revision or file is no longer available."""
+    from index.storage import storage
+    from telemetry.registry import default_registry
+
+    file, line = finding.get("file"), finding.get("line")
+    if not isinstance(file, str) or type(line) is not int or line < 1:
+        return None
+    try:
+        registry = default_registry()
+        snapshot = registry.get_by_revision_id(project_id, report["revision_id"])
+        key = registry.archive_key(project_id, source_reference(snapshot)) if snapshot else None
+        if not key:
+            return None
+        return read_source_window(storage.get_snapshot_archive(key), file, line)
+    except Exception:  # noqa: BLE001 — the suggestion then rests on the finding text alone
+        return None
+
+
 @router.delete("/projects/{project_id}/reports/{report_id}")
 def delete_report(project_id: str, report_id: str, request: Request) -> dict:
     _authorize(request)
@@ -885,6 +1062,8 @@ def delete_report(project_id: str, report_id: str, request: Request) -> dict:
         raise HTTPException(422, "Invalid project identity.") from exc
     if not ReportStore().delete_report(project_id, report_id):
         raise HTTPException(404, "Assessment report was not found.")
+    from code_quality.ai_suggestions import SuggestionStore
+    SuggestionStore().delete_for_report(project_id, report_id)   # its AI fixes and plan go with it
     return {"deleted": True}
 
 
@@ -1063,7 +1242,7 @@ def delete_or_cancel_performance_run(project_id: str, run_id: str, request: Requ
     store = PerformanceStore()
     job = store.job(user_id, project_id, run_id)
     if job is not None and job["state"] == "running":
-        return {"cancelling": cancel_job(job)}
+        return {"cancelling": cancel_job(job, store.run_store)}
     if not store.delete_run(user_id, project_id, run_id) and job is None:
         raise HTTPException(404, "Performance run was not found.")
     return {"deleted": True}
@@ -1087,7 +1266,8 @@ async def performance_run_traces(project_id: str, run_id: str, request: Request)
     result = PerformanceStore().get_run(user_id, project_id, _performance_uuid(run_id, "run"))
     if result is None:
         raise HTTPException(404, "Performance run was not found.")
-    return await run_in_threadpool(benchmark_traces, project_id, result.get("revision_id"), result["run_id"])
+    return await run_in_threadpool(benchmark_traces, project_id, result.get("revision_id"), result["run_id"],
+                                  route_results=result.get("route_results"))
 
 
 @router.post("/projects/{project_id}/performance/compare")
@@ -1139,6 +1319,73 @@ async def delete_revision(project_id: str, revision_id: str, request: Request) -
         raise HTTPException(503, "Revision removal is incomplete. Check storage availability and retry removal.") from exc
 
 
+@router.post("/projects/{project_id}/revisions/{revision_id}/reindex")
+async def reindex_revision(project_id: str, revision_id: str, request: Request) -> dict:
+    """Rebuild a Git revision's vectors and graph from its stored source archive."""
+    from telemetry.registry import default_registry
+
+    _authorize(request)
+    try:
+        validate_project_id(project_id)
+        validate_revision_id(revision_id)
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid project revision identity.") from exc
+    registry = default_registry()
+    item = await run_in_threadpool(registry.get_by_revision_id, project_id, revision_id)
+    if item is None:
+        raise HTTPException(404, "Project revision was not found.")
+    outcome = await run_in_threadpool(registry.queue_reindex, project_id, source_reference(item))
+    if outcome == "missing":
+        raise HTTPException(409, "Only a Git revision with a stored source archive can be re-indexed.")
+    if outcome == "busy":
+        raise HTTPException(409, "This revision is already being indexed.")
+    return {"queued": True, "revision_id": revision_id}
+
+
+@router.post("/projects/{project_id}/revisions/{revision_id}/cancel-index")
+async def cancel_revision_index(project_id: str, revision_id: str, request: Request) -> dict:
+    """Stop a revision's unfinished index job. A running job stops at its next checkpoint."""
+    from telemetry.registry import default_registry
+    from telemetry.snapshot import Snapshot
+    from index.job_status import cancel_for_collection
+
+    _authorize(request)
+    try:
+        validate_project_id(project_id)
+        validate_revision_id(revision_id)
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid project revision identity.") from exc
+    registry = default_registry()
+    item = await run_in_threadpool(registry.get_by_revision_id, project_id, revision_id)
+    if item is None:
+        raise HTTPException(404, "Project revision was not found.")
+    # An uploaded archive indexes in its own thread, found through the collection its status file names.
+    upload_stopped = await run_in_threadpool(
+        cancel_for_collection, Snapshot.from_row(project_id, item).collection)
+    queued_stopped = await run_in_threadpool(registry.cancel_index, project_id, source_reference(item))
+    if not (upload_stopped or queued_stopped):
+        raise HTTPException(409, "This revision is not being indexed.")
+    return {"cancelled": True, "revision_id": revision_id}
+
+
+@router.get("/projects/{project_id}/revisions/{revision_id}/index-progress")
+async def revision_index_progress(project_id: str, revision_id: str, request: Request) -> dict:
+    """Stage and overall percent of a revision's running index job, for the progress bar."""
+    from telemetry.registry import default_registry
+
+    _authorize(request)
+    try:
+        validate_project_id(project_id)
+        validate_revision_id(revision_id)
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid project revision identity.") from exc
+    registry = default_registry()
+    item = await run_in_threadpool(registry.get_by_revision_id, project_id, revision_id)
+    if item is None:
+        raise HTTPException(404, "Project revision was not found.")
+    return await run_in_threadpool(registry.index_progress, project_id, source_reference(item))
+
+
 def _assess_locked(registry, project_id, revision_id, snapshot, archive, user_id,
                    outline_token, outline_credential_error, sonarqube_token):
     with registry.lock(project_id, source_reference(snapshot)):
@@ -1149,8 +1396,142 @@ def _assess_locked(registry, project_id, revision_id, snapshot, archive, user_id
                                None, outline_token, outline_credential_error, sonarqube_token)
 
 
+def _assessment_http_error(exc: Exception, project_id: str, revision_id: str) -> HTTPException:
+    """The HTTP error an assessment failure maps to, shared by the blocking and the background path."""
+    if isinstance(exc, HTTPException):
+        return exc
+    if isinstance(exc, AssessmentError):
+        return HTTPException(422, str(exc))
+    if isinstance(exc, ValueError):
+        return HTTPException(422, "Invalid indexed revision identity.")
+    if isinstance(exc, AssessmentModelUnavailable):
+        category, provider_status, detail = model_failure_diagnostic(exc.__cause__)
+        logger.warning(
+            "code_quality_model_unavailable project=%s revision=%s category=%s provider_status=%s error_type=%s",
+            project_id, revision_id, category, provider_status,
+            type(exc.__cause__).__name__ if exc.__cause__ else type(exc).__name__,
+        )
+        return HTTPException(503, detail)
+    if isinstance(exc, AssessmentReportStoreUnavailable):
+        logger.error(
+            "code_quality_report_store_unavailable project=%s revision=%s error_type=%s",
+            project_id, revision_id, type(exc.__cause__).__name__ if exc.__cause__ else type(exc).__name__,
+        )
+        return HTTPException(
+            503, "The assessment completed but its report could not be saved. Check API storage and retry.")
+    logger.error("code_quality_unexpected_failure project=%s revision=%s error_type=%s",
+                 project_id, revision_id, type(exc).__name__)
+    return HTTPException(503, "The assessment failed during internal processing. Check API logs and retry.")
+
+
+def _run_assessment_in_background(run_id: str, project_id: str, revision_id: str, *assessment_args) -> None:
+    """Run one assessment on its own thread; the run row, not this request, carries the outcome."""
+    from runs.model import FAILED, SUCCEEDED
+    from runs.store import default_store
+
+    store = default_store()
+    try:
+        report = _assess_locked(*assessment_args)
+        store.finish(run_id, SUCCEEDED, result_ref=str(report.get("report_id") or "") or None)
+    except Exception as exc:  # noqa: BLE001 — every failure becomes the run's recorded outcome
+        failure = _assessment_http_error(exc, project_id, revision_id)
+        store.finish(run_id, FAILED, error=str(failure.detail), error_code=f"http_{failure.status_code}")
+
+
+def _start_background_assessment(project_id: str, revision_id: str, user_id: str, *assessment_args) -> dict:
+    import threading
+    from uuid import uuid4
+    from runs.model import ASSESSMENT
+    from runs.store import RunBusy, default_store
+
+    run_id = f"asr_{uuid4().hex}"
+    try:
+        run = default_store().claim(run_id, ASSESSMENT, project_id,
+                                    limits=[(f"assessment:{project_id}:{revision_id}", 1)],
+                                    revision_id=revision_id, owner_sub=user_id)
+    except RunBusy as exc:
+        raise HTTPException(409, "An assessment of this revision is already running.") from exc
+    threading.Thread(target=_run_assessment_in_background, args=(run_id, project_id, revision_id, *assessment_args),
+                     name=f"assessment-{run_id}", daemon=True).start()
+    return {"run_id": run_id, "status": run["status"]}
+
+
+@router.get("/projects/{project_id}/false-positives")
+async def list_false_positives(project_id: str, request: Request) -> dict:
+    """This project's false-positive marks plus the ones marked for all projects."""
+    from code_quality.false_positives import FalsePositiveStore
+
+    _authorize(request)
+    try:
+        validate_project_id(project_id)
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid project identity.") from exc
+    return {"marks": await run_in_threadpool(FalsePositiveStore().active_for, project_id)}
+
+
+@router.post("/projects/{project_id}/false-positives")
+async def add_false_positive(project_id: str, request: Request) -> dict:
+    """Mark a finding's rule as a false positive, with a short reason, for this project or all projects."""
+    from code_quality.false_positives import FalsePositiveError, FalsePositiveStore
+
+    user_id = _authorize(request)
+    try:
+        validate_project_id(project_id)
+        raw = await request.body()
+        if len(raw) > 8_000:
+            raise HTTPException(413, "The false-positive mark exceeds the size limit.")
+        payload = json.loads(raw or b"{}")
+        if not isinstance(payload, dict):
+            raise HTTPException(422, "The false-positive mark is invalid.")
+        return {"mark": await run_in_threadpool(FalsePositiveStore().add, project_id, user_id, payload)}
+    except HTTPException:
+        raise
+    except FalsePositiveError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise HTTPException(422, "The false-positive mark is invalid.") from exc
+
+
+@router.delete("/projects/{project_id}/false-positives/{mark_id}")
+async def revoke_false_positive(project_id: str, mark_id: str, request: Request) -> dict:
+    from code_quality.false_positives import FalsePositiveStore
+
+    _authorize(request)
+    try:
+        validate_project_id(project_id)
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid project identity.") from exc
+    if not re.fullmatch(r"fp_[0-9a-f]{32}", mark_id):
+        raise HTTPException(422, "Invalid false-positive identity.")
+    if not await run_in_threadpool(FalsePositiveStore().revoke, project_id, mark_id):
+        raise HTTPException(404, "The false-positive mark was not found.")
+    return {"revoked": True}
+
+
+@router.get("/projects/{project_id}/revisions/{revision_id}/assessment-run")
+async def latest_assessment_run(project_id: str, revision_id: str, request: Request) -> dict:
+    """The newest background assessment of a revision, so a reloaded page can pick it up again."""
+    from runs.model import ASSESSMENT
+    from runs.store import default_store
+
+    _authorize(request)
+    try:
+        validate_project_id(project_id)
+        validate_revision_id(revision_id)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, "Invalid project revision identity.") from exc
+    runs = await run_in_threadpool(default_store().list, project_id=project_id, analysis_type=ASSESSMENT, limit=20)
+    run = next((item for item in runs if item.get("revision_id") == revision_id), None)
+    if run is None:
+        return {"run": None}
+    keys = ("id", "status", "stage", "percent", "detail", "error", "error_code", "result_ref", "created_at",
+            "started_at", "finished_at")
+    return {"run": {key: run.get(key) for key in keys}}
+
+
 @router.post("/projects/{project_id}/revisions/{revision_id}/assess")
-async def assess(project_id: str, revision_id: str, request: Request) -> dict:
+async def assess(project_id: str, revision_id: str, request: Request, background: bool = False) -> dict:
+    """Assess a revision. With ``background=true`` it starts a run and returns its id at once."""
     user_id = _authorize(request)
     try:
         validate_project_id(project_id)
@@ -1191,8 +1572,12 @@ async def assess(project_id: str, revision_id: str, request: Request) -> dict:
                 503,
                 "The selected revision's source archive could not be retrieved. Retry or re-index the project.",
             ) from exc
-        return await run_in_threadpool(_assess_locked, registry, project_id, revision_id, snapshot, archive, user_id,
-                                       outline_token, outline_credential_error, sonarqube_token)
+        assessment_args = (registry, project_id, revision_id, snapshot, archive, user_id,
+                           outline_token, outline_credential_error, sonarqube_token)
+        if background:
+            return await run_in_threadpool(_start_background_assessment, project_id, revision_id, user_id,
+                                           *assessment_args)
+        return await run_in_threadpool(_assess_locked, *assessment_args)
     except HTTPException:
         raise
     except AssessmentError as exc:

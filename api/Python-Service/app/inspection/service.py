@@ -5,8 +5,8 @@ Two ingestion surfaces, one read surface:
     * Tier-2/3 file reads (skeleton / attributes / method) go straight to the
       PHP exporter — exact source, no indexing cost.
     * Tier-4 queries (resolve / references / implementations / call hierarchy)
-      run against the ``sym_<stem>`` symbol graph that ``index()`` builds once
-      per project. Graph reads are pure and safe to call repeatedly.
+      run against a revision's ``sym_snapshot_<key>`` symbol graph that
+      ``index()`` builds once per registered revision. Graph reads are pure and safe to call repeatedly.
 
 Honesty contract: graph queries return only facts present in the indexed
 project. A symbol that was never indexed resolves to an empty result — never a
@@ -21,19 +21,19 @@ import re
 from typing import Any
 
 from inspection import cli as php_cli
-from inspection.graph import InspectionGraph, canonical_definition, node_key, node_properties
+from inspection.graph import (
+    InspectionGraph,
+    canonical_definition,
+    default_origin,
+    language_for_path,
+    node_key,
+    node_properties,
+)
 from telemetry.snapshot import Snapshot, storage_id
 from inspection.queries import SymbolGraphQuery
 
 logger = logging.getLogger(__name__)
 
-_SYM_PREFIX = "sym_"
-
-
-def sym_collection_for(stem: str) -> str:
-    """``sym_<stem>`` — sanitized for use as a Neo4j property value."""
-    clean = re.sub(r"[^A-Za-z0-9_]", "_", stem or "unnamed")
-    return f"{_SYM_PREFIX}{clean or 'unnamed'}"
 
 
 class InspectionService:
@@ -66,7 +66,7 @@ class InspectionService:
         exported: dict[str, list[dict[str, Any]]] | None = None,
         snapshot: Snapshot | None = None,
     ) -> dict[str, Any]:
-        """Export defs + refs and materialize the sym_<stem> symbol graph.
+        """Export defs + refs and materialize the revision's ``sym_snapshot_<key>`` graph.
 
         ``exclude`` = extra relative dir segments skipped by the exporter
         (e.g. ``["tests", "coverage", "stubs"]``) — callers decide; the
@@ -75,11 +75,12 @@ class InspectionService:
         Returns counts; ``indexed`` False when Neo4j is unreachable (export
         already happened — re-callable once the store is back).
         """
-        collection = sym_collection_for(stem)
-        if snapshot is None and collection.startswith("sym_snapshot_"):
-            raise ValueError("Snapshot collections require explicit snapshot indexing")
-        if snapshot is not None:
-            collection = "sym_" + snapshot.collection
+        if snapshot is None:
+            # Symbol graphs belong to one registered revision; filename-keyed
+            # sym_<stem> graphs are retired
+            # (.archcore/knowledge-base/project-scoped-graph-identity.spec.md clause 8).
+            raise ValueError("Symbol graphs are built only for a registered project revision")
+        collection = "sym_" + snapshot.collection
         if exported is not None:
             payload = exported
         else:
@@ -98,6 +99,8 @@ class InspectionService:
 
         nodes = [self._def_node(d, collection) for d in defs]
         node_rows = [n for n in nodes if n is not None]
+        # Edges join only definitions that got a node; anonymous classes and their members get none.
+        noded = {n["id"] for n in node_rows}
         scoped_ids = {}
         if snapshot is not None:
             for record, node in zip(defs, nodes):
@@ -126,15 +129,22 @@ class InspectionService:
                 "links": 0,
             }
 
+        # Which precise producers covered this collection, for change impact coverage (F8).
+        producers = payload.get("producers")
+        if isinstance(producers, dict) and producers:
+            self._graph.upsert_coverage(collection, producers)
+
         # Declared relationships (extends/implements/uses_trait) — link only
         # when both endpoints were defined in this project.
         by_fqn = _def_index(defs)
         decl_rows = []
         for d in defs:
             src = _node_key_for_record(d)
+            if src not in noded:
+                continue
             for rel in d.get("relations") or []:
                 target = by_fqn.get(rel.get("target", ""))
-                if not target:
+                if not target or _node_key_for_record(target) not in noded:
                     continue
                 decl_rows.append(
                     {
@@ -150,7 +160,7 @@ class InspectionService:
             raise RuntimeError("Snapshot inspection declarations incomplete")
 
         # Use-sites → REFERENCES edges (only when both ends are known).
-        def_keys = {_node_key_for_record(d) for d in defs}
+        def_keys = {_node_key_for_record(d) for d in defs} & noded
         ref_rows = []
         linked = 0
         via_counts: dict[str, int] = {}
@@ -172,7 +182,7 @@ class InspectionService:
                     "file": r.get("file", ""),
                     "line": r.get("line", 0),
                     "to_member": r.get("to_member"),
-                    "origin": r.get("origin") or "php-parser",
+                    "origin": r.get("origin") or default_origin(language_for_path(r.get("file"))),
                 }
             )
             linked += 1
@@ -256,6 +266,9 @@ class InspectionService:
     ) -> dict[str, Any]:
         return self._query.call_hierarchy(collection, fqn, name=name)
 
+    def runtime_coverage(self, collection: str) -> dict[str, Any]:
+        return self._query.runtime_coverage(collection)
+
     # --- record mapping helpers --------------------------------------------
 
     def _def_node(self, record: dict[str, Any], collection: str) -> dict | None:
@@ -270,6 +283,9 @@ class InspectionService:
             # commonly appear once per migration file.
             return None
         if kind == "method" and canonical_definition(record) is None:
+            return None
+        if kind in ("property", "class_const") and str(record.get("fqn") or "").startswith("::"):
+            # Members of an anonymous class (test doubles, migrations) share the class's lack of identity.
             return None
         fqn = record.get("fqn", "")
         name = record.get("name", "")
@@ -300,6 +316,9 @@ class InspectionService:
         if kind in ("static_call", "method_call") and member:
             # Target is a method on a known class.
             return node_key("method", f"{to_fqn}::{member}", member)
+        if kind == "property_fetch" and member:
+            # Target is a property node (`Owner::$name`); LSP indexing emits these.
+            return node_key("property", f"{to_fqn}::{member}", member)
         # new / instanceof / catch / class_const / function_call → def record.
         target = by_fqn.get(to_fqn)
         if target is None:

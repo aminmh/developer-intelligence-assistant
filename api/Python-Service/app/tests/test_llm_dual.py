@@ -271,6 +271,15 @@ def test_remote_client_normalises_trailing_v1(monkeypatch):
     assert captured["api_key"] == "sekret"
 
 
+def test_remote_client_cuts_a_pasted_chat_completions_endpoint_back_to_the_base(monkeypatch):
+    for pasted in ("https://api.cloudflare.com/client/v4/accounts/abc/ai/v1/chat/completions",
+                   "https://api.cloudflare.com/client/v4/accounts/abc/ai/v1/chat/completions/",
+                   "https://api.cloudflare.com/client/v4/accounts/abc/ai/v1",
+                   "https://api.cloudflare.com/client/v4/accounts/abc/ai"):
+        _configure_remote(monkeypatch, base_url=pasted)
+        assert llm.remote_endpoint()[0] == "https://api.cloudflare.com/client/v4/accounts/abc/ai/v1", pasted
+
+
 def test_remote_client_normalises_plain_base(monkeypatch):
     _configure_remote(monkeypatch, base_url="http://vllm:8000")
 
@@ -282,6 +291,55 @@ def test_remote_client_normalises_plain_base(monkeypatch):
     llm._get_remote_client()
 
     assert captured["base_url"] == "http://vllm:8000/v1"
+
+
+def test_test_remote_uses_unsaved_base_url_and_model_with_the_saved_key(monkeypatch):
+    _configure_remote(monkeypatch, base_url="http://saved:8000")
+    built = []
+    probes = []
+
+    def fake_client(base_url, api_key):
+        built.append((base_url, api_key))
+        return _FakeClient(content="ok")
+
+    monkeypatch.setattr(llm, "_remote_client_for", fake_client)
+    monkeypatch.setattr(llm, "_get_remote_client", lambda: (_ for _ in ()).throw(AssertionError("saved client used")))
+    import runtime.tool_calling_probe as probe_module
+    monkeypatch.setattr(probe_module, "probe_tool_calling", lambda *_a, **_k: {"supported": True, "detail": "ok"})
+    monkeypatch.setattr(probe_module, "record_probe", lambda url, model, probe, store=None: probes.append((url, model)) or probe)
+
+    result = llm.test_remote(overrides={"base_url": "https://draft.example/v1", "model": " draft-model "})
+
+    assert result["ok"] is True and result["model"] == "draft-model"
+    assert built == [("https://draft.example/v1", "sekret")]  # the saved key, never one from the form
+    assert probes == [("https://draft.example/v1", "draft-model")]
+
+
+def test_test_remote_without_overrides_still_uses_the_saved_endpoint(monkeypatch):
+    _configure_remote(monkeypatch)
+    monkeypatch.setattr(llm, "_get_remote_client", lambda: _FakeClient(content="ok"))
+    assert llm.test_remote(overrides={})["model"] == "qwen2.5-32b"
+    monkeypatch.setattr(llm.settings, "llm_remote_base_url", "")
+    assert llm.test_remote(overrides={"base_url": ""})["detail"] == "No base URL configured"
+
+
+def test_remote_test_route_validates_and_forwards_the_unsaved_values(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from routers import system
+
+    seen = []
+    monkeypatch.setattr(system.llm_module, "test_remote", lambda overrides=None: seen.append(overrides) or {"ok": True})
+    app = FastAPI()
+    app.include_router(system.router)
+    client = TestClient(app)
+
+    assert client.post("/health/test/remote", json={"base_url": " https://x.example ", "model": "m", "api_key": "leak"}).json() == {"ok": True}
+    assert seen[-1] == {"base_url": "https://x.example", "model": "m"}  # no api_key is ever forwarded
+    assert client.post("/health/test/remote").json() == {"ok": True}
+    assert seen[-1] == {}
+    bad = client.post("/health/test/remote", json={"base_url": "file:///etc/passwd"}).json()
+    assert bad["ok"] is False and len(seen) == 2
 
 
 def test_test_remote_ok(monkeypatch):
@@ -335,3 +393,38 @@ def test_completion_retry_override_is_per_call(monkeypatch, provider):
     assert len(bounded.calls) == 1 and bounded.calls[0]['timeout'] == 60
     llm.complete_with_model('hello', provider=provider)
     assert len(base.calls) == 1 and len(options) == 1
+
+
+def test_remote_empty_completion_retries_once_with_low_reasoning_effort_and_remembers_it(monkeypatch):
+    _configure_remote(monkeypatch)
+    monkeypatch.setattr(llm, "_LOW_EFFORT_MODELS", set())
+    calls = []
+
+    def fake_run_chat(client, model, prompt, **kwargs):
+        body = kwargs.get("extra_body") or {}
+        calls.append(body.get("reasoning_effort"))
+        return ("" if "reasoning_effort" not in body else '{"ok": true}'), None
+
+    monkeypatch.setattr(llm, "_run_chat", fake_run_chat)
+    monkeypatch.setattr(llm, "_get_remote_client", lambda: _FakeClient(content="unused"))
+
+    first = llm.complete_with_model("analyze", provider="remote", fallback_to_local=False)
+    assert tuple(first) == ('{"ok": true}', "qwen2.5-32b", "remote")
+    assert calls == [None, "low"]
+
+    second = llm.complete_with_model("analyze again", provider="remote", fallback_to_local=False)
+    assert second[0] == '{"ok": true}'
+    assert calls == [None, "low", "low"], "later calls go straight to low effort"
+
+
+def test_remote_empty_completion_without_a_working_retry_still_fails_or_falls_back(monkeypatch):
+    _configure_remote(monkeypatch)
+    monkeypatch.setattr(llm, "_LOW_EFFORT_MODELS", set())
+    monkeypatch.setattr(llm, "_run_chat", lambda *a, **k: ("", None))
+    monkeypatch.setattr(llm, "_get_remote_client", lambda: _FakeClient(content="unused"))
+    try:
+        llm.complete_with_model("x", provider="remote", fallback_to_local=False)
+        raise AssertionError("expected an empty-completion error")
+    except RuntimeError as exc:
+        assert "empty completion" in str(exc)
+    assert not llm._LOW_EFFORT_MODELS

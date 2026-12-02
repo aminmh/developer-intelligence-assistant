@@ -21,7 +21,35 @@ type RouteDependencies = {
   gitReconcileIntervalMs?: number;
 };
 
-export function registerCodeQualityRoutes(app: Express, dependencies: RouteDependencies) {
+/** Signed requests to the desktop OS credential helper (Bearer tokens of saved benchmark targets). */
+export function createCredentialHelper(dependencies: { helperUrl: string; webOrigin: string; internalSecret: string }) {
+  const helperAuthorization = (operation: string, targetId: string, projectId?: string) => {
+    const now = Math.floor(Date.now() / 1000);
+    const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+    const header = encode({ alg: 'HS256', typ: 'JWT' });
+    const claims = encode({ aud: 'runtime-helper', origin: dependencies.webOrigin, operation,
+      target_id: targetId, ...(projectId ? { project_id: projectId } : {}), exp: now + 120, jti: randomUUID() });
+    const key = createHmac('sha256', dependencies.internalSecret).update('devassistant-runtime-helper-v1').digest();
+    const signature = createHmac('sha256', key).update(`${header}.${claims}`).digest('base64url');
+    return `${header}.${claims}.${signature}`;
+  };
+  const callCredentialHelper = async (targetId: string, operation: string, method: 'POST' | 'DELETE', body: Record<string, unknown>) => {
+    const token = helperAuthorization(operation, targetId);
+    const response = await fetch(`${dependencies.helperUrl}/code-quality-bearer${operation === 'code-quality-benchmark-use' ? '-use' : ''}`, {
+      method,
+      headers: { Origin: dependencies.webOrigin, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...body, target_id: targetId }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const data = await response.json().catch(() => ({ detail: 'The desktop OS credential helper returned an invalid response.' }));
+    return { response, data };
+  };
+  return { helperAuthorization, callCredentialHelper };
+}
+
+export function registerCodeQualityRoutes(app: Express, dependencies: RouteDependencies): {
+  syncGitTarget: (target: { project_id: string; user_id: string; credential_id: string; branch?: string }, pushedBy?: string) => Promise<boolean>;
+} {
   const userFor = (res: Response) => dependencies.getUser(res);
   const authenticated = (res: Response) => {
     const user = userFor(res);
@@ -51,52 +79,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     }
     return user;
   };
-  app.get('/api/code-quality/developer-mode', async (_req, res) => {
-    const user = authenticated(res); if (!user) return;
-    try {
-      const upstream = await forward('/code-quality/developer-mode', user);
-      const data = await upstream.json().catch(() => ({ detail: 'Developer Mode status is unavailable.' })) as any;
-      return res.status(upstream.status).json({ ...data, can_manage: dependencies.isGlobalAdmin(user) });
-    } catch { return res.status(502).json({ detail: 'Developer Mode status is unavailable.' }); }
-  });
-
-  app.put('/api/code-quality/developer-mode', async (req, res) => {
-    const user = authenticated(res); if (!user) return;
-    if (!dependencies.isGlobalAdmin(user)) {
-      return res.status(403).json({ detail: 'Only the global administrator can change Developer Mode.' });
-    }
-    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)
-        || Object.keys(req.body).length !== 1 || typeof req.body.enabled !== 'boolean') {
-      return res.status(400).json({ detail: 'Developer Mode settings must contain an enabled boolean.' });
-    }
-    try {
-      const upstream = await forward('/code-quality/developer-mode', user,
-        { method: 'PUT', body: JSON.stringify({ enabled: req.body.enabled }) });
-      return await reply(res, upstream, 'Developer Mode could not be updated.');
-    } catch { return res.status(502).json({ detail: 'Developer Mode could not be updated.' }); }
-  });
-
-  const helperAuthorization = (operation: string, targetId: string, projectId?: string) => {
-    const now = Math.floor(Date.now() / 1000);
-    const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
-    const header = encode({ alg: 'HS256', typ: 'JWT' });
-    const claims = encode({ aud: 'runtime-helper', origin: dependencies.webOrigin, operation,
-      target_id: targetId, ...(projectId ? { project_id: projectId } : {}), exp: now + 120, jti: randomUUID() });
-    const key = createHmac('sha256', dependencies.internalSecret).update('devassistant-runtime-helper-v1').digest();
-    const signature = createHmac('sha256', key).update(`${header}.${claims}`).digest('base64url');
-    return `${header}.${claims}.${signature}`;
-  };
-  const callCredentialHelper = async (targetId: string, operation: string, method: 'POST' | 'DELETE', body: Record<string, unknown>) => {
-    const token = helperAuthorization(operation, targetId);
-    const response = await fetch(`${dependencies.helperUrl}/code-quality-bearer${operation === 'code-quality-benchmark-use' ? '-use' : ''}`, {
-      method,
-      headers: { Origin: dependencies.webOrigin, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...body, target_id: targetId }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    const data = await response.json().catch(() => ({ detail: 'The desktop OS credential helper returned an invalid response.' }));
-    return { response, data };
-  };
+  const { helperAuthorization, callCredentialHelper } = createCredentialHelper(dependencies);
   const callGitCredentialHelper = async (projectId: string, targetId: string,
     operation: 'code-quality-github-manage' | 'code-quality-github-fetch',
     method: 'POST' | 'DELETE', body: Record<string, unknown>) => {
@@ -164,6 +147,18 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'Git source settings could not be saved.' }); }
   });
 
+  // List a repository's branches (HTTPS or SSH URL) before saving it. A token typed here is used once for the
+  // request and never stored; the saved credential is not reused, so it cannot be sent to a host the user just typed.
+  app.post('/api/code-quality/projects/:projectId/git-source/inspect', async (req, res) => {
+    try {
+      const user = allowed(res, req.params.projectId); if (!user) return;
+      const token = typeof req.body?.token === 'string' && req.body.token ? req.body.token : undefined;
+      const upstream = await forward('/telemetry/git/inspect', user,
+        { method: 'POST', body: JSON.stringify({ repository: req.body?.repository, ...(token ? { token } : {}) }) });
+      return await reply(res, upstream, 'The repository could not be inspected.');
+    } catch { return res.status(502).json({ detail: 'The repository could not be inspected.' }); }
+  });
+
   app.post('/api/code-quality/projects/:projectId/git-source/credential', async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
@@ -227,7 +222,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
   // Fetch the branch with the saved token (from the desktop helper) and sync it as the configuring user.
   // The webhook and the scheduled reconcile share this; neither trusts a pushed commit on its own.
   type GitTarget = { project_id: string; user_id: string; credential_id: string; branch?: string };
-  const syncGitTarget = async (target: GitTarget): Promise<boolean> => {
+  const syncGitTarget = async (target: GitTarget, pushedBy?: string): Promise<boolean> => {
     const credentialStatus = await callGitCredentialHelper(target.project_id, target.credential_id,
       'code-quality-github-manage', 'POST', { action: 'status' });
     if (!credentialStatus.response.ok) return false;
@@ -238,7 +233,8 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
       token = credential.data.token;
     }
     const sync = await forward(`/telemetry/git/projects/${encodeURIComponent(target.project_id)}/sync`,
-      { sub: target.user_id }, { method: 'POST', body: JSON.stringify(token ? { token } : {}) });
+      { sub: target.user_id }, { method: 'POST', body: JSON.stringify({ ...(token ? { token } : {}),
+        ...(pushedBy ? { pushed_by: pushedBy } : {}) }) });
     return sync.ok;
   };
   const runScheduledGitReconcile = async () => {
@@ -496,6 +492,29 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
       }), 'Assessment exclusions could not be saved.');
     } catch {
       return res.status(502).json({ detail: 'Assessment exclusions could not be saved.' });
+    }
+  });
+
+  // Routes the project declares intentionally public for the route-authorization check.
+  app.get('/api/code-quality/projects/:projectId/public-routes', async (req, res) => {
+    try {
+      const user = allowed(res, req.params.projectId); if (!user) return;
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/public-routes`;
+      return await reply(res, await forward(path, user), 'Public routes are unavailable.');
+    } catch {
+      return res.status(502).json({ detail: 'Public routes are unavailable.' });
+    }
+  });
+
+  app.put('/api/code-quality/projects/:projectId/public-routes', async (req, res) => {
+    try {
+      const user = allowed(res, req.params.projectId); if (!user) return;
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/public-routes`;
+      return await reply(res, await forward(path, user, {
+        method: 'PUT', body: JSON.stringify({ patterns: req.body?.patterns }),
+      }), 'Public routes could not be saved.');
+    } catch {
+      return res.status(502).json({ detail: 'Public routes could not be saved.' });
     }
   });
 
@@ -930,6 +949,42 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     }
   });
 
+  // Stage and percent of a revision's running index job, polled by the progress bar.
+  app.get('/api/code-quality/projects/:projectId/revisions/:revisionId/index-progress', async (req, res) => {
+    try {
+      const user = allowed(res, req.params.projectId); if (!user) return;
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/revisions/${encodeURIComponent(req.params.revisionId)}/index-progress`;
+      return await reply(res, await forward(path, user), 'Index progress is unavailable.');
+    } catch { return res.status(502).json({ detail: 'Index progress is unavailable.' }); }
+  });
+
+  // Rebuild a Git revision's index (vectors and graph) from its stored source. It re-embeds every chunk,
+  // so it needs the same authority as removing the revision.
+  app.post('/api/code-quality/projects/:projectId/revisions/:revisionId/reindex', async (req, res) => {
+    const user = allowed(res, req.params.projectId);
+    if (!user) return;
+    if (!dependencies.canManageProject?.(user, req.params.projectId)) {
+      return res.status(403).json({ detail: 'Only a project administrator can re-index a revision.' });
+    }
+    try {
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/revisions/${encodeURIComponent(req.params.revisionId)}/reindex`;
+      return await reply(res, await forward(path, user, { method: 'POST' }), 'The revision could not be re-indexed.');
+    } catch { return res.status(502).json({ detail: 'The revision could not be re-indexed. Check API availability and retry.' }); }
+  });
+
+  // Stop an unfinished index job of a revision. Whoever may start indexing (operator or admin) may stop it.
+  app.post('/api/code-quality/projects/:projectId/revisions/:revisionId/cancel-index', async (req, res) => {
+    const user = allowed(res, req.params.projectId);
+    if (!user) return;
+    if (dependencies.canOperateProject && !dependencies.canOperateProject(user, req.params.projectId)) {
+      return res.status(403).json({ detail: 'Only a project operator or administrator can cancel indexing.' });
+    }
+    try {
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/revisions/${encodeURIComponent(req.params.revisionId)}/cancel-index`;
+      return await reply(res, await forward(path, user, { method: 'POST' }), 'Indexing could not be cancelled.');
+    } catch { return res.status(502).json({ detail: 'Indexing could not be cancelled. Check API availability and retry.' }); }
+  });
+
   app.delete('/api/code-quality/projects/:projectId/revisions/:revisionId', async (req, res) => {
     const user = allowed(res, req.params.projectId);
     if (!user) return;
@@ -959,11 +1014,86 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     }
   });
 
+  // False-positive marks: a reviewer says a finding's rule is not a real problem, with a short reason. Later assessments
+  // leave it out of the score and tell the model. Reading needs project access; changing marks needs an operator, and a mark
+  // for all projects needs the global administrator because it changes other projects' scores.
+  app.get('/api/code-quality/projects/:projectId/false-positives', async (req, res) => {
+    const user = allowed(res, req.params.projectId);
+    if (!user) return;
+    try {
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/false-positives`;
+      return await reply(res, await forward(path, user), 'The false-positive marks could not be read.');
+    } catch { return res.status(502).json({ detail: 'The false-positive marks could not be read. Check API availability and retry.' }); }
+  });
+
+  app.post('/api/code-quality/projects/:projectId/false-positives', async (req, res) => {
+    const user = allowed(res, req.params.projectId);
+    if (!user) return;
+    if (dependencies.canOperateProject && !dependencies.canOperateProject(user, req.params.projectId)) {
+      return res.status(403).json({ detail: 'Only a project operator or administrator can mark false positives.' });
+    }
+    if (req.body?.scope === 'global' && !dependencies.isGlobalAdmin(user)) {
+      return res.status(403).json({ detail: 'Only the global administrator can mark a false positive for all projects.' });
+    }
+    try {
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/false-positives`;
+      return await reply(res, await forward(path, user, { method: 'POST', body: JSON.stringify(req.body ?? {}) }), 'The false positive could not be saved.');
+    } catch { return res.status(502).json({ detail: 'The false positive could not be saved. Check API availability and retry.' }); }
+  });
+
+  app.delete('/api/code-quality/projects/:projectId/false-positives/:markId', async (req, res) => {
+    const user = allowed(res, req.params.projectId);
+    if (!user) return;
+    if (dependencies.canOperateProject && !dependencies.canOperateProject(user, req.params.projectId)) {
+      return res.status(403).json({ detail: 'Only a project operator or administrator can remove a false-positive mark.' });
+    }
+    try {
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/false-positives/${encodeURIComponent(req.params.markId)}`;
+      return await reply(res, await forward(path, user, { method: 'DELETE' }), 'The false-positive mark could not be removed.');
+    } catch { return res.status(502).json({ detail: 'The false-positive mark could not be removed. Check API availability and retry.' }); }
+  });
+
+  // AI suggestions on a report: a fix for one piece of evidence, or an improvement plan for the whole assessment. A developer
+  // starts each with a button; nothing is applied. Starting one sends report text and source to the remote model, so it needs
+  // an operator (and the project's remote-model consent, which the API checks).
+  app.get('/api/code-quality/projects/:projectId/reports/:reportId/suggestions', async (req, res) => {
+    const user = allowed(res, req.params.projectId);
+    if (!user) return;
+    try {
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/reports/${encodeURIComponent(req.params.reportId)}/suggestions`;
+      return await reply(res, await forward(path, user), 'The AI suggestions could not be read.');
+    } catch { return res.status(502).json({ detail: 'The AI suggestions could not be read. Check API availability and retry.' }); }
+  });
+
+  app.post('/api/code-quality/projects/:projectId/reports/:reportId/suggestions', async (req, res) => {
+    const user = allowed(res, req.params.projectId);
+    if (!user) return;
+    if (dependencies.canOperateProject && !dependencies.canOperateProject(user, req.params.projectId)) {
+      return res.status(403).json({ detail: 'Only a project operator or administrator can ask for AI suggestions.' });
+    }
+    try {
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/reports/${encodeURIComponent(req.params.reportId)}/suggestions`;
+      return await reply(res, await forward(path, user, { method: 'POST', body: JSON.stringify(req.body ?? {}) }), 'The AI suggestion could not be started.');
+    } catch { return res.status(502).json({ detail: 'The AI suggestion could not be started. Check API availability and retry.' }); }
+  });
+
+  // The newest background assessment of a revision: lets a reloaded or re-opened page follow a run it started.
+  app.get('/api/code-quality/projects/:projectId/revisions/:revisionId/assessment-run', async (req, res) => {
+    const user = allowed(res, req.params.projectId);
+    if (!user) return;
+    try {
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/revisions/${encodeURIComponent(req.params.revisionId)}/assessment-run`;
+      return await reply(res, await forward(path, user), 'The assessment status could not be read.');
+    } catch { return res.status(502).json({ detail: 'The assessment status could not be read. Check API availability and retry.' }); }
+  });
+
   app.post('/api/code-quality/projects/:projectId/revisions/:revisionId/assess', async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId);
       if (!user) return;
-      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/revisions/${encodeURIComponent(req.params.revisionId)}/assess`;
+      // `?background=true` starts the assessment as a run and answers at once; the page then follows the run.
+      const background = req.query?.background === 'true' ? '?background=true' : '';
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/revisions/${encodeURIComponent(req.params.revisionId)}/assess${background}`;
       const projectPath = '/code-quality/projects/' + encodeURIComponent(req.params.projectId) + '/outline';
       const configResponse = await forward(projectPath, user);
       const config = await configResponse.json().catch(() => ({})) as any;
@@ -1003,26 +1133,55 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     }
   });
 
-  app.get('/api/code-quality/rules', async (_req, res) => {
+  // Project-scoped rule packs apply to everyone's assessments of that project, so listing or
+  // saving one needs access to the project; user packs need only a signed-in user.
+  const ruleUser = (res: Response, projectId: unknown) =>
+    typeof projectId === 'string' && projectId ? allowed(res, projectId) : authenticated(res);
+
+  app.get('/api/code-quality/rules', async (req, res) => {
     try {
-      const user = authenticated(res); if (!user) return;
-      return await reply(res, await forward('/code-quality/rules', user), 'Custom rules are unavailable.');
+      const projectId = typeof req.query.project_id === 'string' ? req.query.project_id : '';
+      const user = ruleUser(res, projectId); if (!user) return;
+      const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+      return await reply(res, await forward(`/code-quality/rules${query}`, user), 'Custom rules are unavailable.');
     } catch { return res.status(502).json({ detail: 'Custom rules are unavailable.' }); }
   });
 
   app.post('/api/code-quality/rules', async (req, res) => {
     try {
-      const user = authenticated(res); if (!user) return;
+      const user = ruleUser(res, req.body?.scope === 'project' ? req.body?.project_id : ''); if (!user) return;
       return await reply(res, await forward('/code-quality/rules', user, { method: 'POST', body: JSON.stringify(req.body) }), 'Rule set could not be saved.');
     } catch { return res.status(502).json({ detail: 'Rule set could not be saved.' }); }
   });
 
-  app.put('/api/code-quality/rules/:ruleId', async (req, res) => {
+  app.post('/api/code-quality/rules/generate', async (req, res) => {
     try {
       const user = authenticated(res); if (!user) return;
+      return await reply(res, await forward('/code-quality/rules/generate', user, { method: 'POST', body: JSON.stringify(req.body) }), 'The rule could not be generated.');
+    } catch { return res.status(502).json({ detail: 'The rule could not be generated. Retry.' }); }
+  });
+
+  app.post('/api/code-quality/rules/test', async (req, res) => {
+    try {
+      const user = authenticated(res); if (!user) return;
+      return await reply(res, await forward('/code-quality/rules/test', user, { method: 'POST', body: JSON.stringify(req.body) }), 'Rule tests could not run.');
+    } catch { return res.status(502).json({ detail: 'Rule tests could not run.' }); }
+  });
+
+  app.put('/api/code-quality/rules/:ruleId', async (req, res) => {
+    try {
+      const user = ruleUser(res, req.body?.scope === 'project' ? req.body?.project_id : ''); if (!user) return;
       return await reply(res, await forward(`/code-quality/rules/${encodeURIComponent(req.params.ruleId)}`, user,
         { method: 'PUT', body: JSON.stringify(req.body) }), 'Rule set could not be updated.');
     } catch { return res.status(502).json({ detail: 'Rule set could not be updated.' }); }
+  });
+
+  app.post('/api/code-quality/rules/:ruleId/test', async (req, res) => {
+    try {
+      const user = authenticated(res); if (!user) return;
+      return await reply(res, await forward(`/code-quality/rules/${encodeURIComponent(req.params.ruleId)}/test`, user,
+        { method: 'POST', body: '{}' }), 'Rule tests could not run.');
+    } catch { return res.status(502).json({ detail: 'Rule tests could not run.' }); }
   });
 
   app.patch('/api/code-quality/rules/:ruleId/enabled', async (req, res) => {
@@ -1048,4 +1207,5 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
       return await reply(res, await forward(path, user, { method: 'POST', body: JSON.stringify(req.body) }), 'Rule preview could not complete. Retry.');
     } catch { return res.status(502).json({ detail: 'Rule preview could not complete. Check the project revision and retry.' }); }
   });
+  return { syncGitTarget };
 }

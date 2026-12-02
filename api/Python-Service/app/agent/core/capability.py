@@ -21,3 +21,19 @@ class Capability(str, Enum):
     LINTING = "linting"
     DATABASE_INSPECTION = "database_inspection"
     CONTAINER_INSPECTION = "container_inspection"
+    # Capability providers for framework-neutral Code Quality checks
+    # (decision: framework-knowledge-lives-in-plugins-over-language-facts).
+    # ROUTE_ANALYSIS above provides RouteRecord rows.
+    ROUTE_AUTHORIZATION = "route_authorization"
+    TRANSLATIONS = "translations"
+    TEMPLATES = "templates"
+    TEST_CONVENTIONS = "test_conventions"
+    CONFIG_RISKS = "config_risks"
+    TAINT_MODEL = "taint_model"
+    # Regression check (@.archcore/regression/regression-evidence-comes-from-framework-capabilities.adr.md).
+    RUN_HINTS = "run_hints"
+    PROBE_HINTS = "probe_hints"
+    CHARACTERIZATION_TESTS = "characterization_tests"
+    # Knowledge layer (@.archcore/knowledge-layer/framework-knowledge-layer.spec.md).
+    INSTALLED_PACKAGES = "installed_packages"
+    DOC_SOURCES = "doc_sources"

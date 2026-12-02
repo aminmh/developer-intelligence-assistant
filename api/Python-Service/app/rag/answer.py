@@ -22,6 +22,9 @@ from infra.exception_logger import get_exception_logger
 from runtime.llm import complete_with_model, stream_complete_with_model
 from projects.project_knowledge import build_grounding
 from infra.settings import settings
+from guardrails import prompt_log
+from guardrails.injection import DATA_INSTRUCTION, quote_data
+from guardrails.secrets import REDACTION_INSTRUCTION
 
 SYSTEM_PROMPT = (
     "You are an expert developer assistant RAG system. Answer the user's coding "
@@ -34,7 +37,7 @@ SYSTEM_PROMPT = (
     "CRITICAL: Answer the user's question directly. Never restate, quote, or "
     "reproduce the retrieved context verbatim in your answer. The retrieved code "
     "is source material only — cite or summarize from it, do not dump it."
-)
+) + DATA_INSTRUCTION + REDACTION_INSTRUCTION
 
 # Cap retrieved context so the model answers instead of echoing the dump.
 MAX_CONTEXT_BLOCKS = 8
@@ -96,7 +99,7 @@ def build_user_prompt(
     sections: List[str] = []
 
     if extra_context:
-        sections.append(_cap(extra_context, MAX_CONTEXT_CHARS))
+        sections.append(quote_data(_cap(extra_context, MAX_CONTEXT_CHARS), "project context"))
 
     project_block = build_grounding(project_profile, question)
     if project_block:
@@ -109,12 +112,15 @@ def build_user_prompt(
     if doc_chunks:
         docs = []
         for i, chunk in enumerate(doc_chunks[:MAX_DOC_SECTIONS]):
-            docs.append(f"--- Library doc {i + 1} ---\n{_cap(chunk, MAX_DOC_CHARS)}")
+            docs.append(f"--- Library doc {i + 1} ---\n{quote_data(_cap(chunk, MAX_DOC_CHARS), f'library doc {i + 1}')}")
         sections.append(
             "Current library documentation (use it when it is relevant; "
             "ignore what is not):\n\n" + "\n\n".join(docs)
         )
 
+    # A context with neither code nor a file (e.g. a non-code payload) would render as an
+    # empty, unlabelled block; leave it out rather than show the model nothing as evidence.
+    contexts = [c for c in contexts or [] if isinstance(c, dict) and (c.get("code") or c.get("file"))]
     if contexts:
         blocks = []
         for i, ctx in enumerate(contexts[:MAX_CONTEXT_BLOCKS]):
@@ -124,7 +130,7 @@ def build_user_prompt(
             if len(code) > MAX_CONTEXT_CHARS:
                 code = code[:MAX_CONTEXT_CHARS] + "\n… (truncated)"
             blocks.append(
-                f"[{i + 1}] {file} | {name}\n```\n{code}\n```"
+                f"[{i + 1}] {file} | {name}\n" + quote_data(f"```\n{code}\n```", f"{file} | {name}")
             )
         sections.append(
             "Retrieved code context:\n\n" + "\n\n".join(blocks)
@@ -150,26 +156,15 @@ def build_user_prompt(
     return "\n\n".join(sections)
 
 
-def _log_prompt(question: str, prompt: str) -> None:
-    """Append the final prompt to a log file for later inspection."""
-    try:
-        log_path = Path(settings.log_dir) / "llm-prompts.log"
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        entry = "\n".join(
-            [
-                f"[{time.strftime('%Y-%m-%dT%H:%M:%S%z')}]",
-                f"USER_QUERY: {question}",
-                "FINAL_PROMPT:",
-                prompt,
-                "",
-                "-" * 120,
-                "",
-            ]
-        )
-        with open(log_path, "a", encoding="utf-8") as handle:
-            handle.write(entry)
-    except Exception:
-        pass  # Log file is best-effort
+def _log_prompt(question: str, prompt: str, contexts: Optional[List[Dict[str, Any]]] = None,
+                route: str | None = None, usage: Optional[Dict[str, Any]] = None) -> None:
+    """Record the answer in the prompt log: question, citations and token counts, never source.
+
+    Off by default; only an expiring, admin-enabled debug mode keeps ``prompt``
+    (@.archcore/security/prompt-logs-hold-no-source-by-default.adr.md).
+    """
+    prompt_log.record(question, contexts=(contexts or [])[:MAX_CONTEXT_BLOCKS], route=route, usage=usage,
+                      prompt=render_context_window(SYSTEM_PROMPT, prompt))
 
 
 def _start_agent(prompt: str, tool_context: Any, temperature: float, top_p: float,
@@ -256,6 +251,8 @@ def resume_answer_stream(approval: Any) -> Any:
             elif event.get("type") == "agent_done":
                 done = _agent_done(event, run.get("question", ""), run.get("prompt", ""), run.get("route", "chat"), started)
                 yield {"type": "validation", "code_validation": done["code_validation"]}
+                from agent_tools.conversations import remember
+                remember(run.get("owner"), run.get("conversation_id"), run.get("question", ""), done.get("answer"))
                 yield {"type": "done", **done, **extras}
                 return
             else:
@@ -316,8 +313,6 @@ def generate_answer(
     temp = settings.temperature if temperature is None else temperature
     topp = settings.top_p if top_p is None else top_p
 
-    _log_prompt(question, prompt)
-
     started = time.time()
     agent = _start_agent(prompt, tool_context, temp, topp, _run_meta(question, prompt, route, run_meta))
     if agent is not None:
@@ -327,9 +322,13 @@ def generate_answer(
             if event.get("type") == "approval_required":
                 approval_event = event
             elif event.get("type") == "agent_paused":
-                return {**_agent_paused(event, approval_event, started), "context_preview": window}
+                paused = _agent_paused(event, approval_event, started)
+                _log_prompt(question, prompt, contexts, route, paused.get("usage"))
+                return {**paused, "context_preview": window}
             elif event.get("type") == "agent_done":
-                return {**_agent_done(event, question, prompt, route, started), "context_preview": window}
+                done = _agent_done(event, question, prompt, route, started)
+                _log_prompt(question, prompt, contexts, route, done.get("usage"))
+                return {**done, "context_preview": window}
     try:
         completion = complete_with_model(
             prompt,
@@ -354,6 +353,7 @@ def generate_answer(
 
     answer, validation = validate_answer(answer, question, route)
     usage, context_usage = _usage_metadata(prompt, answer, provider_usage)
+    _log_prompt(question, prompt, contexts, route, usage)
 
     return {
         "answer": answer,
@@ -421,8 +421,6 @@ def generate_answer_stream(
     temp = settings.temperature if temperature is None else temperature
     topp = settings.top_p if top_p is None else top_p
 
-    _log_prompt(question, prompt)
-
     if preview_mode != "off":
         yield {"type": "context", "preview": window}
 
@@ -438,10 +436,13 @@ def generate_answer_stream(
             if event.get("type") == "approval_required":
                 approval_event = event
             if event.get("type") == "agent_paused":
-                yield {"type": "done", **_agent_paused(event, approval_event, started)}
+                paused = _agent_paused(event, approval_event, started)
+                _log_prompt(question, prompt, contexts, route, paused.get("usage"))
+                yield {"type": "done", **paused}
                 return
             if event.get("type") == "agent_done":
                 done = _agent_done(event, question, prompt, route, started)
+                _log_prompt(question, prompt, contexts, route, done.get("usage"))
                 yield {"type": "validation", "code_validation": done["code_validation"]}
                 yield {"type": "done", **done}
                 return
@@ -494,6 +495,7 @@ def generate_answer_stream(
     answer = "".join(buffer)
     answer, validation = validate_answer(answer, question, route)
     usage, context_usage = _usage_metadata(prompt, answer, provider_usage)
+    _log_prompt(question, prompt, contexts, route, usage)
     yield {"type": "validation", "code_validation": validation}
     yield {
         "type": "done",

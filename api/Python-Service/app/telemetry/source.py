@@ -1,13 +1,17 @@
 """CI archive ingestion: immutable source and fail-closed ready publication."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import fcntl
 import io
 import logging
+import math
 from pathlib import Path
 import stat
 import tempfile
+import threading
+import time
 from typing import Any, Callable
 import zipfile
 
@@ -15,6 +19,7 @@ from infra.php_tools import extract_zip_safely
 from telemetry.registry import SnapshotRegistry, default_registry
 from telemetry.snapshot import Snapshot
 from telemetry.symbols import relative_path
+from index.job_status import IndexCancelled
 
 MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
 MAX_EXPANDED_BYTES = 256 * 1024 * 1024
@@ -100,7 +105,28 @@ def _php_exact_index(workspace: str) -> tuple[list, dict]:
     return chunks, cli.inspect_index(workspace)
 
 
-def index_source(workspace: str, snapshot: Snapshot) -> dict:
+@contextlib.contextmanager
+def _heartbeat(report, stage: str, start: int, end: int, interval: float = 5.0):
+    """Keep a long stage that has no inner count visibly alive: elapsed time, and a bar that creeps toward ``end``."""
+    stop = threading.Event()
+    began = time.monotonic()
+
+    def beat() -> None:
+        while not stop.wait(interval):
+            elapsed = time.monotonic() - began
+            percent = start + int((end - start) * (1 - math.exp(-elapsed / 300)))
+            report(stage, percent, f"running for {int(elapsed // 60)}m {int(elapsed % 60):02d}s")
+
+    thread = threading.Thread(target=beat, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join(timeout=1)
+
+
+def index_source(workspace: str, snapshot: Snapshot, force_reindex: bool = False) -> dict:
     """Index a Git or CI snapshot with the same pipeline as uploads, for every supported language.
 
     PHP keeps the exact parser (no partial parses). Other languages use the shared language
@@ -113,6 +139,12 @@ def index_source(workspace: str, snapshot: Snapshot) -> dict:
     from inspection.service import InspectionService
     from telemetry.snapshot import resolve_registered_revision
 
+    registry = default_registry()
+
+    def report(stage: str, percent: int, detail: str | None = None) -> None:
+        registry.set_progress(snapshot.project_id, snapshot.reference, stage, percent, detail)
+
+    report("Parsing source", 2)
     has_php = any(path.is_file() and path.suffix.lower() == ".php" for path in Path(workspace).rglob("*"))
     if has_php:
         chunks, exported = _php_exact_index(workspace)
@@ -125,28 +157,58 @@ def index_source(workspace: str, snapshot: Snapshot) -> dict:
             return _unavailable_semantic_index(error or "No supported language indexer found source to index.")
     _normalize_exported_paths(exported, workspace)
     registered = resolve_registered_revision(snapshot)
-    progress = None
-    if snapshot.dirty:
-        # Working trees: latest wins. Stop between embedding batches once a newer one arrived.
-        registry = default_registry()
+    # Overall share per stage; the language-server stage has no inner count and is the slowest on large projects.
+    last_percent = -1
 
-        def progress(*_):
-            if registry.is_superseded(snapshot.project_id, snapshot.reference):
-                raise Superseded("A newer working tree replaced this one")
+    def progress(stage: str = "", done: int = 0, total: int = 0, *_):
+        nonlocal last_percent
+        if registry.is_cancelled(snapshot.project_id, snapshot.reference):
+            raise IndexCancelled("Indexing was cancelled.")
+        if snapshot.dirty and registry.is_superseded(snapshot.project_id, snapshot.reference):
+            # Working trees: latest wins. Stop between embedding batches once a newer one arrived.
+            raise Superseded("A newer working tree replaced this one")
+        if stage in {"embedding", "upserting"} and total:
+            percent = 70 + int(25 * done / total)
+            if percent != last_percent:
+                last_percent = percent
+                report("Embedding chunks" if stage == "embedding" else "Saving vectors", percent, f"{done}/{total}")
     # SCIP is skipped for working trees: they change every few minutes and SCIP is slow.
     if registered.revision_id and not snapshot.dirty:
         identity = {"project_id": snapshot.project_id, "commit_sha": snapshot.commit_sha,
                     "revision_id": registered.revision_id,
                     "source_archive_sha256": snapshot.source_archive_sha256}
+        report("Reference analysis", 6)
         exported = IndexingService._with_scip(exported, _workspace_archive(workspace), identity)
+    if not snapshot.dirty:
+        # Language servers (origin `lsp`): the consented worker for registered revisions, else this process.
+        from lsp.jobs import enrich_export
+
+        report("Language servers (the slowest step)", 12)
+        with _heartbeat(report, "Language servers (the slowest step)", 12, 58):
+            exported = enrich_export(exported, workspace, identity={
+                "project_id": snapshot.project_id, "commit_sha": snapshot.commit_sha,
+                "revision_id": registered.revision_id} if registered.revision_id else None)
+    report("Writing the graph", 62)
     IndexingService._store_repo_map(snapshot.source_archive_sha256, chunks)
-    result = CodePropertyGraph().ingest(
+    IndexingService._store_language_facts(snapshot.source_archive_sha256, workspace)
+    graph = CodePropertyGraph()
+    if force_reindex:
+        # A rebuild replaces the revision's graph nodes as well as its vectors, so nothing stale survives.
+        from code_quality.revision_deletion import _delete_graph_in_batches
+
+        store = graph._get_graph_store()
+        if store is None:
+            raise RuntimeError("Neo4j is unavailable")
+        _delete_graph_in_batches(store, [snapshot.collection, "sym_" + snapshot.collection],
+                                 snapshot.project_id, registered.revision_id or snapshot.revision_id or "")
+    result = graph.ingest(
         chunks, snapshot.collection, snapshot=snapshot,
         symbol_definitions=exported["definitions"], symbol_references=exported["references"],
-        **({"progress_callback": progress} if progress else {}),
+        progress_callback=progress,
+        **({"force_reindex": True} if force_reindex else {}),
     )
-    if progress:
-        progress()
+    progress()
+    report("Finalizing", 96)
     InspectionService().index(workspace, snapshot.key, exported=exported, snapshot=snapshot)
     return result
 
@@ -164,13 +226,21 @@ class SourceService:
             contract_service.on_revision_ready(project_id, source_ref)
         except Exception:  # noqa: BLE001 — a contract problem never fails indexing
             logging.getLogger(__name__).warning("contract_revision_hook_unavailable project=%s", project_id)
+        # Release gate: start checks against recorded baselines, so CI finds its answer ready (clause 24).
+        from release.auto import start_checks_quietly
+        start_checks_quietly(project_id, source_ref)
 
-    def upload(self, project_id: str, commit_sha: str | None, data: bytes) -> dict:
+    def upload(self, project_id: str, commit_sha: str | None, data: bytes, *,
+               commit: dict[str, str] | None = None, index_now: bool = False) -> dict:
+        """Stage an uploaded revision. It is indexed once a matching deployment runs, or at once with
+        ``index_now`` (a committed revision the developer wants analysed, such as from the index hook)."""
+        if index_now and commit_sha:
+            return self.upload_git_snapshot(project_id, commit_sha, data, commit=commit)
         snapshot = Snapshot(project_id, commit_sha, hashlib.sha256(data).hexdigest())
         validate_archive(data)
         source_ref = snapshot.reference
         with self.registry.lock(project_id, source_ref):
-            self.registry.register(snapshot)
+            self.registry.register(snapshot, commit=commit)
             current = self.registry.get(project_id, source_ref)
             if current["state"] == "ready":
                 return current
@@ -182,12 +252,13 @@ class SourceService:
                 self.registry.queue_if_deployable(project_id, source_ref, retry_failed=True)
             return self.registry.get(project_id, source_ref)
 
-    def upload_git_snapshot(self, project_id: str, commit_sha: str, data: bytes) -> dict:
+    def upload_git_snapshot(self, project_id: str, commit_sha: str, data: bytes, *,
+                            commit: dict[str, str] | None = None) -> dict:
         """Stage a fetched Git revision and queue indexing independently of deployment state."""
         snapshot = Snapshot(project_id, commit_sha, hashlib.sha256(data).hexdigest())
         validate_archive(data)
         with self.registry.lock(project_id, commit_sha):
-            self.registry.register(snapshot)
+            self.registry.register(snapshot, commit=commit)
             current = self.registry.get(project_id, commit_sha)
             if current["state"] == "ready":
                 return current
@@ -237,7 +308,10 @@ class SourceService:
                 data = self.storage.get_snapshot_archive(key)
                 with tempfile.TemporaryDirectory(prefix="source_", dir=self.registry.root) as workspace:
                     extract_zip_safely(data, workspace)
-                    result = self.indexer(workspace, snapshot)
+                    if self.registry.job_reindex(project_id, commit_sha):
+                        result = self.indexer(workspace, snapshot, force_reindex=True)
+                    else:
+                        result = self.indexer(workspace, snapshot)
                 count = result.get("chunk_count", 0)
                 semantic_unavailable = result.get("semantic_index_status") == "unavailable"
                 if (semantic_unavailable and any(result.get(key) for key in (
@@ -248,8 +322,8 @@ class SourceService:
                     raise RuntimeError("Incomplete snapshot indexing")
                 self.registry.finish_job(project_id, commit_sha, success=True)
                 self._contracts_ready(project_id, commit_sha)
-            except Superseded:
-                self.registry.finish_job(project_id, commit_sha, success=False)  # recorded as superseded
+            except (Superseded, IndexCancelled):
+                self.registry.finish_job(project_id, commit_sha, success=False)  # recorded as superseded or cancelled
             except Exception as exc:
                 logging.getLogger(__name__).error(
                     "Snapshot indexing failed for project=%s revision_id=%s: %s",
@@ -309,6 +383,7 @@ def index_uploaded_snapshot(
             registry.finish_job(snapshot.project_id, snapshot.reference, success=True)
             SourceService._contracts_ready(snapshot.project_id, snapshot.reference)
             return result
-        except Exception:
-            registry.finish_job(snapshot.project_id, snapshot.reference, success=False)
+        except Exception as exc:
+            registry.finish_job(snapshot.project_id, snapshot.reference, success=False,
+                                error_code="indexing_cancelled" if isinstance(exc, IndexCancelled) else None)
             raise

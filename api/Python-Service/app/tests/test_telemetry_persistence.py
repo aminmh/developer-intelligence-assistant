@@ -213,7 +213,7 @@ def test_inspection_snapshot_nodes_and_references_are_scoped():
 def test_reserved_collections_reject_legacy_writes():
     with pytest.raises(ValueError, match="explicit snapshot"):
         CodePropertyGraph().ingest([], "snapshot_reserved")
-    with pytest.raises(ValueError, match="explicit snapshot"):
+    with pytest.raises(ValueError, match="registered project revision"):
         InspectionService().index("unused", "snapshot_reserved", exported={"definitions": [], "references": []})
 
 
@@ -240,7 +240,8 @@ def test_inspection_reads_use_stored_ids_and_require_ready(tmp_path, monkeypatch
     query.find_references(collection, node["fqn"])
     query.find_implementations(collection, node["fqn"])
     query.call_hierarchy(collection, node["fqn"])
-    assert len(calls) == 7
+    # call_hierarchy also reads runtime callers and callees (lsp-first plan, task 18g).
+    assert len(calls) == 9
     for params in calls:
         if "target_id" in params or "source_id" in params:
             assert params.get("target_id", params.get("source_id")) == node["id"]

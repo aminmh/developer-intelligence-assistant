@@ -20,7 +20,7 @@ class ComposeTest(unittest.TestCase):
 
     def document(self, folder, optional):
         command = ['docker', 'compose', '--project-directory', str(self.root / folder)]
-        profiles = ['local-auth', *[name for name in ('outline', 'drawio') if name in optional]] if folder == 'web' else ['runtime', 'runtime-local', *(['analyzer'] if 'sonarqube' in optional else [])]
+        profiles = ['local-auth', *[name for name in ('outline', 'drawio') if name in optional]] if folder == 'web' else ['runtime', 'runtime-local']
         for profile in profiles: command += ['--profile', profile]
         result = subprocess.run(command + ['config', '--format', 'json'], capture_output=True, text=True,
                                 env=dict(os.environ, RUNTIME_SSH_AGENT_SOURCE='/tmp/installer-unused.sock'))
@@ -29,7 +29,7 @@ class ComposeTest(unittest.TestCase):
         return json.loads(result.stdout)['services']
 
     def test_default_and_optional_services_have_valid_isolated_routes(self):
-        for optional in ([], ['outline', 'drawio', 'sonarqube']):
+        for optional in ([], ['outline', 'drawio']):
             with self.subTest(optional=optional):
                 self.choices['optional'] = optional
                 self.state.save(self.state.STATE / 'choices.json', self.choices)
@@ -50,7 +50,6 @@ class ComposeTest(unittest.TestCase):
                     self.assertFalse(web[service].get('ports'))
                 if optional:
                     self.assertIn('devassistant_net', web['drawio']['networks'])
-                    self.assertFalse(api['analyzer-worker'].get('ports'))
 
 
 if __name__ == '__main__':

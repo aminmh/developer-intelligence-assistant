@@ -1,0 +1,266 @@
+{
+  "name": "developer-assistant-api-changes",
+  "displayName": "Developer Assistant: API change alerts",
+  "description": "Warns front-end developers in the editor when a back-end change to an API contract affects their code.",
+  "version": "0.1.0",
+  "publisher": "developer-assistant",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Linters",
+    "Other"
+  ],
+  "main": "./out/src/extension.js",
+  "activationEvents": [
+    "onStartupFinished",
+    "onView:developerAssistant.changes"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "developerAssistant.signIn",
+        "title": "Sign in",
+        "category": "Developer Assistant"
+      },
+      {
+        "command": "developerAssistant.signOut",
+        "title": "Sign out",
+        "category": "Developer Assistant"
+      },
+      {
+        "command": "developerAssistant.chooseProjects",
+        "title": "Choose projects for this workspace",
+        "category": "Developer Assistant"
+      },
+      {
+        "command": "developerAssistant.refresh",
+        "title": "Refresh",
+        "category": "Developer Assistant",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "developerAssistant.acknowledge",
+        "title": "Acknowledge",
+        "category": "Developer Assistant",
+        "icon": "$(check)"
+      },
+      {
+        "command": "developerAssistant.showChange",
+        "title": "Show change details",
+        "category": "Developer Assistant",
+        "icon": "$(info)"
+      },
+      {
+        "command": "developerAssistant.regenerateClient",
+        "title": "Regenerate API client",
+        "category": "Developer Assistant",
+        "icon": "$(sync)"
+      },
+      {
+        "command": "developerAssistant.checkDraft",
+        "title": "Check Contract Draft Against Consumers",
+        "category": "Developer Assistant",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "developerAssistant.showDraft",
+        "title": "Show Draft Impact",
+        "category": "Developer Assistant"
+      },
+      {
+        "command": "developerAssistant.shareDraft",
+        "title": "Warn Consumers About My Draft",
+        "category": "Developer Assistant",
+        "icon": "$(megaphone)"
+      },
+      {
+        "command": "developerAssistant.proposeContractPatch",
+        "title": "Propose Contract Update (AI)",
+        "category": "Developer Assistant",
+        "icon": "$(sparkle)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "developerAssistant",
+          "title": "API changes",
+          "icon": "media/api.svg"
+        }
+      ]
+    },
+    "views": {
+      "developerAssistant": [
+        {
+          "id": "developerAssistant.changes",
+          "name": "Contract changes"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "developerAssistant.changes",
+        "when": "!developerAssistant.state || developerAssistant.state == starting",
+        "contents": "Connecting to Developer Assistant\u2026"
+      },
+      {
+        "view": "developerAssistant.changes",
+        "when": "developerAssistant.state == signedOut",
+        "contents": "Get warned here when the back end changes an API your code uses.\n[Sign in](command:developerAssistant.signIn)\nCreate a token in Developer Assistant \u2192 Settings \u2192 IDE extension, then paste it here."
+      },
+      {
+        "view": "developerAssistant.changes",
+        "when": "developerAssistant.state == tokenRejected",
+        "contents": "Your IDE token is invalid, expired, or was revoked.\n[Sign in again](command:developerAssistant.signIn)"
+      },
+      {
+        "view": "developerAssistant.changes",
+        "when": "developerAssistant.state == unreachable",
+        "contents": "Developer Assistant could not be reached. Check that the web app is running and the server address is right.\n[Retry](command:developerAssistant.refresh)\n[Open settings](command:workbench.action.openSettings?%5B%22developerAssistant.serverUrl%22%5D)"
+      },
+      {
+        "view": "developerAssistant.changes",
+        "when": "developerAssistant.state == noProject",
+        "contents": "No Developer Assistant project matches this workspace's git remote.\n[Choose projects](command:developerAssistant.chooseProjects)"
+      },
+      {
+        "view": "developerAssistant.changes",
+        "when": "developerAssistant.state == ready",
+        "contents": "No API changes for this workspace yet. You will be notified here as soon as the back end changes a contract this project uses.\n[Refresh](command:developerAssistant.refresh)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "developerAssistant.refresh",
+          "when": "view == developerAssistant.changes",
+          "group": "navigation"
+        },
+        {
+          "command": "developerAssistant.signIn",
+          "when": "view == developerAssistant.changes",
+          "group": "account@1"
+        },
+        {
+          "command": "developerAssistant.chooseProjects",
+          "when": "view == developerAssistant.changes",
+          "group": "account@2"
+        },
+        {
+          "command": "developerAssistant.signOut",
+          "when": "view == developerAssistant.changes && developerAssistant.state != signedOut",
+          "group": "account@3"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "developerAssistant.acknowledge",
+          "when": "view == developerAssistant.changes && viewItem == event",
+          "group": "inline"
+        },
+        {
+          "command": "developerAssistant.showChange",
+          "when": "view == developerAssistant.changes && viewItem =~ /^event/",
+          "group": "inline"
+        },
+        {
+          "command": "developerAssistant.regenerateClient",
+          "when": "view == developerAssistant.changes && viewItem =~ /^event/"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "developerAssistant.acknowledge",
+          "when": "false"
+        },
+        {
+          "command": "developerAssistant.showChange",
+          "when": "false"
+        },
+        {
+          "command": "developerAssistant.regenerateClient",
+          "when": "false"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Developer Assistant",
+      "properties": {
+        "developerAssistant.serverUrl": {
+          "type": "string",
+          "default": "http://localhost:3000",
+          "description": "Address of the Developer Assistant web app."
+        },
+        "developerAssistant.projects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "scope": "resource",
+          "description": "Developer Assistant project IDs for this workspace. Empty: match by the git remote."
+        },
+        "developerAssistant.notifyOn": {
+          "type": "string",
+          "enum": [
+            "breaking",
+            "risky"
+          ],
+          "default": "risky",
+          "enumDescriptions": [
+            "Only changes that can break your code.",
+            "Also changes your code may mishandle."
+          ],
+          "description": "Which contract changes show a notification."
+        },
+        "developerAssistant.generatedClient.target": {
+          "type": "string",
+          "enum": [
+            "",
+            "models",
+            "angular",
+            "react",
+            "vue"
+          ],
+          "default": "",
+          "description": "Client code to regenerate. Empty: ask each time."
+        },
+        "developerAssistant.generatedClient.outputDir": {
+          "type": "string",
+          "default": "src/api/generated",
+          "scope": "resource",
+          "description": "Workspace folder that regenerated client code is written to."
+        },
+        "developerAssistant.drafts.checkOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "When you save the contract file of a project you serve (a repository-path contract), check it against the committed version and show what it would break for consumers. Nothing is shared until you choose \u201cWarn consumers\u201d."
+        },
+        "developerAssistant.drafts.notify": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a notification when a back-end developer warns you about an uncommitted contract change (a draft)."
+        },
+        "developerAssistant.branches.notify": {
+          "type": "boolean",
+          "default": false,
+          "description": "Also show a notification for changes made on a branch other than the one the contract tracks. They are always listed in the API changes panel, marked as not merged."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "watch": "tsc -w -p .",
+    "test": "tsc -p . && node --test out/test/*.test.js",
+    "package": "vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.90.0",
+    "typescript": "^5.4.0"
+  }
+}

@@ -44,9 +44,7 @@ def read_status(job_id: str) -> dict[str, Any] | None:
         return None
 
 
-def activate_generation(snapshot_collection: str, generation: str, *,
-                        domain_project_id: str | None = None,
-                        domain_generation: str | None = None) -> None:
+def activate_generation(snapshot_collection: str, generation: str) -> None:
     """Atomically publish a complete generation and retain the prior one."""
     from telemetry.registry import default_registry
 
@@ -58,14 +56,7 @@ def activate_generation(snapshot_collection: str, generation: str, *,
         if previous and previous != generation:
             retained[snapshot_collection] = [previous, *retained.get(snapshot_collection, [])]
         active[snapshot_collection] = generation
-        domains = dict(state.get("domains") or {})
-        if domain_project_id and domain_generation:
-            previous_domain = domains.get(domain_project_id)
-            domain_key = f"domain:{domain_project_id}"
-            if previous_domain and previous_domain != domain_generation:
-                retained[domain_key] = [previous_domain, *retained.get(domain_key, [])]
-            domains[domain_project_id] = domain_generation
-        return {"active": active, "domains": domains, "retained": retained}
+        return {"active": active, "retained": retained}
 
     # One locked read-modify-write: frequent revisions must not overwrite each other's update.
     default_registry().update_runtime_setting("cohere_embedding_generations", publish)
@@ -144,6 +135,10 @@ def _run_rebuild_locked(lock: threading.Lock, job_id: str, filename: str, archiv
         snapshot = Snapshot.from_row(identity["project_id"], identity)
         if snapshot.collection != snapshot_collection:
             raise RuntimeError("Snapshot identity changed while the rebuild was queued")
+        if not snapshot.dirty:
+            from lsp.jobs import enrich_export
+
+            exported = enrich_export(exported, str(workdir), zip_data=archive, identity=identity)
 
         def report(stage: str, completed: int, total: int) -> None:
             write_status(
@@ -169,47 +164,12 @@ def _run_rebuild_locked(lock: threading.Lock, job_id: str, filename: str, archiv
                 or result.get("embed_fails", 0)):
             raise RuntimeError("Cohere did not index every source chunk")
 
-        from projects.domain.indexer import ensure_collection, index_project_concepts
-        from projects.domain.store import concept_store
-
-        project_id = identity["project_id"]
-        concepts = concept_store.list_concepts(project_id, limit=10000)
-        domain_generation = f"domain_concepts_cohere_{uuid.uuid4().hex}"
-        if concepts:
-            def report_domain(completed: int, total: int) -> None:
-                report("domain_embedding", completed, total)
-
-            domain_result = index_project_concepts(
-                project_id,
-                concepts,
-                collection=domain_generation,
-                progress_callback=report_domain,
-                force_reembed=True,
-            )
-            if not domain_result.get("ok") or domain_result.get("failed", 0) or domain_result.get("pending", 0):
-                raise RuntimeError(
-                    "Cohere did not index every domain concept: "
-                    + str(domain_result.get("error") or "one or more concepts failed")
-                )
-        else:
-            empty_collection = ensure_collection(domain_generation)
-            if not empty_collection.get("ok"):
-                raise RuntimeError(
-                    "Could not create an empty Cohere domain generation: "
-                    + str(empty_collection.get("error") or "collection unavailable")
-                )
-
         write_status(
             job_id, status="running", stage="activating",
             total=result.get("chunk_count", 0), indexed=result.get("ingested", 0),
             collection_name=generation,
         )
-        activate_generation(
-            snapshot_collection,
-            generation,
-            domain_project_id=project_id,
-            domain_generation=domain_generation,
-        )
+        activate_generation(snapshot_collection, generation)
         write_status(
             job_id, status="done", stage="complete", total=result.get("chunk_count", 0),
             indexed=result.get("ingested", 0), collection_name=generation,

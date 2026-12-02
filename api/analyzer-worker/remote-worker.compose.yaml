@@ -1,6 +1,6 @@
 services:
   analyzer-worker:
-    image: devassistant/analyzer-worker:joern-4.0.664-scanner-8.1.0.6389
+    image: devassistant/analyzer-worker:scanner-8.1.0.6389
     environment:
       APP_DEPLOYMENT_MODE: developer
       ANALYZER_WORKER_TLS_CERT_FILE: /run/analyzer-tls/worker.crt
