@@ -1,0 +1,39 @@
+"""Capability model — what a language/framework plugin can actually do.
+
+The agent workflow adapts to the capabilities a detected project advertises
+(spec §9). A framework that cannot inspect its runtime simply does not list
+``RUNTIME_INSPECTION``.
+"""
+
+from __future__ import annotations
+
+from enum import Enum
+
+
+class Capability(str, Enum):
+    ROUTE_ANALYSIS = "route_analysis"
+    DEPENDENCY_ANALYSIS = "dependency_analysis"
+    AST_ANALYSIS = "ast_analysis"
+    TYPE_CHECKING = "type_checking"
+    RUNTIME_INSPECTION = "runtime_inspection"
+    TEST_EXECUTION = "test_execution"
+    CODE_FORMATTING = "code_formatting"
+    LINTING = "linting"
+    DATABASE_INSPECTION = "database_inspection"
+    CONTAINER_INSPECTION = "container_inspection"
+    # Capability providers for framework-neutral Code Quality checks
+    # (decision: framework-knowledge-lives-in-plugins-over-language-facts).
+    # ROUTE_ANALYSIS above provides RouteRecord rows.
+    ROUTE_AUTHORIZATION = "route_authorization"
+    TRANSLATIONS = "translations"
+    TEMPLATES = "templates"
+    TEST_CONVENTIONS = "test_conventions"
+    CONFIG_RISKS = "config_risks"
+    TAINT_MODEL = "taint_model"
+    # Regression check (@.archcore/regression/regression-evidence-comes-from-framework-capabilities.adr.md).
+    RUN_HINTS = "run_hints"
+    PROBE_HINTS = "probe_hints"
+    CHARACTERIZATION_TESTS = "characterization_tests"
+    # Knowledge layer (@.archcore/knowledge-layer/framework-knowledge-layer.spec.md).
+    INSTALLED_PACKAGES = "installed_packages"
+    DOC_SOURCES = "doc_sources"
