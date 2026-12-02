@@ -25,6 +25,12 @@ retrieves relevant context and uses a locally configured language model to help 
 
 The examples below show the frontend with a fictional project and simulated service responses.
 
+**Demo** (chat, Code Quality, UI map, business rules in Outline)
+
+<video src="https://github.com/aminmh/developer-intelligence-assistant/raw/release.1.0/docs/screenshots/demo.mp4" controls muted width="100%"></video>
+
+[Watch the demo](docs/screenshots/demo.mp4) if the player does not load.
+
 **Codebase chat**
 
 ![Codebase chat with example prompts](docs/screenshots/chat.png)
