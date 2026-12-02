@@ -205,11 +205,27 @@ When the back end changes an API, the front-end developers who use it find out r
 
 Step-by-step setup, for both the host and an outside developer: [API change alerts in VS Code](https://aminmh.github.io/developer-intelligence-assistant/api-change-alerts.html) in the user guide.
 
+### Chat conversations
+
+- **Memory:** follow-up questions use the last few questions and answers of the conversation, so "and where is it validated?" works. Memory is per signed-in user; **New conversation** starts clean.
+- **Survives a reload:** the conversation and an answer still being written come back when you reload or switch tabs.
+
+### Indexing and revisions
+
+- **Cancel:** an indexing run shows live progress and a **Cancel** button; a cancelled revision reads "Cancelled".
+- **One revision per update:** a Git webhook or hook re-indexes the project and replaces the old revision only when the new one finishes successfully. Failed or cancelled revisions that a newer revision replaced are removed automatically.
+- **Long-running work stays running** when you leave a page or reload: assessments, data deletion, the Runtime helper and embedding rebuilds report their state when you return.
+
 ### Code Quality assessment
 
 Assess a selected project revision with source analysis, semantic evidence, and optional performance
 tests. Results show coverage and limitations; an optional remote SonarQube run adds evidence.
 See the [Code Quality guide](docs/code-quality-overview.md) for setup, results, and data handling.
+
+- **False positives:** mark a finding with a reason, for this project or all projects. It is left out of the score from the next assessment, listed under the report for transparency, and given to the AI as context for later assessments. **Unmark** reverses it.
+- **Suggest fix:** ask the AI for a proposed fix for one finding. Nothing is applied for you.
+- **Make plan:** the AI orders the whole report's findings into an improvement plan, leaving out false positives. A plan made before a later mark says so and can be remade.
+- **Report tabs:** *Coverage and diagnostics*, *Improvement plan* and *Findings and evidence*.
 
 ### Release gate
 
