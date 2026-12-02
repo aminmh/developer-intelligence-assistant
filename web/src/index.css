@@ -1561,6 +1561,7 @@ select.kb-input { padding-right: 2.25rem; }
 .cq-tag[data-tone="bad"] { border-color: rgb(251 113 133 / 0.35); background: rgb(251 113 133 / 0.06); color: #fb7185; }
 .cq-tag[data-tone="ai"] { border-color: rgb(var(--shell-grad-b-rgb) / 0.4); background: rgb(var(--shell-grad-b-rgb) / 0.08); color: var(--accent-primary); }
 .cq-input { width: 100%; min-width: 0; height: 2.25rem; padding: 0 0.75rem; border: 1px solid var(--shell-line-strong); border-radius: 0.5625rem; background: var(--shell-field); color: var(--shell-text); font-family: var(--font-mono); font-size: 0.78125rem; outline: none; }
+textarea.cq-input { height: auto; min-height: 4rem; padding: 0.5rem 0.75rem; resize: vertical; font-family: inherit; }
 .cq-input:focus { border-color: rgb(var(--shell-grad-a-rgb) / 0.6); box-shadow: 0 0 0 3px rgb(var(--shell-grad-a-rgb) / 0.15); }
 .cq-input option { background: #10152a; color: #e6ebf5; }
 .cq-field { display: flex; flex-direction: column; gap: 0.375rem; font-size: 0.75rem; color: var(--shell-text-2); }

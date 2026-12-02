@@ -142,7 +142,7 @@ Other backend routes exist for indexing, evaluator runs, system monitoring, and 
 - **Badges and tags:** Definition kind labels and log type/severity treatments already appear in `DefinitionsView.vue` and `LogsView.vue`.
 - **Filters:** The definitions toolbar has search/kind/file controls; logs has search/type/severity/time filters; schema has table/field search; domain has concept/entity search and type filters (`DefinitionsView.vue`, `LogsView.vue`, `DatabaseSchemaView.vue`).
 - **Tabbed sections:** Settings uses a section selector and config-card composition (`RAGConfig.vue`, `web/src/components/config/`).
-- **Graph attachments:** Schema and domain views already render distinct node/edge models and expose selection callbacks (`ErdCanvas.vue`, `EntityModelCanvas.vue`).
+- **Graph attachments:** The schema view renders a node/edge model and exposes selection callbacks (`ErdCanvas.vue`).
 - **Chat attachment/context:** Chat messages include retrieved matches, validation, context, insights, and evaluation affordances (`App.vue`, `RAGChat.vue`, `RetrievalInsights.vue`, `EvaluationModal.vue`).
 
 ## 8. Open questions
