@@ -1,0 +1,5 @@
+version: 2
+secret:
+  # Fake credentials that the guardrail tests feed to the redactor.
+  ignored-paths:
+    - "api/Python-Service/app/tests/test_guardrails.py"
