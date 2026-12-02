@@ -47,7 +47,7 @@ and restart Ollama; restrict host access using your firewall. The final model
 probe checks the connection from inside the API container.
 
 Python verification dependencies live in `.install/venv`, never system pip.
-Docker images provide the web/API runtimes, PHP/Composer, Go and analyzers.
+Docker images provide the web/API runtimes, PHP/Composer, and the Semgrep and scc analyzers. SonarQube runs only on a remote worker; there is no local analyzer stack.
 
 ## Addresses, trust and accounts
 
