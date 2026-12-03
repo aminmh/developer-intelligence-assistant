@@ -1018,9 +1018,61 @@ def docker_socket_group_id(socket_path: Path) -> str:
     return str(socket_path.stat().st_gid)
 
 
+def run_reporting(args: list[str], on_line, *, cwd: Path | None = None, env: dict | None = None,
+                  timeout: float = HELPER_COMMAND_TIMEOUT_SECONDS) -> subprocess.CompletedProcess:
+    """Run a command, hand each output line to ``on_line`` as it appears, and return the whole output like ``run``."""
+    try:
+        process = subprocess.Popen(args, cwd=cwd, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    except FileNotFoundError as exc:
+        raise RuntimeError(f"Required command not found: {args[0]}") from exc
+    timed_out = threading.Event()
+
+    def stop() -> None:
+        timed_out.set()
+        process.kill()
+
+    timer = threading.Timer(timeout, stop)
+    timer.start()
+    lines: list[str] = []
+    try:
+        for line in process.stdout:
+            lines.append(line)
+            try:
+                on_line(line.rstrip("\n"))
+            except Exception:  # progress is a courtesy; never let it stop the command
+                pass
+        process.wait()
+    finally:
+        timer.cancel()
+    if timed_out.is_set():
+        raise RuntimeError(f"Command timed out after {timeout:g} seconds: {args[0]}")
+    return subprocess.CompletedProcess(args, process.returncode, stdout="".join(lines), stderr="")
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def report_setup_progress(prefix: str):
+    """A line callback that shows a setup script's current step (``▸ …``) and its ``state:`` lines as the helper's status."""
+    def on_line(line: str) -> None:
+        text = _ANSI.sub("", line).strip()
+        if not (text.startswith("▸") or text.startswith("state:") or text.startswith("✓") or text.startswith("still ")):
+            return
+        text = text.lstrip("▸ ").strip()
+        with HELPER_LOCK:
+            if HELPER_STATE.get("status") in {"starting", "running"}:
+                HELPER_STATE.update(message=f"{prefix}: {text}", updated=time.time())
+    return on_line
+
+
 def run(args: list[str], *, cwd: Path | None = None, env: dict | None = None,
         capture: bool = False, check: bool = True,
-        timeout: float = HELPER_COMMAND_TIMEOUT_SECONDS) -> subprocess.CompletedProcess:
+        timeout: float = HELPER_COMMAND_TIMEOUT_SECONDS, on_line=None) -> subprocess.CompletedProcess:
+    if on_line is not None:
+        result = run_reporting(args, on_line, cwd=cwd, env=env, timeout=timeout)
+        if check and result.returncode:
+            raise RuntimeError(f"Command failed ({result.returncode}): {' '.join(args)}\n{(result.stdout or '').strip()}")
+        return result
     try:
         result = subprocess.run(args, cwd=cwd, env=env, text=True,
                                 stdout=subprocess.PIPE if capture else None,
@@ -1698,6 +1750,8 @@ DEFAULT_INDEXR_VERSION = "^0.1.2"
 # (cache:clear) leaked its scope, which is a fatal error in debug mode, so a container that runs cache:clear at start crash-looped.
 INDEXR_MINIMUM_SAFE = (0, 1, 2)
 INSTALL_TIMEOUT_SECONDS = 1800
+# The setup script's exit status for a revision that is still indexing after its wait (everything else is done).
+SETUP_INDEXING_PENDING = 3
 _AUTH_REQUIRED = re.compile(r"https?://([A-Za-z0-9.-]+)[^\s'\"]*[^\n]*required authentication", re.I)
 
 
@@ -1758,8 +1812,14 @@ def install_indexr_library(project_name: str, project_id: str, version: str, app
     ensure_host_agent()
     # Composer runs on the host, whose PHP and extensions can differ from the app's container: skip platform checks there.
     env = {**os.environ, "COMPOSER_NO_INTERACTION": "1", "COMPOSER_BIN": str(ROOT / "scripts" / "composer-host.sh")}
-    result = run(command, cwd=ROOT, env=env, capture=True, check=False, timeout=INSTALL_TIMEOUT_SECONDS)
+    result = run(command, cwd=ROOT, env=env, capture=True, check=False, timeout=INSTALL_TIMEOUT_SECONDS,
+                 on_line=report_setup_progress("Installing the Indexr library"))
     output = "\n".join(part for part in (result.stdout, result.stderr) if part).strip()
+    if result.returncode == SETUP_INDEXING_PENDING:
+        # Everything is installed and configured; only the source index of a large project is still running.
+        return {"status": "complete", "message": f"The Indexr library is installed in {directory} and Runtime project {project_id} is configured. "
+                "Indexing of the source is still running, which takes longer on a large project; Runtime fills in when it finishes.",
+                "output": output[-2000:]}
     if result.returncode == 0:
         return {"status": "complete", "message": f"The Indexr library is installed in {directory}. {status['adapter'].capitalize()} adapter {version}; "
                 f"Runtime project {project_id}. Open a page in the app, then refresh Runtime.", "output": output[-2000:]}
