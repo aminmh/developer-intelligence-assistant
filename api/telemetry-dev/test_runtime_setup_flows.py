@@ -4,6 +4,7 @@ import json
 import base64
 import hashlib
 import hmac
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -436,6 +437,70 @@ class RuntimeSetupFlowTests(unittest.TestCase):
             (self.project_dir / "composer.json").write_text(json.dumps(composer))
         done = runtime_setup.subprocess.CompletedProcess([], code, stdout=output, stderr="")
         return stack.enter_context(patch.object(runtime_setup, "run", return_value=done))
+
+    # ── indexing every new commit from the Runtime page (Git hooks) ───────────
+
+    def hook_patches(self, stack: ExitStack, script_code=0, script_output="Installed post-commit."):
+        """Real git for the checkout checks; the install script itself is replaced."""
+        stack.enter_context(patch.object(runtime_setup, "find_compose_project", return_value=self.project))
+        real_run = runtime_setup.run
+        calls = []
+
+        def fake_run(args, **kwargs):
+            if args[0] == "bash":
+                calls.append(args)
+                return runtime_setup.subprocess.CompletedProcess(args, script_code, stdout=script_output, stderr="")
+            return real_run(args, **kwargs)
+        stack.enter_context(patch.object(runtime_setup, "run", side_effect=fake_run))
+        return calls
+
+    def init_checkout(self):
+        subprocess.run(["git", "init", "-q", str(self.project_dir)], check=True)
+
+    def test_index_hook_install_asks_approval_then_runs_the_hook_script_for_the_compose_checkout(self):
+        self.init_checkout()
+        approvals = []
+        with ExitStack() as stack:
+            calls = self.hook_patches(stack)
+            result = runtime_setup.install_index_hook(
+                "fixture-project", "skiplanner", approve=lambda title, items, summary="": approvals.append((title, items, summary)))
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0][1].endswith("scripts/index-hook.sh"))
+        self.assertEqual(calls[0][2:5], ["install", str(self.project_dir), "skiplanner"])
+        self.assertNotIn("--force", calls[0])
+        self.assertEqual(len(approvals), 1)
+        self.assertIn(str(self.project_dir), approvals[0][2])
+        self.assertTrue(any("post-commit" in item for item in approvals[0][1]))
+
+    def test_index_hook_install_does_nothing_when_our_hooks_are_there_or_the_approval_is_declined(self):
+        self.init_checkout()
+        hooks = self.project_dir / ".git" / "hooks"
+        with ExitStack() as stack:
+            calls = self.hook_patches(stack)
+            def declined(*args, **kwargs):
+                raise runtime_setup.ApprovalCancelled("not approved")
+            with self.assertRaises(runtime_setup.ApprovalCancelled):
+                runtime_setup.install_index_hook("fixture-project", "skiplanner", approve=declined)
+            self.assertEqual(calls, [])
+            for name in ("post-commit", "post-merge", "post-rewrite"):
+                (hooks / name).write_text("#!/bin/sh\n# developer-assistant-index-hook (installed by `just install-index-hook`)\n")
+            result = runtime_setup.install_index_hook(
+                "fixture-project", "skiplanner", approve=lambda *a, **k: self.fail("no approval needed"))
+        self.assertTrue(result["already_installed"])
+        self.assertEqual(calls, [])
+
+    def test_index_hook_install_rejects_a_folder_that_is_not_a_checkout_and_reports_a_script_failure(self):
+        with ExitStack() as stack:
+            self.hook_patches(stack)
+            with self.assertRaises(runtime_setup.SetupInputError):
+                runtime_setup.install_index_hook("fixture-project", "skiplanner", approve=lambda *a, **k: None)
+        self.init_checkout()
+        with ExitStack() as stack:
+            self.hook_patches(stack, script_code=2, script_output=".git/hooks/post-commit already exists and is not ours. Pass --force to replace it.")
+            result = runtime_setup.install_index_hook("fixture-project", "skiplanner", approve=lambda *a, **k: None)
+        self.assertEqual(result["status"], "error")
+        self.assertIn("already exists and is not ours", result["message"])
 
     SYMFONY_APP = {"require": {"symfony/framework-bundle": "6.3.*"}}
 
