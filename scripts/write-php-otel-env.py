@@ -1,21 +1,29 @@
 #!/usr/bin/env python3
 """Write the Runtime telemetry settings into a PHP project's .env.
 
-Usage: write-php-otel-env.py ENV_PATH SERVICE_NAME PROJECT_ID REVISION_ID OTLP_ENDPOINT [--hooks-file PATH] [--check]
+Usage: write-php-otel-env.py ENV_PATH SERVICE_NAME PROJECT_ID REVISION_ID OTLP_ENDPOINT [--hooks-file PATH]
+                             [--profile-endpoint URL] [--check]
 
 Existing values for these keys are replaced in place; other lines are kept. --hooks-file sets
 INDEXER_OTEL_HOOKS_FILE only when the .env does not name one yet. Unrelated
 OTEL_RESOURCE_ATTRIBUTES entries are preserved. Duplicate keys stop the run so the user can
 resolve which one applies. With --check, only validate (no write).
+
+--profile-endpoint URL turns on Excimer profile upload: it sets INDEXER_OTEL_PROFILE_ENDPOINT and
+INDEXER_OTEL_PROFILE_TOKEN (the project's own upload token, read from the INDEXER_PROFILE_TOKEN environment variable so
+it never appears in a process list) and INDEXER_OTEL_PROFILER=true only when the .env does not set it, so a
+deliberate "false" stays. The sampling settings (SLA, sample rate) are left to the library's defaults.
 """
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import re
 import sys
 
 RESOURCE_KEY = "OTEL_RESOURCE_ATTRIBUTES"
 HOOKS_KEY = "INDEXER_OTEL_HOOKS_FILE"
+PROFILER_KEY = "INDEXER_OTEL_PROFILER"
 
 
 def settings(service_name: str, project_id: str, revision_id: str, endpoint: str) -> tuple[dict, dict]:
@@ -59,6 +67,18 @@ def main(argv: list[str]) -> int:
             return 2
         hooks_file = args[index + 1].strip()
         del args[index:index + 2]
+    profile_endpoint = None
+    if "--profile-endpoint" in args:
+        index = args.index("--profile-endpoint")
+        if index + 1 >= len(args) or not re.fullmatch(r"https?://[A-Za-z0-9._:/-]+", args[index + 1].strip()):
+            print("--profile-endpoint needs an http(s) URL.", file=sys.stderr)
+            return 2
+        profile_endpoint = args[index + 1].strip()
+        del args[index:index + 2]
+    profile_token = os.environ.get("INDEXER_PROFILE_TOKEN", "")
+    if profile_endpoint and not re.fullmatch(r"[A-Za-z0-9]{32,128}", profile_token):
+        print("--profile-endpoint needs the project's token in INDEXER_PROFILE_TOKEN (32+ letters and digits).", file=sys.stderr)
+        return 2
     if len(args) != 5:
         print(__doc__, file=sys.stderr)
         return 2
@@ -81,6 +101,11 @@ def main(argv: list[str]) -> int:
         return 0
     if hooks_file and not any(key_of(line) == HOOKS_KEY for line in lines):
         values[HOOKS_KEY] = hooks_file
+    if profile_endpoint:
+        values["INDEXER_OTEL_PROFILE_ENDPOINT"] = profile_endpoint
+        values["INDEXER_OTEL_PROFILE_TOKEN"] = profile_token
+        if not any(key_of(line) == PROFILER_KEY for line in lines):
+            values[PROFILER_KEY] = "true"
 
     attributes = []
     for line in lines:

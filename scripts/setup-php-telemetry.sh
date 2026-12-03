@@ -298,7 +298,20 @@ case "$adapter" in
 esac
 env_args=("$target_dir/.env" "$service_name" "$project_id" "$revision_id" "$otlp_endpoint")
 [[ -n "$hooks_default" ]] && env_args+=(--hooks-file "$hooks_default")
-python3 "$ROOT_DIR/scripts/write-php-otel-env.py" "${env_args[@]}"
+# Excimer profile upload. The app gets a token that is valid only for this project's profiles, computed inside the API
+# container, so the API's internal secret never reaches the app. The endpoint resolves on the Runtime Compose network, so
+# this applies to Compose projects only. An API image without the token command only skips this (rebuild it, then rerun).
+profile_token=''
+if [[ "$is_compose" == true ]]; then
+  if profile_token="$(cd "$API_DIR" && docker compose exec -T python-api python -m telemetry.profile_tokens "$project_id" 2>/dev/null)" \
+     && [[ "$profile_token" =~ ^[A-Za-z0-9]{32,128}$ ]]; then
+    env_args+=(--profile-endpoint 'http://python-api:9002/telemetry/runtime/profiles')
+  else
+    profile_token=''
+    ui_note "Excimer profiles are not configured: the local API has no profile token command yet. Rebuild it with 'just up', then rerun this setup."
+  fi
+fi
+INDEXER_PROFILE_TOKEN="$profile_token" python3 "$ROOT_DIR/scripts/write-php-otel-env.py" "${env_args[@]}"
 
 # Regenerates the manifest from the running code, so methods added since the last run are counted.
 write_hook_manifest() {

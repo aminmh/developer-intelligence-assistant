@@ -41,12 +41,17 @@ INDEXER_OTEL_EXCIMER_EVENT=EXCIMER_REAL
 INDEXER_OTEL_PROFILE_SLA_MS=200
 INDEXER_OTEL_PROFILE_SAMPLE_RATE=0.01
 INDEXER_OTEL_PROFILE_ENDPOINT=http://python-api:9002/telemetry/runtime/profiles
-INDEXER_OTEL_PROFILE_TOKEN=<same value as the API RAG_CALLBACK_SECRET>
+INDEXER_OTEL_PROFILE_TOKEN=<the project's profile token, see below>
 ```
 
 The API endpoint shown is the internal Docker service address for the Developer Assistant Compose
 network. Use the address reachable from the instrumented app when it runs elsewhere, and provide
-the same internal secret to the PHP service without putting it in source control. The profile queue
+the token to the PHP service without putting it in source control. **Set up Runtime** writes these settings for Compose
+projects. The token is derived from the API's internal secret for one project
+(`python -m telemetry.profile_tokens PROJECT_ID` in the API container) and is accepted only for that
+project's profiles, so the app never holds the internal secret. The internal secret itself is still accepted
+here for existing setups, but do not give it to an app. Rotating `RAG_CALLBACK_SECRET` revokes every
+profile token; rerun setup to write new ones. The profile queue
 is best effort and bounded; a missing endpoint, invalid token, unavailable extension, or failed
 export does not fail the application request.
 
