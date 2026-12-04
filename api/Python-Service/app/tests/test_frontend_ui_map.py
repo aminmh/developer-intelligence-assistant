@@ -834,3 +834,39 @@ def test_ui_map_store_name_fallback_is_flagged(tmp_path):
 
 def test_ui_map_extractor_version_increased():
     assert ui_map_module.EXTRACTOR_VERSION >= 10
+
+
+def test_ui_map_relative_url_on_traced_client(tmp_path):
+    """axios with `defaults.baseURL` takes paths without a leading slash; a traced client's call keeps them."""
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(react="^17.0.0", axios="^0.21.0"),
+        "src/conduit.ts": (
+            "import axios from 'axios';\n"
+            "declare const qs: (f: object) => string;\n"
+            "declare const map: { get(key: string): string };\n"
+            "export const tags = () => axios.get('tags');\n"
+            "export const list = (f: object) => axios.get(`articles?${qs(f)}`);\n"
+            "export const one = (slug: string) => axios.get(`articles/${slug}`);\n"
+            "export const word = () => map.get('key');\n"
+        ),
+    }))
+    assert {(call["method"], call["url"]) for call in ui_map["http_calls"]} == {
+        ("GET", "/tags"), ("GET", "/articles"), ("GET", "/articles/{slug}")}
+
+
+def test_ui_map_index_route_takes_parent_path(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(react="^19.0.0", **{"react-router": "^7.0.0"}),
+        "src/pages/Editor.tsx": "export function Editor() { return <form />; }\n",
+        "src/router.tsx": (
+            "import { createBrowserRouter } from 'react-router';\n"
+            "export const router = createBrowserRouter([\n"
+            "  { path: '/editor', children: [\n"
+            "    { index: true, lazy: () => import('./pages/Editor') },\n"
+            "    { path: ':slug', lazy: () => import('./pages/Editor') },\n"
+            "  ] },\n"
+            "]);\n"
+        ),
+    }))
+    files = {(route["path"], route["file"]) for route in ui_map["routes"]}
+    assert ("/editor", "src/pages/Editor.tsx") in files and ("/editor/:slug", "src/pages/Editor.tsx") in files

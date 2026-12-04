@@ -23,7 +23,7 @@ from typing import Any
 
 from projects.frontend.parsing import (
     GRAMMARS, Parsed, build_address, build_url, call_arguments, call_name, enclosing_symbol, field, object_keys, object_pairs,
-    parse_file, string_value, text, unwrap, walk,
+    parse_file, string_value, text, unwrap, url_parts, walk,
 )
 
 EXTRACTOR_VERSION = 10
@@ -58,6 +58,8 @@ _STORE_FACTORIES = {
     ("react-router-dom", "createContext"): "context", ("@ngrx/store", "createFeature"): "ngrx",
     ("@ngrx/store", "createReducer"): "ngrx",
 }
+# `tags`, `articles/{slug}`, `articles?{qs}`: a relative endpoint, not a URL with a scheme or a placeholder-only value.
+_RELATIVE_ENDPOINT = re.compile(r"^[A-Za-z0-9_\-][A-Za-z0-9_\-./{}]*(\?.*)?$")
 _STORE_CLASSES = {("@tanstack/react-query", "QueryClient"): "query-client", ("@tanstack/vue-query", "QueryClient"): "query-client"}
 _TEMPLATE_TAG = re.compile(r"<([A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*)[\s/>]")
 _FRAMEWORK_PACKAGES = (("angular", "@angular/core"), ("vue", "nuxt"), ("vue", "vue"), ("react", "next"), ("react", "react"))
@@ -572,6 +574,16 @@ def _http_call(node: Any, parsed: Parsed, facts: _File) -> None:
     if url_node.type in ("arrow_function", "function_expression", "object", "array", "number", "true", "false"):
         return
     url, query, query_complete = build_url(url_node, parsed.source, facts.constants)
+    if origin in ("import", "shape"):
+        # A traced client resolves a path without a leading slash against its base URL (axios `defaults.baseURL`):
+        # `axios.get('tags')`, `axios.get(`articles/${slug}`)`. Untraced names keep the slash rule, so
+        # `map.get('key')` stays out.
+        if url is None:
+            address = build_address(url_node, parsed.source, facts.constants)
+            if _RELATIVE_ENDPOINT.match(address):
+                url, query, query_complete = url_parts("/" + address)
+        elif _RELATIVE_ENDPOINT.match(url):
+            url = "/" + url
     params_node = options.get("params") or options.get("query")
     if params_node is not None:
         keys, complete = object_keys(params_node, parsed.source)
@@ -697,6 +709,8 @@ def _route_objects(array: Any, parsed: Parsed, prefix: str, seen: set[int], fact
             continue
         pairs = object_pairs(obj, where.source)
         path = _path_text(pairs.get("path"), where, owner) if "path" in pairs else None
+        if path is None and "index" in pairs and pairs.keys() & _ROUTE_KEYS:
+            path = ""                                     # React Router `{ index: true }` renders at its parent's path
         if path is None and not ("children" in pairs and pairs.keys() & _ROUTE_KEYS):
             continue
         full = _join_route(prefix, path or "")
