@@ -617,6 +617,41 @@ def test_method_activity_gap_message_says_whether_this_request_or_every_request_
         assert _method_activity(None, unreadable)["reason_code"] is None
 
 
+def test_method_activity_does_not_claim_no_hooked_call_when_the_library_dropped_the_calls():
+    from telemetry.runtime import _method_activity
+
+    several = _method_activity(None, {"with_methods": 7, "total": 40}, dropped=12)
+    one = _method_activity("", {"with_methods": 0, "total": 5}, dropped=1)
+
+    assert several["reason_code"] == "calls_dropped" and several["available"] is False
+    assert "12 method calls were made but could not be recorded" in several["reason"]
+    assert "none of the hooked methods" not in several["reason"]
+    assert "1 method call was made" in one["reason"] and one["reason_code"] == "calls_dropped"
+    assert _method_activity(None, {"with_methods": 7, "total": 40}, dropped=0)["reason_code"] == "no_hooked_call"
+
+
+def test_runtime_request_detail_reports_dropped_calls_without_comparing_other_requests(monkeypatch):
+    captured = []
+
+    def rows(self, sql, project_id, revision_id, extra_parameters=None):
+        captured.append(sql)
+        return [{"trace_id": "a" * 32, "span_id": "1" * 16, "parent_span_id": "", "span_kind": "Server",
+                 "timestamp": "2026-10-08 10:00:00", "method": "GET", "route": "/api/pizzas", "status_code": 200,
+                 "duration_ms": 12.5, "span_status": "Unset", "method_hook_counts": "", "dropped_hook_calls": 4}]
+
+    monkeypatch.setattr(ClickHouseRuntime, "configured", property(lambda _self: True))
+    monkeypatch.setattr(ClickHouseRuntime, "rows", rows)
+    monkeypatch.setattr(ClickHouseRuntime, "_trace_ai_summary", lambda *_args: {"excimer_hotspots": []})
+    monkeypatch.setattr("telemetry.runtime.runtime_sampling_policy", lambda _registry=None: {
+        "p95_window_hours": 24, "refresh_minutes": 5, "aggregation_retention_hours": 168})
+
+    detail = ClickHouseRuntime().request_detail("pizza", "rev_test", "a" * 32)
+
+    assert detail["method_activity"]["reason_code"] == "calls_dropped"
+    assert detail["dropped_hook_calls"] == 4
+    assert not any("countIf(" in sql for sql in captured)
+
+
 def test_runtime_request_detail_compares_a_request_without_method_calls_with_its_revision(monkeypatch):
     captured = []
 

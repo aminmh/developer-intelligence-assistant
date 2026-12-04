@@ -81,13 +81,24 @@ def _method_gap(peers: dict | None) -> tuple[str, str | None]:
     )
 
 
-def _method_activity(raw, peers: dict | None = None) -> dict:
+def _method_activity(raw, peers: dict | None = None, dropped: int = 0) -> dict:
     """Normalize the bounded method-hook edge list from one request root span.
 
     ``peers`` is ``{"with_methods": n, "total": m}`` over the revision's sampled requests; it only picks the wording
-    of the gap message when this request has no method calls.
+    of the gap message when this request has no method calls. ``dropped`` is the number of calls the PHP library could
+    not record (size or edge limits): it then drops the counts too, so the request did call hooked methods.
     """
     if raw in (None, ""):
+        if dropped > 0:
+            return {
+                "available": False,
+                "reason": (
+                    f"{dropped} method call{' was' if dropped == 1 else 's were'} made but could not be recorded: the "
+                    "request exceeded the library's size or call-depth limit, so nothing is shown for it."
+                ),
+                "reason_code": "calls_dropped",
+                "edges": [],
+            }
         reason, code = _method_gap(peers)
         return {"available": False, "reason": reason, "reason_code": code, "edges": []}
     try:
@@ -645,6 +656,7 @@ class ClickHouseRuntime:
                 "database_calls": [],
                 "method_activity": _method_activity(None),
             }
+        dropped_calls = max(0, int(root.get("dropped_hook_calls") or 0))
         request = {
             "trace_id": str(root.get("trace_id", "")).lower(),
             "span_id": str(root.get("span_id", "")),
@@ -688,14 +700,15 @@ class ClickHouseRuntime:
             "database_summary": _database_summary(calls, request.get("duration_ms")),
             "method_activity": _method_activity(
                 root.get("method_hook_counts"),
-                None if root.get("method_hook_counts") else self._method_activity_peers(project_id, revision_id)),
+                None if root.get("method_hook_counts") or dropped_calls else self._method_activity_peers(project_id, revision_id),
+                dropped_calls),
             "ai_summary": ai_summary,
             "sampled": True,
             "sampling_ratio": _ratio(root.get("sampling_ratio")),
             # Spans beyond the limit are not shown; the UI says the trace is incomplete.
             "truncated": truncated,
             "span_limit": _DETAIL_SPAN_LIMIT,
-            "dropped_hook_calls": max(0, int(root.get("dropped_hook_calls") or 0)),
+            "dropped_hook_calls": dropped_calls,
         }
 
     def _method_activity_peers(self, project_id: str, revision_id: str) -> dict | None:

@@ -193,8 +193,10 @@ action is in the `just` menu under **PHP telemetry → Set up a PHP project (one
   request. After that the app keeps it current: at most every 30 seconds, after a response is sent,
   the library checks whether class files under those namespaces were added, removed or edited, and
   rewrites the manifest if so; the next request counts the new methods (`INDEXER_OTEL_HOOKS_REFRESH`
-  sets the interval in seconds, `0` turns it off). A request that calls no listed method shows
-  "No method-call data was captured for this request." A hooked controller appears in Method
+  sets the interval in seconds, `0` turns it off). A request that calls no listed method says so
+  ("This request called none of the hooked methods", with how many other sampled requests did record calls); when no
+  sampled request of the revision has recorded any, it points at the extension and the manifest instead; and a request
+  whose calls the library dropped says so. A hooked controller appears in Method
   activity from the moment it is actually called, so route middleware shows as calling the
   controller, not the reverse.
 - It needs the local host agent, which **Runtime → Set up Runtime** (or `just runtime-setup`) creates once. A project that does not run

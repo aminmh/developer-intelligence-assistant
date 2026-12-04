@@ -1803,7 +1803,7 @@ def method_activity_status(project: dict) -> dict:
     installer = len(lines) > 1 and lines[1] == "installer"
     return {"status": "missing", "service": service, "installer": installer,
             "message": (f"ext-opentelemetry is not installed in service {service}. Request and database spans are unaffected, but "
-                        "Method activity will stay empty (\"No method-call data was captured\") for every request."),
+                        "Method activity will stay empty for every request (it says none of the sampled requests recorded method calls)."),
             "image_fix": "install-php-extensions opentelemetry" if installer else "pecl install opentelemetry && docker-php-ext-enable opentelemetry",
             "quick_fix": (f"docker compose exec {service} install-php-extensions opentelemetry" if installer else
                           f"docker compose exec {service} sh -c 'pecl install opentelemetry && docker-php-ext-enable opentelemetry'")}
