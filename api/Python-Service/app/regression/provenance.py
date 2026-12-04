@@ -102,6 +102,7 @@ def build(project_id: str, report: dict[str, Any], base_row: dict[str, Any] | No
                       "equivalence_models": _equivalence_models(report)},
         "plugins": _plugins(collections or {}),
         "knowledge": _knowledge(report),
+        "boundary_rules": sorted(report.get("boundary_rules") or [], key=lambda r: r["rule_id"]),
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     provenance["fingerprint"] = fingerprint(provenance)

@@ -62,6 +62,8 @@ def _run_static(project_id, check_id, **kwargs):
     kwargs.setdefault("reviewer", lambda *_: {"reviewed": 0})
     kwargs.setdefault("evidence", lambda *_: ({}, {}))
     kwargs.setdefault("upgrades", lambda *_: [])
+    kwargs.setdefault("structure", lambda *_a, **_k: {"state": "done", "boundary_findings": [], "rules": [],
+                                                      "module_edges": {"added": [], "removed": [], "counts": {}}})
     return run_static(project_id, check_id, **kwargs)
 
 
@@ -951,3 +953,15 @@ def test_provenance_working_tree_candidate_records_its_tree_signature(monkeypatc
     side = build("pizza", {}, {"revision_id": "rev_a", "commit_sha": "a" * 40}, wt, {})["candidate"]
     assert side == {"revision_id": "rev_wt", "kind": "working_tree", "tree_signature": "wt_" + "f" * 64,
                     "base_commit_sha": "a" * 40}
+
+
+def test_new_packages_lists_added_runtime_packages(tmp_path):
+    store = RegressionStore(tmp_path / "r.sqlite")
+    registry = Registry()
+    check = create_check("pizza", "rev_a", "rev_b", store=store, registry=registry)
+    rows = [{"name": "acme/pay", "from": None, "to": "2.1.0", "change": "added", "dev": False, "ecosystem": "composer"},
+            {"name": "acme/fake", "from": None, "to": "1.0.0", "change": "added", "dev": True, "ecosystem": "composer"},
+            {"name": "acme/old", "from": "1.0.0", "to": "1.1.0", "change": "minor", "dev": False, "ecosystem": "composer"}]
+    report = _run_static("pizza", check["check_id"], store=store, registry=registry, impact=lambda *a: _impact_report(),
+                         contracts=Contracts(), upgrades=lambda *_: rows)["report"]
+    assert report["new_packages"] == [{"name": "acme/pay", "to": "2.1.0", "ecosystem": "composer"}]

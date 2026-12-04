@@ -193,9 +193,10 @@ def test_outcome_rules_and_expiry(store):
 def test_check_statuses_and_incomplete(store):
     # Clause 18: every check is listed with a status, and every non-passed status has a reason.
     gate = evaluate(_check(_replayed(_report())), store=store, now=NOW)
-    assert [c["name"] for c in gate["checks"]] == ["impact", "contracts", "static_rules", "replay", "runtime"]
-    assert _status(gate) == {"impact": "passed", "contracts": "failed", "static_rules": "failed", "replay": "failed",
-                             "runtime": "passed"}
+    assert [c["name"] for c in gate["checks"]] == ["impact", "contracts", "static_rules", "boundaries", "replay",
+                                                   "runtime"]
+    assert _status(gate) == {"impact": "passed", "contracts": "failed", "static_rules": "failed",
+                             "boundaries": "skipped", "replay": "failed", "runtime": "passed"}
     assert all(c["reason"] for c in gate["checks"] if c["status"] != "passed")
 
     # A static-only check skips replay.

@@ -186,3 +186,24 @@ test('an operator downloads the test bundle as a ZIP passed through unchanged', 
     assert.equal((await response.json()).detail, 'Run the static check first');
   });
 });
+
+test('readers read boundary rules; only operators replace them, with documented fields only', async () => {
+  await withServers('viewer', { status: 200, body: { rules: [] } }, async (url, received) => {
+    assert.equal((await fetch(`${url}/api/regression/projects/shop/boundary-rules`)).status, 200);
+    assert.equal(received[0].url, '/projects/shop/boundary-rules');
+    const put = await fetch(`${url}/api/regression/projects/shop/boundary-rules`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rules: [] }) });
+    assert.equal(put.status, 403);
+    assert.equal(received.length, 1);
+  });
+  await withServers('alice', { status: 200, body: { rules: [{ rule_id: 'a', version: 1 }] } }, async (url, received) => {
+    const bad = await fetch(`${url}/api/regression/projects/shop/boundary-rules`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rules: 'x' }) });
+    assert.equal(bad.status, 400);
+    const ok = await fetch(`${url}/api/regression/projects/shop/boundary-rules`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rules: [{ rule_id: 'a', from: 'Controller', to: 'Repository', kind: 'forbid', version: 9, extra: 1 }] }) });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(received[0].body, { rules: [{ rule_id: 'a', from: 'Controller', to: 'Repository', kind: 'forbid' }] });
+  });
+});

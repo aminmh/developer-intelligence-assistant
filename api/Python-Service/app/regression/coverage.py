@@ -23,6 +23,7 @@ AFFECTS = {
     "test_conventions": "tests that reach changed routes are not counted as coverage",
     "run_hints": "the baseline checklist has no framework-specific steps",
     "code_roles": "test and migration code cannot be told apart, so every changed symbol counts as production",
+    "module_boundaries": "modules fall back to folder names, so rules that name layers cannot match",
 }
 
 # Plain files any project may have; read as data for the baseline checklist (clause 9).

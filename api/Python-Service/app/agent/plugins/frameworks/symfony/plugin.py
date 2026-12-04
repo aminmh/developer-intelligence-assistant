@@ -19,7 +19,8 @@ class SymfonyFrameworkPlugin(FrameworkPlugin):
     capabilities = (Capability.AST_ANALYSIS, Capability.DEPENDENCY_ANALYSIS,
                     Capability.ROUTE_ANALYSIS, Capability.ROUTE_AUTHORIZATION, Capability.TAINT_MODEL,
                     Capability.CONFIG_RISKS, Capability.TRANSLATIONS, Capability.TEMPLATES,
-                    Capability.CHARACTERIZATION_TESTS, Capability.DOC_SOURCES, Capability.CODE_ROLES)
+                    Capability.CHARACTERIZATION_TESTS, Capability.DOC_SOURCES, Capability.CODE_ROLES,
+                    Capability.MODULE_BOUNDARIES)
 
     def provide(self, capability: Capability, context: "RevisionContext") -> list:
         """Routes, guards and access rules from PHP facts and Symfony configuration; the Psalm taint model.
@@ -38,6 +39,10 @@ class SymfonyFrameworkPlugin(FrameworkPlugin):
             stub = _Path(__file__).with_name("psalm") / "taint.phpstub"
             return [TaintStubRecord(framework="symfony", analyzer="psalm", name="symfony.phpstub",
                                     content=stub.read_text(encoding="utf-8"))]
+        if capability == Capability.MODULE_BOUNDARIES:  # the file list only, no PHP facts
+            from agent.plugins.frameworks.symfony.modules import provide_modules
+
+            return provide_modules(context)
         if capability == Capability.CODE_ROLES:  # composer.json, PHPUnit and migration configuration, no PHP facts
             from agent.plugins.frameworks.symfony.code_roles import provide_code_roles
 

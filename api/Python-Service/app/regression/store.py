@@ -82,6 +82,8 @@ class RegressionStore:
                 candidate_json TEXT NOT NULL, results_json TEXT NOT NULL, uploaded_by TEXT, uploaded_at TEXT NOT NULL)""")
             db.execute("CREATE INDEX IF NOT EXISTS regression_test_results_verification "
                        "ON regression_test_results(verification_id, uploaded_at DESC)")
+            db.execute("""CREATE TABLE IF NOT EXISTS regression_boundary_rules (
+                project_id TEXT PRIMARY KEY, rules_json TEXT NOT NULL, updated_by TEXT, updated_at TEXT NOT NULL)""")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=30)
@@ -181,6 +183,28 @@ class RegressionStore:
             return None
         return {"upload_id": row["upload_id"], "uploaded_by": row["uploaded_by"], "uploaded_at": row["uploaded_at"],
                 "candidate": json.loads(row["candidate_json"]), **json.loads(row["results_json"])}
+
+    # --- boundary rules (@.archcore/regression/dependency-and-boundary-diff.spec.md) ---------------------
+
+    def boundary_rules(self, project_id: str) -> dict[str, Any]:
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM regression_boundary_rules WHERE project_id=?", (project_id,)).fetchone()
+        if row is None:
+            return {"project_id": project_id, "rules": [], "updated_by": None, "updated_at": None}
+        return {"project_id": project_id, "rules": json.loads(row["rules_json"]), "updated_by": row["updated_by"],
+                "updated_at": row["updated_at"]}
+
+    def put_boundary_rules(self, project_id: str, rules: Any, updated_by: str | None) -> dict[str, Any]:
+        """Validate and store a project's rules; changed rules get a new version (clause 13)."""
+        from regression.boundaries import validate
+
+        validated = validate(rules, self.boundary_rules(project_id)["rules"])
+        with self._connect() as db:
+            db.execute("""INSERT INTO regression_boundary_rules (project_id, rules_json, updated_by, updated_at)
+                VALUES (?, ?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET rules_json=excluded.rules_json,
+                updated_by=excluded.updated_by, updated_at=excluded.updated_at""",
+                       (project_id, json.dumps(validated), updated_by, _now()))
+        return self.boundary_rules(project_id)
 
     def find_pair(self, project_id: str, base_revision_id: str, candidate_revision_id: str) -> dict[str, Any] | None:
         """The pair's newest finished check, else its pending or running one; reads one report only."""

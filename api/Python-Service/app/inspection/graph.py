@@ -77,6 +77,17 @@ ORDER BY caller, callee, line
 LIMIT $limit
 """
 
+# Static dependencies between symbols of one revision, with both ends' files, for the regression
+# check's module dependency diff (@.archcore/regression/dependency-and-boundary-diff.spec.md).
+# Runtime calls are left out: they are observed on one revision only and would show as changes.
+_DEPENDENCY_EDGES_CYPHER = """
+MATCH (s:Symbol {collection: $collection})-[r:REFERENCES|DECLARES]->(t:Symbol {collection: $collection})
+WHERE (type(r) = 'REFERENCES' OR r.kind IN ['implements', 'extends'])
+  AND s.file IS NOT NULL AND t.file IS NOT NULL AND s.file <> t.file
+RETURN s.fqn AS source, s.file AS source_file, t.fqn AS target, t.file AS target_file, r.kind AS kind
+LIMIT $limit
+"""
+
 # Calls observed at runtime on this same revision (task 18j); origin `runtime`.
 _RUNTIME_CALL_EDGES_CYPHER = """
 MATCH (caller:Symbol {collection: $collection})-[r:RUNTIME_CALLS]->(callee:Symbol {collection: $collection})
@@ -426,6 +437,19 @@ class InspectionGraph:
             for row in rows or []
             if isinstance(row, dict) and isinstance(row.get("caller"), str) and isinstance(row.get("callee"), str)
         ]
+
+    def dependency_edges(self, collection: str, limit: int = 200_000) -> list[dict[str, Any]] | None:
+        """Static cross-file dependencies of one collection; None when the graph cannot be read."""
+        store = self._get_store()
+        if store is None:
+            return None
+        try:
+            rows = store.structured_query(_DEPENDENCY_EDGES_CYPHER, param_map={"collection": collection, "limit": limit})
+        except Exception as exc:  # noqa: BLE001 — the regression report states the gap
+            get_exception_logger().error("Dependency-edge read failed: %s", exc)
+            return None
+        return [{key: row.get(key) for key in ("source", "source_file", "target", "target_file", "kind")}
+                for row in rows or [] if isinstance(row, dict) and row.get("source_file") and row.get("target_file")]
 
     def static_call_edges(self, collection: str) -> list[dict[str, str]]:
         """Read bounded method-call edges from the immutable source graph."""

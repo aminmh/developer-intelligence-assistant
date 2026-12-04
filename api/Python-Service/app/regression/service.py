@@ -222,7 +222,7 @@ def _revision_evidence(project_id: str, revision: Any) -> tuple[dict[Any, Any], 
         names = [info.filename for info in bundle.infolist() if not info.is_dir()]
     with archive_context(archive, names) as context:
         collections = collect_capabilities(context, {Capability.TEST_CONVENTIONS, Capability.RUN_HINTS,
-                                                     Capability.CODE_ROLES})
+                                                     Capability.CODE_ROLES, Capability.MODULE_BOUNDARIES})
         files = {name: text for name in NEUTRAL_FILES if (text := context.read_text(name)) is not None}
         prefix = getattr(context, "root_prefix", "")
     return collections, files, prefix
@@ -310,6 +310,37 @@ def _records(collections: dict[Any, Any], capability: str) -> list[Any]:
     return getattr(collections.get(Capability(capability)), "records", []) or []
 
 
+def _structure_evidence(project_id: str, report: dict[str, Any], base_row: dict[str, Any], candidate_row: dict[str, Any],
+                        collections: dict[Any, Any], prefix: str, rules: list[dict[str, Any]],
+                        structure: Callable[..., dict[str, Any]] | None) -> None:
+    """Module dependency diff, boundary findings and new runtime packages
+    (@.archcore/regression/dependency-and-boundary-diff.spec.md)."""
+    from regression.structure_diff import structure as default_structure
+
+    report["new_packages"] = [{key: row.get(key) for key in ("name", "to", "ecosystem")}
+                              for row in report.get("package_changes") or []
+                              if row.get("change") == "added" and not row.get("dev")]
+    try:
+        result = (structure or default_structure)(
+            project_id, base_row, candidate_row, modules=_records(collections, "module_boundaries"),
+            roles=_records(collections, "code_roles"), prefix=prefix, rules=rules)
+    except Exception as exc:  # noqa: BLE001 — the rest of the report stands; the gap is stated
+        logger.warning("regression_structure_failed error_type=%s", type(exc).__name__)
+        result = {"state": "unavailable", "reason": "The module dependency diff could not run."}
+    if result.get("state") != "done":
+        report["module_edges"] = None
+        report["boundary_findings"] = []
+        report["partial"].append({"capability": "module_dependencies", "status": "unavailable",
+                                  "affects": "new module dependencies and boundary rules are not checked",
+                                  "reasons": [result.get("reason") or "unknown"]})
+        return
+    report["module_edges"] = result["module_edges"]
+    report["boundary_findings"] = result["boundary_findings"]
+    report["boundary_rules"] = result.get("rules", [])
+    if (report.get("impact") or {}).get("truncated"):
+        report["notes"].append("The impact walk was truncated; the module dependency diff still compares every edge.")
+
+
 def finish_static(report: dict[str, Any], collections: dict[Any, Any], files: dict[str, str]) -> None:
     """Coverage, partial evidence, tier and checklist once symbols carry verdicts (clauses 6-9)."""
     from agent.core.capability import Capability
@@ -330,6 +361,7 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
                evidence: Callable[[str, Any], tuple[dict[Any, Any], dict[str, str]]] = _revision_evidence,
                upgrades: Callable[[str, Any, Any], list[dict[str, Any]]] = _package_upgrades,
                rule_scan: Callable[[str, Any, Any, str | None], dict[str, Any]] | None = None,
+               structure: Callable[..., dict[str, Any]] | None = None,
                ) -> dict[str, Any]:
     """Run the static part of a check and save the report."""
     store = store or RegressionStore()
@@ -365,6 +397,8 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
             logger.warning("regression_rule_scan_failed error_type=%s", type(exc).__name__)
             report["static_rule_changes"] = {"state": "unavailable", "reason": "The Semgrep diff scan could not run."}
         finish_static(report, collections, files)
+        _structure_evidence(project_id, report, base_row, candidate_row, collections, prefix,
+                            store.boundary_rules(project_id)["rules"], structure)
         report["provenance"] = build_provenance(project_id, report, base_row, candidate_row, collections)
     except (RegressionRequestError, RegressionUnavailable) as exc:
         return store.save(project_id, check_id, state="failed", error=str(exc))

@@ -174,6 +174,24 @@ async def create_impact_prediction(project_id: str, request: Request) -> dict[st
         raise HTTPException(409, str(exc)) from exc
 
 
+@router.get("/projects/{project_id}/boundary-rules", summary="Read the project's module boundary rules")
+def get_boundary_rules(project_id: str, request: Request) -> dict[str, Any]:
+    _authorize(request, project_id)
+    return _store().boundary_rules(project_id)
+
+
+@router.put("/projects/{project_id}/boundary-rules", summary="Replace the project's module boundary rules")
+async def put_boundary_rules(project_id: str, request: Request) -> dict[str, Any]:
+    from regression.boundaries import BoundaryRuleError
+
+    user_id = _authorize(request, project_id)
+    body = await _body(request, 256 * 1024)
+    try:
+        return _store().put_boundary_rules(project_id, body.get("rules"), user_id)
+    except BoundaryRuleError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @router.delete("/projects/{project_id}/regression-checks/{check_id}", status_code=204, response_class=Response,
                summary="Delete one regression check")
 def delete_regression_check(project_id: str, check_id: str, request: Request) -> Response:

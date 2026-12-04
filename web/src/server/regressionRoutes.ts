@@ -83,6 +83,24 @@ export function registerRegressionRoutes(app: Express, deps: RegressionDependenc
       'The regression report rows are unavailable.');
   });
 
+  // Module boundary rules (@.archcore/regression/dependency-and-boundary-diff.spec.md): readers see them,
+  // operators replace them. Only the documented rule fields are forwarded.
+  const rulesPath = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/boundary-rules`;
+  app.get('/api/regression/projects/:projectId/boundary-rules', async (req, res) => {
+    const user = access(res, req.params.projectId, false); if (!user) return;
+    return forward(res, user, rulesPath(req.params.projectId), 'Boundary rules are unavailable.');
+  });
+  app.put('/api/regression/projects/:projectId/boundary-rules', async (req, res) => {
+    const user = access(res, req.params.projectId, true); if (!user) return;
+    const rules = Array.isArray(req.body?.rules) ? req.body.rules : null;
+    if (!rules) return res.status(400).json({ detail: 'rules must be a list.' });
+    const fields = ['rule_id', 'from', 'to', 'kind', 'severity', 'message'];
+    const forwarded = rules.map((rule: any) => (rule && typeof rule === 'object'
+      ? Object.fromEntries(fields.filter((key) => rule[key] !== undefined).map((key) => [key, rule[key]])) : rule));
+    return forward(res, user, rulesPath(req.params.projectId), 'The boundary rules could not be saved.',
+      { method: 'PUT', body: JSON.stringify({ rules: forwarded }) });
+  });
+
   app.delete('/api/regression/projects/:projectId/checks/:checkId', async (req, res) => {
     const user = access(res, req.params.projectId, true); if (!user) return;
     return forward(res, user, checksPath(req.params.projectId, req.params.checkId), 'The regression check could not be deleted.',
