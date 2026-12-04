@@ -1,0 +1,1355 @@
+{
+ "producer": "oxc",
+ "sample": "heldout",
+ "http_calls": [
+  {
+   "method": "GET",
+   "url": "articles?{}",
+   "file": "src/services/conduit.ts",
+   "line": 28
+  },
+  {
+   "method": "GET",
+   "url": "tags",
+   "file": "src/services/conduit.ts",
+   "line": 32
+  },
+  {
+   "method": "POST",
+   "url": "users/login",
+   "file": "src/services/conduit.ts",
+   "line": 37
+  },
+  {
+   "method": "GET",
+   "url": "user",
+   "file": "src/services/conduit.ts",
+   "line": 46
+  },
+  {
+   "method": "POST",
+   "url": "articles/{}/favorite",
+   "file": "src/services/conduit.ts",
+   "line": 51
+  },
+  {
+   "method": "DELETE",
+   "url": "articles/{}/favorite",
+   "file": "src/services/conduit.ts",
+   "line": 55
+  },
+  {
+   "method": "PUT",
+   "url": "user",
+   "file": "src/services/conduit.ts",
+   "line": 60
+  },
+  {
+   "method": "POST",
+   "url": "users",
+   "file": "src/services/conduit.ts",
+   "line": 70
+  },
+  {
+   "method": "POST",
+   "url": "articles",
+   "file": "src/services/conduit.ts",
+   "line": 80
+  },
+  {
+   "method": "GET",
+   "url": "articles/{}",
+   "file": "src/services/conduit.ts",
+   "line": 89
+  },
+  {
+   "method": "PUT",
+   "url": "articles/{}",
+   "file": "src/services/conduit.ts",
+   "line": 95
+  },
+  {
+   "method": "GET",
+   "url": "profiles/{}",
+   "file": "src/services/conduit.ts",
+   "line": 104
+  },
+  {
+   "method": "POST",
+   "url": "profiles/{}/follow",
+   "file": "src/services/conduit.ts",
+   "line": 109
+  },
+  {
+   "method": "DELETE",
+   "url": "profiles/{}/follow",
+   "file": "src/services/conduit.ts",
+   "line": 114
+  },
+  {
+   "method": "GET",
+   "url": "articles/feed?{}",
+   "file": "src/services/conduit.ts",
+   "line": 124
+  },
+  {
+   "method": "GET",
+   "url": "articles/{}/comments",
+   "file": "src/services/conduit.ts",
+   "line": 128
+  },
+  {
+   "method": "DELETE",
+   "url": "articles/{}/comments/{}",
+   "file": "src/services/conduit.ts",
+   "line": 133
+  },
+  {
+   "method": "POST",
+   "url": "articles/{}/comments",
+   "file": "src/services/conduit.ts",
+   "line": 137
+  },
+  {
+   "method": "DELETE",
+   "url": "articles/{}",
+   "file": "src/services/conduit.ts",
+   "line": 142
+  }
+ ],
+ "components": [
+  {
+   "name": "App",
+   "file": "src/components/App/App.tsx",
+   "line": 19
+  },
+  {
+   "name": "GuestOnlyRoute",
+   "file": "src/components/App/App.tsx",
+   "line": 81
+  },
+  {
+   "name": "UserOnlyRoute",
+   "file": "src/components/App/App.tsx",
+   "line": 95
+  },
+  {
+   "name": "ArticleEditor",
+   "file": "src/components/ArticleEditor/ArticleEditor.tsx",
+   "line": 9
+  },
+  {
+   "name": "ArticlePreview",
+   "file": "src/components/ArticlePreview/ArticlePreview.tsx",
+   "line": 5
+  },
+  {
+   "name": "TagList",
+   "file": "src/components/ArticlePreview/ArticlePreview.tsx",
+   "line": 54
+  },
+  {
+   "name": "ArticlesViewer",
+   "file": "src/components/ArticlesViewer/ArticlesViewer.tsx",
+   "line": 11
+  },
+  {
+   "name": "ArticlesTabSet",
+   "file": "src/components/ArticlesViewer/ArticlesViewer.tsx",
+   "line": 35
+  },
+  {
+   "name": "Tab",
+   "file": "src/components/ArticlesViewer/ArticlesViewer.tsx",
+   "line": 57
+  },
+  {
+   "name": "ArticleList",
+   "file": "src/components/ArticlesViewer/ArticlesViewer.tsx",
+   "line": 74
+  },
+  {
+   "name": "ContainerPage",
+   "file": "src/components/ContainerPage/ContainerPage.tsx",
+   "line": 1
+  },
+  {
+   "name": "Errors",
+   "file": "src/components/Errors/Errors.tsx",
+   "line": 3
+  },
+  {
+   "name": "Footer",
+   "file": "src/components/Footer/Footer.tsx",
+   "line": 1
+  },
+  {
+   "name": "FormGroup",
+   "file": "src/components/FormGroup/FormGroup.tsx",
+   "line": 3
+  },
+  {
+   "name": "TextAreaFormGroup",
+   "file": "src/components/FormGroup/FormGroup.tsx",
+   "line": 28
+  },
+  {
+   "name": "ListFormGroup",
+   "file": "src/components/FormGroup/FormGroup.tsx",
+   "line": 55
+  },
+  {
+   "name": "GenericForm",
+   "file": "src/components/GenericForm/GenericForm.tsx",
+   "line": 19
+  },
+  {
+   "name": "Header",
+   "file": "src/components/Header/Header.tsx",
+   "line": 6
+  },
+  {
+   "name": "NavItem",
+   "file": "src/components/Header/Header.tsx",
+   "line": 30
+  },
+  {
+   "name": "GuestLinks",
+   "file": "src/components/Header/Header.tsx",
+   "line": 41
+  },
+  {
+   "name": "UserLinks",
+   "file": "src/components/Header/Header.tsx",
+   "line": 50
+  },
+  {
+   "name": "ArticlePage",
+   "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+   "line": 38
+  },
+  {
+   "name": "ArticlePageBanner",
+   "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+   "line": 92
+  },
+  {
+   "name": "ArticleMeta",
+   "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+   "line": 104
+  },
+  {
+   "name": "ArticleAuthorInfo",
+   "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+   "line": 130
+  },
+  {
+   "name": "NonOwnerArticleMetaActions",
+   "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+   "line": 153
+  },
+  {
+   "name": "OwnerArticleMetaActions",
+   "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+   "line": 225
+  },
+  {
+   "name": "CommentSection",
+   "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+   "line": 257
+  },
+  {
+   "name": "CommentForm",
+   "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+   "line": 300
+  },
+  {
+   "name": "ArticleComment",
+   "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+   "line": 347
+  },
+  {
+   "name": "EditArticle",
+   "file": "src/components/Pages/EditArticle/EditArticle.tsx",
+   "line": 9
+  },
+  {
+   "name": "Home",
+   "file": "src/components/Pages/Home/Home.tsx",
+   "line": 11
+  },
+  {
+   "name": "HomeSidebar",
+   "file": "src/components/Pages/Home/Home.tsx",
+   "line": 95
+  },
+  {
+   "name": "Login",
+   "file": "src/components/Pages/Login/Login.tsx",
+   "line": 11
+  },
+  {
+   "name": "NewArticle",
+   "file": "src/components/Pages/NewArticle/NewArticle.tsx",
+   "line": 7
+  },
+  {
+   "name": "ProfilePage",
+   "file": "src/components/Pages/ProfilePage/ProfilePage.tsx",
+   "line": 13
+  },
+  {
+   "name": "Register",
+   "file": "src/components/Pages/Register/Register.tsx",
+   "line": 10
+  },
+  {
+   "name": "Settings",
+   "file": "src/components/Pages/Settings/Settings.tsx",
+   "line": 20
+  },
+  {
+   "name": "Pagination",
+   "file": "src/components/Pagination/Pagination.tsx",
+   "line": 3
+  },
+  {
+   "name": "UserInfo",
+   "file": "src/components/UserInfo/UserInfo.tsx",
+   "line": 4
+  },
+  {
+   "name": "ToggleFollowButton",
+   "file": "src/components/UserInfo/UserInfo.tsx",
+   "line": 44
+  },
+  {
+   "name": "EditProfileButton",
+   "file": "src/components/UserInfo/UserInfo.tsx",
+   "line": 64
+  }
+ ],
+ "routes": [],
+ "stores": [
+  {
+   "name": "slice",
+   "file": "src/components/App/App.slice.ts",
+   "line": 15
+  },
+  {
+   "name": "slice",
+   "file": "src/components/ArticleEditor/ArticleEditor.slice.tsx",
+   "line": 22
+  },
+  {
+   "name": "slice",
+   "file": "src/components/ArticlesViewer/ArticlesViewer.slice.ts",
+   "line": 23
+  },
+  {
+   "name": "slice",
+   "file": "src/components/Pages/ArticlePage/ArticlePage.slice.ts",
+   "line": 39
+  },
+  {
+   "name": "slice",
+   "file": "src/components/Pages/Home/Home.slice.ts",
+   "line": 14
+  },
+  {
+   "name": "slice",
+   "file": "src/components/Pages/Login/Login.slice.ts",
+   "line": 22
+  },
+  {
+   "name": "slice",
+   "file": "src/components/Pages/ProfilePage/ProfilePage.slice.ts",
+   "line": 15
+  },
+  {
+   "name": "slice",
+   "file": "src/components/Pages/Register/Register.slice.ts",
+   "line": 21
+  },
+  {
+   "name": "slice",
+   "file": "src/components/Pages/Settings/Settings.slice.ts",
+   "line": 19
+  },
+  {
+   "name": "store",
+   "file": "src/state/store.ts",
+   "line": 14
+  }
+ ],
+ "imports": [
+  {
+   "file": "src/index.tsx",
+   "specifier": "react-dom",
+   "resolved": null
+  },
+  {
+   "file": "src/index.tsx",
+   "specifier": "./index.css",
+   "resolved": "src/index.css"
+  },
+  {
+   "file": "src/index.tsx",
+   "specifier": "./components/App/App",
+   "resolved": "src/components/App/App.tsx"
+  },
+  {
+   "file": "src/setupTests.ts",
+   "specifier": "@testing-library/jest-dom/extend-expect",
+   "resolved": null
+  },
+  {
+   "file": "src/components/App/App.slice.ts",
+   "specifier": "@hqoss/monads",
+   "resolved": null
+  },
+  {
+   "file": "src/components/App/App.slice.ts",
+   "specifier": "@reduxjs/toolkit",
+   "resolved": null
+  },
+  {
+   "file": "src/components/App/App.slice.ts",
+   "specifier": "../../types/user",
+   "resolved": "src/types/user.ts"
+  },
+  {
+   "file": "src/components/App/App.tsx",
+   "specifier": "axios",
+   "resolved": null
+  },
+  {
+   "file": "src/components/App/App.tsx",
+   "specifier": "react",
+   "resolved": null
+  },
+  {
+   "file": "src/components/App/App.tsx",
+   "specifier": "react-router-dom",
+   "resolved": null
+  },
+  {
+   "file": "src/components/App/App.tsx",
+   "specifier": "../../services/conduit",
+   "resolved": "src/services/conduit.ts"
+  },
+  {
+   "file": "src/components/App/App.tsx",
+   "specifier": "../../state/store",
+   "resolved": "src/state/store.ts"
+  },
+  {
+   "file": "src/components/App/App.tsx",
+   "specifier": "../../state/storeHooks",
+   "resolved": "src/state/storeHooks.ts"
+  },
+  {
+   "file": "src/components/App/App.tsx",
+   "specifier": "../Pages/EditArticle/EditArticle",
+   "resolved": "src/components/Pages/EditArticle/EditArticle.tsx"
+  },
+  {
+   "file": "src/components/App/App.tsx",
+   "specifier": "../Footer/Footer",
+   "resolved": "src/components/Footer/Footer.tsx"
+  },
+  {
+   "file": "src/components/App/App.tsx",
+   "specifier": "../Header/Header",
+   "resolved": "src/components/Header/Header.tsx"
+  },
+  {
+   "file": "src/components/App/App.tsx",
+   "specifier": "../Pages/Home/Home",
+   "resolved": "src/components/Pages/Home/Home.tsx"
+  },
+  {
+   "file": "src/components/App/App.tsx",
+   "specifier": "../Pages/Login/Login",
+   "resolved": "src/components/Pages/Login/Login.tsx"
+  },
+  {
+   "file": "src/components/App/App.tsx",
+   "specifier": "../Pages/NewArticle/NewArticle",
+   "resolved": "src/components/Pages/NewArticle/NewArticle.tsx"
+  },
+  {
+   "file": "src/components/App/App.tsx",
+   "specifier": "../Pages/Register/Register",
+   "resolved": "src/components/Pages/Register/Register.tsx"
+  },
+  {
+   "file": "src/components/App/App.tsx",
+   "specifier": "../Pages/Settings/Settings",
+   "resolved": "src/components/Pages/Settings/Settings.tsx"
+  },
+  {
+   "file": "src/components/App/App.tsx",
+   "specifier": "./App.slice",
+   "resolved": "src/components/App/App.slice.ts"
+  },
+  {
+   "file": "src/components/App/App.tsx",
+   "specifier": "../Pages/ProfilePage/ProfilePage",
+   "resolved": "src/components/Pages/ProfilePage/ProfilePage.tsx"
+  },
+  {
+   "file": "src/components/App/App.tsx",
+   "specifier": "../Pages/ArticlePage/ArticlePage",
+   "resolved": "src/components/Pages/ArticlePage/ArticlePage.tsx"
+  },
+  {
+   "file": "src/components/ArticleEditor/ArticleEditor.slice.tsx",
+   "specifier": "@reduxjs/toolkit",
+   "resolved": null
+  },
+  {
+   "file": "src/components/ArticleEditor/ArticleEditor.slice.tsx",
+   "specifier": "../../types/article",
+   "resolved": "src/types/article.ts"
+  },
+  {
+   "file": "src/components/ArticleEditor/ArticleEditor.slice.tsx",
+   "specifier": "ramda",
+   "resolved": null
+  },
+  {
+   "file": "src/components/ArticleEditor/ArticleEditor.slice.tsx",
+   "specifier": "../../types/error",
+   "resolved": "src/types/error.ts"
+  },
+  {
+   "file": "src/components/ArticleEditor/ArticleEditor.tsx",
+   "specifier": "react",
+   "resolved": null
+  },
+  {
+   "file": "src/components/ArticleEditor/ArticleEditor.tsx",
+   "specifier": "../../state/store",
+   "resolved": "src/state/store.ts"
+  },
+  {
+   "file": "src/components/ArticleEditor/ArticleEditor.tsx",
+   "specifier": "../../state/storeHooks",
+   "resolved": "src/state/storeHooks.ts"
+  },
+  {
+   "file": "src/components/ArticleEditor/ArticleEditor.tsx",
+   "specifier": "../../types/genericFormField",
+   "resolved": "src/types/genericFormField.tsx"
+  },
+  {
+   "file": "src/components/ArticleEditor/ArticleEditor.tsx",
+   "specifier": "../ContainerPage/ContainerPage",
+   "resolved": "src/components/ContainerPage/ContainerPage.tsx"
+  },
+  {
+   "file": "src/components/ArticleEditor/ArticleEditor.tsx",
+   "specifier": "../GenericForm/GenericForm",
+   "resolved": "src/components/GenericForm/GenericForm.tsx"
+  },
+  {
+   "file": "src/components/ArticleEditor/ArticleEditor.tsx",
+   "specifier": "./ArticleEditor.slice",
+   "resolved": "src/components/ArticleEditor/ArticleEditor.slice.tsx"
+  },
+  {
+   "file": "src/components/ArticlePreview/ArticlePreview.tsx",
+   "specifier": "date-fns",
+   "resolved": null
+  },
+  {
+   "file": "src/components/ArticlePreview/ArticlePreview.tsx",
+   "specifier": "react-router-dom",
+   "resolved": null
+  },
+  {
+   "file": "src/components/ArticlePreview/ArticlePreview.tsx",
+   "specifier": "../../types/article",
+   "resolved": "src/types/article.ts"
+  },
+  {
+   "file": "src/components/ArticlesViewer/ArticlesViewer.slice.ts",
+   "specifier": "@hqoss/monads",
+   "resolved": null
+  },
+  {
+   "file": "src/components/ArticlesViewer/ArticlesViewer.slice.ts",
+   "specifier": "@reduxjs/toolkit",
+   "resolved": null
+  },
+  {
+   "file": "src/components/ArticlesViewer/ArticlesViewer.slice.ts",
+   "specifier": "../../types/article",
+   "resolved": "src/types/article.ts"
+  },
+  {
+   "file": "src/components/ArticlesViewer/ArticlesViewer.slice.ts",
+   "specifier": "ramda",
+   "resolved": null
+  },
+  {
+   "file": "src/components/ArticlesViewer/ArticlesViewer.tsx",
+   "specifier": "react",
+   "resolved": null
+  },
+  {
+   "file": "src/components/ArticlesViewer/ArticlesViewer.tsx",
+   "specifier": "../../services/conduit",
+   "resolved": "src/services/conduit.ts"
+  },
+  {
+   "file": "src/components/ArticlesViewer/ArticlesViewer.tsx",
+   "specifier": "../../state/store",
+   "resolved": "src/state/store.ts"
+  },
+  {
+   "file": "src/components/ArticlesViewer/ArticlesViewer.tsx",
+   "specifier": "../../state/storeHooks",
+   "resolved": "src/state/storeHooks.ts"
+  },
+  {
+   "file": "src/components/ArticlesViewer/ArticlesViewer.tsx",
+   "specifier": "../../types/article",
+   "resolved": "src/types/article.ts"
+  },
+  {
+   "file": "src/components/ArticlesViewer/ArticlesViewer.tsx",
+   "specifier": "../../types/style",
+   "resolved": "src/types/style.ts"
+  },
+  {
+   "file": "src/components/ArticlesViewer/ArticlesViewer.tsx",
+   "specifier": "../ArticlePreview/ArticlePreview",
+   "resolved": "src/components/ArticlePreview/ArticlePreview.tsx"
+  },
+  {
+   "file": "src/components/ArticlesViewer/ArticlesViewer.tsx",
+   "specifier": "../Pagination/Pagination",
+   "resolved": "src/components/Pagination/Pagination.tsx"
+  },
+  {
+   "file": "src/components/ArticlesViewer/ArticlesViewer.tsx",
+   "specifier": "./ArticlesViewer.slice",
+   "resolved": "src/components/ArticlesViewer/ArticlesViewer.slice.ts"
+  },
+  {
+   "file": "src/components/Errors/Errors.tsx",
+   "specifier": "../../types/error",
+   "resolved": "src/types/error.ts"
+  },
+  {
+   "file": "src/components/FormGroup/FormGroup.tsx",
+   "specifier": "react",
+   "resolved": null
+  },
+  {
+   "file": "src/components/GenericForm/GenericForm.tsx",
+   "specifier": "react",
+   "resolved": null
+  },
+  {
+   "file": "src/components/GenericForm/GenericForm.tsx",
+   "specifier": "../FormGroup/FormGroup",
+   "resolved": "src/components/FormGroup/FormGroup.tsx"
+  },
+  {
+   "file": "src/components/GenericForm/GenericForm.tsx",
+   "specifier": "../../types/genericFormField",
+   "resolved": "src/types/genericFormField.tsx"
+  },
+  {
+   "file": "src/components/GenericForm/GenericForm.tsx",
+   "specifier": "../../types/error",
+   "resolved": "src/types/error.ts"
+  },
+  {
+   "file": "src/components/GenericForm/GenericForm.tsx",
+   "specifier": "../Errors/Errors",
+   "resolved": "src/components/Errors/Errors.tsx"
+  },
+  {
+   "file": "src/components/Header/Header.tsx",
+   "specifier": "react",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Header/Header.tsx",
+   "specifier": "react-router-dom",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Header/Header.tsx",
+   "specifier": "../../state/storeHooks",
+   "resolved": "src/state/storeHooks.ts"
+  },
+  {
+   "file": "src/components/Header/Header.tsx",
+   "specifier": "../../types/user",
+   "resolved": "src/types/user.ts"
+  },
+  {
+   "file": "src/components/Pages/ArticlePage/ArticlePage.slice.ts",
+   "specifier": "@reduxjs/toolkit",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Pages/ArticlePage/ArticlePage.slice.ts",
+   "specifier": "@hqoss/monads",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Pages/ArticlePage/ArticlePage.slice.ts",
+   "specifier": "../../../types/article",
+   "resolved": "src/types/article.ts"
+  },
+  {
+   "file": "src/components/Pages/ArticlePage/ArticlePage.slice.ts",
+   "specifier": "../../../types/comment",
+   "resolved": "src/types/comment.ts"
+  },
+  {
+   "file": "src/components/Pages/ArticlePage/ArticlePage.slice.ts",
+   "specifier": "../../../types/profile",
+   "resolved": "src/types/profile.ts"
+  },
+  {
+   "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+   "specifier": "@hqoss/monads",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+   "specifier": "date-fns",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+   "specifier": "react",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+   "specifier": "react-router-dom",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+   "specifier": "../../../services/conduit",
+   "resolved": "src/services/conduit.ts"
+  },
+  {
+   "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+   "specifier": "../../../state/store",
+   "resolved": "src/state/store.ts"
+  },
+  {
+   "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+   "specifier": "../../../state/storeHooks",
+   "resolved": "src/state/storeHooks.ts"
+  },
+  {
+   "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+   "specifier": "../../../types/article",
+   "resolved": "src/types/article.ts"
+  },
+  {
+   "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+   "specifier": "../../../types/comment",
+   "resolved": "src/types/comment.ts"
+  },
+  {
+   "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+   "specifier": "../../../types/location",
+   "resolved": "src/types/location.ts"
+  },
+  {
+   "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+   "specifier": "../../../types/style",
+   "resolved": "src/types/style.ts"
+  },
+  {
+   "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+   "specifier": "../../../types/user",
+   "resolved": "src/types/user.ts"
+  },
+  {
+   "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+   "specifier": "../../ArticlePreview/ArticlePreview",
+   "resolved": "src/components/ArticlePreview/ArticlePreview.tsx"
+  },
+  {
+   "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+   "specifier": "./ArticlePage.slice",
+   "resolved": "src/components/Pages/ArticlePage/ArticlePage.slice.ts"
+  },
+  {
+   "file": "src/components/Pages/EditArticle/EditArticle.tsx",
+   "specifier": "react",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Pages/EditArticle/EditArticle.tsx",
+   "specifier": "react-router-dom",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Pages/EditArticle/EditArticle.tsx",
+   "specifier": "../../../services/conduit",
+   "resolved": "src/services/conduit.ts"
+  },
+  {
+   "file": "src/components/Pages/EditArticle/EditArticle.tsx",
+   "specifier": "../../../state/store",
+   "resolved": "src/state/store.ts"
+  },
+  {
+   "file": "src/components/Pages/EditArticle/EditArticle.tsx",
+   "specifier": "../../../state/storeHooks",
+   "resolved": "src/state/storeHooks.ts"
+  },
+  {
+   "file": "src/components/Pages/EditArticle/EditArticle.tsx",
+   "specifier": "../../ArticleEditor/ArticleEditor",
+   "resolved": "src/components/ArticleEditor/ArticleEditor.tsx"
+  },
+  {
+   "file": "src/components/Pages/EditArticle/EditArticle.tsx",
+   "specifier": "../../ArticleEditor/ArticleEditor.slice",
+   "resolved": "src/components/ArticleEditor/ArticleEditor.slice.tsx"
+  },
+  {
+   "file": "src/components/Pages/Home/Home.slice.ts",
+   "specifier": "@hqoss/monads",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Pages/Home/Home.slice.ts",
+   "specifier": "@reduxjs/toolkit",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Pages/Home/Home.tsx",
+   "specifier": "@hqoss/monads",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Pages/Home/Home.tsx",
+   "specifier": "../../../services/conduit",
+   "resolved": "src/services/conduit.ts"
+  },
+  {
+   "file": "src/components/Pages/Home/Home.tsx",
+   "specifier": "../../../state/store",
+   "resolved": "src/state/store.ts"
+  },
+  {
+   "file": "src/components/Pages/Home/Home.tsx",
+   "specifier": "../../../state/storeHooks",
+   "resolved": "src/state/storeHooks.ts"
+  },
+  {
+   "file": "src/components/Pages/Home/Home.tsx",
+   "specifier": "../../../types/article",
+   "resolved": "src/types/article.ts"
+  },
+  {
+   "file": "src/components/Pages/Home/Home.tsx",
+   "specifier": "../../ArticlesViewer/ArticlesViewer",
+   "resolved": "src/components/ArticlesViewer/ArticlesViewer.tsx"
+  },
+  {
+   "file": "src/components/Pages/Home/Home.tsx",
+   "specifier": "../../ArticlesViewer/ArticlesViewer.slice",
+   "resolved": "src/components/ArticlesViewer/ArticlesViewer.slice.ts"
+  },
+  {
+   "file": "src/components/Pages/Home/Home.tsx",
+   "specifier": "../../ContainerPage/ContainerPage",
+   "resolved": "src/components/ContainerPage/ContainerPage.tsx"
+  },
+  {
+   "file": "src/components/Pages/Home/Home.tsx",
+   "specifier": "./Home.slice",
+   "resolved": "src/components/Pages/Home/Home.slice.ts"
+  },
+  {
+   "file": "src/components/Pages/Login/Login.slice.ts",
+   "specifier": "@reduxjs/toolkit",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Pages/Login/Login.slice.ts",
+   "specifier": "../../../types/error",
+   "resolved": "src/types/error.ts"
+  },
+  {
+   "file": "src/components/Pages/Login/Login.tsx",
+   "specifier": "react",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Pages/Login/Login.tsx",
+   "specifier": "../../../services/conduit",
+   "resolved": "src/services/conduit.ts"
+  },
+  {
+   "file": "src/components/Pages/Login/Login.tsx",
+   "specifier": "../../../state/store",
+   "resolved": "src/state/store.ts"
+  },
+  {
+   "file": "src/components/Pages/Login/Login.tsx",
+   "specifier": "../../../state/storeHooks",
+   "resolved": "src/state/storeHooks.ts"
+  },
+  {
+   "file": "src/components/Pages/Login/Login.tsx",
+   "specifier": "../../../types/user",
+   "resolved": "src/types/user.ts"
+  },
+  {
+   "file": "src/components/Pages/Login/Login.tsx",
+   "specifier": "../../../types/genericFormField",
+   "resolved": "src/types/genericFormField.tsx"
+  },
+  {
+   "file": "src/components/Pages/Login/Login.tsx",
+   "specifier": "../../GenericForm/GenericForm",
+   "resolved": "src/components/GenericForm/GenericForm.tsx"
+  },
+  {
+   "file": "src/components/Pages/Login/Login.tsx",
+   "specifier": "./Login.slice",
+   "resolved": "src/components/Pages/Login/Login.slice.ts"
+  },
+  {
+   "file": "src/components/Pages/Login/Login.tsx",
+   "specifier": "../../ContainerPage/ContainerPage",
+   "resolved": "src/components/ContainerPage/ContainerPage.tsx"
+  },
+  {
+   "file": "src/components/Pages/NewArticle/NewArticle.tsx",
+   "specifier": "react",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Pages/NewArticle/NewArticle.tsx",
+   "specifier": "../../../services/conduit",
+   "resolved": "src/services/conduit.ts"
+  },
+  {
+   "file": "src/components/Pages/NewArticle/NewArticle.tsx",
+   "specifier": "../../../state/store",
+   "resolved": "src/state/store.ts"
+  },
+  {
+   "file": "src/components/Pages/NewArticle/NewArticle.tsx",
+   "specifier": "../../ArticleEditor/ArticleEditor",
+   "resolved": "src/components/ArticleEditor/ArticleEditor.tsx"
+  },
+  {
+   "file": "src/components/Pages/NewArticle/NewArticle.tsx",
+   "specifier": "../../ArticleEditor/ArticleEditor.slice",
+   "resolved": "src/components/ArticleEditor/ArticleEditor.slice.tsx"
+  },
+  {
+   "file": "src/components/Pages/ProfilePage/ProfilePage.slice.ts",
+   "specifier": "@hqoss/monads",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Pages/ProfilePage/ProfilePage.slice.ts",
+   "specifier": "@reduxjs/toolkit",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Pages/ProfilePage/ProfilePage.slice.ts",
+   "specifier": "../../../types/profile",
+   "resolved": "src/types/profile.ts"
+  },
+  {
+   "file": "src/components/Pages/ProfilePage/ProfilePage.tsx",
+   "specifier": "react",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Pages/ProfilePage/ProfilePage.tsx",
+   "specifier": "react-router-dom",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Pages/ProfilePage/ProfilePage.tsx",
+   "specifier": "../../../services/conduit",
+   "resolved": "src/services/conduit.ts"
+  },
+  {
+   "file": "src/components/Pages/ProfilePage/ProfilePage.tsx",
+   "specifier": "../../../state/store",
+   "resolved": "src/state/store.ts"
+  },
+  {
+   "file": "src/components/Pages/ProfilePage/ProfilePage.tsx",
+   "specifier": "../../../state/storeHooks",
+   "resolved": "src/state/storeHooks.ts"
+  },
+  {
+   "file": "src/components/Pages/ProfilePage/ProfilePage.tsx",
+   "specifier": "../../../types/location",
+   "resolved": "src/types/location.ts"
+  },
+  {
+   "file": "src/components/Pages/ProfilePage/ProfilePage.tsx",
+   "specifier": "../../../types/profile",
+   "resolved": "src/types/profile.ts"
+  },
+  {
+   "file": "src/components/Pages/ProfilePage/ProfilePage.tsx",
+   "specifier": "../../ArticlesViewer/ArticlesViewer",
+   "resolved": "src/components/ArticlesViewer/ArticlesViewer.tsx"
+  },
+  {
+   "file": "src/components/Pages/ProfilePage/ProfilePage.tsx",
+   "specifier": "../../ArticlesViewer/ArticlesViewer.slice",
+   "resolved": "src/components/ArticlesViewer/ArticlesViewer.slice.ts"
+  },
+  {
+   "file": "src/components/Pages/ProfilePage/ProfilePage.tsx",
+   "specifier": "../../UserInfo/UserInfo",
+   "resolved": "src/components/UserInfo/UserInfo.tsx"
+  },
+  {
+   "file": "src/components/Pages/ProfilePage/ProfilePage.tsx",
+   "specifier": "./ProfilePage.slice",
+   "resolved": "src/components/Pages/ProfilePage/ProfilePage.slice.ts"
+  },
+  {
+   "file": "src/components/Pages/Register/Register.slice.ts",
+   "specifier": "@reduxjs/toolkit",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Pages/Register/Register.slice.ts",
+   "specifier": "../../../types/error",
+   "resolved": "src/types/error.ts"
+  },
+  {
+   "file": "src/components/Pages/Register/Register.slice.ts",
+   "specifier": "../../../types/user",
+   "resolved": "src/types/user.ts"
+  },
+  {
+   "file": "src/components/Pages/Register/Register.tsx",
+   "specifier": "../../../state/store",
+   "resolved": "src/state/store.ts"
+  },
+  {
+   "file": "src/components/Pages/Register/Register.tsx",
+   "specifier": "../../../state/storeHooks",
+   "resolved": "src/state/storeHooks.ts"
+  },
+  {
+   "file": "src/components/Pages/Register/Register.tsx",
+   "specifier": "../../../types/genericFormField",
+   "resolved": "src/types/genericFormField.tsx"
+  },
+  {
+   "file": "src/components/Pages/Register/Register.tsx",
+   "specifier": "../../GenericForm/GenericForm",
+   "resolved": "src/components/GenericForm/GenericForm.tsx"
+  },
+  {
+   "file": "src/components/Pages/Register/Register.tsx",
+   "specifier": "./Register.slice",
+   "resolved": "src/components/Pages/Register/Register.slice.ts"
+  },
+  {
+   "file": "src/components/Pages/Register/Register.tsx",
+   "specifier": "../../../types/user",
+   "resolved": "src/types/user.ts"
+  },
+  {
+   "file": "src/components/Pages/Register/Register.tsx",
+   "specifier": "../../../services/conduit",
+   "resolved": "src/services/conduit.ts"
+  },
+  {
+   "file": "src/components/Pages/Register/Register.tsx",
+   "specifier": "../../ContainerPage/ContainerPage",
+   "resolved": "src/components/ContainerPage/ContainerPage.tsx"
+  },
+  {
+   "file": "src/components/Pages/Settings/Settings.slice.ts",
+   "specifier": "@reduxjs/toolkit",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Pages/Settings/Settings.slice.ts",
+   "specifier": "../../../types/user",
+   "resolved": "src/types/user.ts"
+  },
+  {
+   "file": "src/components/Pages/Settings/Settings.slice.ts",
+   "specifier": "../../App/App.slice",
+   "resolved": "src/components/App/App.slice.ts"
+  },
+  {
+   "file": "src/components/Pages/Settings/Settings.slice.ts",
+   "specifier": "ramda",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Pages/Settings/Settings.slice.ts",
+   "specifier": "../../../types/error",
+   "resolved": "src/types/error.ts"
+  },
+  {
+   "file": "src/components/Pages/Settings/Settings.tsx",
+   "specifier": "axios",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Pages/Settings/Settings.tsx",
+   "specifier": "react",
+   "resolved": null
+  },
+  {
+   "file": "src/components/Pages/Settings/Settings.tsx",
+   "specifier": "../../../services/conduit",
+   "resolved": "src/services/conduit.ts"
+  },
+  {
+   "file": "src/components/Pages/Settings/Settings.tsx",
+   "specifier": "../../../state/store",
+   "resolved": "src/state/store.ts"
+  },
+  {
+   "file": "src/components/Pages/Settings/Settings.tsx",
+   "specifier": "../../../state/storeHooks",
+   "resolved": "src/state/storeHooks.ts"
+  },
+  {
+   "file": "src/components/Pages/Settings/Settings.tsx",
+   "specifier": "../../../types/user",
+   "resolved": "src/types/user.ts"
+  },
+  {
+   "file": "src/components/Pages/Settings/Settings.tsx",
+   "specifier": "../../../types/genericFormField",
+   "resolved": "src/types/genericFormField.tsx"
+  },
+  {
+   "file": "src/components/Pages/Settings/Settings.tsx",
+   "specifier": "../../App/App.slice",
+   "resolved": "src/components/App/App.slice.ts"
+  },
+  {
+   "file": "src/components/Pages/Settings/Settings.tsx",
+   "specifier": "../../GenericForm/GenericForm",
+   "resolved": "src/components/GenericForm/GenericForm.tsx"
+  },
+  {
+   "file": "src/components/Pages/Settings/Settings.tsx",
+   "specifier": "./Settings.slice",
+   "resolved": "src/components/Pages/Settings/Settings.slice.ts"
+  },
+  {
+   "file": "src/components/Pages/Settings/Settings.tsx",
+   "specifier": "../../ContainerPage/ContainerPage",
+   "resolved": "src/components/ContainerPage/ContainerPage.tsx"
+  },
+  {
+   "file": "src/components/Pagination/Pagination.tsx",
+   "specifier": "ramda",
+   "resolved": null
+  },
+  {
+   "file": "src/components/UserInfo/UserInfo.tsx",
+   "specifier": "../../state/storeHooks",
+   "resolved": "src/state/storeHooks.ts"
+  },
+  {
+   "file": "src/components/UserInfo/UserInfo.tsx",
+   "specifier": "../../types/profile",
+   "resolved": "src/types/profile.ts"
+  },
+  {
+   "file": "src/services/conduit.ts",
+   "specifier": "@hqoss/monads",
+   "resolved": null
+  },
+  {
+   "file": "src/services/conduit.ts",
+   "specifier": "axios",
+   "resolved": null
+  },
+  {
+   "file": "src/services/conduit.ts",
+   "specifier": "decoders",
+   "resolved": null
+  },
+  {
+   "file": "src/services/conduit.ts",
+   "specifier": "../config/settings",
+   "resolved": "src/config/settings.ts"
+  },
+  {
+   "file": "src/services/conduit.ts",
+   "specifier": "../types/article",
+   "resolved": "src/types/article.ts"
+  },
+  {
+   "file": "src/services/conduit.ts",
+   "specifier": "../types/comment",
+   "resolved": "src/types/comment.ts"
+  },
+  {
+   "file": "src/services/conduit.ts",
+   "specifier": "../types/error",
+   "resolved": "src/types/error.ts"
+  },
+  {
+   "file": "src/services/conduit.ts",
+   "specifier": "../types/object",
+   "resolved": "src/types/object.ts"
+  },
+  {
+   "file": "src/services/conduit.ts",
+   "specifier": "../types/profile",
+   "resolved": "src/types/profile.ts"
+  },
+  {
+   "file": "src/services/conduit.ts",
+   "specifier": "../types/user",
+   "resolved": "src/types/user.ts"
+  },
+  {
+   "file": "src/state/store.ts",
+   "specifier": "@reduxjs/toolkit",
+   "resolved": null
+  },
+  {
+   "file": "src/state/store.ts",
+   "specifier": "../components/App/App.slice",
+   "resolved": "src/components/App/App.slice.ts"
+  },
+  {
+   "file": "src/state/store.ts",
+   "specifier": "../components/Pages/Home/Home.slice",
+   "resolved": "src/components/Pages/Home/Home.slice.ts"
+  },
+  {
+   "file": "src/state/store.ts",
+   "specifier": "../components/Pages/Login/Login.slice",
+   "resolved": "src/components/Pages/Login/Login.slice.ts"
+  },
+  {
+   "file": "src/state/store.ts",
+   "specifier": "../components/Pages/Settings/Settings.slice",
+   "resolved": "src/components/Pages/Settings/Settings.slice.ts"
+  },
+  {
+   "file": "src/state/store.ts",
+   "specifier": "../components/Pages/Register/Register.slice",
+   "resolved": "src/components/Pages/Register/Register.slice.ts"
+  },
+  {
+   "file": "src/state/store.ts",
+   "specifier": "../components/ArticleEditor/ArticleEditor.slice",
+   "resolved": "src/components/ArticleEditor/ArticleEditor.slice.tsx"
+  },
+  {
+   "file": "src/state/store.ts",
+   "specifier": "../components/ArticlesViewer/ArticlesViewer.slice",
+   "resolved": "src/components/ArticlesViewer/ArticlesViewer.slice.ts"
+  },
+  {
+   "file": "src/state/store.ts",
+   "specifier": "../components/Pages/ProfilePage/ProfilePage.slice",
+   "resolved": "src/components/Pages/ProfilePage/ProfilePage.slice.ts"
+  },
+  {
+   "file": "src/state/store.ts",
+   "specifier": "../components/Pages/ArticlePage/ArticlePage.slice",
+   "resolved": "src/components/Pages/ArticlePage/ArticlePage.slice.ts"
+  },
+  {
+   "file": "src/state/storeHooks.ts",
+   "specifier": "react",
+   "resolved": null
+  },
+  {
+   "file": "src/state/storeHooks.ts",
+   "specifier": "./store",
+   "resolved": "src/state/store.ts"
+  },
+  {
+   "file": "src/types/article.ts",
+   "specifier": "decoders",
+   "resolved": null
+  },
+  {
+   "file": "src/types/article.ts",
+   "specifier": "./profile",
+   "resolved": "src/types/profile.ts"
+  },
+  {
+   "file": "src/types/comment.ts",
+   "specifier": "decoders",
+   "resolved": null
+  },
+  {
+   "file": "src/types/comment.ts",
+   "specifier": "./profile",
+   "resolved": "src/types/profile.ts"
+  },
+  {
+   "file": "src/types/error.ts",
+   "specifier": "decoders",
+   "resolved": null
+  },
+  {
+   "file": "src/types/profile.ts",
+   "specifier": "decoders",
+   "resolved": null
+  },
+  {
+   "file": "src/types/profile.ts",
+   "specifier": "./user",
+   "resolved": "src/types/user.ts"
+  },
+  {
+   "file": "src/types/user.ts",
+   "specifier": "axios",
+   "resolved": null
+  },
+  {
+   "file": "src/types/user.ts",
+   "specifier": "decoders",
+   "resolved": null
+  },
+  {
+   "file": "src/types/user.ts",
+   "specifier": "../components/App/App.slice",
+   "resolved": "src/components/App/App.slice.ts"
+  },
+  {
+   "file": "src/types/user.ts",
+   "specifier": "../state/store",
+   "resolved": "src/state/store.ts"
+  }
+ ],
+ "parse_errors": [],
+ "resolver_errors": [],
+ "seconds": 0.041852757,
+ "runs": [
+  0.041425006,
+  0.041852757,
+  0.065659135
+ ]
+}

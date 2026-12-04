@@ -1,0 +1,279 @@
+[
+ {
+  "producer": "tree-sitter",
+  "sample": "heldout",
+  "http_calls": {
+   "tp": 13,
+   "fp": 6,
+   "fn": 6,
+   "recall": 68.42105263157895,
+   "precision": 68.42105263157895,
+   "missed": [
+    {
+     "method": "GET",
+     "url": "/articles",
+     "file": "src/services/conduit.ts",
+     "line": 28
+    },
+    {
+     "method": "GET",
+     "url": "/tags",
+     "file": "src/services/conduit.ts",
+     "line": 32
+    },
+    {
+     "method": "GET",
+     "url": "/user",
+     "file": "src/services/conduit.ts",
+     "line": 46
+    },
+    {
+     "method": "PUT",
+     "url": "/user",
+     "file": "src/services/conduit.ts",
+     "line": 60
+    },
+    {
+     "method": "POST",
+     "url": "/users",
+     "file": "src/services/conduit.ts",
+     "line": 70
+    },
+    {
+     "method": "POST",
+     "url": "/articles",
+     "file": "src/services/conduit.ts",
+     "line": 80
+    }
+   ],
+   "extra": [
+    {
+     "method": "GET",
+     "url": null,
+     "file": "src/services/conduit.ts",
+     "line": 28
+    },
+    {
+     "method": "GET",
+     "url": null,
+     "file": "src/services/conduit.ts",
+     "line": 32
+    },
+    {
+     "method": "GET",
+     "url": null,
+     "file": "src/services/conduit.ts",
+     "line": 46
+    },
+    {
+     "method": "PUT",
+     "url": null,
+     "file": "src/services/conduit.ts",
+     "line": 60
+    },
+    {
+     "method": "POST",
+     "url": null,
+     "file": "src/services/conduit.ts",
+     "line": 70
+    },
+    {
+     "method": "POST",
+     "url": null,
+     "file": "src/services/conduit.ts",
+     "line": 80
+    }
+   ]
+  },
+  "components": {
+   "tp": 42,
+   "fp": 0,
+   "fn": 0,
+   "recall": 100.0,
+   "precision": 100.0,
+   "missed": [],
+   "extra": []
+  },
+  "routes": {
+   "tp": 0,
+   "fp": 4,
+   "fn": 8,
+   "recall": 0.0,
+   "precision": 0.0,
+   "missed": [
+    {
+     "path": "/login",
+     "file": "src/components/Pages/Login/Login.tsx"
+    },
+    {
+     "path": "/register",
+     "file": "src/components/Pages/Register/Register.tsx"
+    },
+    {
+     "path": "/settings",
+     "file": "src/components/Pages/Settings/Settings.tsx"
+    },
+    {
+     "path": "/editor",
+     "file": "src/components/Pages/NewArticle/NewArticle.tsx"
+    },
+    {
+     "path": "/editor/{}",
+     "file": "src/components/Pages/EditArticle/EditArticle.tsx"
+    },
+    {
+     "path": "/profile/{}",
+     "file": "src/components/Pages/ProfilePage/ProfilePage.tsx"
+    },
+    {
+     "path": "/article/{}",
+     "file": "src/components/Pages/ArticlePage/ArticlePage.tsx"
+    },
+    {
+     "path": "/",
+     "file": "src/components/Pages/Home/Home.tsx"
+    }
+   ],
+   "extra": [
+    {
+     "path": "/",
+     "file": null
+    },
+    {
+     "path": "/*",
+     "file": null
+    },
+    {
+     "path": "/article/:slug",
+     "file": null
+    },
+    {
+     "path": "/profile/:username",
+     "file": null
+    }
+   ]
+  },
+  "stores": {
+   "tp": 10,
+   "fp": 0,
+   "fn": 0,
+   "recall": 100.0,
+   "precision": 100.0,
+   "missed": [],
+   "extra": []
+  },
+  "imports": {
+   "local": 137,
+   "resolved": 136,
+   "share": 99.27007299270073,
+   "unresolved": [
+    "./index.css"
+   ]
+  },
+  "parse_errors": 0,
+  "seconds": 0.0388,
+  "broken": {
+   "ast_share": null,
+   "imports_share": null
+  },
+  "facts_bytes": 31028,
+  "runs": [
+   0.0383,
+   0.0388,
+   0.0403
+  ],
+  "resolver_errors": []
+ },
+ {
+  "producer": "oxc",
+  "sample": "heldout",
+  "http_calls": {
+   "tp": 19,
+   "fp": 0,
+   "fn": 0,
+   "recall": 100.0,
+   "precision": 100.0,
+   "missed": [],
+   "extra": []
+  },
+  "components": {
+   "tp": 42,
+   "fp": 0,
+   "fn": 0,
+   "recall": 100.0,
+   "precision": 100.0,
+   "missed": [],
+   "extra": []
+  },
+  "routes": {
+   "tp": 0,
+   "fp": 0,
+   "fn": 8,
+   "recall": 0.0,
+   "precision": null,
+   "missed": [
+    {
+     "path": "/login",
+     "file": "src/components/Pages/Login/Login.tsx"
+    },
+    {
+     "path": "/register",
+     "file": "src/components/Pages/Register/Register.tsx"
+    },
+    {
+     "path": "/settings",
+     "file": "src/components/Pages/Settings/Settings.tsx"
+    },
+    {
+     "path": "/editor",
+     "file": "src/components/Pages/NewArticle/NewArticle.tsx"
+    },
+    {
+     "path": "/editor/{}",
+     "file": "src/components/Pages/EditArticle/EditArticle.tsx"
+    },
+    {
+     "path": "/profile/{}",
+     "file": "src/components/Pages/ProfilePage/ProfilePage.tsx"
+    },
+    {
+     "path": "/article/{}",
+     "file": "src/components/Pages/ArticlePage/ArticlePage.tsx"
+    },
+    {
+     "path": "/",
+     "file": "src/components/Pages/Home/Home.tsx"
+    }
+   ],
+   "extra": []
+  },
+  "stores": {
+   "tp": 10,
+   "fp": 0,
+   "fn": 0,
+   "recall": 100.0,
+   "precision": 100.0,
+   "missed": [],
+   "extra": []
+  },
+  "imports": {
+   "local": 137,
+   "resolved": 137,
+   "share": 100.0,
+   "unresolved": []
+  },
+  "parse_errors": 0,
+  "seconds": 0.041852757,
+  "broken": {
+   "ast_share": null,
+   "imports_share": null
+  },
+  "facts_bytes": 30891,
+  "runs": [
+   0.041425006,
+   0.041852757,
+   0.065659135
+  ],
+  "resolver_errors": []
+ }
+]

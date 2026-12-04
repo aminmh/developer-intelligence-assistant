@@ -21,7 +21,7 @@ MINIMUM = {"http_calls": 5, "components": 5, "routes": 3}
 NO_VISIBLE_HTTP = {"react"}
 
 
-@pytest.mark.parametrize("sample", SAMPLES)
+@pytest.mark.parametrize("sample", (*SAMPLES, "heldout"))
 def test_gold_sample_is_pinned_and_labelled(sample: str) -> None:
     root = FIXTURES / sample
     repo, commit = (root / "PIN").read_text().split()

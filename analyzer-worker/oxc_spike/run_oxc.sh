@@ -7,8 +7,9 @@
 set -eu
 FIX="$PWD/Python-Service/app/tests/fixtures/oxc_spike"
 mkdir -p "$FIX/out"
-for sample in angular react vue; do
+for sample in ${SAMPLES:-angular react vue}; do
   for src in "$FIX/$sample" "$FIX/broken/$sample"; do
+    [ -d "$src" ] || continue
     name="$sample"
     [ "$src" = "$FIX/broken/$sample" ] && name="broken-$sample"
     docker run --rm --network none --read-only --memory 1g --cpus 2 -v "$src:/src:ro" \

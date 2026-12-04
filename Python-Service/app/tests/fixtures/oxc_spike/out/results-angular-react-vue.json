@@ -74,7 +74,7 @@
    ]
   },
   "parse_errors": 0,
-  "seconds": 0.0277,
+  "seconds": 0.029,
   "broken": {
    "ast_kept": 1,
    "ast_intact": 10,
@@ -83,11 +83,11 @@
    "imports_intact": 69,
    "imports_share": 100.0
   },
-  "facts_bytes": 36734,
+  "facts_bytes": 36731,
   "runs": [
-   0.0269,
-   0.0277,
-   0.0315
+   0.0267,
+   0.029,
+   0.034
   ],
   "resolver_errors": []
  },
@@ -320,7 +320,7 @@
    ]
   },
   "parse_errors": 0,
-  "seconds": 0.046,
+  "seconds": 0.0449,
   "broken": {
    "ast_kept": 0,
    "ast_intact": 4,
@@ -329,11 +329,11 @@
    "imports_intact": 35,
    "imports_share": 91.42857142857143
   },
-  "facts_bytes": 38817,
+  "facts_bytes": 38819,
   "runs": [
-   0.0452,
-   0.046,
-   0.0506
+   0.0449,
+   0.0449,
+   0.0521
   ],
   "resolver_errors": []
  },
@@ -594,7 +594,7 @@
    "unresolved": []
   },
   "parse_errors": 0,
-  "seconds": 0.03,
+  "seconds": 0.0294,
   "broken": {
    "ast_kept": 4,
    "ast_intact": 5,
@@ -603,11 +603,11 @@
    "imports_intact": 38,
    "imports_share": 100.0
   },
-  "facts_bytes": 18717,
+  "facts_bytes": 18721,
   "runs": [
-   0.0298,
-   0.03,
-   0.0317
+   0.0286,
+   0.0294,
+   0.0343
   ],
   "resolver_errors": []
  },

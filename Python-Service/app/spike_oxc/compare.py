@@ -6,7 +6,7 @@ are produced here, in-process, three runs per sample with the median time report
 
     python -m spike_oxc.compare --samples angular,react,vue --oxc-facts tests/fixtures/oxc_spike/out
 
-Prints one row per producer and sample and writes ``results.json`` beside the Oxc facts.
+Prints one row per producer and sample and writes ``results-<samples>.json`` beside the Oxc facts.
 Broken-file yield: facts found in the 10 truncated files as a share of the facts the same
 producer finds in the intact versions of those files (AST facts = HTTP calls, components,
 stores; imports are counted apart because Oxc keeps its module record on a failed parse).
@@ -62,18 +62,21 @@ def compare(samples: list[str], oxc_dir: Path) -> list[dict[str, Any]]:
     rows = []
     for sample in samples:
         gold = json.loads((FIXTURES / sample / "gold.json").read_text())
-        files = _broken_files(sample)
+        # A held-out sample has no broken copies: it measures accuracy only.
+        has_broken = (FIXTURES / "broken" / sample).is_dir()
+        files = _broken_files(sample) if has_broken else set()
         oxc_path, oxc_broken_path = oxc_dir / f"{sample}.json", oxc_dir / f"broken-{sample}.json"
-        if not oxc_path.is_file() or not oxc_broken_path.is_file():
+        if not oxc_path.is_file() or (has_broken and not oxc_broken_path.is_file()):
             raise FileNotFoundError(f"missing Oxc facts for {sample} in {oxc_dir}; run analyzer-worker/oxc_spike/run_oxc.sh")
         producers = {
-            "tree-sitter": (_treesitter(FIXTURES / sample, sample), _treesitter(FIXTURES / "broken" / sample, sample, 1)),
-            "oxc": (json.loads(oxc_path.read_text()), json.loads(oxc_broken_path.read_text())),
+            "tree-sitter": (_treesitter(FIXTURES / sample, sample),
+                            _treesitter(FIXTURES / "broken" / sample, sample, 1) if has_broken else None),
+            "oxc": (json.loads(oxc_path.read_text()), json.loads(oxc_broken_path.read_text()) if has_broken else None),
         }
         for producer, (intact, broken) in producers.items():
             row = score(gold, intact)
             row["producer"] = producer
-            row["broken"] = broken_yield(intact, broken, files)
+            row["broken"] = broken_yield(intact, broken, files) if broken is not None else {"ast_share": None, "imports_share": None}
             row["facts_bytes"] = len(json.dumps(intact))
             row["runs"] = intact.get("runs")
             row["resolver_errors"] = intact.get("resolver_errors", [])
@@ -115,7 +118,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  {row['sample']}/{row['producer']} missed {kind}: {item}")
             for item in row[kind]["extra"]:
                 print(f"  {row['sample']}/{row['producer']} extra  {kind}: {item}")
-    (oxc_dir / "results.json").write_text(json.dumps(rows, indent=1, default=str))
+    samples = sorted({row["sample"] for row in rows})
+    (oxc_dir / f"results-{'-'.join(samples)}.json").write_text(json.dumps(rows, indent=1, default=str))
     return 0
 
 
