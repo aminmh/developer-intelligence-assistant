@@ -320,3 +320,13 @@ def test_routes_predictions_and_test_results(tmp_path, monkeypatch):
     assert client.post(url, json={"junit_xml": "<nope"}).status_code == 422
     assert client.post("/projects/pizza/verifications/ver_missing/test-results",
                        json={"junit_xml": '<testsuite><testcase name="t"/></testsuite>'}).status_code == 404
+
+
+def test_prediction_paths_match_below_the_archive_folder():
+    from regression.predictions import _under
+
+    assert _under("pizza-builder-demo/app/Models/Pizza.php", "app/Models/")
+    assert _under("app/Models/Pizza.php", "app/Models")
+    assert _under("pizza-builder-demo/app/Models/Pizza.php", "app/Models/Pizza.php")
+    assert not _under("app/ModelsLegacy/Old.php", "app/Models/")
+    assert not _under("src/app/Modelsx/A.php", "app/Models")

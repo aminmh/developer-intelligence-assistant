@@ -126,8 +126,11 @@ def partial_from(collections: dict[Any, Any]) -> list[dict[str, Any]]:
         reasons = [gap.get("reason", "") for gap in coverage.get("gaps") or []]
         if not coverage.get("detected_frameworks"):
             reasons.append("No framework plugin was detected for this revision.")
-        rows.append({"capability": name, "status": coverage["status"],
-                     "affects": AFFECTS.get(name, "related evidence is incomplete"), "reasons": reasons})
+        providers = coverage.get("providers") or []
+        # Partly provided: say who provided it, rather than claim the evidence is missing.
+        affects = (f"provided by {', '.join(providers)}; other detected frameworks add nothing" if providers
+                   else AFFECTS.get(name, "related evidence is incomplete"))
+        rows.append({"capability": name, "status": coverage["status"], "affects": affects, "reasons": reasons})
     return rows
 
 

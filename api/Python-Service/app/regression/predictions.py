@@ -16,13 +16,20 @@ MAX_SEEDS = 50  # as inspection.impact_service.MAX_SYMBOLS
 MAX_ROWS = 500
 
 
+def _under(file: str, path: str) -> bool:
+    """``path`` names ``file`` or a folder holding it, also below the archive's top folder
+    (definitions keep ``project/app/...`` where reports say ``app/...``)."""
+    folder = path.rstrip("/")
+    wrapped = "/" + file
+    return file == folder or wrapped.endswith("/" + folder) or ("/" + folder + "/") in wrapped
+
+
 def _seeds_from_paths(project_id: str, revision_id: str, paths: list[str],
                       load: Callable[[str, str], Any]) -> tuple[list[str], bool]:
     """Symbol names defined in the given files or folders, at most ``MAX_SEEDS``."""
     definitions = load(project_id, revision_id).definitions
     prefixes = [p.strip().lstrip("./") for p in paths]
-    names = sorted({d["name"] for d in definitions.values()
-                    if any(d["file"] == p or d["file"].startswith(p.rstrip("/") + "/") for p in prefixes)})
+    names = sorted({d["name"] for d in definitions.values() if any(_under(d["file"], p) for p in prefixes)})
     return names[:MAX_SEEDS], len(names) > MAX_SEEDS
 
 

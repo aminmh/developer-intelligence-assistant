@@ -965,3 +965,16 @@ def test_new_packages_lists_added_runtime_packages(tmp_path):
     report = _run_static("pizza", check["check_id"], store=store, registry=registry, impact=lambda *a: _impact_report(),
                          contracts=Contracts(), upgrades=lambda *_: rows)["report"]
     assert report["new_packages"] == [{"name": "acme/pay", "to": "2.1.0", "ecosystem": "composer"}]
+
+
+def test_partly_provided_capability_names_its_providers():
+    from regression.coverage import partial_from
+
+    class Partly(_Collection):
+        def coverage(self):
+            return {**super().coverage(), "providers": ["laravel"]}
+
+    gap = [{"framework": "vue", "reason": "The vue plugin does not provide code_roles."}]
+    [row] = partial_from({"code_roles": Partly("code_roles", status="partial", gaps=gap, detected=("laravel", "vue"))})
+    assert row["affects"] == "provided by laravel; other detected frameworks add nothing"
+    assert row["reasons"] == ["The vue plugin does not provide code_roles."]
