@@ -116,6 +116,24 @@ def _set(row: dict[str, Any], verdict: str, evidence: dict[str, Any]) -> None:
     row.setdefault("evidence", []).append(evidence)
 
 
+def review_order(symbols: list[dict[str, Any]], routes: list[dict[str, Any]],
+                 impacted: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Triage clauses 5-6: symbols more routes depend on first, then those with more impacted callers.
+
+    The budget then goes to the code most likely to change what users see; ties keep report order.
+    """
+    from collections import Counter
+
+    from regression.coverage import _changed_ends
+
+    changed = {row.get("fqn", "") for row in symbols}
+    reach: Counter[str] = Counter()
+    for route in routes:
+        reach.update(_changed_ends(route.get("fqn", ""), changed, impacted))
+    callers = Counter(row["via"][-1] for row in impacted if row.get("via"))
+    return sorted(symbols, key=lambda row: (-reach[row.get("fqn", "")], -callers[row.get("fqn", "")]))
+
+
 def review(project_id: str, report: dict[str, Any], *, base_definitions: dict[str, dict],
            candidate_definitions: dict[str, dict], base_archive: Callable[[], bytes],
            candidate_archive: Callable[[], bytes], model_call: Callable[..., Any] | None = None,
@@ -124,8 +142,11 @@ def review(project_id: str, report: dict[str, Any], *, base_definitions: dict[st
     """Set a verdict and evidence on every changed symbol in ``report``; returns a summary."""
     model_call = model_call or _default_model_call
     provider = provider or _provider(project_id)
-    symbols = [row for row in report.get("symbols", []) if row.get("verdict") is None]
+    from regression.roles import is_production
+
+    symbols = [row for row in report.get("symbols", []) if row.get("verdict") is None and is_production(row)]
     impacted = report.get("impacted", [])
+    symbols = review_order(symbols, report.get("routes", []), impacted)
     ids = [row.get("canonical_symbol_id") for row in symbols if row.get("canonical_symbol_id")]
     try:
         base_bodies = symbol_bodies(base_archive(), base_definitions, ids)

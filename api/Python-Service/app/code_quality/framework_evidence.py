@@ -139,6 +139,7 @@ def archive_context(archive_data: bytes, files: list[str], archive_sha256: str |
         prefix = context.root.relative_to(Path(root).resolve()).as_posix() if context.root != Path(root).resolve() else ""
         strip = prefix + "/" if prefix and prefix != "." else ""
         context.archive_files = frozenset(name[len(strip):] for name in names if name.startswith(strip))
+        context.root_prefix = strip
         yield context
 
 

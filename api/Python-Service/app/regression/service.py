@@ -13,6 +13,7 @@ import logging
 from typing import Any, Callable
 
 from regression.model import NOT_COVERED, new_report
+from regression.roles import assign_roles
 from regression.store import RegressionStore
 
 logger = logging.getLogger(__name__)
@@ -171,8 +172,9 @@ def _load_revision(project_id: str, revision_id: str) -> Any:
         raise RegressionUnavailable(str(exc)) from exc
 
 
-def _revision_evidence(project_id: str, revision: Any) -> tuple[dict[Any, Any], dict[str, str]]:
-    """Capability collections for coverage and the checklist, plus plain project files, on one revision."""
+def _revision_evidence(project_id: str, revision: Any) -> tuple[dict[Any, Any], dict[str, str], str]:
+    """Capability collections for roles, coverage and the checklist, plain project files, and the
+    application root's folder inside the archive, on one revision."""
     import io
     import zipfile
 
@@ -184,9 +186,11 @@ def _revision_evidence(project_id: str, revision: Any) -> tuple[dict[Any, Any], 
     with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
         names = [info.filename for info in bundle.infolist() if not info.is_dir()]
     with archive_context(archive, names) as context:
-        collections = collect_capabilities(context, {Capability.TEST_CONVENTIONS, Capability.RUN_HINTS})
+        collections = collect_capabilities(context, {Capability.TEST_CONVENTIONS, Capability.RUN_HINTS,
+                                                     Capability.CODE_ROLES})
         files = {name: text for name in NEUTRAL_FILES if (text := context.read_text(name)) is not None}
-    return collections, files
+        prefix = getattr(context, "root_prefix", "")
+    return collections, files, prefix
 
 
 MAX_UPGRADE_LOOKUPS = 6
@@ -259,6 +263,18 @@ def _review(project_id: str, report: dict[str, Any], base: Any, candidate: Any) 
                   base_archive=base.archive_loader, candidate_archive=candidate.archive_loader)
 
 
+def _unpack_evidence(result: tuple) -> tuple[dict[Any, Any], dict[str, str], str]:
+    """Evidence callables return ``(collections, files)`` or ``(collections, files, root_prefix)``."""
+    collections, files, *rest = result
+    return collections, files, rest[0] if rest else ""
+
+
+def _records(collections: dict[Any, Any], capability: str) -> list[Any]:
+    from agent.core.capability import Capability
+
+    return getattr(collections.get(Capability(capability)), "records", []) or []
+
+
 def finish_static(report: dict[str, Any], collections: dict[Any, Any], files: dict[str, str]) -> None:
     """Coverage, partial evidence, tier and checklist once symbols carry verdicts (clauses 6-9)."""
     from agent.core.capability import Capability
@@ -291,6 +307,14 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
         static_evidence(project_id, base_id, candidate_id, report, impact=impact)
         report["contract_changes"] = contract_changes(project_id, base_id, candidate_id, contracts)
         base, candidate = revisions(project_id, base_id), revisions(project_id, candidate_id)
+        try:
+            collections, files, prefix = _unpack_evidence(evidence(project_id, candidate))
+        except Exception as exc:  # noqa: BLE001 — coverage still runs; the gap is stated
+            logger.warning("regression_evidence_failed error_type=%s", type(exc).__name__)
+            collections, files, prefix = {}, {}, ""
+            report["notes"].append("Tests and run hints could not be read from the candidate revision.")
+        # Roles before review: test and migration code must not spend the review budget (triage clauses 1-3).
+        assign_roles(report, _records(collections, "code_roles"), prefix)
         if report["coverage"] != "unavailable":
             report["review"] = reviewer(project_id, report, base, candidate)
         try:
@@ -305,12 +329,6 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
         except Exception as exc:  # noqa: BLE001 — the rest of the report stands; the gap is stated
             logger.warning("regression_rule_scan_failed error_type=%s", type(exc).__name__)
             report["static_rule_changes"] = {"state": "unavailable", "reason": "The Semgrep diff scan could not run."}
-        try:
-            collections, files = evidence(project_id, candidate)
-        except Exception as exc:  # noqa: BLE001 — coverage still runs; the gap is stated
-            logger.warning("regression_evidence_failed error_type=%s", type(exc).__name__)
-            collections, files = {}, {}
-            report["notes"].append("Tests and run hints could not be read from the candidate revision.")
         finish_static(report, collections, files)
     except (RegressionRequestError, RegressionUnavailable) as exc:
         return store.save(project_id, check_id, state="failed", error=str(exc))

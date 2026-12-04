@@ -140,6 +140,20 @@ class RunHintRecord:
     file: str = ""                     # where the hint comes from, relative to the revision root
     line: int | None = None
 
+@dataclass(frozen=True)
+class CodeRoleRecord:
+    """Capability ``code_roles``: files under ``pattern`` hold code that is not production code.
+
+    Production is the default role and is never recorded, so a missing record can only make the
+    regression check stricter (@.archcore/regression/regression-verdicts-cover-production-code-only.adr.md).
+    """
+
+    framework: str
+    role: str                          # "test" | "migration" | "generated"
+    pattern: str                       # a directory ending in "/", or an fnmatch glob, relative to the revision root
+    source: str = ""                   # the file the record was read from
+    line: int | None = None
+
 
 @dataclass(frozen=True)
 class ParamHintRecord:

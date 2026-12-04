@@ -511,3 +511,310 @@ def test_package_upgrades_in_the_saved_report(tmp_path):
                          contracts=Contracts(), upgrades=broken)
     assert failed["state"] == "done" and failed["report"]["package_changes"] == []
     assert "Locked package versions could not be compared between the two revisions." in failed["report"]["notes"]
+
+
+# --- Triage T1: code roles (@.archcore/regression/regression-report-triage.spec.md 1-2, F1) ----------
+
+def _composer_project(root, composer, files=()):
+    import json
+
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "composer.json").write_text(json.dumps(composer))
+    for name, text in files:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+
+PHPUNIT_XML = """<?xml version="1.0"?>
+<phpunit>
+  <testsuites>
+    <testsuite name="Unit"><directory>./tests/Unit</directory></testsuite>
+    <testsuite name="Extra"><directory suffix="Test.php">spec</directory><file>./checks/SmokeTest.php</file></testsuite>
+  </testsuites>
+  <source><include><directory>src</directory></include></source>
+</phpunit>
+"""
+
+
+def test_code_roles_symfony_reads_autoload_dev_phpunit_and_migrations(tmp_path):
+    from agent.core.revision import RevisionContext
+    from agent.plugins.frameworks.symfony.code_roles import provide_code_roles
+
+    _composer_project(tmp_path, {"require": {"symfony/framework-bundle": "6.3.*"},
+                                 "autoload": {"psr-4": {"App\\": "src/"}},
+                                 "autoload-dev": {"psr-4": {"App\\Tests\\": "tests/"}}},
+                      [("phpunit.xml.dist", PHPUNIT_XML),
+                       ("config/packages/doctrine_migrations.yaml",
+                        "doctrine_migrations:\n  migrations_paths:\n    'DoctrineMigrations': '%kernel.project_dir%/migrations'\n"),
+                       ("migrations/2023/Version1.php", "<?php"), ("src/Kernel.php", "<?php")])
+    records = provide_code_roles(RevisionContext.from_directory(tmp_path))
+    roles = {(r.role, r.pattern) for r in records}
+    assert roles == {("test", "tests/"), ("test", "tests/Unit/"), ("test", "spec/"), ("test", "checks/SmokeTest.php"),
+                     ("migration", "migrations/")}
+    # PHPUnit's <source> lists production code and must never become a test role.
+    assert not any(r.pattern == "src/" for r in records)
+    migration = next(r for r in records if r.role == "migration")
+    assert migration.source == "config/packages/doctrine_migrations.yaml" and migration.line == 3
+
+
+def test_code_roles_symfony_default_migrations_dir_and_laravel(tmp_path):
+    from agent.core.revision import RevisionContext
+    from agent.plugins.frameworks.laravel.code_roles import provide_code_roles as laravel
+    from agent.plugins.frameworks.symfony.code_roles import provide_code_roles as symfony
+
+    sf = tmp_path / "sf"
+    _composer_project(sf, {"require": {"doctrine/orm": "*"}}, [("migrations/Version1.php", "<?php")])
+    assert [(r.role, r.pattern, r.source) for r in symfony(RevisionContext.from_directory(sf))] == [
+        ("migration", "migrations/", "DoctrineMigrationsBundle default")]
+    lv = tmp_path / "lv"
+    _composer_project(lv, {"autoload-dev": {"psr-4": {"Tests\\": "tests/"}}},
+                      [("database/migrations/0001_create.php", "<?php"), ("phpunit.xml", "<phpunit/>")])
+    assert {(r.role, r.pattern) for r in laravel(RevisionContext.from_directory(lv))} == {
+        ("test", "tests/"), ("migration", "database/migrations/")}
+
+
+def test_code_roles_registry_collects_from_the_detected_plugin(tmp_path):
+    from agent import default_registry
+    from agent.core.capability import Capability
+    from agent.core.revision import RevisionContext
+
+    _composer_project(tmp_path, {"require": {"symfony/framework-bundle": "6.3.*"},
+                                 "autoload-dev": {"psr-4": {"App\\Tests\\": "tests/"}}})
+    collection = default_registry().collect(Capability.CODE_ROLES, RevisionContext.from_directory(tmp_path))
+    assert collection.status == "complete"
+    assert [(r.role, r.pattern) for r in collection.records] == [("test", "tests/")]
+
+
+def test_code_roles_role_for_longest_match_prefix_and_default():
+    from agent.core.records import CodeRoleRecord
+    from regression.roles import role_for
+
+    records = [CodeRoleRecord("symfony", "test", "tests/", "composer.json", 7),
+               CodeRoleRecord("symfony", "generated", "tests/Fixtures/", "x.yaml"),
+               CodeRoleRecord("symfony", "migration", "db/*.sql", "y.yaml")]
+    assert role_for("tests/Unit/AuthTest.php", records) == ("test", "tests/ (composer.json:7)")
+    assert role_for("tests/Fixtures/Big.php", records)[0] == "generated"  # longest pattern wins
+    assert role_for("db/001.sql", records)[0] == "migration"
+    assert role_for("app/tests/AuthTest.php", records, prefix="app/")[0] == "test"
+    assert role_for("src/tests/Helper.php", records) == ("production", "")  # only the root's tests/ is test code
+    assert role_for("src/Kernel.php", []) == ("production", "")
+
+
+def test_code_roles_missing_provider_is_partial():
+    from regression.coverage import partial_from
+
+    rows = partial_from({"code_roles": _Collection("code_roles", status="unavailable", detected=())})
+    assert rows[0]["capability"] == "code_roles" and "counts as production" in rows[0]["affects"]
+
+
+# --- Triage T2: non-production code is left out of verdicts (clause 3) ------------------------------
+
+def _mixed_impact_report(coverage="complete"):
+    report = _impact_report(coverage)
+
+    def changed(fqn, path, change="modified"):
+        return {"symbol_id": fqn, "canonical_symbol_id": fqn, "fqn": fqn, "kind": "method", "language": "php",
+                "path": path, "line": 12, "change": change, "revision_id": "rev_b"}
+
+    report["changed"] += [changed("Tests\\RepoTest::testFind", "tests/Unit/RepoTest.php"),
+                          changed("DoctrineMigrations\\Version1::getDescription", "migrations/2023/Version1.php"),
+                          changed("DoctrineMigrations\\Version2::up", "migrations/2023/Version2.php", "removed")]
+    return report
+
+
+def _role_collections():
+    from agent.core.capability import Capability
+    from agent.core.records import CodeRoleRecord
+
+    return {Capability.CODE_ROLES: _Collection("code_roles", [
+        CodeRoleRecord("symfony", "test", "tests/", "composer.json", 9),
+        CodeRoleRecord("symfony", "migration", "migrations/", "config/packages/doctrine_migrations.yaml", 3)])}
+
+
+def test_code_roles_classify_and_exclude(tmp_path, monkeypatch):
+    import json
+
+    import regression.equivalence as eq
+
+    store = RegressionStore(tmp_path / "r.sqlite")
+    registry = Registry()
+    check = create_check("pizza", "rev_a", "rev_b", store=store, registry=registry)
+    seen = []
+    bodies = {sid: {"path": "x.php", "line": 1, "body": "a", "truncated": False}
+              for sid in ("s-find", "Tests\\RepoTest::testFind", "DoctrineMigrations\\Version1::getDescription")}
+    monkeypatch.setattr(eq, "symbol_bodies", lambda *_a, **_k: bodies)
+
+    def model(prompt, **_):
+        seen.append(json.loads(prompt)["symbol"])
+        return '{"verdict": "different", "reasons": []}', "m", "local"
+
+    def reviewer(project_id, report, *_):
+        return eq.review(project_id, report, base_definitions={}, candidate_definitions={}, base_archive=lambda: b"",
+                         candidate_archive=lambda: b"", model_call=model, provider="local")
+
+    result = _run_static("pizza", check["check_id"], store=store, registry=registry,
+                         impact=lambda *a: _mixed_impact_report(), contracts=Contracts(), reviewer=reviewer,
+                         evidence=lambda *a: (_role_collections(), {}, ""))
+    report = result["report"]
+    by_fqn = {row["fqn"]: row for row in report["symbols"]}
+    # Clause 1: each symbol carries its role and the record that set it; clause 2: unmatched is production.
+    assert by_fqn["App\\Repo::find"]["role"] == "production"
+    assert by_fqn["Tests\\RepoTest::testFind"]["role"] == "test"
+    assert by_fqn["Tests\\RepoTest::testFind"]["role_source"] == "tests/ (composer.json:9)"
+    assert by_fqn["DoctrineMigrations\\Version2::up"]["role"] == "migration"
+    assert report["roles"] == {"production": 1, "test": 1, "migration": 2, "generated": 0}
+    # Clause 3: only production code is reviewed, counted or listed as uncovered.
+    assert seen == ["App\\Repo::find"]
+    for fqn in ("Tests\\RepoTest::testFind", "DoctrineMigrations\\Version1::getDescription",
+                "DoctrineMigrations\\Version2::up"):
+        assert by_fqn[fqn]["verdict"] is None and by_fqn[fqn]["evidence"][0]["kind"] == "role"
+    assert {u["name"] for u in report["uncovered"] if u["kind"] == "symbol"} == {"App\\Repo::find"}
+    assert sum(verdict_counts(report).values()) == 2  # the route and App\Repo::find
+
+
+def test_code_roles_unavailable_impact_marks_only_production_not_covered(tmp_path):
+    store = RegressionStore(tmp_path / "r.sqlite")
+    registry = Registry()
+    check = create_check("pizza", "rev_a", "rev_b", store=store, registry=registry)
+    result = _run_static("pizza", check["check_id"], store=store, registry=registry,
+                         impact=lambda *a: _mixed_impact_report("unavailable"), contracts=Contracts(),
+                         evidence=lambda *a: (_role_collections(), {}))  # two-item evidence still works
+    verdicts = {row["fqn"]: row["verdict"] for row in result["report"]["symbols"]}
+    assert verdicts["App\\Repo::find"] == NOT_COVERED
+    assert verdicts["Tests\\RepoTest::testFind"] is None
+
+
+# --- Triage T4-T5: summary, attention and paged rows (clauses 7-12, F2-F3) ----------------------------
+
+def _triage_report():
+    from regression.model import new_report
+
+    report = new_report("rc_1", "pizza", "rev_a", "rev_b")
+
+    def symbol(fqn, path, verdict, role="production", change="modified", evidence=(), coverage=()):
+        return {"fqn": fqn, "path": path, "line": 5, "change": change, "verdict": verdict, "role": role,
+                "evidence": list(evidence), "coverage": list(coverage)}
+
+    report["symbols"] = [
+        symbol("App\\Pay::charge", "src/Pay.php", "suspected_regression", evidence=[{"kind": "equivalence"}]),
+        symbol("App\\Pay::legacy", "src/Pay.php", "suspected_regression", change="removed",
+               evidence=[{"kind": "static", "reason": "removed while still called"}]),
+        symbol("App\\Cart::add", "src/Cart.php", "unchanged", coverage=["test"]),
+        *[symbol(f"App\\Gen::m{i}", f"src/Gen{i:03}.php", "not_covered") for i in range(120)],
+        symbol("Tests\\PayTest::testCharge", "tests/PayTest.php", None, role="test"),
+        symbol("DoctrineMigrations\\V1::getDescription", "migrations/V1.php", None, role="migration"),
+    ]
+    report["roles"] = {"production": 123, "test": 1, "migration": 1, "generated": 0}
+    report["routes"] = [
+        {"method": "POST", "path": "/pay", "handler_path": "src/PayController.php", "handler_line": 9,
+         "verdict": "suspected_regression", "coverage": [],
+         "replay": {"probes": 2, "differing": 1, "differences": []}},
+        {"method": "GET", "path": "/cart", "handler_path": "src/CartController.php", "handler_line": 4,
+         "verdict": "unchanged", "coverage": ["test", "runtime"]},
+    ]
+    report["contract_changes"] = [{"severity": "breaking", "code": "x", "operation": "POST /pay", "message": "amount removed"},
+                                  {"severity": "safe", "code": "y", "operation": "GET /a", "message": "added"}]
+    report["static_rule_changes"] = {"state": "done", "counts": {"introduced": 2, "fixed": 1, "unchanged": 0},
+                                     "introduced": [{"rule": "sqli", "severity": "ERROR", "file": "src/Pay.php", "line": 3,
+                                                     "message": "SQL injection"},
+                                                    {"rule": "style", "severity": "WARNING", "file": "src/A.php", "line": 1,
+                                                     "message": "Style"}],
+                                     "fixed": [{"rule": "old", "severity": "ERROR", "file": "src/B.php", "line": 2,
+                                                "message": "Fixed"}]}
+    report["package_changes"] = [{"name": "symfony/http-kernel", "from": "6.3.0", "to": "7.0.0", "change": "major", "dev": False},
+                                 {"name": "phpunit/phpunit", "from": "9.0", "to": "10.0", "change": "major", "dev": True},
+                                 {"name": "a/b", "from": "1.0.0", "to": "1.0.1", "change": "patch", "dev": False}]
+    report["review"] = {"reviewed": 15, "skipped": 100, "reason": "budget"}
+    report["impact"] = {"truncated": True, "coverage": "partial", "coverage_reasons": ["limit_nodes", "lsp_partial"]}
+    report["coverage"] = "partial"
+    report["uncovered"] = [{"kind": "route", "name": "POST /pay"}, {"kind": "symbol", "name": "App\\Gen::m0"}]
+    return report
+
+
+def test_summary_attention_and_review_counts(monkeypatch):
+    from regression import summary as triage
+
+    report = _triage_report()
+    summary = triage.build_summary(report)
+    # Clause 8: confirmed evidence first, then static facts, model judgments and runtime upgrades; dev packages never.
+    assert [item["kind"] for item in summary["attention"]] == [
+        "replay_difference", "breaking_contract", "rule_error", "removed_while_called", "suspected_regression",
+        "package_upgrade"]
+    assert summary["attention"][3]["title"] == "App\\Pay::legacy" and summary["attention"][3]["section"] == "symbols"
+    assert not any("phpunit" in item["title"] for item in summary["attention"])
+    # Clause 10: reviewed against the modified production symbols the reviewer could have taken.
+    assert summary["review"] == {"reviewed": 15, "eligible": 122, "skipped": 100, "reason": "budget"}
+    assert summary["impact"]["reasons"][0].startswith("The impact walk stopped at its node limit")
+    assert summary["sections"]["symbols"] == 123 and summary["sections"]["support"] == 2
+    assert summary["counts"]["suspected_regression"] == 3  # the route and two production symbols
+    assert summary["size_warning"] is None and summary["roles_known"] and summary["notes"] == []
+    # Clause 9: at most MAX_ATTENTION items, with the total.
+    monkeypatch.setattr(triage, "MAX_ATTENTION", 2)
+    capped = triage.build_summary(report)
+    assert len(capped["attention"]) == 2 and capped["attention_total"] == 6
+    # Clause 11: a large change carries a warning.
+    monkeypatch.setattr(triage, "SIZE_WARNING_SYMBOLS", 100)
+    assert "closer base revision" in triage.build_summary(report)["size_warning"]
+    # Clause 7: the head has no row arrays and no rule finding lists.
+    head = triage.check_head(report)
+    assert not set(triage.ROW_KEYS) & set(head) and "introduced" not in head["static_rule_changes"]
+    assert head["static_rule_changes"]["counts"]["introduced"] == 2
+
+
+def test_summary_attention_and_review_counts_old_reports_count_everything_as_production():
+    from regression.summary import build_summary
+
+    report = _triage_report()
+    del report["roles"]
+    for row in report["symbols"]:
+        row.pop("role")
+    summary = build_summary(report)
+    assert not summary["roles_known"] and summary["roles"]["production"] == len(report["symbols"])
+    assert "run it again" in summary["notes"][0]
+
+
+def test_rows_paged_and_filtered():
+    import pytest as _pytest
+
+    from regression.summary import RowsRequestError, rows
+
+    report = _triage_report()
+    first = rows(report, "symbols", limit=100)
+    assert first["total"] == 123 and len(first["rows"]) == 100
+    assert first["rows"][0]["fqn"].startswith("App\\Pay::")  # worst verdict first
+    assert first["roles"] == {"production": 123, "test": 1, "migration": 1}
+    assert len(rows(report, "symbols", offset=100, limit=100)["rows"]) == 23
+    assert rows(report, "symbols", role="test")["rows"][0]["fqn"] == "Tests\\PayTest::testCharge"
+    assert rows(report, "symbols", role="all")["total"] == 125
+    unchanged = rows(report, "symbols", verdict="unchanged")
+    assert [r["fqn"] for r in unchanged["rows"]] == ["App\\Cart::add"]
+    assert unchanged["counts"] == {"suspected_regression": 2, "unchanged": 1, "not_covered": 120}
+    assert rows(report, "symbols", coverage="test")["total"] == 1
+    assert rows(report, "symbols", q="GEN01")["total"] == 10  # case-insensitive, name or path: Gen010-Gen019
+    by_path = rows(report, "symbols", sort="path", limit=3)["rows"]
+    assert [r["path"] for r in by_path] == ["src/Cart.php", "src/Gen000.php", "src/Gen001.php"]
+    assert rows(report, "routes", coverage="none")["rows"][0]["path"] == "/pay"
+    assert [r["state"] for r in rows(report, "rules")["rows"]] == ["introduced", "introduced", "fixed"]
+    assert rows(report, "rules", verdict="fixed")["total"] == 1
+    assert [r["name"] for r in rows(report, "packages")["rows"]] == ["symfony/http-kernel", "a/b", "phpunit/phpunit"]
+    # Failure clause 2.
+    for bad in ({"section": "uncovered"}, {"section": "routes", "limit": 101}, {"section": "routes", "role": "x"},
+                {"section": "routes", "offset": -1}, {"section": "routes", "sort": "name"}):
+        with _pytest.raises(RowsRequestError):
+            rows(report, **bad)
+
+
+def test_rows_paged_and_filtered_over_http(client):
+    http_client, store, _calls = client
+    check = store.create("pizza", "rev_a", "rev_b")
+    store.save("pizza", check["check_id"], state="done", report=_triage_report())
+    base = f"/projects/pizza/regression-checks/{check['check_id']}"
+    read = http_client.get(base, headers=HEADERS).json()
+    assert "symbols" not in read["report"] and read["summary"]["attention_total"] == 6
+    page = http_client.get(f"{base}/rows", headers=HEADERS, params={"section": "symbols", "limit": 10, "offset": 10})
+    assert page.status_code == 200 and page.json()["total"] == 123 and len(page.json()["rows"]) == 10
+    assert http_client.get(f"{base}/rows", headers=HEADERS, params={"section": "nope"}).status_code == 422
+    assert http_client.get(f"{base}/rows", headers=HEADERS, params={"section": "routes", "limit": 500}).status_code == 422
+    assert http_client.get(f"/projects/pizza/regression-checks/rc_missing/rows", headers=HEADERS,
+                           params={"section": "routes"}).status_code == 404

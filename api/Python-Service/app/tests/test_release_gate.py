@@ -62,6 +62,17 @@ def _by(findings, category, key):
     return [f for f in findings if f["category"] == category and key in f["summary"]]
 
 
+def test_gate_skips_non_production_symbols():
+    """Triage clause 4: test, migration and generated code never becomes a release finding."""
+    report = _report()
+    report["symbols"].append({"fqn": "DoctrineMigrations\\Version1::getDescription", "path": "migrations/Version1.php",
+                              "line": 12, "change": "modified", "role": "migration", "verdict": SUSPECTED_REGRESSION,
+                              "sentry_errors": {"issues": 1, "events": 1, "last_seen": None, "issue_ids": ["1"]}})
+    findings = findings_from_report(report)
+    assert not [f for f in findings if "DoctrineMigrations" in f["summary"]]
+    assert _by(findings, "equivalence", "App\\Order::total")  # rows without a role still count as production
+
+
 def test_finding_effects_by_source():
     findings = findings_from_report(_report())
 

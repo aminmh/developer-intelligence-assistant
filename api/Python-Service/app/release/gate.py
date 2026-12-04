@@ -113,7 +113,10 @@ def _routes(check_id: str, report: dict[str, Any]) -> list[dict[str, Any]]:
 def _symbols(check_id: str, report: dict[str, Any]) -> list[dict[str, Any]]:
     out = []
     seen_sentry: set[str] = set()
-    for row in [*(report.get("symbols") or []), *(report.get("impacted") or [])]:
+    from regression.roles import production_symbols
+
+    # Test, migration and generated code never block a release (triage clause 4).
+    for row in [*production_symbols(report), *(report.get("impacted") or [])]:
         fqn, where = row.get("fqn", ""), {"path": row.get("path"), "line": row.get("line")}
         if row.get("verdict") == SUSPECTED_REGRESSION:
             reasons = [e for e in row.get("evidence") or [] if e.get("kind") in ("equivalence", "static")]

@@ -72,14 +72,39 @@ def list_regression_checks(project_id: str, request: Request) -> dict[str, Any]:
     return {"checks": [_summary(check) for check in _store().list(project_id)]}
 
 
-@router.get("/projects/{project_id}/regression-checks/{check_id}", summary="Read one regression check and its report")
+@router.get("/projects/{project_id}/regression-checks/{check_id}",
+            summary="Read one regression check: its summary and report without row arrays")
 def get_regression_check(project_id: str, check_id: str, request: Request) -> dict[str, Any]:
+    """Triage clause 7: rows come from ``/rows`` a page at a time; the stored report stays complete."""
+    from regression.summary import build_summary, check_head
+
     _authorize(request, project_id)
     try:
         check = _store().get(project_id, check_id)
     except CheckNotFound as exc:
         raise HTTPException(404, str(exc)) from exc
-    return {**_summary(check), "report": check["report"]}
+    report = check["report"]
+    return {**_summary(check), "report": check_head(report), "summary": build_summary(report)}
+
+
+@router.get("/projects/{project_id}/regression-checks/{check_id}/rows",
+            summary="Read one page of a regression report section, filtered")
+def get_regression_rows(project_id: str, check_id: str, request: Request, section: str, verdict: str | None = None,
+                        role: str | None = None, coverage: str | None = None, q: str | None = None,
+                        sort: str = "severity", offset: int = 0, limit: int = 50) -> dict[str, Any]:
+    """Triage clause 12 and failure clause 2: at most 100 rows per page, with the filtered total."""
+    from regression.summary import RowsRequestError, rows
+
+    _authorize(request, project_id)
+    try:
+        check = _store().get(project_id, check_id)
+    except CheckNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    try:
+        return rows(check["report"], section, verdict=verdict, role=role, coverage=coverage, q=q, sort=sort,
+                    offset=offset, limit=limit)
+    except RowsRequestError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.delete("/projects/{project_id}/regression-checks/{check_id}", status_code=204, response_class=Response,

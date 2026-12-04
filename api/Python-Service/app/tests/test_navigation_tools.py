@@ -433,6 +433,30 @@ def test_regression_check_cites(tmp_path):
     assert definition.effect == "read_only" and "code_refactor" in definition.workflows
 
 
+def test_regression_check_skips_non_production_and_lists_worst_first(tmp_path):
+    """Triage clause 4: the tool leaves test and migration code out and reports the role counts."""
+    from agent_tools.regression import regression_check
+    from agent_tools.types import ToolContext
+    from regression.store import RegressionStore
+
+    store = RegressionStore(tmp_path / "r.sqlite")
+    context = ToolContext(workflow="chat", project_id="pizza", revision_id="rev_b")
+    check = store.create("pizza", "rev_a", "rev_b")
+    report = store.get("pizza", check["check_id"])["report"]
+    report["symbols"] = [
+        {"fqn": "App\\A::ok", "path": "src/A.php", "line": 1, "change": "modified", "verdict": "unchanged",
+         "role": "production", "evidence": []},
+        {"fqn": "Tests\\ATest::testOk", "path": "tests/ATest.php", "line": 1, "change": "modified", "verdict": None,
+         "role": "test", "evidence": [{"kind": "role", "reason": "test code"}]},
+        {"fqn": "App\\B::bad", "path": "src/B.php", "line": 2, "change": "modified", "verdict": "suspected_regression",
+         "role": "production", "evidence": []}]
+    report["roles"] = {"production": 2, "test": 1, "migration": 0, "generated": 0}
+    store.save("pizza", check["check_id"], state="done", report=report)
+    out = regression_check({"base_revision_id": "rev_a"}, context, store=store)
+    assert [item["symbol"] for item in out["items"]] == ["App\\B::bad", "App\\A::ok"]
+    assert out["roles"]["test"] == 1 and sum(out["counts"].values()) == 2
+
+
 def test_regression_check_needs_a_revision_and_base(tmp_path):
     import pytest as _pytest
 

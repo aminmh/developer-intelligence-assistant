@@ -117,6 +117,7 @@ class LaravelFrameworkPlugin(FrameworkPlugin):
         Capability.TRANSLATIONS,
         Capability.TEMPLATES,
         Capability.RUN_HINTS,
+        Capability.CODE_ROLES,
         Capability.PROBE_HINTS,
         Capability.CHARACTERIZATION_TESTS,
         Capability.DOC_SOURCES,
@@ -507,6 +508,10 @@ class LaravelFrameworkPlugin(FrameworkPlugin):
             from agent.plugins.frameworks.laravel.probe_hints import provide_probe_hints
 
             return provide_probe_hints(context)
+        if capability == Capability.CODE_ROLES:  # composer.json, PHPUnit and migration configuration, no PHP facts
+            from agent.plugins.frameworks.laravel.code_roles import provide_code_roles
+
+            return provide_code_roles(context)
         if capability == Capability.RUN_HINTS:  # configuration files, no PHP facts
             from agent.plugins.frameworks.laravel.run_hints import provide_run_hints
 

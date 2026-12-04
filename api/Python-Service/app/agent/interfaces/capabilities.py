@@ -14,6 +14,7 @@ from typing import Any, Protocol, runtime_checkable
 from agent.core.capability import Capability
 from agent.core.records import (
     AccessRuleRecord,
+    CodeRoleRecord,
     ConfigRiskRecord,
     DocSourceRecord,
     GuardRecord,
@@ -41,6 +42,7 @@ RECORD_TYPES: dict[Capability, tuple[type, ...]] = {
     Capability.RUN_HINTS: (RunHintRecord,),
     Capability.PROBE_HINTS: (ParamHintRecord,),
     Capability.CHARACTERIZATION_TESTS: (TestTemplateRecord,),
+    Capability.CODE_ROLES: (CodeRoleRecord,),
     Capability.INSTALLED_PACKAGES: (PackageRecord,),
     Capability.DOC_SOURCES: (DocSourceRecord,),
 }

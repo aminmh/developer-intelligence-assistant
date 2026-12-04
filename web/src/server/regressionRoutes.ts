@@ -70,6 +70,19 @@ export function registerRegressionRoutes(app: Express, deps: RegressionDependenc
     return forward(res, user, checksPath(req.params.projectId, req.params.checkId), 'The regression check is unavailable.');
   });
 
+  // One page of a report section (@.archcore/regression/regression-report-triage.spec.md clause 12).
+  const ROW_PARAMS = ['section', 'verdict', 'role', 'coverage', 'q', 'sort', 'offset', 'limit'];
+  app.get('/api/regression/projects/:projectId/checks/:checkId/rows', async (req, res) => {
+    const user = access(res, req.params.projectId, false); if (!user) return;
+    const query = new URLSearchParams();
+    for (const key of ROW_PARAMS) {
+      const value = req.query[key];
+      if (typeof value === 'string' && value) query.set(key, value.slice(0, 200));
+    }
+    return forward(res, user, `${checksPath(req.params.projectId, req.params.checkId)}/rows?${query}`,
+      'The regression report rows are unavailable.');
+  });
+
   app.delete('/api/regression/projects/:projectId/checks/:checkId', async (req, res) => {
     const user = access(res, req.params.projectId, true); if (!user) return;
     return forward(res, user, checksPath(req.params.projectId, req.params.checkId), 'The regression check could not be deleted.',

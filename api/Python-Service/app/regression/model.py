@@ -42,9 +42,10 @@ def new_report(check_id: str, project_id: str, base_revision_id: str, candidate_
 
 
 def verdict_counts(report: dict[str, Any]) -> dict[str, int]:
-    """How many routes and symbols carry each verdict."""
+    """How many routes and production symbols carry each verdict (triage clause 3)."""
     counts = {verdict: 0 for verdict in VERDICTS}
-    for row in [*report.get("routes", []), *report.get("symbols", [])]:
+    symbols = [row for row in report.get("symbols", []) if row.get("role", "production") == "production"]
+    for row in [*report.get("routes", []), *symbols]:
         verdict = row.get("verdict")
         if verdict in counts:
             counts[verdict] += 1

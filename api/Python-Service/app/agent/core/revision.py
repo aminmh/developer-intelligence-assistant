@@ -52,6 +52,8 @@ class RevisionContext:
     # Every file name in the revision (relative to ``root``), including files not extracted here;
     # empty when unknown. Existence checks use it; contents are only ever read from ``files``.
     archive_files: frozenset[str] = frozenset()
+    # The application root's folder inside the archive ("app/"), empty when it is the archive root.
+    root_prefix: str = ""
     _facts_loader: Callable[[str], Any] | None = None
     _facts: dict[str, Any] = field(default_factory=dict)
 

@@ -110,3 +110,31 @@ def test_missing_source_is_not_covered():
            base_archive=lambda: b"not a zip", candidate_archive=lambda: _zip(CAND_SRC),
            model_call=Model({}), provider="local")
     assert {row["verdict"] for row in report["symbols"]} == {NOT_COVERED}
+
+
+# --- @.archcore/regression/regression-report-triage.spec.md clauses 5-6 ---------------------------------
+
+def test_review_order_prefers_route_reach():
+    """With room for one review, the budget goes to the symbol a route depends on, not the first in the list."""
+    report = _report()
+    report["routes"] = [{"method": "GET", "path": "/totals", "fqn": "views.totals"}]
+    report["impacted"].append({"fqn": "views.totals", "path": "app/views.py", "line": 20, "depth": 1,
+                               "via": ["views.totals", "repo.total"]})
+    model = Model({"repo.total": {"verdict": "same", "reasons": []}})
+    review("proj", report, base_definitions=BASE_DEFS, candidate_definitions=CAND_DEFS,
+           base_archive=lambda: _zip(BASE_SRC), candidate_archive=lambda: _zip(CAND_SRC),
+           model_call=model, provider="local", max_reviewed=1)
+    rows = {row["fqn"]: row for row in report["symbols"]}
+    assert [prompt["symbol"] for prompt, _ in model.prompts] == ["repo.total"]
+    assert rows["repo.total"]["verdict"] == UNCHANGED
+    assert rows["repo.find"]["evidence"][0]["reason"] == "budget"
+
+
+def test_review_order_ties_on_reach_break_by_impacted_callers():
+    from regression.equivalence import review_order
+
+    symbols = [{"fqn": "a"}, {"fqn": "b"}, {"fqn": "c"}]
+    impacted = [{"fqn": "x", "via": ["x", "b"]}, {"fqn": "y", "via": ["y", "b"]}, {"fqn": "z", "via": ["z", "c"]}]
+    assert [row["fqn"] for row in review_order(symbols, [], impacted)] == ["b", "c", "a"]
+    routes = [{"fqn": "a"}]  # a route handled by "a" itself outranks any caller count
+    assert [row["fqn"] for row in review_order(symbols, routes, impacted)] == ["a", "b", "c"]

@@ -22,6 +22,7 @@ AFFECTS = {
     "route_analysis": "routes handled by changed code may be missing",
     "test_conventions": "tests that reach changed routes are not counted as coverage",
     "run_hints": "the baseline checklist has no framework-specific steps",
+    "code_roles": "test and migration code cannot be told apart, so every changed symbol counts as production",
 }
 
 # Plain files any project may have; read as data for the baseline checklist (clause 9).
@@ -73,7 +74,9 @@ def apply_coverage(report: dict[str, Any], *, tests: list[Any] | None = None,
     recompute = tests is not None
     tests = tests or []
     replayed = replayed or set()
-    symbols = report.get("symbols", [])
+    from regression.roles import production_symbols
+
+    symbols = production_symbols(report)  # triage clause 3: other roles get no verdict or uncovered entry
     by_fqn = {row["fqn"]: row for row in symbols}
     changed = set(by_fqn)
     impacted = report.get("impacted", [])
