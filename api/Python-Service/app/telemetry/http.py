@@ -173,7 +173,16 @@ def runtime_projects(request: Request) -> list[dict]:
 
 @runtime_router.post("/profiles")
 async def ingest_runtime_profiles(request: Request) -> dict:
-    authorize_internal(request)
+    # Callers: the internal secret, or the project's own upload token (telemetry.profile_tokens), which only
+    # covers that project's profiles. store_profiles rejects any entry of another project or revision.
+    provided = request.headers.get("x-internal-secret", "")
+    if not provided:
+        raise HTTPException(401, "Internal service credentials required")
+    internal = True
+    try:
+        authorize_internal(request)
+    except HTTPException:
+        internal = False
     raw = await request.body()
     if len(raw) > MAX_PROFILE_BATCH_BYTES:
         raise HTTPException(413, "Profile batch exceeds the configured size limit")
@@ -187,6 +196,10 @@ async def ingest_runtime_profiles(request: Request) -> dict:
         from telemetry.snapshot import validate_project_id, validate_revision_id
         validate_project_id(project_id)
         validate_revision_id(revision_id)
+        if not internal:
+            from telemetry.profile_tokens import is_profile_token
+            if not is_profile_token(provided, project_id):
+                raise HTTPException(401, "Internal service credentials required")
         snapshot = get_registry().get_by_revision_id(project_id, revision_id)
         if snapshot is None:
             raise HTTPException(404, "Indexed revision was not found")

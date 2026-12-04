@@ -199,8 +199,10 @@ action is in the `just` menu under **PHP telemetry → Set up a PHP project (one
   controller, not the reverse.
 - It needs the local host agent, which **Runtime → Set up Runtime** (or `just runtime-setup`) creates once. A project that does not run
   in Compose is installed and configured, but its revision can only become ready once a matching
-  container deployment is reported. Excimer profile upload (`INDEXER_OTEL_PROFILE_*`) is not
-  configured automatically.
+  container deployment is reported. For a Compose project, setup also turns on Excimer profile upload
+  (`INDEXER_OTEL_PROFILE_*`) with a token that is valid only for that project's profiles; it never writes the API's
+  internal secret into the app. Other projects configure it themselves. Only slow (over 200 ms), failed (HTTP 500+)
+  and 1% of other requests keep a profile, so most fast requests still show "No retained Excimer profile".
 
 The individual steps remain available with explicit options for scripts and agents:
 `just php-otel-index --project-path PATH --project-id ID --yes`,
