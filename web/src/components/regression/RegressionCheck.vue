@@ -148,6 +148,7 @@ onBeforeUnmount(() => { if (timer) clearTimeout(timer); });
       <nav class="mt-6 flex flex-wrap gap-1 border-b border-slate-800" role="tablist" aria-label="Regression report sections">
         <button v-for="item in tabs" :id="`regression-tab-${item.id}`" :key="item.id" type="button" role="tab"
                 :aria-selected="tab === item.id" :aria-controls="`regression-panel-${item.id}`"
+                :aria-label="item.count === null ? item.label : `${item.label}, ${item.count.toLocaleString('en-US')}`"
                 class="-mb-px min-h-10 rounded-t-lg border-b-2 px-3 text-sm"
                 :class="tab === item.id ? 'border-indigo-400 text-white' : 'border-transparent text-slate-400 hover:text-slate-200'"
                 @click="tab = item.id">
