@@ -120,7 +120,45 @@ def _superseded(project_id: str, revision_id: str, registry: Any) -> bool:
         return False
 
 
-def view(verification: dict[str, Any], check: dict[str, Any], registry: Any = None) -> dict[str, Any]:
+def _tests(report: dict[str, Any], uploaded: dict[str, Any] | None) -> dict[str, Any]:
+    """Clauses 13 and 16: the tests that reach changed code, and the latest uploaded results."""
+    from regression.junit import summarize
+
+    to_run = [{key: row.get(key) for key in ("fqn", "path", "line")} for row in report.get("tests") or []]
+    if not uploaded:
+        return {"state": "not_run", "to_run": [{**t, "status": "missing"} for t in to_run[:MAX_LISTED]],
+                "to_run_total": len(to_run), "results": None}
+    summary = summarize(uploaded.get("cases") or [], to_run)
+    state = "failed" if summary["counts"]["failed"] else "passed"
+    return {"state": state, "to_run": summary["to_run"], "to_run_total": len(to_run),
+            "results": {"counts": summary["counts"], "failing": summary["failing"], "uploaded_by": uploaded.get("uploaded_by"),
+                        "uploaded_at": uploaded.get("uploaded_at"), "candidate": uploaded.get("candidate")}}
+
+
+def evidence_findings(check_id: str, tests: dict[str, Any], untouched: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Clause 15 and clause 12: failing uploaded tests, and predicted dependents nobody checked."""
+    from release.gate import ADVISORY, BLOCKS, NEEDS_ACCEPTANCE, new_finding
+
+    found = []
+    for case in (tests.get("results") or {}).get("failing") or []:
+        covers = case.get("covers_changed_code")
+        found.append(new_finding(
+            check_id, "tests", f"{case.get('class')}::{case.get('name')}", severity="high" if covers else "medium",
+            confidence="confirmed", effect=BLOCKS if covers else NEEDS_ACCEPTANCE,
+            summary=(f"Uploaded test {case.get('class')}::{case.get('name')} fails"
+                     + (" and covers changed code." if covers else ".")),
+            evidence=[{"type": "test_result", **{k: case.get(k) for k in ("class", "name", "file", "message")}}]))
+    if untouched:
+        found.append(new_finding(
+            check_id, "prediction", "untouched:" + ",".join(sorted(u["fqn"] for u in untouched)), severity="low",
+            confidence="probable", effect=ADVISORY,
+            summary=f"{len(untouched)} predicted dependent(s) were neither changed nor reached by a test; check them.",
+            evidence=[{"type": "predicted_untouched", **u} for u in untouched[:10]]))
+    return found
+
+
+def view(verification: dict[str, Any], check: dict[str, Any], registry: Any = None, *,
+         uploaded: dict[str, Any] | None = None, prediction: dict[str, Any] | None = None) -> dict[str, Any]:
     """What a client reads: the verdict, its reasons and the evidence behind it."""
     from release.gate import BLOCKS, EFFECTS, NEEDS_ACCEPTANCE, SEVERITIES, UNAVAILABLE, checks_for, findings_from_report
 
@@ -132,7 +170,9 @@ def view(verification: dict[str, Any], check: dict[str, Any], registry: Any = No
     if _superseded(project_id, verification["candidate_revision_id"], registry):
         reasons.append("candidate_superseded")
     state = check.get("state")
-    tests = {"state": "not_run", "to_run": [], "results": None}
+    tests = {"state": "not_run", "to_run": [], "to_run_total": 0, "results": None}
+    if intent.get("prediction_id") and prediction is None:
+        reasons.append("prediction_unknown")
     if state != "done" or not check.get("report"):
         why = "check_failed" if state == "failed" else "check_running"
         return {**base, "state": state, "verdict": INCOMPLETE, "reasons": [why, *reasons],
@@ -141,7 +181,12 @@ def view(verification: dict[str, Any], check: dict[str, Any], registry: Any = No
 
     report = check["report"]
     outside = outside_intent(report, intent)
-    findings = [*findings_from_report(report), *intent_findings(report, intent, outside)]
+    tests = _tests(report, uploaded)
+    from regression.predictions import predicted_untouched
+
+    untouched = predicted_untouched(prediction, report) if prediction else []
+    findings = [*findings_from_report(report), *intent_findings(report, intent, outside),
+                *evidence_findings(str(report.get("check_id") or ""), tests, untouched)]
     findings = list({f["finding_id"]: f for f in findings}.values())
     findings.sort(key=lambda f: (EFFECTS.index(f["effect"]), SEVERITIES.index(f["severity"]), f["category"],
                                  f["summary"], f["finding_id"]))
@@ -165,9 +210,11 @@ def view(verification: dict[str, Any], check: dict[str, Any], registry: Any = No
         reasons.insert(0, "no_blocking_findings")
     # Clause 8: a pass still names everything that was not verified.
     unverified = [row for row in checks if row["status"] != "passed"]
+    if tests["state"] == "not_run":  # never shown as passed (clause 16)
+        unverified.append({"name": "tests", "status": "not_run", "reason": "No test results were uploaded."})
     return {**base, "state": state, "verdict": verdict, "reasons": reasons, "error": None, "intent": intent,
             "findings": findings[:MAX_FINDINGS], "findings_total": len(findings), "checks": checks,
-            "unverified": unverified, "scope": {"outside_intent": outside[:MAX_LISTED], "predicted_untouched": []},
+            "unverified": unverified, "scope": {"outside_intent": outside[:MAX_LISTED], "predicted_untouched": untouched[:MAX_LISTED]},
             "tests": tests, "provenance": report.get("provenance")}
 
 
@@ -210,15 +257,71 @@ def create(project_id: Any, candidate_revision_id: Any, *, base_revision_id: Any
         check = start(project_id, base_revision_id, candidate_revision_id, created_by=created_by, store=store)
     row = store.create_verification(project_id, check["check_id"], base_revision_id, candidate_revision_id,
                                     intent, created_by)
-    return view(row, store.get(project_id, check["check_id"]), registry)
+    return _view(store, row, registry)
+
+
+def _view(store: RegressionStore, row: dict[str, Any], registry: Any) -> dict[str, Any]:
+    project_id = row["project_id"]
+    prediction_id = (row.get("intent") or {}).get("prediction_id")
+    return view(row, store.get(project_id, row["check_id"]), registry,
+                uploaded=store.latest_test_results(project_id, row["verification_id"]),
+                prediction=store.get_prediction(project_id, prediction_id) if prediction_id else None)
 
 
 def read(project_id: str, verification_id: str, *, store: RegressionStore | None = None,
          registry: Any = None) -> dict[str, Any]:
     store = store or RegressionStore()
+    return _view(store, store.get_verification(project_id, verification_id), registry)
+
+
+def add_test_results(project_id: str, verification_id: str, junit_xml: Any, *, uploaded_by: str | None = None,
+                     store: RegressionStore | None = None, registry: Any = None) -> dict[str, Any]:
+    """Clause 14, F4: bind uploaded JUnit results to this verification's candidate, uploader and time."""
+    from regression.junit import JUnitError, parse_junit
+    from regression.provenance import revision_side
+
+    if not isinstance(junit_xml, str) or not junit_xml.strip():
+        raise RegressionRequestError("junit_xml is required.")
+    try:
+        cases = parse_junit(junit_xml)
+    except JUnitError as exc:
+        raise RegressionRequestError(str(exc)) from exc
+    store = store or RegressionStore()
     row = store.get_verification(project_id, verification_id)
-    return view(row, store.get(project_id, row["check_id"]), registry)
+    report = store.get(project_id, row["check_id"]).get("report") or {}
+    candidate = (report.get("provenance") or {}).get("candidate")
+    if not candidate:
+        try:
+            candidate = revision_side(project_id, (registry or _service._registry()).get_by_revision_id(
+                project_id, row["candidate_revision_id"]))
+        except Exception:  # noqa: BLE001 — the binding then names the revision only
+            candidate = {"revision_id": row["candidate_revision_id"]}
+    store.add_test_results(project_id, verification_id, candidate, {"cases": cases}, uploaded_by)
+    return _view(store, row, registry)
 
 
-__all__ = ["create", "read", "view", "normalize_intent", "outside_intent", "intent_findings",
+def create_prediction(project_id: Any, revision: Any = None, *, symbols: Any = None, paths: Any = None,
+                      created_by: str | None = None, store: RegressionStore | None = None, registry: Any = None,
+                      predict: Callable[..., dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Clause 12: predict a planned change's impact on a revision (default: the newest ready one)."""
+    from regression.predictions import predict as default_predict
+
+    if not isinstance(project_id, str) or not project_id:
+        raise RegressionRequestError("project_id is required.")
+    store = store or RegressionStore()
+    registry = registry or _service._registry()
+    if revision in (None, ""):
+        row = registry.latest_ready(project_id)
+        if not row:
+            raise RegressionUnavailable("This project has no indexed revision yet.")
+        revision = row["revision_id"]
+    revision = resolve_candidate(project_id, revision, registry)
+    row = registry.get_by_revision_id(project_id, revision)
+    if not row or row.get("state") != "ready":
+        raise RegressionUnavailable(f"The revision {revision} is not ready.")
+    prediction = (predict or default_predict)(project_id, revision, symbols=symbols, paths=paths)
+    return store.create_prediction(project_id, revision, prediction, created_by)
+
+
+__all__ = ["create", "read", "view", "add_test_results", "create_prediction", "normalize_intent", "outside_intent", "intent_findings",
            "RegressionRequestError", "RegressionUnavailable", "PASS", "ATTENTION", "BLOCK", "INCOMPLETE"]

@@ -57,6 +57,7 @@ const CI_ROUTES: Array<[string, RegExp]> = [
 ];
 export const MAX_STREAM_PROJECTS = 20;
 export const MAX_DRAFT_BYTES = 2 * 1024 * 1024;
+export const MAX_JUNIT_BYTES = 5 * 1024 * 1024;
 
 /** A git remote URL → GitHub `owner/name`, the form project Git sources are stored in; null otherwise. */
 export function githubRepository(remote: string): string | null {
@@ -321,6 +322,48 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     const { response, data } = await python(
       `/projects/${encodeURIComponent(projectId)}/verifications/${req.params.verificationId}`,
       { headers: { 'X-User-Id': userOf(res).sub } });
+    return res.status(response.status).json(data);
+  }));
+
+  // Test results the agent or CI ran: JUnit XML bound to the verification's candidate (clause 14).
+  app.post('/api/ide/projects/:projectId/verifications/:verificationId/test-results', guard('The test results could not be stored.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const user = userOf(res);
+    if (user.issued_by || !deps.canOperateProject(user, projectId)) {
+      return res.status(403).json({ detail: 'Uploading test results needs operator access with a personal IDE token.' });
+    }
+    if (!VERIFICATION_ID.test(req.params.verificationId || '')) return res.status(400).json({ detail: 'Invalid verification.' });
+    const junit = req.body?.junit_xml;
+    if (typeof junit !== 'string' || !junit.trim()) return res.status(400).json({ detail: 'junit_xml is required.' });
+    if (Buffer.byteLength(junit) > MAX_JUNIT_BYTES) return res.status(413).json({ detail: 'The JUnit XML exceeds the 5 MB limit.' });
+    const { response, data } = await python(
+      `/projects/${encodeURIComponent(projectId)}/verifications/${req.params.verificationId}/test-results`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-User-Id': user.sub }, body: JSON.stringify({ junit_xml: junit }) },
+      60_000);
+    return res.status(response.status).json(data);
+  }));
+
+  // A prediction before the change: what depends on the symbols or files the agent plans to touch (clause 12).
+  // It reads the graph only, so any reader of the project may ask.
+  const names = (value: unknown, max: number) => (Array.isArray(value) && value.length <= max
+    && value.every((item) => typeof item === 'string' && item.trim() && item.length <= 500) ? value as string[] : undefined);
+  app.post('/api/ide/projects/:projectId/impact-predictions', guard('The impact could not be predicted.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const revision = req.body?.revision;
+    if (revision !== undefined && (typeof revision !== 'string' || !CANDIDATE.test(revision))) {
+      return res.status(400).json({ detail: 'revision must be a revision id, "working_tree" or a commit SHA.' });
+    }
+    const symbols = req.body?.symbols === undefined ? undefined : names(req.body.symbols, 50);
+    const paths = req.body?.paths === undefined ? undefined : names(req.body.paths, 200);
+    if ((req.body?.symbols !== undefined && !symbols) || (req.body?.paths !== undefined && !paths) || (!symbols && !paths)) {
+      return res.status(400).json({ detail: 'Name up to 50 symbols and/or up to 200 paths you plan to change.' });
+    }
+    const { response, data } = await python(`/projects/${encodeURIComponent(projectId)}/impact-predictions`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-User-Id': userOf(res).sub },
+      body: JSON.stringify({ revision, symbols, paths }),
+    }, 90_000);
     return res.status(response.status).json(data);
   }));
 

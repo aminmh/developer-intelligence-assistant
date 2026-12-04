@@ -51,6 +51,12 @@ class Stub:
                     body, status = {"projects": ["shop"] if "acme/shop" in remote else ["a", "b"]}, 200
                 elif not url.path.startswith("/api/ide/projects/shop/"):
                     body, status = {"detail": "Project access denied."}, 403
+                elif url.path.endswith("/impact-predictions"):
+                    body, status = {"prediction_id": "prd_1", "revision_id": "rev_wt", "seeds": ["A::b"],
+                                    "impacted": [{"fqn": f"C{i}::d"} for i in range(60)], "routes": [],
+                                    "tests": [{"fqn": "T::t"}], "coverage": "complete"}, 201
+                elif url.path.endswith("/test-results"):
+                    body, status = {**stub.verification("done"), "tests": {"state": "failed"}}, 200
                 elif url.path.endswith("/verifications") and self.command == "POST":
                     body, status = stub.verification("pending"), 202
                 elif "/verifications/" in url.path:
@@ -99,7 +105,7 @@ class McpServerTest(unittest.TestCase):
         self.assertIsNone(dia_mcp.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}, lambda: self.client))
         names = [t["name"] for t in dia_mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
                                                    lambda: self.client)["result"]["tools"]]
-        self.assertEqual(names[:2], ["validate_changes", "get_verification"])
+        self.assertEqual(names, ["validate_changes", "get_impact", "submit_test_results", "get_verification"])
         unknown = dia_mcp.handle({"jsonrpc": "2.0", "id": 3, "method": "resources/list"}, lambda: self.client)
         self.assertEqual(unknown["error"]["code"], -32601)
 
@@ -139,6 +145,21 @@ class McpServerTest(unittest.TestCase):
                                  lambda: dia_mcp.Client(None, None))["result"]
         self.assertTrue(missing["isError"])
         self.assertIn("DIA_URL", missing["content"][0]["text"])
+
+    def test_get_impact_and_submit_test_results(self):
+        impact = self.call("get_impact", {"project": "shop", "paths": ["src/Order.php"]})["structuredContent"]
+        self.assertEqual((impact["prediction_id"], impact["impacted_total"], len(impact["impacted"])), ("prd_1", 60, 40))
+        self.assertEqual(self.stub.requests[-1]["body"], {"paths": ["src/Order.php"]})
+        self.assertTrue(self.call("get_impact", {"project": "shop"})["isError"])
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".xml", delete=False) as handle:
+            handle.write("<testsuite><testcase name='t'/></testsuite>")
+        result = self.call("submit_test_results", {"project": "shop", "verification_id": VER, "junit_path": handle.name})
+        self.assertEqual(result["structuredContent"]["tests"], {"state": "failed"})
+        self.assertEqual(self.stub.requests[-1]["path"], f"/api/ide/projects/shop/verifications/{VER}/test-results")
+        self.assertIn("<testcase", self.stub.requests[-1]["body"]["junit_xml"])
+        missing = self.call("submit_test_results", {"project": "shop", "verification_id": VER, "junit_path": "/no/such.xml"})
+        self.assertTrue(missing["isError"])
 
     def test_stdio_loop_answers_requests_only(self):
         lines = "\n".join([json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}),

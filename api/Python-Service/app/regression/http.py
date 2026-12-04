@@ -140,6 +140,40 @@ def get_verification(project_id: str, verification_id: str, request: Request) ->
         raise HTTPException(404, str(exc)) from exc
 
 
+@router.post("/projects/{project_id}/verifications/{verification_id}/test-results",
+             summary="Upload JUnit XML results for a verification")
+async def upload_test_results(project_id: str, verification_id: str, request: Request) -> dict[str, Any]:
+    from regression import verification
+    from regression.junit import MAX_BYTES
+
+    user_id = _authorize(request, project_id)
+    body = await _body(request, MAX_BYTES + 64 * 1024)
+    try:
+        return await run_in_threadpool(lambda: verification.add_test_results(
+            project_id, verification_id, body.get("junit_xml"), uploaded_by=user_id, store=_store()))
+    except RegressionRequestError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except CheckNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/impact-predictions", status_code=201,
+             summary="Predict the impact of a planned change to symbols or paths")
+async def create_impact_prediction(project_id: str, request: Request) -> dict[str, Any]:
+    from regression import verification
+
+    user_id = _authorize(request, project_id)
+    body = await _body(request, 64 * 1024)
+    try:
+        return await run_in_threadpool(lambda: verification.create_prediction(
+            project_id, body.get("revision"), symbols=body.get("symbols"), paths=body.get("paths"),
+            created_by=user_id, store=_store()))
+    except RegressionRequestError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except RegressionUnavailable as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
 @router.delete("/projects/{project_id}/regression-checks/{check_id}", status_code=204, response_class=Response,
                summary="Delete one regression check")
 def delete_regression_check(project_id: str, check_id: str, request: Request) -> Response:

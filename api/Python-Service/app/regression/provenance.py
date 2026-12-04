@@ -18,7 +18,7 @@ PROVENANCE_VERSION = "1"
 UNKNOWN = "unknown"
 
 
-def _side(project_id: str, row: dict[str, Any] | None) -> dict[str, Any]:
+def revision_side(project_id: str, row: dict[str, Any] | None) -> dict[str, Any]:
     from telemetry.snapshot import runtime_reference
 
     if not row:
@@ -93,8 +93,8 @@ def build(project_id: str, report: dict[str, Any], base_row: dict[str, Any] | No
     impact = report.get("impact") or {}
     provenance = {
         "version": PROVENANCE_VERSION,
-        "base": _side(project_id, base_row),
-        "candidate": _side(project_id, candidate_row),
+        "base": revision_side(project_id, base_row),
+        "candidate": revision_side(project_id, candidate_row),
         "policy_version": POLICY_VERSION,
         "rules": _rules(report),
         "analyzers": {"impact": {"coverage": report.get("coverage") or UNKNOWN,

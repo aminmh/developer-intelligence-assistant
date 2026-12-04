@@ -74,6 +74,14 @@ class RegressionStore:
                 created_by TEXT, created_at TEXT NOT NULL)""")
             db.execute("CREATE INDEX IF NOT EXISTS regression_verifications_project "
                        "ON regression_verifications(project_id, created_at DESC)")
+            db.execute("""CREATE TABLE IF NOT EXISTS regression_predictions (
+                prediction_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, revision_id TEXT NOT NULL,
+                prediction_json TEXT NOT NULL, created_by TEXT, created_at TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS regression_test_results (
+                upload_id TEXT PRIMARY KEY, verification_id TEXT NOT NULL, project_id TEXT NOT NULL,
+                candidate_json TEXT NOT NULL, results_json TEXT NOT NULL, uploaded_by TEXT, uploaded_at TEXT NOT NULL)""")
+            db.execute("CREATE INDEX IF NOT EXISTS regression_test_results_verification "
+                       "ON regression_test_results(verification_id, uploaded_at DESC)")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=30)
@@ -131,6 +139,48 @@ class RegressionStore:
         if row is None:
             raise CheckNotFound(f"Regression check {check_id} does not exist for the project.")
         return self._row(row)
+
+    # --- impact predictions and uploaded test results --------------------------------------------------
+
+    def create_prediction(self, project_id: str, revision_id: str, prediction: dict[str, Any],
+                          created_by: str | None = None) -> dict[str, Any]:
+        prediction_id = "prd_" + uuid4().hex
+        with self._connect() as db:
+            db.execute("""INSERT INTO regression_predictions (prediction_id, project_id, revision_id, prediction_json,
+                created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)""",
+                       (prediction_id, project_id, revision_id, json.dumps(prediction), created_by, _now()))
+        return self.get_prediction(project_id, prediction_id)
+
+    def get_prediction(self, project_id: str, prediction_id: str) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM regression_predictions WHERE prediction_id=? AND project_id=?",
+                             (prediction_id, project_id)).fetchone()
+        if row is None:
+            return None
+        return {"prediction_id": row["prediction_id"], "project_id": row["project_id"],
+                "revision_id": row["revision_id"], "created_by": row["created_by"], "created_at": row["created_at"],
+                **json.loads(row["prediction_json"])}
+
+    def add_test_results(self, project_id: str, verification_id: str, candidate: dict[str, Any],
+                         results: dict[str, Any], uploaded_by: str | None) -> dict[str, Any]:
+        upload_id = "tr_" + uuid4().hex
+        uploaded_at = _now()
+        with self._connect() as db:
+            db.execute("""INSERT INTO regression_test_results (upload_id, verification_id, project_id, candidate_json,
+                results_json, uploaded_by, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                       (upload_id, verification_id, project_id, json.dumps(candidate), json.dumps(results),
+                        uploaded_by, uploaded_at))
+        return {"upload_id": upload_id, "uploaded_by": uploaded_by, "uploaded_at": uploaded_at,
+                "candidate": candidate, **results}
+
+    def latest_test_results(self, project_id: str, verification_id: str) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute("""SELECT * FROM regression_test_results WHERE verification_id=? AND project_id=?
+                                ORDER BY uploaded_at DESC LIMIT 1""", (verification_id, project_id)).fetchone()
+        if row is None:
+            return None
+        return {"upload_id": row["upload_id"], "uploaded_by": row["uploaded_by"], "uploaded_at": row["uploaded_at"],
+                "candidate": json.loads(row["candidate_json"]), **json.loads(row["results_json"])}
 
     def find_pair(self, project_id: str, base_revision_id: str, candidate_revision_id: str) -> dict[str, Any] | None:
         """The pair's newest finished check, else its pending or running one; reads one report only."""

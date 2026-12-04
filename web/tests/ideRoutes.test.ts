@@ -457,3 +457,29 @@ test('a project reader reads a verification; a CI token cannot reach verificatio
     { method: 'POST', path: '/projects/shop/verifications', params: { projectId: 'shop' } });
   assert.equal(refused.statusCode, 403);
 });
+
+test('a project reader predicts impact; only an operator uploads test results', async () => {
+  const predictRoute = 'POST /api/ide/projects/:projectId/impact-predictions';
+  const sent: any[] = [];
+  await withPython((_url, init) => { sent.push(JSON.parse(String(init?.body))); return { prediction_id: 'prd_x' }; }, async (calls) => {
+    const reader = setup(['backend']);
+    assert.equal((await reader.call(predictRoute, { params: { projectId: 'backend' }, body: {} })).statusCode, 400);
+    assert.equal((await reader.call(predictRoute, { params: { projectId: 'backend' }, body: { symbols: ['x'.repeat(501)] } })).statusCode, 400);
+    assert.equal((await reader.call(predictRoute, { params: { projectId: 'backend' }, body: { revision: '../x', paths: ['src'] } })).statusCode, 400);
+    const ok = await reader.call(predictRoute, { params: { projectId: 'backend' }, body: { paths: ['src/Order.php'], extra: 1 } });
+    assert.equal(ok.statusCode, 200);
+    assert.deepEqual(sent[0], { paths: ['src/Order.php'] });
+    assert.deepEqual(calls, ['POST http://python-api/projects/backend/impact-predictions']);
+  });
+  const uploadRoute = 'POST /api/ide/projects/:projectId/verifications/:verificationId/test-results';
+  const params = { projectId: 'backend', verificationId: VERIFICATION };
+  await withPython(() => ({ verdict: 'pass' }), async (calls) => {
+    assert.equal((await setup(['backend']).call(uploadRoute, { params, body: { junit_xml: '<testsuite/>' } })).statusCode, 403);
+    const operator = setup(['backend'], { operate: ['backend'] });
+    assert.equal((await operator.call(uploadRoute, { params, body: {} })).statusCode, 400);
+    assert.equal((await operator.call(uploadRoute, { params, body: { junit_xml: 'x'.repeat(5 * 1024 * 1024 + 1) } })).statusCode, 413);
+    assert.equal(calls.length, 0);
+    assert.equal((await operator.call(uploadRoute, { params, body: { junit_xml: '<testsuite/>' } })).statusCode, 200);
+    assert.deepEqual(calls, [`POST http://python-api/projects/backend/verifications/${VERIFICATION}/test-results`]);
+  });
+});

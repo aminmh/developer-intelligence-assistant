@@ -29,6 +29,7 @@ PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 MAX_FINDINGS = 20
 MAX_LISTED = 20
 MAX_WAIT_SECONDS = 600
+MAX_JUNIT_BYTES = 5 * 1024 * 1024
 POLL_SECONDS = 5
 
 
@@ -150,6 +151,27 @@ TOOLS: list[dict[str, Any]] = [
          "wait_seconds": {"type": "integer", "minimum": 0, "maximum": MAX_WAIT_SECONDS,
                           "description": "How long to wait for the check to finish (default 180)."},
      }}},
+    {"name": "get_impact",
+     "description": ("Before changing code, ask what depends on the symbols or files you plan to touch: impacted "
+                     "symbols, routes and the tests that reach them. Pass the returned prediction_id in the intent "
+                     "of validate_changes, so DIA lists predicted dependents you did not check."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
+         "project": PROJECT,
+         "symbols": {"type": "array", "items": {"type": "string"}, "maxItems": 50,
+                     "description": "Fully qualified symbols you plan to change."},
+         "paths": {"type": "array", "items": {"type": "string"}, "maxItems": 200,
+                   "description": "Files or folders you plan to change."},
+         "revision": {"type": "string", "description": "'working_tree', a commit SHA or a revision id; default: the newest."},
+     }}},
+    {"name": "submit_test_results",
+     "description": ("Upload the JUnit XML of a test run you made, so DIA counts it as evidence for a verification. "
+                     "DIA never runs tests itself; without an upload, tests show as not_run, never passed."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["verification_id"], "properties": {
+         "project": PROJECT,
+         "verification_id": {"type": "string"},
+         "junit_path": {"type": "string", "description": "Path to a JUnit XML file (preferred)."},
+         "junit_xml": {"type": "string", "description": "JUnit XML text, when there is no file."},
+     }}},
     {"name": "get_verification",
      "description": "Read a verification's current verdict, for example after validate_changes returned 'incomplete' while running.",
      "inputSchema": {"type": "object", "additionalProperties": False, "required": ["verification_id"], "properties": {
@@ -181,6 +203,34 @@ def call_tool(name: str, args: dict[str, Any], client: Client, *, remote: Callab
         created = client.request("POST", f"{base_path}/verifications", body)
         wait = max(0, min(int(args.get("wait_seconds", 180)), MAX_WAIT_SECONDS))
         return summarize(_wait(client, project, created, wait, sleep))
+    if name == "get_impact":
+        body = {key: args[key] for key in ("symbols", "paths", "revision") if args.get(key)}
+        if not body.get("symbols") and not body.get("paths"):
+            raise ToolError("Name the symbols or paths you plan to change.")
+        prediction = client.request("POST", f"{base_path}/impact-predictions", body)
+        return {key: prediction.get(key) for key in ("prediction_id", "revision_id", "seeds", "seeds_truncated",
+                                                     "coverage", "truncated")} | {
+            "impacted": (prediction.get("impacted") or [])[:MAX_LISTED * 2],
+            "impacted_total": len(prediction.get("impacted") or []),
+            "routes": (prediction.get("routes") or [])[:MAX_LISTED * 2], "tests": prediction.get("tests") or []}
+    if name == "submit_test_results":
+        verification_id = args.get("verification_id")
+        if not isinstance(verification_id, str) or not verification_id:
+            raise ToolError("verification_id is required.")
+        xml = args.get("junit_xml")
+        if args.get("junit_path"):
+            try:
+                with open(args["junit_path"], "rb") as handle:
+                    data = handle.read(MAX_JUNIT_BYTES + 1)
+            except OSError as exc:
+                raise ToolError(f"Cannot read {args['junit_path']}: {exc.strerror}") from exc
+            if len(data) > MAX_JUNIT_BYTES:
+                raise ToolError("The JUnit XML exceeds the 5 MB limit.")
+            xml = data.decode("utf-8", errors="replace")
+        if not isinstance(xml, str) or not xml.strip():
+            raise ToolError("Pass junit_path or junit_xml.")
+        return summarize(client.request("POST", f"{base_path}/verifications/{_segment(verification_id)}/test-results",
+                                        {"junit_xml": xml}))
     if name == "get_verification":
         verification_id = args.get("verification_id")
         if not isinstance(verification_id, str) or not verification_id:

@@ -97,7 +97,7 @@ def test_verdict_rules(env):
     clean = verdict()
     assert (clean["verdict"], clean["reasons"]) == ("pass", ["no_blocking_findings"])
     # Clause 8: a pass still names what was not verified (no replay, no Sentry).
-    assert {row["name"] for row in clean["unverified"]} == {"replay", "runtime"}
+    assert {row["name"] for row in clean["unverified"]} == {"replay", "runtime", "tests"}
     assert clean["tests"]["state"] == "not_run" and clean["provenance"]["fingerprint"] == "f" * 64
 
     breaking = verdict(contract_changes=[{"severity": "breaking", "code": "removed", "operation": "GET /a",
@@ -244,3 +244,79 @@ def test_verdict_candidate_shortcuts(env):
         verification.resolve_candidate("pizza", "e" * 40, registry)
     with pytest.raises(RegressionUnavailable, match="no_working_tree"):
         verification.resolve_candidate("other", "working_tree", registry)
+
+
+# --- Phase 3: predictions (clause 12) and the new routes ------------------------------------------
+
+def test_prediction_from_paths_and_untouched_dependents(env, monkeypatch):
+    from regression import predictions
+
+    store, registry, start = env
+
+    class Revision:
+        definitions = {"s1": {"name": "App\\Order::total", "file": "src/Order.php", "line": 3},
+                       "s2": {"name": "App\\Order::tax", "file": "src/Order.php", "line": 9},
+                       "s3": {"name": "App\\Mail::send", "file": "src/Mail.php", "line": 1}}
+
+    asked = []
+
+    def impact(project_id, revision_id, args):
+        asked.append((revision_id, args))
+        return {"coverage": "complete", "impacted": [
+            {"fqn": "App\\Cart::sum", "path": "src/Cart.php", "line": 4, "depth": 1, "via": ["App\\Cart::sum", "App\\Order::total"]},
+            {"fqn": "App\\Invoice::print", "path": "src/Invoice.php", "line": 7, "depth": 2, "via": []},
+            {"fqn": "Tests\\OrderTest::testTotal", "path": "tests/OrderTest.php", "test": True,
+             "via": ["Tests\\OrderTest::testTotal", "App\\Invoice::print"]}],
+            "routes": [{"method": "GET", "path": "/cart", "fqn": "App\\Cart::show"}],
+            "tests": [{"fqn": "Tests\\OrderTest::testTotal", "path": "tests/OrderTest.php", "line": 2}]}
+
+    prediction = verification.create_prediction(
+        "pizza", "working_tree", paths=["src/Order.php"], store=store, registry=registry,
+        predict=lambda p, r, **kw: predictions.predict(p, r, impact=impact, load=lambda *_: Revision(), **kw))
+    assert asked == [("rev_wt", {"symbols": ["App\\Order::tax", "App\\Order::total"]})]
+    assert prediction["prediction_id"].startswith("prd_") and prediction["routes"][0]["path"] == "/cart"
+
+    created = _create(env, intent={"prediction_id": prediction["prediction_id"]})
+    actual = {"impacted": [{"fqn": "Tests\\OrderTest::testTotal", "test": True,
+                            "via": ["Tests\\OrderTest::testTotal", "App\\Invoice::print"]}],
+              "symbols": [_symbol("App\\Order::total", "src/Order.php")]}
+    read = _finish(env, created, **actual)
+    # App\Invoice::print is reached by a test in the actual check, so only App\Cart::sum is left to check.
+    assert [u["fqn"] for u in read["scope"]["predicted_untouched"]] == ["App\\Cart::sum"]
+    assert [f["effect"] for f in read["findings"] if f["category"] == "prediction"] == ["advisory"]
+
+    unknown = _create(env, intent={"prediction_id": "prd_missing"})
+    assert "prediction_unknown" in unknown["reasons"]
+    with pytest.raises(RegressionRequestError, match="none were found"):
+        verification.create_prediction("pizza", "rev_base", paths=["nowhere/"], store=store, registry=registry,
+                                       predict=lambda p, r, **kw: predictions.predict(
+                                           p, r, impact=impact, load=lambda *_: Revision(), **kw))
+
+
+def test_routes_predictions_and_test_results(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from regression import http, service
+
+    store = RegressionStore(tmp_path / "r.sqlite")
+    monkeypatch.setattr(http, "_store", lambda: store)
+    monkeypatch.setattr(http, "_authorize", lambda request, project_id: "u1")
+    monkeypatch.setattr(service, "_registry", lambda: Registry())
+    monkeypatch.setattr(verification, "create_prediction", lambda project_id, revision, **kw: {
+        "prediction_id": "prd_x", "revision": revision, "symbols": kw["symbols"]})
+    app = FastAPI()
+    app.include_router(http.router)
+    client = TestClient(app)
+    made = client.post("/projects/pizza/impact-predictions", json={"symbols": ["App\\A::b"]})
+    assert made.status_code == 201 and made.json()["symbols"] == ["App\\A::b"]
+
+    check = store.create("pizza", "rev_base", "rev_wt")
+    store.save("pizza", check["check_id"], state="done", report=_report(check["check_id"]))
+    row = store.create_verification("pizza", check["check_id"], "rev_base", "rev_wt", {}, "u1")
+    url = f"/projects/pizza/verifications/{row['verification_id']}/test-results"
+    ok = client.post(url, json={"junit_xml": '<testsuite><testcase classname="A" name="t"/></testsuite>'})
+    assert ok.status_code == 200 and ok.json()["tests"]["state"] == "passed"
+    assert client.post(url, json={"junit_xml": "<nope"}).status_code == 422
+    assert client.post("/projects/pizza/verifications/ver_missing/test-results",
+                       json={"junit_xml": '<testsuite><testcase name="t"/></testsuite>'}).status_code == 404
