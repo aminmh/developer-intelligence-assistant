@@ -1,0 +1,679 @@
+[
+ {
+  "producer": "tree-sitter",
+  "sample": "angular",
+  "http_calls": {
+   "tp": 17,
+   "fp": 1,
+   "fn": 1,
+   "recall": 94.44444444444444,
+   "precision": 94.44444444444444,
+   "missed": [
+    {
+     "method": "GET",
+     "url": "/articles",
+     "file": "src/app/features/article/services/articles.service.ts",
+     "line": 21
+    }
+   ],
+   "extra": [
+    {
+     "method": "GET",
+     "url": "/articles{feed}",
+     "file": "src/app/features/article/services/articles.service.ts",
+     "line": 21
+    }
+   ]
+  },
+  "components": {
+   "tp": 18,
+   "fp": 0,
+   "fn": 0,
+   "recall": 100.0,
+   "precision": 100.0,
+   "missed": [],
+   "extra": []
+  },
+  "routes": {
+   "tp": 10,
+   "fp": 3,
+   "fn": 0,
+   "recall": 100.0,
+   "precision": 76.92307692307692,
+   "missed": [],
+   "extra": [
+    {
+     "path": "/editor",
+     "file": null
+    },
+    {
+     "path": "/profile",
+     "file": null
+    },
+    {
+     "path": "/profile/:username",
+     "file": "src/app/features/profile/components/profile-articles.component.ts"
+    }
+   ]
+  },
+  "stores": {
+   "tp": 6,
+   "fp": 0,
+   "fn": 0,
+   "recall": 100.0,
+   "precision": 100.0,
+   "missed": [],
+   "extra": []
+  },
+  "imports": {
+   "local": 98,
+   "resolved": 97,
+   "share": 98.9795918367347,
+   "unresolved": [
+    "./app/app.config"
+   ]
+  },
+  "parse_errors": 0,
+  "seconds": 0.0277,
+  "broken": {
+   "ast_kept": 1,
+   "ast_intact": 10,
+   "ast_share": 10.0,
+   "imports_kept": 69,
+   "imports_intact": 69,
+   "imports_share": 100.0
+  },
+  "facts_bytes": 36734,
+  "runs": [
+   0.0269,
+   0.0277,
+   0.0315
+  ],
+  "resolver_errors": []
+ },
+ {
+  "producer": "oxc",
+  "sample": "angular",
+  "http_calls": {
+   "tp": 18,
+   "fp": 0,
+   "fn": 0,
+   "recall": 100.0,
+   "precision": 100.0,
+   "missed": [],
+   "extra": []
+  },
+  "components": {
+   "tp": 18,
+   "fp": 0,
+   "fn": 0,
+   "recall": 100.0,
+   "precision": 100.0,
+   "missed": [],
+   "extra": []
+  },
+  "routes": {
+   "tp": 10,
+   "fp": 0,
+   "fn": 0,
+   "recall": 100.0,
+   "precision": 100.0,
+   "missed": [],
+   "extra": []
+  },
+  "stores": {
+   "tp": 6,
+   "fp": 0,
+   "fn": 0,
+   "recall": 100.0,
+   "precision": 100.0,
+   "missed": [],
+   "extra": []
+  },
+  "imports": {
+   "local": 98,
+   "resolved": 98,
+   "share": 100.0,
+   "unresolved": []
+  },
+  "parse_errors": 0,
+  "seconds": 0.036806928,
+  "broken": {
+   "ast_kept": 0,
+   "ast_intact": 10,
+   "ast_share": 0.0,
+   "imports_kept": 69,
+   "imports_intact": 69,
+   "imports_share": 100.0
+  },
+  "facts_bytes": 36535,
+  "runs": [
+   0.0343285,
+   0.036806928,
+   0.058664243
+  ],
+  "resolver_errors": []
+ },
+ {
+  "producer": "tree-sitter",
+  "sample": "react",
+  "http_calls": {
+   "tp": 0,
+   "fp": 1,
+   "fn": 0,
+   "recall": null,
+   "precision": 0.0,
+   "missed": [],
+   "extra": [
+    {
+     "method": "GET",
+     "url": null,
+     "file": "src/shared/api/auth-fetch.ts",
+     "line": 68
+    }
+   ]
+  },
+  "components": {
+   "tp": 50,
+   "fp": 0,
+   "fn": 0,
+   "recall": 100.0,
+   "precision": 100.0,
+   "missed": [],
+   "extra": []
+  },
+  "routes": {
+   "tp": 0,
+   "fp": 1,
+   "fn": 19,
+   "recall": 0.0,
+   "precision": 0.0,
+   "missed": [
+    {
+     "path": "/login",
+     "file": "src/pages/login/login.ui.tsx"
+    },
+    {
+     "path": "/register",
+     "file": "src/pages/register/register.ui.tsx"
+    },
+    {
+     "path": "/settings",
+     "file": "src/pages/settings/settings.ui.tsx"
+    },
+    {
+     "path": "/settings/update",
+     "file": null
+    },
+    {
+     "path": "/settings/logout",
+     "file": null
+    },
+    {
+     "path": "/",
+     "file": "src/pages/home/home.ui.tsx"
+    },
+    {
+     "path": "/articles/{}/favorite-toggle",
+     "file": null
+    },
+    {
+     "path": "/profile/{}",
+     "file": "src/pages/profile/profile.ui.tsx"
+    },
+    {
+     "path": "/profile/{}/follow-toggle",
+     "file": null
+    },
+    {
+     "path": "/profile/{}/articles/{}/favorite-toggle",
+     "file": null
+    },
+    {
+     "path": "/article/{}",
+     "file": "src/pages/article/article.ui.tsx"
+    },
+    {
+     "path": "/article/{}/delete",
+     "file": null
+    },
+    {
+     "path": "/article/{}/follow-toggle",
+     "file": null
+    },
+    {
+     "path": "/article/{}/favorite-toggle",
+     "file": null
+    },
+    {
+     "path": "/article/{}/comments",
+     "file": null
+    },
+    {
+     "path": "/article/{}/comments/{}",
+     "file": null
+    },
+    {
+     "path": "/editor",
+     "file": "src/pages/editor/editor.ui.tsx"
+    },
+    {
+     "path": "/editor/{}",
+     "file": "src/pages/editor/editor.ui.tsx"
+    },
+    {
+     "path": "/404",
+     "file": "src/pages/page-404/page-404.ui.tsx"
+    }
+   ],
+   "extra": [
+    {
+     "path": "/:slug",
+     "file": "src/pages/editor/editor.ui.tsx"
+    }
+   ]
+  },
+  "stores": {
+   "tp": 1,
+   "fp": 0,
+   "fn": 1,
+   "recall": 50.0,
+   "precision": 100.0,
+   "missed": [
+    {
+     "name": "queryClient",
+     "file": "src/shared/api/queryClient.ts",
+     "line": 3
+    }
+   ],
+   "extra": []
+  },
+  "imports": {
+   "local": 188,
+   "resolved": 142,
+   "share": 75.53191489361703,
+   "unresolved": [
+    "./global-progress-bar.module.css",
+    "./main.css",
+    "./page-404.module.css",
+    "./spinner.module.css",
+    "~shared/api/generated/fetch/articles/articles",
+    "~shared/api/generated/fetch/comments/comments",
+    "~shared/api/generated/fetch/favorites/favorites",
+    "~shared/api/generated/fetch/profile/profile",
+    "~shared/api/generated/fetch/tags/tags",
+    "~shared/api/generated/fetch/user-and-authentication/user-and-authentication",
+    "~shared/api/generated/schemas/articlePreview.zod",
+    "~shared/api/generated/schemas/createArticleBody.zod",
+    "~shared/api/generated/schemas/createArticleCommentBody.zod",
+    "~shared/api/generated/schemas/createUserBody.zod",
+    "~shared/api/generated/schemas/genericErrorModel.zod",
+    "~shared/api/generated/schemas/getArticlesParams.zod",
+    "~shared/api/generated/schemas/loginBody.zod",
+    "~shared/api/generated/schemas/multipleArticlesResponse.zod",
+    "~shared/api/generated/schemas/multipleCommentsResponse.zod",
+    "~shared/api/generated/schemas/profileResponse.zod",
+    "~shared/api/generated/schemas/singleArticleResponse.zod",
+    "~shared/api/generated/schemas/updateArticleBody.zod",
+    "~shared/api/generated/schemas/updateCurrentUserBody.zod",
+    "~shared/api/generated/schemas/userResponse.zod"
+   ]
+  },
+  "parse_errors": 0,
+  "seconds": 0.046,
+  "broken": {
+   "ast_kept": 0,
+   "ast_intact": 4,
+   "ast_share": 0.0,
+   "imports_kept": 32,
+   "imports_intact": 35,
+   "imports_share": 91.42857142857143
+  },
+  "facts_bytes": 38817,
+  "runs": [
+   0.0452,
+   0.046,
+   0.0506
+  ],
+  "resolver_errors": []
+ },
+ {
+  "producer": "oxc",
+  "sample": "react",
+  "http_calls": {
+   "tp": 0,
+   "fp": 0,
+   "fn": 0,
+   "recall": null,
+   "precision": null,
+   "missed": [],
+   "extra": []
+  },
+  "components": {
+   "tp": 50,
+   "fp": 0,
+   "fn": 0,
+   "recall": 100.0,
+   "precision": 100.0,
+   "missed": [],
+   "extra": []
+  },
+  "routes": {
+   "tp": 19,
+   "fp": 0,
+   "fn": 0,
+   "recall": 100.0,
+   "precision": 100.0,
+   "missed": [],
+   "extra": []
+  },
+  "stores": {
+   "tp": 2,
+   "fp": 0,
+   "fn": 0,
+   "recall": 100.0,
+   "precision": 100.0,
+   "missed": [],
+   "extra": []
+  },
+  "imports": {
+   "local": 189,
+   "resolved": 147,
+   "share": 77.77777777777777,
+   "unresolved": [
+    "~shared/api/generated/fetch/articles/articles",
+    "~shared/api/generated/fetch/comments/comments",
+    "~shared/api/generated/fetch/favorites/favorites",
+    "~shared/api/generated/fetch/profile/profile",
+    "~shared/api/generated/fetch/tags/tags",
+    "~shared/api/generated/fetch/user-and-authentication/user-and-authentication",
+    "~shared/api/generated/schemas/articlePreview.zod",
+    "~shared/api/generated/schemas/createArticleBody.zod",
+    "~shared/api/generated/schemas/createArticleCommentBody.zod",
+    "~shared/api/generated/schemas/createUserBody.zod",
+    "~shared/api/generated/schemas/genericErrorModel.zod",
+    "~shared/api/generated/schemas/getArticlesParams.zod",
+    "~shared/api/generated/schemas/loginBody.zod",
+    "~shared/api/generated/schemas/multipleArticlesResponse.zod",
+    "~shared/api/generated/schemas/multipleCommentsResponse.zod",
+    "~shared/api/generated/schemas/profileResponse.zod",
+    "~shared/api/generated/schemas/singleArticleResponse.zod",
+    "~shared/api/generated/schemas/updateArticleBody.zod",
+    "~shared/api/generated/schemas/updateCurrentUserBody.zod",
+    "~shared/api/generated/schemas/userResponse.zod"
+   ]
+  },
+  "parse_errors": 0,
+  "seconds": 0.055394019,
+  "broken": {
+   "ast_kept": 0,
+   "ast_intact": 4,
+   "ast_share": 0.0,
+   "imports_kept": 34,
+   "imports_intact": 37,
+   "imports_share": 91.89189189189189
+  },
+  "facts_bytes": 41792,
+  "runs": [
+   0.054789891,
+   0.055394019,
+   0.070136673
+  ],
+  "resolver_errors": []
+ },
+ {
+  "producer": "tree-sitter",
+  "sample": "vue",
+  "http_calls": {
+   "tp": 0,
+   "fp": 1,
+   "fn": 19,
+   "recall": 0.0,
+   "precision": 0.0,
+   "missed": [
+    {
+     "method": "POST",
+     "url": "/users/login",
+     "file": "src/services/api.ts",
+     "line": 379
+    },
+    {
+     "method": "POST",
+     "url": "/users",
+     "file": "src/services/api.ts",
+     "line": 404
+    },
+    {
+     "method": "GET",
+     "url": "/user",
+     "file": "src/services/api.ts",
+     "line": 427
+    },
+    {
+     "method": "PUT",
+     "url": "/user",
+     "file": "src/services/api.ts",
+     "line": 454
+    },
+    {
+     "method": "GET",
+     "url": "/profiles/{}",
+     "file": "src/services/api.ts",
+     "line": 477
+    },
+    {
+     "method": "POST",
+     "url": "/profiles/{}/follow",
+     "file": "src/services/api.ts",
+     "line": 498
+    },
+    {
+     "method": "DELETE",
+     "url": "/profiles/{}/follow",
+     "file": "src/services/api.ts",
+     "line": 520
+    },
+    {
+     "method": "GET",
+     "url": "/articles/feed",
+     "file": "src/services/api.ts",
+     "line": 558
+    },
+    {
+     "method": "GET",
+     "url": "/articles",
+     "file": "src/services/api.ts",
+     "line": 602
+    },
+    {
+     "method": "POST",
+     "url": "/articles",
+     "file": "src/services/api.ts",
+     "line": 630
+    },
+    {
+     "method": "GET",
+     "url": "/articles/{}",
+     "file": "src/services/api.ts",
+     "line": 652
+    },
+    {
+     "method": "PUT",
+     "url": "/articles/{}",
+     "file": "src/services/api.ts",
+     "line": 679
+    },
+    {
+     "method": "DELETE",
+     "url": "/articles/{}",
+     "file": "src/services/api.ts",
+     "line": 702
+    },
+    {
+     "method": "GET",
+     "url": "/articles/{}/comments",
+     "file": "src/services/api.ts",
+     "line": 718
+    },
+    {
+     "method": "POST",
+     "url": "/articles/{}/comments",
+     "file": "src/services/api.ts",
+     "line": 745
+    },
+    {
+     "method": "DELETE",
+     "url": "/articles/{}/comments/{}",
+     "file": "src/services/api.ts",
+     "line": 772
+    },
+    {
+     "method": "POST",
+     "url": "/articles/{}/favorite",
+     "file": "src/services/api.ts",
+     "line": 789
+    },
+    {
+     "method": "DELETE",
+     "url": "/articles/{}/favorite",
+     "file": "src/services/api.ts",
+     "line": 811
+    },
+    {
+     "method": "GET",
+     "url": "/tags",
+     "file": "src/services/api.ts",
+     "line": 833
+    }
+   ],
+   "extra": [
+    {
+     "method": "GET",
+     "url": null,
+     "file": "src/services/api.ts",
+     "line": 155
+    }
+   ]
+  },
+  "components": {
+   "tp": 22,
+   "fp": 0,
+   "fn": 0,
+   "recall": 100.0,
+   "precision": 100.0,
+   "missed": [],
+   "extra": []
+  },
+  "routes": {
+   "tp": 11,
+   "fp": 1,
+   "fn": 0,
+   "recall": 100.0,
+   "precision": 91.66666666666667,
+   "missed": [],
+   "extra": [
+    {
+     "path": "/:pathMatch(.*)*",
+     "file": "src/pages/NotFound.vue"
+    }
+   ]
+  },
+  "stores": {
+   "tp": 1,
+   "fp": 0,
+   "fn": 0,
+   "recall": 100.0,
+   "precision": 100.0,
+   "missed": [],
+   "extra": []
+  },
+  "imports": {
+   "local": 103,
+   "resolved": 103,
+   "share": 100.0,
+   "unresolved": []
+  },
+  "parse_errors": 0,
+  "seconds": 0.03,
+  "broken": {
+   "ast_kept": 4,
+   "ast_intact": 5,
+   "ast_share": 80.0,
+   "imports_kept": 38,
+   "imports_intact": 38,
+   "imports_share": 100.0
+  },
+  "facts_bytes": 18717,
+  "runs": [
+   0.0298,
+   0.03,
+   0.0317
+  ],
+  "resolver_errors": []
+ },
+ {
+  "producer": "oxc",
+  "sample": "vue",
+  "http_calls": {
+   "tp": 19,
+   "fp": 0,
+   "fn": 0,
+   "recall": 100.0,
+   "precision": 100.0,
+   "missed": [],
+   "extra": []
+  },
+  "components": {
+   "tp": 22,
+   "fp": 0,
+   "fn": 0,
+   "recall": 100.0,
+   "precision": 100.0,
+   "missed": [],
+   "extra": []
+  },
+  "routes": {
+   "tp": 11,
+   "fp": 0,
+   "fn": 0,
+   "recall": 100.0,
+   "precision": 100.0,
+   "missed": [],
+   "extra": []
+  },
+  "stores": {
+   "tp": 1,
+   "fp": 0,
+   "fn": 0,
+   "recall": 100.0,
+   "precision": 100.0,
+   "missed": [],
+   "extra": []
+  },
+  "imports": {
+   "local": 104,
+   "resolved": 104,
+   "share": 100.0,
+   "unresolved": []
+  },
+  "parse_errors": 0,
+  "seconds": 0.039149982,
+  "broken": {
+   "ast_kept": 4,
+   "ast_intact": 5,
+   "ast_share": 80.0,
+   "imports_kept": 39,
+   "imports_intact": 39,
+   "imports_share": 100.0
+  },
+  "facts_bytes": 20927,
+  "runs": [
+   0.03699218,
+   0.039149982,
+   0.057689071
+  ],
+  "resolver_errors": [
+   "Tsconfig not found playwright/tsconfig.json"
+  ]
+ }
+]

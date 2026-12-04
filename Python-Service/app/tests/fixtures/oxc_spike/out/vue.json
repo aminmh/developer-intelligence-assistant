@@ -1,0 +1,1097 @@
+{
+ "producer": "oxc",
+ "sample": "vue",
+ "http_calls": [
+  {
+   "method": "POST",
+   "url": "/users/login",
+   "file": "src/services/api.ts",
+   "line": 379
+  },
+  {
+   "method": "POST",
+   "url": "/users",
+   "file": "src/services/api.ts",
+   "line": 404
+  },
+  {
+   "method": "GET",
+   "url": "/user",
+   "file": "src/services/api.ts",
+   "line": 427
+  },
+  {
+   "method": "PUT",
+   "url": "/user",
+   "file": "src/services/api.ts",
+   "line": 454
+  },
+  {
+   "method": "GET",
+   "url": "/profiles/{}",
+   "file": "src/services/api.ts",
+   "line": 477
+  },
+  {
+   "method": "POST",
+   "url": "/profiles/{}/follow",
+   "file": "src/services/api.ts",
+   "line": 498
+  },
+  {
+   "method": "DELETE",
+   "url": "/profiles/{}/follow",
+   "file": "src/services/api.ts",
+   "line": 520
+  },
+  {
+   "method": "GET",
+   "url": "/articles/feed",
+   "file": "src/services/api.ts",
+   "line": 558
+  },
+  {
+   "method": "GET",
+   "url": "/articles",
+   "file": "src/services/api.ts",
+   "line": 602
+  },
+  {
+   "method": "POST",
+   "url": "/articles",
+   "file": "src/services/api.ts",
+   "line": 630
+  },
+  {
+   "method": "GET",
+   "url": "/articles/{}",
+   "file": "src/services/api.ts",
+   "line": 652
+  },
+  {
+   "method": "PUT",
+   "url": "/articles/{}",
+   "file": "src/services/api.ts",
+   "line": 679
+  },
+  {
+   "method": "DELETE",
+   "url": "/articles/{}",
+   "file": "src/services/api.ts",
+   "line": 702
+  },
+  {
+   "method": "GET",
+   "url": "/articles/{}/comments",
+   "file": "src/services/api.ts",
+   "line": 718
+  },
+  {
+   "method": "POST",
+   "url": "/articles/{}/comments",
+   "file": "src/services/api.ts",
+   "line": 745
+  },
+  {
+   "method": "DELETE",
+   "url": "/articles/{}/comments/{}",
+   "file": "src/services/api.ts",
+   "line": 772
+  },
+  {
+   "method": "POST",
+   "url": "/articles/{}/favorite",
+   "file": "src/services/api.ts",
+   "line": 789
+  },
+  {
+   "method": "DELETE",
+   "url": "/articles/{}/favorite",
+   "file": "src/services/api.ts",
+   "line": 811
+  },
+  {
+   "method": "GET",
+   "url": "/tags",
+   "file": "src/services/api.ts",
+   "line": 833
+  }
+ ],
+ "components": [
+  {
+   "name": "App",
+   "file": "src/App.vue",
+   "line": 1
+  },
+  {
+   "name": "AppFooter",
+   "file": "src/components/AppFooter.vue",
+   "line": 1
+  },
+  {
+   "name": "AppLink",
+   "file": "src/components/AppLink.vue",
+   "line": 1
+  },
+  {
+   "name": "AppNavigation",
+   "file": "src/components/AppNavigation.vue",
+   "line": 1
+  },
+  {
+   "name": "AppPagination",
+   "file": "src/components/AppPagination.vue",
+   "line": 1
+  },
+  {
+   "name": "ArticleDetail",
+   "file": "src/components/ArticleDetail.vue",
+   "line": 1
+  },
+  {
+   "name": "ArticleDetailComment",
+   "file": "src/components/ArticleDetailComment.vue",
+   "line": 1
+  },
+  {
+   "name": "ArticleDetailComments",
+   "file": "src/components/ArticleDetailComments.vue",
+   "line": 1
+  },
+  {
+   "name": "ArticleDetailCommentsForm",
+   "file": "src/components/ArticleDetailCommentsForm.vue",
+   "line": 1
+  },
+  {
+   "name": "ArticleDetailMeta",
+   "file": "src/components/ArticleDetailMeta.vue",
+   "line": 1
+  },
+  {
+   "name": "ArticlesList",
+   "file": "src/components/ArticlesList.vue",
+   "line": 1
+  },
+  {
+   "name": "ArticlesListArticlePreview",
+   "file": "src/components/ArticlesListArticlePreview.vue",
+   "line": 1
+  },
+  {
+   "name": "ArticlesListNavigation",
+   "file": "src/components/ArticlesListNavigation.vue",
+   "line": 1
+  },
+  {
+   "name": "PopularTags",
+   "file": "src/components/PopularTags.vue",
+   "line": 1
+  },
+  {
+   "name": "Article",
+   "file": "src/pages/Article.vue",
+   "line": 1
+  },
+  {
+   "name": "EditArticle",
+   "file": "src/pages/EditArticle.vue",
+   "line": 1
+  },
+  {
+   "name": "Home",
+   "file": "src/pages/Home.vue",
+   "line": 1
+  },
+  {
+   "name": "Login",
+   "file": "src/pages/Login.vue",
+   "line": 1
+  },
+  {
+   "name": "NotFound",
+   "file": "src/pages/NotFound.vue",
+   "line": 1
+  },
+  {
+   "name": "Profile",
+   "file": "src/pages/Profile.vue",
+   "line": 1
+  },
+  {
+   "name": "Register",
+   "file": "src/pages/Register.vue",
+   "line": 1
+  },
+  {
+   "name": "Settings",
+   "file": "src/pages/Settings.vue",
+   "line": 1
+  }
+ ],
+ "routes": [
+  {
+   "path": "/",
+   "file": "src/pages/Home.vue"
+  },
+  {
+   "path": "/my-feeds",
+   "file": "src/pages/Home.vue"
+  },
+  {
+   "path": "/tag/:tag",
+   "file": "src/pages/Home.vue"
+  },
+  {
+   "path": "/article/:slug",
+   "file": "src/pages/Article.vue"
+  },
+  {
+   "path": "/article/:slug/edit",
+   "file": "src/pages/EditArticle.vue"
+  },
+  {
+   "path": "/article/create",
+   "file": "src/pages/EditArticle.vue"
+  },
+  {
+   "path": "/login",
+   "file": "src/pages/Login.vue"
+  },
+  {
+   "path": "/register",
+   "file": "src/pages/Register.vue"
+  },
+  {
+   "path": "/profile/:username",
+   "file": "src/pages/Profile.vue"
+  },
+  {
+   "path": "/profile/:username/favorites",
+   "file": "src/pages/Profile.vue"
+  },
+  {
+   "path": "/settings",
+   "file": "src/pages/Settings.vue"
+  }
+ ],
+ "stores": [
+  {
+   "name": "useUserStore",
+   "file": "src/store/user.ts",
+   "line": 11
+  }
+ ],
+ "imports": [
+  {
+   "file": "src/App.vue",
+   "specifier": "./components/AppFooter.vue",
+   "resolved": "src/components/AppFooter.vue"
+  },
+  {
+   "file": "src/App.vue",
+   "specifier": "./components/AppNavigation.vue",
+   "resolved": "src/components/AppNavigation.vue"
+  },
+  {
+   "file": "src/main.ts",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/main.ts",
+   "specifier": "pinia",
+   "resolved": null
+  },
+  {
+   "file": "src/main.ts",
+   "specifier": "./App.vue",
+   "resolved": "src/App.vue"
+  },
+  {
+   "file": "src/main.ts",
+   "specifier": "./plugins/global-components",
+   "resolved": "src/plugins/global-components.ts"
+  },
+  {
+   "file": "src/main.ts",
+   "specifier": "./plugins/set-authorization-token",
+   "resolved": "src/plugins/set-authorization-token.ts"
+  },
+  {
+   "file": "src/main.ts",
+   "specifier": "./router",
+   "resolved": "src/router.ts"
+  },
+  {
+   "file": "src/router.ts",
+   "specifier": "vue-router",
+   "resolved": null
+  },
+  {
+   "file": "src/router.ts",
+   "specifier": "vue-router",
+   "resolved": null
+  },
+  {
+   "file": "src/router.ts",
+   "specifier": "./store/user",
+   "resolved": "src/store/user.ts"
+  },
+  {
+   "file": "src/router.ts",
+   "specifier": "./pages/Home.vue",
+   "resolved": "src/pages/Home.vue"
+  },
+  {
+   "file": "src/router.ts",
+   "specifier": "./pages/Home.vue",
+   "resolved": "src/pages/Home.vue"
+  },
+  {
+   "file": "src/router.ts",
+   "specifier": "./pages/Home.vue",
+   "resolved": "src/pages/Home.vue"
+  },
+  {
+   "file": "src/router.ts",
+   "specifier": "./pages/Article.vue",
+   "resolved": "src/pages/Article.vue"
+  },
+  {
+   "file": "src/router.ts",
+   "specifier": "./pages/EditArticle.vue",
+   "resolved": "src/pages/EditArticle.vue"
+  },
+  {
+   "file": "src/router.ts",
+   "specifier": "./pages/EditArticle.vue",
+   "resolved": "src/pages/EditArticle.vue"
+  },
+  {
+   "file": "src/router.ts",
+   "specifier": "./pages/Login.vue",
+   "resolved": "src/pages/Login.vue"
+  },
+  {
+   "file": "src/router.ts",
+   "specifier": "./pages/Register.vue",
+   "resolved": "src/pages/Register.vue"
+  },
+  {
+   "file": "src/router.ts",
+   "specifier": "./pages/Profile.vue",
+   "resolved": "src/pages/Profile.vue"
+  },
+  {
+   "file": "src/router.ts",
+   "specifier": "./pages/Profile.vue",
+   "resolved": "src/pages/Profile.vue"
+  },
+  {
+   "file": "src/router.ts",
+   "specifier": "./pages/Settings.vue",
+   "resolved": "src/pages/Settings.vue"
+  },
+  {
+   "file": "src/router.ts",
+   "specifier": "./pages/NotFound.vue",
+   "resolved": "src/pages/NotFound.vue"
+  },
+  {
+   "file": "src/setup-tests.ts",
+   "specifier": "@testing-library/jest-dom/vitest",
+   "resolved": null
+  },
+  {
+   "file": "src/components/AppLink.vue",
+   "specifier": "vue-router",
+   "resolved": null
+  },
+  {
+   "file": "src/components/AppLink.vue",
+   "specifier": "src/router",
+   "resolved": "src/router.ts"
+  },
+  {
+   "file": "src/components/AppNavigation.vue",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/components/AppNavigation.vue",
+   "specifier": "vue-router",
+   "resolved": null
+  },
+  {
+   "file": "src/components/AppNavigation.vue",
+   "specifier": "pinia",
+   "resolved": null
+  },
+  {
+   "file": "src/components/AppNavigation.vue",
+   "specifier": "src/router",
+   "resolved": "src/router.ts"
+  },
+  {
+   "file": "src/components/AppNavigation.vue",
+   "specifier": "src/store/user",
+   "resolved": "src/store/user.ts"
+  },
+  {
+   "file": "src/components/AppPagination.vue",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/components/AppPagination.vue",
+   "specifier": "src/services",
+   "resolved": "src/services/index.ts"
+  },
+  {
+   "file": "src/components/ArticleDetail.vue",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/components/ArticleDetail.vue",
+   "specifier": "vue-router",
+   "resolved": null
+  },
+  {
+   "file": "src/components/ArticleDetail.vue",
+   "specifier": "src/plugins/marked",
+   "resolved": "src/plugins/marked.ts"
+  },
+  {
+   "file": "src/components/ArticleDetail.vue",
+   "specifier": "src/services",
+   "resolved": "src/services/index.ts"
+  },
+  {
+   "file": "src/components/ArticleDetail.vue",
+   "specifier": "src/services/api",
+   "resolved": "src/services/api.ts"
+  },
+  {
+   "file": "src/components/ArticleDetail.vue",
+   "specifier": "./ArticleDetailMeta.vue",
+   "resolved": "src/components/ArticleDetailMeta.vue"
+  },
+  {
+   "file": "src/components/ArticleDetailComment.vue",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/components/ArticleDetailComment.vue",
+   "specifier": "src/services/api",
+   "resolved": "src/services/api.ts"
+  },
+  {
+   "file": "src/components/ArticleDetailComments.vue",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/components/ArticleDetailComments.vue",
+   "specifier": "vue-router",
+   "resolved": null
+  },
+  {
+   "file": "src/components/ArticleDetailComments.vue",
+   "specifier": "pinia",
+   "resolved": null
+  },
+  {
+   "file": "src/components/ArticleDetailComments.vue",
+   "specifier": "src/services",
+   "resolved": "src/services/index.ts"
+  },
+  {
+   "file": "src/components/ArticleDetailComments.vue",
+   "specifier": "src/services/api",
+   "resolved": "src/services/api.ts"
+  },
+  {
+   "file": "src/components/ArticleDetailComments.vue",
+   "specifier": "src/store/user",
+   "resolved": "src/store/user.ts"
+  },
+  {
+   "file": "src/components/ArticleDetailComments.vue",
+   "specifier": "./ArticleDetailComment.vue",
+   "resolved": "src/components/ArticleDetailComment.vue"
+  },
+  {
+   "file": "src/components/ArticleDetailComments.vue",
+   "specifier": "./ArticleDetailCommentsForm.vue",
+   "resolved": "src/components/ArticleDetailCommentsForm.vue"
+  },
+  {
+   "file": "src/components/ArticleDetailCommentsForm.vue",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/components/ArticleDetailCommentsForm.vue",
+   "specifier": "pinia",
+   "resolved": null
+  },
+  {
+   "file": "src/components/ArticleDetailCommentsForm.vue",
+   "specifier": "src/composable/use-profile",
+   "resolved": "src/composable/use-profile.ts"
+  },
+  {
+   "file": "src/components/ArticleDetailCommentsForm.vue",
+   "specifier": "src/services",
+   "resolved": "src/services/index.ts"
+  },
+  {
+   "file": "src/components/ArticleDetailCommentsForm.vue",
+   "specifier": "src/services/api",
+   "resolved": "src/services/api.ts"
+  },
+  {
+   "file": "src/components/ArticleDetailCommentsForm.vue",
+   "specifier": "src/store/user",
+   "resolved": "src/store/user.ts"
+  },
+  {
+   "file": "src/components/ArticleDetailMeta.vue",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/components/ArticleDetailMeta.vue",
+   "specifier": "pinia",
+   "resolved": null
+  },
+  {
+   "file": "src/components/ArticleDetailMeta.vue",
+   "specifier": "src/composable/use-favorite-article",
+   "resolved": "src/composable/use-favorite-article.ts"
+  },
+  {
+   "file": "src/components/ArticleDetailMeta.vue",
+   "specifier": "src/composable/use-follow-profile",
+   "resolved": "src/composable/use-follow-profile.ts"
+  },
+  {
+   "file": "src/components/ArticleDetailMeta.vue",
+   "specifier": "src/router",
+   "resolved": "src/router.ts"
+  },
+  {
+   "file": "src/components/ArticleDetailMeta.vue",
+   "specifier": "src/services",
+   "resolved": "src/services/index.ts"
+  },
+  {
+   "file": "src/components/ArticleDetailMeta.vue",
+   "specifier": "src/services/api",
+   "resolved": "src/services/api.ts"
+  },
+  {
+   "file": "src/components/ArticleDetailMeta.vue",
+   "specifier": "src/store/user",
+   "resolved": "src/store/user.ts"
+  },
+  {
+   "file": "src/components/ArticlesList.vue",
+   "specifier": "src/composable/use-articles",
+   "resolved": "src/composable/use-articles.ts"
+  },
+  {
+   "file": "src/components/ArticlesList.vue",
+   "specifier": "./AppPagination.vue",
+   "resolved": "src/components/AppPagination.vue"
+  },
+  {
+   "file": "src/components/ArticlesList.vue",
+   "specifier": "./ArticlesListArticlePreview.vue",
+   "resolved": "src/components/ArticlesListArticlePreview.vue"
+  },
+  {
+   "file": "src/components/ArticlesList.vue",
+   "specifier": "./ArticlesListNavigation.vue",
+   "resolved": "src/components/ArticlesListNavigation.vue"
+  },
+  {
+   "file": "src/components/ArticlesListArticlePreview.vue",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/components/ArticlesListArticlePreview.vue",
+   "specifier": "src/composable/use-favorite-article",
+   "resolved": "src/composable/use-favorite-article.ts"
+  },
+  {
+   "file": "src/components/ArticlesListArticlePreview.vue",
+   "specifier": "src/services/api",
+   "resolved": "src/services/api.ts"
+  },
+  {
+   "file": "src/components/ArticlesListNavigation.vue",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/components/ArticlesListNavigation.vue",
+   "specifier": "vue-router",
+   "resolved": null
+  },
+  {
+   "file": "src/components/ArticlesListNavigation.vue",
+   "specifier": "pinia",
+   "resolved": null
+  },
+  {
+   "file": "src/components/ArticlesListNavigation.vue",
+   "specifier": "src/composable/use-articles",
+   "resolved": "src/composable/use-articles.ts"
+  },
+  {
+   "file": "src/components/ArticlesListNavigation.vue",
+   "specifier": "src/router",
+   "resolved": "src/router.ts"
+  },
+  {
+   "file": "src/components/ArticlesListNavigation.vue",
+   "specifier": "../store/user",
+   "resolved": "src/store/user.ts"
+  },
+  {
+   "file": "src/components/PopularTags.vue",
+   "specifier": "src/composable/use-tags",
+   "resolved": "src/composable/use-tags.ts"
+  },
+  {
+   "file": "src/composable/use-articles.ts",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/composable/use-articles.ts",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/composable/use-articles.ts",
+   "specifier": "vue-router",
+   "resolved": null
+  },
+  {
+   "file": "src/composable/use-articles.ts",
+   "specifier": "src/router",
+   "resolved": "src/router.ts"
+  },
+  {
+   "file": "src/composable/use-articles.ts",
+   "specifier": "src/services",
+   "resolved": "src/services/index.ts"
+  },
+  {
+   "file": "src/composable/use-articles.ts",
+   "specifier": "src/services/api",
+   "resolved": "src/services/api.ts"
+  },
+  {
+   "file": "src/composable/use-articles.ts",
+   "specifier": "src/utils/use-async",
+   "resolved": "src/utils/use-async.ts"
+  },
+  {
+   "file": "src/composable/use-favorite-article.ts",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/composable/use-favorite-article.ts",
+   "specifier": "src/services",
+   "resolved": "src/services/index.ts"
+  },
+  {
+   "file": "src/composable/use-favorite-article.ts",
+   "specifier": "src/services/api",
+   "resolved": "src/services/api.ts"
+  },
+  {
+   "file": "src/composable/use-favorite-article.ts",
+   "specifier": "src/utils/use-async",
+   "resolved": "src/utils/use-async.ts"
+  },
+  {
+   "file": "src/composable/use-follow-profile.ts",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/composable/use-follow-profile.ts",
+   "specifier": "src/services",
+   "resolved": "src/services/index.ts"
+  },
+  {
+   "file": "src/composable/use-follow-profile.ts",
+   "specifier": "src/services/api",
+   "resolved": "src/services/api.ts"
+  },
+  {
+   "file": "src/composable/use-follow-profile.ts",
+   "specifier": "src/utils/use-async",
+   "resolved": "src/utils/use-async.ts"
+  },
+  {
+   "file": "src/composable/use-profile.ts",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/composable/use-profile.ts",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/composable/use-profile.ts",
+   "specifier": "src/services",
+   "resolved": "src/services/index.ts"
+  },
+  {
+   "file": "src/composable/use-profile.ts",
+   "specifier": "src/services/api",
+   "resolved": "src/services/api.ts"
+  },
+  {
+   "file": "src/composable/use-tags.ts",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/composable/use-tags.ts",
+   "specifier": "src/services",
+   "resolved": "src/services/index.ts"
+  },
+  {
+   "file": "src/pages/Article.vue",
+   "specifier": "src/components/ArticleDetail.vue",
+   "resolved": "src/components/ArticleDetail.vue"
+  },
+  {
+   "file": "src/pages/Article.vue",
+   "specifier": "src/components/ArticleDetailComments.vue",
+   "resolved": "src/components/ArticleDetailComments.vue"
+  },
+  {
+   "file": "src/pages/EditArticle.vue",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/EditArticle.vue",
+   "specifier": "vue-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/EditArticle.vue",
+   "specifier": "src/services",
+   "resolved": "src/services/index.ts"
+  },
+  {
+   "file": "src/pages/EditArticle.vue",
+   "specifier": "src/services/api",
+   "resolved": "src/services/api.ts"
+  },
+  {
+   "file": "src/pages/Home.vue",
+   "specifier": "src/components/ArticlesList.vue",
+   "resolved": "src/components/ArticlesList.vue"
+  },
+  {
+   "file": "src/pages/Home.vue",
+   "specifier": "src/components/PopularTags.vue",
+   "resolved": "src/components/PopularTags.vue"
+  },
+  {
+   "file": "src/pages/Login.vue",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/Login.vue",
+   "specifier": "src/router",
+   "resolved": "src/router.ts"
+  },
+  {
+   "file": "src/pages/Login.vue",
+   "specifier": "src/services",
+   "resolved": "src/services/index.ts"
+  },
+  {
+   "file": "src/pages/Login.vue",
+   "specifier": "src/services/api",
+   "resolved": "src/services/api.ts"
+  },
+  {
+   "file": "src/pages/Login.vue",
+   "specifier": "src/store/user",
+   "resolved": "src/store/user.ts"
+  },
+  {
+   "file": "src/pages/Profile.vue",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/Profile.vue",
+   "specifier": "vue-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/Profile.vue",
+   "specifier": "pinia",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/Profile.vue",
+   "specifier": "src/components/ArticlesList.vue",
+   "resolved": "src/components/ArticlesList.vue"
+  },
+  {
+   "file": "src/pages/Profile.vue",
+   "specifier": "src/composable/use-follow-profile",
+   "resolved": "src/composable/use-follow-profile.ts"
+  },
+  {
+   "file": "src/pages/Profile.vue",
+   "specifier": "src/composable/use-profile",
+   "resolved": "src/composable/use-profile.ts"
+  },
+  {
+   "file": "src/pages/Profile.vue",
+   "specifier": "src/services/api",
+   "resolved": "src/services/api.ts"
+  },
+  {
+   "file": "src/pages/Profile.vue",
+   "specifier": "src/store/user",
+   "resolved": "src/store/user.ts"
+  },
+  {
+   "file": "src/pages/Register.vue",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/Register.vue",
+   "specifier": "src/router",
+   "resolved": "src/router.ts"
+  },
+  {
+   "file": "src/pages/Register.vue",
+   "specifier": "src/services",
+   "resolved": "src/services/index.ts"
+  },
+  {
+   "file": "src/pages/Register.vue",
+   "specifier": "src/services/api",
+   "resolved": "src/services/api.ts"
+  },
+  {
+   "file": "src/pages/Register.vue",
+   "specifier": "src/store/user",
+   "resolved": "src/store/user.ts"
+  },
+  {
+   "file": "src/pages/Settings.vue",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/Settings.vue",
+   "specifier": "src/router",
+   "resolved": "src/router.ts"
+  },
+  {
+   "file": "src/pages/Settings.vue",
+   "specifier": "src/services",
+   "resolved": "src/services/index.ts"
+  },
+  {
+   "file": "src/pages/Settings.vue",
+   "specifier": "src/services/api",
+   "resolved": "src/services/api.ts"
+  },
+  {
+   "file": "src/pages/Settings.vue",
+   "specifier": "src/store/user",
+   "resolved": "src/store/user.ts"
+  },
+  {
+   "file": "src/plugins/global-components.ts",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/plugins/global-components.ts",
+   "specifier": "src/components/AppLink.vue",
+   "resolved": "src/components/AppLink.vue"
+  },
+  {
+   "file": "src/plugins/marked.ts",
+   "specifier": "insane",
+   "resolved": null
+  },
+  {
+   "file": "src/plugins/marked.ts",
+   "specifier": "marked",
+   "resolved": null
+  },
+  {
+   "file": "src/plugins/set-authorization-token.ts",
+   "specifier": "src/services",
+   "resolved": "src/services/index.ts"
+  },
+  {
+   "file": "src/plugins/set-authorization-token.ts",
+   "specifier": "src/store/user",
+   "resolved": "src/store/user.ts"
+  },
+  {
+   "file": "src/services/index.ts",
+   "specifier": "src/config",
+   "resolved": "src/config.ts"
+  },
+  {
+   "file": "src/services/index.ts",
+   "specifier": "src/services/api",
+   "resolved": "src/services/api.ts"
+  },
+  {
+   "file": "src/services/index.ts",
+   "specifier": "src/services/api",
+   "resolved": "src/services/api.ts"
+  },
+  {
+   "file": "src/store/user.ts",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/store/user.ts",
+   "specifier": "pinia",
+   "resolved": null
+  },
+  {
+   "file": "src/store/user.ts",
+   "specifier": "src/services",
+   "resolved": "src/services/index.ts"
+  },
+  {
+   "file": "src/store/user.ts",
+   "specifier": "src/services/api",
+   "resolved": "src/services/api.ts"
+  },
+  {
+   "file": "src/store/user.ts",
+   "specifier": "src/utils/storage",
+   "resolved": "src/utils/storage.ts"
+  },
+  {
+   "file": "src/utils/use-async.ts",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/utils/use-async.ts",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/utils/use-async.ts",
+   "specifier": "src/router",
+   "resolved": "src/router.ts"
+  },
+  {
+   "file": "src/utils/use-async.ts",
+   "specifier": "src/services",
+   "resolved": "src/services/index.ts"
+  },
+  {
+   "file": "src/utils/use-async.ts",
+   "specifier": "src/store/user",
+   "resolved": "src/store/user.ts"
+  },
+  {
+   "file": "src/utils/test/fixtures.ts",
+   "specifier": "src/services/api",
+   "resolved": "src/services/api.ts"
+  },
+  {
+   "file": "src/utils/test/test.utils.ts",
+   "specifier": "vue",
+   "resolved": null
+  },
+  {
+   "file": "src/utils/test/test.utils.ts",
+   "specifier": "vue-router",
+   "resolved": null
+  },
+  {
+   "file": "src/utils/test/test.utils.ts",
+   "specifier": "vue-router",
+   "resolved": null
+  },
+  {
+   "file": "src/utils/test/test.utils.ts",
+   "specifier": "@pinia/testing",
+   "resolved": null
+  },
+  {
+   "file": "src/utils/test/test.utils.ts",
+   "specifier": "msw",
+   "resolved": null
+  },
+  {
+   "file": "src/utils/test/test.utils.ts",
+   "specifier": "msw/node",
+   "resolved": null
+  },
+  {
+   "file": "src/utils/test/test.utils.ts",
+   "specifier": "msw/node",
+   "resolved": null
+  },
+  {
+   "file": "src/utils/test/test.utils.ts",
+   "specifier": "vitest",
+   "resolved": null
+  },
+  {
+   "file": "src/utils/test/test.utils.ts",
+   "specifier": "@testing-library/vue",
+   "resolved": null
+  },
+  {
+   "file": "src/utils/test/test.utils.ts",
+   "specifier": "src/components/AppLink.vue",
+   "resolved": "src/components/AppLink.vue"
+  },
+  {
+   "file": "src/utils/test/test.utils.ts",
+   "specifier": "src/router",
+   "resolved": "src/router.ts"
+  }
+ ],
+ "parse_errors": [],
+ "resolver_errors": [
+  "Tsconfig not found playwright/tsconfig.json"
+ ],
+ "seconds": 0.039149982,
+ "runs": [
+  0.03699218,
+  0.039149982,
+  0.057689071
+ ]
+}

@@ -1,0 +1,1682 @@
+{
+ "producer": "oxc",
+ "sample": "react",
+ "http_calls": [],
+ "components": [
+  {
+   "name": "Layout",
+   "file": "src/app/app-layout.ui.tsx",
+   "line": 7
+  },
+  {
+   "name": "UserLinks",
+   "file": "src/app/app-layout.ui.tsx",
+   "line": 52
+  },
+  {
+   "name": "GuestLinks",
+   "file": "src/app/app-layout.ui.tsx",
+   "line": 76
+  },
+  {
+   "name": "RootErrorBoundary",
+   "file": "src/app/browser-router.tsx",
+   "line": 34
+  },
+  {
+   "name": "ArticlePage",
+   "file": "src/pages/article/article.ui.tsx",
+   "line": 14
+  },
+  {
+   "name": "ArticleView",
+   "file": "src/pages/article/article.ui.tsx",
+   "line": 23
+  },
+  {
+   "name": "ArticleContent",
+   "file": "src/pages/article/article.ui.tsx",
+   "line": 39
+  },
+  {
+   "name": "ArticleActionsBlock",
+   "file": "src/pages/article/article.ui.tsx",
+   "line": 81
+  },
+  {
+   "name": "FollowAuthorButton",
+   "file": "src/pages/article/article.ui.tsx",
+   "line": 122
+  },
+  {
+   "name": "FavoriteArticleButton",
+   "file": "src/pages/article/article.ui.tsx",
+   "line": 163
+  },
+  {
+   "name": "EditArticleButton",
+   "file": "src/pages/article/article.ui.tsx",
+   "line": 202
+  },
+  {
+   "name": "DeleteArticleButton",
+   "file": "src/pages/article/article.ui.tsx",
+   "line": 212
+  },
+  {
+   "name": "ArticleComments",
+   "file": "src/pages/article/article.ui.tsx",
+   "line": 234
+  },
+  {
+   "name": "CommentsList",
+   "file": "src/pages/article/article.ui.tsx",
+   "line": 254
+  },
+  {
+   "name": "DeleteCommentButton",
+   "file": "src/pages/article/article.ui.tsx",
+   "line": 295
+  },
+  {
+   "name": "CreateCommentForm",
+   "file": "src/pages/article/article.ui.tsx",
+   "line": 313
+  },
+  {
+   "name": "ArticleContentError",
+   "file": "src/pages/article/article.ui.tsx",
+   "line": 359
+  },
+  {
+   "name": "CommentsListError",
+   "file": "src/pages/article/article.ui.tsx",
+   "line": 373
+  },
+  {
+   "name": "EditorCreatePage",
+   "file": "src/pages/editor/editor.ui.tsx",
+   "line": 11
+  },
+  {
+   "name": "EditorUpdatePage",
+   "file": "src/pages/editor/editor.ui.tsx",
+   "line": 15
+  },
+  {
+   "name": "EditorForm",
+   "file": "src/pages/editor/editor.ui.tsx",
+   "line": 31
+  },
+  {
+   "name": "EditorContentError",
+   "file": "src/pages/editor/editor.ui.tsx",
+   "line": 98
+  },
+  {
+   "name": "HomePage",
+   "file": "src/pages/home/home.ui.tsx",
+   "line": 15
+  },
+  {
+   "name": "HomeFeed",
+   "file": "src/pages/home/home.ui.tsx",
+   "line": 40
+  },
+  {
+   "name": "HomeArticlesList",
+   "file": "src/pages/home/home.ui.tsx",
+   "line": 101
+  },
+  {
+   "name": "HomeArticlePreviewCard",
+   "file": "src/pages/home/home.ui.tsx",
+   "line": 121
+  },
+  {
+   "name": "HomeFavoriteButton",
+   "file": "src/pages/home/home.ui.tsx",
+   "line": 163
+  },
+  {
+   "name": "HomeArticleListPagination",
+   "file": "src/pages/home/home.ui.tsx",
+   "line": 205
+  },
+  {
+   "name": "Sidebar",
+   "file": "src/pages/home/home.ui.tsx",
+   "line": 241
+  },
+  {
+   "name": "TagList",
+   "file": "src/pages/home/home.ui.tsx",
+   "line": 262
+  },
+  {
+   "name": "HomeFeedError",
+   "file": "src/pages/home/home.ui.tsx",
+   "line": 274
+  },
+  {
+   "name": "SidebarError",
+   "file": "src/pages/home/home.ui.tsx",
+   "line": 278
+  },
+  {
+   "name": "LoginPage",
+   "file": "src/pages/login/login.ui.tsx",
+   "line": 5
+  },
+  {
+   "name": "Page404",
+   "file": "src/pages/page-404/page-404.ui.tsx",
+   "line": 4
+  },
+  {
+   "name": "ProfilePage",
+   "file": "src/pages/profile/profile.ui.tsx",
+   "line": 15
+  },
+  {
+   "name": "ProfileInfo",
+   "file": "src/pages/profile/profile.ui.tsx",
+   "line": 49
+  },
+  {
+   "name": "ProfileFollowButton",
+   "file": "src/pages/profile/profile.ui.tsx",
+   "line": 76
+  },
+  {
+   "name": "ProfileFeed",
+   "file": "src/pages/profile/profile.ui.tsx",
+   "line": 116
+  },
+  {
+   "name": "ProfileArticlesList",
+   "file": "src/pages/profile/profile.ui.tsx",
+   "line": 169
+  },
+  {
+   "name": "ProfileArticlePreviewCard",
+   "file": "src/pages/profile/profile.ui.tsx",
+   "line": 189
+  },
+  {
+   "name": "ProfileFavoriteButton",
+   "file": "src/pages/profile/profile.ui.tsx",
+   "line": 231
+  },
+  {
+   "name": "ProfileArticleListPagination",
+   "file": "src/pages/profile/profile.ui.tsx",
+   "line": 278
+  },
+  {
+   "name": "ProfileFeedError",
+   "file": "src/pages/profile/profile.ui.tsx",
+   "line": 314
+  },
+  {
+   "name": "ProfileInfoError",
+   "file": "src/pages/profile/profile.ui.tsx",
+   "line": 318
+  },
+  {
+   "name": "RegisterPage",
+   "file": "src/pages/register/register.ui.tsx",
+   "line": 5
+  },
+  {
+   "name": "SettingsPage",
+   "file": "src/pages/settings/settings.ui.tsx",
+   "line": 7
+  },
+  {
+   "name": "AsyncErrorCard",
+   "file": "src/shared/ui/async-error-card/async-error-card.ui.tsx",
+   "line": 9
+  },
+  {
+   "name": "ErrorMessages",
+   "file": "src/shared/ui/error-messages/error-messages.ui.tsx",
+   "line": 7
+  },
+  {
+   "name": "GlobalProgressBar",
+   "file": "src/shared/ui/global-progress-bar/global-progress-bar.ui.tsx",
+   "line": 5
+  },
+  {
+   "name": "Spinner",
+   "file": "src/shared/ui/spinner/spinner.ui.tsx",
+   "line": 3
+  }
+ ],
+ "routes": [
+  {
+   "path": "/login",
+   "file": "src/pages/login/login.ui.tsx"
+  },
+  {
+   "path": "/register",
+   "file": "src/pages/register/register.ui.tsx"
+  },
+  {
+   "path": "/settings",
+   "file": "src/pages/settings/settings.ui.tsx"
+  },
+  {
+   "path": "/settings/update",
+   "file": "src/pages/settings/actions/user-update.action.ts"
+  },
+  {
+   "path": "/settings/logout",
+   "file": "src/pages/settings/actions/user-logout.action.ts"
+  },
+  {
+   "path": "/",
+   "file": "src/pages/home/home.ui.tsx"
+  },
+  {
+   "path": "/articles/:slug/favorite-toggle",
+   "file": "src/pages/home/actions/article-favorite-toggle.action.ts"
+  },
+  {
+   "path": "/profile/:username",
+   "file": "src/pages/profile/profile.ui.tsx"
+  },
+  {
+   "path": "/profile/:username/follow-toggle",
+   "file": "src/pages/profile/actions/profile-follow-toggle.action.ts"
+  },
+  {
+   "path": "/profile/:username/articles/:slug/favorite-toggle",
+   "file": "src/pages/profile/actions/article-favorite-toggle.action.ts"
+  },
+  {
+   "path": "/article/:slug",
+   "file": "src/pages/article/article.ui.tsx"
+  },
+  {
+   "path": "/article/:slug/delete",
+   "file": "src/pages/article/actions/article-delete.action.ts"
+  },
+  {
+   "path": "/article/:slug/follow-toggle",
+   "file": "src/pages/article/actions/profile-follow-toggle.action.ts"
+  },
+  {
+   "path": "/article/:slug/favorite-toggle",
+   "file": "src/pages/article/actions/article-favorite-toggle.action.ts"
+  },
+  {
+   "path": "/article/:slug/comments",
+   "file": "src/pages/article/actions/comment-create.action.ts"
+  },
+  {
+   "path": "/article/:slug/comments/:id",
+   "file": "src/pages/article/actions/comment-delete.action.ts"
+  },
+  {
+   "path": "/editor",
+   "file": "src/pages/editor/editor.ui.tsx"
+  },
+  {
+   "path": "/editor/:slug",
+   "file": "src/pages/editor/editor.ui.tsx"
+  },
+  {
+   "path": "/404",
+   "file": "src/pages/page-404/page-404.ui.tsx"
+  }
+ ],
+ "stores": [
+  {
+   "name": "queryClient",
+   "file": "src/shared/api/queryClient.ts",
+   "line": 3
+  },
+  {
+   "name": "userContext",
+   "file": "src/shared/lib/react-router/userContext.ts",
+   "line": 4
+  }
+ ],
+ "imports": [
+  {
+   "file": "src/app/app-layout.ui.tsx",
+   "specifier": "react-icons/io5",
+   "resolved": null
+  },
+  {
+   "file": "src/app/app-layout.ui.tsx",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/app-layout.ui.tsx",
+   "specifier": "~shared/api/generated/schemas/userResponse.zod",
+   "resolved": null
+  },
+  {
+   "file": "src/app/app-layout.ui.tsx",
+   "specifier": "~shared/ui/global-progress-bar/global-progress-bar.ui",
+   "resolved": "src/shared/ui/global-progress-bar/global-progress-bar.ui.tsx"
+  },
+  {
+   "file": "src/app/app-layout.ui.tsx",
+   "specifier": "./app.loader",
+   "resolved": "src/app/app.loader.ts"
+  },
+  {
+   "file": "src/app/app.loader.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/app.loader.ts",
+   "specifier": "~shared/lib/react-router/userContext",
+   "resolved": "src/shared/lib/react-router/userContext.ts"
+  },
+  {
+   "file": "src/app/browser-router.tsx",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/browser-router.tsx",
+   "specifier": "~shared/lib/react-router/getErrorMessage",
+   "resolved": "src/shared/lib/react-router/getErrorMessage.ts"
+  },
+  {
+   "file": "src/app/browser-router.tsx",
+   "specifier": "~shared/lib/react-router/loadUserMiddleware",
+   "resolved": "src/shared/lib/react-router/loadUserMiddleware.ts"
+  },
+  {
+   "file": "src/app/browser-router.tsx",
+   "specifier": "~shared/ui/spinner/spinner.ui",
+   "resolved": "src/shared/ui/spinner/spinner.ui.tsx"
+  },
+  {
+   "file": "src/app/browser-router.tsx",
+   "specifier": "~pages/article/article.route",
+   "resolved": "src/pages/article/article.route.ts"
+  },
+  {
+   "file": "src/app/browser-router.tsx",
+   "specifier": "~pages/editor/editor.route",
+   "resolved": "src/pages/editor/editor.route.ts"
+  },
+  {
+   "file": "src/app/browser-router.tsx",
+   "specifier": "~pages/home/home.route",
+   "resolved": "src/pages/home/home.route.ts"
+  },
+  {
+   "file": "src/app/browser-router.tsx",
+   "specifier": "~pages/login/login.route",
+   "resolved": "src/pages/login/login.route.ts"
+  },
+  {
+   "file": "src/app/browser-router.tsx",
+   "specifier": "~pages/page-404/page-404.route",
+   "resolved": "src/pages/page-404/page-404.route.ts"
+  },
+  {
+   "file": "src/app/browser-router.tsx",
+   "specifier": "~pages/profile/profile.route",
+   "resolved": "src/pages/profile/profile.route.ts"
+  },
+  {
+   "file": "src/app/browser-router.tsx",
+   "specifier": "~pages/register/register.route",
+   "resolved": "src/pages/register/register.route.ts"
+  },
+  {
+   "file": "src/app/browser-router.tsx",
+   "specifier": "~pages/settings/settings.route",
+   "resolved": "src/pages/settings/settings.route.ts"
+  },
+  {
+   "file": "src/app/browser-router.tsx",
+   "specifier": "./app-layout.ui",
+   "resolved": "src/app/app-layout.ui.tsx"
+  },
+  {
+   "file": "src/app/browser-router.tsx",
+   "specifier": "./app.loader",
+   "resolved": "src/app/app.loader.ts"
+  },
+  {
+   "file": "src/app/index.tsx",
+   "specifier": "@tanstack/react-query",
+   "resolved": null
+  },
+  {
+   "file": "src/app/index.tsx",
+   "specifier": "react-dom/client",
+   "resolved": null
+  },
+  {
+   "file": "src/app/index.tsx",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/index.tsx",
+   "specifier": "~shared/api/queryClient",
+   "resolved": "src/shared/api/queryClient.ts"
+  },
+  {
+   "file": "src/app/index.tsx",
+   "specifier": "./browser-router",
+   "resolved": "src/app/browser-router.tsx"
+  },
+  {
+   "file": "src/app/index.tsx",
+   "specifier": "./main.css",
+   "resolved": "src/app/main.css"
+  },
+  {
+   "file": "src/app/index.tsx",
+   "specifier": "@tanstack/react-query-devtools",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/article.loader.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/article.loader.ts",
+   "specifier": "~shared/api/generated/fetch/articles/articles",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/article.loader.ts",
+   "specifier": "~shared/api/generated/fetch/comments/comments",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/article.loader.ts",
+   "specifier": "~shared/api/queryClient",
+   "resolved": "src/shared/api/queryClient.ts"
+  },
+  {
+   "file": "src/pages/article/article.loader.ts",
+   "specifier": "~shared/lib/react-router/userContext",
+   "resolved": "src/shared/lib/react-router/userContext.ts"
+  },
+  {
+   "file": "src/pages/article/article.route.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/article.route.ts",
+   "specifier": "~shared/lib/react-router/requireAuthMiddleware",
+   "resolved": "src/shared/lib/react-router/requireAuthMiddleware.ts"
+  },
+  {
+   "file": "src/pages/article/article.route.ts",
+   "specifier": "./article.paths",
+   "resolved": "src/pages/article/article.paths.ts"
+  },
+  {
+   "file": "src/pages/article/article.route.ts",
+   "specifier": "~pages/article/article.ui",
+   "resolved": "src/pages/article/article.ui.tsx"
+  },
+  {
+   "file": "src/pages/article/article.route.ts",
+   "specifier": "~pages/article/article.loader",
+   "resolved": "src/pages/article/article.loader.ts"
+  },
+  {
+   "file": "src/pages/article/article.route.ts",
+   "specifier": "~pages/article/actions/article-delete.action",
+   "resolved": "src/pages/article/actions/article-delete.action.ts"
+  },
+  {
+   "file": "src/pages/article/article.route.ts",
+   "specifier": "~pages/article/actions/profile-follow-toggle.action",
+   "resolved": "src/pages/article/actions/profile-follow-toggle.action.ts"
+  },
+  {
+   "file": "src/pages/article/article.route.ts",
+   "specifier": "~pages/article/actions/article-favorite-toggle.action",
+   "resolved": "src/pages/article/actions/article-favorite-toggle.action.ts"
+  },
+  {
+   "file": "src/pages/article/article.route.ts",
+   "specifier": "~pages/article/actions/comment-create.action",
+   "resolved": "src/pages/article/actions/comment-create.action.ts"
+  },
+  {
+   "file": "src/pages/article/article.route.ts",
+   "specifier": "~pages/article/actions/comment-delete.action",
+   "resolved": "src/pages/article/actions/comment-delete.action.ts"
+  },
+  {
+   "file": "src/pages/article/article.ui.tsx",
+   "specifier": "react",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/article.ui.tsx",
+   "specifier": "react-icons/io5",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/article.ui.tsx",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/article.ui.tsx",
+   "specifier": "~shared/api/generated/schemas/multipleCommentsResponse.zod",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/article.ui.tsx",
+   "specifier": "~shared/api/generated/schemas/singleArticleResponse.zod",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/article.ui.tsx",
+   "specifier": "~shared/lib/date",
+   "resolved": "src/shared/lib/date.ts"
+  },
+  {
+   "file": "src/pages/article/article.ui.tsx",
+   "specifier": "~shared/ui/async-error-card/async-error-card.ui",
+   "resolved": "src/shared/ui/async-error-card/async-error-card.ui.tsx"
+  },
+  {
+   "file": "src/pages/article/article.ui.tsx",
+   "specifier": "~shared/ui/error-messages/error-messages.ui",
+   "resolved": "src/shared/ui/error-messages/error-messages.ui.tsx"
+  },
+  {
+   "file": "src/pages/article/article.ui.tsx",
+   "specifier": "~shared/ui/spinner/spinner.ui",
+   "resolved": "src/shared/ui/spinner/spinner.ui.tsx"
+  },
+  {
+   "file": "src/pages/article/article.ui.tsx",
+   "specifier": "./actions/comment-create.action",
+   "resolved": "src/pages/article/actions/comment-create.action.ts"
+  },
+  {
+   "file": "src/pages/article/article.ui.tsx",
+   "specifier": "./article.loader",
+   "resolved": "src/pages/article/article.loader.ts"
+  },
+  {
+   "file": "src/pages/article/article.ui.tsx",
+   "specifier": "./article.paths",
+   "resolved": "src/pages/article/article.paths.ts"
+  },
+  {
+   "file": "src/pages/article/actions/article-delete.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/actions/article-delete.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/actions/article-delete.action.ts",
+   "specifier": "~shared/api/generated/fetch/articles/articles",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/actions/article-delete.action.ts",
+   "specifier": "~shared/api/handleApiError",
+   "resolved": "src/shared/api/handleApiError.ts"
+  },
+  {
+   "file": "src/pages/article/actions/article-favorite-toggle.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/actions/article-favorite-toggle.action.ts",
+   "specifier": "~shared/api/generated/fetch/favorites/favorites",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/actions/article-favorite-toggle.action.ts",
+   "specifier": "~shared/api/handleApiError",
+   "resolved": "src/shared/api/handleApiError.ts"
+  },
+  {
+   "file": "src/pages/article/actions/comment-create.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/actions/comment-create.action.ts",
+   "specifier": "~shared/api/generated/fetch/comments/comments",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/actions/comment-create.action.ts",
+   "specifier": "~shared/api/generated/schemas/createArticleCommentBody.zod",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/actions/comment-create.action.ts",
+   "specifier": "~shared/api/handleApiError",
+   "resolved": "src/shared/api/handleApiError.ts"
+  },
+  {
+   "file": "src/pages/article/actions/comment-create.action.ts",
+   "specifier": "~shared/api/validateSchema",
+   "resolved": "src/shared/api/validateSchema.ts"
+  },
+  {
+   "file": "src/pages/article/actions/comment-delete.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/actions/comment-delete.action.ts",
+   "specifier": "~shared/api/generated/fetch/comments/comments",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/actions/comment-delete.action.ts",
+   "specifier": "~shared/api/handleApiError",
+   "resolved": "src/shared/api/handleApiError.ts"
+  },
+  {
+   "file": "src/pages/article/actions/profile-follow-toggle.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/actions/profile-follow-toggle.action.ts",
+   "specifier": "zod/mini",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/actions/profile-follow-toggle.action.ts",
+   "specifier": "~shared/api/generated/fetch/profile/profile",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/actions/profile-follow-toggle.action.ts",
+   "specifier": "~shared/api/handleApiError",
+   "resolved": "src/shared/api/handleApiError.ts"
+  },
+  {
+   "file": "src/pages/editor/editor.loader.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/editor/editor.loader.ts",
+   "specifier": "~shared/api/generated/fetch/articles/articles",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/editor/editor.loader.ts",
+   "specifier": "~shared/api/queryClient",
+   "resolved": "src/shared/api/queryClient.ts"
+  },
+  {
+   "file": "src/pages/editor/editor.route.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/editor/editor.route.ts",
+   "specifier": "~shared/lib/react-router/requireAuthMiddleware",
+   "resolved": "src/shared/lib/react-router/requireAuthMiddleware.ts"
+  },
+  {
+   "file": "src/pages/editor/editor.route.ts",
+   "specifier": "~pages/editor/editor.ui",
+   "resolved": "src/pages/editor/editor.ui.tsx"
+  },
+  {
+   "file": "src/pages/editor/editor.route.ts",
+   "specifier": "~pages/editor/actions/article-create.action",
+   "resolved": "src/pages/editor/actions/article-create.action.ts"
+  },
+  {
+   "file": "src/pages/editor/editor.route.ts",
+   "specifier": "~pages/editor/editor.ui",
+   "resolved": "src/pages/editor/editor.ui.tsx"
+  },
+  {
+   "file": "src/pages/editor/editor.route.ts",
+   "specifier": "~pages/editor/editor.loader",
+   "resolved": "src/pages/editor/editor.loader.ts"
+  },
+  {
+   "file": "src/pages/editor/editor.route.ts",
+   "specifier": "~pages/editor/actions/article-update.action",
+   "resolved": "src/pages/editor/actions/article-update.action.ts"
+  },
+  {
+   "file": "src/pages/editor/editor.ui.tsx",
+   "specifier": "react",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/editor/editor.ui.tsx",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/editor/editor.ui.tsx",
+   "specifier": "~shared/api/generated/schemas/singleArticleResponse.zod",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/editor/editor.ui.tsx",
+   "specifier": "~shared/ui/async-error-card/async-error-card.ui",
+   "resolved": "src/shared/ui/async-error-card/async-error-card.ui.tsx"
+  },
+  {
+   "file": "src/pages/editor/editor.ui.tsx",
+   "specifier": "~shared/ui/error-messages/error-messages.ui",
+   "resolved": "src/shared/ui/error-messages/error-messages.ui.tsx"
+  },
+  {
+   "file": "src/pages/editor/editor.ui.tsx",
+   "specifier": "~shared/ui/spinner/spinner.ui",
+   "resolved": "src/shared/ui/spinner/spinner.ui.tsx"
+  },
+  {
+   "file": "src/pages/editor/editor.ui.tsx",
+   "specifier": "./actions/article-create.action",
+   "resolved": "src/pages/editor/actions/article-create.action.ts"
+  },
+  {
+   "file": "src/pages/editor/editor.ui.tsx",
+   "specifier": "./actions/article-update.action",
+   "resolved": "src/pages/editor/actions/article-update.action.ts"
+  },
+  {
+   "file": "src/pages/editor/editor.ui.tsx",
+   "specifier": "./editor.loader",
+   "resolved": "src/pages/editor/editor.loader.ts"
+  },
+  {
+   "file": "src/pages/editor/actions/article-create.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/editor/actions/article-create.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/editor/actions/article-create.action.ts",
+   "specifier": "~shared/api/generated/fetch/articles/articles",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/editor/actions/article-create.action.ts",
+   "specifier": "~shared/api/generated/schemas/createArticleBody.zod",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/editor/actions/article-create.action.ts",
+   "specifier": "~shared/api/handleApiError",
+   "resolved": "src/shared/api/handleApiError.ts"
+  },
+  {
+   "file": "src/pages/editor/actions/article-create.action.ts",
+   "specifier": "~shared/api/validateSchema",
+   "resolved": "src/shared/api/validateSchema.ts"
+  },
+  {
+   "file": "src/pages/editor/actions/article-update.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/editor/actions/article-update.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/editor/actions/article-update.action.ts",
+   "specifier": "~shared/api/generated/fetch/articles/articles",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/editor/actions/article-update.action.ts",
+   "specifier": "~shared/api/generated/schemas/updateArticleBody.zod",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/editor/actions/article-update.action.ts",
+   "specifier": "~shared/api/handleApiError",
+   "resolved": "src/shared/api/handleApiError.ts"
+  },
+  {
+   "file": "src/pages/editor/actions/article-update.action.ts",
+   "specifier": "~shared/api/validateSchema",
+   "resolved": "src/shared/api/validateSchema.ts"
+  },
+  {
+   "file": "src/pages/home/home.loader.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/home/home.loader.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/home/home.loader.ts",
+   "specifier": "~shared/api/generated/fetch/articles/articles",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/home/home.loader.ts",
+   "specifier": "~shared/api/generated/fetch/tags/tags",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/home/home.loader.ts",
+   "specifier": "~shared/api/queryClient",
+   "resolved": "src/shared/api/queryClient.ts"
+  },
+  {
+   "file": "src/pages/home/home.loader.ts",
+   "specifier": "~shared/lib/react-router/userContext",
+   "resolved": "src/shared/lib/react-router/userContext.ts"
+  },
+  {
+   "file": "src/pages/home/home.loader.ts",
+   "specifier": "./home.state",
+   "resolved": "src/pages/home/home.state.ts"
+  },
+  {
+   "file": "src/pages/home/home.route.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/home/home.route.ts",
+   "specifier": "~shared/lib/react-router/requireAuthMiddleware",
+   "resolved": "src/shared/lib/react-router/requireAuthMiddleware.ts"
+  },
+  {
+   "file": "src/pages/home/home.route.ts",
+   "specifier": "./home.paths",
+   "resolved": "src/pages/home/home.paths.ts"
+  },
+  {
+   "file": "src/pages/home/home.route.ts",
+   "specifier": "~pages/home/home.ui",
+   "resolved": "src/pages/home/home.ui.tsx"
+  },
+  {
+   "file": "src/pages/home/home.route.ts",
+   "specifier": "~pages/home/home.loader",
+   "resolved": "src/pages/home/home.loader.ts"
+  },
+  {
+   "file": "src/pages/home/home.route.ts",
+   "specifier": "~pages/home/actions/article-favorite-toggle.action",
+   "resolved": "src/pages/home/actions/article-favorite-toggle.action.ts"
+  },
+  {
+   "file": "src/pages/home/home.state.ts",
+   "specifier": "zod/mini",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/home/home.ui.tsx",
+   "specifier": "react",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/home/home.ui.tsx",
+   "specifier": "react-icons/io5",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/home/home.ui.tsx",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/home/home.ui.tsx",
+   "specifier": "~shared/api/generated/schemas/articlePreview.zod",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/home/home.ui.tsx",
+   "specifier": "~shared/api/generated/schemas/getArticlesParams.zod",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/home/home.ui.tsx",
+   "specifier": "~shared/api/generated/schemas/multipleArticlesResponse.zod",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/home/home.ui.tsx",
+   "specifier": "~shared/lib/date",
+   "resolved": "src/shared/lib/date.ts"
+  },
+  {
+   "file": "src/pages/home/home.ui.tsx",
+   "specifier": "~shared/ui/async-error-card/async-error-card.ui",
+   "resolved": "src/shared/ui/async-error-card/async-error-card.ui.tsx"
+  },
+  {
+   "file": "src/pages/home/home.ui.tsx",
+   "specifier": "~shared/ui/spinner/spinner.ui",
+   "resolved": "src/shared/ui/spinner/spinner.ui.tsx"
+  },
+  {
+   "file": "src/pages/home/home.ui.tsx",
+   "specifier": "./home.loader",
+   "resolved": "src/pages/home/home.loader.ts"
+  },
+  {
+   "file": "src/pages/home/home.ui.tsx",
+   "specifier": "./home.paths",
+   "resolved": "src/pages/home/home.paths.ts"
+  },
+  {
+   "file": "src/pages/home/home.ui.tsx",
+   "specifier": "./home.state",
+   "resolved": "src/pages/home/home.state.ts"
+  },
+  {
+   "file": "src/pages/home/home.ui.tsx",
+   "specifier": "./home.state",
+   "resolved": "src/pages/home/home.state.ts"
+  },
+  {
+   "file": "src/pages/home/actions/article-favorite-toggle.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/home/actions/article-favorite-toggle.action.ts",
+   "specifier": "~shared/api/generated/fetch/favorites/favorites",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/home/actions/article-favorite-toggle.action.ts",
+   "specifier": "~shared/api/handleApiError",
+   "resolved": "src/shared/api/handleApiError.ts"
+  },
+  {
+   "file": "src/pages/login/login.route.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/login/login.route.ts",
+   "specifier": "~shared/lib/react-router/redirectIfAuthenticatedMiddleware",
+   "resolved": "src/shared/lib/react-router/redirectIfAuthenticatedMiddleware.ts"
+  },
+  {
+   "file": "src/pages/login/login.route.ts",
+   "specifier": "~pages/login/login.ui",
+   "resolved": "src/pages/login/login.ui.tsx"
+  },
+  {
+   "file": "src/pages/login/login.route.ts",
+   "specifier": "~pages/login/actions/user-login.action",
+   "resolved": "src/pages/login/actions/user-login.action.ts"
+  },
+  {
+   "file": "src/pages/login/login.ui.tsx",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/login/login.ui.tsx",
+   "specifier": "~shared/ui/error-messages/error-messages.ui",
+   "resolved": "src/shared/ui/error-messages/error-messages.ui.tsx"
+  },
+  {
+   "file": "src/pages/login/login.ui.tsx",
+   "specifier": "./actions/user-login.action",
+   "resolved": "src/pages/login/actions/user-login.action.ts"
+  },
+  {
+   "file": "src/pages/login/actions/user-login.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/login/actions/user-login.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/login/actions/user-login.action.ts",
+   "specifier": "~shared/api/auth-storage",
+   "resolved": "src/shared/api/auth-storage.ts"
+  },
+  {
+   "file": "src/pages/login/actions/user-login.action.ts",
+   "specifier": "~shared/api/generated/fetch/user-and-authentication/user-and-authentication",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/login/actions/user-login.action.ts",
+   "specifier": "~shared/api/generated/schemas/loginBody.zod",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/login/actions/user-login.action.ts",
+   "specifier": "~shared/api/handleApiError",
+   "resolved": "src/shared/api/handleApiError.ts"
+  },
+  {
+   "file": "src/pages/login/actions/user-login.action.ts",
+   "specifier": "~shared/api/queryClient",
+   "resolved": "src/shared/api/queryClient.ts"
+  },
+  {
+   "file": "src/pages/login/actions/user-login.action.ts",
+   "specifier": "~shared/api/validateSchema",
+   "resolved": "src/shared/api/validateSchema.ts"
+  },
+  {
+   "file": "src/pages/page-404/page-404.route.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/page-404/page-404.route.ts",
+   "specifier": "~pages/page-404/page-404.ui",
+   "resolved": "src/pages/page-404/page-404.ui.tsx"
+  },
+  {
+   "file": "src/pages/page-404/page-404.ui.tsx",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/page-404/page-404.ui.tsx",
+   "specifier": "./page-404.module.css",
+   "resolved": "src/pages/page-404/page-404.module.css"
+  },
+  {
+   "file": "src/pages/profile/profile.loader.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/profile/profile.loader.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/profile/profile.loader.ts",
+   "specifier": "~shared/api/generated/fetch/articles/articles",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/profile/profile.loader.ts",
+   "specifier": "~shared/api/generated/fetch/profile/profile",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/profile/profile.loader.ts",
+   "specifier": "~shared/api/queryClient",
+   "resolved": "src/shared/api/queryClient.ts"
+  },
+  {
+   "file": "src/pages/profile/profile.loader.ts",
+   "specifier": "~shared/lib/react-router/userContext",
+   "resolved": "src/shared/lib/react-router/userContext.ts"
+  },
+  {
+   "file": "src/pages/profile/profile.loader.ts",
+   "specifier": "./profile.state",
+   "resolved": "src/pages/profile/profile.state.ts"
+  },
+  {
+   "file": "src/pages/profile/profile.route.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/profile/profile.route.ts",
+   "specifier": "~shared/lib/react-router/requireAuthMiddleware",
+   "resolved": "src/shared/lib/react-router/requireAuthMiddleware.ts"
+  },
+  {
+   "file": "src/pages/profile/profile.route.ts",
+   "specifier": "./profile.paths",
+   "resolved": "src/pages/profile/profile.paths.ts"
+  },
+  {
+   "file": "src/pages/profile/profile.route.ts",
+   "specifier": "~pages/profile/profile.ui",
+   "resolved": "src/pages/profile/profile.ui.tsx"
+  },
+  {
+   "file": "src/pages/profile/profile.route.ts",
+   "specifier": "~pages/profile/profile.loader",
+   "resolved": "src/pages/profile/profile.loader.ts"
+  },
+  {
+   "file": "src/pages/profile/profile.route.ts",
+   "specifier": "~pages/profile/actions/profile-follow-toggle.action",
+   "resolved": "src/pages/profile/actions/profile-follow-toggle.action.ts"
+  },
+  {
+   "file": "src/pages/profile/profile.route.ts",
+   "specifier": "~pages/profile/actions/article-favorite-toggle.action",
+   "resolved": "src/pages/profile/actions/article-favorite-toggle.action.ts"
+  },
+  {
+   "file": "src/pages/profile/profile.state.ts",
+   "specifier": "zod/mini",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/profile/profile.ui.tsx",
+   "specifier": "react",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/profile/profile.ui.tsx",
+   "specifier": "react-icons/io5",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/profile/profile.ui.tsx",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/profile/profile.ui.tsx",
+   "specifier": "~shared/api/generated/schemas/articlePreview.zod",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/profile/profile.ui.tsx",
+   "specifier": "~shared/api/generated/schemas/getArticlesParams.zod",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/profile/profile.ui.tsx",
+   "specifier": "~shared/api/generated/schemas/multipleArticlesResponse.zod",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/profile/profile.ui.tsx",
+   "specifier": "~shared/api/generated/schemas/profileResponse.zod",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/profile/profile.ui.tsx",
+   "specifier": "~shared/lib/date",
+   "resolved": "src/shared/lib/date.ts"
+  },
+  {
+   "file": "src/pages/profile/profile.ui.tsx",
+   "specifier": "~shared/ui/async-error-card/async-error-card.ui",
+   "resolved": "src/shared/ui/async-error-card/async-error-card.ui.tsx"
+  },
+  {
+   "file": "src/pages/profile/profile.ui.tsx",
+   "specifier": "~shared/ui/spinner/spinner.ui",
+   "resolved": "src/shared/ui/spinner/spinner.ui.tsx"
+  },
+  {
+   "file": "src/pages/profile/profile.ui.tsx",
+   "specifier": "./profile.loader",
+   "resolved": "src/pages/profile/profile.loader.ts"
+  },
+  {
+   "file": "src/pages/profile/profile.ui.tsx",
+   "specifier": "./profile.paths",
+   "resolved": "src/pages/profile/profile.paths.ts"
+  },
+  {
+   "file": "src/pages/profile/profile.ui.tsx",
+   "specifier": "./profile.state",
+   "resolved": "src/pages/profile/profile.state.ts"
+  },
+  {
+   "file": "src/pages/profile/actions/article-favorite-toggle.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/profile/actions/article-favorite-toggle.action.ts",
+   "specifier": "~shared/api/generated/fetch/favorites/favorites",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/profile/actions/article-favorite-toggle.action.ts",
+   "specifier": "~shared/api/handleApiError",
+   "resolved": "src/shared/api/handleApiError.ts"
+  },
+  {
+   "file": "src/pages/profile/actions/profile-follow-toggle.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/profile/actions/profile-follow-toggle.action.ts",
+   "specifier": "zod/mini",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/profile/actions/profile-follow-toggle.action.ts",
+   "specifier": "~shared/api/generated/fetch/profile/profile",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/profile/actions/profile-follow-toggle.action.ts",
+   "specifier": "~shared/api/handleApiError",
+   "resolved": "src/shared/api/handleApiError.ts"
+  },
+  {
+   "file": "src/pages/register/register.route.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/register/register.route.ts",
+   "specifier": "~shared/lib/react-router/redirectIfAuthenticatedMiddleware",
+   "resolved": "src/shared/lib/react-router/redirectIfAuthenticatedMiddleware.ts"
+  },
+  {
+   "file": "src/pages/register/register.route.ts",
+   "specifier": "~pages/register/register.ui",
+   "resolved": "src/pages/register/register.ui.tsx"
+  },
+  {
+   "file": "src/pages/register/register.route.ts",
+   "specifier": "~pages/register/actions/user-register.action",
+   "resolved": "src/pages/register/actions/user-register.action.ts"
+  },
+  {
+   "file": "src/pages/register/register.ui.tsx",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/register/register.ui.tsx",
+   "specifier": "~shared/ui/error-messages/error-messages.ui",
+   "resolved": "src/shared/ui/error-messages/error-messages.ui.tsx"
+  },
+  {
+   "file": "src/pages/register/register.ui.tsx",
+   "specifier": "./actions/user-register.action",
+   "resolved": "src/pages/register/actions/user-register.action.ts"
+  },
+  {
+   "file": "src/pages/register/actions/user-register.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/register/actions/user-register.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/register/actions/user-register.action.ts",
+   "specifier": "~shared/api/auth-storage",
+   "resolved": "src/shared/api/auth-storage.ts"
+  },
+  {
+   "file": "src/pages/register/actions/user-register.action.ts",
+   "specifier": "~shared/api/generated/fetch/user-and-authentication/user-and-authentication",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/register/actions/user-register.action.ts",
+   "specifier": "~shared/api/generated/schemas/createUserBody.zod",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/register/actions/user-register.action.ts",
+   "specifier": "~shared/api/handleApiError",
+   "resolved": "src/shared/api/handleApiError.ts"
+  },
+  {
+   "file": "src/pages/register/actions/user-register.action.ts",
+   "specifier": "~shared/api/queryClient",
+   "resolved": "src/shared/api/queryClient.ts"
+  },
+  {
+   "file": "src/pages/register/actions/user-register.action.ts",
+   "specifier": "~shared/api/validateSchema",
+   "resolved": "src/shared/api/validateSchema.ts"
+  },
+  {
+   "file": "src/pages/settings/settings.loader.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/settings/settings.loader.ts",
+   "specifier": "~shared/lib/react-router/userContext",
+   "resolved": "src/shared/lib/react-router/userContext.ts"
+  },
+  {
+   "file": "src/pages/settings/settings.route.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/settings/settings.route.ts",
+   "specifier": "~shared/lib/react-router/requireAuthMiddleware",
+   "resolved": "src/shared/lib/react-router/requireAuthMiddleware.ts"
+  },
+  {
+   "file": "src/pages/settings/settings.route.ts",
+   "specifier": "./settings.paths",
+   "resolved": "src/pages/settings/settings.paths.ts"
+  },
+  {
+   "file": "src/pages/settings/settings.route.ts",
+   "specifier": "~pages/settings/settings.ui",
+   "resolved": "src/pages/settings/settings.ui.tsx"
+  },
+  {
+   "file": "src/pages/settings/settings.route.ts",
+   "specifier": "~pages/settings/settings.loader",
+   "resolved": "src/pages/settings/settings.loader.ts"
+  },
+  {
+   "file": "src/pages/settings/settings.route.ts",
+   "specifier": "~pages/settings/actions/user-update.action",
+   "resolved": "src/pages/settings/actions/user-update.action.ts"
+  },
+  {
+   "file": "src/pages/settings/settings.route.ts",
+   "specifier": "~pages/settings/actions/user-logout.action",
+   "resolved": "src/pages/settings/actions/user-logout.action.ts"
+  },
+  {
+   "file": "src/pages/settings/settings.ui.tsx",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/settings/settings.ui.tsx",
+   "specifier": "~shared/ui/error-messages/error-messages.ui",
+   "resolved": "src/shared/ui/error-messages/error-messages.ui.tsx"
+  },
+  {
+   "file": "src/pages/settings/settings.ui.tsx",
+   "specifier": "./actions/user-update.action",
+   "resolved": "src/pages/settings/actions/user-update.action.ts"
+  },
+  {
+   "file": "src/pages/settings/settings.ui.tsx",
+   "specifier": "./settings.loader",
+   "resolved": "src/pages/settings/settings.loader.ts"
+  },
+  {
+   "file": "src/pages/settings/settings.ui.tsx",
+   "specifier": "./settings.paths",
+   "resolved": "src/pages/settings/settings.paths.ts"
+  },
+  {
+   "file": "src/pages/settings/actions/user-logout.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/settings/actions/user-logout.action.ts",
+   "specifier": "~shared/api/auth-storage",
+   "resolved": "src/shared/api/auth-storage.ts"
+  },
+  {
+   "file": "src/pages/settings/actions/user-logout.action.ts",
+   "specifier": "~shared/api/generated/fetch/user-and-authentication/user-and-authentication",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/settings/actions/user-logout.action.ts",
+   "specifier": "~shared/api/queryClient",
+   "resolved": "src/shared/api/queryClient.ts"
+  },
+  {
+   "file": "src/pages/settings/actions/user-update.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/settings/actions/user-update.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/settings/actions/user-update.action.ts",
+   "specifier": "~shared/api/auth-storage",
+   "resolved": "src/shared/api/auth-storage.ts"
+  },
+  {
+   "file": "src/pages/settings/actions/user-update.action.ts",
+   "specifier": "~shared/api/generated/fetch/user-and-authentication/user-and-authentication",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/settings/actions/user-update.action.ts",
+   "specifier": "~shared/api/generated/schemas/updateCurrentUserBody.zod",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/settings/actions/user-update.action.ts",
+   "specifier": "~shared/api/handleApiError",
+   "resolved": "src/shared/api/handleApiError.ts"
+  },
+  {
+   "file": "src/pages/settings/actions/user-update.action.ts",
+   "specifier": "~shared/api/queryClient",
+   "resolved": "src/shared/api/queryClient.ts"
+  },
+  {
+   "file": "src/pages/settings/actions/user-update.action.ts",
+   "specifier": "~shared/api/validateSchema",
+   "resolved": "src/shared/api/validateSchema.ts"
+  },
+  {
+   "file": "src/shared/api/auth-fetch.ts",
+   "specifier": "./auth-storage",
+   "resolved": "src/shared/api/auth-storage.ts"
+  },
+  {
+   "file": "src/shared/api/handleApiError.ts",
+   "specifier": "~shared/api/action-result",
+   "resolved": "src/shared/api/action-result.ts"
+  },
+  {
+   "file": "src/shared/api/handleApiError.ts",
+   "specifier": "~shared/api/auth-fetch",
+   "resolved": "src/shared/api/auth-fetch.ts"
+  },
+  {
+   "file": "src/shared/api/handleApiError.ts",
+   "specifier": "~shared/api/auth-storage",
+   "resolved": "src/shared/api/auth-storage.ts"
+  },
+  {
+   "file": "src/shared/api/handleApiError.ts",
+   "specifier": "~shared/api/generated/fetch/user-and-authentication/user-and-authentication",
+   "resolved": null
+  },
+  {
+   "file": "src/shared/api/handleApiError.ts",
+   "specifier": "~shared/api/generated/schemas/genericErrorModel.zod",
+   "resolved": null
+  },
+  {
+   "file": "src/shared/api/handleApiError.ts",
+   "specifier": "~shared/api/queryClient",
+   "resolved": "src/shared/api/queryClient.ts"
+  },
+  {
+   "file": "src/shared/api/queryClient.ts",
+   "specifier": "@tanstack/react-query",
+   "resolved": null
+  },
+  {
+   "file": "src/shared/api/validateSchema.ts",
+   "specifier": "~shared/api/action-result",
+   "resolved": "src/shared/api/action-result.ts"
+  },
+  {
+   "file": "src/shared/lib/react-router/getErrorMessage.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/shared/lib/react-router/loadUserMiddleware.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/shared/lib/react-router/loadUserMiddleware.ts",
+   "specifier": "~shared/api/auth-storage",
+   "resolved": "src/shared/api/auth-storage.ts"
+  },
+  {
+   "file": "src/shared/lib/react-router/loadUserMiddleware.ts",
+   "specifier": "~shared/api/generated/fetch/user-and-authentication/user-and-authentication",
+   "resolved": null
+  },
+  {
+   "file": "src/shared/lib/react-router/loadUserMiddleware.ts",
+   "specifier": "~shared/api/handleApiError",
+   "resolved": "src/shared/api/handleApiError.ts"
+  },
+  {
+   "file": "src/shared/lib/react-router/loadUserMiddleware.ts",
+   "specifier": "~shared/api/queryClient",
+   "resolved": "src/shared/api/queryClient.ts"
+  },
+  {
+   "file": "src/shared/lib/react-router/loadUserMiddleware.ts",
+   "specifier": "./userContext",
+   "resolved": "src/shared/lib/react-router/userContext.ts"
+  },
+  {
+   "file": "src/shared/lib/react-router/redirectIfAuthenticatedMiddleware.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/shared/lib/react-router/redirectIfAuthenticatedMiddleware.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/shared/lib/react-router/redirectIfAuthenticatedMiddleware.ts",
+   "specifier": "./userContext",
+   "resolved": "src/shared/lib/react-router/userContext.ts"
+  },
+  {
+   "file": "src/shared/lib/react-router/requireAuthMiddleware.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/shared/lib/react-router/requireAuthMiddleware.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/shared/lib/react-router/requireAuthMiddleware.ts",
+   "specifier": "./userContext",
+   "resolved": "src/shared/lib/react-router/userContext.ts"
+  },
+  {
+   "file": "src/shared/lib/react-router/userContext.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/shared/lib/react-router/userContext.ts",
+   "specifier": "~shared/api/generated/schemas/userResponse.zod",
+   "resolved": null
+  },
+  {
+   "file": "src/shared/lib/test/setup.ts",
+   "specifier": "@jest/globals",
+   "resolved": null
+  },
+  {
+   "file": "src/shared/lib/test/setup.ts",
+   "specifier": "@testing-library/react",
+   "resolved": null
+  },
+  {
+   "file": "src/shared/lib/test/setup.ts",
+   "specifier": "@testing-library/jest-dom/jest-globals",
+   "resolved": null
+  },
+  {
+   "file": "src/shared/ui/async-error-card/async-error-card.ui.tsx",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/shared/ui/async-error-card/async-error-card.ui.tsx",
+   "specifier": "~shared/lib/react-router/getErrorMessage",
+   "resolved": "src/shared/lib/react-router/getErrorMessage.ts"
+  },
+  {
+   "file": "src/shared/ui/error-messages/error-messages.ui.tsx",
+   "specifier": "~shared/api/action-result",
+   "resolved": "src/shared/api/action-result.ts"
+  },
+  {
+   "file": "src/shared/ui/global-progress-bar/global-progress-bar.ui.tsx",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/shared/ui/global-progress-bar/global-progress-bar.ui.tsx",
+   "specifier": "./global-progress-bar.module.css",
+   "resolved": "src/shared/ui/global-progress-bar/global-progress-bar.module.css"
+  },
+  {
+   "file": "src/shared/ui/global-progress-bar/global-progress-bar.ui.tsx",
+   "specifier": "./use-fake-progress",
+   "resolved": "src/shared/ui/global-progress-bar/use-fake-progress.ts"
+  },
+  {
+   "file": "src/shared/ui/global-progress-bar/use-fake-progress.ts",
+   "specifier": "react",
+   "resolved": null
+  },
+  {
+   "file": "src/shared/ui/spinner/spinner.ui.tsx",
+   "specifier": "./spinner.module.css",
+   "resolved": "src/shared/ui/spinner/spinner.module.css"
+  }
+ ],
+ "parse_errors": [],
+ "resolver_errors": [],
+ "seconds": 0.055394019,
+ "runs": [
+  0.054789891,
+  0.055394019,
+  0.070136673
+ ]
+}

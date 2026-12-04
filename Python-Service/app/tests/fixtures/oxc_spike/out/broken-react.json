@@ -1,0 +1,229 @@
+{
+ "producer": "oxc",
+ "sample": "react",
+ "http_calls": [],
+ "components": [],
+ "routes": [],
+ "stores": [],
+ "imports": [
+  {
+   "file": "src/app/app-layout.ui.tsx",
+   "specifier": "react-icons/io5",
+   "resolved": null
+  },
+  {
+   "file": "src/app/app-layout.ui.tsx",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/app-layout.ui.tsx",
+   "specifier": "~shared/api/generated/schemas/userResponse.zod",
+   "resolved": null
+  },
+  {
+   "file": "src/app/app-layout.ui.tsx",
+   "specifier": "~shared/ui/global-progress-bar/global-progress-bar.ui",
+   "resolved": null
+  },
+  {
+   "file": "src/app/app-layout.ui.tsx",
+   "specifier": "./app.loader",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/actions/comment-delete.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/actions/comment-delete.action.ts",
+   "specifier": "~shared/api/generated/fetch/comments/comments",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/article/actions/comment-delete.action.ts",
+   "specifier": "~shared/api/handleApiError",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/editor/actions/article-update.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/editor/actions/article-update.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/editor/actions/article-update.action.ts",
+   "specifier": "~shared/api/generated/fetch/articles/articles",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/editor/actions/article-update.action.ts",
+   "specifier": "~shared/api/generated/schemas/updateArticleBody.zod",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/editor/actions/article-update.action.ts",
+   "specifier": "~shared/api/handleApiError",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/editor/actions/article-update.action.ts",
+   "specifier": "~shared/api/validateSchema",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/home/home.route.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/home/home.route.ts",
+   "specifier": "~shared/lib/react-router/requireAuthMiddleware",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/home/home.route.ts",
+   "specifier": "./home.paths",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/home/home.route.ts",
+   "specifier": "~pages/home/home.ui",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/home/home.route.ts",
+   "specifier": "~pages/home/home.loader",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/page-404/page-404.route.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/page-404/page-404.route.ts",
+   "specifier": "~pages/page-404/page-404.ui",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/profile/profile.route.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/profile/profile.route.ts",
+   "specifier": "~shared/lib/react-router/requireAuthMiddleware",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/profile/profile.route.ts",
+   "specifier": "./profile.paths",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/profile/profile.route.ts",
+   "specifier": "~pages/profile/profile.ui",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/profile/profile.route.ts",
+   "specifier": "~pages/profile/profile.loader",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/settings/actions/user-logout.action.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/settings/actions/user-logout.action.ts",
+   "specifier": "~shared/api/auth-storage",
+   "resolved": "src/shared/api/auth-storage.ts"
+  },
+  {
+   "file": "src/pages/settings/actions/user-logout.action.ts",
+   "specifier": "~shared/api/generated/fetch/user-and-authentication/user-and-authentication",
+   "resolved": null
+  },
+  {
+   "file": "src/pages/settings/actions/user-logout.action.ts",
+   "specifier": "~shared/api/queryClient",
+   "resolved": null
+  },
+  {
+   "file": "src/shared/lib/react-router/redirectIfAuthenticatedMiddleware.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/shared/lib/react-router/redirectIfAuthenticatedMiddleware.ts",
+   "specifier": "react-router",
+   "resolved": null
+  },
+  {
+   "file": "src/shared/lib/react-router/redirectIfAuthenticatedMiddleware.ts",
+   "specifier": "./userContext",
+   "resolved": null
+  },
+  {
+   "file": "src/shared/ui/spinner/spinner.ui.tsx",
+   "specifier": "./spinner.module.css",
+   "resolved": null
+  }
+ ],
+ "parse_errors": [
+  {
+   "file": "src/app/app-layout.ui.tsx",
+   "count": 1
+  },
+  {
+   "file": "src/pages/article/actions/comment-delete.action.ts",
+   "count": 1
+  },
+  {
+   "file": "src/pages/editor/actions/article-update.action.ts",
+   "count": 1
+  },
+  {
+   "file": "src/pages/home/home.route.ts",
+   "count": 1
+  },
+  {
+   "file": "src/pages/page-404/page-404.route.ts",
+   "count": 1
+  },
+  {
+   "file": "src/pages/profile/profile.route.ts",
+   "count": 1
+  },
+  {
+   "file": "src/pages/settings/actions/user-logout.action.ts",
+   "count": 1
+  },
+  {
+   "file": "src/shared/api/auth-storage.ts",
+   "count": 1
+  },
+  {
+   "file": "src/shared/lib/react-router/redirectIfAuthenticatedMiddleware.ts",
+   "count": 1
+  },
+  {
+   "file": "src/shared/ui/spinner/spinner.ui.tsx",
+   "count": 1
+  }
+ ],
+ "resolver_errors": [],
+ "seconds": 0.009287129,
+ "runs": [
+  0.008796168,
+  0.009287129,
+  0.01440482
+ ]
+}

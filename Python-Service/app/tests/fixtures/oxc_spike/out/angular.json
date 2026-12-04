@@ -1,0 +1,1355 @@
+{
+ "producer": "oxc",
+ "sample": "angular",
+ "http_calls": [
+  {
+   "method": "POST",
+   "url": "/users/login",
+   "file": "src/app/core/auth/services/user.service.ts",
+   "line": 76
+  },
+  {
+   "method": "POST",
+   "url": "/users",
+   "file": "src/app/core/auth/services/user.service.ts",
+   "line": 81
+  },
+  {
+   "method": "GET",
+   "url": "/user",
+   "file": "src/app/core/auth/services/user.service.ts",
+   "line": 90
+  },
+  {
+   "method": "PUT",
+   "url": "/user",
+   "file": "src/app/core/auth/services/user.service.ts",
+   "line": 159
+  },
+  {
+   "method": "GET",
+   "url": "/articles",
+   "file": "src/app/features/article/services/articles.service.ts",
+   "line": 21
+  },
+  {
+   "method": "GET",
+   "url": "/articles/{}",
+   "file": "src/app/features/article/services/articles.service.ts",
+   "line": 28
+  },
+  {
+   "method": "DELETE",
+   "url": "/articles/{}",
+   "file": "src/app/features/article/services/articles.service.ts",
+   "line": 32
+  },
+  {
+   "method": "POST",
+   "url": "/articles",
+   "file": "src/app/features/article/services/articles.service.ts",
+   "line": 36
+  },
+  {
+   "method": "PUT",
+   "url": "/articles/{}",
+   "file": "src/app/features/article/services/articles.service.ts",
+   "line": 41
+  },
+  {
+   "method": "POST",
+   "url": "/articles/{}/favorite",
+   "file": "src/app/features/article/services/articles.service.ts",
+   "line": 48
+  },
+  {
+   "method": "DELETE",
+   "url": "/articles/{}/favorite",
+   "file": "src/app/features/article/services/articles.service.ts",
+   "line": 52
+  },
+  {
+   "method": "GET",
+   "url": "/articles/{}/comments",
+   "file": "src/app/features/article/services/comments.service.ts",
+   "line": 12
+  },
+  {
+   "method": "POST",
+   "url": "/articles/{}/comments",
+   "file": "src/app/features/article/services/comments.service.ts",
+   "line": 17
+  },
+  {
+   "method": "DELETE",
+   "url": "/articles/{}/comments/{}",
+   "file": "src/app/features/article/services/comments.service.ts",
+   "line": 24
+  },
+  {
+   "method": "GET",
+   "url": "/tags",
+   "file": "src/app/features/article/services/tags.service.ts",
+   "line": 11
+  },
+  {
+   "method": "GET",
+   "url": "/profiles/{}",
+   "file": "src/app/features/profile/services/profile.service.ts",
+   "line": 19
+  },
+  {
+   "method": "POST",
+   "url": "/profiles/{}/follow",
+   "file": "src/app/features/profile/services/profile.service.ts",
+   "line": 27
+  },
+  {
+   "method": "DELETE",
+   "url": "/profiles/{}/follow",
+   "file": "src/app/features/profile/services/profile.service.ts",
+   "line": 33
+  }
+ ],
+ "components": [
+  {
+   "name": "AppComponent",
+   "file": "src/app/app.component.ts",
+   "line": 12
+  },
+  {
+   "name": "AuthComponent",
+   "file": "src/app/core/auth/auth.component.ts",
+   "line": 21
+  },
+  {
+   "name": "FooterComponent",
+   "file": "src/app/core/layout/footer.component.ts",
+   "line": 11
+  },
+  {
+   "name": "HeaderComponent",
+   "file": "src/app/core/layout/header.component.ts",
+   "line": 13
+  },
+  {
+   "name": "ArticleCommentComponent",
+   "file": "src/app/features/article/components/article-comment.component.ts",
+   "line": 43
+  },
+  {
+   "name": "ArticleListComponent",
+   "file": "src/app/features/article/components/article-list.component.ts",
+   "line": 64
+  },
+  {
+   "name": "ArticleMetaComponent",
+   "file": "src/app/features/article/components/article-meta.component.ts",
+   "line": 30
+  },
+  {
+   "name": "ArticlePreviewComponent",
+   "file": "src/app/features/article/components/article-preview.component.ts",
+   "line": 35
+  },
+  {
+   "name": "FavoriteButtonComponent",
+   "file": "src/app/features/article/components/favorite-button.component.ts",
+   "line": 37
+  },
+  {
+   "name": "ArticleComponent",
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "line": 45
+  },
+  {
+   "name": "EditorComponent",
+   "file": "src/app/features/article/pages/editor/editor.component.ts",
+   "line": 23
+  },
+  {
+   "name": "HomeComponent",
+   "file": "src/app/features/article/pages/home/home.component.ts",
+   "line": 21
+  },
+  {
+   "name": "FollowButtonComponent",
+   "file": "src/app/features/profile/components/follow-button.component.ts",
+   "line": 40
+  },
+  {
+   "name": "ProfileArticlesComponent",
+   "file": "src/app/features/profile/components/profile-articles.component.ts",
+   "line": 17
+  },
+  {
+   "name": "ProfileFavoritesComponent",
+   "file": "src/app/features/profile/components/profile-favorites.component.ts",
+   "line": 17
+  },
+  {
+   "name": "ProfileComponent",
+   "file": "src/app/features/profile/pages/profile/profile.component.ts",
+   "line": 28
+  },
+  {
+   "name": "SettingsComponent",
+   "file": "src/app/features/settings/settings.component.ts",
+   "line": 24
+  },
+  {
+   "name": "ListErrorsComponent",
+   "file": "src/app/shared/components/list-errors.component.ts",
+   "line": 9
+  }
+ ],
+ "routes": [
+  {
+   "path": "/",
+   "file": "src/app/features/article/pages/home/home.component.ts"
+  },
+  {
+   "path": "/tag/:tag",
+   "file": "src/app/features/article/pages/home/home.component.ts"
+  },
+  {
+   "path": "/login",
+   "file": "src/app/core/auth/auth.component.ts"
+  },
+  {
+   "path": "/register",
+   "file": "src/app/core/auth/auth.component.ts"
+  },
+  {
+   "path": "/settings",
+   "file": "src/app/features/settings/settings.component.ts"
+  },
+  {
+   "path": "/profile/:username",
+   "file": "src/app/features/profile/pages/profile/profile.component.ts"
+  },
+  {
+   "path": "/profile/:username/favorites",
+   "file": "src/app/features/profile/components/profile-favorites.component.ts"
+  },
+  {
+   "path": "/editor",
+   "file": "src/app/features/article/pages/editor/editor.component.ts"
+  },
+  {
+   "path": "/editor/:slug",
+   "file": "src/app/features/article/pages/editor/editor.component.ts"
+  },
+  {
+   "path": "/article/:slug",
+   "file": "src/app/features/article/pages/article/article.component.ts"
+  }
+ ],
+ "stores": [
+  {
+   "name": "JwtService",
+   "file": "src/app/core/auth/services/jwt.service.ts",
+   "line": 4
+  },
+  {
+   "name": "UserService",
+   "file": "src/app/core/auth/services/user.service.ts",
+   "line": 48
+  },
+  {
+   "name": "ArticlesService",
+   "file": "src/app/features/article/services/articles.service.ts",
+   "line": 9
+  },
+  {
+   "name": "CommentsService",
+   "file": "src/app/features/article/services/comments.service.ts",
+   "line": 8
+  },
+  {
+   "name": "TagsService",
+   "file": "src/app/features/article/services/tags.service.ts",
+   "line": 7
+  },
+  {
+   "name": "ProfileService",
+   "file": "src/app/features/profile/services/profile.service.ts",
+   "line": 15
+  }
+ ],
+ "imports": [
+  {
+   "file": "src/main.ts",
+   "specifier": "@angular/platform-browser",
+   "resolved": null
+  },
+  {
+   "file": "src/main.ts",
+   "specifier": "./app/app.component",
+   "resolved": "src/app/app.component.ts"
+  },
+  {
+   "file": "src/main.ts",
+   "specifier": "./app/app.config",
+   "resolved": "src/app/app.config.ts"
+  },
+  {
+   "file": "src/test-setup.ts",
+   "specifier": "zone.js",
+   "resolved": null
+  },
+  {
+   "file": "src/test-setup.ts",
+   "specifier": "zone.js/testing",
+   "resolved": null
+  },
+  {
+   "file": "src/test-setup.ts",
+   "specifier": "@angular/core/testing",
+   "resolved": null
+  },
+  {
+   "file": "src/test-setup.ts",
+   "specifier": "@angular/platform-browser-dynamic/testing",
+   "resolved": null
+  },
+  {
+   "file": "src/app/app.component.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/app.component.ts",
+   "specifier": "./core/layout/header.component",
+   "resolved": "src/app/core/layout/header.component.ts"
+  },
+  {
+   "file": "src/app/app.component.ts",
+   "specifier": "@angular/router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/app.component.ts",
+   "specifier": "./core/layout/footer.component",
+   "resolved": "src/app/core/layout/footer.component.ts"
+  },
+  {
+   "file": "src/app/app.routes.ts",
+   "specifier": "@angular/router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/app.routes.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/app.routes.ts",
+   "specifier": "./core/auth/services/user.service",
+   "resolved": "src/app/core/auth/services/user.service.ts"
+  },
+  {
+   "file": "src/app/app.routes.ts",
+   "specifier": "rxjs/operators",
+   "resolved": null
+  },
+  {
+   "file": "src/app/app.routes.ts",
+   "specifier": "./features/article/pages/home/home.component",
+   "resolved": "src/app/features/article/pages/home/home.component.ts"
+  },
+  {
+   "file": "src/app/app.routes.ts",
+   "specifier": "./features/article/pages/home/home.component",
+   "resolved": "src/app/features/article/pages/home/home.component.ts"
+  },
+  {
+   "file": "src/app/app.routes.ts",
+   "specifier": "./core/auth/auth.component",
+   "resolved": "src/app/core/auth/auth.component.ts"
+  },
+  {
+   "file": "src/app/app.routes.ts",
+   "specifier": "./core/auth/auth.component",
+   "resolved": "src/app/core/auth/auth.component.ts"
+  },
+  {
+   "file": "src/app/app.routes.ts",
+   "specifier": "./features/settings/settings.component",
+   "resolved": "src/app/features/settings/settings.component.ts"
+  },
+  {
+   "file": "src/app/app.routes.ts",
+   "specifier": "./features/profile/profile.routes",
+   "resolved": "src/app/features/profile/profile.routes.ts"
+  },
+  {
+   "file": "src/app/app.routes.ts",
+   "specifier": "./features/article/pages/editor/editor.component",
+   "resolved": "src/app/features/article/pages/editor/editor.component.ts"
+  },
+  {
+   "file": "src/app/app.routes.ts",
+   "specifier": "./features/article/pages/editor/editor.component",
+   "resolved": "src/app/features/article/pages/editor/editor.component.ts"
+  },
+  {
+   "file": "src/app/app.routes.ts",
+   "specifier": "./features/article/pages/article/article.component",
+   "resolved": "src/app/features/article/pages/article/article.component.ts"
+  },
+  {
+   "file": "src/app/core/auth/auth.component.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/auth/auth.component.ts",
+   "specifier": "@angular/forms",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/auth/auth.component.ts",
+   "specifier": "@angular/router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/auth/auth.component.ts",
+   "specifier": "../../shared/components/list-errors.component",
+   "resolved": "src/app/shared/components/list-errors.component.ts"
+  },
+  {
+   "file": "src/app/core/auth/auth.component.ts",
+   "specifier": "../models/errors.model",
+   "resolved": "src/app/core/models/errors.model.ts"
+  },
+  {
+   "file": "src/app/core/auth/auth.component.ts",
+   "specifier": "./services/user.service",
+   "resolved": "src/app/core/auth/services/user.service.ts"
+  },
+  {
+   "file": "src/app/core/auth/auth.component.ts",
+   "specifier": "@angular/core/rxjs-interop",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/auth/if-authenticated.directive.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/auth/if-authenticated.directive.ts",
+   "specifier": "./services/user.service",
+   "resolved": "src/app/core/auth/services/user.service.ts"
+  },
+  {
+   "file": "src/app/core/auth/if-authenticated.directive.ts",
+   "specifier": "@angular/core/rxjs-interop",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/auth/services/jwt.service.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/auth/services/user.service.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/auth/services/user.service.ts",
+   "specifier": "rxjs",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/auth/services/user.service.ts",
+   "specifier": "./jwt.service",
+   "resolved": "src/app/core/auth/services/jwt.service.ts"
+  },
+  {
+   "file": "src/app/core/auth/services/user.service.ts",
+   "specifier": "rxjs/operators",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/auth/services/user.service.ts",
+   "specifier": "@angular/common/http",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/auth/services/user.service.ts",
+   "specifier": "../user.model",
+   "resolved": "src/app/core/auth/user.model.ts"
+  },
+  {
+   "file": "src/app/core/auth/services/user.service.ts",
+   "specifier": "@angular/router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/interceptors/api.interceptor.ts",
+   "specifier": "@angular/common/http",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/interceptors/error.interceptor.ts",
+   "specifier": "@angular/common/http",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/interceptors/error.interceptor.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/interceptors/error.interceptor.ts",
+   "specifier": "rxjs",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/interceptors/error.interceptor.ts",
+   "specifier": "rxjs/operators",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/interceptors/error.interceptor.ts",
+   "specifier": "../auth/services/user.service",
+   "resolved": "src/app/core/auth/services/user.service.ts"
+  },
+  {
+   "file": "src/app/core/interceptors/token.interceptor.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/interceptors/token.interceptor.ts",
+   "specifier": "@angular/common/http",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/interceptors/token.interceptor.ts",
+   "specifier": "../auth/services/jwt.service",
+   "resolved": "src/app/core/auth/services/jwt.service.ts"
+  },
+  {
+   "file": "src/app/core/layout/footer.component.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/layout/footer.component.ts",
+   "specifier": "@angular/common",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/layout/footer.component.ts",
+   "specifier": "@angular/router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/layout/header.component.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/layout/header.component.ts",
+   "specifier": "../auth/services/user.service",
+   "resolved": "src/app/core/auth/services/user.service.ts"
+  },
+  {
+   "file": "src/app/core/layout/header.component.ts",
+   "specifier": "@angular/router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/layout/header.component.ts",
+   "specifier": "@angular/common",
+   "resolved": null
+  },
+  {
+   "file": "src/app/core/layout/header.component.ts",
+   "specifier": "../../shared/pipes/default-image.pipe",
+   "resolved": "src/app/shared/pipes/default-image.pipe.ts"
+  },
+  {
+   "file": "src/app/features/article/components/article-comment.component.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/components/article-comment.component.ts",
+   "specifier": "../../../core/auth/services/user.service",
+   "resolved": "src/app/core/auth/services/user.service.ts"
+  },
+  {
+   "file": "src/app/features/article/components/article-comment.component.ts",
+   "specifier": "../../../core/auth/user.model",
+   "resolved": "src/app/core/auth/user.model.ts"
+  },
+  {
+   "file": "src/app/features/article/components/article-comment.component.ts",
+   "specifier": "@angular/router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/components/article-comment.component.ts",
+   "specifier": "rxjs/operators",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/components/article-comment.component.ts",
+   "specifier": "../models/comment.model",
+   "resolved": "src/app/features/article/models/comment.model.ts"
+  },
+  {
+   "file": "src/app/features/article/components/article-comment.component.ts",
+   "specifier": "@angular/common",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/components/article-comment.component.ts",
+   "specifier": "../../../shared/pipes/default-image.pipe",
+   "resolved": "src/app/shared/pipes/default-image.pipe.ts"
+  },
+  {
+   "file": "src/app/features/article/components/article-list.component.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/components/article-list.component.ts",
+   "specifier": "../services/articles.service",
+   "resolved": "src/app/features/article/services/articles.service.ts"
+  },
+  {
+   "file": "src/app/features/article/components/article-list.component.ts",
+   "specifier": "../models/article-list-config.model",
+   "resolved": "src/app/features/article/models/article-list-config.model.ts"
+  },
+  {
+   "file": "src/app/features/article/components/article-list.component.ts",
+   "specifier": "../models/article.model",
+   "resolved": "src/app/features/article/models/article.model.ts"
+  },
+  {
+   "file": "src/app/features/article/components/article-list.component.ts",
+   "specifier": "./article-preview.component",
+   "resolved": "src/app/features/article/components/article-preview.component.ts"
+  },
+  {
+   "file": "src/app/features/article/components/article-list.component.ts",
+   "specifier": "@angular/common",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/components/article-list.component.ts",
+   "specifier": "@angular/router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/components/article-list.component.ts",
+   "specifier": "../../../core/models/loading-state.model",
+   "resolved": "src/app/core/models/loading-state.model.ts"
+  },
+  {
+   "file": "src/app/features/article/components/article-list.component.ts",
+   "specifier": "@angular/core/rxjs-interop",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/components/article-meta.component.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/components/article-meta.component.ts",
+   "specifier": "../models/article.model",
+   "resolved": "src/app/features/article/models/article.model.ts"
+  },
+  {
+   "file": "src/app/features/article/components/article-meta.component.ts",
+   "specifier": "@angular/router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/components/article-meta.component.ts",
+   "specifier": "@angular/common",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/components/article-meta.component.ts",
+   "specifier": "../../../shared/pipes/default-image.pipe",
+   "resolved": "src/app/shared/pipes/default-image.pipe.ts"
+  },
+  {
+   "file": "src/app/features/article/components/article-preview.component.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/components/article-preview.component.ts",
+   "specifier": "../models/article.model",
+   "resolved": "src/app/features/article/models/article.model.ts"
+  },
+  {
+   "file": "src/app/features/article/components/article-preview.component.ts",
+   "specifier": "./article-meta.component",
+   "resolved": "src/app/features/article/components/article-meta.component.ts"
+  },
+  {
+   "file": "src/app/features/article/components/article-preview.component.ts",
+   "specifier": "@angular/router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/components/article-preview.component.ts",
+   "specifier": "./favorite-button.component",
+   "resolved": "src/app/features/article/components/favorite-button.component.ts"
+  },
+  {
+   "file": "src/app/features/article/components/favorite-button.component.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/components/favorite-button.component.ts",
+   "specifier": "@angular/router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/components/favorite-button.component.ts",
+   "specifier": "rxjs",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/components/favorite-button.component.ts",
+   "specifier": "@angular/common",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/components/favorite-button.component.ts",
+   "specifier": "../services/articles.service",
+   "resolved": "src/app/features/article/services/articles.service.ts"
+  },
+  {
+   "file": "src/app/features/article/components/favorite-button.component.ts",
+   "specifier": "../../../core/auth/services/user.service",
+   "resolved": "src/app/core/auth/services/user.service.ts"
+  },
+  {
+   "file": "src/app/features/article/components/favorite-button.component.ts",
+   "specifier": "../models/article.model",
+   "resolved": "src/app/features/article/models/article.model.ts"
+  },
+  {
+   "file": "src/app/features/article/components/favorite-button.component.ts",
+   "specifier": "@angular/core/rxjs-interop",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/models/article.model.ts",
+   "specifier": "../../profile/models/profile.model",
+   "resolved": "src/app/features/profile/models/profile.model.ts"
+  },
+  {
+   "file": "src/app/features/article/models/comment.model.ts",
+   "specifier": "../../profile/models/profile.model",
+   "resolved": "src/app/features/profile/models/profile.model.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "specifier": "@angular/forms",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "specifier": "@angular/router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "specifier": "../../../../core/auth/user.model",
+   "resolved": "src/app/core/auth/user.model.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "specifier": "../../models/article.model",
+   "resolved": "src/app/features/article/models/article.model.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "specifier": "../../services/articles.service",
+   "resolved": "src/app/features/article/services/articles.service.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "specifier": "../../services/comments.service",
+   "resolved": "src/app/features/article/services/comments.service.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "specifier": "../../../../core/auth/services/user.service",
+   "resolved": "src/app/core/auth/services/user.service.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "specifier": "../../components/article-meta.component",
+   "resolved": "src/app/features/article/components/article-meta.component.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "specifier": "@angular/common",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "specifier": "../../../../shared/pipes/markdown.pipe",
+   "resolved": "src/app/shared/pipes/markdown.pipe.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "specifier": "../../../../shared/components/list-errors.component",
+   "resolved": "src/app/shared/components/list-errors.component.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "specifier": "../../components/article-comment.component",
+   "resolved": "src/app/features/article/components/article-comment.component.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "specifier": "rxjs/operators",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "specifier": "rxjs",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "specifier": "../../models/comment.model",
+   "resolved": "src/app/features/article/models/comment.model.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "specifier": "../../../../core/auth/if-authenticated.directive",
+   "resolved": "src/app/core/auth/if-authenticated.directive.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "specifier": "../../../../core/models/errors.model",
+   "resolved": "src/app/core/models/errors.model.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "specifier": "../../../profile/models/profile.model",
+   "resolved": "src/app/features/profile/models/profile.model.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "specifier": "@angular/core/rxjs-interop",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "specifier": "../../components/favorite-button.component",
+   "resolved": "src/app/features/article/components/favorite-button.component.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "specifier": "../../../profile/components/follow-button.component",
+   "resolved": "src/app/features/profile/components/follow-button.component.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/article/article.component.ts",
+   "specifier": "../../../../shared/pipes/default-image.pipe",
+   "resolved": "src/app/shared/pipes/default-image.pipe.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/editor/editor.component.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/pages/editor/editor.component.ts",
+   "specifier": "@angular/forms",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/pages/editor/editor.component.ts",
+   "specifier": "@angular/router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/pages/editor/editor.component.ts",
+   "specifier": "rxjs",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/pages/editor/editor.component.ts",
+   "specifier": "../../../../core/models/errors.model",
+   "resolved": "src/app/core/models/errors.model.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/editor/editor.component.ts",
+   "specifier": "../../services/articles.service",
+   "resolved": "src/app/features/article/services/articles.service.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/editor/editor.component.ts",
+   "specifier": "../../../../core/auth/services/user.service",
+   "resolved": "src/app/core/auth/services/user.service.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/editor/editor.component.ts",
+   "specifier": "../../../../shared/components/list-errors.component",
+   "resolved": "src/app/shared/components/list-errors.component.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/editor/editor.component.ts",
+   "specifier": "@angular/core/rxjs-interop",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/pages/home/home.component.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/pages/home/home.component.ts",
+   "specifier": "@angular/router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/pages/home/home.component.ts",
+   "specifier": "../../services/tags.service",
+   "resolved": "src/app/features/article/services/tags.service.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/home/home.component.ts",
+   "specifier": "../../models/article-list-config.model",
+   "resolved": "src/app/features/article/models/article-list-config.model.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/home/home.component.ts",
+   "specifier": "@angular/common",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/pages/home/home.component.ts",
+   "specifier": "../../components/article-list.component",
+   "resolved": "src/app/features/article/components/article-list.component.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/home/home.component.ts",
+   "specifier": "rxjs",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/pages/home/home.component.ts",
+   "specifier": "rxjs/operators",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/pages/home/home.component.ts",
+   "specifier": "../../../../core/auth/services/user.service",
+   "resolved": "src/app/core/auth/services/user.service.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/home/home.component.ts",
+   "specifier": "@rx-angular/template/let",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/pages/home/home.component.ts",
+   "specifier": "../../../../core/auth/if-authenticated.directive",
+   "resolved": "src/app/core/auth/if-authenticated.directive.ts"
+  },
+  {
+   "file": "src/app/features/article/pages/home/home.component.ts",
+   "specifier": "@angular/core/rxjs-interop",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/services/articles.service.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/services/articles.service.ts",
+   "specifier": "@angular/common/http",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/services/articles.service.ts",
+   "specifier": "rxjs",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/services/articles.service.ts",
+   "specifier": "rxjs/operators",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/services/articles.service.ts",
+   "specifier": "../models/article-list-config.model",
+   "resolved": "src/app/features/article/models/article-list-config.model.ts"
+  },
+  {
+   "file": "src/app/features/article/services/articles.service.ts",
+   "specifier": "../models/article.model",
+   "resolved": "src/app/features/article/models/article.model.ts"
+  },
+  {
+   "file": "src/app/features/article/services/comments.service.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/services/comments.service.ts",
+   "specifier": "rxjs",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/services/comments.service.ts",
+   "specifier": "rxjs/operators",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/services/comments.service.ts",
+   "specifier": "@angular/common/http",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/services/comments.service.ts",
+   "specifier": "../models/comment.model",
+   "resolved": "src/app/features/article/models/comment.model.ts"
+  },
+  {
+   "file": "src/app/features/article/services/tags.service.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/services/tags.service.ts",
+   "specifier": "rxjs",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/services/tags.service.ts",
+   "specifier": "rxjs/operators",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/article/services/tags.service.ts",
+   "specifier": "@angular/common/http",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/profile/profile.routes.ts",
+   "specifier": "@angular/router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/profile/profile.routes.ts",
+   "specifier": "./pages/profile/profile.component",
+   "resolved": "src/app/features/profile/pages/profile/profile.component.ts"
+  },
+  {
+   "file": "src/app/features/profile/profile.routes.ts",
+   "specifier": "./components/profile-articles.component",
+   "resolved": "src/app/features/profile/components/profile-articles.component.ts"
+  },
+  {
+   "file": "src/app/features/profile/profile.routes.ts",
+   "specifier": "./components/profile-favorites.component",
+   "resolved": "src/app/features/profile/components/profile-favorites.component.ts"
+  },
+  {
+   "file": "src/app/features/profile/components/follow-button.component.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/profile/components/follow-button.component.ts",
+   "specifier": "@angular/router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/profile/components/follow-button.component.ts",
+   "specifier": "rxjs/operators",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/profile/components/follow-button.component.ts",
+   "specifier": "rxjs",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/profile/components/follow-button.component.ts",
+   "specifier": "../services/profile.service",
+   "resolved": "src/app/features/profile/services/profile.service.ts"
+  },
+  {
+   "file": "src/app/features/profile/components/follow-button.component.ts",
+   "specifier": "../../../core/auth/services/user.service",
+   "resolved": "src/app/core/auth/services/user.service.ts"
+  },
+  {
+   "file": "src/app/features/profile/components/follow-button.component.ts",
+   "specifier": "../models/profile.model",
+   "resolved": "src/app/features/profile/models/profile.model.ts"
+  },
+  {
+   "file": "src/app/features/profile/components/follow-button.component.ts",
+   "specifier": "@angular/common",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/profile/components/follow-button.component.ts",
+   "specifier": "@angular/core/rxjs-interop",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/profile/components/profile-articles.component.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/profile/components/profile-articles.component.ts",
+   "specifier": "@angular/router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/profile/components/profile-articles.component.ts",
+   "specifier": "../../article/components/article-list.component",
+   "resolved": "src/app/features/article/components/article-list.component.ts"
+  },
+  {
+   "file": "src/app/features/profile/components/profile-articles.component.ts",
+   "specifier": "../services/profile.service",
+   "resolved": "src/app/features/profile/services/profile.service.ts"
+  },
+  {
+   "file": "src/app/features/profile/components/profile-articles.component.ts",
+   "specifier": "../models/profile.model",
+   "resolved": "src/app/features/profile/models/profile.model.ts"
+  },
+  {
+   "file": "src/app/features/profile/components/profile-articles.component.ts",
+   "specifier": "../../article/models/article-list-config.model",
+   "resolved": "src/app/features/article/models/article-list-config.model.ts"
+  },
+  {
+   "file": "src/app/features/profile/components/profile-articles.component.ts",
+   "specifier": "@angular/core/rxjs-interop",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/profile/components/profile-favorites.component.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/profile/components/profile-favorites.component.ts",
+   "specifier": "@angular/router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/profile/components/profile-favorites.component.ts",
+   "specifier": "../../article/components/article-list.component",
+   "resolved": "src/app/features/article/components/article-list.component.ts"
+  },
+  {
+   "file": "src/app/features/profile/components/profile-favorites.component.ts",
+   "specifier": "../services/profile.service",
+   "resolved": "src/app/features/profile/services/profile.service.ts"
+  },
+  {
+   "file": "src/app/features/profile/components/profile-favorites.component.ts",
+   "specifier": "../models/profile.model",
+   "resolved": "src/app/features/profile/models/profile.model.ts"
+  },
+  {
+   "file": "src/app/features/profile/components/profile-favorites.component.ts",
+   "specifier": "../../article/models/article-list-config.model",
+   "resolved": "src/app/features/article/models/article-list-config.model.ts"
+  },
+  {
+   "file": "src/app/features/profile/components/profile-favorites.component.ts",
+   "specifier": "@angular/core/rxjs-interop",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/profile/pages/profile/profile.component.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/profile/pages/profile/profile.component.ts",
+   "specifier": "@angular/router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/profile/pages/profile/profile.component.ts",
+   "specifier": "rxjs/operators",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/profile/pages/profile/profile.component.ts",
+   "specifier": "rxjs",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/profile/pages/profile/profile.component.ts",
+   "specifier": "../../../../core/auth/services/user.service",
+   "resolved": "src/app/core/auth/services/user.service.ts"
+  },
+  {
+   "file": "src/app/features/profile/pages/profile/profile.component.ts",
+   "specifier": "../../models/profile.model",
+   "resolved": "src/app/features/profile/models/profile.model.ts"
+  },
+  {
+   "file": "src/app/features/profile/pages/profile/profile.component.ts",
+   "specifier": "../../services/profile.service",
+   "resolved": "src/app/features/profile/services/profile.service.ts"
+  },
+  {
+   "file": "src/app/features/profile/pages/profile/profile.component.ts",
+   "specifier": "@angular/core/rxjs-interop",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/profile/pages/profile/profile.component.ts",
+   "specifier": "../../components/follow-button.component",
+   "resolved": "src/app/features/profile/components/follow-button.component.ts"
+  },
+  {
+   "file": "src/app/features/profile/pages/profile/profile.component.ts",
+   "specifier": "../../../../core/models/errors.model",
+   "resolved": "src/app/core/models/errors.model.ts"
+  },
+  {
+   "file": "src/app/features/profile/pages/profile/profile.component.ts",
+   "specifier": "../../../../shared/components/list-errors.component",
+   "resolved": "src/app/shared/components/list-errors.component.ts"
+  },
+  {
+   "file": "src/app/features/profile/pages/profile/profile.component.ts",
+   "specifier": "../../../../shared/pipes/default-image.pipe",
+   "resolved": "src/app/shared/pipes/default-image.pipe.ts"
+  },
+  {
+   "file": "src/app/features/profile/services/profile.service.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/profile/services/profile.service.ts",
+   "specifier": "rxjs",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/profile/services/profile.service.ts",
+   "specifier": "rxjs/operators",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/profile/services/profile.service.ts",
+   "specifier": "../models/profile.model",
+   "resolved": "src/app/features/profile/models/profile.model.ts"
+  },
+  {
+   "file": "src/app/features/profile/services/profile.service.ts",
+   "specifier": "@angular/common/http",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/settings/settings.component.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/settings/settings.component.ts",
+   "specifier": "@angular/forms",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/settings/settings.component.ts",
+   "specifier": "@angular/router",
+   "resolved": null
+  },
+  {
+   "file": "src/app/features/settings/settings.component.ts",
+   "specifier": "../../core/auth/user.model",
+   "resolved": "src/app/core/auth/user.model.ts"
+  },
+  {
+   "file": "src/app/features/settings/settings.component.ts",
+   "specifier": "../../core/auth/services/user.service",
+   "resolved": "src/app/core/auth/services/user.service.ts"
+  },
+  {
+   "file": "src/app/features/settings/settings.component.ts",
+   "specifier": "../../shared/components/list-errors.component",
+   "resolved": "src/app/shared/components/list-errors.component.ts"
+  },
+  {
+   "file": "src/app/features/settings/settings.component.ts",
+   "specifier": "../../core/models/errors.model",
+   "resolved": "src/app/core/models/errors.model.ts"
+  },
+  {
+   "file": "src/app/features/settings/settings.component.ts",
+   "specifier": "@angular/core/rxjs-interop",
+   "resolved": null
+  },
+  {
+   "file": "src/app/shared/components/list-errors.component.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/shared/components/list-errors.component.ts",
+   "specifier": "../../core/models/errors.model",
+   "resolved": "src/app/core/models/errors.model.ts"
+  },
+  {
+   "file": "src/app/shared/pipes/default-image.pipe.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/shared/pipes/markdown.pipe.ts",
+   "specifier": "@angular/core",
+   "resolved": null
+  },
+  {
+   "file": "src/app/shared/pipes/markdown.pipe.ts",
+   "specifier": "@angular/platform-browser",
+   "resolved": null
+  },
+  {
+   "file": "src/app/shared/pipes/markdown.pipe.ts",
+   "specifier": "marked",
+   "resolved": null
+  }
+ ],
+ "parse_errors": [],
+ "resolver_errors": [],
+ "seconds": 0.036806928,
+ "runs": [
+  0.0343285,
+  0.036806928,
+  0.058664243
+ ]
+}
