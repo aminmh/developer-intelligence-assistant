@@ -697,3 +697,140 @@ def test_ui_map_optional_url_suffix(tmp_path):
     assert urls[0] == "/articles"                 # the empty branch makes '/feed' optional
     assert urls[1] != "/items/"                   # two non-empty branches stay a placeholder
     assert urls[1].startswith("/items/{")
+
+
+# ── Recognizers by import origin (spec ui-map-js-ts-facts, Phase 2) ──
+
+def found_calls(ui_map: dict) -> set[tuple]:
+    return {(call["method"], call["url"], call.get("origin")) for call in ui_map["http_calls"]}
+
+
+def found_stores(ui_map: dict) -> set[tuple]:
+    return {(store["name"], store.get("origin")) for store in ui_map["stores"]}
+
+
+def test_ui_map_angular_http_client_by_import(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(**{"@angular/core": "^21.0.0"}),
+        "src/app/articles.service.ts": (
+            "import { Injectable, inject } from '@angular/core';\n"
+            "import { HttpClient } from '@angular/common/http';\n"
+            "@Injectable({ providedIn: 'root' })\n"
+            "export class ArticlesService {\n"
+            "  private readonly backend = inject(HttpClient);\n"
+            "  constructor(private web: HttpClient) {}\n"
+            "  list() { return this.backend.get('/articles'); }\n"
+            "  one(slug: string) { return this.web.get(`/articles/${slug}`); }\n"
+            "}\n"
+        ),
+    }))
+    assert {("GET", "/articles", "import"), ("GET", "/articles/{slug}", "import")} <= found_calls(ui_map)
+
+
+def test_ui_map_axios_instance_by_import(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(react="^19.0.0", axios="^1.0.0"),
+        "src/lib/conduit.ts": "import axios from 'axios';\nexport const conduit = axios.create({ baseURL: '/api' });\n",
+        "src/feed.ts": "import { conduit } from './lib/conduit';\nexport const feed = () => conduit.get('/articles/feed');\n",
+    }))
+    assert ("GET", "/articles/feed", "import") in found_calls(ui_map)
+
+
+def test_ui_map_output_keeps_fields(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, VUE))
+    assert ui_map["http_calls"] and ui_map["stores"]
+    call_fields = {"id", "method", "url", "raw", "file", "line", "symbol", "client", "query", "query_complete",
+                   "has_body", "body_keys", "body_complete"}
+    for call in ui_map["http_calls"]:
+        assert call_fields <= set(call) and call["origin"] in ("import", "shape", "name")
+    for store in ui_map["stores"]:
+        assert {"id", "name", "kind", "file", "line"} <= set(store) and store["origin"] in ("import", "name")
+    assert {"framework", "routes", "components", "stores", "http_calls", "models", "imports", "notes",
+            "extractor_version", "files_scanned"} <= set(ui_map)
+
+
+def test_ui_map_request_config_call_is_http(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(vue="^3.5.0"),
+        "src/services/api.ts": (
+            "export class HttpClient {\n"
+            "  public request = async ({ path, method }: { path: string; method: string }) => fetch(path, { method });\n"
+            "}\n"
+            "export class Api extends HttpClient {\n"
+            "  getTag = (tag: string) => this.request({ path: `/tags/${tag}`, method: 'GET' });\n"
+            "  addTag = () =>\n"
+            "    this.request({\n"
+            "      path: '/tags',\n"
+            "      method: 'POST',\n"
+            "    });\n"
+            "}\n"
+        ),
+    }))
+    assert {("GET", "/tags/{tag}", "shape"), ("POST", "/tags", "shape")} <= found_calls(ui_map)
+
+
+def test_ui_map_name_fallback_is_flagged(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(react="^19.0.0"),
+        "src/legacy.ts": "declare const api: any;\nexport const load = () => api.get('/legacy');\n",
+    }))
+    assert ("GET", "/legacy", "name") in found_calls(ui_map)
+
+
+def test_ui_map_ignores_non_client_package_receivers(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(react="^19.0.0"),
+        "src/server.ts": (
+            "import { client } from 'graphql-request-lib';\n"
+            "import express from 'express';\n"
+            "const apiRouter = express.Router();\n"
+            "export const q = () => client.get('/not-http');\n"
+            "apiRouter.get('/server-route', () => null);\n"
+        ),
+    }))
+    assert ui_map["http_calls"] == []
+
+
+def test_ui_map_reports_unbuilt_urls_as_none(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(react="^19.0.0", axios="^1.0.0"),
+        "src/a.ts": (
+            "import axios from 'axios';\n"
+            "const url = (id: string) => ['/x', id].join('/');\n"
+            "export const load = (id: string) => axios.get(url(id));\n"
+        ),
+    }))
+    assert [(call["url"], call["origin"]) for call in ui_map["http_calls"]] == [(None, "import")]
+
+
+def test_ui_map_stores_by_import_origin(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(react="^19.0.0"),
+        "src/store/user.ts": "import { defineStore } from 'pinia';\nexport const useUserStore = defineStore('user', () => ({}));\n",
+        "src/store/cart.ts": "import { create } from 'zustand';\nexport const useCart = create(() => ({ items: [] }));\n",
+        "src/ctx.ts": "import { createContext } from 'react-router';\nexport const userContext = createContext(null);\n",
+        "src/other.ts": "import { createSlice } from 'some-builder';\nexport const thing = createSlice({});\n",
+    }))
+    stores = found_stores(ui_map)
+    assert {("useUserStore", "import"), ("useCart", "import"), ("userContext", "import")} <= stores
+    assert "thing" not in {name for name, _origin in stores}   # traced to a package that makes no stores
+
+
+def test_ui_map_query_client_is_store(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(react="^19.0.0"),
+        "src/shared/api/queryClient.ts": "import { QueryClient } from '@tanstack/react-query';\nexport const queryClient = new QueryClient();\n",
+    }))
+    assert ("queryClient", "import") in found_stores(ui_map)
+
+
+def test_ui_map_store_name_fallback_is_flagged(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(react="^19.0.0"),
+        "src/store.ts": "declare const defineStore: any;\nexport const useLegacy = defineStore('legacy', {});\n",
+    }))
+    assert ("useLegacy", "name") in found_stores(ui_map)
+
+
+def test_ui_map_extractor_version_increased():
+    assert ui_map_module.EXTRACTOR_VERSION >= 10
