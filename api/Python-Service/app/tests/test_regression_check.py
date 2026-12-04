@@ -683,3 +683,138 @@ def test_code_roles_unavailable_impact_marks_only_production_not_covered(tmp_pat
     verdicts = {row["fqn"]: row["verdict"] for row in result["report"]["symbols"]}
     assert verdicts["App\\Repo::find"] == NOT_COVERED
     assert verdicts["Tests\\RepoTest::testFind"] is None
+
+
+# --- Triage T4-T5: summary, attention and paged rows (clauses 7-12, F2-F3) ----------------------------
+
+def _triage_report():
+    from regression.model import new_report
+
+    report = new_report("rc_1", "pizza", "rev_a", "rev_b")
+
+    def symbol(fqn, path, verdict, role="production", change="modified", evidence=(), coverage=()):
+        return {"fqn": fqn, "path": path, "line": 5, "change": change, "verdict": verdict, "role": role,
+                "evidence": list(evidence), "coverage": list(coverage)}
+
+    report["symbols"] = [
+        symbol("App\\Pay::charge", "src/Pay.php", "suspected_regression", evidence=[{"kind": "equivalence"}]),
+        symbol("App\\Pay::legacy", "src/Pay.php", "suspected_regression", change="removed",
+               evidence=[{"kind": "static", "reason": "removed while still called"}]),
+        symbol("App\\Cart::add", "src/Cart.php", "unchanged", coverage=["test"]),
+        *[symbol(f"App\\Gen::m{i}", f"src/Gen{i:03}.php", "not_covered") for i in range(120)],
+        symbol("Tests\\PayTest::testCharge", "tests/PayTest.php", None, role="test"),
+        symbol("DoctrineMigrations\\V1::getDescription", "migrations/V1.php", None, role="migration"),
+    ]
+    report["roles"] = {"production": 123, "test": 1, "migration": 1, "generated": 0}
+    report["routes"] = [
+        {"method": "POST", "path": "/pay", "handler_path": "src/PayController.php", "handler_line": 9,
+         "verdict": "suspected_regression", "coverage": [],
+         "replay": {"probes": 2, "differing": 1, "differences": []}},
+        {"method": "GET", "path": "/cart", "handler_path": "src/CartController.php", "handler_line": 4,
+         "verdict": "unchanged", "coverage": ["test", "runtime"]},
+    ]
+    report["contract_changes"] = [{"severity": "breaking", "code": "x", "operation": "POST /pay", "message": "amount removed"},
+                                  {"severity": "safe", "code": "y", "operation": "GET /a", "message": "added"}]
+    report["static_rule_changes"] = {"state": "done", "counts": {"introduced": 2, "fixed": 1, "unchanged": 0},
+                                     "introduced": [{"rule": "sqli", "severity": "ERROR", "file": "src/Pay.php", "line": 3,
+                                                     "message": "SQL injection"},
+                                                    {"rule": "style", "severity": "WARNING", "file": "src/A.php", "line": 1,
+                                                     "message": "Style"}],
+                                     "fixed": [{"rule": "old", "severity": "ERROR", "file": "src/B.php", "line": 2,
+                                                "message": "Fixed"}]}
+    report["package_changes"] = [{"name": "symfony/http-kernel", "from": "6.3.0", "to": "7.0.0", "change": "major", "dev": False},
+                                 {"name": "phpunit/phpunit", "from": "9.0", "to": "10.0", "change": "major", "dev": True},
+                                 {"name": "a/b", "from": "1.0.0", "to": "1.0.1", "change": "patch", "dev": False}]
+    report["review"] = {"reviewed": 15, "skipped": 100, "reason": "budget"}
+    report["impact"] = {"truncated": True, "coverage": "partial", "coverage_reasons": ["limit_nodes", "lsp_partial"]}
+    report["coverage"] = "partial"
+    report["uncovered"] = [{"kind": "route", "name": "POST /pay"}, {"kind": "symbol", "name": "App\\Gen::m0"}]
+    return report
+
+
+def test_summary_attention_and_review_counts(monkeypatch):
+    from regression import summary as triage
+
+    report = _triage_report()
+    summary = triage.build_summary(report)
+    # Clause 8: confirmed evidence first, then static facts, model judgments and runtime upgrades; dev packages never.
+    assert [item["kind"] for item in summary["attention"]] == [
+        "replay_difference", "breaking_contract", "rule_error", "removed_while_called", "suspected_regression",
+        "package_upgrade"]
+    assert summary["attention"][3]["title"] == "App\\Pay::legacy" and summary["attention"][3]["section"] == "symbols"
+    assert not any("phpunit" in item["title"] for item in summary["attention"])
+    # Clause 10: reviewed against the modified production symbols the reviewer could have taken.
+    assert summary["review"] == {"reviewed": 15, "eligible": 122, "skipped": 100, "reason": "budget"}
+    assert summary["impact"]["reasons"][0].startswith("The impact walk stopped at its node limit")
+    assert summary["sections"]["symbols"] == 123 and summary["sections"]["support"] == 2
+    assert summary["counts"]["suspected_regression"] == 3  # the route and two production symbols
+    assert summary["size_warning"] is None and summary["roles_known"] and summary["notes"] == []
+    # Clause 9: at most MAX_ATTENTION items, with the total.
+    monkeypatch.setattr(triage, "MAX_ATTENTION", 2)
+    capped = triage.build_summary(report)
+    assert len(capped["attention"]) == 2 and capped["attention_total"] == 6
+    # Clause 11: a large change carries a warning.
+    monkeypatch.setattr(triage, "SIZE_WARNING_SYMBOLS", 100)
+    assert "closer base revision" in triage.build_summary(report)["size_warning"]
+    # Clause 7: the head has no row arrays and no rule finding lists.
+    head = triage.check_head(report)
+    assert not set(triage.ROW_KEYS) & set(head) and "introduced" not in head["static_rule_changes"]
+    assert head["static_rule_changes"]["counts"]["introduced"] == 2
+
+
+def test_summary_attention_and_review_counts_old_reports_count_everything_as_production():
+    from regression.summary import build_summary
+
+    report = _triage_report()
+    del report["roles"]
+    for row in report["symbols"]:
+        row.pop("role")
+    summary = build_summary(report)
+    assert not summary["roles_known"] and summary["roles"]["production"] == len(report["symbols"])
+    assert "run it again" in summary["notes"][0]
+
+
+def test_rows_paged_and_filtered():
+    import pytest as _pytest
+
+    from regression.summary import RowsRequestError, rows
+
+    report = _triage_report()
+    first = rows(report, "symbols", limit=100)
+    assert first["total"] == 123 and len(first["rows"]) == 100
+    assert first["rows"][0]["fqn"].startswith("App\\Pay::")  # worst verdict first
+    assert first["roles"] == {"production": 123, "test": 1, "migration": 1}
+    assert len(rows(report, "symbols", offset=100, limit=100)["rows"]) == 23
+    assert rows(report, "symbols", role="test")["rows"][0]["fqn"] == "Tests\\PayTest::testCharge"
+    assert rows(report, "symbols", role="all")["total"] == 125
+    unchanged = rows(report, "symbols", verdict="unchanged")
+    assert [r["fqn"] for r in unchanged["rows"]] == ["App\\Cart::add"]
+    assert unchanged["counts"] == {"suspected_regression": 2, "unchanged": 1, "not_covered": 120}
+    assert rows(report, "symbols", coverage="test")["total"] == 1
+    assert rows(report, "symbols", q="GEN01")["total"] == 10  # case-insensitive, name or path: Gen010-Gen019
+    by_path = rows(report, "symbols", sort="path", limit=3)["rows"]
+    assert [r["path"] for r in by_path] == ["src/Cart.php", "src/Gen000.php", "src/Gen001.php"]
+    assert rows(report, "routes", coverage="none")["rows"][0]["path"] == "/pay"
+    assert [r["state"] for r in rows(report, "rules")["rows"]] == ["introduced", "introduced", "fixed"]
+    assert rows(report, "rules", verdict="fixed")["total"] == 1
+    assert [r["name"] for r in rows(report, "packages")["rows"]] == ["symfony/http-kernel", "a/b", "phpunit/phpunit"]
+    # Failure clause 2.
+    for bad in ({"section": "uncovered"}, {"section": "routes", "limit": 101}, {"section": "routes", "role": "x"},
+                {"section": "routes", "offset": -1}, {"section": "routes", "sort": "name"}):
+        with _pytest.raises(RowsRequestError):
+            rows(report, **bad)
+
+
+def test_rows_paged_and_filtered_over_http(client):
+    http_client, store, _calls = client
+    check = store.create("pizza", "rev_a", "rev_b")
+    store.save("pizza", check["check_id"], state="done", report=_triage_report())
+    base = f"/projects/pizza/regression-checks/{check['check_id']}"
+    read = http_client.get(base, headers=HEADERS).json()
+    assert "symbols" not in read["report"] and read["summary"]["attention_total"] == 6
+    page = http_client.get(f"{base}/rows", headers=HEADERS, params={"section": "symbols", "limit": 10, "offset": 10})
+    assert page.status_code == 200 and page.json()["total"] == 123 and len(page.json()["rows"]) == 10
+    assert http_client.get(f"{base}/rows", headers=HEADERS, params={"section": "nope"}).status_code == 422
+    assert http_client.get(f"{base}/rows", headers=HEADERS, params={"section": "routes", "limit": 500}).status_code == 422
+    assert http_client.get(f"/projects/pizza/regression-checks/rc_missing/rows", headers=HEADERS,
+                           params={"section": "routes"}).status_code == 404
