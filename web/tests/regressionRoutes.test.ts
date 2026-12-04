@@ -71,6 +71,24 @@ test('a viewer reads checks but cannot start or delete one', async () => {
   });
 });
 
+test('a viewer reads report rows with only the documented query parameters', async () => {
+  await withServers('viewer', { status: 200, body: { section: 'symbols', total: 0, rows: [] } }, async (url, received) => {
+    const response = await fetch(`${url}/api/regression/projects/shop/checks/rc_1/rows?section=symbols&verdict=not_covered`
+      + '&role=test&q=Pay&offset=50&limit=50&sort=path&coverage=none&evil=1');
+    assert.equal(response.status, 200);
+    const forwarded = new URL(received[0].url, 'http://x');
+    assert.equal(forwarded.pathname, '/projects/shop/regression-checks/rc_1/rows');
+    assert.deepEqual(Object.fromEntries(forwarded.searchParams), {
+      section: 'symbols', verdict: 'not_covered', role: 'test', coverage: 'none', q: 'Pay', sort: 'path', offset: '50', limit: '50',
+    });
+  });
+  await withServers('alice', { status: 422, body: { detail: 'limit must be between 1 and 100.' } }, async (url) => {
+    const refused = await fetch(`${url}/api/regression/projects/shop/checks/rc_1/rows?section=routes&limit=500`);
+    assert.equal(refused.status, 422);
+    assert.equal((await refused.json()).detail, 'limit must be between 1 and 100.');
+  });
+});
+
 test('another project is refused before reaching Python', async () => {
   await withServers('alice', { status: 200, body: {} }, async (url, received) => {
     assert.equal((await fetch(`${url}/api/regression/projects/other/checks`)).status, 403);
