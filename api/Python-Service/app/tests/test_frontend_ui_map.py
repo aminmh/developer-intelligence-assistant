@@ -528,3 +528,59 @@ def test_angular_generated_request_builders_and_class_field_addresses(tmp_path):
     # The body is added later through rb.body(): present but unread, so no missing-body or key findings.
     assert post["has_body"] is True and post["body_keys"] is None and post["query_complete"] is False
     assert "OrderService.createOrder$Response" in post["symbol"]
+
+
+# ── JS/TS facts: import bindings, module constants (spec ui-map-js-ts-facts) ──
+
+from projects.frontend import ui_map as ui_map_module  # noqa: E402
+from projects.frontend.parsing import parse_file  # noqa: E402
+
+
+def scan(path: str, source: str, framework: str = "react") -> "ui_map_module._File":
+    """The per-file facts of one source file, as build_ui_map collects them."""
+    facts = ui_map_module._File(path)
+    blocks, _template = parse_file(Path(path).suffix, source.encode())
+    for parsed in blocks:
+        ui_map_module._scan(parsed, facts, framework)
+    return facts
+
+
+def test_ui_map_records_import_bindings():
+    facts = scan("src/a.ts", (
+        "import axios from 'axios';\n"
+        "import { HttpClient as Http, inject } from '@angular/common/http';\n"
+        "import * as api from './api';\n"
+        "import type { User } from './types';\n"
+        "import Default, { named } from './mod';\n"
+    ))
+    assert facts.bindings == {
+        "axios": ("axios", "default"),
+        "Http": ("@angular/common/http", "HttpClient"),
+        "inject": ("@angular/common/http", "inject"),
+        "api": ("./api", "*"),
+        "Default": ("./mod", "default"),
+        "named": ("./mod", "named"),
+    }
+
+
+def test_ui_map_records_module_constants():
+    facts = scan("src/paths.ts", (
+        "export const articlePaths = { delete: '/article/:slug/delete' };\n"
+        "const BASE = '/api';\n"
+        "let mutable = '/changes';\n"
+        "function f() { const inner = '/x'; return inner; }\n"
+    ))
+    assert set(facts.module_values) == {"articlePaths", "BASE"}
+    node, _parsed = facts.module_values["articlePaths"]
+    assert node.type == "object"
+
+
+def test_ui_map_keeps_facts_from_broken_files():
+    facts = scan("src/b.ts", (
+        "import axios from 'axios';\n"
+        "export const BASE = '/api';\n"
+        "export function load(id) {\n"
+        "  return axios.get(`${BASE}/items/${id}`\n"
+    ))
+    assert facts.bindings["axios"] == ("axios", "default")
+    assert "BASE" in facts.module_values

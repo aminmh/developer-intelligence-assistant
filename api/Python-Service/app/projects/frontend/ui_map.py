@@ -126,6 +126,53 @@ class _File:
         self.identifiers: set[str] = set()
         self.exports: set[str] = set()                # names this file declares and exports
         self.reexports: list[tuple[str, list[str] | None]] = []   # (specifier, names or None for `*`)
+        # local name -> (module specifier, imported name: "default", "*", or the exported name); value imports only
+        self.bindings: dict[str, tuple[str, str]] = {}
+        # module-level `const` name -> (initializer node, the parsed block it belongs to)
+        self.module_values: dict[str, tuple[Any, Parsed]] = {}
+
+
+def _is_type_only(node: Any) -> bool:
+    """`import type {...}` or `import { type X }`: erased at compile time, so it binds no runtime value."""
+    return any(child.type == "type" for child in node.children)
+
+
+def _import_bindings(node: Any, specifier: str, source: bytes) -> dict[str, tuple[str, str]]:
+    """Local name -> (specifier, imported name) for one `import_statement`."""
+    bindings: dict[str, tuple[str, str]] = {}
+    if _is_type_only(node):
+        return bindings
+    clause = next((child for child in node.named_children if child.type == "import_clause"), None)
+    for part in clause.named_children if clause is not None else ():
+        if part.type == "identifier":                                   # import Default from 'x'
+            bindings[text(part, source)] = (specifier, "default")
+        elif part.type == "namespace_import":                           # import * as ns from 'x'
+            local = next((c for c in part.named_children if c.type == "identifier"), None)
+            if local is not None:
+                bindings[text(local, source)] = (specifier, "*")
+        elif part.type == "named_imports":                              # import { a, b as c } from 'x'
+            for item in part.named_children:
+                if item.type != "import_specifier" or _is_type_only(item):
+                    continue
+                name, alias = field(item, "name"), field(item, "alias")
+                if name is not None:
+                    bindings[text(alias or name, source)] = (specifier, text(name, source))
+    return bindings
+
+
+def _module_values(node: Any, parsed: Parsed, facts: _File) -> None:
+    """Record the initializer of each module-level `const` in one top-level statement."""
+    declaration = field(node, "declaration") if node.type == "export_statement" else node
+    if declaration is None or declaration.type != "lexical_declaration":
+        return
+    if not any(child.type == "const" for child in declaration.children):
+        return
+    for declarator in declaration.named_children:
+        if declarator.type != "variable_declarator":
+            continue
+        name, value = field(declarator, "name"), field(declarator, "value")
+        if name is not None and name.type == "identifier" and value is not None:
+            facts.module_values[text(name, parsed.source)] = (value, parsed)
 
 
 def _export_names(node: Any, source: bytes) -> list[str]:
@@ -145,7 +192,9 @@ def _collect_imports(parsed: Parsed, facts: _File) -> None:
             if specifier:
                 names = [text(n, parsed.source) for n in walk(node) if n.type == "identifier"]
                 facts.imports.setdefault(specifier, []).extend(names)
+                facts.bindings.update(_import_bindings(node, specifier, parsed.source))
         elif node.type in ("lexical_declaration", "variable_declaration", "export_statement"):
+            _module_values(node, parsed, facts)
             source_node = field(node, "source") if node.type == "export_statement" else None
             reexport = string_value(source_node, parsed.source) if source_node is not None else None
             if reexport:                                  # `export * from './x'`: barrels link a path alias to the module
