@@ -183,6 +183,10 @@ For a guided walkthrough, use the `add-language-lsp` skill.
 Explore Angular, React, and Vue projects alongside their back-end APIs:
 
 - **UI map:** inspect indexed routes, components, stores, and HTTP requests, plus source-based quality checks.
+  Requests and stores are recognized by where their client or factory is imported from (Angular `HttpClient`,
+  axios and its instances, generated `request({ path, method })` clients, Pinia, Redux, zustand, `QueryClient`),
+  with URLs and route paths followed through constants in other files and tsconfig `extends`/`references`.
+  Each request and store shows its `origin`; `name` marks one found only by a name pattern.
 - **API contracts:** upload a Swagger/OpenAPI document, load it from a repository path or URL, and attach its versions to consumer and provider projects.
 - **Conformance and impact:** compare front-end calls and back-end routes with a contract, review live route and status-code observations, and see which front-end code a contract change affects.
 - **Code generation:** generate TypeScript models, Angular services, React hooks, Vue composables, and mock handlers from a contract.
