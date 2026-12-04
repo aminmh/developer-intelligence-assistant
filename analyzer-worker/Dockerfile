@@ -155,6 +155,15 @@ COPY Python-Service/app/lsp/ /app/lsp/
 COPY Python-Service/app/config/lsps.yml /app/config/lsps.yml
 COPY analyzer-worker/worker.py /opt/analyzer-worker/worker.py
 
+# Oxc facts spike (branch spike/oxc-facts only, never merged): exact versions with lockfile
+# integrity checked by `npm ci`, install scripts disabled, nothing downloaded at run time.
+COPY analyzer-worker/oxc_spike/package.json analyzer-worker/oxc_spike/package-lock.json /opt/analyzer-worker/oxc_spike/
+RUN --mount=type=cache,target=/root/.npm set -eux; \
+    cd /opt/analyzer-worker/oxc_spike; \
+    npm ci --ignore-scripts --no-audit --no-fund --omit=dev; \
+    node -e "require('oxc-parser'); require('oxc-resolver')"
+COPY analyzer-worker/oxc_spike/facts.mjs /opt/analyzer-worker/oxc_spike/facts.mjs
+
 RUN useradd --system --uid 10001 --create-home --home-dir /tmp/analyzer analyzer \
     && mkdir -p /tmp/analyzer-work \
     && chown -R 10001:10001 /tmp/analyzer-work

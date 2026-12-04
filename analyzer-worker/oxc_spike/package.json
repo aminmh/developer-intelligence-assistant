@@ -1,0 +1,10 @@
+{
+  "name": "oxc-facts-spike",
+  "private": true,
+  "type": "module",
+  "description": "Throwaway Oxc facts producer for the spike on branch spike/oxc-facts.",
+  "dependencies": {
+    "oxc-parser": "0.159.0",
+    "oxc-resolver": "11.24.2"
+  }
+}
