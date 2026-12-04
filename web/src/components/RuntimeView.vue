@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {
   Activity, AlertTriangle, BookOpen, Box, Check, CheckCircle2, ChevronDown, ChevronsUpDown, Container, Copy, Database, Eraser, EyeOff,
-  FileCode, FileDiff, GitFork, LayoutDashboard, RadioTower, RefreshCw, Repeat, Scale, Send, Server, Sparkles, Trash2, WandSparkles, X,
+  FileCode, FileDiff, GitCommitHorizontal, GitFork, LayoutDashboard, RadioTower, RefreshCw, Repeat, Scale, Send, Server, Sparkles, Trash2, WandSparkles, X,
 } from 'lucide-vue-next';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import ConfirmModal from './ConfirmModal.vue';
@@ -74,7 +74,7 @@ const loadingDetail = ref(false);
 const error = ref('');
 const setupState = ref<'idle' | 'starting' | 'running' | 'complete' | 'cancelled' | 'error'>('idle');
 const setupMessage = ref('');
-const activeOperation = ref<'setup' | 'cleanup' | 'remove' | 'install' | 'extension' | ''>('');
+const activeOperation = ref<'setup' | 'cleanup' | 'remove' | 'install' | 'extension' | 'hook' | ''>('');
 type SavedSetup = { phase: string; project_id: string; environment: string; commit?: string | null; compose_project?: string | null; services?: string[] };
 const savedSetups = ref<SavedSetup[]>([]);
 const setupKey = (item: Pick<SavedSetup, 'project_id' | 'environment'>) => `${item.project_id}@${item.environment}`;
@@ -780,6 +780,44 @@ const installPhpExtension = async (request: { project_name: string }) => {
     setupMessage.value = cause?.message || 'The PHP extension install failed.';
   }
 };
+// Index every new commit of the selected project's checkout in the background. The helper finds the checkout from the
+// project's Compose project and asks for approval on this computer before it writes the Git hooks.
+const hookSetup = computed(() => savedSetups.value.find((item) => item.project_id === selected.value?.project_id && item.compose_project) ?? null);
+const installIndexHook = async () => {
+  const setup = hookSetup.value;
+  if (!setup?.compose_project) return;
+  activeOperation.value = 'hook';
+  setupState.value = 'starting';
+  setupMessage.value = 'Authorizing the commit indexing install…';
+  try {
+    let token = await getRuntimeHelperAuth();
+    const helperUrl = 'http://127.0.0.1:47831';
+    let authorizationAt = Date.now();
+    const headers = () => ({ Authorization: `Bearer ${token}` });
+    const startResponse = await fetch(`${helperUrl}/instrumentation/install-index-hook`, {
+      method: 'POST', cache: 'no-store', headers: { ...headers(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ project_name: setup.compose_project, project_id: setup.project_id }),
+    });
+    const started = await startResponse.json().catch(() => ({}));
+    if (startResponse.status === 404) throw new Error('The local Runtime helper is out of date. Run just up to restart it, then reload this page.');
+    if (!startResponse.ok) throw new Error(started.detail || 'Could not start the commit indexing install.');
+    setupState.value = 'running';
+    while (true) {
+      if (Date.now() - authorizationAt > 120_000) { token = await getRuntimeHelperAuth(); authorizationAt = Date.now(); }
+      const statusResponse = await fetch(`${helperUrl}/status`, { headers: headers(), cache: 'no-store' });
+      const status = await statusResponse.json().catch(() => ({}));
+      if (!statusResponse.ok) throw new Error(status.detail || 'Could not read the install progress.');
+      setupMessage.value = status.message || 'Installing the Git hooks…';
+      if (status.status === 'complete') { setupState.value = 'complete'; break; }
+      if (status.status === 'cancelled') { setupState.value = 'cancelled'; break; }
+      if (status.status === 'error') { setupState.value = 'error'; break; }
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+  } catch (cause: any) {
+    setupState.value = 'error';
+    setupMessage.value = cause?.message || 'The commit indexing install failed.';
+  }
+};
 const cleanupRuntime = async (target?: Pick<SavedSetup, 'project_id' | 'environment'>) => {
   // With one setup there is nothing to choose; with several, each has its own button.
   const chosen = target ?? (savedSetups.value.length === 1 ? savedSetups.value[0] : undefined);
@@ -1009,6 +1047,9 @@ const setupBannerTone = computed(() => (setupState.value === 'error' ? 'bad' : s
             <button type="button" class="rt-btn" :disabled="loadingSetup || showSetupWizard || setupBusy" @click="startRuntimeSetup">
               <RefreshCw v-if="loadingSetup || (setupBusy && activeOperation === 'setup')" class="rt-spin" aria-hidden="true" /><WandSparkles v-else aria-hidden="true" />{{ loadingSetup ? 'Checking setup…' : setupBusy && activeOperation === 'setup' ? 'Setting up…' : 'Set up Runtime' }}
             </button>
+            <button v-if="hookSetup" type="button" class="rt-btn" :disabled="setupBusy" title="Indexes every new commit of this project's checkout in the background, with Git hooks. You approve it in a dialog on this computer." data-testid="install-index-hook" @click="installIndexHook">
+              <GitCommitHorizontal :class="{ 'rt-pulse': setupBusy && activeOperation === 'hook' }" aria-hidden="true" />{{ setupBusy && activeOperation === 'hook' ? 'Installing hooks…' : 'Index new commits' }}
+            </button>
             <button type="button" class="rt-btn" :aria-expanded="showGuide" @click="showGuide = !showGuide">
               <BookOpen aria-hidden="true" />{{ showGuide ? 'Hide guide' : 'Get started' }}
             </button>
@@ -1033,6 +1074,7 @@ const setupBannerTone = computed(() => (setupState.value === 'error' ? 'bad' : s
         <RefreshCw v-else class="rt-spin" aria-hidden="true" />
         <div class="rt-banner-text">
           <b v-if="activeOperation === 'extension'">{{ setupState === 'complete' ? 'ext-opentelemetry added' : setupState === 'cancelled' ? 'Install cancelled' : setupState === 'error' ? 'PHP extension install needs attention' : 'Adding ext-opentelemetry' }}</b>
+          <b v-else-if="activeOperation === 'hook'">{{ setupState === 'complete' ? 'New commits are indexed automatically' : setupState === 'cancelled' ? 'Install cancelled' : setupState === 'error' ? 'Commit indexing needs attention' : 'Installing the commit indexing hooks' }}</b>
           <b v-else-if="activeOperation === 'install'">{{ setupState === 'complete' ? 'Indexr library installed' : setupState === 'cancelled' ? 'Install cancelled' : setupState === 'error' ? 'Library install needs attention' : 'Installing the Indexr library' }}</b>
           <b v-else>{{ setupState === 'complete' ? (activeOperation === 'cleanup' ? 'Cleanup complete' : activeOperation === 'remove' ? 'Local container removal complete' : activeOperation === 'setup' ? 'Setup complete' : savedSetup ? 'Existing setup record' : 'Setup complete') : setupState === 'cancelled' ? (activeOperation === 'cleanup' ? 'Cleanup cancelled' : activeOperation === 'remove' ? 'Local container removal cancelled' : 'Setup cancelled') : setupState === 'error' ? (activeOperation === 'cleanup' ? 'Cleanup needs attention' : activeOperation === 'remove' ? 'Local container removal needs attention' : 'Setup failed') : activeOperation === 'cleanup' ? 'Runtime cleanup' : activeOperation === 'remove' ? 'Local container removal' : 'Runtime setup' }}</b>
           <span class="rt-block">{{ setupMessage }}</span>

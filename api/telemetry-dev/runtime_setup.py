@@ -627,10 +627,10 @@ def serve_helper() -> None:
                     return self._json(503, {"detail": "The SSH credential could not be saved. Unlock the OS keyring and retry."})
             if self.path in {"/compose-projects", "/compose-project", "/setup/plan"}:
                 return self._setup_wizard_step()
-            if self.path not in {"/setup/apply", "/cleanup", "/remove-project-containers", "/instrumentation/install", "/instrumentation/install-extension"}:
+            if self.path not in {"/setup/apply", "/cleanup", "/remove-project-containers", "/instrumentation/install", "/instrumentation/install-extension", "/instrumentation/install-index-hook"}:
                 return self._json(404, {"detail": "Not found."})
             if not self._authorized(): return self._json(403, {"detail": "Runtime setup authorization is invalid or expired."})
-            if self.path in {"/setup/apply", "/cleanup", "/instrumentation/install", "/instrumentation/install-extension"} and not self._authorized(unscoped=True):
+            if self.path in {"/setup/apply", "/cleanup", "/instrumentation/install", "/instrumentation/install-extension", "/instrumentation/install-index-hook"} and not self._authorized(unscoped=True):
                 return self._json(403, {"detail": "This authorization is not valid for Runtime setup or cleanup."})
             project_id = None
             plan_id = None
@@ -641,6 +641,11 @@ def serve_helper() -> None:
                 if body is None or not isinstance(body.get("project_name"), str) or not SLUG.fullmatch(body["project_name"]):
                     return self._json(400, {"detail": "Choose a Compose project."})
                 install_request = {"project_name": body["project_name"]}
+            if self.path == "/instrumentation/install-index-hook":
+                body = self._read_json(4096)
+                if body is None or not all(isinstance(body.get(key), str) and SLUG.fullmatch(body[key]) for key in ("project_name", "project_id")):
+                    return self._json(400, {"detail": "Choose a Compose project and a project ID."})
+                install_request = {"project_name": body["project_name"], "project_id": body["project_id"]}
             if self.path == "/instrumentation/install":
                 body = self._read_json(4096)
                 if body is None:
@@ -689,6 +694,7 @@ def serve_helper() -> None:
                 HELPER_USED_TOKENS.add(token_id)
                 action = ("cleanup" if self.path == "/cleanup" else
                           "install extension" if self.path == "/instrumentation/install-extension" else
+                          "install index hook" if self.path == "/instrumentation/install-index-hook" else
                           "install library" if self.path == "/instrumentation/install" else
                           "remove local containers" if self.path == "/remove-project-containers" else "setup")
                 HELPER_STATE.update(status="starting", message=f"Starting Runtime {action}", updated=time.time())
@@ -1832,6 +1838,50 @@ def install_indexr_library(project_name: str, project_id: str, version: str, app
     return {"status": "error", "code": "install_failed", "message": f"The install stopped (exit {result.returncode}). {detail}"}
 
 
+def index_hook_installed(directory: str) -> bool:
+    """Whether the checkout already has all three of our index hooks (the marker line identifies them)."""
+    git = run(["git", "-C", directory, "rev-parse", "--absolute-git-dir", "--show-toplevel"], capture=True, check=False, timeout=30)
+    if git.returncode != 0:
+        raise SetupInputError(f"{directory} is not a Git checkout, so there is nowhere to install the hooks.")
+    hooks_path = run(["git", "-C", directory, "config", "core.hooksPath"], capture=True, check=False, timeout=30).stdout.strip()
+    git_dir, top = git.stdout.split("\n")[:2]
+    hooks_dir = (Path(hooks_path) if hooks_path.startswith("/") else Path(top) / hooks_path) if hooks_path else Path(git_dir) / "hooks"
+    marker = "# developer-assistant-index-hook"
+    return all((hooks_dir / name).is_file() and marker in (hooks_dir / name).read_text(errors="ignore")
+               for name in ("post-commit", "post-merge", "post-rewrite"))
+
+
+def install_index_hook(project_name: str, project_id: str, approve=None) -> dict:
+    """Index every new commit of a Compose project's checkout in the background, with the Git hooks of scripts/index-hook.sh.
+
+    The checkout comes from the Compose project's working directory, never from the page. Hooks that are not ours
+    are left alone (the script refuses to replace them), and the upload credential for the project is created only
+    when it is missing.
+    """
+    if not isinstance(project_id, str) or not SLUG.fullmatch(project_id):
+        raise SetupInputError("Project ID must be 1–128 letters, numbers, dots, dashes, or underscores.")
+    project = find_compose_project(project_name)
+    directory = project["directory"]
+    if index_hook_installed(directory):
+        return {"status": "complete", "already_installed": True,
+                "message": f"Every new commit in {directory} is already indexed in the background."}
+    (approve or required_approval)("Approve indexing every new commit in the background", [
+        f"Write post-commit, post-merge and post-rewrite Git hooks in the Git hooks folder of {directory}",
+        "Each hook runs scripts/index-commit.sh in the background to upload the new commit's source as the project; it never blocks the commit",
+        f"Create the source-upload credential for {project_id} in api/.env and recreate the local API container, only if it is missing",
+        "Hooks that are not ours are never replaced. Remove ours with just uninstall-index-hook",
+    ], summary=f"Project: {project_id} · {project['name']}\nCheckout: {directory}")
+    command = ["bash", str(ROOT / "scripts" / "index-hook.sh"), "install", directory, project_id, "--configure-credentials"]
+    result = run(command, cwd=ROOT, capture=True, check=False, timeout=300)
+    output = "\n".join(part for part in (result.stdout, result.stderr) if part).strip()
+    if result.returncode == 0:
+        return {"status": "complete", "message": f"Every new commit in {directory} is now indexed in the background as {project_id}. "
+                "Progress goes to developer-assistant-index.log inside the checkout's .git folder.", "output": output[-1000:]}
+    lines = [line for line in output.splitlines() if line.strip()]
+    return {"status": "error", "code": "index_hook_failed",
+            "message": "The hooks were not installed. " + ("\n".join(lines[-4:]) or f"The script exited with {result.returncode}.")}
+
+
 def method_activity_status(project: dict) -> dict:
     """Whether the app's PHP container has ext-opentelemetry, which the Indexr library's method hooks need.
 
@@ -2380,6 +2430,8 @@ def run_helper_operation(action: str, *, project_id: str | None = None, plan: di
         return install_php_extension(install["project_name"], approve=helper_approval)
     if action == "install library" and install is not None:
         return install_indexr_library(install["project_name"], install["project_id"], install["version"], approve=helper_approval)
+    if action == "install index hook" and install is not None:
+        return install_index_hook(install["project_name"], install["project_id"], approve=helper_approval)
     if action == "remove local containers" and project_id is not None:
         return remove_project_containers(project_id, approve=helper_approval)
     raise RuntimeError(f"Unknown Runtime helper operation: {action}")
