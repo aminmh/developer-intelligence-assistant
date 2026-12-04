@@ -28,9 +28,15 @@ def _start(project_id: str, base: str, candidate: str, store: Any) -> dict[str, 
 
 
 def _items(report: dict[str, Any]) -> list[dict[str, Any]]:
-    """Cited rows: each symbol with path and line, each route with method and path plus its handler."""
+    """Cited rows, worst verdict first: production symbols with path and line, routes with method and path.
+
+    Test, migration and generated code is left out (triage clause 4); ``roles`` in the result counts it.
+    """
+    from regression.coverage import _SEVERITY
+    from regression.roles import production_symbols
+
     items = []
-    for row in report.get("symbols", []):
+    for row in production_symbols(report):
         reasons = next((e.get("reasons") for e in row.get("evidence", []) if e.get("reasons")), [])
         items.append({"kind": "symbol", "symbol": row.get("fqn"), "path": row.get("path"), "line": row.get("line"),
                       "change": row.get("change"), "verdict": row.get("verdict"), "coverage": row.get("coverage"),
@@ -47,6 +53,7 @@ def _items(report: dict[str, Any]) -> list[dict[str, Any]]:
         if other.get("equal") is False:  # replayed requests outside the changed routes that still differ
             items.append({"kind": "request", "route": f"{other['method']} {other['path']}", "path": None, "line": None,
                           "verdict": other["verdict"], "replay_differences": other.get("differences", [])[:3]})
+    items.sort(key=lambda item: _SEVERITY.get(item.get("verdict"), len(_SEVERITY)))  # stable: report order within a verdict
     return items[:MAX_ITEMS]
 
 
@@ -80,7 +87,7 @@ def regression_check(args: dict[str, Any], context: ToolContext, *, store: Any =
                 "detail": "The static check is running; call regression_check again in a minute for the report."}
     report = done["report"]
     return {"state": "done", "check_id": done["check_id"], "tier": report.get("tier"),
-            "coverage": report.get("coverage"), "counts": verdict_counts(report),
+            "coverage": report.get("coverage"), "counts": verdict_counts(report), "roles": report.get("roles"),
             "uncovered": report.get("uncovered", [])[:MAX_ITEMS], "partial": report.get("partial", []),
             "contract_changes": report.get("contract_changes", [])[:20], "notes": report.get("notes", []),
             "package_changes": [{**{k: row.get(k) for k in ("name", "from", "to", "change", "dev")},

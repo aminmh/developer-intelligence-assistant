@@ -606,3 +606,80 @@ def test_code_roles_missing_provider_is_partial():
 
     rows = partial_from({"code_roles": _Collection("code_roles", status="unavailable", detected=())})
     assert rows[0]["capability"] == "code_roles" and "counts as production" in rows[0]["affects"]
+
+
+# --- Triage T2: non-production code is left out of verdicts (clause 3) ------------------------------
+
+def _mixed_impact_report(coverage="complete"):
+    report = _impact_report(coverage)
+
+    def changed(fqn, path, change="modified"):
+        return {"symbol_id": fqn, "canonical_symbol_id": fqn, "fqn": fqn, "kind": "method", "language": "php",
+                "path": path, "line": 12, "change": change, "revision_id": "rev_b"}
+
+    report["changed"] += [changed("Tests\\RepoTest::testFind", "tests/Unit/RepoTest.php"),
+                          changed("DoctrineMigrations\\Version1::getDescription", "migrations/2023/Version1.php"),
+                          changed("DoctrineMigrations\\Version2::up", "migrations/2023/Version2.php", "removed")]
+    return report
+
+
+def _role_collections():
+    from agent.core.capability import Capability
+    from agent.core.records import CodeRoleRecord
+
+    return {Capability.CODE_ROLES: _Collection("code_roles", [
+        CodeRoleRecord("symfony", "test", "tests/", "composer.json", 9),
+        CodeRoleRecord("symfony", "migration", "migrations/", "config/packages/doctrine_migrations.yaml", 3)])}
+
+
+def test_code_roles_classify_and_exclude(tmp_path, monkeypatch):
+    import json
+
+    import regression.equivalence as eq
+
+    store = RegressionStore(tmp_path / "r.sqlite")
+    registry = Registry()
+    check = create_check("pizza", "rev_a", "rev_b", store=store, registry=registry)
+    seen = []
+    bodies = {sid: {"path": "x.php", "line": 1, "body": "a", "truncated": False}
+              for sid in ("s-find", "Tests\\RepoTest::testFind", "DoctrineMigrations\\Version1::getDescription")}
+    monkeypatch.setattr(eq, "symbol_bodies", lambda *_a, **_k: bodies)
+
+    def model(prompt, **_):
+        seen.append(json.loads(prompt)["symbol"])
+        return '{"verdict": "different", "reasons": []}', "m", "local"
+
+    def reviewer(project_id, report, *_):
+        return eq.review(project_id, report, base_definitions={}, candidate_definitions={}, base_archive=lambda: b"",
+                         candidate_archive=lambda: b"", model_call=model, provider="local")
+
+    result = _run_static("pizza", check["check_id"], store=store, registry=registry,
+                         impact=lambda *a: _mixed_impact_report(), contracts=Contracts(), reviewer=reviewer,
+                         evidence=lambda *a: (_role_collections(), {}, ""))
+    report = result["report"]
+    by_fqn = {row["fqn"]: row for row in report["symbols"]}
+    # Clause 1: each symbol carries its role and the record that set it; clause 2: unmatched is production.
+    assert by_fqn["App\\Repo::find"]["role"] == "production"
+    assert by_fqn["Tests\\RepoTest::testFind"]["role"] == "test"
+    assert by_fqn["Tests\\RepoTest::testFind"]["role_source"] == "tests/ (composer.json:9)"
+    assert by_fqn["DoctrineMigrations\\Version2::up"]["role"] == "migration"
+    assert report["roles"] == {"production": 1, "test": 1, "migration": 2, "generated": 0}
+    # Clause 3: only production code is reviewed, counted or listed as uncovered.
+    assert seen == ["App\\Repo::find"]
+    for fqn in ("Tests\\RepoTest::testFind", "DoctrineMigrations\\Version1::getDescription",
+                "DoctrineMigrations\\Version2::up"):
+        assert by_fqn[fqn]["verdict"] is None and by_fqn[fqn]["evidence"][0]["kind"] == "role"
+    assert {u["name"] for u in report["uncovered"] if u["kind"] == "symbol"} == {"App\\Repo::find"}
+    assert sum(verdict_counts(report).values()) == 2  # the route and App\Repo::find
+
+
+def test_code_roles_unavailable_impact_marks_only_production_not_covered(tmp_path):
+    store = RegressionStore(tmp_path / "r.sqlite")
+    registry = Registry()
+    check = create_check("pizza", "rev_a", "rev_b", store=store, registry=registry)
+    result = _run_static("pizza", check["check_id"], store=store, registry=registry,
+                         impact=lambda *a: _mixed_impact_report("unavailable"), contracts=Contracts(),
+                         evidence=lambda *a: (_role_collections(), {}))  # two-item evidence still works
+    verdicts = {row["fqn"]: row["verdict"] for row in result["report"]["symbols"]}
+    assert verdicts["App\\Repo::find"] == NOT_COVERED
+    assert verdicts["Tests\\RepoTest::testFind"] is None

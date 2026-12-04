@@ -333,8 +333,10 @@ def build_bundle(check: dict[str, Any], probes: list[dict[str, Any]], baseline: 
     if template:
         covered = {fqn for r in report.get("routes", []) for fqn in r.get("depends_on", [])
                    if "test" in (r.get("static_coverage") or []) or r.get("replay")}
+        from regression.roles import is_production
+
         uncovered = [s for s in report.get("symbols", []) if s.get("change") == "modified" and s["fqn"] not in covered
-                     and "test" not in (s.get("coverage") or [])]
+                     and is_production(s) and "test" not in (s.get("coverage") or [])]
         written, skipped_symbols = symbol_tests(uncovered, symbol_bodies or {}, template, model_call=model_call,
                                                 provider=provider, documentation=documentation)
         files += written

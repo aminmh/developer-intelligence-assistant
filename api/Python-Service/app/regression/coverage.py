@@ -74,7 +74,9 @@ def apply_coverage(report: dict[str, Any], *, tests: list[Any] | None = None,
     recompute = tests is not None
     tests = tests or []
     replayed = replayed or set()
-    symbols = report.get("symbols", [])
+    from regression.roles import production_symbols
+
+    symbols = production_symbols(report)  # triage clause 3: other roles get no verdict or uncovered entry
     by_fqn = {row["fqn"]: row for row in symbols}
     changed = set(by_fqn)
     impacted = report.get("impacted", [])

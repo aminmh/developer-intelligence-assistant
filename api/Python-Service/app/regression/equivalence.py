@@ -124,7 +124,9 @@ def review(project_id: str, report: dict[str, Any], *, base_definitions: dict[st
     """Set a verdict and evidence on every changed symbol in ``report``; returns a summary."""
     model_call = model_call or _default_model_call
     provider = provider or _provider(project_id)
-    symbols = [row for row in report.get("symbols", []) if row.get("verdict") is None]
+    from regression.roles import is_production
+
+    symbols = [row for row in report.get("symbols", []) if row.get("verdict") is None and is_production(row)]
     impacted = report.get("impacted", [])
     ids = [row.get("canonical_symbol_id") for row in symbols if row.get("canonical_symbol_id")]
     try:
