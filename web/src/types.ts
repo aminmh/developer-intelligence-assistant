@@ -315,6 +315,8 @@ export interface RuntimeRequestDetail {
   method_activity?: {
     available: boolean;
     reason?: string | null;
+    /** Why there is no method data: this request called no hooked method, or no sampled request of the revision recorded any. */
+    reason_code?: 'no_hooked_call' | 'none_recorded' | null;
     edges: Array<{ caller_symbol_id: string; symbol_id: string; calls: number; source: 'hook' }>;
   };
   ai_summary?: {
