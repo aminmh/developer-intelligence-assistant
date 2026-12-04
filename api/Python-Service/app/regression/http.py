@@ -107,6 +107,39 @@ def get_regression_rows(project_id: str, check_id: str, request: Request, sectio
         raise HTTPException(422, str(exc)) from exc
 
 
+# --- agent verifications (@.archcore/regression/agent-change-verification.spec.md) -------------------
+
+@router.post("/projects/{project_id}/verifications", status_code=202,
+             summary="Verify a candidate revision (commit or working tree) against its base and declared intent")
+async def create_verification(project_id: str, request: Request) -> dict[str, Any]:
+    from regression import verification
+
+    user_id = _authorize(request, project_id)
+    body = await _body(request, 64 * 1024)
+    store = _store()
+    try:
+        return await run_in_threadpool(lambda: verification.create(
+            project_id, body.get("candidate_revision_id"), base_revision_id=body.get("base_revision_id"),
+            intent=body.get("intent"), created_by=user_id, store=store, start=start_static))
+    except RegressionRequestError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except RegressionUnavailable as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except RegressionBusy as exc:
+        raise HTTPException(409, {"detail": str(exc), "active_check_id": exc.check_id}) from exc
+
+
+@router.get("/projects/{project_id}/verifications/{verification_id}", summary="Read one verification and its verdict")
+def get_verification(project_id: str, verification_id: str, request: Request) -> dict[str, Any]:
+    from regression import verification
+
+    _authorize(request, project_id)
+    try:
+        return verification.read(project_id, verification_id, store=_store())
+    except CheckNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
 @router.delete("/projects/{project_id}/regression-checks/{check_id}", status_code=204, response_class=Response,
                summary="Delete one regression check")
 def delete_regression_check(project_id: str, check_id: str, request: Request) -> Response:

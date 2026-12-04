@@ -66,6 +66,14 @@ class RegressionStore:
                 target_id TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL, finished_at TEXT,
                 error TEXT, summary_json TEXT NOT NULL)""")
             db.execute("CREATE INDEX IF NOT EXISTS regression_runs_check ON regression_runs(check_id, created_at DESC)")
+            # Agent verifications store only their inputs; the verdict is computed on every read
+            # (@.archcore/regression/agent-change-verification.spec.md clause 19).
+            db.execute("""CREATE TABLE IF NOT EXISTS regression_verifications (
+                verification_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, check_id TEXT NOT NULL,
+                base_revision_id TEXT NOT NULL, candidate_revision_id TEXT NOT NULL, intent_json TEXT NOT NULL,
+                created_by TEXT, created_at TEXT NOT NULL)""")
+            db.execute("CREATE INDEX IF NOT EXISTS regression_verifications_project "
+                       "ON regression_verifications(project_id, created_at DESC)")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=30)
@@ -78,6 +86,30 @@ class RegressionStore:
                 "base_revision_id": row["base_revision_id"], "candidate_revision_id": row["candidate_revision_id"],
                 "created_by": row["created_by"], "created_at": row["created_at"], "updated_at": row["updated_at"],
                 "state": row["state"], "error": row["error"], "report": json.loads(row["report_json"])}
+
+    # --- agent verifications ----------------------------------------------------------------------------
+
+    def create_verification(self, project_id: str, check_id: str, base_revision_id: str,
+                            candidate_revision_id: str, intent: dict[str, Any],
+                            created_by: str | None = None) -> dict[str, Any]:
+        verification_id = "ver_" + uuid4().hex
+        with self._connect() as db:
+            db.execute("""INSERT INTO regression_verifications (verification_id, project_id, check_id,
+                base_revision_id, candidate_revision_id, intent_json, created_by, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                       (verification_id, project_id, check_id, base_revision_id, candidate_revision_id,
+                        json.dumps(intent, sort_keys=True), created_by, _now()))
+        return self.get_verification(project_id, verification_id)
+
+    def get_verification(self, project_id: str, verification_id: str) -> dict[str, Any]:
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM regression_verifications WHERE verification_id=? AND project_id=?",
+                             (verification_id, project_id)).fetchone()
+        if row is None:
+            raise CheckNotFound(f"Verification {verification_id} does not exist for the project.")
+        return {key: row[key] for key in ("verification_id", "project_id", "check_id", "base_revision_id",
+                                          "candidate_revision_id", "created_by", "created_at")} | {
+            "intent": json.loads(row["intent_json"])}
 
     def create(self, project_id: str, base_revision_id: str, candidate_revision_id: str,
                created_by: str | None = None, check_id: str | None = None) -> dict[str, Any]:
@@ -99,6 +131,16 @@ class RegressionStore:
         if row is None:
             raise CheckNotFound(f"Regression check {check_id} does not exist for the project.")
         return self._row(row)
+
+    def find_pair(self, project_id: str, base_revision_id: str, candidate_revision_id: str) -> dict[str, Any] | None:
+        """The pair's newest finished check, else its pending or running one; reads one report only."""
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT check_id FROM regression_checks WHERE project_id=? AND base_revision_id=?
+                   AND candidate_revision_id=? AND state IN ('done', 'pending', 'running')
+                   ORDER BY state='done' DESC, created_at DESC LIMIT 1""",
+                (project_id, base_revision_id, candidate_revision_id)).fetchone()
+        return self.get(project_id, row["check_id"]) if row else None
 
     def list(self, project_id: str, limit: int = 50) -> list[dict[str, Any]]:
         with self._connect() as db:

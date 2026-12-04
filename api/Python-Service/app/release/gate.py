@@ -43,6 +43,13 @@ def _finding(check_id: str, category: str, key: str, *, severity: str, confidenc
             "evidence": evidence, "acceptance": None}
 
 
+def new_finding(check_id: str, category: str, key: str, *, severity: str, confidence: str, effect: str,
+                summary: str, evidence: list[dict[str, Any]]) -> dict[str, Any]:
+    """A finding with the gate's stable ids, for evidence judged outside this module (agent intent)."""
+    return _finding(check_id, category, key, severity=severity, confidence=confidence, effect=effect,
+                    summary=summary, evidence=evidence)
+
+
 def _route_name(route: dict[str, Any]) -> str:
     return f"{route.get('method', '')} {route.get('path', '')}".strip()
 
@@ -164,8 +171,12 @@ def _acts(findings: list[dict[str, Any]], name: str) -> bool:
     return any(f["effect"] != ADVISORY for f in findings if f["category"] in _CHECK_CATEGORIES[name])
 
 
-def _checks(report: dict[str, Any], findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One row per check; a reason accompanies every status other than ``passed``."""
+def checks_for(report: dict[str, Any], findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One row per check; a reason accompanies every status other than ``passed``.
+
+    Shared with agent verification, so both judge a report the same way
+    (@.archcore/regression/agent-change-verification.spec.md clause 5).
+    """
     def judged(name: str, failure: str) -> dict[str, Any]:
         return _check_row(name, FAILED, failure) if _acts(findings, name) else _check_row(name, PASSED)
 
@@ -235,7 +246,7 @@ def evaluate(check: dict[str, Any], *, store: Any, now: datetime | None = None) 
                 store.acceptance(project_id, check.get("check_id"), finding["finding_id"], now=now)
                 or (store.carried(project_id, base_revision_id, finding["acceptance_key"], now=now)
                     if base_revision_id else None))
-    checks = _checks(report, findings)
+    checks = checks_for(report, findings)
     status = {row["name"]: row["status"] for row in checks}
 
     if any(f["effect"] == BLOCKS for f in findings):

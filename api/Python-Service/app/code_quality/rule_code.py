@@ -39,7 +39,7 @@ class Revision:
 def load_revision(project_id: str, revision_id: str, registry=None) -> Revision:
     from telemetry.analysis import _definition_map
     from telemetry.runtime import snapshot_definitions
-    from telemetry.snapshot import source_reference
+    from telemetry.snapshot import runtime_reference, source_reference
 
     if registry is None:
         from telemetry.registry import default_registry
@@ -47,7 +47,10 @@ def load_revision(project_id: str, revision_id: str, registry=None) -> Revision:
     snapshot = registry.get_by_revision_id(project_id, revision_id)
     if snapshot is None or snapshot.get("state") != "ready" or not snapshot.get("commit_sha"):
         raise RevisionUnavailable("The selected revision is not indexed. Index it and retry.")
-    definitions = _definition_map(snapshot_definitions(project_id, snapshot["commit_sha"]))
+    # A working tree's metadata ``commit_sha`` is the commit it started from; its own symbols live
+    # under its ``wt_`` reference (@.archcore/regression/working-trees-are-verification-candidates.adr.md).
+    reference = runtime_reference(project_id, snapshot) or snapshot["commit_sha"]
+    definitions = _definition_map(snapshot_definitions(project_id, reference))
     archive_key = registry.archive_key(project_id, source_reference(snapshot))
     cache: dict[str, bytes] = {}
 
