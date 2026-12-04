@@ -457,6 +457,33 @@ class RuntimeSetupFlowTests(unittest.TestCase):
         self.assertTrue(any("aminmh/developer-assistant-otel-symfony ^0.1.1" in item for item in approvals[0][1]))
         self.assertTrue(any("Commit composer.json and composer.lock" in item for item in approvals[0][1]))
 
+    def test_install_still_indexing_after_the_wait_is_reported_as_done_with_a_note(self):
+        with ExitStack() as stack:
+            self.install_patches(stack, output="  still not ready after 10 minutes", code=runtime_setup.SETUP_INDEXING_PENDING, composer=self.SYMFONY_APP)
+            result = runtime_setup.install_indexr_library("fixture-project", "skiplanner", "^0.1.1", approve=lambda *a, **k: None)
+        self.assertEqual(result["status"], "complete")
+        self.assertIn("still running", result["message"])
+
+    def test_install_progress_shows_the_scripts_current_step_in_the_helper_status(self):
+        runtime_setup.HELPER_STATE.update(status="running", message="Runtime install library is running")
+        on_line = runtime_setup.report_setup_progress("Installing the Indexr library")
+        on_line("composer noise that is not a step")
+        self.assertEqual(runtime_setup.HELPER_STATE["message"], "Runtime install library is running")
+        on_line("\x1b[1m▸ Waiting for the host agent to report the deployment and for indexing to finish\x1b[0m")
+        self.assertEqual(runtime_setup.HELPER_STATE["message"],
+                         "Installing the Indexr library: Waiting for the host agent to report the deployment and for indexing to finish")
+        on_line("  state: indexing")
+        self.assertTrue(runtime_setup.HELPER_STATE["message"].endswith(": state: indexing"))
+        runtime_setup.HELPER_STATE.update(status="idle", message="Ready")
+
+    def test_run_reporting_hands_over_lines_as_they_come_and_returns_the_output(self):
+        seen = []
+        result = runtime_setup.run(["sh", "-c", "echo one; echo two; exit 3"], capture=True, check=False, on_line=seen.append)
+        self.assertEqual(seen, ["one", "two"])
+        self.assertEqual((result.returncode, result.stdout), (3, "one\ntwo\n"))
+        with self.assertRaises(RuntimeError):
+            runtime_setup.run(["sh", "-c", "sleep 5"], capture=True, check=False, on_line=seen.append, timeout=0.3)
+
     def test_install_does_nothing_when_the_library_is_already_there_or_the_approval_is_declined(self):
         with ExitStack() as stack:
             run = self.install_patches(stack, composer={"require": {"aminmh/developer-assistant-otel-core": "^0.1"}})
