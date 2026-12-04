@@ -135,7 +135,7 @@ def build_summary(report: dict[str, Any]) -> dict[str, Any]:
         "notes": [],
     }
     if len(production) > SIZE_WARNING_SYMBOLS:
-        summary["size_warning"] = (f"{len(production)} production symbols changed between these revisions. A review of "
+        summary["size_warning"] = (f"{len(production):,} production symbols changed between these revisions. A review of "
                                    "this many changes says little; compare with a closer base revision.")
     if not roles_known and symbols:
         summary["notes"].append("This check ran before test and migration code was told apart; run it again to "
