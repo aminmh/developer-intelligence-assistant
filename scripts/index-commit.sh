@@ -55,10 +55,16 @@ if [[ "$status" != ready ]]; then
 fi
 
 commit_meta="$(python3 "$ROOT_DIR/scripts/commit-meta.py" "$repo_root")" || commit_meta=''
-git -C "$repo_root" archive --format=tar "$commit_sha" \
+# --skip-if-unchanged: a commit whose source is byte-identical to the newest ready revision (a message-only amend, a
+# rebase that changes nothing) is not uploaded again, so it makes no extra revision.
+upload="$(git -C "$repo_root" archive --format=tar "$commit_sha" \
   | python3 "$ROOT_DIR/scripts/package-git-source-zip.py" \
   | (cd "$ROOT_DIR/api" && docker compose exec -T -e COMMIT_META="$commit_meta" python-api \
-      python -c "$(cat "$ROOT_DIR/scripts/upload-php-source-snapshot.py")" "$project_id" "$commit_sha" --index-now --no-wait)
+      python -c "$(cat "$ROOT_DIR/scripts/upload-php-source-snapshot.py")" "$project_id" "$commit_sha" --index-now --no-wait --skip-if-unchanged))"
+if [[ "$upload" == *'"state": "unchanged"'* ]]; then
+  log "The source is identical to the latest indexed revision, so nothing was indexed for this commit."
+  exit 0
+fi
 # Indexing continues in the API; the hook does not wait for it.
 log 'Uploaded; indexing continues in Developer Assistant.'
 

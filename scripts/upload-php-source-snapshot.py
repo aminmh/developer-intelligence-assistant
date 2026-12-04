@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import errno
+import hashlib
 import os
 import sys
 import time
@@ -13,10 +14,27 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 
+def unchanged_revision(project_id: str, archive_sha256: str) -> dict | None:
+    """The project's newest ready revision when it was built from exactly these source bytes, else None.
+
+    The archive is deterministic (sorted entries, fixed times), so equal bytes mean an identical source tree; an
+    amend or rebase that changes only the commit message or hash then needs no new revision. Any problem reading
+    the registry means "unknown", and the caller uploads as usual.
+    """
+    try:
+        from telemetry.registry import default_registry  # present in the API container, where this script runs
+        latest = default_registry().latest_ready(project_id, ("git", "upload"))
+    except Exception:
+        return None
+    if latest and latest.get("source_archive_sha256") == archive_sha256 and latest.get("revision_id"):
+        return latest
+    return None
+
+
 def main() -> int:
     flags = sys.argv[3:]
-    if len(sys.argv) < 3 or any(flag not in {"--no-wait", "--index-now"} for flag in flags):
-        print("Expected project ID, full Git revision and optional --no-wait / --index-now.", file=sys.stderr)
+    if len(sys.argv) < 3 or any(flag not in {"--no-wait", "--index-now", "--skip-if-unchanged"} for flag in flags):
+        print("Expected project ID, full Git revision and optional --no-wait / --index-now / --skip-if-unchanged.", file=sys.stderr)
         return 2
 
     project_id, commit_sha = sys.argv[1:3]
@@ -25,6 +43,8 @@ def main() -> int:
     no_wait = "--no-wait" in flags
     # --index-now: index the committed revision at once instead of waiting for a matching deployment.
     index_now = "--index-now" in flags
+    # --skip-if-unchanged: upload nothing when the newest ready revision already has this exact source.
+    skip_if_unchanged = "--skip-if-unchanged" in flags
     try:
         credentials = json.loads(os.environ.get("TELEMETRY_CI_PROJECT_TOKENS", "{}"))
         token = credentials.get(project_id) if isinstance(credentials, dict) else None
@@ -88,6 +108,12 @@ def main() -> int:
     if not archive:
         print("Git produced an empty source archive.", file=sys.stderr)
         return 2
+
+    if skip_if_unchanged:
+        same = unchanged_revision(project_id, hashlib.sha256(archive).hexdigest())
+        if same:
+            print(json.dumps({"state": "unchanged", "revision_id": same["revision_id"], "commit_sha": same.get("commit_sha")}), flush=True)
+            return 0
 
     result = call("PUT", archive)
     state = result.get("state", "unknown")
