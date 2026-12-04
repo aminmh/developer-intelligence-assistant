@@ -1366,7 +1366,7 @@ const setupBannerTone = computed(() => (setupState.value === 'error' ? 'bad' : s
                             <span class="rt-edge-calls"><span class="rt-bar-track" aria-hidden="true"><i :style="{ transform: `scaleX(${Math.min(1, edge.calls / Math.max(1, ...(requestDetails[request.trace_id].method_activity?.edges || []).map((item) => item.calls)))})` }"></i></span>{{ formatCount(edge.calls) }} calls</span>
                           </div>
                         </div>
-                        <p v-else class="rt-note" data-tone="warn"><AlertTriangle aria-hidden="true" />{{ requestDetails[request.trace_id].method_activity?.reason || "No method-hook data was captured. This doesn't mean no code ran." }}</p>
+                        <p v-else class="rt-note" :data-tone="requestDetails[request.trace_id].method_activity?.reason_code === 'no_hooked_call' ? undefined : 'warn'"><AlertTriangle aria-hidden="true" />{{ requestDetails[request.trace_id].method_activity?.reason || "No method-hook data was captured. This doesn't mean no code ran." }}</p>
                         <p v-if="requestDetails[request.trace_id].dropped_hook_calls" class="rt-note" data-tone="warn"><AlertTriangle aria-hidden="true" />{{ requestDetails[request.trace_id].dropped_hook_calls }} method call{{ requestDetails[request.trace_id].dropped_hook_calls === 1 ? ' was' : 's were' }} not recorded because the request exceeded the library's edge or call-depth limit.</p>
                         <RuleLinksPanel v-if="selected?.revision_id" :project-id="selected.project_id" :revision-id="selected.revision_id" :symbol-ids="requestSymbolIds(requestDetails[request.trace_id])" />
                       </section>

@@ -46,17 +46,50 @@ def _timestamp_epoch_ms(value) -> float | None:
     return timestamp.timestamp() * 1000
 
 
-def _method_activity(raw) -> dict:
-    """Normalize the bounded method-hook edge list from one request root span."""
+_METHOD_GAP_UNKNOWN = (
+    "No method-call data was captured for this request. If this is true for every request, the app's PHP "
+    "container probably lacks the ext-opentelemetry extension, which method activity needs."
+)
+
+
+def _method_gap(peers: dict | None) -> tuple[str, str | None]:
+    """Why a request has no method calls, judged against the other sampled requests of its revision.
+
+    The PHP library writes method counts only when a hooked method ran, so one request cannot say whether the
+    extension or manifest is missing. Its siblings can: when some of them recorded calls, method activity works
+    and this request called no hooked method; when none did, the setup is the likely cause.
+    """
+    try:
+        with_methods, total = int(peers["with_methods"]), int(peers["total"])  # type: ignore[index]
+    except (TypeError, KeyError, ValueError):
+        return _METHOD_GAP_UNKNOWN, None
+    if total < 1 or with_methods < 0 or with_methods > total:
+        return _METHOD_GAP_UNKNOWN, None
+    if with_methods > 0:
+        return (
+            f"This request called none of the hooked methods. {with_methods} of {total} sampled requests of this "
+            "revision did record method calls, so method activity is working. A request that mostly runs framework "
+            "or vendor code, or that stops early, can show nothing.",
+            "no_hooked_call",
+        )
+    return (
+        f"None of the {total} sampled request{'s' if total != 1 else ''} of this revision recorded method calls. Check that the "
+        "app's PHP container loads ext-opentelemetry (Runtime setup can add it without rebuilding the image) and that "
+        "the hook manifest named by INDEXER_OTEL_HOOKS_FILE exists and lists the methods you expect "
+        "(indexer:export --write-hooks regenerates it).",
+        "none_recorded",
+    )
+
+
+def _method_activity(raw, peers: dict | None = None) -> dict:
+    """Normalize the bounded method-hook edge list from one request root span.
+
+    ``peers`` is ``{"with_methods": n, "total": m}`` over the revision's sampled requests; it only picks the wording
+    of the gap message when this request has no method calls.
+    """
     if raw in (None, ""):
-        return {
-            "available": False,
-            "reason": (
-                "No method-call data was captured for this request. If this is true for every request, the app's PHP "
-                "container probably lacks the ext-opentelemetry extension, which method activity needs."
-            ),
-            "edges": [],
-        }
+        reason, code = _method_gap(peers)
+        return {"available": False, "reason": reason, "reason_code": code, "edges": []}
     try:
         entries = json.loads(raw) if isinstance(raw, str) else raw
     except (ValueError, TypeError):
@@ -653,7 +686,9 @@ class ClickHouseRuntime:
             "request": request,
             "database_calls": calls,
             "database_summary": _database_summary(calls, request.get("duration_ms")),
-            "method_activity": _method_activity(root.get("method_hook_counts")),
+            "method_activity": _method_activity(
+                root.get("method_hook_counts"),
+                None if root.get("method_hook_counts") else self._method_activity_peers(project_id, revision_id)),
             "ai_summary": ai_summary,
             "sampled": True,
             "sampling_ratio": _ratio(root.get("sampling_ratio")),
@@ -662,6 +697,18 @@ class ClickHouseRuntime:
             "span_limit": _DETAIL_SPAN_LIMIT,
             "dropped_hook_calls": max(0, int(root.get("dropped_hook_calls") or 0)),
         }
+
+    def _method_activity_peers(self, project_id: str, revision_id: str) -> dict | None:
+        """How many of the revision's sampled requests recorded method calls, or None when that cannot be read."""
+        try:
+            rows = self.rows(
+                "SELECT count() AS total, countIf(SpanAttributes['indexer.method_hook_counts'] != '') AS with_methods "
+                "FROM " + f"`{self.database}`.`{self.table}`" + " WHERE " + _SCOPE + " AND SpanKind = 'Server' "
+                "AND Timestamp >= now() - INTERVAL " + str(self.window_hours) + " HOUR",
+                project_id, revision_id)
+            return {"total": int(rows[0]["total"]), "with_methods": int(rows[0]["with_methods"])} if rows else None
+        except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError, IndexError, TypeError):
+            return None
 
     def _trace_ai_summary(self, project_id: str, revision_id: str, trace_id: str, request: dict, rows: list[dict]) -> dict:
         """Build a privacy-shaped, trace-scoped summary from spans and one retained profile."""

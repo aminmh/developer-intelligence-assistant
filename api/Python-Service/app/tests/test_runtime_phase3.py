@@ -595,5 +595,58 @@ def test_runtime_method_activity_omits_invalid_edges_and_reports_missing_data():
             "No method-call data was captured for this request. If this is true for every request, the app's PHP "
             "container probably lacks the ext-opentelemetry extension, which method activity needs."
         ),
+        "reason_code": None,
         "edges": [],
     }
+
+
+def test_method_activity_gap_message_says_whether_this_request_or_every_request_has_no_calls():
+    from telemetry.runtime import _method_activity
+
+    some = _method_activity(None, {"with_methods": 7, "total": 40})
+    none = _method_activity(None, {"with_methods": 0, "total": 12})
+    one = _method_activity(None, {"with_methods": 0, "total": 1})
+
+    assert some["reason_code"] == "no_hooked_call" and some["available"] is False
+    assert "7 of 40 sampled requests" in some["reason"] and "working" in some["reason"]
+    assert none["reason_code"] == "none_recorded"
+    assert "None of the 12 sampled requests" in none["reason"]
+    assert "ext-opentelemetry" in none["reason"] and "INDEXER_OTEL_HOOKS_FILE" in none["reason"]
+    assert "None of the 1 sampled request of" in one["reason"]
+    for unreadable in (None, {}, {"with_methods": "x", "total": 3}, {"with_methods": 5, "total": 2}, {"with_methods": 0, "total": 0}):
+        assert _method_activity(None, unreadable)["reason_code"] is None
+
+
+def test_runtime_request_detail_compares_a_request_without_method_calls_with_its_revision(monkeypatch):
+    captured = []
+
+    def rows(self, sql, project_id, revision_id, extra_parameters=None):
+        captured.append(sql)
+        if "countIf(" in sql:
+            return [{"total": "20", "with_methods": "0"}]
+        return [{"trace_id": "a" * 32, "span_id": "1" * 16, "parent_span_id": "", "span_kind": "Server",
+                 "timestamp": "2026-10-08 10:00:00", "method": "GET", "route": "/api/pizzas", "status_code": 200,
+                 "duration_ms": 12.5, "span_status": "Unset", "method_hook_counts": ""}]
+
+    monkeypatch.setattr(ClickHouseRuntime, "configured", property(lambda _self: True))
+    monkeypatch.setattr(ClickHouseRuntime, "rows", rows)
+    monkeypatch.setattr(ClickHouseRuntime, "_trace_ai_summary", lambda *_args: {"excimer_hotspots": []})
+    monkeypatch.setattr("telemetry.runtime.runtime_sampling_policy", lambda _registry=None: {
+        "p95_window_hours": 24, "refresh_minutes": 5, "aggregation_retention_hours": 168})
+
+    detail = ClickHouseRuntime().request_detail("pizza", "rev_test", "a" * 32)
+
+    peers_sql = next(sql for sql in captured if "countIf(" in sql)
+    assert "ProjectId = {project_id:String}" in peers_sql and "SpanKind = 'Server'" in peers_sql
+    assert detail["method_activity"]["reason_code"] == "none_recorded"
+    assert "None of the 20 sampled requests" in detail["method_activity"]["reason"]
+
+    def failing(self, sql, project_id, revision_id, extra_parameters=None):
+        if "countIf(" in sql:
+            raise OSError("clickhouse down")
+        return rows(self, sql, project_id, revision_id, extra_parameters)
+
+    monkeypatch.setattr(ClickHouseRuntime, "rows", failing)
+    unknown = ClickHouseRuntime().request_detail("pizza", "rev_test", "a" * 32)
+    assert unknown["method_activity"]["reason_code"] is None
+    assert "probably lacks the ext-opentelemetry" in unknown["method_activity"]["reason"]
