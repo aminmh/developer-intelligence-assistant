@@ -584,3 +584,116 @@ def test_ui_map_keeps_facts_from_broken_files():
     ))
     assert facts.bindings["axios"] == ("axios", "default")
     assert "BASE" in facts.module_values
+
+
+CROSS_FILE = {
+    "package.json": package(react="^19.0.0", **{"react-router": "^7.0.0", "axios": "^1.0.0"}),
+    "src/shared/paths.ts": (
+        "export const API = '/api';\n"
+        "export const articlePaths = { root: '/article/:slug', delete: 'delete' };\n"
+    ),
+    "src/shared/index.ts": "export * from './paths';\n",
+    "src/api/items.ts": (
+        "import axios from 'axios';\n"
+        "import { API } from '../shared';\n"
+        "export const loadItem = (id: string) => axios.get(`${API}/items/${id}`);\n"
+    ),
+    "src/pages/home.route.ts": (
+        "export const homeRoute = {\n"
+        "  path: '/',\n"
+        "  lazy: () => import('./Home'),\n"
+        "  children: [{ path: 'feed', lazy: () => import('./Feed') }],\n"
+        "};\n"
+    ),
+    "src/pages/Home.tsx": "export function Home() { return <main />; }\n",
+    "src/pages/Feed.tsx": "export function Feed() { return <section />; }\n",
+    "src/pages/Article.tsx": "export function Article() { return <article />; }\n",
+    "src/app/router.tsx": (
+        "import { createBrowserRouter } from 'react-router';\n"
+        "import { articlePaths } from '../shared/paths';\n"
+        "import { homeRoute } from '../pages/home.route';\n"
+        "function Layout() { return <div />; }\n"
+        "export const router = createBrowserRouter([\n"
+        "  { Component: Layout, children: [\n"
+        "    homeRoute,\n"
+        "    { path: articlePaths.root, lazy: () => import('../pages/Article'),\n"
+        "      children: [{ path: articlePaths.delete, action: () => null }] },\n"
+        "  ] },\n"
+        "]);\n"
+    ),
+}
+
+
+def test_ui_map_follows_constants_across_files(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, CROSS_FILE))
+    assert ("GET", "/api/items/{id}") in {(call["method"], call["url"]) for call in ui_map["http_calls"]}
+    routes: dict[str, set] = {}
+    for route in ui_map["routes"]:
+        routes.setdefault(route["path"], set()).add(route["file"])
+    assert "src/pages/Home.tsx" in routes["/"]           # beside the path-less Layout route at the same path
+    assert routes["/feed"] == {"src/pages/Feed.tsx"}
+    assert routes["/article/:slug"] == {"src/pages/Article.tsx"}
+    assert "/article/:slug/delete" in routes
+    assert "/feed" in routes and "feed" not in routes  # the child array is reached through its parent only
+
+
+def test_ui_map_constant_resolution_stops_on_cycle(tmp_path):
+    chain = "".join(f"const C{i} = C{i + 1};\n" for i in range(8)) + "const C8 = '/deep';\n"
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(react="^19.0.0", axios="^1.0.0"),
+        "src/a.ts": "import { B } from './b';\nexport const A = `${B}/a`;\n",
+        "src/b.ts": "import { A } from './a';\nexport const B = `${A}/b`;\n",
+        "src/use.ts": (
+            "import axios from 'axios';\nimport { A } from './a';\n" + chain
+            + "export const one = () => axios.get(A);\nexport const two = () => axios.get(C0);\n"
+        ),
+    }))
+    urls = [call["url"] for call in ui_map["http_calls"]]
+    assert len(urls) == 2                      # both calls found, resolution terminated
+    assert "/deep" not in urls                 # more than six hops: the value stays unknown
+
+
+def test_ui_map_resolver_reads_tsconfig_extends_and_references(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(react="^19.0.0"),
+        "tsconfig.json": '{ "files": [], "references": [{ "path": "./tsconfig.app.json" }, { "path": "./config" }] }',
+        # paths come only through `extends`
+        "tsconfig.app.json": '{ "extends": "./tsconfig.paths", "compilerOptions": { "strict": true } }',
+        "tsconfig.paths.json": '{ "compilerOptions": { "baseUrl": ".", "paths": { "~shared/*": ["src/shared/*"] } } }',
+        # a referenced folder; its paths are relative to its own directory (no baseUrl)
+        "config/tsconfig.json": '{ "compilerOptions": { "paths": { "@web/*": ["../src/web/*"] } } }',
+        "src/shared/api.ts": "export const api = 1;\n",
+        "src/web/page.ts": "export const page = 2;\n",
+        "src/main.ts": "import { api } from '~shared/api';\nimport { page } from '@web/page';\nexport const all = [api, page];\n",
+    }))
+    assert set(ui_map["imports"]["src/main.ts"]) == {"src/shared/api.ts", "src/web/page.ts"}
+
+
+def test_ui_map_resolver_survives_missing_tsconfig_reference(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(vue="^3.5.0"),
+        "tsconfig.json": (
+            '{ "extends": ["@vue/tsconfig/tsconfig.dom.json", "./missing.json"],\n'
+            '  "references": [{ "path": "./playwright/tsconfig.json" }],\n'
+            '  "compilerOptions": { "paths": { "src/*": ["./src/*"] } } }'
+        ),
+        "src/store/user.ts": "export const user = 1;\n",
+        "src/main.ts": "import { user } from 'src/store/user';\nimport { other } from './other';\nexport const all = [user, other];\n",
+        "src/other.ts": "export const other = 2;\n",
+    }))
+    assert set(ui_map["imports"]["src/main.ts"]) == {"src/store/user.ts", "src/other.ts"}
+
+
+def test_ui_map_optional_url_suffix(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(react="^19.0.0", axios="^1.0.0"),
+        "src/api.ts": (
+            "import axios from 'axios';\n"
+            "export const list = (feed: boolean) => axios.get('/articles' + (feed ? '/feed' : ''));\n"
+            "export const pick = (mine: boolean) => axios.get(`/items/${mine ? 'mine' : 'all'}`);\n"
+        ),
+    }))
+    urls = sorted(call["url"] for call in ui_map["http_calls"])
+    assert urls[0] == "/articles"                 # the empty branch makes '/feed' optional
+    assert urls[1] != "/items/"                   # two non-empty branches stay a placeholder
+    assert urls[1].startswith("/items/{")

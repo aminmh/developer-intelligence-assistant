@@ -178,6 +178,12 @@ def _build_address(node: Any, source: bytes, constants: dict[str, str]) -> str:
             left, right = field(part, "left"), field(part, "right")
             if left is not None and right is not None:
                 return build(left, depth + 1) + build(right, depth + 1)
+        if part.type == "ternary_expression":
+            # `'/articles' + (feed ? '/feed' : '')`: a branch that adds nothing makes the other one an
+            # optional suffix, so the address is the base path. Two non-empty branches stay a placeholder.
+            branches = [string_value(unwrap(field(part, name)), source) for name in ("consequence", "alternative")]
+            if "" in branches:
+                return ""
         if part.type == "identifier":
             name = text(part, source)
             return constants.get(name, "{" + name + "}")

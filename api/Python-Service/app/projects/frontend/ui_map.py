@@ -116,7 +116,7 @@ class _File:
         self.path = path
         self.imports: dict[str, list[str]] = {}       # specifier -> imported local names
         self.lazy_imports: list[str] = []
-        self.constants: dict[str, str] = {}
+        self.constants: _Scope = _Scope(self)
         self.http_calls: list[dict[str, Any]] = []
         self.components: list[dict[str, Any]] = []
         self.stores: list[dict[str, Any]] = []
@@ -130,6 +130,152 @@ class _File:
         self.bindings: dict[str, tuple[str, str]] = {}
         # module-level `const` name -> (initializer node, the parsed block it belongs to)
         self.module_values: dict[str, tuple[Any, Parsed]] = {}
+
+
+MAX_HOPS = 6  # steps through aliases, imports, and barrels before a value counts as unknown
+
+
+class _Scope(dict):
+    """A file's address constants: its own string literals and class fields, then module-level
+    constants of this and other files, resolved through :class:`_Values` once all files are collected."""
+
+    def __init__(self, owner: "_File") -> None:
+        super().__init__()
+        self.owner = owner
+        self.values: _Values | None = None
+
+    def get(self, key: str, default: Any = None) -> Any:
+        if key in self:
+            return self[key]
+        found = self.values.text(self.owner, key) if self.values is not None else None
+        return default if found is None else found
+
+
+class _Values:
+    """Follows a name to the value it stands for: module constants, imports, `import * as`, re-export
+    barrels, and object members (`articlePaths.delete`), at most ``MAX_HOPS`` steps and never in a cycle."""
+
+    def __init__(self, facts: dict[str, "_File"], resolver: "_Resolver") -> None:
+        self.facts = facts
+        self.resolver = resolver
+        self._active: set[tuple[str, str]] = set()
+
+    def target(self, file: "_File", name: str, hops: int = 0) -> tuple[Any, Parsed, "_File"] | None:
+        """The value node a dotted name stands for, with its parsed block and file."""
+        if hops > MAX_HOPS:
+            return None
+        head, *rest = name.split(".")
+        found = self._head(file, head, rest, hops)
+        if found is None:
+            return None
+        node, parsed, owner = found
+        for part in rest:
+            node = unwrap(node)
+            if node is not None and node.type in ("identifier", "member_expression"):
+                followed = self.target(owner, text(node, parsed.source), hops + 1)
+                if followed is None:
+                    return None
+                node, parsed, owner = followed
+                node = unwrap(node)
+            if node is None or node.type != "object":
+                return None
+            member = object_pairs(node, parsed.source).get(part)
+            if member is None:
+                return None
+            node = member
+        node = unwrap(node)
+        if node is not None and node.type in ("identifier", "member_expression"):   # an alias of another value
+            return self.target(owner, text(node, parsed.source), hops + 1)
+        return (node, parsed, owner) if node is not None else None
+
+    def _head(self, file: "_File", head: str, rest: list[str], hops: int) -> tuple[Any, Parsed, "_File"] | None:
+        if head in file.module_values:
+            node, parsed = file.module_values[head]
+            return node, parsed, file
+        binding = file.bindings.get(head)
+        if binding is None:
+            return None
+        specifier, imported = binding
+        if imported == "*":                                  # `import * as paths` then `paths.home`
+            if not rest:
+                return None
+            imported = rest.pop(0)
+        if imported == "default":                            # default exports are not followed
+            return None
+        return self._export(self.resolver.resolve(specifier, file.path), imported, hops + 1)
+
+    def _export(self, path: str | None, name: str, hops: int) -> tuple[Any, Parsed, "_File"] | None:
+        owner = self.facts.get(path) if path else None
+        if owner is None or hops > MAX_HOPS:
+            return None
+        if name in owner.module_values:
+            node, parsed = owner.module_values[name]
+            return node, parsed, owner
+        if name in owner.bindings:                           # `import { x } from './a'; export { x }`
+            return self.target(owner, name, hops + 1)
+        for specifier, names in owner.reexports:             # barrels: `export * from './paths'`
+            if names is None or name in names:
+                found = self._export(self.resolver.resolve(specifier, owner.path), name, hops + 1)
+                if found is not None:
+                    return found
+        return None
+
+    def text(self, file: "_File", name: str) -> str | None:
+        """The address text a name stands for, or None when it is not a string or cannot be followed."""
+        key = (file.path, name)
+        if key in self._active or len(self._active) > 4 * MAX_HOPS:
+            return None
+        self._active.add(key)
+        try:
+            found = self.target(file, name)
+            if found is None:
+                return None
+            node, parsed, owner = found
+            literal = string_value(node, parsed.source)
+            if literal is not None:
+                return literal
+            if node.type in ("template_string", "binary_expression"):
+                return build_address(node, parsed.source, owner.constants)
+            return None
+        finally:
+            self._active.discard(key)
+
+    def value(self, node: Any, parsed: Parsed, file: "_File") -> tuple[Any, Parsed, "_File"]:
+        """A node as written, or the value it names when it is an identifier or member expression."""
+        node = unwrap(node)
+        if node is not None and node.type in ("identifier", "member_expression"):
+            found = self.target(file, text(node, parsed.source))
+            if found is not None:
+                return found
+        return node, parsed, file
+
+
+def _value_of(node: Any, parsed: Parsed, facts: "_File") -> tuple[Any, Parsed, "_File"]:
+    values = facts.constants.values
+    return values.value(node, parsed, facts) if values is not None else (unwrap(node), parsed, facts)
+
+
+def _path_text(node: Any, parsed: Parsed, facts: "_File") -> str | None:
+    """A route path written as a literal, a template, or a constant from this or another file."""
+    node = unwrap(node)
+    if node is None:
+        return None
+    literal = string_value(node, parsed.source)
+    if literal is not None:
+        return literal
+    if node.type in ("identifier", "member_expression"):
+        return facts.constants.get(text(node, parsed.source))
+    if node.type in ("template_string", "binary_expression"):
+        return build_address(node, parsed.source, facts.constants)
+    return None
+
+
+def _is_children_value(array: Any, source: bytes) -> bool:
+    """An array that is the `children:` of an object: it is read through that object, not on its own."""
+    pair = array.parent
+    if pair is None or pair.type != "pair" or field(pair, "key") is None:
+        return False
+    return text(field(pair, "key"), source).strip("'\"") == "children"
 
 
 def _is_type_only(node: Any) -> bool:
@@ -396,35 +542,58 @@ def _route_component(value: Any, parsed: Parsed) -> dict[str, Any]:
     return result
 
 
-def _route_objects(array: Any, parsed: Parsed, prefix: str, seen: set[int]) -> list[dict[str, Any]]:
+def _route_objects(array: Any, parsed: Parsed, prefix: str, seen: set[int], facts: "_File",
+                   depth: int = 0, list_file: "_File | None" = None) -> list[dict[str, Any]]:
+    """Routes of one route array; elements and `children` may be route objects declared in other files.
+    ``list_file`` is the file whose route list this is; a route declared elsewhere records its own file."""
     routes: list[dict[str, Any]] = []
     seen.add(array.id)
+    list_file = list_file or facts
+    if depth > MAX_HOPS:
+        return routes
     for element in array.named_children:
-        pairs = object_pairs(element, parsed.source)
-        path = string_value(unwrap(pairs.get("path")), parsed.source) if "path" in pairs else None
+        obj, where, owner = _value_of(element, parsed, facts)
+        if obj is None or obj.type != "object":
+            continue
+        pairs = object_pairs(obj, where.source)
+        path = _path_text(pairs.get("path"), where, owner) if "path" in pairs else None
         if path is None and not ("children" in pairs and pairs.keys() & _ROUTE_KEYS):
             continue
         full = _join_route(prefix, path or "")
         target = next((pairs[key] for key in ("component", "Component", "element", "loadComponent", "lazy") if key in pairs), None)
-        route = {"path": full, "segment": path or "", "group": array.id, "line": parsed.line(element), "kind": "config", "children_module": None,
-                 "redirect": string_value(unwrap(pairs.get("redirectTo") or pairs.get("redirect")), parsed.source),
-                 **_route_component(target, parsed)}
+        route = {"path": full, "segment": path or "", "group": array.id, "line": where.line(obj), "kind": "config", "children_module": None,
+                 "redirect": string_value(unwrap(pairs.get("redirectTo") or pairs.get("redirect")), where.source),
+                 **_route_component(target, where)}
+        if owner is not list_file:
+            route["defined_in"] = owner.path              # modules in this route resolve from the file that declares it
         if "loadChildren" in pairs:
-            route["children_module"] = _import_specifier(pairs["loadChildren"], parsed.source)
+            route["children_module"] = _import_specifier(pairs["loadChildren"], where.source)
             route["lazy"] = True
         if route["component"] or route["module"] or route["redirect"] or route["children_module"] or path is not None:
             routes.append(route)
-        children = unwrap(pairs.get("children"))
+        children, child_where, child_owner = _value_of(pairs.get("children"), where, owner)
         if children is not None and children.type == "array":
-            routes.extend(_route_objects(children, parsed, full, seen))
+            routes.extend(_route_objects(children, child_where, full, seen, child_owner, depth + 1, list_file))
     return routes
 
 
-def _is_route_array(array: Any, parsed: Parsed) -> bool:
+def _is_route_array(array: Any, parsed: Parsed, facts: "_File", depth: int = 0) -> bool:
+    """An array with a route object (`path` plus a route key), also nested under a path-less layout route."""
+    if depth > 3:
+        return False
     for element in array.named_children:
-        pairs = object_pairs(element, parsed.source)
-        if "path" in pairs and string_value(unwrap(pairs["path"]), parsed.source) is not None and pairs.keys() & _ROUTE_KEYS:
+        obj, where, owner = _value_of(element, parsed, facts)
+        if obj is None or obj.type != "object":
+            continue
+        pairs = object_pairs(obj, where.source)
+        if not pairs.keys() & _ROUTE_KEYS:
+            continue
+        if "path" in pairs and _path_text(pairs["path"], where, owner) is not None:
             return True
+        if "path" not in pairs and "children" in pairs:
+            children, child_where, child_owner = _value_of(pairs["children"], where, owner)
+            if children is not None and children.type == "array" and _is_route_array(children, child_where, child_owner, depth + 1):
+                return True
     return False
 
 
@@ -480,8 +649,11 @@ def _jsx_names(node: Any, parsed: Parsed) -> list[str]:
     return names
 
 
-def _scan(parsed: Parsed, facts: _File, framework: str) -> None:
-    _collect_imports(parsed, facts)
+def _scan(parsed: Parsed, facts: _File, framework: str, imports_collected: bool = False) -> None:
+    """Recognize one parsed block. ``build_ui_map`` collects imports and constants of every file first
+    (``imports_collected``), so values from other files resolve during the scan."""
+    if not imports_collected:
+        _collect_imports(parsed, facts)
     _class_fields(parsed, facts)
     seen_arrays: set[int] = set()
     uses_zustand = any("zustand" in specifier for specifier in facts.imports)
@@ -514,8 +686,9 @@ def _scan(parsed: Parsed, facts: _File, framework: str) -> None:
         elif kind == "new_expression" and text(node, parsed.source).startswith("new Vuex.Store"):
             owner = enclosing_symbol(node, parsed.source).split(".")[0]
             facts.stores.append({"name": owner or "store", "kind": "store", "file": facts.path, "line": parsed.line(node)})
-        elif kind == "array" and node.id not in seen_arrays and _is_route_array(node, parsed):
-            facts.route_lists.append((parsed.line(node), _route_objects(node, parsed, "", seen_arrays)))
+        elif (kind == "array" and node.id not in seen_arrays and not _is_children_value(node, parsed.source)
+              and _is_route_array(node, parsed, facts)):
+            facts.route_lists.append((parsed.line(node), _route_objects(node, parsed, "", seen_arrays, facts)))
         elif kind == "decorator" and framework == "angular":
             call = next((c for c in node.named_children if c.type == "call_expression"), None)
             decorated = _decorator_class(node)
@@ -585,6 +758,60 @@ def _file_routes(files: list[str], app: dict[str, Any]) -> list[dict[str, Any]]:
 
 # ── assembly ─────────────────────────────────────────────────────────────────
 
+_CONFIG_NAMES = ("tsconfig.json", "tsconfig.base.json", "tsconfig.app.json", "jsconfig.json")
+
+
+def _project_relative(path: str) -> str:
+    """A normalized path relative to the application root; "" for the root itself."""
+    normal = posixpath.normpath(path)
+    return "" if normal == "." else normal.lstrip("/")
+
+
+def _config_paths(app_root: Path, rel: str, data: dict[str, Any], depth: int = 0) -> dict[str, Any]:
+    """`baseUrl` and `paths` of one tsconfig, merged over its relative `extends` chain, as project-relative paths.
+
+    A config named by `extends` that is a package (`@vue/tsconfig/...`), missing, or unreadable is skipped."""
+    merged: dict[str, Any] = {}
+    extends = data.get("extends")
+    for parent in [extends] if isinstance(extends, str) else extends if isinstance(extends, list) else []:
+        if depth >= MAX_HOPS or not isinstance(parent, str) or not parent.startswith("."):
+            continue
+        parent_rel = _project_relative(posixpath.join(posixpath.dirname(rel), parent))
+        if not parent_rel.endswith(".json"):
+            parent_rel += ".json"
+        if (app_root / parent_rel).is_file():
+            merged.update(_config_paths(app_root, parent_rel, _read_json(app_root / parent_rel), depth + 1))
+    options = data.get("compilerOptions") or {}
+    here = posixpath.dirname(rel)
+    if options.get("baseUrl") is not None:
+        merged["base"] = _project_relative(posixpath.join(here, str(options["baseUrl"])))
+    if isinstance(options.get("paths"), dict):
+        # `paths` are relative to `baseUrl` when one is set (here or inherited), else to the declaring config.
+        merged["paths"] = options["paths"]
+        merged["paths_base"] = merged.get("base", _project_relative(here))
+    return merged
+
+
+def _config_options(app_root: Path) -> list[dict[str, Any]]:
+    """`baseUrl` and `paths` of each tsconfig the project uses: the usual names and every config they
+    reference (`references`), each merged over its `extends` chain. Missing references are skipped."""
+    found: list[dict[str, Any]] = []
+    queue, seen = list(_CONFIG_NAMES), set()
+    while queue and len(seen) < 32:
+        rel = _project_relative(queue.pop(0))
+        if (app_root / rel).is_dir():
+            rel = _project_relative(posixpath.join(rel, "tsconfig.json"))
+        if rel in seen or not (app_root / rel).is_file():
+            continue
+        seen.add(rel)
+        data = _read_json(app_root / rel)
+        found.append(_config_paths(app_root, rel, data))
+        for reference in data.get("references") or []:
+            if isinstance(reference, dict) and isinstance(reference.get("path"), str):
+                queue.append(posixpath.join(posixpath.dirname(rel), reference["path"]))
+    return found
+
+
 class _Resolver:
     """Resolve an import specifier to a project file."""
 
@@ -593,16 +820,15 @@ class _Resolver:
         self.aliases: list[tuple[str, str]] = []
         self.exact: dict[str, str] = {}
         self.bases: list[str] = []
-        for config in ("tsconfig.json", "tsconfig.base.json", "tsconfig.app.json", "jsconfig.json"):
-            options = _read_json(app_root / config).get("compilerOptions") or {}
-            base = str(options.get("baseUrl") or ".").strip("./")
-            if options.get("baseUrl") is not None and base not in self.bases:
-                self.bases.append(base)
+        for options in _config_options(app_root):
+            if options.get("base") is not None and options["base"] not in self.bases:
+                self.bases.append(options["base"])
+            base = options.get("paths_base", "")
             for pattern, targets in (options.get("paths") or {}).items():
                 if isinstance(targets, list) and targets and "*" not in pattern and "*" not in str(targets[0]):
-                    self.exact.setdefault(pattern, posixpath.normpath(posixpath.join(base, str(targets[0]))).strip("./"))
+                    self.exact.setdefault(pattern, _project_relative(posixpath.join(base, str(targets[0]))))
                 if isinstance(targets, list) and targets and pattern.endswith("/*") and str(targets[0]).endswith("/*"):
-                    target = posixpath.normpath(posixpath.join(base, str(targets[0])[:-2])).strip("./")
+                    target = _project_relative(posixpath.join(base, str(targets[0])[:-2]))
                     self.aliases.append((pattern[:-1], f"{target}/" if target else ""))
         source_dir = "src/" if any(path.startswith("src/") for path in files) else ""
         self.aliases.extend([("@/", source_dir), ("~/", source_dir), ("~~/", ""), ("@@/", "")])
@@ -729,6 +955,7 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
     if truncated:
         notes.append(f"Only the first {MAX_FILES} source files were read.")
     facts: dict[str, _File] = {}
+    parsed_blocks: dict[str, list[Parsed]] = {}
     templates: dict[str, str] = {}
     unparsed = 0
     for path in paths:
@@ -751,14 +978,22 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
             unparsed += 1
             continue
         entry.template = template.decode("utf-8", errors="replace")
-        for parsed in blocks:
-            _scan(parsed, entry, framework)
-        if path.endswith(".vue"):
-            entry.components.append({"name": _vue_component_name(path), "kind": "vue", "file": path, "line": 1, "tags": []})
+        for parsed in blocks:                    # imports and constants of every file first, so values resolve across files
+            _collect_imports(parsed, entry)
+        parsed_blocks[path] = blocks
     if unparsed:
         notes.append(f"{unparsed} file(s) were too large or unreadable and were skipped.")
 
     resolver = _Resolver(app_root, known)
+    values = _Values(facts, resolver)
+    for entry in facts.values():
+        entry.constants.values = values
+    for path, blocks in parsed_blocks.items():
+        entry = facts[path]
+        for parsed in blocks:
+            _scan(parsed, entry, framework, imports_collected=True)
+        if path.endswith(".vue"):
+            entry.components.append({"name": _vue_component_name(path), "kind": "vue", "file": path, "line": 1, "tags": []})
     imports: dict[str, list[str]] = {}
     imported_names: dict[str, dict[str, set[str]]] = {}
     for path, entry in facts.items():
@@ -940,15 +1175,16 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
     for path, _prefix, route_list in pending:
         for prefix in sorted(mounted[path]):
             for route in route_list:
-                target_file = resolver.resolve(route["module"], path) if route.get("module") else None
+                origin = route.get("defined_in") or path   # a route object imported from another file resolves from there
+                target_file = resolver.resolve(route["module"], origin) if route.get("module") else None
                 if route.get("children_module"):
-                    loaded = resolver.resolve(route["children_module"], path)
+                    loaded = resolver.resolve(route["children_module"], origin)
                     if loaded and routing_files(loaded):
                         continue                         # a container: its own routes are listed with this path as prefix
                 component = None
                 if route.get("component"):
                     component = next((c for c in by_file.get(target_file or "", []) if c["name"] == route["component"]), None) \
-                        or pick(route["component"], path)
+                        or pick(route["component"], origin)
                 elif target_file and len(by_file.get(target_file, [])) == 1:
                     component = by_file[target_file][0]
                 routes.append({
