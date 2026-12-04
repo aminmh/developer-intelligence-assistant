@@ -36,6 +36,11 @@ class Registry:
                 return dict(row)
         return {"state": "awaiting_source"}
 
+    def latest_ready(self, project_id, kinds):
+        rows = [r for r in self.rows.values() if r["source_kind"] in kinds and r["state"] == "ready"
+                and r["revision_id"] not in self.gone and r["revision_id"] != "rev_orphan"]
+        return dict(rows[0]) if rows and project_id == "pizza" else None
+
 
 class Starter:
     def __init__(self):
@@ -227,3 +232,15 @@ def test_routes_create_and_read_verifications(tmp_path, monkeypatch):
                        json={"candidate_revision_id": "rev_orphan"}).status_code == 409
     assert client.get("/projects/pizza/verifications/ver_missing", headers=HEADERS).status_code == 404
     assert client.get(f"/projects/other/verifications/{body['verification_id']}", headers=HEADERS).status_code == 404
+
+
+def test_verdict_candidate_shortcuts(env):
+    store, registry, start = env
+    by_tree = verification.create("pizza", "working_tree", store=store, registry=registry, start=start)
+    assert by_tree["candidate_revision_id"] == "rev_wt"
+    by_commit = verification.resolve_candidate("pizza", "a" * 40, registry)
+    assert by_commit == "rev_base"
+    with pytest.raises(RegressionUnavailable, match="candidate_not_indexed"):
+        verification.resolve_candidate("pizza", "e" * 40, registry)
+    with pytest.raises(RegressionUnavailable, match="no_working_tree"):
+        verification.resolve_candidate("other", "working_tree", registry)

@@ -45,6 +45,10 @@ const EVENT_ID = /^ce_[0-9a-f]{32}$/;
 const SOURCE_ID = /^cs_[0-9a-f]{32}$/;
 const VERSION_ID = /^cv_[0-9a-f]{32}$/;
 const TOKEN_ID = /^[0-9a-f]{24}$/;
+const VERIFICATION_ID = /^ver_[0-9a-f]{32}$/;
+const REVISION_ID = /^rev_[0-9a-f]{32}$/;
+/** A verification candidate: a revision id, the newest synced working tree, or a commit SHA. */
+const CANDIDATE = /^(?:rev_[0-9a-f]{32}|working_tree|[0-9a-f]{40}|[0-9a-f]{64})$/;
 /** The only /api/ide routes a CI token may call (paths relative to /api/ide). */
 const CI_ROUTES: Array<[string, RegExp]> = [
   ['GET', /^\/projects\/match$/],
@@ -280,6 +284,43 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     }
     const { response, data } = await python(`/contracts/projects/${encodeURIComponent(projectId!)}/events/${eventId}/contract-patch`,
       { method: 'POST' }, 180_000);
+    return res.status(response.status).json(data);
+  }));
+
+  // --- agent change verification (.archcore/regression/agent-change-verification.spec.md) -------------
+  // Starting one spends model budget and reads the owner's working tree, so it needs a personal token of a
+  // project operator (clause 21); reading one needs project access only.
+  const intentOf = (value: unknown) => (value && typeof value === 'object' && !Array.isArray(value) ? value : undefined);
+  app.post('/api/ide/projects/:projectId/verifications', guard('The change could not be verified.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const user = userOf(res);
+    if (user.issued_by || !deps.canOperateProject(user, projectId)) {
+      return res.status(403).json({ detail: 'Verifying changes needs operator access with a personal IDE token.' });
+    }
+    const candidate = req.body?.candidate ?? 'working_tree';
+    const base = req.body?.base_revision_id;
+    if (typeof candidate !== 'string' || !CANDIDATE.test(candidate)) {
+      return res.status(400).json({ detail: 'candidate must be a revision id, "working_tree" or a commit SHA.' });
+    }
+    if (base !== undefined && (typeof base !== 'string' || !REVISION_ID.test(base))) {
+      return res.status(400).json({ detail: 'base_revision_id must be a revision id.' });
+    }
+    const { response, data } = await python(`/projects/${encodeURIComponent(projectId)}/verifications`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-User-Id': user.sub },
+      body: JSON.stringify({ candidate_revision_id: candidate, base_revision_id: base, intent: intentOf(req.body?.intent) }),
+    }, 60_000);
+    const body = data && typeof data.detail === 'object' && data.detail ? data.detail : data;
+    return res.status(response.status).json(body);
+  }));
+
+  app.get('/api/ide/projects/:projectId/verifications/:verificationId', guard('The verification is unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    if (!VERIFICATION_ID.test(req.params.verificationId || '')) return res.status(400).json({ detail: 'Invalid verification.' });
+    const { response, data } = await python(
+      `/projects/${encodeURIComponent(projectId)}/verifications/${req.params.verificationId}`,
+      { headers: { 'X-User-Id': userOf(res).sub } });
     return res.status(response.status).json(data);
   }));
 

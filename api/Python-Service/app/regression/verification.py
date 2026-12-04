@@ -9,6 +9,7 @@ change exactly as it judges a release, and the same inputs always give the same 
 
 from __future__ import annotations
 
+import re
 from typing import Any, Callable
 
 from regression.roles import production_symbols
@@ -172,6 +173,27 @@ def view(verification: dict[str, Any], check: dict[str, Any], registry: Any = No
 
 # --- create and read (clauses 1-4, F1-F2) ---------------------------------------------------------
 
+WORKING_TREE = "working_tree"
+_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def resolve_candidate(project_id: Any, candidate: Any, registry: Any) -> Any:
+    """A revision id, or a shortcut an agent knows: ``working_tree`` (the newest ready working tree)
+    or a commit SHA (that commit's indexed revision)."""
+    if candidate == WORKING_TREE:
+        row = registry.latest_ready(project_id, ("working_tree",)) if isinstance(project_id, str) and project_id else None
+        if not row:
+            raise RegressionUnavailable("no_working_tree: no ready working tree is synced for this project; "
+                                        "start working-tree sync in the desktop helper.")
+        return row["revision_id"]
+    if isinstance(candidate, str) and _SHA.fullmatch(candidate):
+        row = registry.get(project_id, candidate)
+        if not row or row.get("state") != "ready" or not row.get("revision_id"):
+            raise RegressionUnavailable(f"candidate_not_indexed: commit {candidate[:12]} has no ready revision.")
+        return row["revision_id"]
+    return candidate
+
+
 def create(project_id: Any, candidate_revision_id: Any, *, base_revision_id: Any = None, intent: Any = None,
            created_by: str | None = None, store: RegressionStore | None = None, registry: Any = None,
            start: Callable[..., dict[str, Any]] = start_static) -> dict[str, Any]:
@@ -179,6 +201,7 @@ def create(project_id: Any, candidate_revision_id: Any, *, base_revision_id: Any
     intent = normalize_intent(intent)
     store = store or RegressionStore()
     registry = registry or _service._registry()
+    candidate_revision_id = resolve_candidate(project_id, candidate_revision_id, registry)
     if base_revision_id is None:
         base_revision_id = default_base(project_id, candidate_revision_id, registry)
     resolve_pair(project_id, base_revision_id, candidate_revision_id, registry)  # F1: before any graph read
