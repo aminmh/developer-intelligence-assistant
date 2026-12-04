@@ -511,3 +511,98 @@ def test_package_upgrades_in_the_saved_report(tmp_path):
                          contracts=Contracts(), upgrades=broken)
     assert failed["state"] == "done" and failed["report"]["package_changes"] == []
     assert "Locked package versions could not be compared between the two revisions." in failed["report"]["notes"]
+
+
+# --- Triage T1: code roles (@.archcore/regression/regression-report-triage.spec.md 1-2, F1) ----------
+
+def _composer_project(root, composer, files=()):
+    import json
+
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "composer.json").write_text(json.dumps(composer))
+    for name, text in files:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+
+PHPUNIT_XML = """<?xml version="1.0"?>
+<phpunit>
+  <testsuites>
+    <testsuite name="Unit"><directory>./tests/Unit</directory></testsuite>
+    <testsuite name="Extra"><directory suffix="Test.php">spec</directory><file>./checks/SmokeTest.php</file></testsuite>
+  </testsuites>
+  <source><include><directory>src</directory></include></source>
+</phpunit>
+"""
+
+
+def test_code_roles_symfony_reads_autoload_dev_phpunit_and_migrations(tmp_path):
+    from agent.core.revision import RevisionContext
+    from agent.plugins.frameworks.symfony.code_roles import provide_code_roles
+
+    _composer_project(tmp_path, {"require": {"symfony/framework-bundle": "6.3.*"},
+                                 "autoload": {"psr-4": {"App\\": "src/"}},
+                                 "autoload-dev": {"psr-4": {"App\\Tests\\": "tests/"}}},
+                      [("phpunit.xml.dist", PHPUNIT_XML),
+                       ("config/packages/doctrine_migrations.yaml",
+                        "doctrine_migrations:\n  migrations_paths:\n    'DoctrineMigrations': '%kernel.project_dir%/migrations'\n"),
+                       ("migrations/2023/Version1.php", "<?php"), ("src/Kernel.php", "<?php")])
+    records = provide_code_roles(RevisionContext.from_directory(tmp_path))
+    roles = {(r.role, r.pattern) for r in records}
+    assert roles == {("test", "tests/"), ("test", "tests/Unit/"), ("test", "spec/"), ("test", "checks/SmokeTest.php"),
+                     ("migration", "migrations/")}
+    # PHPUnit's <source> lists production code and must never become a test role.
+    assert not any(r.pattern == "src/" for r in records)
+    migration = next(r for r in records if r.role == "migration")
+    assert migration.source == "config/packages/doctrine_migrations.yaml" and migration.line == 3
+
+
+def test_code_roles_symfony_default_migrations_dir_and_laravel(tmp_path):
+    from agent.core.revision import RevisionContext
+    from agent.plugins.frameworks.laravel.code_roles import provide_code_roles as laravel
+    from agent.plugins.frameworks.symfony.code_roles import provide_code_roles as symfony
+
+    sf = tmp_path / "sf"
+    _composer_project(sf, {"require": {"doctrine/orm": "*"}}, [("migrations/Version1.php", "<?php")])
+    assert [(r.role, r.pattern, r.source) for r in symfony(RevisionContext.from_directory(sf))] == [
+        ("migration", "migrations/", "DoctrineMigrationsBundle default")]
+    lv = tmp_path / "lv"
+    _composer_project(lv, {"autoload-dev": {"psr-4": {"Tests\\": "tests/"}}},
+                      [("database/migrations/0001_create.php", "<?php"), ("phpunit.xml", "<phpunit/>")])
+    assert {(r.role, r.pattern) for r in laravel(RevisionContext.from_directory(lv))} == {
+        ("test", "tests/"), ("migration", "database/migrations/")}
+
+
+def test_code_roles_registry_collects_from_the_detected_plugin(tmp_path):
+    from agent import default_registry
+    from agent.core.capability import Capability
+    from agent.core.revision import RevisionContext
+
+    _composer_project(tmp_path, {"require": {"symfony/framework-bundle": "6.3.*"},
+                                 "autoload-dev": {"psr-4": {"App\\Tests\\": "tests/"}}})
+    collection = default_registry().collect(Capability.CODE_ROLES, RevisionContext.from_directory(tmp_path))
+    assert collection.status == "complete"
+    assert [(r.role, r.pattern) for r in collection.records] == [("test", "tests/")]
+
+
+def test_code_roles_role_for_longest_match_prefix_and_default():
+    from agent.core.records import CodeRoleRecord
+    from regression.roles import role_for
+
+    records = [CodeRoleRecord("symfony", "test", "tests/", "composer.json", 7),
+               CodeRoleRecord("symfony", "generated", "tests/Fixtures/", "x.yaml"),
+               CodeRoleRecord("symfony", "migration", "db/*.sql", "y.yaml")]
+    assert role_for("tests/Unit/AuthTest.php", records) == ("test", "tests/ (composer.json:7)")
+    assert role_for("tests/Fixtures/Big.php", records)[0] == "generated"  # longest pattern wins
+    assert role_for("db/001.sql", records)[0] == "migration"
+    assert role_for("app/tests/AuthTest.php", records, prefix="app/")[0] == "test"
+    assert role_for("src/tests/Helper.php", records) == ("production", "")  # only the root's tests/ is test code
+    assert role_for("src/Kernel.php", []) == ("production", "")
+
+
+def test_code_roles_missing_provider_is_partial():
+    from regression.coverage import partial_from
+
+    rows = partial_from({"code_roles": _Collection("code_roles", status="unavailable", detected=())})
+    assert rows[0]["capability"] == "code_roles" and "counts as production" in rows[0]["affects"]

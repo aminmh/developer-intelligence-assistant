@@ -34,6 +34,8 @@ class Capability(str, Enum):
     RUN_HINTS = "run_hints"
     PROBE_HINTS = "probe_hints"
     CHARACTERIZATION_TESTS = "characterization_tests"
+    # Which files hold test, migration or generated code (@.archcore/regression/regression-verdicts-cover-production-code-only.adr.md).
+    CODE_ROLES = "code_roles"
     # Knowledge layer (@.archcore/knowledge-layer/framework-knowledge-layer.spec.md).
     INSTALLED_PACKAGES = "installed_packages"
     DOC_SOURCES = "doc_sources"

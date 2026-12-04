@@ -22,6 +22,7 @@ AFFECTS = {
     "route_analysis": "routes handled by changed code may be missing",
     "test_conventions": "tests that reach changed routes are not counted as coverage",
     "run_hints": "the baseline checklist has no framework-specific steps",
+    "code_roles": "test and migration code cannot be told apart, so every changed symbol counts as production",
 }
 
 # Plain files any project may have; read as data for the baseline checklist (clause 9).
