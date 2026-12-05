@@ -761,6 +761,46 @@
       "source": "release/dia-posts-gate-statuses-with-the-git-source-token.adr.md",
       "target": "release/projects-have-ci-tokens-that-never-accept.adr.md",
       "type": "extends"
+    },
+    {
+      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
+      "target": "check-in-calendar/developer-check-in-calendar.prd.md",
+      "type": "implements"
+    },
+    {
+      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
+      "target": "check-in-calendar/check-in-lifecycle.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
+      "target": "check-in-calendar/check-in-calendar-is-built-inside-developer-assistant.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
+      "target": "runtime-telemetry/sentry-runtime-evidence.spec.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "check-in-calendar/check-in-calendar-is-built-inside-developer-assistant.adr.md",
+      "target": "runtime-telemetry/sentry-import-keeps-summaries-not-payloads.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "check-in-calendar/developer-check-in-calendar.prd.md",
+      "target": "check-in-calendar/check-in-calendar-is-built-inside-developer-assistant.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "check-in-calendar/check-in-lifecycle.spec.md",
+      "target": "runtime-telemetry/sentry-runtime-evidence.spec.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "check-in-calendar/check-in-lifecycle.spec.md",
+      "target": "check-in-calendar/check-in-calendar-is-built-inside-developer-assistant.adr.md",
+      "type": "depends_on"
     }
   ]
 }

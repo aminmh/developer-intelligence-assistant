@@ -1,0 +1,139 @@
+---
+title: "Build the Check-in Calendar MVP Inside Developer Assistant"
+status: draft
+tags:
+  - "api"
+  - "frontend"
+  - "runtime-telemetry"
+---
+
+## Goal
+
+Deliver the MVP loop of @.archcore/check-in-calendar/developer-check-in-calendar.prd.md inside Developer Assistant, per @.archcore/check-in-calendar/check-in-calendar-is-built-inside-developer-assistant.adr.md: a synced Sentry issue becomes an owned, dated check-in that resolves only after Sentry stays quiet.
+
+Phase 1 builds the backend loop on the existing Sentry sync (@api/Python-Service/app/telemetry/sentry/sync.py, `run_sync`) and issue store (@api/Python-Service/app/telemetry/sentry/store.py, `SentryIssueStore`). Later phases add the views, AI analysis, rules, more sources, and the digest.
+
+## Tasks
+
+### Phase 1: Check-in loop on Sentry syncs
+
+1. [x] T1 Create a SQLite check-in store with lifecycle transitions and an activity log
+
+   - files: @api/Python-Service/app/checkins/__init__.py @api/Python-Service/app/checkins/store.py @api/Python-Service/app/tests/test_checkin_store.py
+   - covers: check-in-lifecycle#1-8
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_store.py` passes "test_lifecycle_rejects_invalid_transition"
+   - proof: `python -m pytest app/tests/test_checkin_store.py` @ 1ade35d
+
+2. [x] T2 Create or update one check-in per synced Sentry issue when a sync finishes
+
+   - files: @api/Python-Service/app/checkins/sentry.py @api/Python-Service/app/telemetry/sentry/sync.py @api/Python-Service/app/tests/test_checkin_sentry.py
+   - covers: check-in-lifecycle#9-10, check-in-lifecycle#F1-F2
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_sentry.py` passes "test_resync_updates_instead_of_duplicating"
+   - proof: `python -m pytest app/tests/test_checkin_sentry.py` @ d58630d
+
+3. [x] T3 Reopen a resolved check-in when its Sentry issue records new events
+
+   - files: @api/Python-Service/app/checkins/sentry.py @api/Python-Service/app/checkins/store.py @api/Python-Service/app/tests/test_checkin_sentry.py
+   - covers: check-in-lifecycle#11-12
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_sentry.py` passes "test_new_events_reopen_resolved_checkin"
+   - proof: `python -m pytest app/tests/test_checkin_sentry.py` @ b68804b
+
+4. [x] T4 Assign each new check-in an owner and a severity-based due date
+
+   - files: @api/Python-Service/app/checkins/policy.py @api/Python-Service/app/checkins/sentry.py @api/Python-Service/app/checkins/store.py @api/Python-Service/app/telemetry/sentry/sync.py @api/Python-Service/app/telemetry/sentry/http.py @api/Python-Service/app/tests/test_checkin_policy.py
+   - covers: check-in-lifecycle#13-14
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_policy.py` passes "test_owner_falls_back_to_sync_owner"
+   - proof: `python -m pytest app/tests/test_checkin_policy.py` @ 659a644
+
+5. [x] T5 Resolve awaiting-verification check-ins after a quiet window; reopen them on new events
+
+   - files: @api/Python-Service/app/checkins/verification.py @api/Python-Service/app/telemetry/sentry/sync.py @api/Python-Service/app/tests/test_checkin_verification.py
+   - covers: check-in-lifecycle#15-16, check-in-lifecycle#F3
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_verification.py` passes "test_quiet_window_resolves_checkin"
+   - proof: `python -m pytest app/tests/test_checkin_verification.py` @ 6905bea
+
+6. [x] T6 Serve check-in listing, snooze, dismiss and done transitions through FastAPI routes
+
+   - files: @api/Python-Service/app/checkins/http.py @api/Python-Service/app/main.py @api/Python-Service/app/tests/test_checkin_http.py
+   - covers: check-in-lifecycle#17-18, check-in-lifecycle#F4-F7
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_http.py` passes "test_dismiss_requires_reason"
+   - proof: `python -m pytest app/tests/test_checkin_http.py` @ 970ae26
+
+### Phase 2: Calendar, list and detail views
+
+The views use the API contract of @.archcore/check-in-calendar/check-in-lifecycle.spec.md; they add no clause of their own, so their tasks cover none.
+
+7. [ ] T7 Forward check-in routes through the web server, checking project access first
+
+   - files: @web/src/server/checkinRoutes.ts @web/server.ts @web/tests/checkinRoutes.test.ts
+   - covers: none
+   - done when: `cd web && npx tsx --test tests/checkinRoutes.test.ts` passes "forwards transitions with the signed-in user"
+   - proof: —
+
+8. [ ] T8 Group check-ins into calendar days by due date, overdue first
+
+   - files: @web/src/components/checkins/calendar.ts @web/tests/checkinCalendar.test.ts
+   - covers: none
+   - done when: `cd web && npx tsx --test tests/checkinCalendar.test.ts` passes "puts overdue check-ins first"
+   - proof: —
+
+9. [ ] T9 Show a project's check-ins as a week calendar and a filterable list
+
+   - files: @web/src/components/checkins/CheckInCalendar.vue @web/src/components/RuntimeView.vue
+   - covers: none
+   - done when: not atomic — the web app has no Vue component test runner; name a browser check before starting
+   - proof: —
+
+10. [ ] T10 Show check-in detail with evidence, activity, done, snooze and dismiss actions
+
+   - files: @web/src/components/checkins/CheckInDetail.vue @web/src/components/checkins/CheckInCalendar.vue
+   - covers: none
+   - done when: not atomic — the web app has no Vue component test runner; name a browser check before starting
+   - proof: —
+
+### Phase 3: AI root cause for exception check-ins
+
+Covers: none — no check-in spec yet; root cause, confidence and suggested fix from Sentry summaries, the symbol graph and recent commits, labelled as a hypothesis with a helpful rating; expand when Phase 2 is proven.
+
+### Phase 4: Rules, templates and ownership
+
+Covers: none — no check-in spec yet; rules editable in the UI and as YAML, default templates (new issue, issue regression, performance regression against the trace baseline), CODEOWNERS assignment; expand when Phase 3 is proven.
+
+### Phase 5: GitHub source, inbound webhook and iCal feed
+
+Covers: none — no check-in spec yet; GitHub failed CI, stale PRs and Dependabot through the existing git source, a generic inbound webhook, a per-user iCal feed; expand when Phase 4 is proven.
+
+### Phase 6: Daily digest and noise budget
+
+Covers: none — no check-in spec yet; daily email digest, per-user weekly budget with overflow into the digest, per-rule stats; expand when Phase 5 is proven.
+
+## Waiting on
+
+- A real Sentry project with recurring issues to run the loop end to end on a design-partner project (owner: user).
+- A mail transport (SMTP host or provider) for the Phase 6 digest (owner: user).
+
+## Acceptance Criteria
+
+- On one project with a connected Sentry project, a scheduled sync followed by a done mark and a second sync past the quiet window leaves the check-in resolved, with every transition in its activity log.
+- A Sentry sync that fails or is skipped changes no check-in.
+- Every phase's checks pass at the commit that proves its last task.
+
+## Dependencies
+
+- @.archcore/runtime-telemetry/sentry-runtime-evidence.spec.md — the sync and issue store Phase 1 builds on.
+- @.archcore/runtime-telemetry/sentry-import-keeps-summaries-not-payloads.adr.md — evidence stays summaries and permalinks.
+- @.archcore/check-in-calendar/check-in-calendar-is-built-inside-developer-assistant.adr.md — codebase, storage and MVP scope.
+- @.archcore/platform/organization-platform-later.plan.md — team workspaces wait for it.
+
+## Clarifications
+
+- 2026-12-05: the user chose to build inside Developer Assistant over a standalone codebase on the PRD stack, and over keeping team workspaces and raw payloads in the MVP.
+- The default quiet window is 72 hours, configurable per check-in [assumption — PRD open question].
+
+## Declared Delta
+
+- create adr check-in-calendar-is-built-inside-developer-assistant
+- amend prd developer-check-in-calendar (stack and MVP scope follow the ADR)
+- create plan check-in-calendar-mvp
+- create spec check-in-lifecycle (written 2026-12-05 after Phase 1, recording its behavior)
+- none spec sentry-runtime-evidence (read only; the sync gains a post-sync hook)

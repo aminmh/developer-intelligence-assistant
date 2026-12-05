@@ -1,0 +1,87 @@
+---
+title: "Check-in Lifecycle and Sentry Verification"
+status: draft
+tags:
+  - "api"
+  - "runtime-telemetry"
+---
+
+## Purpose & Scope
+
+The contract for check-ins in Developer Assistant: their lifecycle, how Sentry syncs create, reopen and verify them, and the internal API the web server calls. It covers the MVP loop of @.archcore/check-in-calendar/developer-check-in-calendar.prd.md as decided in @.archcore/check-in-calendar/check-in-calendar-is-built-inside-developer-assistant.adr.md. Views, rules, other sources and the digest are out of scope.
+
+## Surface
+
+- Store: `CheckInStore` in @api/Python-Service/app/checkins/store.py — tables `check_ins`, `check_in_activity`, `check_in_projects` in `checkins.sqlite` beside `sentry.sqlite`.
+- Derivation: `derive_from_sentry` in @api/Python-Service/app/checkins/sentry.py; owner, severity and due date in @api/Python-Service/app/checkins/policy.py.
+- Verifier: `verify_sentry` in @api/Python-Service/app/checkins/verification.py.
+- Sync hook: `run_sync` in @api/Python-Service/app/telemetry/sentry/sync.py calls the derivation, then the verifier.
+- Internal API (@api/Python-Service/app/checkins/http.py): `GET /checkins`, `GET /checkins/{id}`, `POST /checkins/{id}/transition`, `GET|PUT /checkins/projects/{project_id}/owner`.
+
+Statuses: `open`, `in_progress`, `awaiting_verification`, `resolved`, `snoozed`, `dismissed`.
+
+| From | Allowed targets |
+| --- | --- |
+| open | in_progress, awaiting_verification, snoozed, dismissed |
+| in_progress | open, awaiting_verification, snoozed, dismissed |
+| awaiting_verification | open, in_progress, resolved |
+| resolved | open |
+| snoozed | open, in_progress, dismissed |
+| dismissed | open |
+
+Dismiss reasons: `noise`, `duplicate`, `wont_fix`, `not_mine`, `other`.
+
+| Severity | Event count | Due (end of UTC day) |
+| --- | --- | --- |
+| critical | ≥ 1000 | same day |
+| high | ≥ 100 | +2 days |
+| medium | ≥ 10 | +5 days |
+| low | < 10 | +7 days |
+
+## Normative Behavior
+
+1. WHEN a check-in is created, the store MUST give it status `open` and log one `created` activity.
+2. The store MUST hold at most one check-in per project and fingerprint.
+3. WHEN a status move is requested, the store MUST allow only the moves in the transition table.
+4. WHEN a check-in moves to `awaiting_verification`, the store MUST record the done time.
+5. WHEN a check-in reopens from `awaiting_verification`, `resolved` or `dismissed`, the store MUST increment its reopen count and clear the done time.
+6. WHEN a check-in moves to `dismissed`, the store MUST require one of the listed dismiss reasons.
+7. WHEN a check-in moves to `snoozed`, the store MUST require a return date in the future.
+8. WHEN a status or owner changes, the store MUST append one activity entry naming the actor.
+9. WHEN a Sentry sync succeeds, the derivation MUST create a check-in fingerprinted `sentry:<issue id>` for each stored issue without one.
+10. WHEN a Sentry sync succeeds, the derivation MUST refresh existing check-ins' evidence from the stored issue summary, never an event payload.
+11. WHEN an issue was last seen after its resolved check-in's resolution, the derivation MUST reopen it with reason `new_events`.
+12. WHILE a check-in is dismissed, the derivation MUST leave its status unchanged.
+13. WHEN creating a check-in, the derivation MUST assign the project default owner, else the sync's starting user unless it starts with `system:`.
+14. WHEN creating a check-in, the derivation MUST set severity and due date from the severity table.
+15. WHEN a Sentry sync succeeds, the verifier MUST reopen awaiting check-ins whose issue was seen after the done time, with reason `verification_failed`.
+16. WHEN a sync read the complete listing and the quiet window passed since the done time, the verifier MUST resolve the check-in with reason `quiet_window`.
+17. The check-in API MUST NOT accept `resolved` as a requested status.
+18. WHEN the check-in API moves a check-in, it MUST record the `X-User-Id` user as the actor.
+
+## Constraints & Invariants
+
+- A resolved check-in always carries the done time of the mark it was verified against.
+- Evidence holds only summary fields: issue id, exception type, count, first and last seen, permalink, symbol id, release, environment, revision id (@.archcore/runtime-telemetry/sentry-import-keeps-summaries-not-payloads.adr.md).
+- The quiet window defaults to 72 hours [assumption — PRD open question].
+- Verification reads the 1,000 most recently seen issues of the project.
+
+## Failure Behavior
+
+1. IF a Sentry sync fails, THEN the sync hook MUST change no check-in.
+2. IF deriving or verifying check-ins raises, THEN the sync hook MUST finish the sync with its own status and report `checkins_failed`.
+3. IF a sync's listing is incomplete or rate-limited, THEN the verifier MUST NOT resolve any check-in.
+4. IF a requested move is not in the transition table, THEN the check-in API MUST answer 409.
+5. IF a dismiss reason or snooze date is missing or invalid, THEN the check-in API MUST answer 400.
+6. IF a transition request names no user, THEN the check-in API MUST answer 400.
+7. IF the internal secret is missing or wrong, THEN the check-in API MUST answer 401.
+
+## Conformance
+
+Tests in @api/Python-Service/app/tests/:
+
+- 1–8: `test_checkin_store.py` (`test_create_opens_a_check_in_once_per_fingerprint`, `test_lifecycle_rejects_invalid_transition`, `test_reopen_counts_and_clears_the_done_mark`, `test_dismiss_needs_a_listed_reason_and_snooze_a_future_date`).
+- 9–12, F1, F2: `test_checkin_sentry.py`.
+- 13–14: `test_checkin_policy.py`.
+- 15–16, F3: `test_checkin_verification.py`.
+- 17–18, F4–F7: `test_checkin_http.py`.
