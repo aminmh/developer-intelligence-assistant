@@ -16,6 +16,7 @@ from uuid import uuid4
 
 STATUSES = ("open", "in_progress", "awaiting_verification", "resolved", "snoozed", "dismissed")
 DISMISS_REASONS = ("noise", "duplicate", "wont_fix", "not_mine", "other")
+ANALYSIS_RATINGS = ("helpful", "not_helpful")
 
 # Allowed moves; anything else raises InvalidTransition.
 _TRANSITIONS: dict[str, frozenset[str]] = {
@@ -73,6 +74,9 @@ class CheckInStore:
             db.execute("CREATE INDEX IF NOT EXISTS check_in_activity_item ON check_in_activity(check_in_id, id)")
             db.execute("""CREATE TABLE IF NOT EXISTS check_in_projects (
                 project_id TEXT PRIMARY KEY, default_owner_sub TEXT, updated_at TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS check_in_analyses (
+                check_in_id TEXT PRIMARY KEY, result_json TEXT NOT NULL, model TEXT NOT NULL, provider TEXT NOT NULL,
+                created_at TEXT NOT NULL, rating TEXT, rated_by TEXT, rated_at TEXT)""")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=30)
@@ -199,6 +203,37 @@ class CheckInStore:
             db.execute("INSERT INTO check_in_projects (project_id, default_owner_sub, updated_at) VALUES (?, ?, ?) "
                        "ON CONFLICT(project_id) DO UPDATE SET default_owner_sub=excluded.default_owner_sub, "
                        "updated_at=excluded.updated_at", (project_id, owner_sub or None, now_iso()))
+
+    # ---- AI root cause (.archcore/check-in-calendar/check-in-root-cause.spec.md clauses 7 and 9) -----------------------
+
+    def analysis(self, check_in_id: str) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM check_in_analyses WHERE check_in_id=?", (check_in_id,)).fetchone()
+        if row is None:
+            return None
+        item = dict(row)
+        return {**json.loads(item.pop("result_json")), **item}
+
+    def save_analysis(self, check_in_id: str, result: dict[str, Any], *, model: str, provider: str) -> dict[str, Any]:
+        """Keep one analysis per check-in: a new one replaces the previous one and clears its rating."""
+        self.get(check_in_id)  # KeyError for an unknown check-in
+        with self._connect() as db:
+            db.execute("INSERT INTO check_in_analyses (check_in_id, result_json, model, provider, created_at) "
+                       "VALUES (?, ?, ?, ?, ?) ON CONFLICT(check_in_id) DO UPDATE SET result_json=excluded.result_json, "
+                       "model=excluded.model, provider=excluded.provider, created_at=excluded.created_at, "
+                       "rating=NULL, rated_by=NULL, rated_at=NULL",
+                       (check_in_id, json.dumps(result), model[:200], provider[:32], now_iso()))
+        return self.analysis(check_in_id)  # type: ignore[return-value]
+
+    def rate_analysis(self, check_in_id: str, rating: str, *, user: str) -> dict[str, Any]:
+        if rating not in ANALYSIS_RATINGS:
+            raise ValueError(f"A rating is one of {', '.join(ANALYSIS_RATINGS)}.")
+        with self._connect() as db:
+            changed = db.execute("UPDATE check_in_analyses SET rating=?, rated_by=?, rated_at=? WHERE check_in_id=?",
+                                 (rating, user, now_iso(), check_in_id)).rowcount
+        if not changed:
+            raise KeyError(check_in_id)
+        return self.analysis(check_in_id)  # type: ignore[return-value]
 
     def activity(self, check_in_id: str) -> list[dict[str, Any]]:
         with self._connect() as db:

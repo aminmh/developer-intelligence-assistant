@@ -87,3 +87,33 @@ def test_list_filters_by_project_status_and_owner(tmp_path):
     assert [c["project_id"] for c in store.list(owner_sub="amin")] == ["pizza"]
     with pytest.raises(KeyError):
         store.get("ci_missing")
+
+
+HYPOTHESIS = {"label": "hypothesis", "root_cause": "Null gateway result.", "confidence": "medium",
+              "suggested_fix": "Check the result.", "steps": [], "evidence_refs": ["issue"], "source_available": True}
+
+
+def test_analysis_replaces_previous_and_clears_rating(tmp_path):
+    store = _store(tmp_path)
+    check_in = _create(store)
+    assert store.analysis(check_in["id"]) is None
+    first = store.save_analysis(check_in["id"], HYPOTHESIS, model="gpt-6.1-terra", provider="remote")
+    assert (first["root_cause"], first["model"], first["rating"]) == ("Null gateway result.", "gpt-6.1-terra", None)
+    rated = store.rate_analysis(check_in["id"], "helpful", user="amin")
+    assert (rated["rating"], rated["rated_by"]) == ("helpful", "amin")
+    second = store.save_analysis(check_in["id"], {**HYPOTHESIS, "root_cause": "Stale cache."}, model="m", provider="remote")
+    assert (second["root_cause"], second["rating"], second["rated_by"]) == ("Stale cache.", None, None)
+    assert store.analysis(check_in["id"])["root_cause"] == "Stale cache."
+
+
+def test_rating_needs_an_analysis_and_a_known_value(tmp_path):
+    store = _store(tmp_path)
+    check_in = _create(store)
+    with pytest.raises(KeyError):
+        store.rate_analysis(check_in["id"], "helpful", user="amin")
+    store.save_analysis(check_in["id"], HYPOTHESIS, model="m", provider="remote")
+    with pytest.raises(ValueError):
+        store.rate_analysis(check_in["id"], "meh", user="amin")
+    assert store.rate_analysis(check_in["id"], "not_helpful", user="amin")["rating"] == "not_helpful"
+    with pytest.raises(KeyError):
+        store.save_analysis("ci_missing", HYPOTHESIS, model="m", provider="remote")
