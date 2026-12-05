@@ -34,8 +34,8 @@
 </ol>
 <p>If several commits run there and none is named or recorded, the answer is <code>incomplete</code> with reason <code>baseline_ambiguous</code>; the gate never guesses. To record the deployed commit:</p>
 <ol>
-<li>Open <strong>Code Quality → Regression</strong> and select the project.</li>
-<li>Below the regression check, open <strong>Release gate → Record the commit running in …</strong>.</li>
+<li>Open <strong>Code Quality → Release gate</strong> and select the project (until <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/49">pull request #49</a> merges, the gate sits under <strong>Code Quality → Regression</strong>, below the regression check).</li>
+<li>Open <strong>Record the commit running in …</strong>.</li>
 <li>Enter the environment name above it (for example <code>production</code>), paste the full deployed commit SHA, and click <strong>Record baseline</strong>.</li>
 </ol>
 <p>A recorded commit stays the baseline for that environment until a newer one is recorded. The easiest way to keep it current is to let your deploy job record it: see <a href="#record-deploys">Record each deploy</a> in step 4. Then nobody records baselines by hand.</p>
@@ -43,7 +43,7 @@
 
 <h2 id="step-2-read-the-gate-in-the-app">Step 2: Read the gate in the app</h2>
 <ol>
-<li>In <strong>Code Quality → Regression</strong>, select the candidate revision. Its commit fills <strong>Candidate commit</strong>.</li>
+<li>In <strong>Code Quality → Release gate</strong>, select the candidate revision. Its commit fills <strong>Candidate commit</strong>.</li>
 <li>Check the <strong>Environment</strong>, and leave <strong>Baseline commit</strong> empty unless you want to override the recorded or running one.</li>
 <li>Click <strong>Read gate</strong>. If no regression check compares the two commits yet, an operator's read starts one, and the panel refreshes until it finishes.</li>
 </ol>
