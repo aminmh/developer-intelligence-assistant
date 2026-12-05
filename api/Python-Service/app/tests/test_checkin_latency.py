@@ -118,6 +118,19 @@ def test_still_slow_on_a_newer_revision_reopens(tmp_path):
     assert store.activity(check_in["id"])[-1]["reason"] == "verification_failed"
 
 
+def test_resolved_trend_checkin_reopens_when_the_route_slows_again(tmp_path):
+    """Rules spec 21, recorded at closeout."""
+    store = CheckInStore(tmp_path / "checkins.sqlite")
+    derive_latency("pizza", store, [ROUTE_RULE], _comparison(REV_MID, 30, 240.0))
+    check_in = store.list(project_id="pizza")[0]
+    _mark_done(store, check_in["id"], hours_ago=100)
+    assert derive_latency("pizza", store, [ROUTE_RULE], _comparison(REV_MID, 30, 200.0))["resolved"] == 1
+    again = derive_latency("pizza", store, [ROUTE_RULE], _comparison(REV_NEW, 1, 260.0))
+    assert again["reopened"] == 1
+    assert store.get(check_in["id"])["status"] == "open"
+    assert store.activity(check_in["id"])[-1]["reason"] == "regressed"
+
+
 def test_no_enabled_route_rule_changes_nothing_and_dismissed_stays(tmp_path):
     store = CheckInStore(tmp_path / "checkins.sqlite")
     assert derive_latency("pizza", store, [ISSUE_ONLY], _comparison(REV_MID, 30, 400.0))["created"] == 0

@@ -151,6 +151,8 @@ def test_analysis_needs_remote_consent(client, analysis):
     assert (body["label"], body["root_cause"], body["confidence"], body["model"]) == (
         "hypothesis", "Null gateway result.", "high", "gpt-6.1-terra")
     assert client.get(f"/checkins/{check_in['id']}/analysis").json()["analysis"]["root_cause"] == "Null gateway result."
+    analyzed = [a for a in client.store.activity(check_in["id"]) if a["action"] == "analyzed"]
+    assert [a["actor"] for a in analyzed] == ["amin"], "root-cause spec 11: one analyzed entry naming the user"
 
 
 def test_analysis_failures_keep_the_previous_one(client, analysis):
@@ -251,4 +253,20 @@ def test_dry_run_of_a_route_rule_lists_slower_routes(client, monkeypatch):
     result = client.post("/checkins/projects/pizza/rules/dry-run", json={"rule": rule}).json()
     assert [(m["route_id"], m["action"]) for m in result["matches"]] == [("route:GET /orders", "create")]
     assert (result["current_revision"], result["baseline_revision"]) == ("rev_new", "rev_old")
+    assert client.store.list(project_id="pizza") == []
+
+
+def test_dry_runs_of_source_event_rules_and_unreadable_latency(client, monkeypatch):
+    """Rules spec 22 and F6, recorded at closeout."""
+    monkeypatch.setattr(http, "_recent_issues", lambda project_id: [_recent(1)])
+    rule = "id: ci\nname: CI\nwhen: {event: ci_failed}\n"
+    result = client.post("/checkins/projects/pizza/rules/dry-run", json={"rule": rule})
+    assert result.status_code == 200 and result.json()["matches"] == []
+
+    def unreadable(project_id):
+        raise RuntimeError("ClickHouse is down")
+
+    monkeypatch.setattr(http, "_route_comparison", unreadable)
+    route_rule = "id: slow\nname: Slow\nwhen: {event: route_p95_regression}\n"
+    assert client.post("/checkins/projects/pizza/rules/dry-run", json={"rule": route_rule}).status_code == 503
     assert client.store.list(project_id="pizza") == []
