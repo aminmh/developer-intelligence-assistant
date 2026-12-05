@@ -371,10 +371,12 @@ def save_digest_subscription(body: DigestBody, x_user_id: UserId = None) -> dict
 
     user = _acting_user(x_user_id)
     store = _store()
+    subscriptions = DigestSubscriptions(store.path)
     try:
+        subscriptions.validate(body.email, body.hour_utc)  # check everything before writing anything
         if body.weekly_budget is not None:
             store.set_weekly_budget(user, body.weekly_budget)
-        subscription = DigestSubscriptions(store.path).subscribe(user, body.email, body.hour_utc)
+        subscription = subscriptions.subscribe(user, body.email, body.hour_utc)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"subscription": subscription, "weekly_budget": store.weekly_budget(user),

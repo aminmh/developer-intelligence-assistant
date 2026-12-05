@@ -138,6 +138,11 @@ def test_digest_routes_act_for_the_named_user(tmp_path, monkeypatch):
     assert (saved.json()["subscription"]["email"], saved.json()["weekly_budget"]) == ("amin@example.com", 5)
     assert client.put("/checkins/digest/subscription", json={"email": "nope", "hour_utc": 6}).status_code == 400
     assert client.put("/checkins/digest/subscription", json={"email": "a@b.c", "hour_utc": 6, "weekly_budget": 0}).status_code == 400
+    # A refused request changes nothing (spec F3): the budget is not saved before the address is checked.
+    assert client.put("/checkins/digest/subscription", json={"email": "nope", "hour_utc": 6, "weekly_budget": 7}).status_code == 400
+    assert client.put("/checkins/digest/subscription", json={"email": "a@b.c", "hour_utc": 24, "weekly_budget": 7}).status_code == 400
+    after = client.get("/checkins/digest/subscription").json()
+    assert (after["subscription"]["email"], after["weekly_budget"]) == ("amin@example.com", 5)
     preview = client.get("/checkins/digest/preview").json()
     assert preview["count"] == 1 and "Check-in late" in preview["text"]
     assert client.delete("/checkins/digest/subscription").json() == {"unsubscribed": True}

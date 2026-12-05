@@ -100,11 +100,16 @@ class DigestSubscriptions:
                               "ORDER BY owner_sub").fetchall()
         return [dict(row) for row in rows]
 
-    def subscribe(self, owner_sub: str, email: str, hour_utc: int) -> dict[str, Any]:
+    @staticmethod
+    def validate(email: Any, hour_utc: Any) -> None:
+        """Raise ``ValueError`` for an address or hour ``subscribe`` would refuse, writing nothing (spec F3)."""
         if not isinstance(email, str) or len(email) > 254 or not _EMAIL.fullmatch(email.strip()):
             raise ValueError("Give one e-mail address for the digest.")
         if isinstance(hour_utc, bool) or not isinstance(hour_utc, int) or not 0 <= hour_utc <= 23:
             raise ValueError("The digest hour is a whole UTC hour from 0 to 23.")
+
+    def subscribe(self, owner_sub: str, email: str, hour_utc: int) -> dict[str, Any]:
+        self.validate(email, hour_utc)
         with self._connect() as db:
             db.execute("INSERT INTO check_in_digest_subscriptions (owner_sub, email, hour_utc, updated_at) "
                        "VALUES (?, ?, ?, ?) ON CONFLICT(owner_sub) DO UPDATE SET email=excluded.email, "
