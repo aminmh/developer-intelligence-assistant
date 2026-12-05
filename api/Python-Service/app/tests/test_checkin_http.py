@@ -100,3 +100,87 @@ def test_main_app_serves_the_routes():
 
     paths = {route.path for route in app.routes}
     assert {"/checkins", "/checkins/{check_in_id}", "/checkins/{check_in_id}/transition"} <= paths
+
+
+# ---- AI root cause (.archcore/check-in-calendar/check-in-root-cause.spec.md; plan T14) -------------------------------
+
+ISSUE_ROW = {"issue_id": "42", "exception_type": "TypeError", "normalized_message": "Cannot read <str>", "count": 17,
+             "first_seen": None, "last_seen": None, "release": None, "environment": None, "revision_id": None,
+             "symbol_id": None, "frames": [{"path": "app/a.php", "function": "f", "line": 3, "symbol_id": None}]}
+ANSWER = '{"root_cause": "Null gateway result.", "confidence": "high", "suggested_fix": "Check it.", "evidence_refs": ["issue"]}'
+
+
+@pytest.fixture()
+def analysis(client, monkeypatch):
+    """Consent given, a remote model configured, the issue stored; the model is a recorder."""
+    import infra.remote_consent as consent
+    import runtime.llm as llm
+
+    state = {"consent": True, "configured": True, "answer": ANSWER, "calls": 0}
+
+    def require(project_id):
+        if not state["consent"]:
+            raise consent.RemoteSourceNotAllowed(consent.NOT_ALLOWED_REASON)
+
+    def model_call(prompt, **kwargs):
+        state["calls"] += 1
+        if isinstance(state["answer"], Exception):
+            raise state["answer"]
+        return state["answer"], "gpt-6.1-terra", "remote"
+
+    monkeypatch.setattr(consent, "require_remote_source_allowed", require)
+    monkeypatch.setattr(llm, "remote_configured", lambda: state["configured"])
+    monkeypatch.setattr(http, "_issue", lambda project_id, issue_id: ISSUE_ROW if issue_id == "42" else None)
+    monkeypatch.setattr(http, "_analysis_deps", lambda: {"registry": None, "definitions_loader": None,
+                                                          "archive_loader": None, "model_call": model_call})
+    return state
+
+
+def test_analysis_needs_remote_consent(client, analysis):
+    check_in = _create(client.store)
+    analysis["consent"] = False
+    refused = client.post(f"/checkins/{check_in['id']}/analysis")
+    assert refused.status_code == 409 and analysis["calls"] == 0
+    analysis["consent"] = True
+    analysis["configured"] = False
+    assert client.post(f"/checkins/{check_in['id']}/analysis").status_code == 503 and analysis["calls"] == 0
+    analysis["configured"] = True
+    done = client.post(f"/checkins/{check_in['id']}/analysis")
+    assert done.status_code == 200
+    body = done.json()["analysis"]
+    assert (body["label"], body["root_cause"], body["confidence"], body["model"]) == (
+        "hypothesis", "Null gateway result.", "high", "gpt-6.1-terra")
+    assert client.get(f"/checkins/{check_in['id']}/analysis").json()["analysis"]["root_cause"] == "Null gateway result."
+
+
+def test_analysis_failures_keep_the_previous_one(client, analysis):
+    check_in = _create(client.store)
+    client.post(f"/checkins/{check_in['id']}/analysis")
+    for answer in ('{"root_cause": ""}', RuntimeError("upstream 500 with prompt text")):
+        analysis["answer"] = answer
+        failed = client.post(f"/checkins/{check_in['id']}/analysis")
+        assert failed.status_code == 502
+        assert "prompt text" not in failed.text
+    assert client.get(f"/checkins/{check_in['id']}/analysis").json()["analysis"]["root_cause"] == "Null gateway result."
+
+
+def test_analysis_only_for_stored_sentry_issues(client, analysis):
+    other = client.store.create("pizza", "manual:1", title="Review deps", kind="recurring", source="manual",
+                                severity="low", evidence={}, actor="amin")
+    assert client.post(f"/checkins/{other['id']}/analysis").status_code == 400
+    gone = _create(client.store, "sentry:99")
+    assert client.post(f"/checkins/{gone['id']}/analysis").status_code == 404
+    assert client.post("/checkins/ci_missing/analysis").status_code == 404
+    assert analysis["calls"] == 0
+    assert client.get(f"/checkins/{gone['id']}/analysis").json() == {"analysis": None}
+
+
+def test_rating_an_analysis(client, analysis):
+    check_in = _create(client.store)
+    url = f"/checkins/{check_in['id']}/analysis/rating"
+    assert client.put(url, json={"rating": "helpful"}).status_code == 404
+    client.post(f"/checkins/{check_in['id']}/analysis")
+    assert client.put(url, json={"rating": "meh"}).status_code == 422
+    rated = client.put(url, json={"rating": "helpful"}).json()["analysis"]
+    assert (rated["rating"], rated["rated_by"]) == ("helpful", "amin")
+    assert client.put(url, json={"rating": "helpful"}, headers={"x-user-id": ""}).status_code == 400

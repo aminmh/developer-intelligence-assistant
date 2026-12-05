@@ -235,6 +235,11 @@ class CheckInStore:
             raise KeyError(check_in_id)
         return self.analysis(check_in_id)  # type: ignore[return-value]
 
+    def log(self, check_in_id: str, actor: str, action: str, *, note: str | None = None) -> None:
+        """Record an event that is not a status move, such as an analysis."""
+        with self._connect() as db:
+            self._log(db, check_in_id, actor, action, note=note)
+
     def activity(self, check_in_id: str) -> list[dict[str, Any]]:
         with self._connect() as db:
             rows = db.execute("SELECT actor, action, from_status, to_status, reason, note, created_at "
