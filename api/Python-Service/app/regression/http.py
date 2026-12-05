@@ -192,6 +192,49 @@ async def put_boundary_rules(project_id: str, request: Request) -> dict[str, Any
         raise HTTPException(422, str(exc)) from exc
 
 
+# --- upgrade baselines (@.archcore/regression/upgrade-baseline.spec.md) -----------------------------
+
+@router.post("/projects/{project_id}/baselines", status_code=201,
+             summary="Rank a revision's routes for an upgrade and save them as its baseline")
+async def create_baseline(project_id: str, request: Request) -> dict[str, Any]:
+    from regression import baselines
+
+    user_id = _authorize(request, project_id)
+    body = await _body(request, 64 * 1024)
+    try:
+        return await run_in_threadpool(lambda: baselines.create(
+            project_id, body.get("revision"), packages=body.get("packages"), created_by=user_id, store=_store()))
+    except RegressionRequestError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except RegressionUnavailable as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/baselines/{baseline_id}", summary="Read one upgrade baseline")
+def get_baseline(project_id: str, baseline_id: str, request: Request) -> dict[str, Any]:
+    from regression import baselines
+
+    _authorize(request, project_id)
+    try:
+        return baselines.read(project_id, baseline_id, store=_store())
+    except CheckNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.put("/projects/{project_id}/baselines/{baseline_id}/selection", summary="Choose the baseline's routes")
+async def put_baseline_selection(project_id: str, baseline_id: str, request: Request) -> dict[str, Any]:
+    from regression import baselines
+
+    _authorize(request, project_id)
+    body = await _body(request, 256 * 1024)
+    try:
+        return baselines.select(project_id, baseline_id, body.get("selection"), store=_store())
+    except CheckNotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except RegressionRequestError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @router.delete("/projects/{project_id}/regression-checks/{check_id}", status_code=204, response_class=Response,
                summary="Delete one regression check")
 def delete_regression_check(project_id: str, check_id: str, request: Request) -> Response:
