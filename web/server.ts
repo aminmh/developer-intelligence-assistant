@@ -9,7 +9,8 @@ import { UploadedFile } from './src/types';
 import { openDocument, complete as completeDockerfile, format as formatDockerfile, closeSession as closeDockerfileSession, closeAllSessions, bridgeStatus } from './src/server/dockerfileLanguageBridge';
 import { installOidcAuth, authRoleFor, authIsGlobalAdmin, authCanRunRuntimeSetup, authProjectsFor, authRemoveProjectMemberships,
   authCreateIdeToken, authIssueCiToken, authIssueTeammateToken, authListIdeTokens, authRevokeIdeToken, authUserForIdeToken,
-  authIssueEventToken, authListEventTokens, authRevokeEventToken, authEventTokenFor } from './src/server/oidcAuth';
+  authIssueEventToken, authListEventTokens, authRevokeEventToken, authEventTokenFor,
+  authIssueFeedToken, authFeedTokenStatus, authRevokeFeedToken, authUserForFeedToken } from './src/server/oidcAuth';
 import { registerDataAdminRoutes } from './src/server/dataAdminRoutes';
 import { createCredentialHelper, registerCodeQualityRoutes } from './src/server/codeQualityRoutes';
 import { registerSentryRoutes } from './src/server/sentryRoutes';
@@ -699,7 +700,8 @@ async function startServer() {
     getUser: (res) => (res.locals as any).authUser,
     canAccessProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId))),
     canOperateProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || ['operator', 'admin'].includes(authRoleFor(user, projectId) || ''))),
-    tokens: { issueEventToken: authIssueEventToken, listEventTokens: authListEventTokens, revokeEventToken: authRevokeEventToken },
+    tokens: { issueEventToken: authIssueEventToken, listEventTokens: authListEventTokens, revokeEventToken: authRevokeEventToken,
+      issueFeedToken: authIssueFeedToken, feedTokenStatus: authFeedTokenStatus, revokeFeedToken: authRevokeFeedToken },
   });
 
   app.get('/api/runtime/projects', async (_req, res) => {

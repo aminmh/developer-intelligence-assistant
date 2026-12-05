@@ -192,6 +192,29 @@ export function registerCheckInRoutes(app: Express, dependencies: CheckInRouteDe
     return res.json({ revoked: true });
   });
 
+  // The personal calendar feed address: one per user, replaced on each request, shown once.
+  const signedIn = (res: Response) => {
+    const user = dependencies.getUser(res);
+    if (!user?.sub) { res.status(401).json({ detail: 'Sign in to use check-ins.' }); return null; }
+    return user;
+  };
+  app.get('/api/checkins/feed-token', (_req, res) => {
+    const user = signedIn(res); if (!user) return;
+    if (!tokens?.feedTokenStatus) return res.status(503).json({ detail: 'Calendar feeds are not available.' });
+    return res.json({ feed: tokens.feedTokenStatus(user) });
+  });
+  app.post('/api/checkins/feed-token', (_req, res) => {
+    const user = signedIn(res); if (!user) return;
+    if (!tokens?.issueFeedToken) return res.status(503).json({ detail: 'Calendar feeds are not available.' });
+    const { token, created_at: createdAt } = tokens.issueFeedToken(user);
+    return res.status(201).json({ token, created_at: createdAt, path: `/api/checkin-feed/${token}.ics` });
+  });
+  app.delete('/api/checkins/feed-token', (_req, res) => {
+    const user = signedIn(res); if (!user) return;
+    if (!tokens?.revokeFeedToken) return res.status(503).json({ detail: 'Calendar feeds are not available.' });
+    return res.json({ revoked: tokens.revokeFeedToken(user) });
+  });
+
   app.get('/api/runtime/projects/:projectId/checkins/:checkInId', async (req, res) => {
     try {
       const user = reader(res, req.params.projectId); if (!user) return;

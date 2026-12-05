@@ -532,6 +532,38 @@ export function authEventTokenFor(header: string | undefined): { project_id: str
   return row && row.project_id ? { project_id: row.project_id, issuer: row.user, token_id: row.token_id } : null;
 }
 
+/** A personal calendar feed token; a new one replaces the user's previous one. The text is returned once. */
+export function authIssueFeedToken(user: User): { token: string; created_at: string } {
+  const store = readStore();
+  store.checkin_tokens = liveCheckinTokens(store).filter((row) => !(row.kind === 'feed' && row.user.sub === user.sub));
+  const tokenId = crypto.randomBytes(12).toString('hex');
+  const token = `cal_${tokenId}.${crypto.randomBytes(32).toString('base64url')}`;
+  const createdAt = new Date().toISOString();
+  store.checkin_tokens.push({ token_id: tokenId, kind: 'feed', token_sha256: sha256(token), name: 'Calendar feed',
+    user: { sub: user.sub, email: user.email, name: user.name }, created_at: createdAt, expires_at: null, last_used_at: null });
+  writeStore(store);
+  return { token, created_at: createdAt };
+}
+
+export function authFeedTokenStatus(user: User): { created_at: string; last_used_at: string | null } | null {
+  const row = readStore().checkin_tokens.find((candidate) => candidate.kind === 'feed' && candidate.user.sub === user.sub);
+  return row ? { created_at: row.created_at, last_used_at: row.last_used_at } : null;
+}
+
+export function authRevokeFeedToken(user: User): boolean {
+  const store = readStore();
+  const kept = store.checkin_tokens.filter((row) => !(row.kind === 'feed' && row.user.sub === user.sub));
+  if (kept.length === store.checkin_tokens.length) return false;
+  store.checkin_tokens = kept;
+  writeStore(store);
+  return true;
+}
+
+/** The user whose feed a `cal_…` token opens, or null when unknown or revoked. */
+export function authUserForFeedToken(token: string): User | null {
+  return checkinTokenRow(readStore(), token, 'feed')?.user ?? null;
+}
+
 export function authStoreSnapshot(): Store { return readStore(); }
 /** Projects the user holds any role in (global admins see every project through other checks). */
 export function authProjectsFor(user: User | null | undefined): string[] {

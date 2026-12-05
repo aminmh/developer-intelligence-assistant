@@ -75,3 +75,34 @@ test('only operators manage event tokens', async () => {
     assert.equal(res.statusCode, 403, route);
   }
 });
+
+test('a new feed token replaces the old one', async () => {
+  const { handlers, response } = harness();
+  const first = response();
+  await handlers.get('POST /api/checkins/feed-token')!({ body: {} }, first);
+  assert.equal(first.statusCode, 201);
+  assert.match(first.body.token, /^cal_[0-9a-f]{24}\.[A-Za-z0-9_-]{43}$/);
+  assert.equal(first.body.path, `/api/checkin-feed/${first.body.token}.ics`);
+  assert.equal(storeText().includes(first.body.token), false);
+  assert.equal(auth.authUserForFeedToken(first.body.token)?.sub, 'alice');
+  assert.equal(auth.authEventTokenFor(`Bearer ${first.body.token}`), null, 'a feed token never posts events');
+  const status = response();
+  await handlers.get('GET /api/checkins/feed-token')!({}, status);
+  assert.equal(status.body.feed.created_at, first.body.created_at);
+  assert.equal(JSON.stringify(status.body).includes(first.body.token), false);
+  const second = response();
+  await handlers.get('POST /api/checkins/feed-token')!({ body: {} }, second);
+  assert.equal(auth.authUserForFeedToken(first.body.token), null, 'the old address stops working');
+  assert.equal(auth.authUserForFeedToken(second.body.token)?.sub, 'alice');
+  const revoked = response();
+  await handlers.get('DELETE /api/checkins/feed-token')!({}, revoked);
+  assert.deepEqual(revoked.body, { revoked: true });
+  assert.equal(auth.authUserForFeedToken(second.body.token), null);
+  const none = response();
+  await handlers.get('GET /api/checkins/feed-token')!({}, none);
+  assert.deepEqual(none.body, { feed: null });
+  const anonymous = harness({ user: null });
+  const refused = anonymous.response();
+  await anonymous.handlers.get('POST /api/checkins/feed-token')!({ body: {} }, refused);
+  assert.equal(refused.statusCode, 401);
+});
