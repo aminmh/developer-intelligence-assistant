@@ -63,33 +63,33 @@ Phase 1 builds the backend loop on the existing Sentry sync (@api/Python-Service
 
 The views use the API contract of @.archcore/check-in-calendar/check-in-lifecycle.spec.md; they add no clause of their own, so their tasks cover none.
 
-7. [ ] T7 Forward check-in routes through the web server, checking project access first
+7. [x] T7 Forward check-in routes through the web server, checking project access first
 
    - files: @web/src/server/checkinRoutes.ts @web/server.ts @web/tests/checkinRoutes.test.ts
    - covers: none
    - done when: `cd web && npx tsx --test tests/checkinRoutes.test.ts` passes "forwards transitions with the signed-in user"
-   - proof: —
+   - proof: `npx tsx --test tests/checkinRoutes.test.ts` @ 55b7876
 
-8. [ ] T8 Group check-ins into calendar days by due date, overdue first
+8. [x] T8 Group check-ins into calendar days by due date, overdue first
 
    - files: @web/src/components/checkins/calendar.ts @web/tests/checkinCalendar.test.ts
    - covers: none
    - done when: `cd web && npx tsx --test tests/checkinCalendar.test.ts` passes "puts overdue check-ins first"
-   - proof: —
+   - proof: `npx tsx --test tests/checkinCalendar.test.ts` @ d6afa62
 
-9. [ ] T9 Show a project's check-ins as a week calendar and a filterable list
+9. [x] T9 Show a project's check-ins as a week calendar and a filterable list
 
-   - files: @web/src/components/checkins/CheckInCalendar.vue @web/src/components/RuntimeView.vue
+   - files: @web/src/components/checkins/CheckInCalendar.vue @web/src/components/RuntimeView.vue @web/tests/checkinViews.test.ts
    - covers: none
-   - done when: not atomic — the web app has no Vue component test runner; name a browser check before starting
-   - proof: —
+   - done when: `cd web && npx tsx --test tests/checkinViews.test.ts` passes "calendar lays the week out by due day" (compiled-setup harness, as in @web/tests/runtimeSchema.test.ts)
+   - proof: `npx tsx --test tests/checkinViews.test.ts` @ e866265
 
-10. [ ] T10 Show check-in detail with evidence, activity, done, snooze and dismiss actions
+10. [x] T10 Show check-in detail with evidence, activity, done, snooze and dismiss actions
 
-   - files: @web/src/components/checkins/CheckInDetail.vue @web/src/components/checkins/CheckInCalendar.vue
+   - files: @web/src/components/checkins/CheckInDetail.vue @web/src/components/checkins/CheckInCalendar.vue @web/tests/checkinViews.test.ts
    - covers: none
-   - done when: not atomic — the web app has no Vue component test runner; name a browser check before starting
-   - proof: —
+   - done when: `cd web && npx tsx --test tests/checkinViews.test.ts` passes "detail dismisses with a reason and reports refusals"
+   - proof: `npx tsx --test tests/checkinViews.test.ts` @ 21db168
 
 ### Phase 3: AI root cause for exception check-ins
 
