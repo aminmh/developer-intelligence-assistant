@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // One check-in: evidence, why it exists, its activity, and the moves a user may make (plan T10).
 // Contract: .archcore/check-in-calendar/check-in-lifecycle.spec.md — callers never resolve; verification does.
-import { AlertTriangle, ExternalLink, X } from 'lucide-vue-next';
+import { AlertTriangle, ExternalLink, Sparkles, ThumbsDown, ThumbsUp, X } from 'lucide-vue-next';
 import { computed, ref, watch } from 'vue';
 import { makeRequest } from '../../ui/makeRequest';
 
@@ -16,6 +16,9 @@ type CheckIn = { id: string; project_id: string; title: string; status: string; 
 type Activity = { actor: string; action: string; from_status: string | null; to_status: string | null; reason: string | null;
   note: string | null; created_at: string };
 type Action = { status: string; label: string };
+type Analysis = { label: string; root_cause: string; confidence: string; suggested_fix: string; steps: string[];
+  evidence_refs: string[]; model: string; provider: string; created_at: string; source_available?: boolean;
+  rating: 'helpful' | 'not_helpful' | null; rated_by: string | null };
 
 const ACTIONS: Record<string, Action[]> = {
   open: [{ status: 'in_progress', label: 'Start' }, { status: 'awaiting_verification', label: 'Mark done' }],
@@ -106,7 +109,50 @@ const snooze = async () => {
   if (!error.value) snoozeDate.value = '';
 };
 
-watch(() => props.checkInId, () => void load(), { immediate: true });
+// ---- AI root cause (.archcore/check-in-calendar/check-in-root-cause.spec.md) ----
+const analysis = ref<Analysis | null>(null);
+const analyzing = ref(false);
+const analysisError = ref('');
+const canAnalyze = computed(() => checkIn.value?.source === 'sentry');
+const evidenceLabels = computed(() => (analysis.value?.evidence_refs ?? []).map((ref) =>
+  ref === 'issue' ? 'Sentry issue summary' : ref.startsWith('frame:') ? `Frame ${Number(ref.slice(6)) + 1}` : ref));
+
+const loadAnalysis = async () => {
+  const response = await makeRequest(`${base.value}/analysis`).catch(() => null);
+  const data = response?.ok ? await response.json().catch(() => ({})) as { analysis?: Analysis | null } : {};
+  analysis.value = data.analysis ?? null;
+};
+const runAnalysis = async () => {
+  analyzing.value = true; analysisError.value = '';
+  try {
+    const response = await makeRequest(`${base.value}/analysis`, { method: 'POST' });
+    const data = await response.json().catch(() => ({})) as { analysis?: Analysis };
+    if (!response.ok || !data.analysis) { analysisError.value = detailOf(data, 'The analysis could not be made.'); return; }
+    analysis.value = data.analysis;
+    void loadActivity();
+  } catch { analysisError.value = 'The analysis could not be made.'; }
+  finally { analyzing.value = false; }
+};
+const rate = async (rating: 'helpful' | 'not_helpful') => {
+  analysisError.value = '';
+  try {
+    const response = await makeRequest(`${base.value}/analysis/rating`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rating }) });
+    const data = await response.json().catch(() => ({})) as { analysis?: Analysis };
+    if (!response.ok || !data.analysis) { analysisError.value = detailOf(data, 'The rating could not be saved.'); return; }
+    analysis.value = data.analysis;
+  } catch { analysisError.value = 'The rating could not be saved.'; }
+};
+
+const activityText = (entry: Pick<Activity, 'actor' | 'action' | 'to_status'> & { note?: string | null }) => {
+  if (entry.action === 'created') return `${entry.actor} opened it`;
+  if (entry.action === 'assigned') return `${entry.actor} assigned ${entry.note || 'nobody'}`;
+  if (entry.action === 'analyzed') return `${entry.actor} asked for an AI analysis`;
+  return `${entry.actor} moved it to ${STATUS_LABELS[entry.to_status || ''] || entry.to_status}`;
+};
+
+watch(() => props.checkInId, () => { analysis.value = null; analysisError.value = ''; void load(); void loadAnalysis(); },
+  { immediate: true });
 </script>
 
 <template>
@@ -161,6 +207,30 @@ watch(() => props.checkInId, () => void load(), { immediate: true });
       </dl>
       <a v-if="permalink" class="rt-link" :href="permalink" target="_blank" rel="noopener noreferrer"><ExternalLink aria-hidden="true" />Open in Sentry</a>
 
+      <template v-if="canAnalyze">
+        <h4 class="cd-sub">AI root cause</h4>
+        <p v-if="analysisError" class="rt-note" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span>{{ analysisError }}</span></p>
+        <div v-if="analysis" class="cd-analysis" aria-live="polite">
+          <p class="cd-row">
+            <span class="rt-tag" data-tone="warn">Hypothesis</span>
+            <span class="rt-tag">{{ analysis.confidence }} confidence</span>
+            <span class="rt-hint rt-m0">{{ analysis.model }} · {{ when(analysis.created_at) }}</span>
+          </p>
+          <p class="cd-text"><b>Probable cause:</b> {{ analysis.root_cause }}</p>
+          <p v-if="analysis.suggested_fix" class="cd-text"><b>Suggested fix:</b> {{ analysis.suggested_fix }}</p>
+          <ol v-if="analysis.steps.length" class="cd-steps"><li v-for="(step, index) in analysis.steps" :key="index">{{ step }}</li></ol>
+          <p class="rt-hint">Based on: {{ evidenceLabels.join(', ') || 'no cited evidence' }}<span v-if="analysis.source_available === false"> · source was unavailable, so this used the Sentry summary only</span>. Check it before acting on it.</p>
+          <div class="rt-actions" role="group" aria-label="Was this analysis helpful?">
+            <button type="button" class="rt-btn rt-btn-sm" :aria-pressed="analysis.rating === 'helpful'" @click="rate('helpful')"><ThumbsUp aria-hidden="true" />Helpful</button>
+            <button type="button" class="rt-btn rt-btn-sm" :aria-pressed="analysis.rating === 'not_helpful'" @click="rate('not_helpful')"><ThumbsDown aria-hidden="true" />Not helpful</button>
+          </div>
+        </div>
+        <div class="rt-actions">
+          <button type="button" class="rt-btn rt-btn-sm" :disabled="analyzing" @click="runAnalysis"><Sparkles :class="{ 'rt-spin': analyzing }" aria-hidden="true" />{{ analyzing ? 'Analyzing…' : analysis ? 'Analyze again' : 'Analyze with AI' }}</button>
+          <span v-if="!analysis" class="rt-hint rt-m0">Sends the Sentry summary and the source of its frames to the project's remote model.</span>
+        </div>
+      </template>
+
       <h4 class="cd-sub">Why am I seeing this?</h4>
       <p class="rt-hint">A Sentry sync found issue {{ checkIn.evidence.issue_id || '' }} in this project and opened this check-in. Its severity follows the event count; it closes only when Sentry stays quiet after you mark it done.</p>
 
@@ -168,7 +238,7 @@ watch(() => props.checkInId, () => void load(), { immediate: true });
       <ol class="cd-log">
         <li v-for="(entry, index) in activity" :key="index">
           <span class="rt-hint rt-m0">{{ when(entry.created_at) }}</span>
-          <span><b>{{ entry.actor }}</b> {{ entry.action === 'created' ? 'opened it' : entry.action === 'assigned' ? `assigned ${entry.note || 'nobody'}` : `moved it to ${STATUS_LABELS[entry.to_status || ''] || entry.to_status}` }}<span v-if="entry.reason"> ({{ entry.reason }})</span></span>
+          <span>{{ activityText(entry) }}<span v-if="entry.reason"> ({{ entry.reason }})</span></span>
         </li>
       </ol>
     </template>
@@ -189,5 +259,10 @@ watch(() => props.checkInId, () => void load(), { immediate: true });
 .cd-form input, .cd-form select { min-width: 0; padding: .35rem .5rem; border: 1px solid var(--shell-line); border-radius: .5rem; background: transparent; color: inherit; font: inherit; font-weight: 400; }
 .cd-log { margin: 0; padding-left: 1rem; display: grid; gap: .3rem; font-size: .8rem; }
 .cd-log li { display: grid; gap: .1rem; }
+.cd-analysis { display: grid; gap: .4rem; padding: .6rem; border: 1px dashed var(--shell-line); border-radius: .5rem; }
+.cd-row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: 0; }
+.cd-text { margin: 0; font-size: .82rem; overflow-wrap: anywhere; }
+.cd-steps { margin: 0; padding-left: 1.1rem; font-size: .8rem; }
+.cd-analysis [aria-pressed="true"] { border-color: currentColor; font-weight: 600; }
 .cd-panel svg { width: 1rem; height: 1rem; }
 </style>

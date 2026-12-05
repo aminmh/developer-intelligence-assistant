@@ -165,3 +165,47 @@ test('calendar selects a check-in for the detail panel', async () => {
   view.state.select('ci_wed');
   assert.equal(view.state.selectedId.value, '', 'selecting the open item again closes the panel');
 });
+
+const HYPOTHESIS = { label: 'hypothesis', root_cause: 'The gateway returns null for declined cards.', confidence: 'medium',
+  suggested_fix: 'Check the gateway result.', steps: ['Reproduce with a declined card'], evidence_refs: ['issue', 'frame:0'],
+  model: 'gpt-6.1-terra', provider: 'remote', created_at: '2026-12-09T09:00:00Z', rating: null, rated_by: null };
+
+test('detail asks for an analysis and rates it', async () => {
+  let consent = false;
+  const sent: { method: string; url: string; body?: any }[] = [];
+  const view = mountSetup('CheckInDetail.vue', { projectId: 'pizza', checkInId: 'ci_wed', now: NOW }, ({ url, init }) => {
+    const method = init?.method || 'GET';
+    sent.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    if (url.endsWith('/analysis/rating')) return reply({ analysis: { ...HYPOTHESIS, rating: 'helpful', rated_by: 'alice' } });
+    if (url.endsWith('/analysis') && method === 'POST') {
+      return consent ? reply({ analysis: HYPOTHESIS })
+        : reply({ detail: 'Remote source access is off for this project.' }, 409);
+    }
+    if (url.endsWith('/analysis')) return reply({ analysis: null });
+    return reply(DETAIL);
+  });
+  await view.settle();
+  assert.equal(view.state.analysis.value, null);
+  assert.equal(view.state.canAnalyze.value, true);
+  await view.state.runAnalysis(); await view.settle();
+  assert.equal(view.state.analysisError.value, 'Remote source access is off for this project.');
+  assert.equal(view.state.analysis.value, null);
+  consent = true;
+  await view.state.runAnalysis(); await view.settle();
+  assert.equal(view.state.analysisError.value, '');
+  assert.equal(view.state.analysis.value.root_cause, HYPOTHESIS.root_cause);
+  assert.deepEqual(Array.from(view.state.evidenceLabels.value), ['Sentry issue summary', 'Frame 1']);
+  await view.state.rate('helpful'); await view.settle();
+  assert.equal(view.state.analysis.value.rating, 'helpful');
+  assert.deepEqual(sent.find((s) => s.url.endsWith('/rating'))!.body, { rating: 'helpful' });
+  assert.equal(sent.filter((s) => s.method === 'POST' && s.url.endsWith('/analysis')).length, 2);
+});
+
+test('detail offers analysis only for Sentry check-ins', async () => {
+  const view = mountSetup('CheckInDetail.vue', { projectId: 'pizza', checkInId: 'ci_wed', now: NOW },
+    ({ url }) => url.endsWith('/analysis') ? reply({ analysis: null })
+      : reply({ ...DETAIL, check_in: { ...DETAIL.check_in, source: 'manual' } }));
+  await view.settle();
+  assert.equal(view.state.canAnalyze.value, false);
+  assert.equal(view.state.activityText({ actor: 'alice', action: 'analyzed', to_status: null }), 'alice asked for an AI analysis');
+});
