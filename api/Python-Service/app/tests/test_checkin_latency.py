@@ -51,3 +51,85 @@ def test_revisions_without_traffic_are_skipped_and_one_revision_compares_nothing
     not_ready = compare_routes("pizza", [{**REVISIONS[0], "state": "indexing"}, *REVISIONS[1:]],
                                lambda _p, rev: SUMMARIES[rev])
     assert not_ready["current_revision"] == REV_MID
+
+
+# ---- trend check-ins (spec 16-18; plan T24) ----------------------------------------------------------------------------
+
+import sqlite3  # noqa: E402
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+from checkins.latency import derive_latency  # noqa: E402
+from checkins.rules import parse_rule  # noqa: E402
+from checkins.store import CheckInStore  # noqa: E402
+
+ROUTE_RULE = parse_rule("id: slow\nname: Slow routes\nwhen: {event: route_p95_regression, min_increase_pct: 15}\n"
+                        "then: {severity: high, assign: [project_owner]}\nverify: {quiet_hours: 1}\n")
+ISSUE_ONLY = parse_rule("id: issues\nname: Issues\nwhen: {event: new_issue}\n")
+
+
+def _iso(hours_ago: float) -> str:
+    return (datetime.now(timezone.utc) - timedelta(hours=hours_ago)).isoformat()
+
+
+def _comparison(current_rev: str, created_hours_ago: float, p95: float, baseline_p95: float = 200.0) -> dict:
+    return {"current_revision": current_rev, "baseline_revision": REV_OLD, "current_revision_created_at": _iso(created_hours_ago),
+            "routes": [{"route_id": "route:GET /orders", "method": "GET", "route": "/orders", "current_p95_ms": p95,
+                        "baseline_p95_ms": baseline_p95, "increase_pct": round((p95 - baseline_p95) / baseline_p95 * 100, 1),
+                        "current_requests": 100, "baseline_requests": 100}]}
+
+
+def _mark_done(store: CheckInStore, check_in_id: str, hours_ago: float) -> None:
+    store.transition(check_in_id, "awaiting_verification", actor="amin")
+    with sqlite3.connect(store.path) as db:
+        db.execute("UPDATE check_ins SET done_at=? WHERE id=?", (_iso(hours_ago), check_in_id))
+
+
+def test_trend_checkin_opens_then_resolves_when_the_route_recovers(tmp_path):
+    store = CheckInStore(tmp_path / "checkins.sqlite")
+    store.set_default_owner("pizza", "sara")
+    opened = derive_latency("pizza", store, [ISSUE_ONLY, ROUTE_RULE], _comparison(REV_MID, 30, 240.0))
+    assert opened == {"created": 1, "updated": 0, "reopened": 0, "resolved": 0}
+    (check_in,) = store.list(project_id="pizza")
+    assert (check_in["fingerprint"], check_in["kind"], check_in["source"], check_in["severity"], check_in["owner_sub"],
+            check_in["rule_id"]) == ("route:route:GET /orders", "trend", "runtime", "high", "sara", "slow")
+    assert check_in["evidence"]["opened_baseline_p95_ms"] == 200.0 and "20.0%" in check_in["title"]
+    again = derive_latency("pizza", store, [ROUTE_RULE], _comparison(REV_MID, 30, 250.0))
+    assert again["updated"] == 1
+    kept = store.get(check_in["id"])["evidence"]
+    assert (kept["current_p95_ms"], kept["opened_baseline_p95_ms"]) == (250.0, 200.0)
+    _mark_done(store, check_in["id"], hours_ago=2)
+    # A newer revision: this route is back to 205 ms, within 5% of the 200 ms it had when the check-in opened.
+    recovered = derive_latency("pizza", store, [ROUTE_RULE], _comparison(REV_NEW, 1, 205.0, baseline_p95=250.0))
+    assert recovered["resolved"] == 1
+    assert store.get(check_in["id"])["status"] == "resolved"
+    assert store.activity(check_in["id"])[-1]["reason"] == "recovered"
+
+
+def test_still_slow_on_a_newer_revision_reopens(tmp_path):
+    store = CheckInStore(tmp_path / "checkins.sqlite")
+    derive_latency("pizza", store, [ROUTE_RULE], _comparison(REV_MID, 30, 240.0))
+    check_in = store.list(project_id="pizza")[0]
+    _mark_done(store, check_in["id"], hours_ago=10)
+    older = derive_latency("pizza", store, [ROUTE_RULE], _comparison(REV_MID, 30, 240.0))
+    assert older["reopened"] == 0, "the revision is older than the done mark"
+    # Newer revision, flat against its predecessor but still 20% over the opening baseline.
+    newer = derive_latency("pizza", store, [ROUTE_RULE], _comparison(REV_NEW, 1, 240.0, baseline_p95=240.0))
+    assert newer["reopened"] == 1
+    assert store.activity(check_in["id"])[-1]["reason"] == "verification_failed"
+
+
+def test_no_enabled_route_rule_changes_nothing_and_dismissed_stays(tmp_path):
+    store = CheckInStore(tmp_path / "checkins.sqlite")
+    assert derive_latency("pizza", store, [ISSUE_ONLY], _comparison(REV_MID, 30, 400.0))["created"] == 0
+    assert store.list(project_id="pizza") == []
+    derive_latency("pizza", store, [ROUTE_RULE], _comparison(REV_MID, 30, 400.0))
+    check_in = store.list(project_id="pizza")[0]
+    store.transition(check_in["id"], "dismissed", actor="amin", reason="noise")
+    derive_latency("pizza", store, [ROUTE_RULE], _comparison(REV_NEW, 1, 500.0))
+    assert store.get(check_in["id"])["status"] == "dismissed"
+
+
+def test_comparison_names_the_current_revision_creation_time():
+    revisions = [{**REVISIONS[0], "created_at": "2026-12-05T10:00:00+00:00"}, *REVISIONS[1:]]
+    result = compare_routes("pizza", revisions, lambda _p, rev: SUMMARIES[rev])
+    assert result["current_revision_created_at"] == "2026-12-05T10:00:00+00:00"
