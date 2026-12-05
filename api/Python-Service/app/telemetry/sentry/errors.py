@@ -82,4 +82,6 @@ def summarize(issue: dict[str, Any], event: dict[str, Any]) -> dict[str, Any]:
         "release": str(release.get("version") or "")[:200] or None,
         "release_commit": str(last_commit.get("id") or "")[:64] or None,
         "environment": str(tags.get("environment") or "")[:64] or None,
+        # Sentry's word for the issue's state, e.g. "regressed" (check-in rules, sentry storage ADR).
+        "substatus": str(issue.get("substatus") or "")[:32] or None,
     }

@@ -52,6 +52,8 @@ class SentryIssueStore:
                 symbol_id TEXT, count INTEGER NOT NULL, first_seen TEXT, last_seen TEXT, permalink TEXT,
                 release TEXT, environment TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (project_id, issue_id))""")
             db.execute("CREATE INDEX IF NOT EXISTS sentry_issues_revision ON sentry_issues(project_id, revision_id)")
+            if "substatus" not in {row[1] for row in db.execute("PRAGMA table_info(sentry_issues)")}:
+                db.execute("ALTER TABLE sentry_issues ADD COLUMN substatus TEXT")
             db.execute("""CREATE TABLE IF NOT EXISTS sentry_cursors (
                 project_id TEXT PRIMARY KEY, last_seen TEXT NOT NULL, updated_at TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS sentry_trace_cursors (
@@ -76,17 +78,18 @@ class SentryIssueStore:
         with self._connect() as db:
             db.execute("""INSERT INTO sentry_issues (project_id, issue_id, revision_id, release_unmatched,
                 exception_type, normalized_message, frames_json, symbol_id, count, first_seen, last_seen, permalink,
-                release, environment, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                release, environment, updated_at, substatus) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(project_id, issue_id) DO UPDATE SET revision_id=excluded.revision_id,
                 release_unmatched=excluded.release_unmatched, exception_type=excluded.exception_type,
                 normalized_message=excluded.normalized_message, frames_json=excluded.frames_json,
                 symbol_id=excluded.symbol_id, count=excluded.count, first_seen=excluded.first_seen,
                 last_seen=excluded.last_seen, permalink=excluded.permalink, release=excluded.release,
-                environment=excluded.environment, updated_at=excluded.updated_at""",
+                environment=excluded.environment, updated_at=excluded.updated_at, substatus=excluded.substatus""",
                        (project_id, summary["issue_id"], revision_id, int(release_unmatched),
                         summary["exception_type"], summary["normalized_message"], json.dumps(frames),
                         thrown_at(frames), summary["count"], summary["first_seen"], summary["last_seen"],
-                        summary["permalink"], summary["release"], summary["environment"], _now()))
+                        summary["permalink"], summary["release"], summary["environment"], _now(),
+                        summary.get("substatus")))
 
     def issues(self, project_id: str, *, revision_id: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
         sql, params = "SELECT * FROM sentry_issues WHERE project_id=?", [project_id]
