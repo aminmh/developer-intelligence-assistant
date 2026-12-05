@@ -44,6 +44,12 @@ def _symbol_collection(project_id: str, revision: dict[str, Any]) -> str:
     return "sym_" + Snapshot.from_row(project_id, revision).collection
 
 
+def _derive_checkins(project_id: str, issues: list[dict[str, Any]], store: Any) -> dict[str, int]:
+    from checkins.sentry import derive_from_sentry
+
+    return derive_from_sentry(project_id, issues, store)
+
+
 @dataclass
 class SyncDeps:
     """Seams for tests; production uses the defaults."""
@@ -59,10 +65,16 @@ class SyncDeps:
     routes: Callable[[str, dict[str, Any]], list[dict[str, Any]]] = _routes
     span_writer: Callable[[], Any] = _span_writer
     traces: bool = True
+    checkins: Any = None  # CheckInStore beside the issue store by default
+    derive_checkins: Callable[..., dict[str, int]] = _derive_checkins
 
     def __post_init__(self) -> None:
         if self.runs is None:
             self.runs = RunStore(self.issues.path.with_name("runs.sqlite"))
+        if self.checkins is None:
+            from checkins.store import CheckInStore
+
+            self.checkins = CheckInStore(self.issues.path.with_name("checkins.sqlite"))
         if self.registry is None:
             from telemetry.registry import default_registry
 
@@ -133,6 +145,16 @@ def run_sync(project_id: str, token: str, run_id: str, deps: SyncDeps) -> dict[s
     # Clause 19: the cursor moves only when the whole listing was read and stored.
     if status == "succeeded" and error_code is None and client.listing_complete and newest:
         deps.issues.set_cursor(project_id, newest)
+
+    # Check-ins follow a successful sync only; a failed sync changes none. Their errors never fail the sync.
+    if status == "succeeded":
+        stored_ids = set().union(*stored.values()) if stored else set()
+        try:
+            synced = [i for i in deps.issues.issues(project_id, limit=1000) if i["issue_id"] in stored_ids]
+            result["checkins"] = deps.derive_checkins(project_id, synced, deps.checkins)
+        except Exception:  # noqa: BLE001 — check-ins are refreshed on the next sync
+            logger.warning("sentry_checkins_failed project=%s", project_id, exc_info=True)
+            result["checkins_failed"] = True
 
     for revision_id in sorted(r for r in stored if r):
         revision = revisions[revision_id]
