@@ -79,3 +79,100 @@ export function mapDependabotAlerts(alerts: any[]): SourceEvent[] {
       };
     });
 }
+
+// ---- polling (spec 11, F1-F2) ------------------------------------------------------------------------------------------
+
+export type GitSource = { project_id: string; repository: string; branch: string; credential_id: string };
+export type PollReport = { project_id: string; status: 'posted' | 'not_github' | 'no_token' | 'failed'; skipped: string[] };
+export type GitHubCheckinPollerOptions = {
+  apiUrl: string;
+  internalSecret: string;
+  /** The project's Git token from the desktop helper, or null when it cannot be read. */
+  gitToken: (projectId: string, credentialId: string) => Promise<string | null>;
+  /** How often to poll every GitHub source; 0 disables the timer. Default 10 minutes. */
+  intervalMs?: number;
+  fetchImpl?: typeof fetch;
+};
+
+const GITHUB_API = 'https://api.github.com';
+const PAGE = 100;
+const POLL_USER = 'system:github-sync';
+const OWNER_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;  // github.com sources are stored as owner/name
+
+class SignalUnreadable extends Error {}
+
+export function createGitHubCheckinPoller(options: GitHubCheckinPollerOptions) {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const internal = (path: string, init: RequestInit = {}) => fetchImpl(`${options.apiUrl}${path}`, {
+    ...init,
+    headers: { 'X-Internal-Secret': options.internalSecret, 'X-User-Id': POLL_USER,
+      ...(init.body ? { 'Content-Type': 'application/json' } : {}) },
+  });
+  const github = async (token: string, path: string) => {
+    const response = await fetchImpl(`${GITHUB_API}${path}`, { headers: {
+      Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': 'developer-assistant-checkins' } });
+    if ([401, 403, 404].includes(response.status)) throw new SignalUnreadable(String(response.status));
+    if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
+    return response.json();
+  };
+
+  const pollSource = async (source: GitSource): Promise<PollReport> => {
+    if (!OWNER_NAME.test(source.repository)) return { project_id: source.project_id, status: 'not_github', skipped: [] };
+    const token = await options.gitToken(source.project_id, source.credential_id).catch(() => null);
+    if (!token) return { project_id: source.project_id, status: 'no_token', skipped: [] };
+    const repo = source.repository.split('/').map(encodeURIComponent).join('/');
+    const events: SourceEvent[] = [];
+    const complete: string[] = [];
+    const skipped: string[] = [];
+    const signals: Array<[SourceEvent['type'], () => Promise<void>]> = [
+      ['ci_failed', async () => {
+        const data = await github(token, `/repos/${repo}/actions/runs?branch=${encodeURIComponent(source.branch)}&per_page=50`);
+        events.push(...mapWorkflowRuns(Array.isArray(data?.workflow_runs) ? data.workflow_runs : [], source.branch));
+      }],
+      ['stale_pull_request', async () => {
+        const pulls = await github(token, `/repos/${repo}/pulls?state=open&per_page=${PAGE}`);
+        const list = Array.isArray(pulls) ? pulls : [];
+        events.push(...mapPullRequests(list));
+        if (list.length < PAGE) complete.push('stale_pull_request');  // a full page may hide more: never "complete"
+      }],
+      ['dependabot_alert', async () => {
+        const alerts = await github(token, `/repos/${repo}/dependabot/alerts?state=open&per_page=${PAGE}`);
+        const list = Array.isArray(alerts) ? alerts : [];
+        events.push(...mapDependabotAlerts(list));
+        if (list.length < PAGE) complete.push('dependabot_alert');
+      }],
+    ];
+    for (const [type, read] of signals) {
+      try { await read(); } catch { skipped.push(type); }  // F1: an unreadable signal is skipped and reported
+    }
+    const posted = await internal(`/checkins/projects/${encodeURIComponent(source.project_id)}/events`, {
+      method: 'POST', body: JSON.stringify({ source: 'github', events: events.slice(0, 200), complete_types: complete }) });
+    return { project_id: source.project_id, status: posted.ok ? 'posted' : 'failed', skipped };
+  };
+
+  const pollOnce = async (): Promise<PollReport[]> => {
+    const listed = await internal('/telemetry/git/sources');
+    if (!listed.ok) return [];
+    const { sources = [] } = await listed.json().catch(() => ({})) as { sources?: GitSource[] };
+    const reports: PollReport[] = [];
+    for (const source of sources) {
+      // F2: a stopped helper, missing token or unreachable GitHub only skips this source until the next round.
+      reports.push(await pollSource(source).catch(() => ({ project_id: source.project_id, status: 'failed' as const, skipped: [] })));
+    }
+    return reports;
+  };
+
+  let running = false;
+  const tick = async () => {
+    if (running) return;
+    running = true;
+    try { await pollOnce(); } catch { /* API unavailable: try again next round */ } finally { running = false; }
+  };
+  const interval = options.intervalMs ?? 10 * 60_000;
+  if (interval > 0) {
+    setTimeout(() => void tick(), 75_000).unref?.();
+    setInterval(() => void tick(), interval).unref?.();
+  }
+  return { pollOnce };
+}

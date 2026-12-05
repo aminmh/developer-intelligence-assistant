@@ -13,6 +13,7 @@ import { registerDataAdminRoutes } from './src/server/dataAdminRoutes';
 import { createCredentialHelper, registerCodeQualityRoutes } from './src/server/codeQualityRoutes';
 import { registerSentryRoutes } from './src/server/sentryRoutes';
 import { registerCheckInRoutes } from './src/server/checkinRoutes';
+import { createGitHubCheckinPoller } from './src/server/githubCheckins';
 import { registerWorkingTreeGrants, registerWorkingTreeUpload, type WorkingTreeDependencies } from './src/server/workingTreeRoutes';
 import { registerSchemaDraftRoutes } from './src/server/schemaDraftRoutes';
 import { registerRuntimeSchemaRoutes } from './src/server/runtimeSchemaRoutes';
@@ -659,6 +660,14 @@ async function startServer() {
     webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000',
     gitToken: (projectId, credentialId) => codeQuality.gitToken(projectId, credentialId).catch(() => null),
   }).start(Number(process.env.RELEASE_STATUS_INTERVAL_MS ?? 60_000));
+  // GitHub CI failures, stale pull requests and Dependabot alerts become check-in events
+  // (.archcore/check-in-calendar/check-in-source-events.spec.md); 0 disables the 10-minute poll.
+  createGitHubCheckinPoller({
+    apiUrl: PYTHON_API_URL,
+    internalSecret: INTERNAL_SECRET,
+    gitToken: (projectId, credentialId) => codeQuality.gitToken(projectId, credentialId).catch(() => null),
+    intervalMs: Number(process.env.CHECKIN_GITHUB_POLL_MS ?? 10 * 60_000),
+  });
 
   registerSentryRoutes(app, {
     apiUrl: PYTHON_API_URL,
