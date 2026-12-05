@@ -13,6 +13,7 @@ import logging
 from typing import Any, Callable
 
 from regression.model import NOT_COVERED, new_report
+from regression.provenance import build as build_provenance
 from regression.roles import assign_roles
 from regression.store import RegressionStore
 
@@ -61,9 +62,41 @@ def _ready(registry: Any, project_id: str, revision_id: str, role: str) -> dict[
     return row
 
 
+def is_working_tree(row: dict[str, Any]) -> bool:
+    return row.get("source_kind") == "working_tree" or row.get("dirty") is True
+
+
+def default_base(project_id: Any, candidate_revision_id: Any, registry: Any = None) -> str:
+    """The base a candidate is compared with when none is named (agent-change-verification clause 2).
+
+    A working tree compares with the ready revision of the commit it started from; a commit with its
+    parent revision. Raises ``RegressionUnavailable`` with ``base_unknown`` when neither is ready.
+    """
+    if not isinstance(project_id, str) or not project_id:
+        raise RegressionRequestError("project_id is required.")
+    if not isinstance(candidate_revision_id, str) or not candidate_revision_id:
+        raise RegressionRequestError("candidate_revision_id is required.")
+    registry = registry or _registry()
+    candidate = _ready(registry, project_id, candidate_revision_id, "candidate")
+    base: dict[str, Any] | None = None
+    if is_working_tree(candidate):
+        commit = candidate.get("base_commit_sha") or candidate.get("commit_sha")
+        if isinstance(commit, str) and commit and not commit.startswith(("wt_", "upload_")):
+            base = registry.get(project_id, commit)
+    elif candidate.get("parent_revision_id"):
+        base = registry.get_by_revision_id(project_id, candidate["parent_revision_id"])
+    if not base or base.get("state") != "ready" or not base.get("revision_id") or is_working_tree(base):
+        raise RegressionUnavailable("base_unknown: no ready base revision is recorded for this candidate; name a base.")
+    return base["revision_id"]
+
+
 def resolve_pair(project_id: Any, base_revision_id: Any, candidate_revision_id: Any,
                  registry: Any = None) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Both revision rows, ready and of this project; raises before any graph read."""
+    """Both revision rows, ready and of this project; raises before any graph read.
+
+    The candidate may be a working tree; the base never is
+    (@.archcore/regression/working-trees-are-verification-candidates.adr.md).
+    """
     for name, value in (("project_id", project_id), ("base_revision_id", base_revision_id),
                         ("candidate_revision_id", candidate_revision_id)):
         if not isinstance(value, str) or not value:
@@ -71,8 +104,10 @@ def resolve_pair(project_id: Any, base_revision_id: Any, candidate_revision_id: 
     if base_revision_id == candidate_revision_id:
         raise RegressionRequestError("Choose two different revisions.")
     registry = registry or _registry()
-    return (_ready(registry, project_id, base_revision_id, "base"),
-            _ready(registry, project_id, candidate_revision_id, "candidate"))
+    base = _ready(registry, project_id, base_revision_id, "base")
+    if is_working_tree(base):
+        raise RegressionRequestError("A working tree cannot be the base; choose a committed revision.")
+    return base, _ready(registry, project_id, candidate_revision_id, "candidate")
 
 
 def create_check(project_id: Any, base_revision_id: Any, candidate_revision_id: Any, *,
@@ -187,7 +222,7 @@ def _revision_evidence(project_id: str, revision: Any) -> tuple[dict[Any, Any], 
         names = [info.filename for info in bundle.infolist() if not info.is_dir()]
     with archive_context(archive, names) as context:
         collections = collect_capabilities(context, {Capability.TEST_CONVENTIONS, Capability.RUN_HINTS,
-                                                     Capability.CODE_ROLES})
+                                                     Capability.CODE_ROLES, Capability.MODULE_BOUNDARIES})
         files = {name: text for name in NEUTRAL_FILES if (text := context.read_text(name)) is not None}
         prefix = getattr(context, "root_prefix", "")
     return collections, files, prefix
@@ -275,6 +310,37 @@ def _records(collections: dict[Any, Any], capability: str) -> list[Any]:
     return getattr(collections.get(Capability(capability)), "records", []) or []
 
 
+def _structure_evidence(project_id: str, report: dict[str, Any], base_row: dict[str, Any], candidate_row: dict[str, Any],
+                        collections: dict[Any, Any], prefix: str, rules: list[dict[str, Any]],
+                        structure: Callable[..., dict[str, Any]] | None) -> None:
+    """Module dependency diff, boundary findings and new runtime packages
+    (@.archcore/regression/dependency-and-boundary-diff.spec.md)."""
+    from regression.structure_diff import structure as default_structure
+
+    report["new_packages"] = [{key: row.get(key) for key in ("name", "to", "ecosystem")}
+                              for row in report.get("package_changes") or []
+                              if row.get("change") == "added" and not row.get("dev")]
+    try:
+        result = (structure or default_structure)(
+            project_id, base_row, candidate_row, modules=_records(collections, "module_boundaries"),
+            roles=_records(collections, "code_roles"), prefix=prefix, rules=rules)
+    except Exception as exc:  # noqa: BLE001 — the rest of the report stands; the gap is stated
+        logger.warning("regression_structure_failed error_type=%s", type(exc).__name__)
+        result = {"state": "unavailable", "reason": "The module dependency diff could not run."}
+    if result.get("state") != "done":
+        report["module_edges"] = None
+        report["boundary_findings"] = []
+        report["partial"].append({"capability": "module_dependencies", "status": "unavailable",
+                                  "affects": "new module dependencies and boundary rules are not checked",
+                                  "reasons": [result.get("reason") or "unknown"]})
+        return
+    report["module_edges"] = result["module_edges"]
+    report["boundary_findings"] = result["boundary_findings"]
+    report["boundary_rules"] = result.get("rules", [])
+    if (report.get("impact") or {}).get("truncated"):
+        report["notes"].append("The impact walk was truncated; the module dependency diff still compares every edge.")
+
+
 def finish_static(report: dict[str, Any], collections: dict[Any, Any], files: dict[str, str]) -> None:
     """Coverage, partial evidence, tier and checklist once symbols carry verdicts (clauses 6-9)."""
     from agent.core.capability import Capability
@@ -295,6 +361,7 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
                evidence: Callable[[str, Any], tuple[dict[Any, Any], dict[str, str]]] = _revision_evidence,
                upgrades: Callable[[str, Any, Any], list[dict[str, Any]]] = _package_upgrades,
                rule_scan: Callable[[str, Any, Any, str | None], dict[str, Any]] | None = None,
+               structure: Callable[..., dict[str, Any]] | None = None,
                ) -> dict[str, Any]:
     """Run the static part of a check and save the report."""
     store = store or RegressionStore()
@@ -302,7 +369,7 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
     base_id, candidate_id = check["base_revision_id"], check["candidate_revision_id"]
     store.save(project_id, check_id, state="running")
     try:
-        resolve_pair(project_id, base_id, candidate_id, registry)
+        base_row, candidate_row = resolve_pair(project_id, base_id, candidate_id, registry)
         report = new_report(check_id, project_id, base_id, candidate_id)
         static_evidence(project_id, base_id, candidate_id, report, impact=impact)
         report["contract_changes"] = contract_changes(project_id, base_id, candidate_id, contracts)
@@ -330,6 +397,9 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
             logger.warning("regression_rule_scan_failed error_type=%s", type(exc).__name__)
             report["static_rule_changes"] = {"state": "unavailable", "reason": "The Semgrep diff scan could not run."}
         finish_static(report, collections, files)
+        _structure_evidence(project_id, report, base_row, candidate_row, collections, prefix,
+                            store.boundary_rules(project_id)["rules"], structure)
+        report["provenance"] = build_provenance(project_id, report, base_row, candidate_row, collections)
     except (RegressionRequestError, RegressionUnavailable) as exc:
         return store.save(project_id, check_id, state="failed", error=str(exc))
     except Exception as exc:  # noqa: BLE001 — impact errors map to a failed check, not a crash

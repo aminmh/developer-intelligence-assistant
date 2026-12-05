@@ -1,14 +1,18 @@
 /**
- * IDE extension API: contract change notifications for front-end developers.
- * Spec: .archcore/frontend-assist/contract-change-notifications.spec.md
- * Decision: .archcore/frontend-assist/ide-tokens-are-personal-read-only-bearer-tokens.adr.md
+ * IDE extension API: contract change notifications for front-end developers, and agent change
+ * verification for coding agents (the MCP server in ide/mcp).
+ * Specs: .archcore/frontend-assist/contract-change-notifications.spec.md,
+ *        .archcore/regression/agent-change-verification.spec.md
+ * Decisions: .archcore/frontend-assist/ide-tokens-are-personal-read-only-bearer-tokens.adr.md,
+ *            .archcore/regression/coding-agents-verify-changes-through-mcp-over-ide-tokens.adr.md
  *
  * - `/api/ide/*` has no browser session. It authenticates with a personal IDE token
  *   (`Authorization: Bearer ide_…`) and acts as the token's owner, re-checking project access on
  *   every request, so removing a membership stops the IDE at once.
- * - An IDE token reads (events, impact, generated code) and acknowledges events for its owner. A personal
- *   token of a project operator may also preview an uncommitted contract edit and share it as a draft alert;
- *   it never changes a contract.
+ * - An IDE token reads (events, impact, generated code, impact predictions, verifications) and acknowledges
+ *   events for its owner. A personal token of a project operator may also preview an uncommitted contract
+ *   edit and share it as a draft alert, and start an agent change verification and upload its JUnit test
+ *   results; it never changes a contract. Teammate tokens do neither.
  * - A project CI token reads only the release gate and project matching, and records the deployed commit
  *   (.archcore/release/projects-have-ci-tokens-that-never-accept.adr.md). It never accepts findings.
  * - `/api/ide-tokens` lets a signed-in user create, list, and revoke their own tokens.
@@ -45,6 +49,10 @@ const EVENT_ID = /^ce_[0-9a-f]{32}$/;
 const SOURCE_ID = /^cs_[0-9a-f]{32}$/;
 const VERSION_ID = /^cv_[0-9a-f]{32}$/;
 const TOKEN_ID = /^[0-9a-f]{24}$/;
+const VERIFICATION_ID = /^ver_[0-9a-f]{32}$/;
+const REVISION_ID = /^rev_[0-9a-f]{32}$/;
+/** A verification candidate: a revision id, the newest synced working tree, or a commit SHA. */
+const CANDIDATE = /^(?:rev_[0-9a-f]{32}|working_tree|[0-9a-f]{40}|[0-9a-f]{64})$/;
 /** The only /api/ide routes a CI token may call (paths relative to /api/ide). */
 const CI_ROUTES: Array<[string, RegExp]> = [
   ['GET', /^\/projects\/match$/],
@@ -53,6 +61,7 @@ const CI_ROUTES: Array<[string, RegExp]> = [
 ];
 export const MAX_STREAM_PROJECTS = 20;
 export const MAX_DRAFT_BYTES = 2 * 1024 * 1024;
+export const MAX_JUNIT_BYTES = 5 * 1024 * 1024;
 
 /** A git remote URL → GitHub `owner/name`, the form project Git sources are stored in; null otherwise. */
 export function githubRepository(remote: string): string | null {
@@ -280,6 +289,85 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     }
     const { response, data } = await python(`/contracts/projects/${encodeURIComponent(projectId!)}/events/${eventId}/contract-patch`,
       { method: 'POST' }, 180_000);
+    return res.status(response.status).json(data);
+  }));
+
+  // --- agent change verification (.archcore/regression/agent-change-verification.spec.md) -------------
+  // Starting one spends model budget and reads the owner's working tree, so it needs a personal token of a
+  // project operator (clause 21); reading one needs project access only.
+  const intentOf = (value: unknown) => (value && typeof value === 'object' && !Array.isArray(value) ? value : undefined);
+  app.post('/api/ide/projects/:projectId/verifications', guard('The change could not be verified.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const user = userOf(res);
+    if (user.issued_by || !deps.canOperateProject(user, projectId)) {
+      return res.status(403).json({ detail: 'Verifying changes needs operator access with a personal IDE token.' });
+    }
+    const candidate = req.body?.candidate ?? 'working_tree';
+    const base = req.body?.base_revision_id;
+    if (typeof candidate !== 'string' || !CANDIDATE.test(candidate)) {
+      return res.status(400).json({ detail: 'candidate must be a revision id, "working_tree" or a commit SHA.' });
+    }
+    if (base !== undefined && (typeof base !== 'string' || !REVISION_ID.test(base))) {
+      return res.status(400).json({ detail: 'base_revision_id must be a revision id.' });
+    }
+    const { response, data } = await python(`/projects/${encodeURIComponent(projectId)}/verifications`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-User-Id': user.sub },
+      body: JSON.stringify({ candidate_revision_id: candidate, base_revision_id: base, intent: intentOf(req.body?.intent) }),
+    }, 60_000);
+    const body = data && typeof data.detail === 'object' && data.detail ? data.detail : data;
+    return res.status(response.status).json(body);
+  }));
+
+  app.get('/api/ide/projects/:projectId/verifications/:verificationId', guard('The verification is unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    if (!VERIFICATION_ID.test(req.params.verificationId || '')) return res.status(400).json({ detail: 'Invalid verification.' });
+    const { response, data } = await python(
+      `/projects/${encodeURIComponent(projectId)}/verifications/${req.params.verificationId}`,
+      { headers: { 'X-User-Id': userOf(res).sub } });
+    return res.status(response.status).json(data);
+  }));
+
+  // Test results the agent or CI ran: JUnit XML bound to the verification's candidate (clause 14).
+  app.post('/api/ide/projects/:projectId/verifications/:verificationId/test-results', guard('The test results could not be stored.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const user = userOf(res);
+    if (user.issued_by || !deps.canOperateProject(user, projectId)) {
+      return res.status(403).json({ detail: 'Uploading test results needs operator access with a personal IDE token.' });
+    }
+    if (!VERIFICATION_ID.test(req.params.verificationId || '')) return res.status(400).json({ detail: 'Invalid verification.' });
+    const junit = req.body?.junit_xml;
+    if (typeof junit !== 'string' || !junit.trim()) return res.status(400).json({ detail: 'junit_xml is required.' });
+    if (Buffer.byteLength(junit) > MAX_JUNIT_BYTES) return res.status(413).json({ detail: 'The JUnit XML exceeds the 5 MB limit.' });
+    const { response, data } = await python(
+      `/projects/${encodeURIComponent(projectId)}/verifications/${req.params.verificationId}/test-results`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-User-Id': user.sub }, body: JSON.stringify({ junit_xml: junit }) },
+      60_000);
+    return res.status(response.status).json(data);
+  }));
+
+  // A prediction before the change: what depends on the symbols or files the agent plans to touch (clause 12).
+  // It reads the graph only, so any reader of the project may ask.
+  const names = (value: unknown, max: number) => (Array.isArray(value) && value.length <= max
+    && value.every((item) => typeof item === 'string' && item.trim() && item.length <= 500) ? value as string[] : undefined);
+  app.post('/api/ide/projects/:projectId/impact-predictions', guard('The impact could not be predicted.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const revision = req.body?.revision;
+    if (revision !== undefined && (typeof revision !== 'string' || !CANDIDATE.test(revision))) {
+      return res.status(400).json({ detail: 'revision must be a revision id, "working_tree" or a commit SHA.' });
+    }
+    const symbols = req.body?.symbols === undefined ? undefined : names(req.body.symbols, 50);
+    const paths = req.body?.paths === undefined ? undefined : names(req.body.paths, 200);
+    if ((req.body?.symbols !== undefined && !symbols) || (req.body?.paths !== undefined && !paths) || (!symbols && !paths)) {
+      return res.status(400).json({ detail: 'Name up to 50 symbols and/or up to 200 paths you plan to change.' });
+    }
+    const { response, data } = await python(`/projects/${encodeURIComponent(projectId)}/impact-predictions`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-User-Id': userOf(res).sub },
+      body: JSON.stringify({ revision, symbols, paths }),
+    }, 90_000);
     return res.status(response.status).json(data);
   }));
 

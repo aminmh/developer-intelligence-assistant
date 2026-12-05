@@ -36,6 +36,8 @@ class Capability(str, Enum):
     CHARACTERIZATION_TESTS = "characterization_tests"
     # Which files hold test, migration or generated code (@.archcore/regression/regression-verdicts-cover-production-code-only.adr.md).
     CODE_ROLES = "code_roles"
+    # Which folders form which module and layer (@.archcore/regression/dependency-and-boundary-diff.spec.md).
+    MODULE_BOUNDARIES = "module_boundaries"
     # Knowledge layer (@.archcore/knowledge-layer/framework-knowledge-layer.spec.md).
     INSTALLED_PACKAGES = "installed_packages"
     DOC_SOURCES = "doc_sources"

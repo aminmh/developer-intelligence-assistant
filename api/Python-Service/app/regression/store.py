@@ -66,6 +66,24 @@ class RegressionStore:
                 target_id TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL, finished_at TEXT,
                 error TEXT, summary_json TEXT NOT NULL)""")
             db.execute("CREATE INDEX IF NOT EXISTS regression_runs_check ON regression_runs(check_id, created_at DESC)")
+            # Agent verifications store only their inputs; the verdict is computed on every read
+            # (@.archcore/regression/agent-change-verification.spec.md clause 19).
+            db.execute("""CREATE TABLE IF NOT EXISTS regression_verifications (
+                verification_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, check_id TEXT NOT NULL,
+                base_revision_id TEXT NOT NULL, candidate_revision_id TEXT NOT NULL, intent_json TEXT NOT NULL,
+                created_by TEXT, created_at TEXT NOT NULL)""")
+            db.execute("CREATE INDEX IF NOT EXISTS regression_verifications_project "
+                       "ON regression_verifications(project_id, created_at DESC)")
+            db.execute("""CREATE TABLE IF NOT EXISTS regression_predictions (
+                prediction_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, revision_id TEXT NOT NULL,
+                prediction_json TEXT NOT NULL, created_by TEXT, created_at TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS regression_test_results (
+                upload_id TEXT PRIMARY KEY, verification_id TEXT NOT NULL, project_id TEXT NOT NULL,
+                candidate_json TEXT NOT NULL, results_json TEXT NOT NULL, uploaded_by TEXT, uploaded_at TEXT NOT NULL)""")
+            db.execute("CREATE INDEX IF NOT EXISTS regression_test_results_verification "
+                       "ON regression_test_results(verification_id, uploaded_at DESC)")
+            db.execute("""CREATE TABLE IF NOT EXISTS regression_boundary_rules (
+                project_id TEXT PRIMARY KEY, rules_json TEXT NOT NULL, updated_by TEXT, updated_at TEXT NOT NULL)""")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=30)
@@ -78,6 +96,30 @@ class RegressionStore:
                 "base_revision_id": row["base_revision_id"], "candidate_revision_id": row["candidate_revision_id"],
                 "created_by": row["created_by"], "created_at": row["created_at"], "updated_at": row["updated_at"],
                 "state": row["state"], "error": row["error"], "report": json.loads(row["report_json"])}
+
+    # --- agent verifications ----------------------------------------------------------------------------
+
+    def create_verification(self, project_id: str, check_id: str, base_revision_id: str,
+                            candidate_revision_id: str, intent: dict[str, Any],
+                            created_by: str | None = None) -> dict[str, Any]:
+        verification_id = "ver_" + uuid4().hex
+        with self._connect() as db:
+            db.execute("""INSERT INTO regression_verifications (verification_id, project_id, check_id,
+                base_revision_id, candidate_revision_id, intent_json, created_by, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                       (verification_id, project_id, check_id, base_revision_id, candidate_revision_id,
+                        json.dumps(intent, sort_keys=True), created_by, _now()))
+        return self.get_verification(project_id, verification_id)
+
+    def get_verification(self, project_id: str, verification_id: str) -> dict[str, Any]:
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM regression_verifications WHERE verification_id=? AND project_id=?",
+                             (verification_id, project_id)).fetchone()
+        if row is None:
+            raise CheckNotFound(f"Verification {verification_id} does not exist for the project.")
+        return {key: row[key] for key in ("verification_id", "project_id", "check_id", "base_revision_id",
+                                          "candidate_revision_id", "created_by", "created_at")} | {
+            "intent": json.loads(row["intent_json"])}
 
     def create(self, project_id: str, base_revision_id: str, candidate_revision_id: str,
                created_by: str | None = None, check_id: str | None = None) -> dict[str, Any]:
@@ -99,6 +141,80 @@ class RegressionStore:
         if row is None:
             raise CheckNotFound(f"Regression check {check_id} does not exist for the project.")
         return self._row(row)
+
+    # --- impact predictions and uploaded test results --------------------------------------------------
+
+    def create_prediction(self, project_id: str, revision_id: str, prediction: dict[str, Any],
+                          created_by: str | None = None) -> dict[str, Any]:
+        prediction_id = "prd_" + uuid4().hex
+        with self._connect() as db:
+            db.execute("""INSERT INTO regression_predictions (prediction_id, project_id, revision_id, prediction_json,
+                created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)""",
+                       (prediction_id, project_id, revision_id, json.dumps(prediction), created_by, _now()))
+        return self.get_prediction(project_id, prediction_id)
+
+    def get_prediction(self, project_id: str, prediction_id: str) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM regression_predictions WHERE prediction_id=? AND project_id=?",
+                             (prediction_id, project_id)).fetchone()
+        if row is None:
+            return None
+        return {"prediction_id": row["prediction_id"], "project_id": row["project_id"],
+                "revision_id": row["revision_id"], "created_by": row["created_by"], "created_at": row["created_at"],
+                **json.loads(row["prediction_json"])}
+
+    def add_test_results(self, project_id: str, verification_id: str, candidate: dict[str, Any],
+                         results: dict[str, Any], uploaded_by: str | None) -> dict[str, Any]:
+        upload_id = "tr_" + uuid4().hex
+        uploaded_at = _now()
+        with self._connect() as db:
+            db.execute("""INSERT INTO regression_test_results (upload_id, verification_id, project_id, candidate_json,
+                results_json, uploaded_by, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                       (upload_id, verification_id, project_id, json.dumps(candidate), json.dumps(results),
+                        uploaded_by, uploaded_at))
+        return {"upload_id": upload_id, "uploaded_by": uploaded_by, "uploaded_at": uploaded_at,
+                "candidate": candidate, **results}
+
+    def latest_test_results(self, project_id: str, verification_id: str) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute("""SELECT * FROM regression_test_results WHERE verification_id=? AND project_id=?
+                                ORDER BY uploaded_at DESC LIMIT 1""", (verification_id, project_id)).fetchone()
+        if row is None:
+            return None
+        return {"upload_id": row["upload_id"], "uploaded_by": row["uploaded_by"], "uploaded_at": row["uploaded_at"],
+                "candidate": json.loads(row["candidate_json"]), **json.loads(row["results_json"])}
+
+    # --- boundary rules (@.archcore/regression/dependency-and-boundary-diff.spec.md) ---------------------
+
+    def boundary_rules(self, project_id: str) -> dict[str, Any]:
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM regression_boundary_rules WHERE project_id=?", (project_id,)).fetchone()
+        if row is None:
+            return {"project_id": project_id, "rules": [], "updated_by": None, "updated_at": None}
+        return {"project_id": project_id, "rules": json.loads(row["rules_json"]), "updated_by": row["updated_by"],
+                "updated_at": row["updated_at"]}
+
+    def put_boundary_rules(self, project_id: str, rules: Any, updated_by: str | None) -> dict[str, Any]:
+        """Validate and store a project's rules; changed rules get a new version (clause 13)."""
+        from regression.boundaries import validate
+
+        validated = validate(rules, self.boundary_rules(project_id)["rules"])
+        with self._connect() as db:
+            db.execute("""INSERT INTO regression_boundary_rules (project_id, rules_json, updated_by, updated_at)
+                VALUES (?, ?, ?, ?) ON CONFLICT(project_id) DO UPDATE SET rules_json=excluded.rules_json,
+                updated_by=excluded.updated_by, updated_at=excluded.updated_at""",
+                       (project_id, json.dumps(validated), updated_by, _now()))
+        return self.boundary_rules(project_id)
+
+    def find_pair(self, project_id: str, base_revision_id: str, candidate_revision_id: str) -> dict[str, Any] | None:
+        """The pair's newest finished check, else its pending or running one; reads one report only."""
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT check_id FROM regression_checks WHERE project_id=? AND base_revision_id=?
+                   AND candidate_revision_id=? AND state IN ('done', 'pending', 'running')
+                   ORDER BY state='done' DESC, created_at DESC LIMIT 1""",
+                (project_id, base_revision_id, candidate_revision_id)).fetchone()
+        return self.get(project_id, row["check_id"]) if row else None
 
     def list(self, project_id: str, limit: int = 50) -> list[dict[str, Any]]:
         with self._connect() as db:

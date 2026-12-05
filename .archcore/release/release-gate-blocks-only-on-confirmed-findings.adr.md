@@ -12,7 +12,7 @@ A pipeline needs one answer before it deploys a commit: may this candidate repla
 
 ## Decision
 
-Adopted a release gate in the Python service (@api/Python-Service/app/release/ [assumption: new]) that computes `pass`, `conditional`, `block` or `incomplete` from a regression check between the environment's deployed commit and the candidate, blocks only on deterministic evidence (breaking contract diffs and introduced Semgrep findings of blocking severity), and leaves enforcement to the caller's CI job.
+Adopted a release gate in the Python service (@api/Python-Service/app/release/ [assumption: new]) that computes `pass`, `conditional`, `block` or `incomplete` from a regression check between the environment's deployed commit and the candidate, blocks only on deterministic evidence (breaking contract diffs, introduced Semgrep findings of blocking severity, and, since 2026-12-05, new module dependencies that break a boundary rule of severity `error`), and leaves enforcement to the caller's CI job.
 
 ## Alternatives Considered
 
@@ -27,7 +27,7 @@ Adopted a release gate in the Python service (@api/Python-Service/app/release/ [
 - Missing evidence (no deployed baseline, candidate not indexed, impact coverage unavailable) yields `incomplete`, never `pass`.
 - Replay differences and `risky` contract changes need an operator's recorded acceptance before the gate passes; model judgments and Sentry history stay advisory.
 - The gate covers one project and one environment; a release spanning several projects needs one gate call per project until the organization platform exists.
-- [expected] False blocks stay rare because only two deterministic sources can block.
+- [expected] False blocks stay rare because only three deterministic sources can block. The third, boundary rules, is written by the project's own operators (@.archcore/regression/dependency-and-boundary-diff.spec.md).
 - [expected] Some real regressions pass the gate when they show only in model judgment or runtime history.
 
 ## Superseded when

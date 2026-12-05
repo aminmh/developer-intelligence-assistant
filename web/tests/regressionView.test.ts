@@ -29,6 +29,8 @@ test('attention items open their tab with a search that finds the row', () => {
   assert.deepEqual(attentionTarget(item), { tab: 'rules', query: 'src/Pay.php' });
   assert.deepEqual(attentionTarget({ ...item, section: 'other_requests', query: '/legacy' }), { tab: 'replay', query: '/legacy' });
   assert.equal(attentionTarget({ ...item, section: 'contract', query: 'POST /pay' }).query, '');
+  assert.deepEqual(attentionTarget({ ...item, kind: 'boundary_violation', section: 'dependencies', query: 'src/Controller' }),
+    { tab: 'packages', query: 'src/Controller' });
 });
 
 test('the review sentence states coverage and why it stopped', () => {

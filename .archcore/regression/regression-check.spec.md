@@ -1,6 +1,6 @@
 ---
 title: "Regression Check Between a Base and a Candidate Revision"
-status: draft
+status: accepted
 tags:
   - "api"
   - "code-quality"

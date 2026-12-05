@@ -62,6 +62,8 @@ def _run_static(project_id, check_id, **kwargs):
     kwargs.setdefault("reviewer", lambda *_: {"reviewed": 0})
     kwargs.setdefault("evidence", lambda *_: ({}, {}))
     kwargs.setdefault("upgrades", lambda *_: [])
+    kwargs.setdefault("structure", lambda *_a, **_k: {"state": "done", "boundary_findings": [], "rules": [],
+                                                      "module_edges": {"added": [], "removed": [], "counts": {}}})
     return run_static(project_id, check_id, **kwargs)
 
 
@@ -818,3 +820,161 @@ def test_rows_paged_and_filtered_over_http(client):
     assert http_client.get(f"{base}/rows", headers=HEADERS, params={"section": "routes", "limit": 500}).status_code == 422
     assert http_client.get(f"/projects/pizza/regression-checks/rc_missing/rows", headers=HEADERS,
                            params={"section": "routes"}).status_code == 404
+
+
+# --- Verification T1: working-tree candidates (agent-change-verification 1-2, F1-F2) -------------------
+
+class _LineageRegistry:
+    """Rows by revision id and by commit, with working-tree lineage like the snapshot registry."""
+
+    def __init__(self):
+        self.rows = {
+            "rev_base": {**READY, "revision_id": "rev_base", "commit_sha": "a" * 40, "source_kind": "git"},
+            "rev_child": {**READY, "revision_id": "rev_child", "commit_sha": "b" * 40, "source_kind": "git",
+                          "parent_revision_id": "rev_base"},
+            "rev_wt": {**READY, "revision_id": "rev_wt", "commit_sha": "a" * 40, "source_kind": "working_tree",
+                       "base_commit_sha": "a" * 40, "dirty": True},
+            "rev_wt_orphan": {**READY, "revision_id": "rev_wt_orphan", "commit_sha": "c" * 40,
+                              "source_kind": "working_tree", "base_commit_sha": "c" * 40},
+            "rev_lonely": {**READY, "revision_id": "rev_lonely", "commit_sha": "d" * 40, "source_kind": "git"},
+        }
+
+    def get_by_revision_id(self, project_id, revision_id):
+        row = self.rows.get(revision_id) if project_id == "pizza" else None
+        return dict(row) if row else None
+
+    def get(self, project_id, commit_sha):
+        for row in self.rows.values():
+            if row["commit_sha"] == commit_sha and row.get("source_kind") == "git":
+                return dict(row)
+        return {"state": "awaiting_source", "commit_sha": commit_sha}
+
+
+def test_working_tree_candidate_accepted_and_never_a_base():
+    registry = _LineageRegistry()
+    base, candidate = service.resolve_pair("pizza", "rev_base", "rev_wt", registry)
+    assert base["revision_id"] == "rev_base" and candidate["source_kind"] == "working_tree"
+    with pytest.raises(RegressionRequestError, match="working tree cannot be the base"):
+        service.resolve_pair("pizza", "rev_wt", "rev_child", registry)
+
+
+def test_working_tree_candidate_default_base_follows_lineage():
+    registry = _LineageRegistry()
+    assert service.default_base("pizza", "rev_wt", registry) == "rev_base"  # the commit it started from
+    assert service.default_base("pizza", "rev_child", registry) == "rev_base"  # a commit's parent revision
+    for orphan in ("rev_wt_orphan", "rev_lonely"):  # base commit never indexed / no parent
+        with pytest.raises(RegressionUnavailable, match="base_unknown"):
+            service.default_base("pizza", orphan, registry)
+    with pytest.raises(RegressionUnavailable):
+        service.default_base("other", "rev_wt", registry)  # another project's revision is never found
+
+
+def test_working_tree_candidate_symbols_come_from_its_own_reference(monkeypatch):
+    import telemetry.runtime as runtime
+    import telemetry.snapshot as snapshot
+    from code_quality.rule_code import load_revision
+
+    asked = []
+    monkeypatch.setattr(runtime, "snapshot_definitions", lambda project, ref: asked.append(ref) or [])
+    monkeypatch.setattr(snapshot, "runtime_reference", lambda project, row: "wt_" + "e" * 64)
+    monkeypatch.setattr(snapshot, "source_reference", lambda row: "wt_" + "e" * 64)
+
+    class Registry_:
+        def get_by_revision_id(self, project_id, revision_id):
+            return {**_LineageRegistry().rows["rev_wt"]}
+
+        def archive_key(self, project_id, ref):
+            return "key"
+
+    load_revision("pizza", "rev_wt", registry=Registry_())
+    assert asked == ["wt_" + "e" * 64]  # not the base commit in the row's metadata
+
+
+# --- Verification T2: provenance (agent-change-verification 17-19) -------------------------------------
+
+def _scan(content_hash="h1"):
+    return lambda *_: {"state": "done", "engine": "semgrep 1.99.0", "builtin_rules": "builtin-7",
+                       "rule_packs": [{"rule_id": "r2", "title": "B", "scope": "project", "content_hash": "h2"},
+                                      {"rule_id": "r1", "title": "A", "scope": "user", "content_hash": content_hash}],
+                       "counts": {"introduced": 0, "fixed": 0, "unchanged": 0}, "introduced": [], "fixed": []}
+
+
+def test_provenance_records_inputs_and_unknowns(tmp_path):
+    from release.gate import POLICY_VERSION
+
+    store = RegressionStore(tmp_path / "r.sqlite")
+    registry = Registry()
+    check = create_check("pizza", "rev_a", "rev_b", store=store, registry=registry)
+    note = {"provider": "vendor", "version_or_ref": "11.2.0", "path_or_url": "vendor/x/UPGRADE.md", "section": "s"}
+    upgrades = lambda *_: [{"name": "x/y", "from": "1", "to": "2", "change": "major", "dev": False,
+                            "notes": {"excerpts": [note]}}]
+    saved = _run_static("pizza", check["check_id"], store=store, registry=registry, impact=lambda *a: _impact_report(),
+                        contracts=Contracts(), rule_scan=_scan(), upgrades=upgrades,
+                        evidence=lambda *a: (_role_collections(), {}, ""))
+    provenance = saved["report"]["provenance"]
+    assert provenance["base"] == {"revision_id": "rev_a", "kind": "commit", "commit_sha": "c" * 40}
+    assert provenance["candidate"]["revision_id"] == "rev_b" and provenance["policy_version"] == POLICY_VERSION
+    assert provenance["rules"]["engine"] == "semgrep 1.99.0" and provenance["rules"]["builtin_rules"] == "builtin-7"
+    assert [p["rule_id"] for p in provenance["rules"]["packs"]] == ["r1", "r2"]  # sorted, so order never matters
+    assert provenance["knowledge"] == [{"package": "x/y", "provider": "vendor", "version_or_ref": "11.2.0",
+                                        "source": "vendor/x/UPGRADE.md"}]
+    assert provenance["analyzers"]["equivalence_models"] == ["none"]  # a review ran (stub) and judged nothing
+    assert provenance["plugins"]["providers"] == {"code_roles": []}
+    # Clause 18: what could not be learned is written, never omitted.
+    bare = _run_static("pizza", create_check("pizza", "rev_a", "rev_b", store=store, registry=registry)["check_id"],
+                       store=store, registry=registry, impact=lambda *a: _impact_report(), contracts=Contracts(),
+                       rule_scan=lambda *_: {"state": "unavailable", "reason": "no semgrep"}, reviewer=lambda *_: None)
+    assert bare["report"]["provenance"]["rules"] == {"state": "unavailable", "reason": "no semgrep"}
+    assert bare["report"]["provenance"]["plugins"]["detected"] == "unknown"
+    assert bare["report"]["provenance"]["analyzers"]["equivalence_models"] == ["unknown"]
+
+
+def test_provenance_fingerprint_is_stable_and_input_sensitive(tmp_path):
+    store = RegressionStore(tmp_path / "r.sqlite")
+    registry = Registry()
+
+    def run(content_hash):
+        check = create_check("pizza", "rev_a", "rev_b", store=store, registry=registry)
+        return _run_static("pizza", check["check_id"], store=store, registry=registry,
+                           impact=lambda *a: _impact_report(), contracts=Contracts(),
+                           rule_scan=_scan(content_hash))["report"]["provenance"]
+
+    first, again, edited = run("h1"), run("h1"), run("h1-edited")
+    assert first["fingerprint"] == again["fingerprint"]  # created_at differs; the fingerprint does not
+    assert first["fingerprint"] != edited["fingerprint"]  # an edited rule pack is a different input
+
+
+def test_provenance_working_tree_candidate_records_its_tree_signature(monkeypatch):
+    import telemetry.snapshot as snapshot
+    from regression.provenance import build
+
+    monkeypatch.setattr(snapshot, "runtime_reference", lambda project, row: "wt_" + "f" * 64)
+    wt = {"revision_id": "rev_wt", "source_kind": "working_tree", "base_commit_sha": "a" * 40, "commit_sha": "a" * 40}
+    side = build("pizza", {}, {"revision_id": "rev_a", "commit_sha": "a" * 40}, wt, {})["candidate"]
+    assert side == {"revision_id": "rev_wt", "kind": "working_tree", "tree_signature": "wt_" + "f" * 64,
+                    "base_commit_sha": "a" * 40}
+
+
+def test_new_packages_lists_added_runtime_packages(tmp_path):
+    store = RegressionStore(tmp_path / "r.sqlite")
+    registry = Registry()
+    check = create_check("pizza", "rev_a", "rev_b", store=store, registry=registry)
+    rows = [{"name": "acme/pay", "from": None, "to": "2.1.0", "change": "added", "dev": False, "ecosystem": "composer"},
+            {"name": "acme/fake", "from": None, "to": "1.0.0", "change": "added", "dev": True, "ecosystem": "composer"},
+            {"name": "acme/old", "from": "1.0.0", "to": "1.1.0", "change": "minor", "dev": False, "ecosystem": "composer"}]
+    report = _run_static("pizza", check["check_id"], store=store, registry=registry, impact=lambda *a: _impact_report(),
+                         contracts=Contracts(), upgrades=lambda *_: rows)["report"]
+    assert report["new_packages"] == [{"name": "acme/pay", "to": "2.1.0", "ecosystem": "composer"}]
+
+
+def test_partly_provided_capability_names_its_providers():
+    from regression.coverage import partial_from
+
+    class Partly(_Collection):
+        def coverage(self):
+            return {**super().coverage(), "providers": ["laravel"]}
+
+    gap = [{"framework": "vue", "reason": "The vue plugin does not provide code_roles."}]
+    [row] = partial_from({"code_roles": Partly("code_roles", status="partial", gaps=gap, detected=("laravel", "vue"))})
+    assert row["affects"] == "provided by laravel; other detected frameworks add nothing"
+    assert row["reasons"] == ["The vue plugin does not provide code_roles."]

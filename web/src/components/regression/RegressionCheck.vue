@@ -32,7 +32,7 @@ const base = ref('');
 const busy = ref(false);
 const error = ref('');
 const tab = ref<Tab>('routes');
-const focus = ref<Record<Tab, { query: string; nonce: number } | null>>({ routes: null, symbols: null, packages: null, rules: null, replay: null });
+const focus = ref<Record<Tab, { query: string; nonce: number; section?: string } | null>>({ routes: null, symbols: null, packages: null, rules: null, replay: null });
 let timer: ReturnType<typeof setTimeout> | null = null;
 
 const label = (revision: ProjectRevision) => `${revision.commit_sha ? revision.commit_sha.slice(0, 12) : revision.revision_id} · ${revision.updated_at ? new Date(revision.updated_at).toLocaleString() : ''}`;
@@ -52,7 +52,7 @@ const tabs = computed(() => {
   return [
     { id: 'routes' as const, label: 'Routes', count: s.sections.routes },
     { id: 'symbols' as const, label: 'Changed code', count: s.sections.symbols },
-    { id: 'packages' as const, label: 'Dependencies & API', count: s.sections.packages + head.contract_changes.length },
+    { id: 'packages' as const, label: 'Dependencies & API', count: s.sections.packages + head.contract_changes.length + (s.sections.dependencies || 0) },
     { id: 'rules' as const, label: 'Static rules', count: s.sections.rules },
     { id: 'replay' as const, label: 'Replay & tests', count: null },
   ];
@@ -94,7 +94,7 @@ async function start() {
 function openItem(item: AttentionItem) {
   const target = attentionTarget(item);
   tab.value = target.tab;
-  focus.value = { ...focus.value, [target.tab]: { query: target.query, nonce: Date.now() } };
+  focus.value = { ...focus.value, [target.tab]: { query: target.query, nonce: Date.now(), section: item.section } };
   document.getElementById(`regression-tab-${target.tab}`)?.focus();
 }
 
@@ -159,7 +159,7 @@ onBeforeUnmount(() => { if (timer) clearTimeout(timer); });
         <KeepAlive>
           <RegressionRoutes v-if="tab === 'routes'" :key="`routes-${checkUrl}`" :check-url="checkUrl" :focus="focus.routes" />
           <RegressionChangedCode v-else-if="tab === 'symbols'" :key="`symbols-${checkUrl}`" :check-url="checkUrl" :focus="focus.symbols" />
-          <RegressionDependencies v-else-if="tab === 'packages'" :key="`packages-${checkUrl}`" :check-url="checkUrl"
+          <RegressionDependencies v-else-if="tab === 'packages'" :key="`packages-${checkUrl}`" :project-id="projectId" :check-url="checkUrl"
                                   :contract-changes="done.report.contract_changes" :focus="focus.packages" @ask-agent="(prompt: string) => emit('askAgent', prompt)" />
           <RegressionStaticRules v-else-if="tab === 'rules'" :key="`rules-${checkUrl}`" :check-url="checkUrl" :rules="done.report.static_rule_changes" :focus="focus.rules" />
           <RegressionReplayTests v-else :key="`replay-${checkUrl}`" :project-id="projectId" :check-id="done.check_id" :check-url="checkUrl"

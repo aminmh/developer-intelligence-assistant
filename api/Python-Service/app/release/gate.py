@@ -21,14 +21,15 @@ SEVERITIES = ("blocker", "high", "medium", "low")
 BLOCKING_RULE_SEVERITIES = {"ERROR", "HIGH", "CRITICAL"}  # as regression.static_rules_diff.BLOCKING_SEVERITIES
 
 # Bumped whenever a rule below changes what a given report yields (clause 19).
-POLICY_VERSION = "1"
+POLICY_VERSION = "2"  # 2: boundary rule findings (dependency-and-boundary-diff spec)
 
 PASS, CONDITIONAL, BLOCK, INCOMPLETE = "pass", "conditional", "block", "incomplete"
 PASSED, FAILED, SKIPPED, UNAVAILABLE = "passed", "failed", "skipped", "unavailable"
-CHECKS = ("impact", "contracts", "static_rules", "replay", "runtime")
+CHECKS = ("impact", "contracts", "static_rules", "boundaries", "replay", "runtime")
 # The finding categories each check owns; a check fails when one of them needs action.
 _CHECK_CATEGORIES = {"impact": ("equivalence", "coverage"), "contracts": ("api_compatibility",),
-                     "static_rules": ("static_rules",), "replay": ("replay",), "runtime": ("runtime",)}
+                     "static_rules": ("static_rules",), "boundaries": ("boundaries",), "replay": ("replay",),
+                     "runtime": ("runtime",)}
 # Checks whose findings can block: when one could not run, nothing proves the gate may pass.
 _BLOCKING_CHECKS = ("static_rules",)
 
@@ -41,6 +42,13 @@ def _finding(check_id: str, category: str, key: str, *, severity: str, confidenc
     return {"finding_id": f"fnd_{digest}", "acceptance_key": f"acc_{carried}", "category": category,
             "severity": severity, "confidence": confidence, "effect": effect, "summary": summary,
             "evidence": evidence, "acceptance": None}
+
+
+def new_finding(check_id: str, category: str, key: str, *, severity: str, confidence: str, effect: str,
+                summary: str, evidence: list[dict[str, Any]]) -> dict[str, Any]:
+    """A finding with the gate's stable ids, for evidence judged outside this module (agent intent)."""
+    return _finding(check_id, category, key, severity=severity, confidence=confidence, effect=effect,
+                    summary=summary, evidence=evidence)
 
 
 def _route_name(route: dict[str, Any]) -> str:
@@ -143,10 +151,27 @@ def _uncovered(check_id: str, report: dict[str, Any]) -> list[dict[str, Any]]:
         for row in report.get("uncovered") or []]
 
 
+def _boundaries(check_id: str, report: dict[str, Any]) -> list[dict[str, Any]]:
+    """Boundary rule findings carry their own effect: deterministic, decided by a rule and an edge."""
+    out = []
+    for item in report.get("boundary_findings") or []:
+        effect = item.get("effect") if item.get("effect") in EFFECTS else ADVISORY
+        out.append(_finding(
+            check_id, "boundaries", f"{item.get('rule_id')}|{item.get('from')}|{item.get('to')}",
+            severity="blocker" if effect == BLOCKS else "medium" if effect == NEEDS_ACCEPTANCE else "low",
+            confidence="confirmed", effect=effect,
+            summary=f"{item.get('from')} → {item.get('to')}: {item.get('message')}"
+                    + (" (already in the base)" if item.get("existing") else ""),
+            evidence=[{"type": "boundary", **{k: item.get(k) for k in ("rule_id", "version", "kind", "from", "to",
+                                                                         "count", "examples", "existing")}}]))
+    return out
+
+
 def findings_from_report(report: dict[str, Any]) -> list[dict[str, Any]]:
     """Every finding a regression check report supports, most severe first, deduplicated by id."""
     check_id = str(report.get("check_id") or "")
-    found = [*_contracts(check_id, report), *_static_rules(check_id, report), *_routes(check_id, report),
+    found = [*_contracts(check_id, report), *_static_rules(check_id, report), *_boundaries(check_id, report),
+             *_routes(check_id, report),
              *_symbols(check_id, report), *_uncovered(check_id, report)]
     unique = list({f["finding_id"]: f for f in found}.values())
     unique.sort(key=lambda f: (EFFECTS.index(f["effect"]), SEVERITIES.index(f["severity"]), f["category"],
@@ -164,8 +189,12 @@ def _acts(findings: list[dict[str, Any]], name: str) -> bool:
     return any(f["effect"] != ADVISORY for f in findings if f["category"] in _CHECK_CATEGORIES[name])
 
 
-def _checks(report: dict[str, Any], findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One row per check; a reason accompanies every status other than ``passed``."""
+def checks_for(report: dict[str, Any], findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One row per check; a reason accompanies every status other than ``passed``.
+
+    Shared with agent verification, so both judge a report the same way
+    (@.archcore/regression/agent-change-verification.spec.md clause 5).
+    """
     def judged(name: str, failure: str) -> dict[str, Any]:
         return _check_row(name, FAILED, failure) if _acts(findings, name) else _check_row(name, PASSED)
 
@@ -203,7 +232,13 @@ def _checks(report: dict[str, Any], findings: list[dict[str, Any]]) -> list[dict
         runtime = _check_row("runtime", PASSED)  # Sentry history is advisory: it informs, never fails
 
     contracts = judged("contracts", "The API contract changed in a breaking or risky way.")
-    return [impact, contracts, rules, replay, runtime]
+    if "module_edges" not in report:
+        boundaries = _check_row("boundaries", SKIPPED, "This check predates the module dependency diff.")
+    elif report.get("module_edges") is None:
+        boundaries = _check_row("boundaries", UNAVAILABLE, "The dependency graph could not be read.")
+    else:
+        boundaries = judged("boundaries", "The change adds dependencies that break a boundary rule.")
+    return [impact, contracts, rules, boundaries, replay, runtime]
 
 
 def _result(check: dict[str, Any], outcome: str, reason: str, findings: list[dict[str, Any]],
@@ -235,7 +270,7 @@ def evaluate(check: dict[str, Any], *, store: Any, now: datetime | None = None) 
                 store.acceptance(project_id, check.get("check_id"), finding["finding_id"], now=now)
                 or (store.carried(project_id, base_revision_id, finding["acceptance_key"], now=now)
                     if base_revision_id else None))
-    checks = _checks(report, findings)
+    checks = checks_for(report, findings)
     status = {row["name"]: row["status"] for row in checks}
 
     if any(f["effect"] == BLOCKS for f in findings):

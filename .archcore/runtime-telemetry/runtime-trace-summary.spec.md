@@ -1,6 +1,6 @@
 ---
 title: "Runtime Request Detail and AI Analysis"
-status: draft
+status: accepted
 tags:
   - "api"
   - "runtime-telemetry"
@@ -34,7 +34,7 @@ Defines sampled request detail, evidence labeling, and on-demand AI analysis and
 11. WHEN a developer requests analysis, the API MUST assemble available request signals and source from the request's indexed revision.
 12. WHEN the Runtime view offers analysis, it MUST identify the configured model provider and data categories before submission.
 13. WHEN the API sends model context, it MUST omit request and response bodies, headers, credentials, and cookies.
-14. WHEN the API sends model context, it MUST omit raw SQL, SQL bindings, cache keys, and exception messages or stacks.
+14. WHEN the API sends model context, it MUST omit raw SQL, SQL bindings, cache keys, and exception messages or stacks; it MAY include normalized query shapes (literals replaced by ?) per @.archcore/runtime-telemetry/runtime-keeps-normalized-query-shapes-not-raw-sql.adr.md.
 15. WHEN the model returns analysis, the API MUST provide evidence references, recommendations, and explicit coverage gaps.
 16. WHEN source mapping is unavailable, the API MAY return telemetry-backed recommendations.
 17. WHEN source mapping is unavailable, the API MUST withhold code-diff actions.
@@ -56,7 +56,7 @@ Defines sampled request detail, evidence labeling, and on-demand AI analysis and
 33. WHEN the Runtime view displays request details, it MUST render detail text at 12 px or larger.
 34. WHEN request detail includes database calls, the API MUST return a database_summary with query count, total database time, its share of the request duration, the slowest call, and same-shape groups.
 35. WHEN the API groups database calls, it MUST key a group by operation, table IDs, and the issuing application method, and MUST flag the group as repeated when it occurs at least REPEATED_QUERY_MIN (3) times in the request.
-36. WHEN the Runtime view shows repeated database groups, it MUST state that the SQL text is not stored and that queries in a group may differ in columns or conditions.
+36. WHEN the Runtime view shows repeated database groups, it MUST state that raw SQL text is not stored and that queries in a group may differ in columns or conditions.
 37. WHEN request analysis runs, the API MUST include the database_summary groups (operation, table IDs, issuing and calling method IDs, counts and timings) without SQL text or span IDs, MUST put the source of methods behind repeated groups first in the source budget, and MUST return each finding with a category of database, methods, profile or general (unknown values become general).
 38. WHEN an analysis of the request exists, the Database tab MUST show its database findings, mark the groups whose method a database finding cites, and offer the diff preview through the AI analysis tab.
 39. WHEN the API summarizes database calls, it MUST label a group as framework only when every table is a framework table (FRAMEWORK_TABLES or a telescope_, pulse_ or horizon_ prefix) and no application method issued it, MUST report app and framework query counts and times separately, and MUST pass the label to request analysis, which MUST NOT recommend an application code change for framework groups.
@@ -72,6 +72,17 @@ Defines sampled request detail, evidence labeling, and on-demand AI analysis and
 49. WHEN the Runtime view mounts, it MUST leave Hide unmatched 404s disabled by default.
 50. WHEN Hide unmatched 404s is enabled, the API MUST exclude unmatched 404 requests without Error span status before the request-list limit.
 51. WHEN Hide unmatched 404s is enabled, the Runtime view MUST explain that traces remain stored and explicit errors remain visible.
+
+52. WHEN a span carries indexer.db.shape, the Collector MUST re-normalize it and MUST drop a shape that still holds a single quote or a digit run of 6 or more.
+53. WHEN request detail includes database calls, the API MUST include each call's shape and shape_hash when stored, and group-level distinct shapes capped at 5.
+54. WHEN a developer requests index analysis, the API MUST apply remote-model project consent and MUST send only shapes, table and index definitions from the saved schema baseline, timings, and issuing-method source.
+55. WHEN no saved schema baseline matches the request's database, the API MUST return a no_baseline status without calling the model.
+56. WHEN the API returns index findings, it MUST label them AI inference from the saved baseline, include the baseline date, and MUST NOT execute any DDL or persist the result.
+57. WHEN the Runtime view offers index analysis, it MUST disclose that query shapes and index definitions are sent, and that raw SQL and values are never sent.
+58. WHEN a sampled request has no method-hook counts, the API MUST return method_activity with available false, a reason, and a reason_code from comparing the request with the other sampled requests of its revision: no_hooked_call when some recorded counts, none_recorded when none did, null when the comparison cannot be read.
+59. WHEN the API reports dropped hook calls for a request without method-hook counts, it MUST return reason_code calls_dropped without comparing other requests.
+60. WHEN the API reports dropped hook calls for a request without method-hook counts, it MUST NOT say the request called no hooked method.
+61. WHEN method_activity carries any reason_code except no_hooked_call, the Runtime view MUST show it in the warning tone.
 
 ## Constraints & Invariants
 
@@ -93,6 +104,7 @@ Defines sampled request detail, evidence labeling, and on-demand AI analysis and
 4. WHEN the configured model provider fails or returns invalid analysis, the Runtime view MUST show an actionable error and retry control.
 5. WHEN source mapping is missing or stale, the Runtime view MUST explain why diff preview is unavailable.
 6. WHEN the selected finding cannot be validated against the indexed revision, the API MUST reject diff generation without modifying project files.
+7. WHEN the comparison for an empty method activity cannot be read, the API MUST still return the request detail, with the generic coverage-gap reason and a null reason_code.
 
 ## Conformance
 

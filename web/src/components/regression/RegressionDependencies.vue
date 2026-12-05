@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** Dependencies & API tab: contract changes, then locked package changes with upgrade notes (paged). */
 import { toRef, watch } from 'vue';
+import RegressionBoundaries from './RegressionBoundaries.vue';
 import RowsPager from './RowsPager.vue';
 import VerdictFilter from './VerdictFilter.vue';
 import { useRegressionRows } from './useRegressionRows';
@@ -10,11 +11,15 @@ type PackageChange = { name: string; from: string | null; to: string | null; cha
   notes: { coverage: string; versions_found: string[]; reasons: string[]; excerpts: NoteExcerpt[] } | null };
 type ContractChange = { severity: string; code: string; message: string; operation: string | null };
 
-const props = defineProps<{ checkUrl: string; contractChanges: ContractChange[]; focus: { query: string; nonce: number } | null }>();
+type Focus = { query: string; nonce: number; section?: string } | null;
+const props = defineProps<{ projectId: string; checkUrl: string; contractChanges: ContractChange[]; focus: Focus }>();
 const emit = defineEmits<{ askAgent: [prompt: string] }>();
 const { filters, rows, total, counts, page, pages, pageSize, loading, error, go } =
   useRegressionRows<PackageChange>(toRef(props, 'checkUrl'), 'packages');
-watch(() => props.focus, (focus) => { if (focus) { filters.verdict = ''; filters.q = focus.query; } }, { immediate: true });
+// An attention item about a module dependency searches the dependencies above, not the packages.
+watch(() => props.focus, (focus) => {
+  if (focus && focus.section !== 'dependencies') { filters.verdict = ''; filters.q = focus.query; }
+}, { immediate: true });
 
 const CHANGE_LABEL: Record<string, string> = { downgrade: 'Downgrade', major: 'Major', removed: 'Removed', added: 'Added', minor: 'Minor', changed: 'Changed', patch: 'Patch' };
 const majorUpgrade = (pkg: PackageChange) => pkg.change === 'major' && !pkg.dev && pkg.from && pkg.to;
@@ -30,15 +35,17 @@ const draftUpgradeChecks = (pkg: PackageChange) => {
 
 <template>
   <div>
+    <RegressionBoundaries :project-id="props.projectId" :check-url="props.checkUrl"
+                          :focus="props.focus?.section === 'dependencies' ? props.focus : null" />
     <template v-if="props.contractChanges.length">
-      <h5 class="text-sm font-semibold">API contract changes ({{ props.contractChanges.length }})</h5>
+      <h5 class="mt-6 text-sm font-semibold">API contract changes ({{ props.contractChanges.length }})</h5>
       <ul class="mt-2 list-disc pl-5 text-xs">
         <li v-for="item in props.contractChanges" :key="item.code + item.operation" :class="item.severity === 'breaking' ? 'text-rose-200' : 'text-slate-300'">
           <span class="text-slate-500">{{ item.severity }}</span> {{ item.message }}
         </li>
       </ul>
     </template>
-    <h5 class="text-sm font-semibold" :class="props.contractChanges.length ? 'mt-5' : ''">Package changes</h5>
+    <h5 class="mt-6 text-sm font-semibold">Package changes</h5>
     <p class="mt-1 text-xs text-slate-500">Locked versions that differ, runtime packages first. Upgrade notes are third-party text: read them as reference.</p>
     <div class="mt-2 flex flex-wrap items-center gap-2">
       <VerdictFilter v-model="filters.verdict" :counts="counts" :labels="CHANGE_LABEL" />

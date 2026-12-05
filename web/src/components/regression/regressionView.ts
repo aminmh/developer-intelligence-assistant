@@ -6,7 +6,7 @@ import type { ProjectRevision } from '../../code-quality/projectRevisions';
 
 export type Verdict = 'unchanged' | 'changed_expected' | 'suspected_regression' | 'not_covered';
 export type Role = 'production' | 'test' | 'migration' | 'generated';
-export type Section = 'routes' | 'symbols' | 'packages' | 'rules' | 'other_requests';
+export type Section = 'routes' | 'symbols' | 'packages' | 'rules' | 'other_requests' | 'dependencies';
 export type Tab = 'routes' | 'symbols' | 'packages' | 'rules' | 'replay';
 
 export type AttentionItem = { kind: string; title: string; detail: string; section: string; query: string;
@@ -16,7 +16,8 @@ export type Summary = {
   attention: AttentionItem[]; attention_total: number;
   review: { reviewed: number; eligible: number; skipped: number; reason: string | null };
   impact: { coverage: string; reasons: string[] };
-  sections: { routes: number; symbols: number; support: number; packages: number; rules: number; other_requests: number };
+  sections: { routes: number; symbols: number; support: number; packages: number; rules: number; other_requests: number;
+    dependencies?: number };
   uncovered: { routes: number; symbols: number };
   size_warning: string | null; notes: string[];
 };
@@ -43,6 +44,7 @@ export const VERDICT_CLASS: Record<Verdict, string> = {
 export const ROLE_LABEL: Record<Role, string> = { production: 'Production', test: 'Tests', migration: 'Migrations', generated: 'Generated' };
 export const ATTENTION_LABEL: Record<string, string> = {
   replay_difference: 'Replay differs', breaking_contract: 'Breaking API change', rule_error: 'New ERROR finding',
+  boundary_violation: 'Boundary rule broken',
   removed_while_called: 'Removed but still called', suspected_regression: 'Model suspects a change', package_upgrade: 'Major upgrade',
 };
 
@@ -69,8 +71,9 @@ export function groupByFile<T extends { path: string; verdict: Verdict | null }>
 
 /** Where an attention item opens: its tab and the search text that finds its row. */
 export function attentionTarget(item: AttentionItem): { tab: Tab; query: string } {
-  const tab: Tab = item.section === 'routes' || item.section === 'symbols' || item.section === 'packages' || item.section === 'rules'
-    ? item.section : 'replay';
+  const tab: Tab = item.section === 'dependencies' ? 'packages'
+    : item.section === 'routes' || item.section === 'symbols' || item.section === 'packages' || item.section === 'rules'
+      ? item.section : 'replay';
   return { tab, query: item.section === 'contract' ? '' : item.query };
 }
 

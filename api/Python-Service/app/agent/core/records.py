@@ -154,6 +154,20 @@ class CodeRoleRecord:
     source: str = ""                   # the file the record was read from
     line: int | None = None
 
+@dataclass(frozen=True)
+class ModuleRecord:
+    """Capability ``module_boundaries``: files under ``pattern`` form one module in one architectural layer.
+
+    Boundary rules name modules or layers; the regression check diffs dependencies between modules
+    (@.archcore/regression/dependency-and-boundary-diff.spec.md).
+    """
+
+    framework: str
+    pattern: str                       # a directory ending in "/", relative to the revision root
+    module: str                        # the module key, e.g. "src/Controller"
+    layer: str                         # e.g. "Controller", "Repository", "Entity"
+    source: str = ""
+
 
 @dataclass(frozen=True)
 class ParamHintRecord:

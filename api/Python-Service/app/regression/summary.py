@@ -18,12 +18,13 @@ MAX_ATTENTION = 20
 MAX_LIMIT = 100
 DEFAULT_LIMIT = 50
 SIZE_WARNING_SYMBOLS = 500  # [assumption] past this many changed production symbols a review says little
-SECTIONS = ("routes", "symbols", "packages", "rules", "other_requests")
+SECTIONS = ("routes", "symbols", "packages", "rules", "other_requests", "dependencies")
 # Arrays a check read leaves out; their rows come from ``rows``.
-ROW_KEYS = ("routes", "symbols", "uncovered", "impacted", "tests", "package_changes", "replay_other")
+ROW_KEYS = ("routes", "symbols", "uncovered", "impacted", "tests", "package_changes", "replay_other", "module_edges",
+            "boundary_findings")
 
 # Confirmed evidence first, then static facts, then model judgments, then upgrades to read about.
-ATTENTION_KINDS = ("replay_difference", "breaking_contract", "rule_error", "removed_while_called",
+ATTENTION_KINDS = ("replay_difference", "breaking_contract", "rule_error", "boundary_violation", "removed_while_called",
                    "suspected_regression", "package_upgrade")
 IMPACT_REASONS = {
     "limit_nodes": "The impact walk stopped at its node limit, so some affected code may be missing.",
@@ -80,6 +81,11 @@ def attention(report: dict[str, Any]) -> list[dict[str, Any]]:
         if finding.get("severity") == "ERROR":
             items.append(_item("rule_error", finding.get("rule", "rule"), finding.get("message", ""), "rules",
                                finding.get("file", ""), finding.get("file"), finding.get("line")))
+    for item in report.get("boundary_findings") or []:
+        if item.get("effect") in ("blocks", "needs_acceptance"):
+            items.append(_item("boundary_violation", f"{item.get('from')} → {item.get('to')}",
+                               f"{item.get('message')} (rule {item.get('rule_id')} v{item.get('version')})",
+                               "dependencies", item.get("from", "")))
     for row in report.get("symbols", []):
         if not is_production(row) or row.get("verdict") != SUSPECTED_REGRESSION:
             continue
@@ -128,6 +134,7 @@ def build_summary(report: dict[str, Any]) -> dict[str, Any]:
             "packages": len(report.get("package_changes", [])),
             "rules": len(rules.get("introduced") or []) + len(rules.get("fixed") or []),
             "other_requests": len(report.get("replay_other", [])),
+            "dependencies": sum((report.get("module_edges") or {}).get("counts", {}).get(k, 0) for k in ("added", "removed")),
         },
         "uncovered": {"routes": sum(1 for u in uncovered if u.get("kind") == "route"),
                       "symbols": sum(1 for u in uncovered if u.get("kind") == "symbol")},
@@ -192,6 +199,16 @@ def _section_rows(report: dict[str, Any], section: str, role: str | None, q: str
         rows = [{**finding, "state": state} for state in ("introduced", "fixed") for finding in rules.get(state) or []]
         rows = [row for row in rows if not q or q in _text(row.get("rule"), row.get("file"), row.get("message"))]
         return rows, "state", extra
+    if section == "dependencies":
+        edges = report.get("module_edges") or {}
+        broken: dict[tuple[str, str], list[str]] = {}
+        for item in report.get("boundary_findings") or []:
+            broken.setdefault((item.get("from"), item.get("to")), []).append(item.get("rule_id"))
+        rows = [{**edge, "state": state, "violates": sorted(broken.get((edge["from"], edge["to"]), []))}
+                for state in ("added", "removed") for edge in edges.get(state) or []]
+        rows = [row for row in rows if not q or q in _text(row.get("from"), row.get("to"), row.get("from_layer"),
+                                                            row.get("to_layer"))]
+        return rows, "state", extra
     rows = [row for row in report.get("replay_other", []) if not q or q in _text(row.get("method"), row.get("path"))]
     return rows, "verdict", extra
 
@@ -203,6 +220,8 @@ def _sorted(section: str, rows: list[dict[str, Any]], sort: str) -> list[dict[st
     if section == "packages":
         return sorted(rows, key=lambda row: (bool(row.get("dev")), _PACKAGE_ORDER.get(row.get("change"), 9),
                                              row.get("name") or ""))
+    if section == "dependencies":
+        return sorted(rows, key=lambda row: (not row["violates"], row["state"] != "added", row["from"], row["to"]))
     if section == "rules":
         return sorted(rows, key=lambda row: (row["state"] != "introduced", row.get("severity") != "ERROR",
                                              row.get("file") or "", row.get("line") or 0))
