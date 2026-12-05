@@ -52,13 +52,19 @@ Default templates: `new-sentry-issue` (enabled), `sentry-issue-regression` (enab
 11. WHEN the `codeowners` source is tried, the assignment MUST match the innermost in-app frame's path, last matching CODEOWNERS line winning.
 12. WHEN a CODEOWNERS owner has an owner-map entry, the assignment MUST yield its member; unmapped owners yield nobody.
 13. WHEN verifying a check-in, the verifier MUST use its rule's quiet hours instead of the default window.
-14. WHEN a dry run is requested, the check-in API MUST list the stored issues seen in the last 7 days that the rule would match, creating nothing.
-15. WHEN a `route_p95_regression` rule is enabled, the derivation MUST compare each route's p95 on the current revision with the previous revision. (Phase 5)
-16. WHEN the increase reaches `min_increase_pct` with enough requests on both revisions, the derivation MUST open a `trend` check-in for the route. (Phase 5)
+14. WHEN an issue rule is dry-run, the check-in API MUST list the issues seen in 7 days it would act on, creating nothing.
+15. WHEN a `route_p95_regression` rule is enabled, the latency check MUST compare each route's p95 on the newest revision with traffic against the one before it.
+16. WHEN the increase reaches `min_increase_pct` with enough requests on both revisions, the latency check MUST open a `trend` check-in fingerprinted `route:<route id>`.
+17. WHEN an awaiting trend check-in's route is within 5% of its baseline past the quiet window, the latency check MUST resolve it.
+18. WHEN a trend check-in awaits verification and a revision newer than its done mark still shows the increase, the latency check MUST reopen it.
+19. WHEN a dry run names a `route_p95_regression` rule, the check-in API MUST list the routes the latency check would open, creating nothing.
+20. WHEN the web server forwards a rule, dry-run or owner-map write, it MUST require operator access to the project.
 
 ## Constraints & Invariants
 
 - Rule YAML is at most 8 KB; a project holds at most 50 rules.
+- A route counts for the latency check only with at least 20 requests on each revision; the baseline is the earlier revision's p95.
+- The latency check runs after each successful Sentry sync of a project with an enabled route rule; projects without Sentry get it in a later phase.
 - Existing check-ins keep their rule version when a rule changes.
 - CODEOWNERS is read from `CODEOWNERS`, `.github/CODEOWNERS` or `docs/CODEOWNERS` of the issue revision's snapshot; handles and emails compare case-insensitively.
 
@@ -67,10 +73,14 @@ Default templates: `new-sentry-issue` (enabled), `sentry-issue-regression` (enab
 1. IF rule YAML is invalid, THEN the check-in API MUST answer 400 naming the first problem and save nothing.
 2. IF the revision's CODEOWNERS cannot be read, THEN the assignment MUST skip the `codeowners` source.
 3. IF a dry run names an invalid rule, THEN the check-in API MUST answer 400.
+4. IF route latency cannot be read, THEN the latency check MUST change no check-in.
+5. IF the latency check fails, THEN the sync hook MUST still finish the sync with its own status.
 
 ## Conformance
 
 - 1–3, F1: @api/Python-Service/app/tests/test_checkin_rules.py.
 - 4–10, 13: @api/Python-Service/app/tests/test_checkin_sentry.py and @api/Python-Service/app/tests/test_checkin_verification.py.
 - 11–12, F2: @api/Python-Service/app/tests/test_checkin_codeowners.py.
-- 14, F3: @api/Python-Service/app/tests/test_checkin_http.py.
+- 14, 19, F3: @api/Python-Service/app/tests/test_checkin_http.py.
+- 15–18, F4–F5: @api/Python-Service/app/tests/test_checkin_latency.py.
+- 20: @web/tests/checkinRoutes.test.ts; the editors: @web/tests/checkinViews.test.ts.

@@ -185,7 +185,47 @@ Contract: @.archcore/check-in-calendar/check-in-rules.spec.md; decisions in @.ar
 
 ### Phase 5: Performance-regression rule and rules UI
 
-Covers: check-in-rules#15-16; route p95 of the current vs the previous revision from the per-revision rollups, trend check-ins, web routes and the rules, dry-run and owner-map editors; expand when Phase 4 is proven.
+23. [x] T23 Compare each route's p95 between the newest two revisions with traffic
+
+   - files: @api/Python-Service/app/checkins/latency.py @api/Python-Service/app/tests/test_checkin_latency.py
+   - covers: check-in-rules#15
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_latency.py` passes "test_routes_slower_by_the_threshold_with_enough_requests"
+   - proof: `python -m pytest app/tests/test_checkin_latency.py` @ 6d26a05
+
+24. [x] T24 Open, reopen and resolve trend check-ins from route comparisons under enabled rules
+
+   - files: @api/Python-Service/app/checkins/latency.py @api/Python-Service/app/tests/test_checkin_latency.py
+   - covers: check-in-rules#16-18
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_latency.py` passes "test_trend_checkin_opens_then_resolves_when_the_route_recovers"
+   - proof: `python -m pytest app/tests/test_checkin_latency.py` @ 18924ed
+
+25. [x] T25 Run the latency check after successful Sentry syncs and in route dry runs
+
+   - files: @api/Python-Service/app/telemetry/sentry/sync.py @api/Python-Service/app/checkins/http.py @api/Python-Service/app/checkins/latency.py @api/Python-Service/app/tests/test_checkin_latency.py @api/Python-Service/app/tests/test_checkin_http.py
+   - covers: check-in-rules#19, check-in-rules#F4-F5
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_latency.py` passes "test_sync_runs_the_latency_check_and_survives_clickhouse_errors"
+   - proof: `python -m pytest app/tests/test_checkin_latency.py` @ 224eb8c
+
+26. [x] T26 Forward rules, versions, dry runs and the owner map through the web server
+
+   - files: @web/src/server/checkinRoutes.ts @web/tests/checkinRoutes.test.ts
+   - covers: check-in-rules#20
+   - done when: `cd web && npx tsx --test tests/checkinRoutes.test.ts` passes "only operators change rules and the owner map"
+   - proof: `npx tsx --test tests/checkinRoutes.test.ts` @ 6463204
+
+27. [x] T27 Edit, order, dry-run and save a project's rules in a Rules panel
+
+   - files: @web/src/components/checkins/CheckInRules.vue @web/src/components/checkins/CheckInCalendar.vue @web/tests/checkinViews.test.ts
+   - covers: none
+   - done when: `cd web && npx tsx --test tests/checkinViews.test.ts` passes "rules panel dry-runs and saves the edited list"
+   - proof: `npx tsx --test tests/checkinViews.test.ts` @ 95873f0
+
+28. [x] T28 Map CODEOWNERS handles to project members in the Rules panel
+
+   - files: @web/src/components/checkins/CheckInRules.vue @web/tests/checkinViews.test.ts
+   - covers: none
+   - done when: `cd web && npx tsx --test tests/checkinViews.test.ts` passes "owner map editor saves handles for members"
+   - proof: `npx tsx --test tests/checkinViews.test.ts` @ b112bcc
 
 ### Phase 6: GitHub source, inbound webhook and iCal feed
 
