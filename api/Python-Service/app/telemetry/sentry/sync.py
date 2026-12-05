@@ -51,6 +51,13 @@ def _derive_checkins(project_id: str, issues: list[dict[str, Any]], store: Any, 
     return derive_from_sentry(project_id, issues, store, owner_sub=owner_sub)
 
 
+def _verify_checkins(project_id: str, issues: dict[str, dict[str, Any]], store: Any, *, complete: bool,
+                     quiet_hours: float) -> dict[str, int]:
+    from checkins.verification import verify_sentry
+
+    return verify_sentry(project_id, store, issues, complete=complete, quiet_hours=quiet_hours)
+
+
 @dataclass
 class SyncDeps:
     """Seams for tests; production uses the defaults."""
@@ -68,6 +75,8 @@ class SyncDeps:
     traces: bool = True
     checkins: Any = None  # CheckInStore beside the issue store by default
     derive_checkins: Callable[..., dict[str, int]] = _derive_checkins
+    verify_checkins: Callable[..., dict[str, int]] = _verify_checkins
+    checkin_quiet_hours: float = 72.0
 
     def __post_init__(self) -> None:
         if self.runs is None:
@@ -151,9 +160,13 @@ def run_sync(project_id: str, token: str, run_id: str, deps: SyncDeps) -> dict[s
     if status == "succeeded":
         stored_ids = set().union(*stored.values()) if stored else set()
         try:
-            synced = [i for i in deps.issues.issues(project_id, limit=1000) if i["issue_id"] in stored_ids]
+            known = {i["issue_id"]: i for i in deps.issues.issues(project_id, limit=1000)}
+            synced = [issue for issue_id, issue in known.items() if issue_id in stored_ids]
             owner_sub = deps.runs.get(run_id).get("owner_sub")
             result["checkins"] = deps.derive_checkins(project_id, synced, deps.checkins, owner_sub=owner_sub)
+            complete = error_code is None and bool(client.listing_complete)
+            result["verification"] = deps.verify_checkins(project_id, known, deps.checkins, complete=complete,
+                                                           quiet_hours=deps.checkin_quiet_hours)
         except Exception:  # noqa: BLE001 — check-ins are refreshed on the next sync
             logger.warning("sentry_checkins_failed project=%s", project_id, exc_info=True)
             result["checkins_failed"] = True
