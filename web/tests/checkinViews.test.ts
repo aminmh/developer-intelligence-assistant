@@ -282,3 +282,36 @@ test('rules panel adds from a template and removes rules', async () => {
   assert.equal(view.state.drafts.value.length, 2);
   assert.equal(view.state.selected.value, 1);
 });
+
+test('owner map editor saves handles for members', async () => {
+  let membersAllowed = true;
+  const view = rulesView((method, url, body) => {
+    if (url.endsWith('/owner-map') && method === 'PUT') {
+      return reply({ owner_map: Object.fromEntries(Object.entries(body.owner_map).map(([k, v]) => [k.toLowerCase(), v])) });
+    }
+    if (url.endsWith('/owner-map')) return reply({ owner_map: { '@payments': 'sub-pay' } });
+    if (url.endsWith('/members')) return membersAllowed ? reply({ members: [{ subject: 'sub-pay', role: 'member' }, { subject: 'sub-lead', role: 'admin' }] })
+      : reply({ error: 'Project admin access required.' }, 403);
+    return reply({ rules: RULES });
+  });
+  await view.settle();
+  assert.equal(new URL(view.sent.find((s) => s.url.endsWith('/members'))!.url, 'http://web').pathname, '/api/auth/projects/pizza/members');
+  assert.deepEqual(Array.from(view.state.members.value), ['sub-pay', 'sub-lead']);
+  assert.deepEqual(Array.from(view.state.ownerRows.value, (r: any) => [r.handle, r.sub]), [['@payments', 'sub-pay']]);
+  assert.equal(view.state.ownersDirty.value, false);
+  view.state.addOwner();
+  view.state.ownerRows.value[1].handle = '@Web-Team';
+  await view.state.saveOwnerMap(); await view.settle();
+  assert.match(view.state.ownerError.value, /member/, 'a row without a member is refused before saving');
+  view.state.ownerRows.value[1].sub = 'sub-lead';
+  await view.state.saveOwnerMap(); await view.settle();
+  const put = view.sent.filter((s) => s.method === 'PUT' && s.url.endsWith('/owner-map')).at(-1)!;
+  assert.deepEqual(put.body, { owner_map: { '@payments': 'sub-pay', '@Web-Team': 'sub-lead' } });
+  assert.deepEqual(Array.from(view.state.ownerRows.value, (r: any) => r.handle), ['@payments', '@web-team']);
+  assert.equal(view.state.ownersDirty.value, false);
+  view.state.removeOwner(0);
+  assert.equal(view.state.ownersDirty.value, true);
+  membersAllowed = false;
+  view.props.projectId = 'other'; await view.settle();
+  assert.deepEqual(Array.from(view.state.members.value), [], 'without admin access members are typed, not listed');
+});

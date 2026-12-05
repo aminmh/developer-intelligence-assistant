@@ -111,7 +111,58 @@ const save = async () => {
   finally { saving.value = false; }
 };
 
-watch(() => props.projectId, () => void load(), { immediate: true });
+// ---- CODEOWNERS owner map (plan T28; check-in-rules spec 12) ----
+type OwnerRow = { handle: string; sub: string };
+const ownerRows = ref<OwnerRow[]>([]);
+const ownersSaved = ref('[]');
+const members = ref<string[]>([]);
+const ownerError = ref('');
+const savingOwners = ref(false);
+const ownersDirty = computed(() => JSON.stringify(ownerRows.value) !== ownersSaved.value);
+
+const showOwnerMap = (map: Record<string, string>) => {
+  ownerRows.value = Object.entries(map).map(([handle, sub]) => ({ handle, sub }));
+  ownersSaved.value = JSON.stringify(ownerRows.value);
+};
+const loadOwnerMap = async () => {
+  ownerError.value = '';
+  try {
+    const response = await makeRequest(`${base.value}/owner-map`);
+    const data = await response.json().catch(() => ({})) as { owner_map?: Record<string, string> };
+    if (!response.ok) { ownerError.value = detailOf(data, 'The owner map is unavailable.'); return; }
+    showOwnerMap(data.owner_map ?? {});
+  } catch { ownerError.value = 'The owner map is unavailable.'; }
+};
+/** Member ids to pick from; only project admins may list members, everyone else types the id. */
+const loadMembers = async () => {
+  members.value = [];
+  const response = await makeRequest(`/api/auth/projects/${encodeURIComponent(props.projectId)}/members`).catch(() => null);
+  if (!response?.ok) return;
+  const data = await response.json().catch(() => ({})) as { members?: Array<{ subject: string }> };
+  members.value = (data.members ?? []).map((member) => member.subject);
+};
+const addOwner = () => { ownerRows.value = [...ownerRows.value, { handle: '', sub: '' }]; };
+const removeOwner = (index: number) => { ownerRows.value = ownerRows.value.filter((_, position) => position !== index); };
+const saveOwnerMap = async () => {
+  ownerError.value = '';
+  const rows = ownerRows.value.map((row) => ({ handle: row.handle.trim(), sub: row.sub.trim() }));
+  if (rows.some((row) => !row.handle || /\s/.test(row.handle) || !row.sub)) {
+    ownerError.value = 'Each row needs a CODEOWNERS handle or email (no spaces) and a member.';
+    return;
+  }
+  savingOwners.value = true;
+  try {
+    const response = await makeRequest(`${base.value}/owner-map`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ owner_map: Object.fromEntries(rows.map((row) => [row.handle, row.sub])) }) });
+    const data = await response.json().catch(() => ({})) as { owner_map?: Record<string, string> };
+    if (!response.ok || !data.owner_map) { ownerError.value = detailOf(data, 'The owner map could not be saved.'); return; }
+    showOwnerMap(data.owner_map);
+  } catch { ownerError.value = 'The owner map could not be saved.'; }
+  finally { savingOwners.value = false; }
+};
+
+watch(() => props.projectId, () => { void load(); void loadOwnerMap(); void loadMembers(); }, { immediate: true });
 </script>
 
 <template>
@@ -171,6 +222,22 @@ watch(() => props.projectId, () => void load(), { immediate: true });
       </template>
       <p v-else class="rt-hint">No rules: Sentry issues and route changes open no check-ins for this project.</p>
     </div>
+
+    <h4 class="cr-sub">CODEOWNERS owners</h4>
+    <p class="rt-hint rt-m0">Rules that assign by <code>codeowners</code> use this map. An owner from CODEOWNERS without a row here is never assigned; the next source in the rule is tried.</p>
+    <p v-if="ownerError" class="rt-note" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span>{{ ownerError }}</span></p>
+    <datalist id="cr-members"><option v-for="member in members" :key="member" :value="member" /></datalist>
+    <ul class="cr-owners">
+      <li v-for="(row, index) in ownerRows" :key="index">
+        <label>CODEOWNERS handle or email<input v-model="row.handle" placeholder="@team or name@example.com" autocomplete="off" /></label>
+        <label>Member<input v-model="row.sub" list="cr-members" :placeholder="members.length ? 'Pick a member' : 'Member id'" autocomplete="off" /></label>
+        <button type="button" class="rt-btn rt-btn-sm" data-variant="danger" :aria-label="`Remove ${row.handle || 'row'}`" @click="removeOwner(index)"><Trash2 aria-hidden="true" /></button>
+      </li>
+    </ul>
+    <div class="rt-actions">
+      <button type="button" class="rt-btn rt-btn-sm" @click="addOwner"><Plus aria-hidden="true" />Add owner</button>
+      <button type="button" class="rt-btn rt-btn-sm" data-variant="primary" :disabled="savingOwners || !ownersDirty" @click="saveOwnerMap"><Save aria-hidden="true" />Save owners</button>
+    </div>
   </section>
 </template>
 
@@ -190,5 +257,10 @@ watch(() => props.projectId, () => void load(), { immediate: true });
 .cr-editor textarea { width: 100%; min-width: 0; box-sizing: border-box; padding: .5rem; border: 1px solid var(--shell-line); border-radius: .5rem; background: transparent; color: inherit; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8rem; font-weight: 400; }
 .cr-dry { padding: .5rem; border: 1px dashed var(--shell-line); border-radius: .5rem; }
 .cr-matches { margin: .3rem 0 0; padding-left: 1rem; font-size: .8rem; display: grid; gap: .2rem; }
+.cr-sub { margin: .25rem 0 0; font-size: .85rem; }
+.cr-owners { margin: 0; padding: 0; list-style: none; display: grid; gap: .4rem; }
+.cr-owners li { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem; }
+.cr-owners label { display: grid; gap: .2rem; flex: 1 1 12rem; min-width: 0; font-size: .78rem; font-weight: 600; }
+.cr-owners input { min-width: 0; padding: .35rem .5rem; border: 1px solid var(--shell-line); border-radius: .5rem; background: transparent; color: inherit; font: inherit; font-weight: 400; }
 .cr-panel svg { width: 1rem; height: 1rem; }
 </style>
