@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // A project's check-ins as a week calendar and an agenda list (plan T9).
 // Contract: .archcore/check-in-calendar/check-in-lifecycle.spec.md; day arithmetic in ./calendar.ts.
-import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, List, RefreshCw, SlidersHorizontal } from 'lucide-vue-next';
+import { AlertTriangle, CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, List, RefreshCw, SlidersHorizontal, Trash2 } from 'lucide-vue-next';
 import { computed, ref, watch } from 'vue';
 import { makeRequest } from '../../ui/makeRequest';
 import { agenda, groupWeek, isOverdue, type CheckInItem } from './calendar';
@@ -75,7 +75,41 @@ const replace = (updated: CheckIn) => {
   checkIns.value = checkIns.value.map((item) => (item.id === updated.id ? { ...item, ...updated } : item));
 };
 
+// ---- personal calendar feed (plan T40; check-in-event-tokens-and-calendar-feed spec) ----
+const feed = ref<{ created_at: string; last_used_at: string | null } | null>(null);
+const feedUrl = ref('');
+const feedError = ref('');
+const showFeed = ref(false);
+const feedDetail = (data: any, fallback: string) => (typeof data?.detail === 'string' ? data.detail : fallback);
+const loadFeed = async () => {
+  const response = await makeRequest('/api/checkins/feed-token').catch(() => null);
+  if (!response?.ok) return;
+  feed.value = ((await response.json().catch(() => ({}))) as { feed?: typeof feed.value }).feed ?? null;
+};
+/** A new address replaces the previous one, which stops working; it is shown only now. */
+const createFeed = async () => {
+  feedError.value = '';
+  try {
+    const response = await makeRequest('/api/checkins/feed-token', { method: 'POST' });
+    const data = await response.json().catch(() => ({})) as { path?: string; created_at?: string };
+    if (!response.ok || !data.path) { feedError.value = feedDetail(data, 'The calendar address could not be created.'); return; }
+    const origin = (globalThis as { location?: { origin?: string } }).location?.origin ?? '';
+    feedUrl.value = `${origin}${data.path}`;
+    feed.value = { created_at: data.created_at || new Date().toISOString(), last_used_at: null };
+  } catch { feedError.value = 'The calendar address could not be created.'; }
+};
+const revokeFeed = async () => {
+  feedError.value = '';
+  try {
+    const response = await makeRequest('/api/checkins/feed-token', { method: 'DELETE' });
+    if (!response.ok) { feedError.value = feedDetail(await response.json().catch(() => ({})), 'The calendar address could not be turned off.'); return; }
+    feed.value = null;
+    feedUrl.value = '';
+  } catch { feedError.value = 'The calendar address could not be turned off.'; }
+};
+
 watch(() => props.projectId, () => { selectedId.value = ''; showRules.value = false; weekOffset.value = 0; void load(); }, { immediate: true });
+void loadFeed();  // after the project's check-ins: the feed covers all projects, so it loads once
 watch(mineOnly, () => void load());
 </script>
 
@@ -106,8 +140,24 @@ watch(mineOnly, () => void load());
         </select>
       </label>
       <label class="ci-check"><input v-model="mineOnly" type="checkbox" />Mine only</label>
-      <button type="button" class="rt-btn rt-btn-sm rt-push" :aria-pressed="showRules" @click="showRules = !showRules"><SlidersHorizontal aria-hidden="true" />Rules</button>
+      <button type="button" class="rt-btn rt-btn-sm rt-push" :aria-pressed="showFeed" @click="showFeed = !showFeed"><CalendarPlus aria-hidden="true" />Subscribe</button>
+      <button type="button" class="rt-btn rt-btn-sm" :aria-pressed="showRules" @click="showRules = !showRules"><SlidersHorizontal aria-hidden="true" />Rules</button>
       <button type="button" class="rt-btn rt-btn-sm" :disabled="loading" @click="load"><RefreshCw :class="{ 'rt-spin': loading }" aria-hidden="true" />Refresh</button>
+    </div>
+
+    <div v-if="showFeed" class="ci-feed" aria-labelledby="ci-feed-title">
+      <h3 id="ci-feed-title" class="ci-day-title">Your check-ins in a calendar app</h3>
+      <p class="rt-hint rt-m0">A private address with every check-in assigned to you, across your projects, on its due date. Anyone with the address can read those titles, so keep it to yourself.</p>
+      <p v-if="feedError" class="rt-note" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span>{{ feedError }}</span></p>
+      <template v-if="feedUrl">
+        <p class="rt-note" data-tone="warn"><span>Copy this address now and add it to your calendar app as a subscription; it is not shown again.</span></p>
+        <code class="ci-feed-url">{{ feedUrl }}</code>
+      </template>
+      <p v-else-if="feed" class="rt-hint rt-m0">You have a calendar address from {{ new Date(feed.created_at).toLocaleDateString() }}{{ feed.last_used_at ? `, last read ${new Date(feed.last_used_at).toLocaleString()}` : ', not read yet' }}.</p>
+      <div class="rt-actions">
+        <button type="button" class="rt-btn rt-btn-sm" data-variant="primary" @click="createFeed"><CalendarPlus aria-hidden="true" />{{ feed ? 'Create a new address (the old one stops working)' : 'Create calendar address' }}</button>
+        <button v-if="feed" type="button" class="rt-btn rt-btn-sm" data-variant="danger" @click="revokeFeed"><Trash2 aria-hidden="true" />Turn off</button>
+      </div>
     </div>
 
     <p v-if="error" class="rt-note" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span>{{ error }}</span></p>
@@ -183,6 +233,9 @@ watch(mineOnly, () => void load());
 .ci-table tr[aria-selected="true"] td { font-weight: 600; }
 .ci-link { background: none; border: 0; padding: 0; font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .ci-late { font-weight: 600; }
+.ci-feed { margin-top: .75rem; padding: .6rem; border: 1px dashed var(--shell-line); border-radius: .6rem; display: grid; gap: .45rem; }
+.ci-feed-url { overflow-wrap: anywhere; font-size: .78rem; }
+.ci-feed svg { width: 1rem; height: 1rem; }
 .ci-toolbar svg, .ci-item svg { width: 1rem; height: 1rem; }
 @media (max-width: 48rem) {
   .ci-week { grid-template-columns: minmax(0, 1fr); }

@@ -355,3 +355,31 @@ test('rules panel hides event tokens from people who cannot manage them', async 
   await view.settle();
   assert.equal(view.state.canManageTokens.value, false);
 });
+
+test('calendar card creates and revokes the feed address', async () => {
+  let feed: any = { created_at: '2026-12-01T09:00:00Z', last_used_at: null };
+  const sent: string[] = [];
+  const view = mountSetup('CheckInCalendar.vue', { projectId: 'pizza', now: NOW }, ({ url, init }) => {
+    const method = init?.method || 'GET';
+    sent.push(`${method} ${url}`);
+    if (url === '/api/checkins/feed-token' && method === 'POST') {
+      feed = { created_at: '2026-12-05T09:00:00Z', last_used_at: null };
+      return reply({ token: `cal_${'c'.repeat(24)}.${'d'.repeat(43)}`, created_at: feed.created_at,
+        path: `/api/checkin-feed/cal_${'c'.repeat(24)}.${'d'.repeat(43)}.ics` }, 201);
+    }
+    if (url === '/api/checkins/feed-token' && method === 'DELETE') { feed = null; return reply({ revoked: true }); }
+    if (url === '/api/checkins/feed-token') return reply({ feed });
+    return reply({ check_ins: CHECK_INS });
+  });
+  await view.settle();
+  assert.equal(view.state.feed.value.created_at, '2026-12-01T09:00:00Z');
+  assert.equal(view.state.feedUrl.value, '', 'an existing address is never shown again');
+  await view.state.createFeed(); await view.settle();
+  assert.match(view.state.feedUrl.value, /\/api\/checkin-feed\/cal_c+\.d+\.ics$/);
+  assert.equal(view.state.feed.value.created_at, '2026-12-05T09:00:00Z');
+  await view.state.revokeFeed(); await view.settle();
+  assert.equal(view.state.feed.value, null);
+  assert.equal(view.state.feedUrl.value, '');
+  assert.deepEqual(sent.filter((s) => s.includes('feed-token')), [
+    'GET /api/checkins/feed-token', 'POST /api/checkins/feed-token', 'DELETE /api/checkins/feed-token']);
+});
