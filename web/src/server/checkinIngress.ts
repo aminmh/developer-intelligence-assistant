@@ -1,4 +1,5 @@
 import type { Express, Request, Response } from 'express';
+import { buildCalendar, type FeedCheckIn } from './ics';
 
 /**
  * Check-in endpoints that work without a browser session
@@ -55,4 +56,27 @@ export function registerCheckinIngress(app: Express, dependencies: CheckinIngres
       return res.status(upstream.status).json(await upstream.json().catch(() => ({ detail: 'The events could not be recorded.' })));
     } catch { return res.status(502).json({ detail: 'The events could not be recorded.' }); }
   });
+
+  // The personal calendar feed: the cal_ token in the path is the only credential (spec 7-9, F3-F4).
+  app.get('/api/checkin-feed/:file', async (req: Request, res: Response) => {
+    const match = FEED_FILE.exec(req.params.file || '');
+    const user = match && dependencies.userForFeedToken ? dependencies.userForFeedToken(match[1]) : null;
+    if (!user) return res.status(404).json({ detail: 'Calendar feed not found.' });
+    try {
+      const upstream = await internal(`/checkins?${new URLSearchParams({ owner_sub: user.sub, limit: '1000' })}`, user.sub);
+      if (!upstream.ok) return res.status(503).json({ detail: 'Check-ins are unavailable; try again later.' });
+      const { check_ins: checkIns = [] } = await upstream.json() as { check_ins?: FeedCheckIn[] };
+      const visible = checkIns.filter((item) => FEED_STATUSES.has(item.status) && item.due_at
+        && (!dependencies.canAccessProject || dependencies.canAccessProject(user, item.project_id)));
+      res.set('Content-Type', 'text/calendar; charset=utf-8');
+      res.set('Cache-Control', 'private, max-age=300');
+      res.set('Referrer-Policy', 'no-referrer');
+      res.set('Content-Disposition', 'inline; filename="check-ins.ics"');
+      return res.status(200).send(buildCalendar(visible, { appUrl: dependencies.appUrl }));
+    } catch { return res.status(503).json({ detail: 'Check-ins are unavailable; try again later.' }); }
+  });
 }
+
+const FEED_FILE = /^(cal_[0-9a-f]{24}\.[A-Za-z0-9_-]{43})\.ics$/;
+// Check-ins someone still has to act on or wait for; resolved and dismissed ones leave the calendar.
+const FEED_STATUSES = new Set(['open', 'in_progress', 'awaiting_verification', 'snoozed']);

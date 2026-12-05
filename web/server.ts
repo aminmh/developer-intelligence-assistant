@@ -355,6 +355,9 @@ async function startServer() {
     eventTokenFor: (authorization) => authEventTokenFor(authorization),
     canOperateProject: (user, projectId) => Boolean(authIsGlobalAdmin(user)
       || ['operator', 'admin'].includes(authRoleFor(user, projectId) || '')),
+    // The calendar feed: a cal_ token opens only its owner's feed, filtered to projects they can still open.
+    userForFeedToken: (token) => authUserForFeedToken(token),
+    canAccessProject: (user, projectId) => Boolean(authIsGlobalAdmin(user) || authRoleFor(user, projectId)),
   });
   // Git webhooks carry no session; the code quality routes (registered later) provide the shared sync.
   const gitSync: { run?: (target: GitTarget, pushedBy?: string) => Promise<boolean> } = {};

@@ -80,3 +80,65 @@ test('an event token stops working when its issuer is no longer an operator', as
     assert.equal(mock.calls.length, 0);
   } finally { mock.restore(); }
 });
+
+// ---- the calendar feed (spec 7-9, F3-F4; plan T38) ----------------------------------------------------------------
+import { buildCalendar } from '../src/server/ics';
+
+const FEED = `cal_${'c'.repeat(24)}.${'d'.repeat(43)}`;
+const FEED_ROUTE = 'GET /api/checkin-feed/:file';
+const CHECK_INS = [
+  { id: 'ci_1', project_id: 'pizza', title: 'TypeError: charge', status: 'open', severity: 'high', due_at: '2026-12-09T23:59:59+00:00' },
+  { id: 'ci_2', project_id: 'pizza', title: 'Done already', status: 'resolved', severity: 'low', due_at: '2026-12-08T23:59:59+00:00' },
+  { id: 'ci_3', project_id: 'pizza', title: 'No date', status: 'open', severity: 'low', due_at: null },
+  { id: 'ci_4', project_id: 'secret', title: 'Lost access', status: 'open', severity: 'low', due_at: '2026-12-10T23:59:59+00:00' },
+  { id: 'ci_5', project_id: 'pizza', title: 'Waiting', status: 'awaiting_verification', severity: 'medium', due_at: '2026-12-11T23:59:59+00:00' },
+];
+
+test("the feed lists the user's active dated check-ins as all-day events", async () => {
+  const { handlers, response } = harness({ access: (projectId) => projectId !== 'secret' });
+  const mock = mockFetch(() => json({ check_ins: CHECK_INS }));
+  try {
+    const res = response();
+    await handlers.get(FEED_ROUTE)!({ params: { file: `${FEED}.ics` } }, res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.headers['content-type'], 'text/calendar; charset=utf-8');
+    assert.equal(res.headers['referrer-policy'], 'no-referrer');
+    assert.equal(res.headers['cache-control'], 'private, max-age=300');
+    const url = new URL(mock.calls[0].url);
+    assert.deepEqual([url.pathname, url.searchParams.get('owner_sub')], ['/checkins', 'alice']);
+    const ics = String(res.body);
+    assert.ok(ics.startsWith('BEGIN:VCALENDAR\r\n') && ics.endsWith('END:VCALENDAR\r\n'));
+    assert.deepEqual([...ics.matchAll(/UID:(\S+)/g)].map((m) => m[1]), ['ci_1@developer-assistant', 'ci_5@developer-assistant']);
+    assert.match(ics, /DTSTART;VALUE=DATE:20261209\r\nDTEND;VALUE=DATE:20261210\r\n/);
+    assert.match(ics, /SUMMARY:\[high\] TypeError: charge\r\n/);
+    assert.match(ics, /URL:https:\/\/dia\.example\.com\/\?project=pizza&checkin=ci_1\r\n/);
+    assert.equal(ics.includes(FEED), false, 'the feed never echoes its token');
+  } finally { mock.restore(); }
+});
+
+test('unknown feed tokens are 404 and an unavailable API is 503', async () => {
+  const unknown = harness({ feedUser: null });
+  const mock = mockFetch(() => json({ detail: 'down' }, 500));
+  try {
+    for (const file of [`${FEED}.ics`, 'cal_short.ics', `${FEED}.txt`, `evt_${'a'.repeat(24)}.${'b'.repeat(43)}.ics`]) {
+      const res = unknown.response();
+      await unknown.handlers.get(FEED_ROUTE)!({ params: { file } }, res);
+      assert.equal(res.statusCode, 404, file);
+    }
+    assert.equal(mock.calls.length, 0);
+    const known = harness();
+    const res = known.response();
+    await known.handlers.get(FEED_ROUTE)!({ params: { file: `${FEED}.ics` } }, res);
+    assert.equal(res.statusCode, 503, 'an outage is not an empty calendar');
+  } finally { mock.restore(); }
+});
+
+test('calendar text is escaped and folded per RFC 5545', () => {
+  const ics = buildCalendar([{ id: 'ci_9', project_id: 'pizza', title: 'Comma, semicolon; back\\slash\nnew line ' + 'é'.repeat(60),
+    status: 'open', severity: 'low', due_at: '2026-12-31T23:59:59+00:00' }], { appUrl: 'https://dia.example.com', now: new Date('2026-12-05T10:00:00Z') });
+  assert.match(ics, /SUMMARY:\[low\] Comma\\, semicolon\\; back\\\\slash\\nnew line/);
+  assert.match(ics, /DTSTAMP:20261205T100000Z\r\n/);
+  assert.match(ics, /DTSTART;VALUE=DATE:20261231\r\nDTEND;VALUE=DATE:20270101\r\n/);
+  for (const line of ics.split('\r\n')) assert.ok(Buffer.byteLength(line, 'utf8') <= 75, `line too long: ${line}`);
+  assert.equal(ics.split('\r\n').some((line) => line.startsWith(' ')), true, 'long lines continue with a space');
+});
