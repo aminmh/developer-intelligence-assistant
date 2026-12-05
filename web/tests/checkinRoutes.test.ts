@@ -232,3 +232,48 @@ test('members read rules, versions and the owner map; bad bodies never reach the
     }
   } finally { mock.restore(); }
 });
+
+test('forwards the digest subscription for the signed-in user', async () => {
+  const { handlers, response } = harness();
+  const mock = mockFetch((url, init) => json({ ok: true, url, method: init?.method || 'GET' }));
+  try {
+    const saved = response();
+    await handlers.get('PUT /api/checkins/digest')!({ body: { email: 'alice@example.com', hour_utc: 6, weekly_budget: 5, owner: 'mallory' } }, saved);
+    assert.equal(saved.statusCode, 200);
+    const put = mock.calls.at(-1)!;
+    assert.equal(new URL(put.url).pathname, '/checkins/digest/subscription');
+    assert.equal(put.init?.method, 'PUT');
+    assert.equal(headers(put)['X-User-Id'], 'alice');
+    assert.deepEqual(JSON.parse(String(put.init?.body)), { email: 'alice@example.com', hour_utc: 6, weekly_budget: 5 });
+    for (const [route, upstream] of [['GET /api/checkins/digest', '/checkins/digest/subscription'],
+      ['DELETE /api/checkins/digest', '/checkins/digest/subscription'], ['GET /api/checkins/digest/preview', '/checkins/digest/preview']]) {
+      const res = response();
+      await handlers.get(route)!({}, res);
+      assert.equal(res.statusCode, 200, route);
+      assert.equal(new URL(mock.calls.at(-1)!.url).pathname, upstream);
+      assert.equal(headers(mock.calls.at(-1)!)['X-User-Id'], 'alice');
+    }
+    const before = mock.calls.length;
+    for (const body of [{ email: 42, hour_utc: 6 }, { email: 'a@b.c', hour_utc: 24 }, { email: 'a@b.c', hour_utc: 6, weekly_budget: 'many' }]) {
+      const res = response();
+      await handlers.get('PUT /api/checkins/digest')!({ body }, res);
+      assert.equal(res.statusCode, 400, JSON.stringify(body));
+    }
+    assert.equal(mock.calls.length, before, 'bad bodies never reach the API');
+    const anonymous = harness({ user: null });
+    const refused = anonymous.response();
+    await anonymous.handlers.get('GET /api/checkins/digest')!({}, refused);
+    assert.equal(refused.statusCode, 401);
+  } finally { mock.restore(); }
+});
+
+test('project members read rule stats', async () => {
+  const { handlers, response } = harness({ canOperate: false });
+  const mock = mockFetch(() => json({ stats: [{ rule_id: 'noisy', needs_tuning: true }] }));
+  try {
+    const res = response();
+    await handlers.get('GET /api/runtime/projects/:projectId/checkins/rules/stats')!({ params: { projectId: 'pizza' } }, res);
+    assert.deepEqual(res.body, { stats: [{ rule_id: 'noisy', needs_tuning: true }] });
+    assert.equal(new URL(mock.calls[0].url).pathname, '/checkins/projects/pizza/rules/stats');
+  } finally { mock.restore(); }
+});

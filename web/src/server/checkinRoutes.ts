@@ -215,6 +215,46 @@ export function registerCheckInRoutes(app: Express, dependencies: CheckInRouteDe
     return res.json({ revoked: tokens.revokeFeedToken(user) });
   });
 
+  // The daily digest and weekly budget of the signed-in user (check-in-digest-and-noise-budget spec).
+  app.get('/api/checkins/digest', async (_req, res) => {
+    try {
+      const user = signedIn(res); if (!user) return;
+      return await reply(res, await forward('/checkins/digest/subscription', user), 'The digest settings are unavailable.');
+    } catch { return res.status(502).json({ detail: 'The digest settings are unavailable.' }); }
+  });
+  app.put('/api/checkins/digest', async (req, res) => {
+    try {
+      const user = signedIn(res); if (!user) return;
+      const { email, hour_utc: hour, weekly_budget: budget } = req.body ?? {};
+      if (!isText(email, 254) || !Number.isInteger(hour) || hour < 0 || hour > 23
+        || (budget !== undefined && budget !== null && !Number.isInteger(budget))) {
+        return res.status(400).json({ detail: 'Give an e-mail address, a UTC hour from 0 to 23 and a whole weekly budget.' });
+      }
+      return await reply(res, await forward('/checkins/digest/subscription', user, { method: 'PUT',
+        body: JSON.stringify({ email, hour_utc: hour, ...(budget === undefined || budget === null ? {} : { weekly_budget: budget }) }) }),
+      'The digest settings could not be saved.');
+    } catch { return res.status(502).json({ detail: 'The digest settings could not be saved.' }); }
+  });
+  app.delete('/api/checkins/digest', async (_req, res) => {
+    try {
+      const user = signedIn(res); if (!user) return;
+      return await reply(res, await forward('/checkins/digest/subscription', user, { method: 'DELETE' }),
+        'The digest could not be turned off.');
+    } catch { return res.status(502).json({ detail: 'The digest could not be turned off.' }); }
+  });
+  app.get('/api/checkins/digest/preview', async (_req, res) => {
+    try {
+      const user = signedIn(res); if (!user) return;
+      return await reply(res, await forward('/checkins/digest/preview', user), 'The digest preview is unavailable.');
+    } catch { return res.status(502).json({ detail: 'The digest preview is unavailable.' }); }
+  });
+  app.get('/api/runtime/projects/:projectId/checkins/rules/stats', async (req, res) => {
+    try {
+      const user = reader(res, req.params.projectId); if (!user) return;
+      return await reply(res, await forward(projectPath(req.params.projectId, '/rules/stats'), user), 'Rule stats are unavailable.');
+    } catch { return res.status(502).json({ detail: 'Rule stats are unavailable.' }); }
+  });
+
   app.get('/api/runtime/projects/:projectId/checkins/:checkInId', async (req, res) => {
     try {
       const user = reader(res, req.params.projectId); if (!user) return;
