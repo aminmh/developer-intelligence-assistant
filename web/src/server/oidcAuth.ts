@@ -14,6 +14,17 @@ type Store = {
   global_admins: string[];
   /** Personal tokens IDE extensions use to read contract changes as their owner. Only a hash is kept. */
   ide_tokens: IdeTokenRow[];
+  /** Check-in event and calendar feed tokens; only a hash is kept
+   * (.archcore/check-in-calendar/check-in-event-tokens-and-calendar-feed.spec.md). */
+  checkin_tokens: CheckinTokenRow[];
+};
+type CheckinTokenRow = {
+  token_id: string; kind: 'event' | 'feed'; token_sha256: string; name: string;
+  /** Event tokens: the project they post for. */
+  project_id?: string;
+  /** Event tokens: the operator who issued it (their access backs it). Feed tokens: the user whose feed it opens. */
+  user: User;
+  created_at: string; expires_at: string | null; last_used_at: string | null;
 };
 type IdeTokenRow = {
   token_id: string; token_sha256: string; user: User; name: string;
@@ -41,13 +52,14 @@ const secureCookie = process.env.SESSION_COOKIE_SECURE !== 'false';
 const developmentUser: User = { sub: 'local-development', name: 'Local development' };
 const developmentMode = () => process.env.NODE_ENV === 'development';
 
-function emptyStore(): Store { return { sessions: {}, flows: {}, memberships: [], global_admins: [], ide_tokens: [] }; }
+function emptyStore(): Store { return { sessions: {}, flows: {}, memberships: [], global_admins: [], ide_tokens: [], checkin_tokens: [] }; }
 function readStore(): Store {
   try {
     const parsed = JSON.parse(fs.readFileSync(storePath, 'utf8')) as Partial<Store>;
     const store = { ...emptyStore(), ...parsed };
     if (!Array.isArray(store.global_admins)) store.global_admins = [];
     if (!Array.isArray(store.ide_tokens)) store.ide_tokens = [];
+    if (!Array.isArray(store.checkin_tokens)) store.checkin_tokens = [];
     return store;
   } catch { return emptyStore(); }
 }
@@ -453,6 +465,73 @@ export function authUserForIdeToken(header: string | undefined): IdeTokenUser | 
   if (!row.issued_by) return row.user;
   return { ...row.user, projects: row.projects ?? [], issued_by: row.issued_by, ...(row.ci_project ? { ci: true } : {}) };
 }
+// ── Check-in event and feed tokens (.archcore/check-in-calendar/check-in-event-tokens-and-calendar-feed.spec.md) ──
+
+export const EVENT_TOKEN_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+export const MAX_EVENT_TOKENS_PER_PROJECT = 20;
+const CHECKIN_TOKEN = /^(evt|cal)_([0-9a-f]{24})\.([A-Za-z0-9_-]{43})$/;
+const liveCheckinTokens = (store: Store, now = Date.now()) =>
+  store.checkin_tokens.filter((row) => !row.expires_at || Date.parse(row.expires_at) > now);
+const publicEventToken = (row: CheckinTokenRow) => ({
+  token_id: row.token_id, name: row.name, project_id: row.project_id, issued_by: row.user.name || row.user.email || row.user.sub,
+  created_at: row.created_at, expires_at: row.expires_at, last_used_at: row.last_used_at });
+
+/** The stored row a token text names, after a constant-time hash check; null when unknown, expired or of another kind. */
+function checkinTokenRow(store: Store, text: string, kind: CheckinTokenRow['kind']): CheckinTokenRow | null {
+  const parts = CHECKIN_TOKEN.exec(text);
+  if (!parts || (parts[1] === 'evt') !== (kind === 'event')) return null;
+  const row = liveCheckinTokens(store).find((candidate) => candidate.token_id === parts[2] && candidate.kind === kind);
+  if (!row) return null;
+  const expected = Buffer.from(row.token_sha256, 'hex');
+  const given = Buffer.from(sha256(text), 'hex');
+  if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) return null;
+  if (!row.last_used_at || Date.now() - Date.parse(row.last_used_at) > 60_000) {
+    row.last_used_at = new Date().toISOString();
+    writeStore(store);
+  }
+  return row;
+}
+
+/** A token that lets scripts post custom check-in events for one project. The text is returned once, never stored. */
+export function authIssueEventToken(issuer: User, projectId: string, name: string) {
+  const store = readStore();
+  const now = Date.now();
+  store.checkin_tokens = liveCheckinTokens(store, now);
+  if (store.checkin_tokens.filter((row) => row.kind === 'event' && row.project_id === projectId).length >= MAX_EVENT_TOKENS_PER_PROJECT) {
+    throw new Error(`This project already has ${MAX_EVENT_TOKENS_PER_PROJECT} event tokens. Revoke one first.`);
+  }
+  const tokenId = crypto.randomBytes(12).toString('hex');
+  const token = `evt_${tokenId}.${crypto.randomBytes(32).toString('base64url')}`;
+  const row: CheckinTokenRow = { token_id: tokenId, kind: 'event', token_sha256: sha256(token),
+    name: name.trim().slice(0, 80) || 'Event sender', project_id: projectId,
+    user: { sub: issuer.sub, email: issuer.email, name: issuer.name }, created_at: new Date(now).toISOString(),
+    expires_at: new Date(now + EVENT_TOKEN_TTL_MS).toISOString(), last_used_at: null };
+  store.checkin_tokens.push(row);
+  writeStore(store);
+  return { token, row: publicEventToken(row) };
+}
+
+export function authListEventTokens(projectId: string) {
+  return liveCheckinTokens(readStore()).filter((row) => row.kind === 'event' && row.project_id === projectId).map(publicEventToken);
+}
+
+export function authRevokeEventToken(projectId: string, tokenId: string): boolean {
+  const store = readStore();
+  const kept = store.checkin_tokens.filter((row) => !(row.kind === 'event' && row.project_id === projectId && row.token_id === tokenId));
+  if (kept.length === store.checkin_tokens.length) return false;
+  store.checkin_tokens = kept;
+  writeStore(store);
+  return true;
+}
+
+/** The project and issuer an `Authorization: Bearer evt_…` header posts for, or null. */
+export function authEventTokenFor(header: string | undefined): { project_id: string; issuer: User; token_id: string } | null {
+  const match = /^Bearer (\S+)$/.exec(header || '');
+  if (!match) return null;
+  const row = checkinTokenRow(readStore(), match[1], 'event');
+  return row && row.project_id ? { project_id: row.project_id, issuer: row.user, token_id: row.token_id } : null;
+}
+
 export function authStoreSnapshot(): Store { return readStore(); }
 /** Projects the user holds any role in (global admins see every project through other checks). */
 export function authProjectsFor(user: User | null | undefined): string[] {

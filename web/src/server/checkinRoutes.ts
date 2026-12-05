@@ -17,6 +17,18 @@ export type CheckInRouteDependencies = {
   canAccessProject: (user: AuthUser, projectId: string) => boolean;
   /** Operator or admin of the project: may set the default owner of new check-ins. */
   canOperateProject?: (user: AuthUser, projectId: string) => boolean;
+  /** Event and calendar feed tokens in the auth store (check-in-event-tokens-and-calendar-feed spec). */
+  tokens?: CheckInTokenFunctions;
+};
+
+type User = { sub: string; email?: string; name?: string };
+export type CheckInTokenFunctions = {
+  issueEventToken: (issuer: User, projectId: string, name: string) => { token: string; row: unknown };
+  listEventTokens: (projectId: string) => unknown[];
+  revokeEventToken: (projectId: string, tokenId: string) => boolean;
+  issueFeedToken?: (user: User) => { token: string; created_at: string };
+  feedTokenStatus?: (user: User) => { created_at: string; last_used_at: string | null } | null;
+  revokeFeedToken?: (user: User) => boolean;
 };
 
 const STATUSES = new Set(['open', 'in_progress', 'awaiting_verification', 'resolved', 'snoozed', 'dismissed']);
@@ -154,6 +166,30 @@ export function registerCheckInRoutes(app: Express, dependencies: CheckInRouteDe
       return await reply(res, await forward(projectPath(req.params.projectId, '/owner-map'), user,
         { method: 'PUT', body: JSON.stringify({ owner_map: ownerMap }) }), 'The owner map could not be saved.');
     } catch { return res.status(502).json({ detail: 'The owner map could not be saved.' }); }
+  });
+
+  // Event tokens: operators let scripts post custom events for this project; the text is shown once.
+  const TOKEN_ID = /^[0-9a-f]{24}$/;
+  const tokens = dependencies.tokens;
+  app.get('/api/runtime/projects/:projectId/checkins/event-tokens', (req, res) => {
+    const user = operator(res, req.params.projectId); if (!user) return;
+    if (!tokens) return res.status(503).json({ detail: 'Event tokens are not available.' });
+    return res.json({ tokens: tokens.listEventTokens(req.params.projectId) });
+  });
+  app.post('/api/runtime/projects/:projectId/checkins/event-tokens', (req, res) => {
+    const user = operator(res, req.params.projectId); if (!user) return;
+    if (!tokens) return res.status(503).json({ detail: 'Event tokens are not available.' });
+    const name = typeof req.body?.name === 'string' ? req.body.name : '';
+    try { return res.status(201).json(tokens.issueEventToken(user, req.params.projectId, name)); }
+    catch (error) { return res.status(409).json({ detail: error instanceof Error ? error.message : 'The token could not be created.' }); }
+  });
+  app.delete('/api/runtime/projects/:projectId/checkins/event-tokens/:tokenId', (req, res) => {
+    const user = operator(res, req.params.projectId); if (!user) return;
+    if (!tokens) return res.status(503).json({ detail: 'Event tokens are not available.' });
+    if (!TOKEN_ID.test(req.params.tokenId) || !tokens.revokeEventToken(req.params.projectId, req.params.tokenId)) {
+      return res.status(404).json({ detail: 'Event token not found.' });
+    }
+    return res.json({ revoked: true });
   });
 
   app.get('/api/runtime/projects/:projectId/checkins/:checkInId', async (req, res) => {

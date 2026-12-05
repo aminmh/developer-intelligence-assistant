@@ -8,7 +8,8 @@ import { RAGService } from './src/server/rag';
 import { UploadedFile } from './src/types';
 import { openDocument, complete as completeDockerfile, format as formatDockerfile, closeSession as closeDockerfileSession, closeAllSessions, bridgeStatus } from './src/server/dockerfileLanguageBridge';
 import { installOidcAuth, authRoleFor, authIsGlobalAdmin, authCanRunRuntimeSetup, authProjectsFor, authRemoveProjectMemberships,
-  authCreateIdeToken, authIssueCiToken, authIssueTeammateToken, authListIdeTokens, authRevokeIdeToken, authUserForIdeToken } from './src/server/oidcAuth';
+  authCreateIdeToken, authIssueCiToken, authIssueTeammateToken, authListIdeTokens, authRevokeIdeToken, authUserForIdeToken,
+  authIssueEventToken, authListEventTokens, authRevokeEventToken } from './src/server/oidcAuth';
 import { registerDataAdminRoutes } from './src/server/dataAdminRoutes';
 import { createCredentialHelper, registerCodeQualityRoutes } from './src/server/codeQualityRoutes';
 import { registerSentryRoutes } from './src/server/sentryRoutes';
@@ -685,6 +686,7 @@ async function startServer() {
     getUser: (res) => (res.locals as any).authUser,
     canAccessProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId))),
     canOperateProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || ['operator', 'admin'].includes(authRoleFor(user, projectId) || ''))),
+    tokens: { issueEventToken: authIssueEventToken, listEventTokens: authListEventTokens, revokeEventToken: authRevokeEventToken },
   });
 
   app.get('/api/runtime/projects', async (_req, res) => {
