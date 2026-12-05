@@ -185,6 +185,7 @@ test('only operators change rules and the owner map', async () => {
       const refused = denied.response();
       await denied.handlers.get(route)!({ params: { projectId: 'pizza' }, body }, refused);
       assert.equal(refused.statusCode, 403, route);
+      assert.deepEqual(refused.body, { detail: 'Operator access to this project is required.' }, route);
       assert.equal(mock.calls.length, 0);
       const allowed = harness();
       const ok = allowed.response();

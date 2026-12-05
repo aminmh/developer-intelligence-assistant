@@ -56,7 +56,7 @@ export function registerCheckInRoutes(app: Express, dependencies: CheckInRouteDe
     const user = reader(res, projectId);
     if (!user) return null;
     if (dependencies.canOperateProject && !dependencies.canOperateProject(user, projectId)) {
-      res.status(403).json({ detail: 'Operator access is required to set the default check-in owner.' });
+      res.status(403).json({ detail: 'Operator access to this project is required.' });
       return null;
     }
     return user;
