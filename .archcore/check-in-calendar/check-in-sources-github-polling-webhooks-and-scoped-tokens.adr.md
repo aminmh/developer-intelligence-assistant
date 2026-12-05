@@ -30,7 +30,7 @@ The PRD's MVP adds GitHub (failed CI, stale pull requests, Dependabot alerts), a
 
 ## Consequences
 
-- The Git token needs read access to Actions, Pull requests and Dependabot alerts in addition to contents and statuses; a missing permission skips that signal and is reported, not fatal.
+- The Git token needs read access to Actions, Pull requests and Dependabot alerts in addition to contents and statuses; a missing permission skips that signal and is logged, not fatal.
 - Polling needs the desktop helper running; webhooks need the instance reachable from GitHub.
 - A feed URL is a bearer secret; revoking the feed token is the only way to stop a leaked URL.
 - GitLab pipelines, merge requests and GitHub Enterprise are not covered yet.

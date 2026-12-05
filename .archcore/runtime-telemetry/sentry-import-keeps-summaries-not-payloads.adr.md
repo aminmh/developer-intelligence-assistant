@@ -23,7 +23,7 @@ The app sends evidence to hosted models (accepted ADR @.archcore/installation/lo
 ## Decision
 
 1. The app imports **summaries**, never payloads:
-   - **Errors:** exception type, a normalized message, the top 5 in-app frames (as symbol ids or `path:line`), event count, first and last seen, release, Sentry issue id and permalink, and the issue's Sentry substatus (such as `regressed`; added 2026-12-05 for check-in rules, @.archcore/check-in-calendar/check-in-rules.spec.md).
+   - **Errors:** exception type, a normalized message, the top 5 in-app frames (as symbol ids or `path:line`), event count, first and last seen, release and its last commit id, environment, Sentry issue id and permalink, and the issue's Sentry substatus (such as `regressed`; added 2026-12-05 for check-in rules, @.archcore/check-in-calendar/check-in-rules.spec.md).
    - **Spans:** op, transaction or route name, method and status code of server spans, duration, status, trace, span and parent ids, `code.*` attributes, and the operation and table names parsed from a database statement.
 2. Never stored: raw messages, frame variables or context lines, request or response data, headers, cookies, breadcrumbs, user context, tags beyond release and environment, full SQL or bound values.
 3. The message is normalized before storage: numbers, quoted strings, UUIDs, hex ids, e-mail addresses and URLs become placeholders.

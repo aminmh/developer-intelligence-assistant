@@ -13,13 +13,13 @@ On request, a remote model proposes a probable root cause, a confidence level an
 
 ## Surface
 
-- Analysis: `build_prompt`, `normalize_analysis`, `analyze_check_in` in @api/Python-Service/app/checkins/root_cause.py; the model call is `runtime.llm.complete_with_model` with `provider="remote"`.
+- Analysis: `gather_sources`, `build_prompt`, `normalize_analysis`, `analyze` in @api/Python-Service/app/checkins/root_cause.py; the model call is `runtime.llm.complete_with_model` with `provider="remote"`.
 - Inputs: the stored issue row of `SentryIssueStore` (@api/Python-Service/app/telemetry/sentry/store.py); definitions through `snapshot_definitions` with `runtime_reference`, source from the revision's snapshot archive, redacted as in @api/Python-Service/app/telemetry/analysis.py.
 - Storage: table `check_in_analyses` in `checkins.sqlite`, one row per check-in.
 - Internal API (@api/Python-Service/app/checkins/http.py): `GET|POST /checkins/{id}/analysis`, `PUT /checkins/{id}/analysis/rating`.
 - Web: forwarded under `/api/runtime/projects/{projectId}/checkins/{id}/analysis` (@web/src/server/checkinRoutes.ts); shown in @web/src/components/checkins/CheckInDetail.vue.
 
-Analysis shape: `{label: "hypothesis", root_cause, confidence: high|medium|low, suggested_fix, steps[], evidence_refs[], model, provider, created_at, rating: helpful|not_helpful|null, rated_by}`. Evidence refs name `issue` or `frame:<n>` entries of the prompt.
+Analysis shape: `{check_in_id, label: "hypothesis", root_cause, confidence: high|medium|low, suggested_fix, steps[] (at most 8), evidence_refs[], source_available, model, provider, created_at, rating: helpful|not_helpful|null, rated_by, rated_at}`. Evidence refs name `issue` or `frame:<n>` entries of the prompt. The prompt holds at most 12 in-app frames.
 
 ## Normative Behavior
 
@@ -33,6 +33,7 @@ Analysis shape: `{label: "hypothesis", root_cause, confidence: high|medium|low, 
 8. WHEN serving an analysis, the check-in API MUST label it `hypothesis`.
 9. WHEN a user rates an analysis, the store MUST record `helpful` or `not_helpful` with the rating user.
 10. WHEN the web server forwards an analysis request, it MUST check project access and that the check-in belongs to the project.
+11. WHEN an analysis succeeds, the store MUST log one `analyzed` activity naming the requesting user.
 
 ## Constraints & Invariants
 
@@ -48,10 +49,13 @@ Analysis shape: `{label: "hypothesis", root_cause, confidence: high|medium|low, 
 3. IF the model fails or returns no usable root cause, THEN the check-in API MUST answer 502 and keep the previous analysis.
 4. IF the revision's source is unavailable, THEN the analysis MUST continue from the summary alone and record `source_available: false`.
 5. IF a rating names no stored analysis, THEN the check-in API MUST answer 404.
+6. IF the check-in's source is not `sentry`, THEN the check-in API MUST answer 400 and call no model.
+7. IF the check-in's Sentry issue is no longer stored, THEN the check-in API MUST answer 404 and call no model.
+8. IF a rating names no user, THEN the check-in API MUST answer 400; the web server answers 400 for a value other than `helpful` or `not_helpful`.
 
 ## Conformance
 
 - 2–6, F4: @api/Python-Service/app/tests/test_checkin_root_cause.py.
 - 7, 9: @api/Python-Service/app/tests/test_checkin_store.py.
-- 1, 8, F1–F3, F5: @api/Python-Service/app/tests/test_checkin_http.py.
+- 1, 8, 11, F1–F3, F5–F8: @api/Python-Service/app/tests/test_checkin_http.py (11 in `test_analysis_needs_remote_consent`, F6–F7 in `test_analysis_only_for_stored_sentry_issues`, F8 in `test_rating_an_analysis`).
 - 10: @web/tests/checkinRoutes.test.ts; the view: @web/tests/checkinViews.test.ts.

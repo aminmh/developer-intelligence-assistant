@@ -104,7 +104,7 @@ All targets are [assumption] starting hypotheses to validate during the beta.
 
 - As a team lead, I see overdue and repeatedly reopened check-ins across all projects.
 - As an admin, I define rules such as "if p95 of `checkout-api` rises more than 15% vs. the 7-day baseline, create a check-in for the project owner, due in 2 days".
-- As an admin, I set a noise budget so no one gets more than N auto-generated check-ins per week; the rest roll into a digest.
+- As an admin, I set a noise budget so no one gets more than N auto-generated check-ins per week; the rest roll into a digest. (MVP: each user sets their own budget, 1–100, default 10.)
 
 ### Functional requirements
 
@@ -203,7 +203,7 @@ OAuth flows use Arctic; credentials are stored per workspace, encrypted at rest.
 
 Events enter through one ingest path, pass the rules engine and dedup, and land in a single check-in store; workers handle the slow work (AI analysis, verification, outbound actions) off the request path. (The original architecture diagram did not survive the export and still has to be redrawn.)
 
-**Superseded for the MVP:** the MVP is built inside Developer Assistant (FastAPI service and the existing web app, SQLite storage, Sentry summaries only, no team workspaces yet) per @.archcore/check-in-calendar/check-in-calendar-is-built-inside-developer-assistant.adr.md. The original proposal is kept below for a later standalone edition.
+**Superseded for the MVP:** the MVP is built inside Developer Assistant (FastAPI service and the existing web app, SQLite storage, Sentry summaries plus GitHub and custom-event sources, project roles instead of workspaces, no team workspaces yet) per @.archcore/check-in-calendar/check-in-calendar-is-built-inside-developer-assistant.adr.md. The original proposal is kept below for a later standalone edition.
 
 **Original proposed stack:** TypeScript end to end (Next.js web app, Node API and workers) on Postgres. The core domain (event model, connector interface, rules, dedup and the check-in lifecycle) is built in-house; the plumbing uses free, OSI-approved open-source tools that can be self-hosted and used commercially.
 
@@ -247,7 +247,7 @@ The MVP proves one loop end to end: a Sentry signal becomes an owned check-in wi
 
 **In the MVP**
 
-- Personal and team workspaces, projects, members, roles (owner, member).
+- Personal and team workspaces, projects, members, roles (owner, member). In the Developer Assistant MVP: projects and their existing roles only; workspaces wait for the organization platform.
 - Sentry and GitHub connectors, generic inbound webhook, iCal feed.
 - Rule types: new issue, issue regression, performance regression against baseline; default templates; YAML and UI editing.
 - Dedup and grouping, reopen on recurrence.

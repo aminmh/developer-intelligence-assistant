@@ -33,4 +33,4 @@ Phase 4 of @.archcore/check-in-calendar/check-in-calendar-mvp.plan.md adds user-
 - A latency regression is reported against a revision, so it points at the change that slowed the route; traffic shifts within one revision are not detected.
 - Sentry-imported traces are sampled (at most 200 per sync), so the rule needs a minimum request count per route on both revisions.
 - Operators maintain the owner map; a CODEOWNERS change that names a new handle assigns nobody until it is mapped.
-- CODEOWNERS is read from the issue revision's snapshot archive (`CODEOWNERS`, `.github/CODEOWNERS`, `docs/CODEOWNERS`).
+- CODEOWNERS is read from the issue revision's snapshot archive; the file lookup order belongs to @.archcore/check-in-calendar/check-in-rules.spec.md.

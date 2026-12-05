@@ -37,6 +37,7 @@ Two credentials that work without a browser session (@.archcore/check-in-calenda
 
 - Event tokens expire after 365 days; feed tokens do not expire and are revoked by the user.
 - An event token cannot call any other API, and a feed token cannot either; IDE and CI tokens are not accepted at these endpoints.
+- Ingress bodies are capped at 256 KB and 200 events; a batch with any event other than `custom_event`, or a `complete_types` naming anything else, is answered 400. Body-size and JSON errors may answer 413 or 400 before the token check, and still never reach the API.
 - Feed responses send `Content-Type: text/calendar`, `Cache-Control: private, max-age=300` and `Referrer-Policy: no-referrer`; text fields are escaped per RFC 5545 and lines folded at 75 octets.
 
 ## Failure Behavior

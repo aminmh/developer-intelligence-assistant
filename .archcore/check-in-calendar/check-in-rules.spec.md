@@ -8,13 +8,13 @@ tags:
 
 ## Purpose & Scope
 
-Per-project rules decide which Sentry issues and route latency changes become check-ins, with what severity, due date, verification window and owner (PRD FR-2, FR-5). Rules are YAML, versioned and dry-runnable. Owners can come from CODEOWNERS through a per-project owner map (@.archcore/check-in-calendar/check-in-rules-compare-revisions-and-map-codeowners.adr.md). This replaces the fixed creation, owner and severity behavior of @.archcore/check-in-calendar/check-in-lifecycle.spec.md clauses 9, 13 and 14.
+Per-project rules decide which Sentry issues, route latency changes and source events (@.archcore/check-in-calendar/check-in-source-events.spec.md) become check-ins, with what severity, due date, verification window and owner (PRD FR-2, FR-5). Rules are YAML, versioned and dry-runnable. Owners can come from CODEOWNERS through a per-project owner map (@.archcore/check-in-calendar/check-in-rules-compare-revisions-and-map-codeowners.adr.md). This replaces the fixed creation, owner and severity behavior of @.archcore/check-in-calendar/check-in-lifecycle.spec.md clauses 9, 13 and 14.
 
 ## Surface
 
-- Rules: `parse_rule`, `DEFAULT_RULES`, `match_issue` in @api/Python-Service/app/checkins/rules.py; versions in table `check_in_rules`.
+- Rules: `parse_rule`, `DEFAULT_RULES`, `match_issue` in @api/Python-Service/app/checkins/rules.py; versions in table `check_in_rules`, rule order in `check_in_rule_sets`.
 - CODEOWNERS: `parse_codeowners`, `owners_for` in @api/Python-Service/app/checkins/codeowners.py; map in table `check_in_owner_map`.
-- Internal API (@api/Python-Service/app/checkins/http.py): `GET|PUT /checkins/projects/{p}/rules`, `GET /checkins/projects/{p}/rules/{rule_id}/versions`, `POST /checkins/projects/{p}/rules/dry-run`, `GET|PUT /checkins/projects/{p}/owner-map`.
+- Internal API (@api/Python-Service/app/checkins/http.py): `GET|PUT /checkins/projects/{p}/rules`, `GET /checkins/projects/{p}/rules/{rule_id}/versions`, `POST /checkins/projects/{p}/rules/dry-run`, `GET|PUT /checkins/projects/{p}/owner-map`; `GET /checkins/projects/{p}/rules/stats` belongs to @.archcore/check-in-calendar/check-in-digest-and-noise-budget.spec.md.
 
 Rule YAML:
 
@@ -23,7 +23,8 @@ id: new-sentry-issue            # [a-z0-9-]{1,64}, unique per project
 name: New Sentry issue
 enabled: true
 when:
-  event: new_issue              # new_issue | issue_regression | route_p95_regression
+  event: new_issue              # new_issue | issue_regression | route_p95_regression | ci_failed | stale_pull_request | dependabot_alert | custom_event
+                                # source-event filters branches, min_age_days, names: see the source-events spec
   environments: [production]    # optional
   min_events: 1                 # optional, issues only
   min_increase_pct: 15          # route_p95_regression only
@@ -59,6 +60,8 @@ Default templates: `new-sentry-issue` (enabled), `sentry-issue-regression` (enab
 18. WHEN a trend check-in awaits verification and a revision newer than its done mark still shows the increase, the latency check MUST reopen it.
 19. WHEN a dry run names a `route_p95_regression` rule, the check-in API MUST list the routes the latency check would open, creating nothing.
 20. WHEN the web server forwards a rule, dry-run or owner-map write, it MUST require operator access to the project.
+21. WHEN a resolved trend check-in's route again reaches `min_increase_pct`, the latency check MUST reopen it with reason `regressed`.
+22. WHEN a source-event rule is dry-run, the check-in API MUST list no matches and create nothing.
 
 ## Constraints & Invariants
 
@@ -66,7 +69,7 @@ Default templates: `new-sentry-issue` (enabled), `sentry-issue-regression` (enab
 - A route counts for the latency check only with at least 20 requests on each revision; the baseline is the earlier revision's p95.
 - The latency check runs after each successful Sentry sync of a project with an enabled route rule; projects without Sentry get it in a later phase.
 - Existing check-ins keep their rule version when a rule changes.
-- CODEOWNERS is read from `CODEOWNERS`, `.github/CODEOWNERS` or `docs/CODEOWNERS` of the issue revision's snapshot; handles and emails compare case-insensitively.
+- CODEOWNERS is read from the first of `.github/CODEOWNERS`, `CODEOWNERS`, `docs/CODEOWNERS` found in the issue revision's snapshot; handles and emails compare case-insensitively.
 
 ## Failure Behavior
 
@@ -75,12 +78,13 @@ Default templates: `new-sentry-issue` (enabled), `sentry-issue-regression` (enab
 3. IF a dry run names an invalid rule, THEN the check-in API MUST answer 400.
 4. IF route latency cannot be read, THEN the latency check MUST change no check-in.
 5. IF the latency check fails, THEN the sync hook MUST still finish the sync with its own status.
+6. IF route latency cannot be read during a route dry run, THEN the check-in API MUST answer 503.
 
 ## Conformance
 
 - 1–3, F1: @api/Python-Service/app/tests/test_checkin_rules.py.
 - 4–10, 13: @api/Python-Service/app/tests/test_checkin_sentry.py and @api/Python-Service/app/tests/test_checkin_verification.py.
 - 11–12, F2: @api/Python-Service/app/tests/test_checkin_codeowners.py.
-- 14, 19, F3: @api/Python-Service/app/tests/test_checkin_http.py.
-- 15–18, F4–F5: @api/Python-Service/app/tests/test_checkin_latency.py.
+- 14, 19, 22, F3, F6: @api/Python-Service/app/tests/test_checkin_http.py (22 and F6 in `test_dry_runs_of_source_event_rules_and_unreadable_latency`).
+- 15–18, 21, F4–F5: @api/Python-Service/app/tests/test_checkin_latency.py (21 in `test_resolved_trend_checkin_reopens_when_the_route_slows_again`).
 - 20: @web/tests/checkinRoutes.test.ts; the editors: @web/tests/checkinViews.test.ts.

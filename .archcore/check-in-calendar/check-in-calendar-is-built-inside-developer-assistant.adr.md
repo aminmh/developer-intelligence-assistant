@@ -23,7 +23,7 @@ Its canon also constrains the PRD: the Sentry import keeps summaries, not payloa
 ## Decision
 
 - Build the Check-in Calendar MVP inside Developer Assistant: check-in logic in the FastAPI service under `api/Python-Service/app/checkins/`, views and proxy routes in the existing web app under `web/`.
-- Store check-ins in SQLite, like the Sentry issue store; derive them at the end of each Sentry sync, not from a separate queue.
+- Store check-ins in SQLite, like the Sentry issue store; derive Sentry check-ins at the end of each Sentry sync and source-event check-ins as event batches arrive, without a separate queue.
 - Keep the summaries-only rule: a check-in's evidence links Sentry issue summaries and permalinks, never raw event payloads.
 - Scope the MVP to projects and their members; team workspaces wait for the organization platform.
 - Owner chosen by the user on 2026-12-05 in the planning session.
@@ -36,7 +36,7 @@ Its canon also constrains the PRD: the Sentry import keeps summaries, not payloa
 ## Consequences
 
 - The PRD's proposed stack table (pg-boss, cel-js, Arctic, Trigger.dev, Svix) no longer applies to the MVP; equivalents come from the existing services or are chosen per phase.
-- Check-in freshness follows the Sentry sync schedule; the PRD's 2-minute latency target holds only as often as syncs run [assumption].
+- Sentry and route-latency check-ins follow the Sentry sync schedule, so the PRD's 2-minute latency target holds only as often as syncs run [assumption]; GitHub and custom events apply on arrival.
 - Verification for exception check-ins reads "no new events since the done mark" from synced issues, because the sync imports unresolved issues only.
 - FR-1's "keep the raw payload for evidence" becomes "keep the issue summary and permalink".
 - A later standalone or self-hosted edition (PRD Phase 4) needs its own decision.

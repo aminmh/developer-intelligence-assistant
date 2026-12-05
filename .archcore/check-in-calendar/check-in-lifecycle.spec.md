@@ -12,11 +12,13 @@ The contract for check-ins in Developer Assistant: their lifecycle, how Sentry s
 
 ## Surface
 
-- Store: `CheckInStore` in @api/Python-Service/app/checkins/store.py — tables `check_ins`, `check_in_activity`, `check_in_projects` in `checkins.sqlite` beside `sentry.sqlite`.
+- Store: `CheckInStore` in @api/Python-Service/app/checkins/store.py — tables `check_ins`, `check_in_activity`, `check_in_projects` in `checkins.sqlite` beside `sentry.sqlite`. `check_ins` also carries `rule_id`, `rule_version`, `quiet_hours` and `held`; the other tables in that file belong to the rules, root-cause and digest specs.
 - Derivation: `derive_from_sentry` in @api/Python-Service/app/checkins/sentry.py; owner, severity and due date in @api/Python-Service/app/checkins/policy.py.
 - Verifier: `verify_sentry` in @api/Python-Service/app/checkins/verification.py.
-- Sync hook: `run_sync` in @api/Python-Service/app/telemetry/sentry/sync.py calls the derivation, then the verifier.
-- Internal API (@api/Python-Service/app/checkins/http.py): `GET /checkins`, `GET /checkins/{id}`, `POST /checkins/{id}/transition`, `GET|PUT /checkins/projects/{project_id}/owner`.
+- Sync hook: `run_sync` in @api/Python-Service/app/telemetry/sentry/sync.py calls the derivation, then the verifier, then the route-latency check (`derive_latency` in @api/Python-Service/app/checkins/latency.py).
+- Internal API (@api/Python-Service/app/checkins/http.py): `GET /checkins`, `GET /checkins/{id}`, `POST /checkins/{id}/transition`, `GET|PUT /checkins/projects/{project_id}/owner`. Other routes under `/checkins` belong to @.archcore/check-in-calendar/check-in-root-cause.spec.md, @.archcore/check-in-calendar/check-in-rules.spec.md, @.archcore/check-in-calendar/check-in-source-events.spec.md and @.archcore/check-in-calendar/check-in-digest-and-noise-budget.spec.md; the web server's event-token and feed routes belong to @.archcore/check-in-calendar/check-in-event-tokens-and-calendar-feed.spec.md.
+
+Activity actors: the `X-User-Id` user for API moves and analyses (`system` when an analysis names none), and `sentry`, `github`, `custom` or `runtime` for source-driven moves.
 
 Statuses: `open`, `in_progress`, `awaiting_verification`, `resolved`, `snoozed`, `dismissed`.
 
@@ -50,20 +52,22 @@ Dismiss reasons: `noise`, `duplicate`, `wont_fix`, `not_mine`, `other`.
 8. WHEN a status or owner changes, the store MUST append one activity entry naming the actor.
 9. WHEN a Sentry sync succeeds, the derivation MUST fingerprint each check-in it creates `sentry:<issue id>`; which issues qualify follows @.archcore/check-in-calendar/check-in-rules.spec.md.
 10. WHEN a Sentry sync succeeds, the derivation MUST refresh existing check-ins' evidence from the stored issue summary, never an event payload.
-11. WHEN an issue was last seen after its resolved check-in's resolution, the derivation MUST reopen it with reason `new_events`.
+11. WHEN an issue was last seen after its resolved check-in's resolution, the derivation MUST reopen it with reason `new_events`; reopening on `regressed` follows @.archcore/check-in-calendar/check-in-rules.spec.md.
 12. WHILE a check-in is dismissed, the derivation MUST leave its status unchanged.
 13. WHEN an assignment source yields a subject starting with `system:`, the derivation MUST skip that source.
-14. WHEN a rule sets no severity or due date, the derivation MUST take them from the severity table.
+14. WHEN a rule sets severity `from_count` or no `due_days`, the Sentry derivation MUST use the severity table.
 15. WHEN a Sentry sync succeeds, the verifier MUST reopen awaiting check-ins whose issue was seen after the done time, with reason `verification_failed`.
-16. WHEN a sync read the complete listing and the quiet window passed since the done time, the verifier MUST resolve the check-in with reason `quiet_window`.
+16. WHEN a complete sync listing shows the quiet window passed since the done time, the verifier MUST resolve a `sentry` check-in with reason `quiet_window`.
 17. The check-in API MUST NOT accept `resolved` as a requested status.
 18. WHEN the check-in API moves a check-in, it MUST record the `X-User-Id` user as the actor.
 
 ## Constraints & Invariants
 
-- A resolved check-in always carries the done time of the mark it was verified against.
+- A resolved check-in always carries a done time: the user's mark for Sentry and trend check-ins, the source's automatic mark for source-event check-ins.
+- Moving a check-in to `in_progress` or `awaiting_verification` clears its `held` flag (@.archcore/check-in-calendar/check-in-digest-and-noise-budget.spec.md); releasing a held check-in logs no activity.
 - Evidence holds only summary fields: issue id, exception type, count, first and last seen, permalink, symbol id, release, environment, revision id (@.archcore/runtime-telemetry/sentry-import-keeps-summaries-not-payloads.adr.md).
-- The quiet window defaults to 72 hours [assumption — PRD open question].
+- The quiet window defaults to 72 hours; a rule's `verify.quiet_hours` overrides it.
+- Latency and source-event check-ins take severity, due date and resolution from their own specs (@.archcore/check-in-calendar/check-in-rules.spec.md 15-18, @.archcore/check-in-calendar/check-in-source-events.spec.md).
 - Verification reads the 1,000 most recently seen issues of the project.
 
 ## Failure Behavior
