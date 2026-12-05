@@ -9,12 +9,13 @@ import { UploadedFile } from './src/types';
 import { openDocument, complete as completeDockerfile, format as formatDockerfile, closeSession as closeDockerfileSession, closeAllSessions, bridgeStatus } from './src/server/dockerfileLanguageBridge';
 import { installOidcAuth, authRoleFor, authIsGlobalAdmin, authCanRunRuntimeSetup, authProjectsFor, authRemoveProjectMemberships,
   authCreateIdeToken, authIssueCiToken, authIssueTeammateToken, authListIdeTokens, authRevokeIdeToken, authUserForIdeToken,
-  authIssueEventToken, authListEventTokens, authRevokeEventToken } from './src/server/oidcAuth';
+  authIssueEventToken, authListEventTokens, authRevokeEventToken, authEventTokenFor } from './src/server/oidcAuth';
 import { registerDataAdminRoutes } from './src/server/dataAdminRoutes';
 import { createCredentialHelper, registerCodeQualityRoutes } from './src/server/codeQualityRoutes';
 import { registerSentryRoutes } from './src/server/sentryRoutes';
 import { registerCheckInRoutes } from './src/server/checkinRoutes';
 import { createGitHubCheckinPoller } from './src/server/githubCheckins';
+import { registerCheckinIngress } from './src/server/checkinIngress';
 import { registerWorkingTreeGrants, registerWorkingTreeUpload, type WorkingTreeDependencies } from './src/server/workingTreeRoutes';
 import { registerSchemaDraftRoutes } from './src/server/schemaDraftRoutes';
 import { registerRuntimeSchemaRoutes } from './src/server/runtimeSchemaRoutes';
@@ -275,6 +276,8 @@ async function startServer() {
   // Impact requests carry at most a 200 KB diff, so they get their own cap before the general parser.
   app.use('/api/code/impact', codeImpactBodyParser());
   app.use('/api/bug-reporting', express.json({ limit: '4kb' }));
+  // Custom check-in events come from scripts with an event token, before any session check: keep bodies small.
+  app.use('/api/checkin-events', express.json({ limit: '256kb' }));
   app.use(express.json({ limit: '100mb', verify: (req, _res, buf) => {
     if ((req as any).path === '/api/code-quality/github/webhook') (req as any).rawBody = Buffer.from(buf);
   } }));
@@ -342,6 +345,16 @@ async function startServer() {
     revokeToken: (user, tokenId) => authRevokeIdeToken(user, tokenId, (projectId) => ide.canManageProject(user, projectId)),
   };
   registerIdeApi(app, ide);
+  // Check-in event senders authenticate with a project event token, not a session
+  // (.archcore/check-in-calendar/check-in-event-tokens-and-calendar-feed.spec.md).
+  registerCheckinIngress(app, {
+    apiUrl: PYTHON_API_URL,
+    internalSecret: INTERNAL_SECRET,
+    appUrl: process.env.WEB_ORIGIN || 'http://localhost:3000',
+    eventTokenFor: (authorization) => authEventTokenFor(authorization),
+    canOperateProject: (user, projectId) => Boolean(authIsGlobalAdmin(user)
+      || ['operator', 'admin'].includes(authRoleFor(user, projectId) || '')),
+  });
   // Git webhooks carry no session; the code quality routes (registered later) provide the shared sync.
   const gitSync: { run?: (target: GitTarget, pushedBy?: string) => Promise<boolean> } = {};
   registerGitLabWebhook(app, { apiUrl: PYTHON_API_URL, internalSecret: INTERNAL_SECRET,
