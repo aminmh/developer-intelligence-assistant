@@ -5,6 +5,7 @@ import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, List, RefreshCw
 import { computed, ref, watch } from 'vue';
 import { makeRequest } from '../../ui/makeRequest';
 import { agenda, groupWeek, isOverdue, type CheckInItem } from './calendar';
+import CheckInDetail from './CheckInDetail.vue';
 
 const props = defineProps<{ projectId: string; now?: string }>();
 
@@ -148,6 +149,9 @@ watch(mineOnly, () => void load());
         </tbody>
       </table>
     </div>
+
+    <CheckInDetail v-if="selectedId" :key="selectedId" :project-id="projectId" :check-in-id="selectedId" :now="$props.now"
+      @updated="replace" @close="selectedId = ''" />
   </section>
 </template>
 

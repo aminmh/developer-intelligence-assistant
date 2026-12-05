@@ -91,6 +91,72 @@ test('calendar reports an unavailable API and reloads when the project changes',
   assert.equal(new URL(view.requests.at(-1)!.url, 'http://web').pathname, '/api/runtime/projects/other/checkins');
 });
 
+const DETAIL = {
+  check_in: { ...CHECK_INS[0], project_id: 'pizza', source: 'sentry', kind: 'reactive', reopen_count: 0, done_at: null,
+    evidence: { issue_id: '42', exception_type: 'TypeError', count: 17, last_seen: '2026-12-08T09:00:00Z',
+      permalink: 'https://sentry.io/organizations/acme/issues/42/', symbol_id: 'App\\PaymentService::charge' } },
+  activity: [{ actor: 'sentry', action: 'created', from_status: null, to_status: 'open', reason: null, note: null, created_at: '2026-12-08T09:05:00Z' }],
+};
+
+function detailView(transition: (body: any) => Response) {
+  const bodies: any[] = [];
+  const view = mountSetup('CheckInDetail.vue', { projectId: 'pizza', checkInId: 'ci_wed', now: NOW }, ({ url, init }) => {
+    if (url.endsWith('/transition')) { const body = JSON.parse(String(init?.body)); bodies.push(body); return transition(body); }
+    return reply(DETAIL);
+  });
+  return { ...view, bodies };
+}
+
+test('detail dismisses with a reason and reports refusals', async () => {
+  let refuse = false;
+  const view = detailView((body) => refuse
+    ? reply({ detail: 'A check-in cannot move from dismissed to in_progress.' }, 409)
+    : reply({ check_in: { ...DETAIL.check_in, status: body.status, dismiss_reason: body.reason } }));
+  await view.settle();
+  assert.equal(new URL(view.requests[0].url, 'http://web').pathname, '/api/runtime/projects/pizza/checkins/ci_wed');
+  assert.equal(view.state.checkIn.value.evidence.issue_id, '42');
+  assert.deepEqual(Array.from(view.state.actions.value, (a: any) => a.status), ['in_progress', 'awaiting_verification']);
+  view.state.dismissReason.value = 'noise';
+  view.state.dismissNote.value = 'flaky upstream';
+  await view.state.dismiss(); await view.settle();
+  assert.deepEqual(view.bodies[0], { status: 'dismissed', reason: 'noise', note: 'flaky upstream' });
+  assert.equal(view.state.checkIn.value.status, 'dismissed');
+  assert.deepEqual(view.emitted.find(([event]) => event === 'updated')?.[1][0].status, 'dismissed');
+  assert.deepEqual(Array.from(view.state.actions.value, (a: any) => a.status), ['open']);
+  refuse = true;
+  await view.state.move('in_progress'); await view.settle();
+  assert.equal(view.state.error.value, 'A check-in cannot move from dismissed to in_progress.');
+  assert.equal(view.state.checkIn.value.status, 'dismissed', 'a refused move changes nothing on screen');
+});
+
+test('detail marks done, snoozes to a chosen day and never offers resolve', async () => {
+  const view = detailView((body) => reply({ check_in: { ...DETAIL.check_in, status: body.status } }));
+  await view.settle();
+  await view.state.move('awaiting_verification'); await view.settle();
+  assert.deepEqual(view.bodies[0], { status: 'awaiting_verification' });
+  assert.equal(view.state.actions.value.some((a: any) => a.status === 'resolved'), false);
+  view.state.snoozeDate.value = '2026-12-14';
+  await view.state.snooze(); await view.settle();
+  assert.deepEqual(view.bodies[1], { status: 'snoozed', snooze_until: '2026-12-14T00:00:00Z' });
+  assert.equal(view.state.snoozeMin.value, '2026-12-10');
+});
+
+test('detail links only http(s) Sentry permalinks', async () => {
+  const view = detailView(() => reply({}));
+  await view.settle();
+  assert.equal(view.state.permalink.value, 'https://sentry.io/organizations/acme/issues/42/');
+  view.state.checkIn.value = { ...view.state.checkIn.value, evidence: { permalink: 'javascript:alert(1)' } };
+  assert.equal(view.state.permalink.value, '');
+});
+
+test('calendar takes a moved check-in from the detail panel', async () => {
+  const view = mountSetup('CheckInCalendar.vue', { projectId: 'pizza', now: NOW }, () => reply({ check_ins: CHECK_INS }));
+  await view.settle();
+  view.state.replace({ ...CHECK_INS[0], status: 'dismissed' });
+  await nextTick();
+  assert.equal(view.state.list.value.some((c: any) => c.id === 'ci_wed'), false, 'dismissed items leave the active view');
+});
+
 test('calendar selects a check-in for the detail panel', async () => {
   const view = mountSetup('CheckInCalendar.vue', { projectId: 'pizza', now: NOW }, () => reply({ check_ins: CHECK_INS }));
   await view.settle();
