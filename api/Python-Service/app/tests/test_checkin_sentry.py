@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from checkins.store import CheckInStore
+from checkins.store import CheckInStore, parse_time
 from tests.test_sentry_import import ISSUE, Fakes, _sentry
 
 
@@ -106,3 +106,65 @@ def test_checkin_errors_never_fail_the_sync(tmp_path, monkeypatch):
     fakes.deps.derive_checkins = broken
     result = run_sync("pizza", "t", claim_sync("pizza", fakes.deps), fakes.deps)
     assert (result["status"], result["stored"], result.get("checkins_failed")) == ("succeeded", 1, True)
+
+
+# ---- rules decide (.archcore/check-in-calendar/check-in-rules.spec.md 4-10; plan T20) -------------------------------
+
+def _rules(tmp_path, *texts):
+    from checkins.rules import RuleStore
+
+    RuleStore(tmp_path / "checkins.sqlite").save_all("pizza", list(texts), user="amin")
+
+
+NEW_IN_STAGING = "id: staging-only\nname: Staging\nwhen: {event: new_issue, environments: [staging]}\n"
+REGRESSION = "id: regressions\nname: Regressions\nwhen: {event: issue_regression}\nthen: {severity: critical}\n"
+
+
+def test_issue_matching_no_enabled_rule_creates_no_checkin(tmp_path, monkeypatch):
+    disabled = "id: switched-off\nname: Switched-off rule\nenabled: false\nwhen: {event: new_issue}\n"
+    _rules(tmp_path, NEW_IN_STAGING, disabled)
+    result, _ = _sync(tmp_path, monkeypatch, [ISSUE])  # ISSUE happened in production
+    assert result["checkins"] == {"created": 0, "updated": 0, "reopened": 0}
+    assert _checkins(tmp_path).list(project_id="pizza") == []
+
+
+def test_first_matching_rule_sets_severity_due_owner_and_window(tmp_path, monkeypatch):
+    first = ("id: prod\nname: Prod\nwhen: {event: new_issue, environments: [production], min_events: 10}\n"
+             "then: {severity: critical, due_days: 3, assign: [sync_owner]}\nverify: {quiet_hours: 24}\n")
+    second = "id: everything\nname: Everything\nwhen: {event: new_issue}\nthen: {severity: low}\n"
+    _rules(tmp_path, first, second)
+    store = _checkins(tmp_path)
+    store.set_default_owner("pizza", "sara")  # not in the rule's assign list, so not used
+    from telemetry.sentry.sync import claim_sync, run_sync
+
+    fakes = Fakes(tmp_path, _sentry([ISSUE]))
+    fakes.connect(monkeypatch)
+    run_sync("pizza", "t", claim_sync("pizza", fakes.deps, owner_sub="amin"), fakes.deps)
+    (check_in,) = store.list(project_id="pizza")
+    assert (check_in["severity"], check_in["owner_sub"], check_in["rule_id"], check_in["rule_version"],
+            check_in["quiet_hours"]) == ("critical", "amin", "prod", 1, 24)
+    created, due = parse_time(check_in["created_at"]), parse_time(check_in["due_at"])
+    assert (due.date() - created.date()).days == 3
+
+
+def test_regression_rule_creates_and_reopens(tmp_path, monkeypatch):
+    _rules(tmp_path, NEW_IN_STAGING, REGRESSION)
+    regressed = {**ISSUE, "substatus": "regressed"}
+    result, _ = _sync(tmp_path, monkeypatch, [regressed])
+    assert result["checkins"]["created"] == 1
+    store = _checkins(tmp_path)
+    check_in = store.find("pizza", "sentry:42")
+    assert (check_in["rule_id"], check_in["severity"]) == ("regressions", "critical")
+    _resolve(store, "sentry:42")
+    result, _ = _sync(tmp_path, monkeypatch, [regressed])  # same last-seen time, but Sentry says regressed
+    assert result["checkins"]["reopened"] == 1
+    assert store.activity(check_in["id"])[-1]["reason"] == "regressed"
+
+
+def test_regressed_issue_stays_resolved_without_an_enabled_regression_rule(tmp_path, monkeypatch):
+    _sync(tmp_path, monkeypatch, [ISSUE])
+    _resolve(_checkins(tmp_path), "sentry:42")
+    _rules(tmp_path, "id: all\nname: All\nwhen: {event: new_issue}\n")
+    result, _ = _sync(tmp_path, monkeypatch, [{**ISSUE, "substatus": "regressed"}])
+    assert result["checkins"]["reopened"] == 0
+    assert _checkins(tmp_path).find("pizza", "sentry:42")["status"] == "resolved"

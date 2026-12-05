@@ -7,9 +7,9 @@ issue summary and its permalink, never an event payload
 """
 from __future__ import annotations
 
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
-from checkins.policy import due_at, owner_for, severity_for
+from checkins.policy import assign_owner, due_at, severity_for
 from checkins.store import CheckInStore, parse_time
 
 ACTOR = "sentry"
@@ -41,27 +41,45 @@ def seen_since(issue: dict[str, Any], moment: str | None) -> bool:
 
 
 def derive_from_sentry(project_id: str, issues: Iterable[dict[str, Any]], store: CheckInStore, *,
-                       owner_sub: str | None = None) -> dict[str, int]:
-    """Create a check-in for each new issue, refresh the evidence of known ones, and reopen a resolved
-    check-in whose issue recurred after it was resolved. A dismissed check-in stays dismissed.
+                       owner_sub: str | None = None, rules: list[dict[str, Any]] | None = None,
+                       codeowners: Callable[[dict[str, Any]], str | None] | None = None) -> dict[str, int]:
+    """Open check-ins for issues the project's enabled rules match, refresh the evidence of known ones, and reopen a
+    resolved check-in whose issue recurred or that Sentry marks regressed under an enabled regression rule.
+    A dismissed check-in stays dismissed (.archcore/check-in-calendar/check-in-rules.spec.md 4-10).
 
-    ``owner_sub`` is the subject that started the sync; the owner policy decides whether it owns new items.
+    ``owner_sub`` is the subject that started the sync; ``codeowners`` maps an issue to its mapped CODEOWNERS member.
     """
+    from checkins.rules import RuleStore, first_match, is_regressed, match_issue
+
+    if rules is None:
+        rules = RuleStore(store.path).rules(project_id)
     counts = {"created": 0, "updated": 0, "reopened": 0}
-    owner = owner_for(store, project_id, owner_sub)
     for issue in issues:
         key = fingerprint(issue["issue_id"])
         existing = store.find(project_id, key)
         if existing is None:
-            severity = severity_for(issue)
-            store.create(project_id, key, title=title(issue), kind="reactive", source="sentry", severity=severity,
-                         evidence=evidence(issue), actor=ACTOR, owner_sub=owner, due_at=due_at(severity))
-            counts["created"] += 1
+            rule = first_match(rules, issue)
+            if rule is not None:
+                _create(store, project_id, key, issue, rule, owner_sub, codeowners)
+                counts["created"] += 1
             continue
         store.update(existing["id"], title=title(issue), evidence=evidence(issue), actor=ACTOR)
-        if existing["status"] == "resolved" and seen_since(issue, existing["status_at"]):
-            store.transition(existing["id"], "open", actor=ACTOR, reason="new_events")
+        regressed = is_regressed(issue) and any(
+            match_issue(rule, issue, has_check_in=True) for rule in rules if rule["when"]["event"] == "issue_regression")
+        if existing["status"] == "resolved" and (seen_since(issue, existing["status_at"]) or regressed):
+            store.transition(existing["id"], "open", actor=ACTOR, reason="regressed" if regressed else "new_events")
             counts["reopened"] += 1
         else:
             counts["updated"] += 1
     return counts
+
+
+def _create(store: CheckInStore, project_id: str, key: str, issue: dict[str, Any], rule: dict[str, Any],
+            sync_owner: str | None, codeowners: Callable[[dict[str, Any]], str | None] | None) -> None:
+    then = rule["then"]
+    severity = severity_for(issue) if then["severity"] == "from_count" else then["severity"]
+    owner = assign_owner(then["assign"], store=store, project_id=project_id, sync_owner=sync_owner,
+                         codeowners_owner=(lambda: codeowners(issue)) if codeowners else None)
+    store.create(project_id, key, title=title(issue), kind="reactive", source="sentry", severity=severity,
+                 evidence=evidence(issue), actor=ACTOR, owner_sub=owner, due_at=due_at(severity, days=then["due_days"]),
+                 rule_id=rule["id"], rule_version=rule.get("version"), quiet_hours=rule["verify"]["quiet_hours"])

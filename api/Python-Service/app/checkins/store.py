@@ -67,6 +67,11 @@ class CheckInStore:
                 status_at TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
                 UNIQUE (project_id, fingerprint))""")
             db.execute("CREATE INDEX IF NOT EXISTS check_ins_owner ON check_ins(owner_sub, status)")
+            # The rule that opened a check-in, and its verification window (check-in-rules spec 8 and 13).
+            columns = {row[1] for row in db.execute("PRAGMA table_info(check_ins)")}
+            for column, kind in (("rule_id", "TEXT"), ("rule_version", "INTEGER"), ("quiet_hours", "INTEGER")):
+                if column not in columns:
+                    db.execute(f"ALTER TABLE check_ins ADD COLUMN {column} {kind}")
             db.execute("""CREATE TABLE IF NOT EXISTS check_in_activity (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, check_in_id TEXT NOT NULL, actor TEXT NOT NULL,
                 action TEXT NOT NULL, from_status TEXT, to_status TEXT, reason TEXT, note TEXT,
@@ -98,16 +103,17 @@ class CheckInStore:
 
     def create(self, project_id: str, fingerprint: str, *, title: str, kind: str, source: str, severity: str,
                evidence: dict[str, Any], actor: str, owner_sub: str | None = None,
-               due_at: str | None = None) -> dict[str, Any]:
+               due_at: str | None = None, rule_id: str | None = None, rule_version: int | None = None,
+               quiet_hours: int | None = None) -> dict[str, Any]:
         """Open a new check-in; one per project and fingerprint (raises ValueError on a duplicate)."""
         check_in_id, now = "ci_" + uuid4().hex, now_iso()
         with self._connect() as db:
             try:
                 db.execute("""INSERT INTO check_ins (id, project_id, fingerprint, kind, source, title, severity,
-                    status, owner_sub, due_at, evidence_json, status_at, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)""",
+                    status, owner_sub, due_at, evidence_json, status_at, created_at, updated_at, rule_id, rule_version,
+                    quiet_hours) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                            (check_in_id, project_id, fingerprint, kind, source, title[:300], severity, owner_sub,
-                            due_at, json.dumps(evidence), now, now, now))
+                            due_at, json.dumps(evidence), now, now, now, rule_id, rule_version, quiet_hours))
             except sqlite3.IntegrityError as exc:
                 raise ValueError(f"A check-in for {fingerprint} already exists in {project_id}.") from exc
             self._log(db, check_in_id, actor, "created", to_status="open")

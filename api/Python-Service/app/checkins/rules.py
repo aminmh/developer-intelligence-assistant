@@ -239,3 +239,28 @@ class RuleStore:
                        "ON CONFLICT(project_id) DO UPDATE SET order_json=excluded.order_json, saved_by=excluded.saved_by, "
                        "saved_at=excluded.saved_at", (project_id, json.dumps(order), user, now))
         return self.rules(project_id)
+
+
+# ---- matching (spec clauses 4-7) -----------------------------------------------------------------------------------------
+
+def is_regressed(issue: dict[str, Any]) -> bool:
+    return issue.get("substatus") == "regressed"
+
+
+def match_issue(rule: dict[str, Any], issue: dict[str, Any], *, has_check_in: bool = False) -> bool:
+    """Whether an enabled issue rule applies to a stored Sentry issue summary."""
+    when = rule["when"]
+    if not rule.get("enabled") or when["event"] not in ISSUE_EVENTS:
+        return False
+    if when["event"] == "new_issue" and has_check_in:
+        return False
+    if when["event"] == "issue_regression" and not is_regressed(issue):
+        return False
+    if when.get("environments") and issue.get("environment") not in when["environments"]:
+        return False
+    return int(issue.get("count") or 0) >= when.get("min_events", 1)
+
+
+def first_match(rules: list[dict[str, Any]], issue: dict[str, Any], *, has_check_in: bool = False) -> dict[str, Any] | None:
+    """The first rule in the project's order that applies (spec clause 5)."""
+    return next((rule for rule in rules if match_issue(rule, issue, has_check_in=has_check_in)), None)

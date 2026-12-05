@@ -60,15 +60,29 @@ def test_incomplete_listing_never_resolves(tmp_path):
 def test_sync_resolves_after_the_quiet_window(tmp_path, monkeypatch):
     from telemetry.sentry.sync import claim_sync, run_sync
 
+    import sqlite3
+
     def sync():
         fakes = Fakes(tmp_path, _sentry([ISSUE]))
-        fakes.deps.checkin_quiet_hours = 0
         fakes.connect(monkeypatch)
         return run_sync("pizza", "t", claim_sync("pizza", fakes.deps), fakes.deps)
 
     sync()
     store = CheckInStore(tmp_path / "checkins.sqlite")
     check_in = store.transition(store.find("pizza", "sentry:42")["id"], "awaiting_verification", actor="amin")
-    result = sync()  # ISSUE was last seen before the done mark; a zero-hour window has passed
+    assert check_in["quiet_hours"] == 72  # from the default new-issue rule
+    # Marked done four days ago: past the 72-hour window. ISSUE was last seen before that.
+    with sqlite3.connect(tmp_path / "checkins.sqlite") as db:
+        db.execute("UPDATE check_ins SET done_at=? WHERE id=?", ("2026-12-01T09:00:00+00:00", check_in["id"]))
+    result = sync()
     assert result["verification"] == {"resolved": 1, "reopened": 0, "waiting": 0}
     assert store.get(check_in["id"])["status"] == "resolved"
+
+
+def test_rule_quiet_hours_set_the_window(tmp_path):
+    store = CheckInStore(tmp_path / "checkins.sqlite")
+    check_in = store.create("pizza", "sentry:42", title="TypeError", kind="reactive", source="sentry", severity="high",
+                            evidence={"issue_id": "42"}, actor="sentry", quiet_hours=24)
+    done = store.transition(check_in["id"], "awaiting_verification", actor="amin")
+    marked = parse_time(done["done_at"])
+    assert verify_sentry("pizza", store, {}, complete=True, now=marked + timedelta(hours=25))["resolved"] == 1

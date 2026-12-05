@@ -35,7 +35,8 @@ def verify_sentry(project_id: str, store: CheckInStore, issues: dict[str, dict[s
         if issue and seen_since(issue, check_in["done_at"]):
             store.transition(check_in["id"], "open", actor=ACTOR, reason="verification_failed")
             counts["reopened"] += 1
-        elif complete and moment - parse_time(check_in["done_at"]) >= timedelta(hours=quiet_hours):
+        elif complete and moment - parse_time(check_in["done_at"]) >= timedelta(
+                hours=check_in.get("quiet_hours") or quiet_hours):  # the rule's window, else the default
             store.transition(check_in["id"], "resolved", actor=ACTOR, reason="quiet_window")
             counts["resolved"] += 1
         else:
