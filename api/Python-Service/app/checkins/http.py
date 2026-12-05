@@ -224,6 +224,14 @@ def save_rules(project_id: str, body: RulesBody, x_user_id: UserId = None) -> di
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.get("/projects/{project_id}/rules/stats")
+def rules_stats(project_id: str) -> dict[str, Any]:
+    """Opened, dismissed and resolved check-ins per rule, with rules that need tuning flagged (digest spec 6-7)."""
+    from checkins.stats import rule_stats
+
+    return {"stats": rule_stats(_store(), _project(project_id))}
+
+
 @router.get("/projects/{project_id}/rules/{rule_id}/versions")
 def rule_versions(project_id: str, rule_id: str) -> dict[str, Any]:
     return {"versions": _rule_store().versions(_project(project_id), rule_id[:64])}
