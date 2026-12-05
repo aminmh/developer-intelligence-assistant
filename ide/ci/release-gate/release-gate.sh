@@ -107,7 +107,7 @@ description="$outcome ($reason)"
 [ "$allowed" = true ] && description="$description, allowed by the pipeline"
 context="release-gate/$environment"
 # The gate names its own panel link (this candidate and environment); older servers do not, so fall back to the panel.
-link="${DIA_APP_URL:-$base}$(jq -r '.links.panel // "/?tab=code-quality&panel=regression"' <<<"$gate")"
+link="${DIA_APP_URL:-$base}$(jq -r '.links.panel // "/?tab=code-quality&panel=release-gate"' <<<"$gate")"
 status_failed() { echo "release gate: the commit status could not be posted; the outcome above stands." >&2; }
 if [ -n "${GITHUB_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
   curl -fsS -o /dev/null -X POST -H "Authorization: Bearer $GITHUB_TOKEN" -H 'Accept: application/vnd.github+json' \

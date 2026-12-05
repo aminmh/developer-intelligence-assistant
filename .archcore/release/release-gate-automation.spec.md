@@ -22,7 +22,7 @@ Not covered: organization-level tokens (declined), GitHub Apps, accepting findin
 - Web: `RELEASE_STATUS_INTERVAL_MS` (default 60000, 0 disables) paces the publisher. [assumption] Any Git host other than github.com is posted to as GitLab.
 - Web: @web/src/server/releaseStatusPublisher.ts, deployment events in @web/src/server/gitWebhookRoutes.ts (GitLab `Deployment Hook`) and @web/src/server/codeQualityRoutes.ts (GitHub `deployment_status`), deep link in @web/src/components/release/ReleaseGate.vue.
 - Gate fields added: `links.panel`; per finding `link` when its effect is `needs_acceptance`. Links are paths; the web server and the CI step prefix the app origin.
-- Link query: `?tab=code-quality&panel=regression&project=<p>&gate_candidate=<sha>&gate_env=<env>[&finding=<id>]`.
+- Link query: `?tab=code-quality&panel=release-gate&project=<p>&gate_candidate=<sha>&gate_env=<env>[&finding=<id>]`.
 - Status mapping (as the CI step): pass → success; conditional → pending; block → failure; incomplete → pending.
 
 ## Normative Behavior

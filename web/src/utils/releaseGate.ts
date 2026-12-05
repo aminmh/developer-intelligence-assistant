@@ -47,7 +47,7 @@ const INCOMPLETE: Record<string, string> = {
   check_running: 'A regression check is running for these commits. This page refreshes when it finishes.',
   check_busy: 'Another regression check is running for this project. Read the gate again when it finishes.',
   check_unavailable: 'A regression check could not start for these commits.',
-  check_failed: 'The regression check failed. Start a new one from the Regression tab.',
+  check_failed: 'The regression check failed. Start a new one from the Regression check tab.',
   impact_unavailable: 'Change impact could not be computed for these commits, so nothing proves the release is safe.',
   static_rules_unavailable: 'The Semgrep rule diff could not run, so a blocking finding could be missed.',
 };
@@ -93,7 +93,7 @@ export type GateLink = { project: string; candidate: string; environment: string
 
 /**
  * The gate a link opens (@.archcore/release/release-gate-automation.spec.md clauses 11-13): a commit status or
- * CI step links to `?tab=code-quality&panel=regression&project=…&gate_candidate=…&gate_env=…[&finding=…]`.
+ * CI step links to `?tab=code-quality&panel=release-gate&project=…&gate_candidate=…&gate_env=…[&finding=…]`.
  * Returns null for anything the gate would refuse, so a malformed link only opens the panel.
  */
 export function gateLinkFrom(search: string): GateLink | null {
@@ -103,4 +103,22 @@ export function gateLinkFrom(search: string): GateLink | null {
   const finding = params.get('finding') || '';
   if (!COMMIT_SHA.test(candidate) || !ENVIRONMENT.test(environment)) return null;
   return { project: params.get('project') || '', candidate, environment, finding: /^[A-Za-z0-9_.:-]{1,128}$/.test(finding) ? finding : '' };
+}
+
+/**
+ * Gate links posted before the release gate had its own tab say `panel=regression`: the query string that opens the
+ * same gate on the release gate tab, or null for any other URL. Statuses already on commits keep opening the gate.
+ */
+export function legacyGateLinkSearch(search: string): string | null {
+  const params = new URLSearchParams(search);
+  if (params.get('panel') !== 'regression' || !params.get('gate_candidate')) return null;
+  params.set('panel', 'release-gate');
+  return `?${params}`;
+}
+
+export function openLegacyGateLink(): boolean {
+  const search = legacyGateLinkSearch(window.location.search);
+  if (search === null) return false;
+  window.history.replaceState(window.history.state, '', `${window.location.pathname}${search}${window.location.hash}`);
+  return true;
 }
