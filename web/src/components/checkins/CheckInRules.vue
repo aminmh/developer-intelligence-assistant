@@ -162,7 +162,53 @@ const saveOwnerMap = async () => {
   finally { savingOwners.value = false; }
 };
 
-watch(() => props.projectId, () => { void load(); void loadOwnerMap(); void loadMembers(); }, { immediate: true });
+// ---- event tokens (plan T39; check-in-event-tokens-and-calendar-feed spec) ----
+type EventToken = { token_id: string; name: string; issued_by: string; created_at?: string; last_used_at: string | null };
+const eventTokens = ref<EventToken[]>([]);
+const canManageTokens = ref(false);
+const newTokenName = ref('');
+const issuedToken = ref('');
+const tokenError = ref('');
+const origin = () => (globalThis as { location?: { origin?: string } }).location?.origin ?? '';
+const curlExample = computed(() => issuedToken.value
+  ? `curl -X POST ${origin()}/api/checkin-events/projects/${encodeURIComponent(props.projectId)} \\\n`
+    + `  -H "Authorization: Bearer ${issuedToken.value}" -H "Content-Type: application/json" \\\n`
+    + `  -d '{"events":[{"type":"custom_event","key":"backup-db1","state":"active","title":"Nightly backup failed","details":{"name":"backup_failed"}}]}'`
+  : '');
+
+const loadEventTokens = async () => {
+  tokenError.value = '';
+  const response = await makeRequest(`${base.value}/event-tokens`).catch(() => null);
+  canManageTokens.value = Boolean(response?.ok);
+  if (!response?.ok) { eventTokens.value = []; return; }
+  eventTokens.value = ((await response.json().catch(() => ({}))) as { tokens?: EventToken[] }).tokens ?? [];
+};
+const issueEventToken = async () => {
+  tokenError.value = '';
+  try {
+    const response = await makeRequest(`${base.value}/event-tokens`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: newTokenName.value.trim() }) });
+    const data = await response.json().catch(() => ({})) as { token?: string; row?: EventToken };
+    if (!response.ok || !data.token || !data.row) { tokenError.value = detailOf(data, 'The token could not be created.'); return; }
+    issuedToken.value = data.token;
+    eventTokens.value = [...eventTokens.value, data.row];
+    newTokenName.value = '';
+  } catch { tokenError.value = 'The token could not be created.'; }
+};
+const dismissIssuedToken = () => { issuedToken.value = ''; };
+const revokeEventToken = async (tokenId: string) => {
+  tokenError.value = '';
+  try {
+    const response = await makeRequest(`${base.value}/event-tokens/${encodeURIComponent(tokenId)}`, { method: 'DELETE' });
+    if (!response.ok) { tokenError.value = detailOf(await response.json().catch(() => ({})), 'The token could not be revoked.'); return; }
+    eventTokens.value = eventTokens.value.filter((token) => token.token_id !== tokenId);
+  } catch { tokenError.value = 'The token could not be revoked.'; }
+};
+
+watch(() => props.projectId, () => {
+  issuedToken.value = '';
+  void load(); void loadOwnerMap(); void loadMembers(); void loadEventTokens();
+}, { immediate: true });
 </script>
 
 <template>
@@ -238,6 +284,28 @@ watch(() => props.projectId, () => { void load(); void loadOwnerMap(); void load
       <button type="button" class="rt-btn rt-btn-sm" @click="addOwner"><Plus aria-hidden="true" />Add owner</button>
       <button type="button" class="rt-btn rt-btn-sm" data-variant="primary" :disabled="savingOwners || !ownersDirty" @click="saveOwnerMap"><Save aria-hidden="true" />Save owners</button>
     </div>
+
+    <template v-if="canManageTokens">
+      <h4 class="cr-sub">Event tokens</h4>
+      <p class="rt-hint rt-m0">Scripts and tools post <code>custom_event</code> events for this project with an event token; rules with <code>event: custom_event</code> turn them into check-ins. A token works only for this project, only while its creator can manage it, and for one year.</p>
+      <p v-if="tokenError" class="rt-note" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span>{{ tokenError }}</span></p>
+      <div v-if="issuedToken" class="cr-issued" role="status">
+        <p class="rt-note" data-tone="warn"><span>Copy this token now; it is not shown again.</span></p>
+        <code class="cr-secret">{{ issuedToken }}</code>
+        <pre class="cr-curl">{{ curlExample }}</pre>
+        <button type="button" class="rt-btn rt-btn-sm" @click="dismissIssuedToken">I saved it</button>
+      </div>
+      <ul v-if="eventTokens.length" class="cr-tokens">
+        <li v-for="token in eventTokens" :key="token.token_id">
+          <span><b>{{ token.name }}</b> <span class="rt-hint rt-m0">by {{ token.issued_by }} · {{ token.last_used_at ? `last used ${new Date(token.last_used_at).toLocaleString()}` : 'never used' }}</span></span>
+          <button type="button" class="rt-btn rt-btn-sm" data-variant="danger" :aria-label="`Revoke ${token.name}`" @click="revokeEventToken(token.token_id)"><Trash2 aria-hidden="true" />Revoke</button>
+        </li>
+      </ul>
+      <form class="cr-new-token" @submit.prevent="issueEventToken">
+        <label>Name<input v-model="newTokenName" maxlength="80" placeholder="e.g. Nightly backup job" /></label>
+        <button type="submit" class="rt-btn rt-btn-sm"><Plus aria-hidden="true" />Create token</button>
+      </form>
+    </template>
   </section>
 </template>
 
@@ -262,5 +330,13 @@ watch(() => props.projectId, () => { void load(); void loadOwnerMap(); void load
 .cr-owners li { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem; }
 .cr-owners label { display: grid; gap: .2rem; flex: 1 1 12rem; min-width: 0; font-size: .78rem; font-weight: 600; }
 .cr-owners input { min-width: 0; padding: .35rem .5rem; border: 1px solid var(--shell-line); border-radius: .5rem; background: transparent; color: inherit; font: inherit; font-weight: 400; }
+.cr-issued { display: grid; gap: .4rem; padding: .5rem; border: 1px dashed var(--shell-line); border-radius: .5rem; }
+.cr-secret { overflow-wrap: anywhere; font-size: .78rem; }
+.cr-curl { margin: 0; padding: .5rem; overflow-x: auto; border: 1px solid var(--shell-line); border-radius: .4rem; font-size: .72rem; white-space: pre; }
+.cr-tokens { margin: 0; padding: 0; list-style: none; display: grid; gap: .35rem; }
+.cr-tokens li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; font-size: .8rem; }
+.cr-new-token { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem; }
+.cr-new-token label { display: grid; gap: .2rem; flex: 1 1 14rem; min-width: 0; font-size: .78rem; font-weight: 600; }
+.cr-new-token input { min-width: 0; padding: .35rem .5rem; border: 1px solid var(--shell-line); border-radius: .5rem; background: transparent; color: inherit; font: inherit; font-weight: 400; }
 .cr-panel svg { width: 1rem; height: 1rem; }
 </style>

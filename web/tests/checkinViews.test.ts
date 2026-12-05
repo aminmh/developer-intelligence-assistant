@@ -315,3 +315,43 @@ test('owner map editor saves handles for members', async () => {
   view.props.projectId = 'other'; await view.settle();
   assert.deepEqual(Array.from(view.state.members.value), [], 'without admin access members are typed, not listed');
 });
+
+// ---- event tokens and the calendar feed (plan T39-T40) ---------------------------------------------------------------
+test('rules panel issues an event token once and revokes it', async () => {
+  let tokens = [{ token_id: 'a'.repeat(24), name: 'Old script', issued_by: 'Alice', last_used_at: null }];
+  const view = rulesView((method, url, body) => {
+    if (url.endsWith('/event-tokens') && method === 'POST') {
+      const row = { token_id: 'b'.repeat(24), name: body.name, issued_by: 'Alice', last_used_at: null };
+      tokens = [...tokens, row];
+      return reply({ token: `evt_${'b'.repeat(24)}.${'c'.repeat(43)}`, row }, 201);
+    }
+    if (url.includes('/event-tokens/') && method === 'DELETE') {
+      tokens = tokens.filter((t) => !url.endsWith(t.token_id));
+      return reply({ revoked: true });
+    }
+    if (url.endsWith('/event-tokens')) return reply({ tokens });
+    if (url.endsWith('/rules')) return reply({ rules: RULES });
+    if (url.endsWith('/owner-map')) return reply({ owner_map: {} });
+    return reply({ members: [] });
+  });
+  await view.settle();
+  assert.equal(view.state.canManageTokens.value, true);
+  assert.deepEqual(Array.from(view.state.eventTokens.value, (t: any) => t.name), ['Old script']);
+  view.state.newTokenName.value = 'Backup job';
+  await view.state.issueEventToken(); await view.settle();
+  assert.equal(view.state.issuedToken.value, `evt_${'b'.repeat(24)}.${'c'.repeat(43)}`);
+  assert.match(view.state.curlExample.value, /Authorization: Bearer evt_b+\.c+/);
+  assert.match(view.state.curlExample.value, /\/api\/checkin-events\/projects\/pizza/);
+  assert.deepEqual(Array.from(view.state.eventTokens.value, (t: any) => t.name), ['Old script', 'Backup job']);
+  view.state.dismissIssuedToken();
+  assert.equal(view.state.issuedToken.value, '', 'the token text is gone once dismissed');
+  await view.state.revokeEventToken('a'.repeat(24)); await view.settle();
+  assert.deepEqual(Array.from(view.state.eventTokens.value, (t: any) => t.name), ['Backup job']);
+});
+
+test('rules panel hides event tokens from people who cannot manage them', async () => {
+  const view = rulesView((_method, url) => url.endsWith('/event-tokens') ? reply({ detail: 'Operator access is required.' }, 403)
+    : url.endsWith('/rules') ? reply({ rules: RULES }) : url.endsWith('/owner-map') ? reply({ owner_map: {} }) : reply({ members: [] }));
+  await view.settle();
+  assert.equal(view.state.canManageTokens.value, false);
+});
