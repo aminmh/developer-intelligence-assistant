@@ -267,13 +267,17 @@ def template_range_note(template: Any, installed: dict[str, str]) -> str | None:
 
 def _readme(check: dict[str, Any], template: Any | None, files: list[dict[str, Any]], skipped: list[dict[str, Any]],
             notes: list[str] | None = None) -> str:
-    lines = [f"# Characterization tests for regression check {check['check_id']}", "",
-             f"Base revision: `{check['base_revision_id']}`. Candidate revision: `{check['candidate_revision_id']}`.", "",
-             "1. Copy the files into the project at the paths shown.",
-             "2. Check out the base version and run the tests against a copy of the database the baseline was recorded "
-             "on. They must pass: they describe the base version.",
-             "3. Check out the changed version, restore the same copy, and run them again. A failure is a behavior "
-             "change to review.", ""]
+    if check.get("candidate_revision_id"):
+        lines = [f"# Characterization tests for regression check {check['check_id']}", "",
+                 f"Base revision: `{check['base_revision_id']}`. Candidate revision: `{check['candidate_revision_id']}`.", ""]
+    else:  # a saved upgrade baseline: no candidate exists yet
+        lines = [f"# Characterization tests for upgrade baseline {check['check_id']}", "",
+                 f"Base revision: `{check['base_revision_id']}`.", ""]
+    lines += ["1. Copy the files into the project at the paths shown.",
+              "2. Check out the base version and run the tests against a copy of the database the baseline was recorded "
+              "on. They must pass: they describe the base version.",
+              "3. Check out the changed version, restore the same copy, and run them again. A failure is a behavior "
+              "change to review.", ""]
     for note in notes or []:
         lines += [f"> {note}", ""]
     if template and template.setup_note:
@@ -319,7 +323,8 @@ def build_bundle(check: dict[str, Any], probes: list[dict[str, Any]], baseline: 
     load_first = (lambda probe_id: load(baseline["run_id"], probe_id)) if recorded else (lambda _p: None)
     if not recorded:
         skipped.append({"probe": "all routes", "reason": "no baseline recording: record a baseline first"})
-    name = "RegressionCheck" + re.sub(r"[^A-Za-z0-9]", "", check["check_id"])[-8:].title()
+    name = ("RegressionCheck" if check.get("candidate_revision_id") else "UpgradeBaseline") \
+        + re.sub(r"[^A-Za-z0-9]", "", check["check_id"])[-8:].title()
     if template and recorded:
         noise = (baseline.get("summary") or {}).get("noise") or {}
         tests, skipped_routes = route_tests(probes, load_first, template, noise=noise, ignore=settings.get("ignore") or [],

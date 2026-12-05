@@ -27,6 +27,20 @@ def github_repository(url: str | None) -> str | None:
     return f"{match.group(1)}/{match.group(2)}" if match else None
 
 
+def namespaces(row: dict) -> tuple[str, ...]:
+    """``GuzzleHttp\\`` and the like: the psr-4 and psr-0 prefixes a lockfile entry autoloads, each ending in ``\\``."""
+    autoload = row.get("autoload") if isinstance(row.get("autoload"), dict) else {}
+    found: set[str] = set()
+    for kind in ("psr-4", "psr-0"):
+        mapping = autoload.get(kind)
+        if isinstance(mapping, dict):
+            for prefix in mapping:
+                cleaned = str(prefix).strip().strip("\\")
+                if cleaned:
+                    found.add(cleaned + "\\")
+    return tuple(sorted(found))
+
+
 def _record(row: dict, dev: bool) -> PackageRecord | None:
     name, tag = row.get("name"), row.get("version")
     if not isinstance(name, str) or not isinstance(tag, str) or "/" not in name:
@@ -36,7 +50,8 @@ def _record(row: dict, dev: bool) -> PackageRecord | None:
     reference = source.get("reference") or dist.get("reference")
     return PackageRecord(ecosystem="composer", name=name, version=normalize_version(tag), tag=tag, lockfile=LOCKFILE,
                          path=f"vendor/{name}", repository=github_repository(source.get("url") or dist.get("url")),
-                         reference=reference if isinstance(reference, str) and reference else None, dev=dev)
+                         reference=reference if isinstance(reference, str) and reference else None, dev=dev,
+                         namespaces=namespaces(row))
 
 
 def provide_installed_packages(context: RevisionContext) -> list[PackageRecord]:

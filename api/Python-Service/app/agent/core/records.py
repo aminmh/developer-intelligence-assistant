@@ -234,6 +234,25 @@ class PackageRecord:
     repository: str | None = None      # "owner/repo" on GitHub when known
     reference: str | None = None       # source commit
     dev: bool = False
+    # Code namespaces the package declares (``GuzzleHttp\\``), from its lockfile autoload entries; empty when
+    # the ecosystem has none. Lets a check find project code that uses the package (upgrade-baseline spec 16).
+    namespaces: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class PackageUsageRecord:
+    """Capability ``package_usage``: one project symbol that uses a class or function of an installed package.
+
+    ``kind`` is ``new``, ``static``, ``function``, ``extends`` or ``implements``. Calls through a variable
+    whose class is unknown are not seen, so usage is a lower bound (@.archcore/regression/upgrade-baseline.spec.md).
+    """
+
+    package: str                       # "guzzlehttp/guzzle"
+    symbol: str                        # the project symbol that uses it, e.g. "App\\Pay\\Gateway::charge"
+    file: str
+    line: int | None
+    kind: str
+    target: str                        # the package class or function, e.g. "GuzzleHttp\\Client"
 
 
 @dataclass(frozen=True)

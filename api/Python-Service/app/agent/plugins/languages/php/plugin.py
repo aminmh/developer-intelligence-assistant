@@ -35,12 +35,17 @@ class PhpLanguagePlugin(LanguagePlugin):
     name = "php"
     # Language tooling the framework-neutral Code Quality checks read (PHPUnit is PHP's test runner,
     # whatever the framework): test classes, and test configuration against the installed PHPUnit.
-    capabilities = (Capability.TEST_CONVENTIONS, Capability.CONFIG_RISKS, Capability.INSTALLED_PACKAGES)
+    capabilities = (Capability.TEST_CONVENTIONS, Capability.CONFIG_RISKS, Capability.INSTALLED_PACKAGES,
+                    Capability.PACKAGE_USAGE)
 
     def provide(self, capability: Capability, context: "RevisionContext") -> list:
         from agent.interfaces.capabilities import CapabilityUnavailable
         from agent.plugins.languages.php.testing import provide_test_config_risks, provide_tests
 
+        if capability == Capability.PACKAGE_USAGE:  # composer.lock namespaces + PHP facts
+            from agent.plugins.languages.php.package_usage import provide_package_usage
+
+            return provide_package_usage(context)
         if capability == Capability.INSTALLED_PACKAGES:  # composer.lock, read as data
             from agent.plugins.languages.php.packages import provide_installed_packages
 

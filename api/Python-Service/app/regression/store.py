@@ -82,6 +82,13 @@ class RegressionStore:
                 candidate_json TEXT NOT NULL, results_json TEXT NOT NULL, uploaded_by TEXT, uploaded_at TEXT NOT NULL)""")
             db.execute("CREATE INDEX IF NOT EXISTS regression_test_results_verification "
                        "ON regression_test_results(verification_id, uploaded_at DESC)")
+            # Upgrade baselines: one per project and base revision, reused by every later check
+            # (@.archcore/regression/replay-baselines-are-saved-per-base-revision.adr.md).
+            db.execute("""CREATE TABLE IF NOT EXISTS regression_baselines (
+                baseline_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, revision_id TEXT NOT NULL,
+                packages_json TEXT NOT NULL, routes_json TEXT NOT NULL, signals_json TEXT NOT NULL,
+                created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                UNIQUE (project_id, revision_id))""")
             db.execute("""CREATE TABLE IF NOT EXISTS regression_boundary_rules (
                 project_id TEXT PRIMARY KEY, rules_json TEXT NOT NULL, updated_by TEXT, updated_at TEXT NOT NULL)""")
 
@@ -206,6 +213,72 @@ class RegressionStore:
                        (project_id, json.dumps(validated), updated_by, _now()))
         return self.boundary_rules(project_id)
 
+    # --- upgrade baselines (@.archcore/regression/upgrade-baseline.spec.md) -------------------------------
+
+    @staticmethod
+    def _baseline(row: sqlite3.Row) -> dict[str, Any]:
+        return {"baseline_id": row["baseline_id"], "project_id": row["project_id"], "revision_id": row["revision_id"],
+                "packages": json.loads(row["packages_json"]), "routes": json.loads(row["routes_json"]),
+                "signals": json.loads(row["signals_json"]), "created_by": row["created_by"],
+                "created_at": row["created_at"], "updated_at": row["updated_at"]}
+
+    def put_baseline(self, project_id: str, revision_id: str, packages: list[str], routes: list[dict[str, Any]],
+                     signals: dict[str, Any], created_by: str | None) -> dict[str, Any]:
+        """Create the revision's baseline, or re-rank the existing one under the same id."""
+        now = _now()
+        with self._connect() as db:
+            db.execute("""INSERT INTO regression_baselines (baseline_id, project_id, revision_id, packages_json,
+                routes_json, signals_json, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(project_id, revision_id) DO UPDATE SET packages_json=excluded.packages_json,
+                routes_json=excluded.routes_json, signals_json=excluded.signals_json, updated_at=excluded.updated_at""",
+                       ("bl_" + uuid4().hex, project_id, revision_id, json.dumps(packages), json.dumps(routes),
+                        json.dumps(signals), created_by, now, now))
+            row = db.execute("SELECT * FROM regression_baselines WHERE project_id=? AND revision_id=?",
+                             (project_id, revision_id)).fetchone()
+        return self._baseline(row)
+
+    def get_baseline(self, project_id: str, baseline_id: str) -> dict[str, Any]:
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM regression_baselines WHERE baseline_id=? AND project_id=?",
+                             (baseline_id, project_id)).fetchone()
+        if row is None:
+            raise CheckNotFound(f"Baseline {baseline_id} does not exist for the project.")
+        return self._baseline(row)
+
+    def baseline_for(self, project_id: str, revision_id: str) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM regression_baselines WHERE project_id=? AND revision_id=?",
+                             (project_id, revision_id)).fetchone()
+        return self._baseline(row) if row else None
+
+    def list_baselines(self, project_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        with self._connect() as db:
+            rows = db.execute("SELECT * FROM regression_baselines WHERE project_id=? ORDER BY updated_at DESC LIMIT ?",
+                              (project_id, max(1, min(limit, 200)))).fetchall()
+        return [self._baseline(row) for row in rows]
+
+    def save_baseline_routes(self, project_id: str, baseline_id: str, routes: list[dict[str, Any]]) -> dict[str, Any]:
+        with self._connect() as db:
+            db.execute("UPDATE regression_baselines SET routes_json=?, updated_at=? WHERE baseline_id=? AND project_id=?",
+                       (json.dumps(routes), _now(), baseline_id, project_id))
+        return self.get_baseline(project_id, baseline_id)
+
+    def require_owner(self, project_id: str, owner_id: str) -> None:
+        """Probes, settings, runs and recordings belong to a check or to a saved baseline (``bl_`` ids)."""
+        if isinstance(owner_id, str) and owner_id.startswith("bl_"):
+            self.get_baseline(project_id, owner_id)
+        else:
+            self.get(project_id, owner_id)
+
+    def delete_runs_except(self, project_id: str, owner_id: str, keep_run_id: str) -> list[str]:
+        """Drop every finished run of the owner but one; returns the dropped run ids (clause 12)."""
+        with self._connect() as db:
+            rows = db.execute("SELECT run_id FROM regression_runs WHERE check_id=? AND project_id=? AND run_id!=? "
+                              "AND state!='running'", (owner_id, project_id, keep_run_id)).fetchall()
+            ids = [row["run_id"] for row in rows]
+            db.executemany("DELETE FROM regression_runs WHERE run_id=? AND project_id=?", [(i, project_id) for i in ids])
+        return ids
+
     def find_pair(self, project_id: str, base_revision_id: str, candidate_revision_id: str) -> dict[str, Any] | None:
         """The pair's newest finished check, else its pending or running one; reads one report only."""
         with self._connect() as db:
@@ -254,7 +327,7 @@ class RegressionStore:
     # --- probes (clause 12) ----------------------------------------------------------------------------
 
     def set_probes(self, project_id: str, check_id: str, probes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        self.get(project_id, check_id)
+        self.require_owner(project_id, check_id)
         with self._connect() as db:
             db.execute("INSERT INTO regression_probes (check_id, project_id, probes_json, updated_at) VALUES (?, ?, ?, ?) "
                        "ON CONFLICT(check_id) DO UPDATE SET probes_json=excluded.probes_json, updated_at=excluded.updated_at",
@@ -262,8 +335,8 @@ class RegressionStore:
         return probes
 
     def set_settings(self, project_id: str, check_id: str, settings: dict[str, Any]) -> dict[str, Any]:
-        """Replay settings of a check: targets, disposable flag, reset path, ignore rules."""
-        self.get(project_id, check_id)
+        """Replay settings of a check or baseline: targets, disposable flag, reset path, ignore rules."""
+        self.require_owner(project_id, check_id)
         with self._connect() as db:
             db.execute("INSERT INTO regression_probes (check_id, project_id, probes_json, settings_json, updated_at) "
                        "VALUES (?, ?, '[]', ?, ?) ON CONFLICT(check_id) DO UPDATE SET "
@@ -295,7 +368,7 @@ class RegressionStore:
         """Register a running replay; one per project at a time (RuntimeError names the active run)."""
         if kind not in ("baseline", "candidate"):
             raise ValueError("kind must be baseline or candidate.")
-        self.get(project_id, check_id)
+        self.require_owner(project_id, check_id)
         run_id = str(uuid4())  # UUID-shaped: the collector keeps only such benchmark ids on spans
         try:
             self.run_store.claim(run_id, REGRESSION_REPLAY, project_id, limits=[(f"regression:replay:{project_id}", 1)],

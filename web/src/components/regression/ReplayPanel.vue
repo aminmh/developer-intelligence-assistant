@@ -4,6 +4,10 @@
  * choose saved targets for the base and candidate versions, edit the probe set, record a baseline,
  * replay the candidate, and see differing responses. The developer runs both versions; the app
  * only sends HTTP to them.
+ *
+ * With ``baselineId`` it edits and records a saved upgrade baseline instead
+ * (@.archcore/regression/upgrade-baseline.spec.md clauses 10-12): one target, no candidate, no import.
+ * A check without a baseline run of its own names the saved baseline its candidate replays against.
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { makeRequest } from '../../ui/makeRequest';
@@ -14,8 +18,9 @@ type Run = { run_id: string; kind: 'baseline' | 'candidate'; state: string; erro
   summary: { sent?: number; skipped?: { method: string; path: string; reason: string }[]; target_origin?: string } };
 type Target = { target_id: string; name: string; origin: string; auth_mode: string; unassigned?: boolean };
 type Unfilled = { route: string; params: string[]; reason: string };
+type SavedBaseline = { baseline_id: string; run_id: string; recorded_at: string; probes: number };
 
-const props = defineProps<{ projectId: string; checkId: string }>();
+const props = defineProps<{ projectId: string; checkId?: string; baselineId?: string }>();
 const emit = defineEmits<{ reportChanged: [] }>();
 
 const targets = ref<Target[]>([]);
@@ -23,6 +28,7 @@ const probes = ref<Probe[]>([]);
 const settings = ref<Settings>({ disposable: false, reset_path: '', ignore: [] });
 const ignoreText = ref('');
 const runs = ref<Run[]>([]);
+const saved = ref<SavedBaseline | null>(null);
 const unfilled = ref<Unfilled[]>([]);
 const busy = ref('');
 const error = ref('');
@@ -32,10 +38,14 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let lastCompleted: string | null | undefined;  // undefined until the first load of this check
 
 const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
-const base = () => `/api/regression/projects/${encodeURIComponent(props.projectId)}/checks/${encodeURIComponent(props.checkId)}`;
+const forBaseline = computed(() => !!props.baselineId);
+const base = () => `/api/regression/projects/${encodeURIComponent(props.projectId)}`
+  + (props.baselineId ? `/baselines/${encodeURIComponent(props.baselineId)}` : `/checks/${encodeURIComponent(props.checkId || '')}`);
+const statePath = () => (props.baselineId ? base() : `${base()}/replay`);
+const runsPath = () => `${base()}${props.baselineId ? '/runs' : '/replay-runs'}`;
 const usable = computed(() => targets.value.filter((t) => !t.unassigned && t.auth_mode !== 'http_login'));
 const running = computed(() => runs.value.find((run) => run.state === 'running'));
-const hasBaseline = computed(() => runs.value.some((run) => run.kind === 'baseline' && run.state === 'completed'));
+const hasBaseline = computed(() => !!saved.value || runs.value.some((run) => run.kind === 'baseline' && run.state === 'completed'));
 const writes = computed(() => probes.value.filter((p) => !['GET', 'HEAD', 'OPTIONS'].includes(p.method)).length);
 
 async function request<T>(path: string, init?: RequestInit & { json?: unknown }): Promise<T> {
@@ -50,7 +60,7 @@ async function load() {
   error.value = '';
   try {
     const [state, list] = await Promise.all([
-      request<{ probes: Probe[]; settings: Settings; runs: Run[] }>(`${base()}/replay`),
+      request<{ probes: Probe[]; settings: Settings; runs: Run[]; saved_baseline?: SavedBaseline | null }>(statePath()),
       request<{ targets: Target[] }>(`/api/code-quality/projects/${encodeURIComponent(props.projectId)}/performance/targets`),
     ]);
     targets.value = list.targets;
@@ -58,6 +68,7 @@ async function load() {
     settings.value = { disposable: false, reset_path: '', ignore: [], ...state.settings };
     ignoreText.value = (state.settings.ignore || []).join('\n');
     runs.value = state.runs;
+    saved.value = state.saved_baseline || null;
     // A run can finish before the first poll, so compare the newest completed run, not the running state.
     const newest = state.runs.find((run) => run.state === 'completed')?.run_id ?? null;
     if (lastCompleted !== undefined && newest !== lastCompleted) emit('reportChanged');
@@ -85,7 +96,7 @@ const generate = () => act('generate', async () => {
   probes.value = [...probes.value, ...result.probes];
   unfilled.value = result.unfilled;
   dirty.value = true;
-  notice.value = `${result.probes.length} probes proposed from the changed routes. Review them, then save.`;
+  notice.value = `${result.probes.length} probes proposed from the ${forBaseline.value ? 'selected' : 'changed'} routes. Review them, then save.`;
 });
 async function importFile(event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0];
@@ -103,13 +114,13 @@ async function importFile(event: Event) {
 }
 const startRun = (kind: 'baseline' | 'candidate') => act(kind, async () => {
   if (dirty.value) throw new Error('Save the probes before replaying.');
-  await request(`${base()}/replay-runs`, { method: 'POST', json: { kind } });
+  await request(runsPath(), { method: 'POST', json: forBaseline.value ? {} : { kind } });
   await load();
 });
 const addProbe = () => { probes.value.push({ method: 'GET', path: '/' }); dirty.value = true; };
 const removeProbe = (index: number) => { probes.value.splice(index, 1); dirty.value = true; };
 
-watch(() => [props.projectId, props.checkId], () => {
+watch(() => [props.projectId, props.checkId, props.baselineId], () => {
   dirty.value = false; unfilled.value = []; lastCompleted = undefined; void load();
 }, { immediate: true });
 onBeforeUnmount(() => { if (timer) clearTimeout(timer); });
@@ -117,22 +128,36 @@ onBeforeUnmount(() => { if (timer) clearTimeout(timer); });
 
 <template>
   <section class="mt-6 rounded-xl border border-slate-800 p-4" aria-label="Replay">
-    <h4 class="text-sm font-semibold">Replay requests against both versions</h4>
-    <p class="mt-1 text-xs text-slate-500">
-      Start the old version and record a baseline, then start the new version and replay the same requests.
-      Targets are your saved Performance targets (public or Bearer token). The app only sends HTTP; it never starts your project.
-    </p>
+    <template v-if="forBaseline">
+      <h4 class="text-sm font-semibold">Record the current version</h4>
+      <p class="mt-1 text-xs text-slate-500">
+        Start the current version, propose probes for the selected routes, review them, and record. Each request is sent twice so
+        fields that change on their own are ignored later. Recording again replaces the earlier recording. The app only sends HTTP;
+        it never starts your project.
+      </p>
+    </template>
+    <template v-else>
+      <h4 class="text-sm font-semibold">Replay requests against both versions</h4>
+      <p class="mt-1 text-xs text-slate-500">
+        Start the old version and record a baseline, then start the new version and replay the same requests.
+        Targets are your saved Performance targets (public or Bearer token). The app only sends HTTP; it never starts your project.
+      </p>
+      <p v-if="saved" class="mt-2 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-3 py-2 text-xs text-indigo-100" role="note">
+        The base revision has a saved upgrade baseline ({{ saved.probes }} probes, recorded {{ new Date(saved.recorded_at).toLocaleString() }}).
+        Replaying the new version compares against it, so you don't need to record the old version again. Recording a baseline here replaces it for this check only.
+      </p>
+    </template>
     <p v-if="error" class="mt-2 text-sm text-rose-300" role="alert">{{ error }}</p>
     <p v-if="notice" class="mt-2 text-sm text-emerald-200" role="status">{{ notice }}</p>
 
-    <div class="mt-3 grid gap-3 sm:grid-cols-2">
-      <label class="text-xs text-slate-400">Baseline target (old version)
+    <div class="mt-3 grid gap-3" :class="forBaseline ? '' : 'sm:grid-cols-2'">
+      <label class="text-xs text-slate-400">{{ forBaseline ? 'Target running the current version' : 'Baseline target (old version)' }}
         <select v-model="settings.baseline_target_id" class="mt-1.5 min-h-10 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm">
           <option value="">Choose a saved target</option>
           <option v-for="t in usable" :key="t.target_id" :value="t.target_id">{{ t.name }} · {{ t.origin }}</option>
         </select>
       </label>
-      <label class="text-xs text-slate-400">Candidate target (new version)
+      <label v-if="!forBaseline" class="text-xs text-slate-400">Candidate target (new version)
         <select v-model="settings.candidate_target_id" class="mt-1.5 min-h-10 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm">
           <option value="">Choose a saved target</option>
           <option v-for="t in usable" :key="t.target_id" :value="t.target_id">{{ t.name }} · {{ t.origin }}</option>
@@ -156,8 +181,8 @@ onBeforeUnmount(() => { if (timer) clearTimeout(timer); });
 
     <div class="mt-5 flex flex-wrap items-center gap-2">
       <h5 class="mr-auto text-sm font-semibold">Probes ({{ probes.length }}<span v-if="writes"> · {{ writes }} write{{ writes === 1 ? '' : 's' }}</span>)</h5>
-      <button type="button" class="min-h-9 rounded-lg border border-slate-700 px-3 text-xs" :disabled="!!busy" @click="generate">{{ busy === 'generate' ? 'Proposing…' : 'Propose from changed routes' }}</button>
-      <label class="min-h-9 cursor-pointer rounded-lg border border-slate-700 px-3 py-2 text-xs">Import HAR or request list<input type="file" accept=".har,.json,application/json" class="sr-only" @change="importFile" /></label>
+      <button type="button" class="min-h-9 rounded-lg border border-slate-700 px-3 text-xs" :disabled="!!busy" @click="generate">{{ busy === 'generate' ? 'Proposing…' : forBaseline ? 'Propose for selected routes' : 'Propose from changed routes' }}</button>
+      <label v-if="!forBaseline" class="min-h-9 cursor-pointer rounded-lg border border-slate-700 px-3 py-2 text-xs">Import HAR or request list<input type="file" accept=".har,.json,application/json" class="sr-only" @change="importFile" /></label>
       <button type="button" class="min-h-9 rounded-lg border border-slate-700 px-3 text-xs" @click="addProbe">Add probe</button>
       <button type="button" class="min-h-9 rounded-lg bg-slate-200 px-3 text-xs font-medium text-slate-900 disabled:opacity-50" :disabled="!!busy || !dirty" @click="saveProbes">Save probes</button>
     </div>
@@ -182,9 +207,9 @@ onBeforeUnmount(() => { if (timer) clearTimeout(timer); });
     <div class="mt-5 flex flex-wrap gap-2">
       <button type="button" class="min-h-10 rounded-lg bg-indigo-500 px-4 text-sm font-medium text-white disabled:opacity-50"
               :disabled="!!busy || !!running || !probes.length || !settings.baseline_target_id" @click="startRun('baseline')">
-        {{ busy === 'baseline' ? 'Starting…' : '1. Record baseline on the old version' }}
+        {{ busy === 'baseline' ? 'Starting…' : forBaseline ? (hasBaseline ? 'Record again' : 'Record the baseline') : '1. Record baseline on the old version' }}
       </button>
-      <button type="button" class="min-h-10 rounded-lg bg-indigo-500 px-4 text-sm font-medium text-white disabled:opacity-50"
+      <button v-if="!forBaseline" type="button" class="min-h-10 rounded-lg bg-indigo-500 px-4 text-sm font-medium text-white disabled:opacity-50"
               :disabled="!!busy || !!running || !hasBaseline || !settings.candidate_target_id" @click="startRun('candidate')">
         {{ busy === 'candidate' ? 'Starting…' : '2. Replay on the new version' }}
       </button>

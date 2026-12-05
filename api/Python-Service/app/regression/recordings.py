@@ -1,7 +1,8 @@
 """Replay recordings in app storage, never in telemetry.
 
 Decision: @.archcore/regression/replay-recordings-stay-out-of-telemetry.adr.md. One JSON file per
-probe and pass under ``<snapshot root>/regression_recordings/<project>/<check>/<run>/``. A body over
+probe and pass under ``<snapshot root>/regression_recordings/<project>/<owner>/<run>/``, where the owner is a
+check or a saved upgrade baseline (@.archcore/regression/replay-baselines-are-saved-per-base-revision.adr.md). A body over
 ``MAX_BODY_BYTES``, or one that would push the check past ``MAX_CHECK_BYTES``, is kept as its
 SHA-256 only (spec failure clause 6). Recordings older than ``RETENTION_DAYS`` are purged, and a
 check's recordings are deleted with the check.
@@ -82,6 +83,9 @@ class Recordings:
         encoded = record.pop("body_b64", None)
         record["body"] = base64.b64decode(encoded) if encoded else None
         return record
+
+    def delete_run(self, project_id: str, check_id: str, run_id: str) -> None:
+        shutil.rmtree(self._check_dir(project_id, check_id) / _safe(run_id, "run id"), ignore_errors=True)
 
     def delete_check(self, project_id: str, check_id: str) -> None:
         shutil.rmtree(self._check_dir(project_id, check_id), ignore_errors=True)
