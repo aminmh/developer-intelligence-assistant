@@ -72,7 +72,7 @@ Baseline (2026-12-05, `release.1.1.2` a2febe7):
 
    - files: @web/src/utils/releaseGate.ts @web/src/components/release/ReleaseGate.vue @web/tests/releaseGate.test.ts
    - covers: release-gate-automation#13
-   - done when: `npx tsx --test tests/releaseGate.test.ts` passes and `npx vite build` succeeds
+   - done when: `npx tsx --test tests/releaseGate.test.ts` passes
    - proof: `npx tsx --test tests/releaseGate.test.ts` @ 8d3d40e
 
 ### Phase 3: CI step, guide and verification

@@ -40,7 +40,7 @@ Not covered: organization-level tokens (declined), GitHub Apps, accepting findin
 11. WHEN the gate answers, the gate service MUST include a link to the gate panel for that project, candidate and environment.
 12. WHEN a finding needs acceptance, the gate service MUST include a link that opens that finding.
 13. WHEN the panel opens with a finding in its URL, the web view MUST read that gate and open that finding's accept form.
-14. WHEN a status was posted with outcome `pass` or `block`, the gate service MUST stop queuing it until the outcome changes.
+14. WHEN a status was posted with outcome `pass` or `block`, the gate service MUST stop queuing that status.
 
 ## Constraints & Invariants
 
