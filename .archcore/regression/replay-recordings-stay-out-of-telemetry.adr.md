@@ -1,6 +1,6 @@
 ---
 title: "Replay Recordings Live in App Storage, Not in Telemetry"
-status: draft
+status: accepted
 tags:
   - "api"
   - "code-quality"

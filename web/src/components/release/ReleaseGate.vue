@@ -4,10 +4,10 @@
  * Reads the outcome a CI job enforces, lets an operator accept findings that need acceptance and record
  * the commit an environment runs. The service decides; a block cannot be accepted here.
  */
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { makeRequest } from '../../ui/makeRequest';
 import {
-  acceptanceBody, gatePath, groupFindings, outcomeView, shouldPoll, type Gate, type GateFinding,
+  acceptanceBody, gateLinkFrom, gatePath, groupFindings, outcomeView, shouldPoll, type Gate, type GateFinding,
 } from '../../utils/releaseGate';
 
 const props = defineProps<{ projectId: string; candidateCommit: string }>();
@@ -29,7 +29,27 @@ const rememberKey = () => `releaseGate:${props.projectId}`;
 const remember = () => {
   try { sessionStorage.setItem(rememberKey(), JSON.stringify({ candidate: candidate.value, environment: environment.value, baseline: baseline.value })); } catch { /* optional */ }
 };
+// A commit status or CI link names the gate to open, and optionally one finding to accept (automation spec 11-13).
+// It waits for the linked project to be selected, then wins over the remembered gate.
+let link = gateLinkFrom(window.location.search);
+const focusFinding = ref('');
+let linkedProject = '';  // the commit a link opened stays until another project is chosen
+const openLink = async () => {
+  if (!link || !props.projectId || (link.project && link.project !== props.projectId)) return;
+  const { candidate: sha, environment: env, finding } = link;
+  link = null;
+  linkedProject = props.projectId;
+  candidate.value = sha; environment.value = env; baseline.value = '';
+  await read();
+  const target = gate.value?.findings.find((f) => f.finding_id === finding);
+  if (!target) return;
+  focusFinding.value = finding;
+  if (target.effect === 'needs_acceptance' && !target.acceptance) draftFor(target).open = true;
+  await nextTick();
+  document.getElementById(`gate-finding-${finding}`)?.scrollIntoView({ block: 'center' });
+};
 onMounted(() => {
+  if (link) { void openLink(); return; }
   try {
     const saved = JSON.parse(sessionStorage.getItem(rememberKey()) || 'null');
     if (!saved || typeof saved.candidate !== 'string' || !saved.candidate) return;
@@ -40,8 +60,15 @@ onMounted(() => {
   } catch { /* nothing remembered */ }
 });
 
-watch(() => props.candidateCommit, (value) => { candidate.value = value; gate.value = null; });
-watch(() => props.projectId, () => { gate.value = null; });
+watch(() => props.candidateCommit, (value) => {
+  if (link || linkedProject === props.projectId) return;
+  candidate.value = value; gate.value = null;
+});
+watch(() => props.projectId, () => {
+  if (link) { void openLink(); return; }
+  if (linkedProject === props.projectId) return;
+  linkedProject = ''; gate.value = null; focusFinding.value = '';
+});
 onBeforeUnmount(() => { if (timer) clearTimeout(timer); });
 
 const view = computed(() => (gate.value ? outcomeView(gate.value) : null));
@@ -184,7 +211,8 @@ async function recordBaseline() {
           <h4 class="mt-6 text-sm font-semibold">{{ section[0] }} ({{ section[1].length }})</h4>
           <p v-if="section[2]" class="mt-1 text-xs text-slate-500">{{ section[2] }}</p>
           <ul class="mt-2 space-y-2">
-            <li v-for="finding in section[1]" :key="finding.finding_id" class="rounded-lg border border-slate-800 p-3 text-xs">
+            <li v-for="finding in section[1]" :id="`gate-finding-${finding.finding_id}`" :key="finding.finding_id"
+                class="rounded-lg border p-3 text-xs" :class="finding.finding_id === focusFinding ? 'border-amber-400/70' : 'border-slate-800'">
               <div class="flex flex-wrap items-center gap-2">
                 <span class="rounded-full bg-slate-800 px-2 py-0.5 text-slate-300">{{ finding.category.replace(/_/g, ' ') }}</span>
                 <span class="text-slate-400">{{ finding.severity }} · {{ finding.confidence }}</span>

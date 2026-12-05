@@ -1,6 +1,6 @@
 ---
 title: "Replay Sends Writes Only to Targets Marked Disposable"
-status: draft
+status: accepted
 tags:
   - "api"
   - "code-quality"

@@ -1,6 +1,6 @@
 ---
 title: "A Project CI Token Reads Gates, Starts Checks and Records Baselines, but Never Accepts"
-status: draft
+status: accepted
 tags:
   - "api"
   - "auth"

@@ -88,3 +88,19 @@ export function acceptanceBody(checkId: string, findingId: string, reason: strin
   if (!Number.isInteger(days) || days < 1 || days > MAX_DAYS) throw new Error(`An acceptance lasts 1–${MAX_DAYS} days.`);
   return { check_id: checkId, finding_id: findingId, reason: text, days };
 }
+
+export type GateLink = { project: string; candidate: string; environment: string; finding: string };
+
+/**
+ * The gate a link opens (@.archcore/release/release-gate-automation.spec.md clauses 11-13): a commit status or
+ * CI step links to `?tab=code-quality&panel=regression&project=…&gate_candidate=…&gate_env=…[&finding=…]`.
+ * Returns null for anything the gate would refuse, so a malformed link only opens the panel.
+ */
+export function gateLinkFrom(search: string): GateLink | null {
+  const params = new URLSearchParams(search);
+  const candidate = params.get('gate_candidate') || '';
+  const environment = params.get('gate_env') || 'production';
+  const finding = params.get('finding') || '';
+  if (!COMMIT_SHA.test(candidate) || !ENVIRONMENT.test(environment)) return null;
+  return { project: params.get('project') || '', candidate, environment, finding: /^[A-Za-z0-9_.:-]{1,128}$/.test(finding) ? finding : '' };
+}

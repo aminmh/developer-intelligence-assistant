@@ -50,6 +50,10 @@ def _at(now: datetime | None) -> datetime:
     return now or datetime.now(timezone.utc)
 
 
+STATUS_QUEUE_DAYS = 7  # [assumption] release-gate-automation spec constraint
+FINAL_OUTCOMES = ("pass", "block")
+
+
 class ReleaseStore:
     def __init__(self, path: Path | str | None = None):
         self.path = Path(path) if path else _default_path()
@@ -66,6 +70,12 @@ class ReleaseStore:
             db.execute("""CREATE TABLE IF NOT EXISTS release_baselines (
                 project_id TEXT NOT NULL, environment TEXT NOT NULL, commit_sha TEXT NOT NULL,
                 user TEXT NOT NULL, recorded_at TEXT NOT NULL, PRIMARY KEY(project_id, environment))""")
+            # Commit statuses DIA posts itself (.archcore/release/release-gate-automation.spec.md clauses 3, 7-14).
+            db.execute("""CREATE TABLE IF NOT EXISTS release_status_posts (
+                project_id TEXT NOT NULL, environment TEXT NOT NULL, commit_sha TEXT NOT NULL,
+                queued_at TEXT NOT NULL, posted_state TEXT, posted_outcome TEXT, posted_at TEXT,
+                last_error TEXT, attempts INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(project_id, environment, commit_sha))""")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=30)
@@ -150,6 +160,41 @@ class ReleaseStore:
             row = db.execute("SELECT * FROM release_baselines WHERE project_id=? AND environment=?",
                              (project_id, environment)).fetchone()
         return dict(row) if row else None
+
+
+    # --- commit statuses DIA posts (release-gate-automation spec 3, 7-14) ---------------------------
+
+    def queue_status(self, project_id: str, environment: str, commit_sha: str, *,
+                     now: datetime | None = None) -> None:
+        validate_commit(project_id, commit_sha)
+        validate_environment(environment)
+        with self._connect() as db:
+            db.execute("INSERT OR IGNORE INTO release_status_posts (project_id, environment, commit_sha, queued_at) "
+                       "VALUES (?, ?, ?, ?)", (project_id, environment, commit_sha, _at(now).isoformat()))
+
+    def pending_statuses(self, *, now: datetime | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        """Statuses younger than the queue window whose last posted outcome is not final (clause 14)."""
+        since = (_at(now) - timedelta(days=STATUS_QUEUE_DAYS)).isoformat()
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT * FROM release_status_posts WHERE queued_at > ? AND (posted_outcome IS NULL OR posted_outcome "
+                "NOT IN (?, ?)) ORDER BY queued_at LIMIT ?", (since, *FINAL_OUTCOMES, max(1, min(limit, 200)))).fetchall()
+        return [dict(row) for row in rows]
+
+    def ack_status(self, project_id: str, environment: str, commit_sha: str, *, state: str | None,
+                   outcome: str | None, error: str | None = None, now: datetime | None = None) -> bool:
+        """Record a posted status, or the error that kept it queued (clause 10). False when not queued."""
+        with self._connect() as db:
+            if error:
+                cursor = db.execute("UPDATE release_status_posts SET last_error=?, attempts=attempts+1 WHERE "
+                                    "project_id=? AND environment=? AND commit_sha=?",
+                                    (error[:200], project_id, environment, commit_sha))
+            else:
+                cursor = db.execute("UPDATE release_status_posts SET posted_state=?, posted_outcome=?, posted_at=?, "
+                                    "last_error=NULL, attempts=attempts+1 WHERE project_id=? AND environment=? "
+                                    "AND commit_sha=?", (state, outcome, _at(now).isoformat(), project_id,
+                                                         environment, commit_sha))
+        return cursor.rowcount > 0
 
 
 def default_store() -> ReleaseStore:

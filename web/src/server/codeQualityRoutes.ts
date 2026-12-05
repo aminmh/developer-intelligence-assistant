@@ -1,6 +1,7 @@
 import type { Express, Response } from 'express';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { RAGService } from './rag';
+import { deployEventFromGitHub, forwardDeployEvent } from './releaseStatusPublisher';
 
 type AuthUser = { sub: string; email?: string; name?: string } | null;
 
@@ -49,6 +50,8 @@ export function createCredentialHelper(dependencies: { helperUrl: string; webOri
 
 export function registerCodeQualityRoutes(app: Express, dependencies: RouteDependencies): {
   syncGitTarget: (target: { project_id: string; user_id: string; credential_id: string; branch?: string }, pushedBy?: string) => Promise<boolean>;
+  /** The saved Git source token, for posting release gate statuses; null when none is saved or the helper is down. */
+  gitToken: (projectId: string, credentialId: string) => Promise<string | null>;
 } {
   const userFor = (res: Response) => dependencies.getUser(res);
   const authenticated = (res: Response) => {
@@ -265,6 +268,17 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     const expectedBytes = Buffer.from(expected);
     if (signatureBytes.length !== expectedBytes.length || !timingSafeEqual(signatureBytes, expectedBytes)) {
       return res.status(401).json({ detail: 'GitHub webhook verification failed.' });
+    }
+    if (req.header('x-github-event') === 'deployment_status') {
+      // A successful deploy records the environment's release baseline (release-gate-automation spec clause 5).
+      let event;
+      try { event = deployEventFromGitHub(JSON.parse(rawBody.toString('utf8'))); } catch { event = null; }
+      if (!event) return res.status(202).json({ accepted: true, ignored: true });
+      try {
+        const forwarded = await forwardDeployEvent(dependencies.apiUrl, dependencies.internalSecret, event);
+        return res.status(forwarded.status).json(forwarded.status === 202 ? { accepted: true, ...(forwarded.body as object) }
+          : { detail: 'The release baseline could not be recorded.' });
+      } catch { return res.status(503).json({ detail: 'The release baseline could not be recorded.' }); }
     }
     if (req.header('x-github-event') !== 'push') return res.status(202).json({ accepted: true, ignored: true });
     try {
@@ -1207,5 +1221,10 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
       return await reply(res, await forward(path, user, { method: 'POST', body: JSON.stringify(req.body) }), 'Rule preview could not complete. Retry.');
     } catch { return res.status(502).json({ detail: 'Rule preview could not complete. Check the project revision and retry.' }); }
   });
-  return { syncGitTarget };
+  const gitToken = async (projectId: string, credentialId: string): Promise<string | null> => {
+    // The fetch operation's token, reused for statuses so the desktop helper needs no new operation (ADR).
+    const credential = await callGitCredentialHelper(projectId, credentialId, 'code-quality-github-fetch', 'POST', {});
+    return credential.response.ok && typeof credential.data.token === 'string' ? credential.data.token : null;
+  };
+  return { syncGitTarget, gitToken };
 }

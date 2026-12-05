@@ -22,6 +22,7 @@ import { registerFrontendRoutes } from './src/server/frontendRoutes';
 import { codeImpactBodyParser, registerCodeImpactRoutes } from './src/server/codeImpactRoutes';
 import { registerRegressionRoutes } from './src/server/regressionRoutes';
 import { registerReleaseGateRoutes } from './src/server/releaseGateRoutes';
+import { createReleaseStatusPublisher } from './src/server/releaseStatusPublisher';
 import { registerBugReporting } from './src/server/bugReportingRoutes';
 
 dotenv.config();
@@ -637,7 +638,7 @@ async function startServer() {
     canOperateProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user as any) || ['operator', 'admin'].includes(authRoleFor(user as any, projectId) || ''))),
   });
 
-  gitSync.run = registerCodeQualityRoutes(app, {
+  const codeQuality = registerCodeQualityRoutes(app, {
     apiUrl: PYTHON_API_URL,
     internalSecret: INTERNAL_SECRET,
     helperUrl: process.env.RUNTIME_HELPER_URL || 'http://127.0.0.1:47831',
@@ -647,7 +648,16 @@ async function startServer() {
     canManageProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId) === 'admin')),
     canOperateProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || ['operator', 'admin'].includes(authRoleFor(user, projectId) || ''))),
     isGlobalAdmin: (user) => Boolean(user && authIsGlobalAdmin(user)),
-  }).syncGitTarget;
+  });
+  gitSync.run = codeQuality.syncGitTarget;
+  // Release gate outcomes become commit statuses, posted with the Git source token
+  // (.archcore/release/dia-posts-gate-statuses-with-the-git-source-token.adr.md); 0 disables it.
+  createReleaseStatusPublisher({
+    apiUrl: PYTHON_API_URL,
+    internalSecret: INTERNAL_SECRET,
+    webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000',
+    gitToken: (projectId, credentialId) => codeQuality.gitToken(projectId, credentialId).catch(() => null),
+  }).start(Number(process.env.RELEASE_STATUS_INTERVAL_MS ?? 60_000));
 
   registerSentryRoutes(app, {
     apiUrl: PYTHON_API_URL,

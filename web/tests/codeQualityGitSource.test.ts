@@ -183,3 +183,35 @@ test('re-indexing a revision needs project administrator access and forwards to 
     assert.deepEqual(calls, [{ url: 'http://python-api/code-quality/projects/pizza/revisions/rev_1/reindex', method: 'POST' }]);
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test('a verified successful GitHub deployment records the release baseline', async () => {
+  const { handlers, response } = routeHarness();
+  const originalFetch = globalThis.fetch;
+  const originalSecret = process.env.CODE_QUALITY_GITHUB_WEBHOOK_SECRET;
+  const secret = 's'.repeat(40);
+  process.env.CODE_QUALITY_GITHUB_WEBHOOK_SECRET = secret;
+  const sha = 'c'.repeat(40);
+  const raw = Buffer.from(JSON.stringify({ deployment_status: { state: 'success' },
+    deployment: { sha, environment: 'production' }, repository: { full_name: 'Owner/Repo' } }));
+  const signature = `sha256=${createHmac('sha256', secret).update(raw).digest('hex')}`;
+  const calls: Array<{ url: string; body: any }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input); calls.push({ url, body: JSON.parse(String(init?.body || '{}')) });
+    if (url === 'http://python-api/release/deploy-events') return new Response(JSON.stringify({ recorded: true }), { status: 201 });
+    throw new Error(`Unexpected request: ${url}`);
+  }) as typeof fetch;
+  try {
+    await handlers.get('POST /api/code-quality/github/webhook')!({ body: {}, rawBody: raw, header: (name: string) => {
+      if (name.toLowerCase() === 'x-hub-signature-256') return signature;
+      if (name.toLowerCase() === 'x-github-event') return 'deployment_status';
+      return undefined;
+    } }, response);
+    assert.equal(response.statusCode, 202);
+    assert.deepEqual(calls, [{ url: 'http://python-api/release/deploy-events',
+      body: { repository: 'Owner/Repo', environment: 'production', commit_sha: sha } }]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalSecret === undefined) delete process.env.CODE_QUALITY_GITHUB_WEBHOOK_SECRET;
+    else process.env.CODE_QUALITY_GITHUB_WEBHOOK_SECRET = originalSecret;
+  }
+});
