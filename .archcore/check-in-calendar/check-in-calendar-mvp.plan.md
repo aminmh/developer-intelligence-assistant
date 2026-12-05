@@ -275,7 +275,49 @@ Contract: @.archcore/check-in-calendar/check-in-source-events.spec.md; decisions
 
 ### Phase 7: Event tokens and the calendar feed
 
-Covers: none yet (a tokens-and-feed spec comes first); per-project event tokens and the external events endpoint, a personal calendar feed token, the .ics feed at a secret URL, and their management UI; expand when Phase 6 is proven.
+Contract: @.archcore/check-in-calendar/check-in-event-tokens-and-calendar-feed.spec.md.
+
+35. [x] T35 Issue, list and revoke per-project event tokens for project operators
+
+   - files: @web/src/server/oidcAuth.ts @web/src/server/checkinRoutes.ts @web/server.ts @web/tests/checkinTokens.test.ts
+   - covers: check-in-event-tokens-and-calendar-feed#1-3, check-in-event-tokens-and-calendar-feed#10-11
+   - done when: `cd web && npx tsx --test tests/checkinTokens.test.ts` passes "event tokens are shown once, hashed, capped and revocable"
+   - proof: `npx tsx --test tests/checkinTokens.test.ts` @ 85576ec
+
+36. [x] T36 Accept custom event batches posted with a project event token
+
+   - files: @web/src/server/checkinIngress.ts @web/server.ts @web/tests/checkinIngress.test.ts
+   - covers: check-in-event-tokens-and-calendar-feed#4-5, check-in-event-tokens-and-calendar-feed#F1-F2
+   - done when: `cd web && npx tsx --test tests/checkinIngress.test.ts` passes "event tokens post custom events only for their project"
+   - proof: `npx tsx --test tests/checkinIngress.test.ts` @ 8ebfc1c
+
+37. [x] T37 Issue, show and revoke a personal calendar feed token
+
+   - files: @web/src/server/oidcAuth.ts @web/src/server/checkinRoutes.ts @web/server.ts @web/tests/checkinTokens.test.ts
+   - covers: check-in-event-tokens-and-calendar-feed#6
+   - done when: `cd web && npx tsx --test tests/checkinTokens.test.ts` passes "a new feed token replaces the old one"
+   - proof: `npx tsx --test tests/checkinTokens.test.ts` @ 1500a1a
+
+38. [x] T38 Serve the user's active check-ins as an iCal feed at the secret URL
+
+   - files: @web/src/server/checkinIngress.ts @web/src/server/ics.ts @web/server.ts @web/tests/checkinIngress.test.ts
+   - covers: check-in-event-tokens-and-calendar-feed#7-9, check-in-event-tokens-and-calendar-feed#F3-F4
+   - done when: `cd web && npx tsx --test tests/checkinIngress.test.ts` passes "the feed lists the user's active dated check-ins as all-day events"
+   - proof: `npx tsx --test tests/checkinIngress.test.ts` @ 91a9c5d
+
+39. [x] T39 Create, show once and revoke event tokens in the Rules panel
+
+   - files: @web/src/components/checkins/CheckInRules.vue @web/tests/checkinViews.test.ts
+   - covers: none
+   - done when: `cd web && npx tsx --test tests/checkinViews.test.ts` passes "rules panel issues an event token once and revokes it"
+   - proof: `npx tsx --test tests/checkinViews.test.ts` @ ce71f5e
+
+40. [x] T40 Subscribe to the calendar feed from the Check-ins card
+
+   - files: @web/src/components/checkins/CheckInCalendar.vue @web/tests/checkinViews.test.ts
+   - covers: none
+   - done when: `cd web && npx tsx --test tests/checkinViews.test.ts` passes "calendar card creates and revokes the feed address"
+   - proof: `npx tsx --test tests/checkinViews.test.ts` @ 6138e06
 
 ### Phase 8: Daily digest and noise budget
 

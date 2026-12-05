@@ -851,6 +851,21 @@
       "source": "check-in-calendar/check-in-sources-github-polling-webhooks-and-scoped-tokens.adr.md",
       "target": "frontend-assist/ide-tokens-are-personal-read-only-bearer-tokens.adr.md",
       "type": "extends"
+    },
+    {
+      "source": "check-in-calendar/check-in-event-tokens-and-calendar-feed.spec.md",
+      "target": "check-in-calendar/check-in-sources-github-polling-webhooks-and-scoped-tokens.adr.md",
+      "type": "implements"
+    },
+    {
+      "source": "check-in-calendar/check-in-event-tokens-and-calendar-feed.spec.md",
+      "target": "check-in-calendar/check-in-source-events.spec.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
+      "target": "check-in-calendar/check-in-event-tokens-and-calendar-feed.spec.md",
+      "type": "implements"
     }
   ]
 }
