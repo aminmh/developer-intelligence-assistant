@@ -5,7 +5,9 @@ import json
 import zipfile
 from io import BytesIO
 
-from checkins.root_cause import build_prompt, gather_sources
+import pytest
+
+from checkins.root_cause import RootCauseError, analyze, build_prompt, gather_sources, normalize_analysis
 
 REVISION = "rev_" + "1" * 32
 SYMBOL = "App\\Services\\PaymentService::charge"
@@ -90,3 +92,37 @@ def test_frames_are_capped():
                                 for i in range(40)]}
     _prompt, _system, refs = build_prompt(many, {})
     assert len(refs) == 1 + 12
+
+
+ANSWER = {"root_cause": "  The gateway returns null for   declined cards. ", "confidence": "medium",
+          "suggested_fix": "Check the gateway result before reading total.", "steps": ["Reproduce with a declined card", 7],
+          "evidence_refs": ["issue", "frame:0", "frame:9", "payload", "frame:1", "frame:0"]}
+
+
+def test_answer_drops_unknown_evidence_refs():
+    result = normalize_analysis(ANSWER, {"issue", "frame:0", "frame:1"})
+    assert result["evidence_refs"] == ["issue", "frame:0", "frame:1"]
+    assert result["root_cause"] == "The gateway returns null for declined cards."
+    assert (result["confidence"], result["steps"]) == ("medium", ["Reproduce with a declined card"])
+    assert result["label"] == "hypothesis"
+
+
+def test_answer_without_valid_confidence_is_low():
+    assert normalize_analysis({**ANSWER, "confidence": "certain"}, {"issue"})["confidence"] == "low"
+    assert normalize_analysis({k: v for k, v in ANSWER.items() if k != "confidence"}, {"issue"})["confidence"] == "low"
+
+
+def test_analyze_calls_only_the_remote_model_and_rejects_empty_answers():
+    calls = []
+
+    def model_call(prompt, **kwargs):
+        calls.append(kwargs)
+        return "```json\n" + json.dumps(ANSWER) + "\n```", "gpt-6.1-terra", "remote"
+
+    result, model, provider = analyze(ISSUE, {}, model_call=model_call)
+    assert (model, provider, result["source_available"]) == ("gpt-6.1-terra", "remote", False)
+    assert (calls[0]["provider"], calls[0]["fallback_to_local"]) == ("remote", False)
+    assert calls[0]["system"].endswith("Answer with one JSON object only.")
+    for content in ("not json", json.dumps({"root_cause": "", "suggested_fix": ""}), json.dumps([1])):
+        with pytest.raises(RootCauseError):
+            analyze(ISSUE, {}, model_call=lambda *_a, **_k: (content, "m", "remote"))

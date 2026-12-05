@@ -73,3 +73,52 @@ def build_prompt(issue: dict[str, Any], sources: dict[str, dict[str, Any]]) -> t
               "evidence is not enough to be sure, say so and lower the confidence. Do not invent files or APIs. "
               "Context: " + json.dumps(context, ensure_ascii=False))
     return prompt, SYSTEM, {"issue", *(frame["ref"] for frame in frames)}
+
+
+CONFIDENCE = ("high", "medium", "low")
+
+
+class RootCauseError(ValueError):
+    """The model gave no usable root cause; the message is safe to show (spec F3)."""
+
+
+def _text(value: Any, limit: int) -> str:
+    return " ".join(value.split())[:limit] if isinstance(value, str) else ""
+
+
+def normalize_analysis(raw: dict[str, Any], refs: set[str]) -> dict[str, Any]:
+    """The stored hypothesis: trimmed text, a known confidence (else low) and only evidence refs the prompt gave."""
+    cited = raw.get("evidence_refs") if isinstance(raw.get("evidence_refs"), list) else []
+    steps = raw.get("steps") if isinstance(raw.get("steps"), list) else []
+    confidence = raw.get("confidence")
+    return {
+        "label": "hypothesis",
+        "root_cause": _text(raw.get("root_cause"), 600),
+        "confidence": confidence if confidence in CONFIDENCE else "low",
+        "suggested_fix": _text(raw.get("suggested_fix"), 800),
+        "steps": [text for text in (_text(step, 240) for step in steps[:8]) if text],
+        "evidence_refs": list(dict.fromkeys(ref for ref in cited if isinstance(ref, str) and ref in refs)),
+    }
+
+
+def _remote_model_call(prompt: str, **kwargs: Any) -> tuple[str, str, str]:
+    from runtime.llm import complete_with_model
+
+    return tuple(complete_with_model(prompt, **kwargs))  # type: ignore[return-value]
+
+
+def analyze(issue: dict[str, Any], sources: dict[str, dict[str, Any]], *,
+            model_call: Callable[..., tuple[str, str, str]] = _remote_model_call) -> tuple[dict[str, Any], str, str]:
+    """Ask the remote model for a hypothesis; raises RootCauseError when the answer is unusable."""
+    from telemetry.analysis import AnalysisError, _parse_model_json
+
+    prompt, system, refs = build_prompt(issue, sources)
+    content, model, provider = model_call(prompt, system=system, temperature=0.2, top_p=1.0, max_tokens=1_500,
+                                          provider="remote", timeout=180, fallback_to_local=False)
+    try:
+        result = normalize_analysis(_parse_model_json(content), refs)
+    except AnalysisError as exc:
+        raise RootCauseError("The model did not return a usable analysis. Try again.") from exc
+    if not result["root_cause"]:
+        raise RootCauseError("The model did not propose a root cause. Try again.")
+    return {**result, "source_available": bool(sources)}, str(model), str(provider)
