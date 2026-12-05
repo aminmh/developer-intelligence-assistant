@@ -93,7 +93,49 @@ The views use the API contract of @.archcore/check-in-calendar/check-in-lifecycl
 
 ### Phase 3: AI root cause for exception check-ins
 
-Covers: none — no check-in spec yet; root cause, confidence and suggested fix from Sentry summaries, the symbol graph and recent commits, labelled as a hypothesis with a helpful rating; expand when Phase 2 is proven.
+Contract: @.archcore/check-in-calendar/check-in-root-cause.spec.md. Recent-commit evidence is deferred: no helper lists commits touching a file.
+
+11. [x] T11 Build the root-cause prompt from the issue summary and redacted frame source
+
+   - files: @api/Python-Service/app/checkins/root_cause.py @api/Python-Service/app/tests/test_checkin_root_cause.py
+   - covers: check-in-root-cause#2-4, check-in-root-cause#F4
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_root_cause.py` passes "test_prompt_holds_summary_and_redacted_frame_source"
+   - proof: `python -m pytest app/tests/test_checkin_root_cause.py` @ 2071949
+
+12. [x] T12 Turn the model answer into a hypothesis, dropping evidence it was not given
+
+   - files: @api/Python-Service/app/checkins/root_cause.py @api/Python-Service/app/tests/test_checkin_root_cause.py
+   - covers: check-in-root-cause#5-6
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_root_cause.py` passes "test_answer_drops_unknown_evidence_refs"
+   - proof: `python -m pytest app/tests/test_checkin_root_cause.py` @ 6943f05
+
+13. [x] T13 Store one analysis per check-in with a helpful rating
+
+   - files: @api/Python-Service/app/checkins/store.py @api/Python-Service/app/tests/test_checkin_store.py
+   - covers: check-in-root-cause#7, check-in-root-cause#9
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_store.py` passes "test_analysis_replaces_previous_and_clears_rating"
+   - proof: `python -m pytest app/tests/test_checkin_store.py` @ f04394f
+
+14. [x] T14 Serve analysis and rating routes behind remote-source consent
+
+   - files: @api/Python-Service/app/checkins/http.py @api/Python-Service/app/checkins/store.py @api/Python-Service/app/tests/test_checkin_http.py
+   - covers: check-in-root-cause#1, check-in-root-cause#8, check-in-root-cause#F1-F3, check-in-root-cause#F5
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_http.py` passes "test_analysis_needs_remote_consent"
+   - proof: `python -m pytest app/tests/test_checkin_http.py` @ c7b0751
+
+15. [x] T15 Forward analysis and rating requests through the web server
+
+   - files: @web/src/server/checkinRoutes.ts @web/tests/checkinRoutes.test.ts
+   - covers: check-in-root-cause#10
+   - done when: `cd web && npx tsx --test tests/checkinRoutes.test.ts` passes "forwards analysis requests for the project's own check-ins"
+   - proof: `npx tsx --test tests/checkinRoutes.test.ts` @ be9c193
+
+16. [x] T16 Show the hypothesis, confidence, evidence and rating buttons in the detail panel
+
+   - files: @web/src/components/checkins/CheckInDetail.vue @web/tests/checkinViews.test.ts
+   - covers: none
+   - done when: `cd web && npx tsx --test tests/checkinViews.test.ts` passes "detail asks for an analysis and rates it"
+   - proof: `npx tsx --test tests/checkinViews.test.ts` @ b4c970e
 
 ### Phase 4: Rules, templates and ownership
 
@@ -136,4 +178,5 @@ Covers: none — no check-in spec yet; daily email digest, per-user weekly budge
 - amend prd developer-check-in-calendar (stack and MVP scope follow the ADR)
 - create plan check-in-calendar-mvp
 - create spec check-in-lifecycle (written 2026-12-05 after Phase 1, recording its behavior)
+- create spec check-in-root-cause (before Phase 3)
 - none spec sentry-runtime-evidence (read only; the sync gains a post-sync hook)

@@ -801,6 +801,21 @@
       "source": "check-in-calendar/check-in-lifecycle.spec.md",
       "target": "check-in-calendar/check-in-calendar-is-built-inside-developer-assistant.adr.md",
       "type": "depends_on"
+    },
+    {
+      "source": "check-in-calendar/check-in-root-cause.spec.md",
+      "target": "check-in-calendar/check-in-lifecycle.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "check-in-calendar/check-in-root-cause.spec.md",
+      "target": "agent-tools/remote-model-source-access-requires-project-consent.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
+      "target": "check-in-calendar/check-in-root-cause.spec.md",
+      "type": "implements"
     }
   ]
 }
