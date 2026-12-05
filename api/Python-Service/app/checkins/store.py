@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -29,6 +29,9 @@ _TRANSITIONS: dict[str, frozenset[str]] = {
 }
 # Moving back to open from these states is a reopen and increments reopen_count.
 _REOPEN_FROM = frozenset({"awaiting_verification", "resolved", "dismissed"})
+# Moves that mean someone is working on a held check-in, which releases it from the digest (spec 5).
+_RELEASES_HELD = frozenset({"in_progress", "awaiting_verification"})
+DEFAULT_WEEKLY_BUDGET = 10
 _UPDATABLE = frozenset({"title", "severity", "owner_sub", "due_at", "evidence"})
 
 
@@ -46,6 +49,12 @@ def parse_time(value: str) -> datetime:
     """An ISO-8601 time (``Z`` or offset); naive times count as UTC."""
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def week_start(moment: datetime | None = None) -> datetime:
+    """Monday 00:00 UTC of the week holding ``moment``."""
+    now = (moment or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    return datetime(now.year, now.month, now.day, tzinfo=timezone.utc) - timedelta(days=now.weekday())
 
 
 def store_path() -> Path:
@@ -69,7 +78,9 @@ class CheckInStore:
             db.execute("CREATE INDEX IF NOT EXISTS check_ins_owner ON check_ins(owner_sub, status)")
             # The rule that opened a check-in, and its verification window (check-in-rules spec 8 and 13).
             columns = {row[1] for row in db.execute("PRAGMA table_info(check_ins)")}
-            for column, kind in (("rule_id", "TEXT"), ("rule_version", "INTEGER"), ("quiet_hours", "INTEGER")):
+            # ``held``: past its owner's weekly budget, kept for the digest (digest-and-noise-budget spec 1).
+            for column, kind in (("rule_id", "TEXT"), ("rule_version", "INTEGER"), ("quiet_hours", "INTEGER"),
+                                 ("held", "INTEGER NOT NULL DEFAULT 0")):
                 if column not in columns:
                     db.execute(f"ALTER TABLE check_ins ADD COLUMN {column} {kind}")
             db.execute("""CREATE TABLE IF NOT EXISTS check_in_activity (
@@ -82,6 +93,8 @@ class CheckInStore:
             db.execute("""CREATE TABLE IF NOT EXISTS check_in_owner_map (
                 project_id TEXT NOT NULL, handle TEXT NOT NULL, owner_sub TEXT NOT NULL, updated_at TEXT NOT NULL,
                 PRIMARY KEY (project_id, handle))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS check_in_user_settings (
+                owner_sub TEXT PRIMARY KEY, weekly_budget INTEGER NOT NULL, updated_at TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS check_in_analyses (
                 check_in_id TEXT PRIMARY KEY, result_json TEXT NOT NULL, model TEXT NOT NULL, provider TEXT NOT NULL,
                 created_at TEXT NOT NULL, rating TEXT, rated_by TEXT, rated_at TEXT)""")
@@ -95,6 +108,7 @@ class CheckInStore:
     def _row(row: sqlite3.Row) -> dict[str, Any]:
         item = dict(row)
         item["evidence"] = json.loads(item.pop("evidence_json"))
+        item["held"] = bool(item.get("held"))
         return item
 
     @staticmethod
@@ -111,16 +125,43 @@ class CheckInStore:
         """Open a new check-in; one per project and fingerprint (raises ValueError on a duplicate)."""
         check_in_id, now = "ci_" + uuid4().hex, now_iso()
         with self._connect() as db:
+            held = self._over_budget(db, owner_sub, severity)
             try:
                 db.execute("""INSERT INTO check_ins (id, project_id, fingerprint, kind, source, title, severity,
                     status, owner_sub, due_at, evidence_json, status_at, created_at, updated_at, rule_id, rule_version,
-                    quiet_hours) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    quiet_hours, held) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                            (check_in_id, project_id, fingerprint, kind, source, title[:300], severity, owner_sub,
-                            due_at, json.dumps(evidence), now, now, now, rule_id, rule_version, quiet_hours))
+                            due_at, json.dumps(evidence), now, now, now, rule_id, rule_version, quiet_hours, int(held)))
             except sqlite3.IntegrityError as exc:
                 raise ValueError(f"A check-in for {fingerprint} already exists in {project_id}.") from exc
             self._log(db, check_in_id, actor, "created", to_status="open")
         return self.get(check_in_id)
+
+    # ---- weekly noise budget (.archcore/check-in-calendar/check-in-digest-and-noise-budget.spec.md 1-5) ----------
+
+    def weekly_budget(self, owner_sub: str) -> int:
+        with self._connect() as db:
+            row = db.execute("SELECT weekly_budget FROM check_in_user_settings WHERE owner_sub=?", (owner_sub,)).fetchone()
+        return int(row["weekly_budget"]) if row else DEFAULT_WEEKLY_BUDGET
+
+    def set_weekly_budget(self, owner_sub: str, budget: int) -> int:
+        if isinstance(budget, bool) or not isinstance(budget, int) or not 1 <= budget <= 100:
+            raise ValueError("A weekly budget is a whole number from 1 to 100.")
+        with self._connect() as db:
+            db.execute("INSERT INTO check_in_user_settings (owner_sub, weekly_budget, updated_at) VALUES (?, ?, ?) "
+                       "ON CONFLICT(owner_sub) DO UPDATE SET weekly_budget=excluded.weekly_budget, "
+                       "updated_at=excluded.updated_at", (owner_sub, budget, now_iso()))
+        return budget
+
+    def _over_budget(self, db: sqlite3.Connection, owner_sub: str | None, severity: str) -> bool:
+        """Whether a new check-in for ``owner_sub`` goes past their week's budget; critical ones never do."""
+        if not owner_sub or severity == "critical":
+            return False
+        row = db.execute("SELECT weekly_budget FROM check_in_user_settings WHERE owner_sub=?", (owner_sub,)).fetchone()
+        budget = int(row["weekly_budget"]) if row else DEFAULT_WEEKLY_BUDGET
+        received = db.execute("SELECT COUNT(*) FROM check_ins WHERE owner_sub=? AND held=0 AND created_at>=?",
+                              (owner_sub, week_start().isoformat())).fetchone()[0]
+        return received >= budget
 
     def get(self, check_in_id: str) -> dict[str, Any]:
         with self._connect() as db:
@@ -136,9 +177,10 @@ class CheckInStore:
         return self._row(row) if row else None
 
     def list(self, *, project_id: str | None = None, owner_sub: str | None = None, status: str | None = None,
-             limit: int = 200) -> list[dict[str, Any]]:
+             held: bool | None = None, limit: int = 200) -> list[dict[str, Any]]:
         sql, params = "SELECT * FROM check_ins WHERE 1=1", []
-        for column, value in (("project_id", project_id), ("owner_sub", owner_sub), ("status", status)):
+        for column, value in (("project_id", project_id), ("owner_sub", owner_sub), ("status", status),
+                              ("held", None if held is None else int(held))):
             if value is not None:
                 sql += f" AND {column}=?"
                 params.append(value)
@@ -189,13 +231,14 @@ class CheckInStore:
         reopen = target == "open" and current["status"] in _REOPEN_FROM
         with self._connect() as db:
             db.execute("""UPDATE check_ins SET status=?, status_at=?, updated_at=?,
-                reopen_count=reopen_count + ?, done_at=?, snooze_until=?, dismiss_reason=?, dismiss_note=?
-                WHERE id=?""",
+                reopen_count=reopen_count + ?, done_at=?, snooze_until=?, dismiss_reason=?, dismiss_note=?,
+                held=CASE WHEN ? THEN 0 ELSE held END WHERE id=?""",
                        (target, now, now, int(reopen),
                         now if target == "awaiting_verification" else (current["done_at"] if target == "resolved" else None),
                         snooze_until if target == "snoozed" else None,
                         reason if target == "dismissed" else None,
-                        (note or None) if target == "dismissed" else None, check_in_id))
+                        (note or None) if target == "dismissed" else None,
+                        int(target in _RELEASES_HELD), check_in_id))
             self._log(db, check_in_id, actor, "reopened" if reopen else "status", from_status=current["status"],
                       to_status=target, reason=reason, note=note)
         return self.get(check_in_id)
