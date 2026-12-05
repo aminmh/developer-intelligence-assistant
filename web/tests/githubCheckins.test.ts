@@ -75,13 +75,19 @@ test('polls each GitHub source and skips signals the token cannot read', async (
     if (url.endsWith('/checkins/projects/pizza/events')) return reply({ counts: { created: 1 } });
     throw new Error(`Unexpected request ${url}`);
   }) as typeof fetch;
+  const logged: string[] = [];
   const poller = createGitHubCheckinPoller({
     apiUrl: 'http://python-api', internalSecret: 'x'.repeat(40), intervalMs: 0, fetchImpl,
     gitToken: async (projectId) => (projectId === 'pizza' ? 'ghp_token' : null),
+    log: (message) => logged.push(message),
   });
   const report = await poller.pollOnce();
   assert.deepEqual(report.map((r) => [r.project_id, r.status]), [['pizza', 'posted'], ['pasta', 'not_github'], ['soup', 'no_token']]);
   assert.deepEqual(report[0].skipped, ['dependabot_alert']);
+  assert.equal(logged.length, 2, 'the skipped signal and the unreadable token are logged');
+  assert.match(logged[0], /pizza.*dependabot_alert/);
+  assert.match(logged[1], /soup.*no_token/);
+  assert.equal(logged.join('\n').includes('ghp_token'), false, 'logs never carry the token');
   const runs = calls.find((c) => c.url.includes('/actions/runs'))!;
   assert.equal(new URL(runs.url).searchParams.get('branch'), 'main');
   const headers = runs.init?.headers as Record<string, string>;

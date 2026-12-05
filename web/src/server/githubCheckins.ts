@@ -92,6 +92,8 @@ export type GitHubCheckinPollerOptions = {
   /** How often to poll every GitHub source; 0 disables the timer. Default 10 minutes. */
   intervalMs?: number;
   fetchImpl?: typeof fetch;
+  /** Where skipped signals and unpolled sources are reported (spec F1). Default `console.warn`. */
+  log?: (message: string) => void;
 };
 
 const GITHUB_API = 'https://api.github.com';
@@ -103,6 +105,7 @@ class SignalUnreadable extends Error {}
 
 export function createGitHubCheckinPoller(options: GitHubCheckinPollerOptions) {
   const fetchImpl = options.fetchImpl ?? fetch;
+  const log = options.log ?? ((message: string) => console.warn(message));
   const internal = (path: string, init: RequestInit = {}) => fetchImpl(`${options.apiUrl}${path}`, {
     ...init,
     headers: { 'X-Internal-Secret': options.internalSecret, 'X-User-Id': POLL_USER,
@@ -144,7 +147,7 @@ export function createGitHubCheckinPoller(options: GitHubCheckinPollerOptions) {
       }],
     ];
     for (const [type, read] of signals) {
-      try { await read(); } catch { skipped.push(type); }  // F1: an unreadable signal is skipped and reported
+      try { await read(); } catch { skipped.push(type); }  // F1: an unreadable signal is skipped and logged
     }
     const posted = await internal(`/checkins/projects/${encodeURIComponent(source.project_id)}/events`, {
       method: 'POST', body: JSON.stringify({ source: 'github', events: events.slice(0, 200), complete_types: complete }) });
@@ -158,7 +161,12 @@ export function createGitHubCheckinPoller(options: GitHubCheckinPollerOptions) {
     const reports: PollReport[] = [];
     for (const source of sources) {
       // F2: a stopped helper, missing token or unreachable GitHub only skips this source until the next round.
-      reports.push(await pollSource(source).catch(() => ({ project_id: source.project_id, status: 'failed' as const, skipped: [] })));
+      const report = await pollSource(source).catch(() => ({ project_id: source.project_id, status: 'failed' as const, skipped: [] }));
+      if (report.skipped.length) {
+        log(`GitHub check-ins: project ${report.project_id} skipped ${report.skipped.join(', ')}; the Git token cannot read them or GitHub failed.`);
+      }
+      if (report.status === 'no_token' || report.status === 'failed') log(`GitHub check-ins: project ${report.project_id} was not polled (${report.status}).`);
+      reports.push(report);
     }
     return reports;
   };
