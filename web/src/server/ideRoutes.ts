@@ -1,14 +1,18 @@
 /**
- * IDE extension API: contract change notifications for front-end developers.
- * Spec: .archcore/frontend-assist/contract-change-notifications.spec.md
- * Decision: .archcore/frontend-assist/ide-tokens-are-personal-read-only-bearer-tokens.adr.md
+ * IDE extension API: contract change notifications for front-end developers, and agent change
+ * verification for coding agents (the MCP server in ide/mcp).
+ * Specs: .archcore/frontend-assist/contract-change-notifications.spec.md,
+ *        .archcore/regression/agent-change-verification.spec.md
+ * Decisions: .archcore/frontend-assist/ide-tokens-are-personal-read-only-bearer-tokens.adr.md,
+ *            .archcore/regression/coding-agents-verify-changes-through-mcp-over-ide-tokens.adr.md
  *
  * - `/api/ide/*` has no browser session. It authenticates with a personal IDE token
  *   (`Authorization: Bearer ide_…`) and acts as the token's owner, re-checking project access on
  *   every request, so removing a membership stops the IDE at once.
- * - An IDE token reads (events, impact, generated code) and acknowledges events for its owner. A personal
- *   token of a project operator may also preview an uncommitted contract edit and share it as a draft alert;
- *   it never changes a contract.
+ * - An IDE token reads (events, impact, generated code, impact predictions, verifications) and acknowledges
+ *   events for its owner. A personal token of a project operator may also preview an uncommitted contract
+ *   edit and share it as a draft alert, and start an agent change verification and upload its JUnit test
+ *   results; it never changes a contract. Teammate tokens do neither.
  * - A project CI token reads only the release gate and project matching, and records the deployed commit
  *   (.archcore/release/projects-have-ci-tokens-that-never-accept.adr.md). It never accepts findings.
  * - `/api/ide-tokens` lets a signed-in user create, list, and revoke their own tokens.
