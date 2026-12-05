@@ -52,7 +52,7 @@ Not covered: the regression check's own evidence (@.archcore/regression/regressi
 21. WHEN the CI step runs without a project, the CI step MUST infer the project from the repository URL through project matching.
 22. WHEN the CI step runs without an environment, the CI step MUST use the CI deployment environment, else `production`.
 23. WHEN a CI token records a baseline after a deploy, the gate service MUST store the commit, the token and its creator.
-24. WHEN a commit is indexed and an environment has a baseline, the gate service MUST start a static check against that baseline. [assumption]
+24. WHEN a commit is indexed and an environment has a baseline, the gate service MUST start a static check against that baseline. [assumption] For a project with a Git source this also covers environments running exactly one commit, and every gate answer carries `links` (@.archcore/release/release-gate-automation.spec.md).
 25. WHEN a finding's category and evidence key were accepted against the same baseline commit, the gate service MUST apply that acceptance until it expires.
 26. WHEN the CI step finishes, the CI step MUST publish the outcome as a commit status linking to the release gate panel.
 

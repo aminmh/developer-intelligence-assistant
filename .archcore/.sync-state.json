@@ -741,6 +741,26 @@
       "source": "release/release-readiness-gate.spec.md",
       "target": "regression/dependency-and-boundary-diff.spec.md",
       "type": "depends_on"
+    },
+    {
+      "source": "release/release-gate-automation.plan.md",
+      "target": "release/release-gate-automation.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "release/release-gate-automation.spec.md",
+      "target": "release/release-readiness-gate.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "release/release-gate-automation.spec.md",
+      "target": "release/dia-posts-gate-statuses-with-the-git-source-token.adr.md",
+      "type": "implements"
+    },
+    {
+      "source": "release/dia-posts-gate-statuses-with-the-git-source-token.adr.md",
+      "target": "release/projects-have-ci-tokens-that-never-accept.adr.md",
+      "type": "extends"
     }
   ]
 }
