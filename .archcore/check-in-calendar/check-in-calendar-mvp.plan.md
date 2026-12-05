@@ -388,6 +388,7 @@ Contract: @.archcore/check-in-calendar/check-in-digest-and-noise-budget.spec.md.
 
 - 2026-12-05: the user chose to build inside Developer Assistant over a standalone codebase on the PRD stack, and over keeping team workspaces and raw payloads in the MVP.
 - The default quiet window is 72 hours, configurable per check-in [assumption — PRD open question].
+- 2026-12-05 closeout review: all 46 task proofs verified, but the user keeps the plan open until the first acceptance criterion runs against a real Sentry project; `test_sync_resolves_after_the_quiet_window` uses fake Sentry data and does not check the activity log.
 
 ## Declared Delta
 
