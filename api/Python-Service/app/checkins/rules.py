@@ -17,14 +17,17 @@ import yaml
 from checkins.store import now_iso, store_path
 
 MAX_RULE_BYTES = 8 * 1024
-EVENTS = ("new_issue", "issue_regression", "route_p95_regression")
 ISSUE_EVENTS = ("new_issue", "issue_regression")
+# Normalized events from other sources (.archcore/check-in-calendar/check-in-source-events.spec.md).
+SOURCE_EVENTS = ("ci_failed", "stale_pull_request", "dependabot_alert", "custom_event")
+EVENTS = (*ISSUE_EVENTS, "route_p95_regression", *SOURCE_EVENTS)
+DEFAULT_STALE_DAYS = 7
 SEVERITIES = ("from_count", "critical", "high", "medium", "low")
 ASSIGN_SOURCES = ("codeowners", "project_owner", "sync_owner")
 DEFAULT_QUIET_HOURS = 72
 _RULE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 _TOP_KEYS = {"id", "name", "enabled", "when", "then", "verify"}
-_WHEN_KEYS = {"event", "environments", "min_events", "min_increase_pct"}
+_WHEN_KEYS = {"event", "environments", "min_events", "min_increase_pct", "branches", "min_age_days", "names"}
 _THEN_KEYS = {"severity", "due_days", "assign"}
 _VERIFY_KEYS = {"quiet_hours"}
 
@@ -88,6 +91,13 @@ def _integer(value: Any, where: str, low: int, high: int) -> int:
     return value
 
 
+def _names(value: Any, where: str, limit: int) -> list[str]:
+    if (not isinstance(value, list) or not value or len(value) > 20
+            or not all(isinstance(item, str) and 0 < len(item) <= limit for item in value)):
+        raise RuleError(f"{where} must be a list of up to 20 names.")
+    return value
+
+
 def parse_rule(text: str) -> dict[str, Any]:
     """Validate rule YAML and return the normalized rule with defaults filled in."""
     if not isinstance(text, str) or len(text.encode("utf-8")) > MAX_RULE_BYTES:
@@ -126,6 +136,19 @@ def parse_rule(text: str) -> dict[str, Any]:
         if event != "route_p95_regression":
             raise RuleError("when.min_increase_pct is only for route_p95_regression.")
         when["min_increase_pct"] = _integer(when_raw["min_increase_pct"], "when.min_increase_pct", 1, 1000)
+
+    if "branches" in when_raw:
+        if event != "ci_failed":
+            raise RuleError("when.branches is only for ci_failed.")
+        when["branches"] = _names(when_raw["branches"], "when.branches", 255)
+    if "min_age_days" in when_raw:
+        if event != "stale_pull_request":
+            raise RuleError("when.min_age_days is only for stale_pull_request.")
+        when["min_age_days"] = _integer(when_raw["min_age_days"], "when.min_age_days", 1, 365)
+    if "names" in when_raw:
+        if event != "custom_event":
+            raise RuleError("when.names is only for custom_event.")
+        when["names"] = _names(when_raw["names"], "when.names", 64)
 
     then_raw = _mapping(top.get("then"), "then", _THEN_KEYS)
     severity = then_raw.get("severity", "from_count")
@@ -264,3 +287,17 @@ def match_issue(rule: dict[str, Any], issue: dict[str, Any], *, has_check_in: bo
 def first_match(rules: list[dict[str, Any]], issue: dict[str, Any], *, has_check_in: bool = False) -> dict[str, Any] | None:
     """The first rule in the project's order that applies (spec clause 5)."""
     return next((rule for rule in rules if match_issue(rule, issue, has_check_in=has_check_in)), None)
+
+
+def match_event(rule: dict[str, Any], event: dict[str, Any]) -> bool:
+    """Whether an enabled source-event rule applies to a normalized event (source-events spec 6-8)."""
+    when = rule["when"]
+    if not rule.get("enabled") or when["event"] not in SOURCE_EVENTS or when["event"] != event.get("type"):
+        return False
+    details = event.get("details") or {}
+    if when.get("branches") and details.get("branch") not in when["branches"]:
+        return False
+    if when["event"] == "stale_pull_request" and float(details.get("age_days") or 0) < when.get("min_age_days",
+                                                                                                  DEFAULT_STALE_DAYS):
+        return False
+    return not (when.get("names") and details.get("name") not in when["names"])
