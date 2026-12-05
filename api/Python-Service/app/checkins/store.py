@@ -1,0 +1,191 @@
+"""SQLite store for check-ins, their lifecycle and their activity log
+(.archcore/check-in-calendar/check-in-calendar-mvp.plan.md, T1).
+
+Lifecycle: open → in_progress → awaiting_verification → resolved, with the side exits snoozed (until a
+date) and dismissed (with a listed reason). Only verification resolves a check-in; a resolved or
+dismissed check-in leaves its state only by reopening, which counts.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+STATUSES = ("open", "in_progress", "awaiting_verification", "resolved", "snoozed", "dismissed")
+DISMISS_REASONS = ("noise", "duplicate", "wont_fix", "not_mine", "other")
+
+# Allowed moves; anything else raises InvalidTransition.
+_TRANSITIONS: dict[str, frozenset[str]] = {
+    "open": frozenset({"in_progress", "awaiting_verification", "snoozed", "dismissed"}),
+    "in_progress": frozenset({"open", "awaiting_verification", "snoozed", "dismissed"}),
+    "awaiting_verification": frozenset({"open", "in_progress", "resolved"}),
+    "resolved": frozenset({"open"}),
+    "snoozed": frozenset({"open", "in_progress", "dismissed"}),
+    "dismissed": frozenset({"open"}),
+}
+# Moving back to open from these states is a reopen and increments reopen_count.
+_REOPEN_FROM = frozenset({"awaiting_verification", "resolved", "dismissed"})
+_UPDATABLE = frozenset({"title", "severity", "owner_sub", "due_at", "evidence"})
+
+
+class InvalidTransition(ValueError):
+    def __init__(self, current: str, target: str):
+        super().__init__(f"A check-in cannot move from {current} to {target}.")
+        self.current, self.target = current, target
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _parse(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def store_path() -> Path:
+    from telemetry.sentry.connection import store_path as sentry_store_path
+
+    return sentry_store_path().with_name("checkins.sqlite")
+
+
+class CheckInStore:
+    def __init__(self, path: Path | str | None = None):
+        self.path = Path(path) if path else store_path()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS check_ins (
+                id TEXT PRIMARY KEY, project_id TEXT NOT NULL, fingerprint TEXT NOT NULL, kind TEXT NOT NULL,
+                source TEXT NOT NULL, title TEXT NOT NULL, severity TEXT NOT NULL, status TEXT NOT NULL,
+                owner_sub TEXT, due_at TEXT, reopen_count INTEGER NOT NULL DEFAULT 0, done_at TEXT,
+                snooze_until TEXT, dismiss_reason TEXT, dismiss_note TEXT, evidence_json TEXT NOT NULL,
+                status_at TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                UNIQUE (project_id, fingerprint))""")
+            db.execute("CREATE INDEX IF NOT EXISTS check_ins_owner ON check_ins(owner_sub, status)")
+            db.execute("""CREATE TABLE IF NOT EXISTS check_in_activity (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, check_in_id TEXT NOT NULL, actor TEXT NOT NULL,
+                action TEXT NOT NULL, from_status TEXT, to_status TEXT, reason TEXT, note TEXT,
+                created_at TEXT NOT NULL)""")
+            db.execute("CREATE INDEX IF NOT EXISTS check_in_activity_item ON check_in_activity(check_in_id, id)")
+
+    def _connect(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self.path, timeout=30)
+        db.row_factory = sqlite3.Row
+        return db
+
+    @staticmethod
+    def _row(row: sqlite3.Row) -> dict[str, Any]:
+        item = dict(row)
+        item["evidence"] = json.loads(item.pop("evidence_json"))
+        return item
+
+    @staticmethod
+    def _log(db: sqlite3.Connection, check_in_id: str, actor: str, action: str, *, from_status: str | None = None,
+             to_status: str | None = None, reason: str | None = None, note: str | None = None) -> None:
+        db.execute("INSERT INTO check_in_activity (check_in_id, actor, action, from_status, to_status, reason, note, "
+                   "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                   (check_in_id, actor, action, from_status, to_status, reason, note, now_iso()))
+
+    def create(self, project_id: str, fingerprint: str, *, title: str, kind: str, source: str, severity: str,
+               evidence: dict[str, Any], actor: str, owner_sub: str | None = None,
+               due_at: str | None = None) -> dict[str, Any]:
+        """Open a new check-in; one per project and fingerprint (raises ValueError on a duplicate)."""
+        check_in_id, now = "ci_" + uuid4().hex, now_iso()
+        with self._connect() as db:
+            try:
+                db.execute("""INSERT INTO check_ins (id, project_id, fingerprint, kind, source, title, severity,
+                    status, owner_sub, due_at, evidence_json, status_at, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?)""",
+                           (check_in_id, project_id, fingerprint, kind, source, title[:300], severity, owner_sub,
+                            due_at, json.dumps(evidence), now, now, now))
+            except sqlite3.IntegrityError as exc:
+                raise ValueError(f"A check-in for {fingerprint} already exists in {project_id}.") from exc
+            self._log(db, check_in_id, actor, "created", to_status="open")
+        return self.get(check_in_id)
+
+    def get(self, check_in_id: str) -> dict[str, Any]:
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM check_ins WHERE id=?", (check_in_id,)).fetchone()
+        if row is None:
+            raise KeyError(check_in_id)
+        return self._row(row)
+
+    def find(self, project_id: str, fingerprint: str) -> dict[str, Any] | None:
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM check_ins WHERE project_id=? AND fingerprint=?",
+                             (project_id, fingerprint)).fetchone()
+        return self._row(row) if row else None
+
+    def list(self, *, project_id: str | None = None, owner_sub: str | None = None, status: str | None = None,
+             limit: int = 200) -> list[dict[str, Any]]:
+        sql, params = "SELECT * FROM check_ins WHERE 1=1", []
+        for column, value in (("project_id", project_id), ("owner_sub", owner_sub), ("status", status)):
+            if value is not None:
+                sql += f" AND {column}=?"
+                params.append(value)
+        sql += " ORDER BY COALESCE(due_at, '9999'), created_at, fingerprint LIMIT ?"
+        with self._connect() as db:
+            rows = db.execute(sql, (*params, max(1, min(limit, 1000)))).fetchall()
+        return [self._row(row) for row in rows]
+
+    def update(self, check_in_id: str, *, actor: str = "system", **fields: Any) -> dict[str, Any]:
+        """Change descriptive fields (title, severity, owner_sub, due_at, evidence) without a status move."""
+        unknown = set(fields) - _UPDATABLE
+        if unknown:
+            raise ValueError(f"Check-in fields cannot be updated: {', '.join(sorted(unknown))}.")
+        if not fields:
+            return self.get(check_in_id)
+        columns = {("evidence_json" if k == "evidence" else k): (json.dumps(v) if k == "evidence" else v)
+                   for k, v in fields.items()}
+        assignments = ", ".join(f"{column}=?" for column in columns)
+        with self._connect() as db:
+            changed = db.execute(f"UPDATE check_ins SET {assignments}, updated_at=? WHERE id=?",
+                                 (*columns.values(), now_iso(), check_in_id)).rowcount
+            if not changed:
+                raise KeyError(check_in_id)
+            if "owner_sub" in fields:
+                self._log(db, check_in_id, actor, "assigned", note=fields["owner_sub"])
+        return self.get(check_in_id)
+
+    def transition(self, check_in_id: str, target: str, *, actor: str, reason: str | None = None,
+                   note: str | None = None, snooze_until: str | None = None) -> dict[str, Any]:
+        """Move a check-in along its lifecycle and log the move. Raises InvalidTransition or ValueError."""
+        if target not in STATUSES:
+            raise ValueError(f"Unknown check-in status: {target}.")
+        current = self.get(check_in_id)
+        if target not in _TRANSITIONS[current["status"]]:
+            raise InvalidTransition(current["status"], target)
+        if target == "dismissed" and reason not in DISMISS_REASONS:
+            raise ValueError(f"Dismissing needs a reason: one of {', '.join(DISMISS_REASONS)}.")
+        if target == "snoozed":
+            if not snooze_until:
+                raise ValueError("Snoozing needs a return date.")
+            try:
+                returns_at = _parse(snooze_until)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("The snooze return date is invalid.") from exc
+            if returns_at <= datetime.now(timezone.utc):
+                raise ValueError("The snooze return date must be in the future.")
+        now = now_iso()
+        reopen = target == "open" and current["status"] in _REOPEN_FROM
+        with self._connect() as db:
+            db.execute("""UPDATE check_ins SET status=?, status_at=?, updated_at=?,
+                reopen_count=reopen_count + ?, done_at=?, snooze_until=?, dismiss_reason=?, dismiss_note=?
+                WHERE id=?""",
+                       (target, now, now, int(reopen),
+                        now if target == "awaiting_verification" else (current["done_at"] if target == "resolved" else None),
+                        snooze_until if target == "snoozed" else None,
+                        reason if target == "dismissed" else None,
+                        (note or None) if target == "dismissed" else None, check_in_id))
+            self._log(db, check_in_id, actor, "reopened" if reopen else "status", from_status=current["status"],
+                      to_status=target, reason=reason, note=note)
+        return self.get(check_in_id)
+
+    def activity(self, check_in_id: str) -> list[dict[str, Any]]:
+        with self._connect() as db:
+            rows = db.execute("SELECT actor, action, from_status, to_status, reason, note, created_at "
+                              "FROM check_in_activity WHERE check_in_id=? ORDER BY id", (check_in_id,)).fetchall()
+        return [dict(row) for row in rows]
