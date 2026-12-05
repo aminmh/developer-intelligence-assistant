@@ -92,6 +92,70 @@ export function registerCheckInRoutes(app: Express, dependencies: CheckInRouteDe
     } catch { return res.status(502).json({ detail: 'The default owner could not be saved.' }); }
   });
 
+  // Rules, dry runs and the CODEOWNERS owner map (.archcore/check-in-calendar/check-in-rules.spec.md clause 20).
+  // Registered before /:checkInId: members read them, operators change or try them.
+  const projectPath = (projectId: string, suffix: string) => `/checkins/projects/${encodeURIComponent(projectId)}${suffix}`;
+  const RULE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+  const isText = (value: unknown, max: number) => typeof value === 'string' && value.length <= max;
+
+  app.get('/api/runtime/projects/:projectId/checkins/rules', async (req, res) => {
+    try {
+      const user = reader(res, req.params.projectId); if (!user) return;
+      return await reply(res, await forward(projectPath(req.params.projectId, '/rules'), user), 'Rules are unavailable.');
+    } catch { return res.status(502).json({ detail: 'Rules are unavailable.' }); }
+  });
+
+  app.put('/api/runtime/projects/:projectId/checkins/rules', async (req, res) => {
+    try {
+      const user = operator(res, req.params.projectId); if (!user) return;
+      const rules = req.body?.rules;
+      if (!Array.isArray(rules) || rules.length > 50 || !rules.every((rule) => isText(rule, 16_384))) {
+        return res.status(400).json({ detail: 'rules must be a list of at most 50 YAML texts.' });
+      }
+      return await reply(res, await forward(projectPath(req.params.projectId, '/rules'), user,
+        { method: 'PUT', body: JSON.stringify({ rules }) }), 'The rules could not be saved.');
+    } catch { return res.status(502).json({ detail: 'The rules could not be saved.' }); }
+  });
+
+  app.get('/api/runtime/projects/:projectId/checkins/rules/:ruleId/versions', async (req, res) => {
+    try {
+      const user = reader(res, req.params.projectId); if (!user) return;
+      if (!RULE_ID.test(req.params.ruleId)) return res.status(400).json({ detail: 'Invalid rule id.' });
+      return await reply(res, await forward(projectPath(req.params.projectId, `/rules/${req.params.ruleId}/versions`), user),
+        'Rule versions are unavailable.');
+    } catch { return res.status(502).json({ detail: 'Rule versions are unavailable.' }); }
+  });
+
+  app.post('/api/runtime/projects/:projectId/checkins/rules/dry-run', async (req, res) => {
+    try {
+      const user = operator(res, req.params.projectId); if (!user) return;
+      const rule = req.body?.rule;
+      if (!isText(rule, 16_384)) return res.status(400).json({ detail: 'rule must be YAML text.' });
+      return await reply(res, await forward(projectPath(req.params.projectId, '/rules/dry-run'), user,
+        { method: 'POST', body: JSON.stringify({ rule }) }), 'The rule could not be tried.');
+    } catch { return res.status(502).json({ detail: 'The rule could not be tried.' }); }
+  });
+
+  app.get('/api/runtime/projects/:projectId/checkins/owner-map', async (req, res) => {
+    try {
+      const user = reader(res, req.params.projectId); if (!user) return;
+      return await reply(res, await forward(projectPath(req.params.projectId, '/owner-map'), user), 'The owner map is unavailable.');
+    } catch { return res.status(502).json({ detail: 'The owner map is unavailable.' }); }
+  });
+
+  app.put('/api/runtime/projects/:projectId/checkins/owner-map', async (req, res) => {
+    try {
+      const user = operator(res, req.params.projectId); if (!user) return;
+      const ownerMap = req.body?.owner_map;
+      if (!ownerMap || typeof ownerMap !== 'object' || Array.isArray(ownerMap)
+        || Object.keys(ownerMap).length > 500 || !Object.values(ownerMap).every((sub) => isText(sub, 255))) {
+        return res.status(400).json({ detail: 'owner_map must map CODEOWNERS handles to member ids.' });
+      }
+      return await reply(res, await forward(projectPath(req.params.projectId, '/owner-map'), user,
+        { method: 'PUT', body: JSON.stringify({ owner_map: ownerMap }) }), 'The owner map could not be saved.');
+    } catch { return res.status(502).json({ detail: 'The owner map could not be saved.' }); }
+  });
+
   app.get('/api/runtime/projects/:projectId/checkins/:checkInId', async (req, res) => {
     try {
       const user = reader(res, req.params.projectId); if (!user) return;

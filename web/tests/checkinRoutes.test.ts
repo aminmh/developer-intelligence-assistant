@@ -171,3 +171,64 @@ test('analysis of another project\'s check-in is 404 and never reaches the model
     assert.equal(mock.calls.some((c) => c.url.endsWith('/analysis')), false);
   } finally { mock.restore(); }
 });
+
+test('only operators change rules and the owner map', async () => {
+  const writes: [string, string, any][] = [
+    ['PUT /api/runtime/projects/:projectId/checkins/rules', '/checkins/projects/pizza/rules', { rules: ['id: a'] }],
+    ['POST /api/runtime/projects/:projectId/checkins/rules/dry-run', '/checkins/projects/pizza/rules/dry-run', { rule: 'id: a' }],
+    ['PUT /api/runtime/projects/:projectId/checkins/owner-map', '/checkins/projects/pizza/owner-map', { owner_map: { '@a': 'sub-a' } }],
+  ];
+  for (const [route, upstream, body] of writes) {
+    const denied = harness({ canOperate: false });
+    const mock = mockFetch(() => json({ ok: true }));
+    try {
+      const refused = denied.response();
+      await denied.handlers.get(route)!({ params: { projectId: 'pizza' }, body }, refused);
+      assert.equal(refused.statusCode, 403, route);
+      assert.equal(mock.calls.length, 0);
+      const allowed = harness();
+      const ok = allowed.response();
+      await allowed.handlers.get(route)!({ params: { projectId: 'pizza' }, body: { ...body, extra: 'dropped' } }, ok);
+      assert.equal(ok.statusCode, 200, route);
+      const call = mock.calls.at(-1)!;
+      assert.equal(new URL(call.url).pathname, upstream);
+      assert.deepEqual(JSON.parse(String(call.init?.body)), body);
+      assert.equal(headers(call)['X-User-Id'], 'alice');
+    } finally { mock.restore(); }
+  }
+});
+
+test('members read rules, versions and the owner map; bad bodies never reach the API', async () => {
+  const { handlers, response } = harness({ canOperate: false });
+  const mock = mockFetch(() => json({ rules: [] }));
+  try {
+    for (const [route, params, upstream] of [
+      ['GET /api/runtime/projects/:projectId/checkins/rules', { projectId: 'pizza' }, '/checkins/projects/pizza/rules'],
+      ['GET /api/runtime/projects/:projectId/checkins/rules/:ruleId/versions', { projectId: 'pizza', ruleId: 'new-sentry-issue' },
+        '/checkins/projects/pizza/rules/new-sentry-issue/versions'],
+      ['GET /api/runtime/projects/:projectId/checkins/owner-map', { projectId: 'pizza' }, '/checkins/projects/pizza/owner-map'],
+    ] as const) {
+      const res = response();
+      await handlers.get(route)!({ params }, res);
+      assert.equal(res.statusCode, 200, route);
+      assert.equal(new URL(mock.calls.at(-1)!.url).pathname, upstream);
+    }
+    const badId = response();
+    await handlers.get('GET /api/runtime/projects/:projectId/checkins/rules/:ruleId/versions')!(
+      { params: { projectId: 'pizza', ruleId: '../owner-map' } }, badId);
+    assert.equal(badId.statusCode, 400);
+    const operator = harness();
+    for (const [route, body] of [
+      ['PUT /api/runtime/projects/:projectId/checkins/rules', { rules: 'id: a' }],
+      ['PUT /api/runtime/projects/:projectId/checkins/rules', { rules: Array(51).fill('id: a') }],
+      ['POST /api/runtime/projects/:projectId/checkins/rules/dry-run', { rule: 42 }],
+      ['PUT /api/runtime/projects/:projectId/checkins/owner-map', { owner_map: ['@a'] }],
+    ] as const) {
+      const res = operator.response();
+      const before = mock.calls.length;
+      await operator.handlers.get(route)!({ params: { projectId: 'pizza' }, body }, res);
+      assert.equal(res.statusCode, 400, route);
+      assert.equal(mock.calls.length, before);
+    }
+  } finally { mock.restore(); }
+});
