@@ -130,3 +130,44 @@ test('only operators set the project default owner', async () => {
     assert.deepEqual(JSON.parse(String(call.init?.body)), { owner_sub: 'sara' });
   } finally { mock.restore(); }
 });
+
+test('forwards analysis requests for the project\'s own check-ins', async () => {
+  const { handlers, response } = harness();
+  const mock = mockFetch((url, init) => {
+    if (url.endsWith('/checkins/ci_1') && !init?.method) return json({ check_in: CHECK_IN, activity: [] });
+    if (url.endsWith('/checkins/ci_1/analysis') && init?.method === 'POST') return json({ analysis: { label: 'hypothesis' } });
+    if (url.endsWith('/checkins/ci_1/analysis')) return json({ analysis: null });
+    if (url.endsWith('/checkins/ci_1/analysis/rating')) return json({ analysis: { rating: 'helpful' } });
+    throw new Error(`Unexpected request ${url}`);
+  });
+  try {
+    const params = { projectId: 'pizza', checkInId: 'ci_1' };
+    const read = response();
+    await handlers.get('GET /api/runtime/projects/:projectId/checkins/:checkInId/analysis')!({ params }, read);
+    assert.deepEqual(read.body, { analysis: null });
+    const started = response();
+    await handlers.get('POST /api/runtime/projects/:projectId/checkins/:checkInId/analysis')!({ params, body: { provider: 'local' } }, started);
+    assert.deepEqual(started.body, { analysis: { label: 'hypothesis' } });
+    const post = mock.calls.find((c) => c.url.endsWith('/analysis') && c.init?.method === 'POST')!;
+    assert.equal(headers(post)['X-User-Id'], 'alice');
+    assert.equal(post.init?.body, undefined, 'the browser cannot choose the provider');
+    const rated = response();
+    await handlers.get('PUT /api/runtime/projects/:projectId/checkins/:checkInId/analysis/rating')!(
+      { params, body: { rating: 'helpful', rated_by: 'mallory' } }, rated);
+    assert.deepEqual(rated.body, { analysis: { rating: 'helpful' } });
+    const put = mock.calls.find((c) => c.url.endsWith('/analysis/rating'))!;
+    assert.deepEqual(JSON.parse(String(put.init?.body)), { rating: 'helpful' });
+  } finally { mock.restore(); }
+});
+
+test('analysis of another project\'s check-in is 404 and never reaches the model', async () => {
+  const { handlers, response } = harness();
+  const mock = mockFetch(() => json({ check_in: { ...CHECK_IN, project_id: 'other' }, activity: [] }));
+  try {
+    const res = response();
+    await handlers.get('POST /api/runtime/projects/:projectId/checkins/:checkInId/analysis')!(
+      { params: { projectId: 'pizza', checkInId: 'ci_1' } }, res);
+    assert.equal(res.statusCode, 404);
+    assert.equal(mock.calls.some((c) => c.url.endsWith('/analysis')), false);
+  } finally { mock.restore(); }
+});

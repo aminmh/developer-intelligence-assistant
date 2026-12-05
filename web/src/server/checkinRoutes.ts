@@ -111,4 +111,36 @@ export function registerCheckInRoutes(app: Express, dependencies: CheckInRouteDe
         { method: 'POST', body: JSON.stringify(body) }), 'The check-in could not be updated.');
     } catch { return res.status(502).json({ detail: 'The check-in could not be updated.' }); }
   });
+
+  // AI root cause (.archcore/check-in-calendar/check-in-root-cause.spec.md). The provider is never taken from the
+  // browser: the Python service uses the remote model under the project's remote-source consent.
+  const analysisPath = (checkInId: string) => `/checkins/${encodeURIComponent(checkInId)}/analysis`;
+
+  app.get('/api/runtime/projects/:projectId/checkins/:checkInId/analysis', async (req, res) => {
+    try {
+      const user = reader(res, req.params.projectId); if (!user) return;
+      if (!await checkInOf(res, req.params.projectId, req.params.checkInId, user)) return;
+      return await reply(res, await forward(analysisPath(req.params.checkInId), user), 'The analysis is unavailable.');
+    } catch { return res.status(502).json({ detail: 'The analysis is unavailable.' }); }
+  });
+
+  app.post('/api/runtime/projects/:projectId/checkins/:checkInId/analysis', async (req, res) => {
+    try {
+      const user = reader(res, req.params.projectId); if (!user) return;
+      if (!await checkInOf(res, req.params.projectId, req.params.checkInId, user)) return;
+      return await reply(res, await forward(analysisPath(req.params.checkInId), user, { method: 'POST' }),
+        'The analysis could not be made.');
+    } catch { return res.status(502).json({ detail: 'The analysis could not be made.' }); }
+  });
+
+  app.put('/api/runtime/projects/:projectId/checkins/:checkInId/analysis/rating', async (req, res) => {
+    try {
+      const user = reader(res, req.params.projectId); if (!user) return;
+      if (!await checkInOf(res, req.params.projectId, req.params.checkInId, user)) return;
+      const rating = req.body?.rating;
+      if (rating !== 'helpful' && rating !== 'not_helpful') return res.status(400).json({ detail: 'Rate helpful or not_helpful.' });
+      return await reply(res, await forward(`${analysisPath(req.params.checkInId)}/rating`, user,
+        { method: 'PUT', body: JSON.stringify({ rating }) }), 'The rating could not be saved.');
+    } catch { return res.status(502).json({ detail: 'The rating could not be saved.' }); }
+  });
 }
