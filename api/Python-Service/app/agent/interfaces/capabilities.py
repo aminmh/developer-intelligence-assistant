@@ -20,6 +20,7 @@ from agent.core.records import (
     DocSourceRecord,
     GuardRecord,
     PackageRecord,
+    PackageUsageRecord,
     ParamHintRecord,
     RouteRecord,
     RunHintRecord,
@@ -46,6 +47,7 @@ RECORD_TYPES: dict[Capability, tuple[type, ...]] = {
     Capability.CODE_ROLES: (CodeRoleRecord,),
     Capability.MODULE_BOUNDARIES: (ModuleRecord,),
     Capability.INSTALLED_PACKAGES: (PackageRecord,),
+    Capability.PACKAGE_USAGE: (PackageUsageRecord,),
     Capability.DOC_SOURCES: (DocSourceRecord,),
 }
 
