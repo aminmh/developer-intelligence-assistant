@@ -160,7 +160,7 @@ def test_links_to_the_panel_and_each_finding_that_needs_acceptance(client):
     # Clause 11: a relative link opens the gate panel for this candidate and environment.
     panel = parse_qs(urlparse(gate["links"]["panel"]).query)
     assert gate["links"]["panel"].startswith("/?")
-    assert {k: v[0] for k, v in panel.items()} == {"tab": "code-quality", "panel": "regression", "project": "pizza",
+    assert {k: v[0] for k, v in panel.items()} == {"tab": "code-quality", "panel": "release-gate", "project": "pizza",
                                                    "gate_candidate": SHA_CANDIDATE, "gate_env": "production"}
     # Clause 12: each finding that needs acceptance links to its own accept form.
     needing = [f for f in gate["findings"] if f["effect"] == "needs_acceptance"]

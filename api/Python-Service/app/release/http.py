@@ -69,7 +69,7 @@ def _pair_check(store: Any, project_id: str, base_revision_id: str, candidate_re
 
 def gate_link(project_id: str, candidate: str, environment: str, finding_id: str | None = None) -> str:
     """A relative link to the gate panel (automation spec 11-12); the web server or CI prefixes the origin."""
-    query = {"tab": "code-quality", "panel": "regression", "project": project_id,
+    query = {"tab": "code-quality", "panel": "release-gate", "project": project_id,
              "gate_candidate": candidate, "gate_env": environment}
     if finding_id:
         query["finding"] = finding_id
