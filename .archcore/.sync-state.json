@@ -866,6 +866,16 @@
       "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
       "target": "check-in-calendar/check-in-event-tokens-and-calendar-feed.spec.md",
       "type": "implements"
+    },
+    {
+      "source": "check-in-calendar/check-in-digest-and-noise-budget.spec.md",
+      "target": "check-in-calendar/check-in-lifecycle.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
+      "target": "check-in-calendar/check-in-digest-and-noise-budget.spec.md",
+      "type": "implements"
     }
   ]
 }

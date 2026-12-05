@@ -321,12 +321,54 @@ Contract: @.archcore/check-in-calendar/check-in-event-tokens-and-calendar-feed.s
 
 ### Phase 8: Daily digest and noise budget
 
-Covers: none; daily email digest, per-user weekly budget with overflow into the digest, per-rule stats; expand when Phase 7 is proven.
+Contract: @.archcore/check-in-calendar/check-in-digest-and-noise-budget.spec.md.
+
+41. [x] T41 Hold check-ins past an owner's weekly budget, letting critical ones through
+
+   - files: @api/Python-Service/app/checkins/store.py @api/Python-Service/app/tests/test_checkin_budget.py
+   - covers: check-in-digest-and-noise-budget#1-5
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_budget.py` passes "test_check_ins_past_the_weekly_budget_are_held"
+   - proof: `python -m pytest app/tests/test_checkin_budget.py` @ 38bcb45
+
+42. [x] T42 Compute per-rule stats and flag rules that are mostly dismissed
+
+   - files: @api/Python-Service/app/checkins/stats.py @api/Python-Service/app/checkins/http.py @api/Python-Service/app/tests/test_checkin_stats.py
+   - covers: check-in-digest-and-noise-budget#6-7
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_stats.py` passes "test_rules_mostly_dismissed_are_flagged"
+   - proof: `python -m pytest app/tests/test_checkin_stats.py` @ 3133c89
+
+43. [x] T43 Build each owner's daily digest from due, new and held check-ins
+
+   - files: @api/Python-Service/app/checkins/digest.py @api/Python-Service/app/tests/test_checkin_digest.py
+   - covers: check-in-digest-and-noise-budget#8
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_digest.py` passes "test_digest_lists_due_new_and_held_check_ins"
+   - proof: `python -m pytest app/tests/test_checkin_digest.py` @ cd93ead
+
+44. [x] T44 Subscribe to the digest and send it daily over SMTP when configured
+
+   - files: @api/Python-Service/app/checkins/digest.py @api/Python-Service/app/checkins/http.py @api/Python-Service/app/main.py @api/Python-Service/app/tests/test_checkin_digest.py
+   - covers: check-in-digest-and-noise-budget#9-11, check-in-digest-and-noise-budget#F1-F3
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_digest.py` passes "test_due_digests_are_sent_once_a_day"
+   - proof: `python -m pytest app/tests/test_checkin_digest.py` @ e718c49
+
+45. [x] T45 Forward digest, budget and rule-stat routes through the web server
+
+   - files: @web/src/server/checkinRoutes.ts @web/tests/checkinRoutes.test.ts
+   - covers: none
+   - done when: `cd web && npx tsx --test tests/checkinRoutes.test.ts` passes "forwards the digest subscription for the signed-in user"
+   - proof: `npx tsx --test tests/checkinRoutes.test.ts` @ 94eb522
+
+46. [x] T46 Show digest settings, held check-ins and rule stats in the check-in views
+
+   - files: @web/src/components/checkins/CheckInCalendar.vue @web/src/components/checkins/CheckInRules.vue @web/tests/checkinViews.test.ts
+   - covers: none
+   - done when: `cd web && npx tsx --test tests/checkinViews.test.ts` passes "digest settings save the address, hour and weekly budget"
+   - proof: `npx tsx --test tests/checkinViews.test.ts` @ 76c54f2
 
 ## Waiting on
 
 - A real Sentry project with recurring issues to run the loop end to end on a design-partner project (owner: user).
-- A mail transport (SMTP host or provider) for the Phase 8 digest (owner: user).
+- An SMTP server (CHECKIN_SMTP_* settings) to deliver the Phase 8 digest; without it the digest is preview-only (owner: user).
 - A GitHub token with Actions, Pull requests and Dependabot alerts read access on a real repository, to run Phase 6 end to end (owner: user).
 
 ## Acceptance Criteria
@@ -356,6 +398,10 @@ Covers: none; daily email digest, per-user weekly budget with overflow into the 
 - create spec check-in-root-cause (before Phase 3)
 - create adr check-in-rules-compare-revisions-and-map-codeowners
 - create spec check-in-rules (before Phase 4)
+- create spec check-in-source-events (before Phase 6)
+- create adr check-in-sources-github-polling-webhooks-and-scoped-tokens
+- create spec check-in-event-tokens-and-calendar-feed (before Phase 7)
+- create spec check-in-digest-and-noise-budget (before Phase 8)
 - amend spec check-in-lifecycle (clauses 9, 13, 14 defer to rules)
 - amend adr sentry-import-keeps-summaries-not-payloads (summary keeps the issue substatus)
 - none spec sentry-runtime-evidence (read only; the sync gains a post-sync hook)
