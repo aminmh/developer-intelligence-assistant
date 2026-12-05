@@ -5,7 +5,7 @@ sync request and is never stored here
 from __future__ import annotations
 
 import threading
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query
 
@@ -62,8 +62,10 @@ def delete_connection(project_id: str) -> dict[str, Any]:
 
 @router.post("/{project_id}/sync", status_code=202)
 def start_sync(project_id: str, x_sentry_token: str = Header(..., min_length=1, max_length=8192),
-               trigger: str = Query("manual"), background: bool = Query(True)) -> dict[str, Any]:
-    """Claim and start one error sync; 409 while one runs for the project."""
+               trigger: str = Query("manual"), background: bool = Query(True),
+               x_user_id: Annotated[str | None, Header(alias="X-User-Id", max_length=255)] = None) -> dict[str, Any]:
+    """Claim and start one error sync; 409 while one runs for the project. The web server names the
+    user (or its scheduler) in ``X-User-Id``; check-ins created by the sync may be assigned to them."""
     from runs.store import RunBusy
     from telemetry.sentry.sync import claim_sync, run_sync
 
@@ -71,7 +73,7 @@ def start_sync(project_id: str, x_sentry_token: str = Header(..., min_length=1, 
     if deps.connections.get(_project(project_id)) is None:
         raise HTTPException(status_code=404, detail="Connect a Sentry project first.")
     try:
-        run_id = claim_sync(project_id, deps, trigger=trigger)
+        run_id = claim_sync(project_id, deps, trigger=trigger, owner_sub=x_user_id or None)
     except RunBusy as exc:
         raise HTTPException(status_code=409, detail={"message": "A Sentry sync is already running.",
                                                      "run_id": exc.active_run_id}) from exc

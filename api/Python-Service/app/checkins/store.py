@@ -71,6 +71,8 @@ class CheckInStore:
                 action TEXT NOT NULL, from_status TEXT, to_status TEXT, reason TEXT, note TEXT,
                 created_at TEXT NOT NULL)""")
             db.execute("CREATE INDEX IF NOT EXISTS check_in_activity_item ON check_in_activity(check_in_id, id)")
+            db.execute("""CREATE TABLE IF NOT EXISTS check_in_projects (
+                project_id TEXT PRIMARY KEY, default_owner_sub TEXT, updated_at TEXT NOT NULL)""")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=30)
@@ -184,6 +186,19 @@ class CheckInStore:
             self._log(db, check_in_id, actor, "reopened" if reopen else "status", from_status=current["status"],
                       to_status=target, reason=reason, note=note)
         return self.get(check_in_id)
+
+    def default_owner(self, project_id: str) -> str | None:
+        with self._connect() as db:
+            row = db.execute("SELECT default_owner_sub FROM check_in_projects WHERE project_id=?",
+                             (project_id,)).fetchone()
+        return row["default_owner_sub"] if row else None
+
+    def set_default_owner(self, project_id: str, owner_sub: str | None) -> None:
+        """The owner new check-ins of a project get; None clears it."""
+        with self._connect() as db:
+            db.execute("INSERT INTO check_in_projects (project_id, default_owner_sub, updated_at) VALUES (?, ?, ?) "
+                       "ON CONFLICT(project_id) DO UPDATE SET default_owner_sub=excluded.default_owner_sub, "
+                       "updated_at=excluded.updated_at", (project_id, owner_sub or None, now_iso()))
 
     def activity(self, check_in_id: str) -> list[dict[str, Any]]:
         with self._connect() as db:

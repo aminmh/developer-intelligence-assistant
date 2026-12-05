@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
+from checkins.policy import due_at, owner_for, severity_for
 from checkins.store import CheckInStore, parse_time
 
 ACTOR = "sentry"
@@ -39,16 +40,22 @@ def seen_since(issue: dict[str, Any], moment: str | None) -> bool:
         return False
 
 
-def derive_from_sentry(project_id: str, issues: Iterable[dict[str, Any]], store: CheckInStore) -> dict[str, int]:
+def derive_from_sentry(project_id: str, issues: Iterable[dict[str, Any]], store: CheckInStore, *,
+                       owner_sub: str | None = None) -> dict[str, int]:
     """Create a check-in for each new issue, refresh the evidence of known ones, and reopen a resolved
-    check-in whose issue recurred after it was resolved. A dismissed check-in stays dismissed."""
+    check-in whose issue recurred after it was resolved. A dismissed check-in stays dismissed.
+
+    ``owner_sub`` is the subject that started the sync; the owner policy decides whether it owns new items.
+    """
     counts = {"created": 0, "updated": 0, "reopened": 0}
+    owner = owner_for(store, project_id, owner_sub)
     for issue in issues:
         key = fingerprint(issue["issue_id"])
         existing = store.find(project_id, key)
         if existing is None:
-            store.create(project_id, key, title=title(issue), kind="reactive", source="sentry", severity="medium",
-                         evidence=evidence(issue), actor=ACTOR)
+            severity = severity_for(issue)
+            store.create(project_id, key, title=title(issue), kind="reactive", source="sentry", severity=severity,
+                         evidence=evidence(issue), actor=ACTOR, owner_sub=owner, due_at=due_at(severity))
             counts["created"] += 1
             continue
         store.update(existing["id"], title=title(issue), evidence=evidence(issue), actor=ACTOR)

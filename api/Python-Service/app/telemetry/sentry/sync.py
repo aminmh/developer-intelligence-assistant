@@ -44,10 +44,11 @@ def _symbol_collection(project_id: str, revision: dict[str, Any]) -> str:
     return "sym_" + Snapshot.from_row(project_id, revision).collection
 
 
-def _derive_checkins(project_id: str, issues: list[dict[str, Any]], store: Any) -> dict[str, int]:
+def _derive_checkins(project_id: str, issues: list[dict[str, Any]], store: Any, *,
+                     owner_sub: str | None = None) -> dict[str, int]:
     from checkins.sentry import derive_from_sentry
 
-    return derive_from_sentry(project_id, issues, store)
+    return derive_from_sentry(project_id, issues, store, owner_sub=owner_sub)
 
 
 @dataclass
@@ -151,7 +152,8 @@ def run_sync(project_id: str, token: str, run_id: str, deps: SyncDeps) -> dict[s
         stored_ids = set().union(*stored.values()) if stored else set()
         try:
             synced = [i for i in deps.issues.issues(project_id, limit=1000) if i["issue_id"] in stored_ids]
-            result["checkins"] = deps.derive_checkins(project_id, synced, deps.checkins)
+            owner_sub = deps.runs.get(run_id).get("owner_sub")
+            result["checkins"] = deps.derive_checkins(project_id, synced, deps.checkins, owner_sub=owner_sub)
         except Exception:  # noqa: BLE001 — check-ins are refreshed on the next sync
             logger.warning("sentry_checkins_failed project=%s", project_id, exc_info=True)
             result["checkins_failed"] = True
