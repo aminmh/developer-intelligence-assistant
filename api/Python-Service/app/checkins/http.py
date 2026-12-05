@@ -175,3 +175,99 @@ def rate_analysis(check_in_id: str, body: RatingBody, x_user_id: UserId = None) 
         return {"analysis": _labelled(store.rate_analysis(check_in_id, body.rating, user=x_user_id))}
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="This check-in has no analysis to rate.") from exc
+
+
+# ---- rules, dry runs and the owner map (.archcore/check-in-calendar/check-in-rules.spec.md) --------------------------
+
+DRY_RUN_DAYS = 7
+
+
+class RulesBody(BaseModel):
+    rules: list[str] = Field(max_length=50)
+
+
+class DryRunBody(BaseModel):
+    rule: str = Field(max_length=16_384)
+
+
+class OwnerMapBody(BaseModel):
+    owner_map: dict[str, str]
+
+
+def _rule_store():
+    from checkins.rules import RuleStore
+
+    return RuleStore(_store().path)
+
+
+def _recent_issues(project_id: str) -> list[dict[str, Any]]:
+    from telemetry.sentry.store import SentryIssueStore
+
+    return SentryIssueStore().issues(project_id, limit=1000)
+
+
+@router.get("/projects/{project_id}/rules")
+def list_rules(project_id: str) -> dict[str, Any]:
+    return {"rules": _rule_store().rules(_project(project_id))}
+
+
+@router.put("/projects/{project_id}/rules")
+def save_rules(project_id: str, body: RulesBody, x_user_id: UserId = None) -> dict[str, Any]:
+    """Replace the project's rule list; each changed rule becomes a new version (spec 2, F1)."""
+    from checkins.rules import RuleError
+
+    if not x_user_id:
+        raise HTTPException(status_code=400, detail="Saving rules needs the acting user (X-User-Id).")
+    try:
+        return {"rules": _rule_store().save_all(_project(project_id), body.rules, user=x_user_id)}
+    except RuleError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/rules/{rule_id}/versions")
+def rule_versions(project_id: str, rule_id: str) -> dict[str, Any]:
+    return {"versions": _rule_store().versions(_project(project_id), rule_id[:64])}
+
+
+@router.post("/projects/{project_id}/rules/dry-run")
+def dry_run_rule(project_id: str, body: DryRunBody) -> dict[str, Any]:
+    """The stored issues seen in the last 7 days that the rule would act on; nothing is created (spec 14, F3)."""
+    from datetime import datetime, timedelta, timezone
+
+    from checkins.rules import RuleError, match_issue, parse_rule
+    from checkins.sentry import fingerprint
+    from checkins.store import parse_time
+
+    project = _project(project_id)
+    try:
+        rule = {**parse_rule(body.rule), "enabled": True}  # a disabled rule can be tried before it is switched on
+    except RuleError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    since = datetime.now(timezone.utc) - timedelta(days=DRY_RUN_DAYS)
+    store = _store()
+    recent = [issue for issue in _recent_issues(project)
+              if issue.get("last_seen") and parse_time(issue["last_seen"]) >= since]
+    matches = []
+    for issue in recent:
+        existing = store.find(project, fingerprint(issue["issue_id"]))
+        if not match_issue(rule, issue, has_check_in=existing is not None):
+            continue
+        if existing is not None and existing["status"] != "resolved":
+            continue  # already tracked and open: the rule would change nothing
+        matches.append({"issue_id": issue["issue_id"], "exception_type": issue.get("exception_type"),
+                        "environment": issue.get("environment"), "count": issue.get("count"),
+                        "last_seen": issue.get("last_seen"), "action": "reopen" if existing else "create"})
+    return {"rule": rule, "checked": len(recent), "days": DRY_RUN_DAYS, "matches": matches}
+
+
+@router.get("/projects/{project_id}/owner-map")
+def get_owner_map(project_id: str) -> dict[str, Any]:
+    return {"owner_map": _store().owner_map(_project(project_id))}
+
+
+@router.put("/projects/{project_id}/owner-map")
+def save_owner_map(project_id: str, body: OwnerMapBody) -> dict[str, Any]:
+    try:
+        return {"owner_map": _store().set_owner_map(_project(project_id), body.owner_map)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

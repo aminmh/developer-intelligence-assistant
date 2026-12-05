@@ -184,3 +184,55 @@ def test_rating_an_analysis(client, analysis):
     rated = client.put(url, json={"rating": "helpful"}).json()["analysis"]
     assert (rated["rating"], rated["rated_by"]) == ("helpful", "amin")
     assert client.put(url, json={"rating": "helpful"}, headers={"x-user-id": ""}).status_code == 400
+
+
+# ---- rules, dry runs and the owner map (.archcore/check-in-calendar/check-in-rules.spec.md; plan T22) ----------------
+
+def _recent(days_ago: float, **fields):
+    from datetime import datetime, timedelta, timezone
+
+    seen = (datetime.now(timezone.utc) - timedelta(days=days_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {**ISSUE_ROW, "last_seen": seen, "environment": "production", "substatus": None, **fields}
+
+
+RULE = "id: prod\nname: Production\nwhen: {event: new_issue, environments: [production], min_events: 10}\n"
+
+
+def test_rules_are_listed_saved_and_versioned(client):
+    listed = client.get("/checkins/projects/pizza/rules").json()["rules"]
+    assert [r["id"] for r in listed] == ["new-sentry-issue", "sentry-issue-regression", "route-p95-regression"]
+    assert listed[0]["is_default"] is True and "event: new_issue" in listed[0]["yaml"]
+    saved = client.put("/checkins/projects/pizza/rules", json={"rules": [RULE]})
+    assert saved.status_code == 200 and [r["id"] for r in saved.json()["rules"]] == ["prod"]
+    client.put("/checkins/projects/pizza/rules", json={"rules": [RULE.replace("10", "20")]})
+    versions = client.get("/checkins/projects/pizza/rules/prod/versions").json()["versions"]
+    assert [(v["version"], v["saved_by"]) for v in versions] == [(2, "amin"), (1, "amin")]
+    bad = client.put("/checkins/projects/pizza/rules", json={"rules": [RULE.replace("new_issue", "deploys")]})
+    assert bad.status_code == 400 and "deploys" in bad.json()["detail"]
+    assert client.put("/checkins/projects/pizza/rules", json={"rules": [RULE]}, headers={"x-user-id": ""}).status_code == 400
+    assert client.get("/checkins/projects/../rules").status_code in (400, 404)
+
+
+def test_dry_run_lists_matches_and_creates_nothing(client, monkeypatch):
+    issues = [_recent(1, issue_id="1", count=50), _recent(2, issue_id="2", count=3), _recent(9, issue_id="3", count=99),
+              _recent(1, issue_id="4", count=50, environment="staging"), _recent(1, issue_id="5", count=12)]
+    monkeypatch.setattr(http, "_recent_issues", lambda project_id: issues)
+    _create(client.store, "sentry:5")
+    disabled = RULE + "enabled: false\n"
+    result = client.post("/checkins/projects/pizza/rules/dry-run", json={"rule": disabled}).json()
+    assert [m["issue_id"] for m in result["matches"]] == ["1"]  # 5 already has a check-in; 3 is older than 7 days
+    assert result["checked"] == 4 and result["rule"]["id"] == "prod"
+    regression = "id: back\nname: Back\nwhen: {event: issue_regression}\n"
+    issues.append(_recent(1, issue_id="6", substatus="regressed"))
+    assert [m["issue_id"] for m in client.post("/checkins/projects/pizza/rules/dry-run",
+                                               json={"rule": regression}).json()["matches"]] == ["6"]
+    assert client.post("/checkins/projects/pizza/rules/dry-run", json={"rule": "id: x"}).status_code == 400
+    assert [c["fingerprint"] for c in client.store.list(project_id="pizza")] == ["sentry:5"]
+
+
+def test_owner_map_round_trip(client):
+    assert client.get("/checkins/projects/pizza/owner-map").json() == {"owner_map": {}}
+    saved = client.put("/checkins/projects/pizza/owner-map", json={"owner_map": {"@Payments": "sub-pay"}})
+    assert saved.json() == {"owner_map": {"@payments": "sub-pay"}}
+    bad = client.put("/checkins/projects/pizza/owner-map", json={"owner_map": {"two words": "x"}})
+    assert bad.status_code == 400
