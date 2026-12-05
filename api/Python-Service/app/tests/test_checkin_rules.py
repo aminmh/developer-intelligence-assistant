@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from checkins.rules import DEFAULT_RULES, RuleError, parse_rule
+from checkins.rules import DEFAULT_RULES, RuleError, RuleStore, parse_rule
 
 GOOD = """
 id: prod-errors
@@ -65,3 +65,42 @@ def test_default_templates():
     ]
     assert rules[1]["then"]["severity"] == "high"
     assert rules[2]["when"]["min_increase_pct"] == 15
+
+
+def _texts(*ids, event="new_issue"):
+    return [f"id: {rule_id}\nname: {rule_id.title()}\nwhen: {{event: {event}}}\n" for rule_id in ids]
+
+
+def test_project_without_saved_rules_gets_the_templates(tmp_path):
+    store = RuleStore(tmp_path / "checkins.sqlite")
+    rules = store.rules("pizza")
+    assert [(r["id"], r["version"], r["is_default"]) for r in rules] == [
+        ("new-sentry-issue", 0, True), ("sentry-issue-regression", 0, True), ("route-p95-regression", 0, True)]
+    assert rules[0]["yaml"] == DEFAULT_RULES[0]
+
+
+def test_saving_a_rule_keeps_earlier_versions(tmp_path):
+    store = RuleStore(tmp_path / "checkins.sqlite")
+    store.save_all("pizza", _texts("a", "b"), user="amin")
+    changed = _texts("b")[0] + "enabled: false\n"
+    store.save_all("pizza", [changed, *_texts("a")], user="sara")
+    current = store.rules("pizza")
+    assert [(r["id"], r["version"], r["enabled"], r["saved_by"]) for r in current] == [
+        ("b", 2, False, "sara"), ("a", 1, True, "amin")]  # order follows the saved list; unchanged "a" keeps v1
+    assert [(v["version"], v["enabled"]) for v in store.versions("pizza", "b")] == [(2, False), (1, True)]
+    assert store.rule("pizza", "b", 1)["enabled"] is True
+    store.save_all("pizza", _texts("a"), user="amin")
+    assert [r["id"] for r in store.rules("pizza")] == ["a"]
+    assert [v["deleted"] for v in store.versions("pizza", "b")] == [True, False, False]
+    assert store.rules("other")[0]["is_default"] is True
+
+
+def test_saving_validates_the_whole_set_first(tmp_path):
+    store = RuleStore(tmp_path / "checkins.sqlite")
+    store.save_all("pizza", _texts("a"), user="amin")
+    for texts, problem in ((_texts("a", "a"), "twice"), ([*_texts("b"), "id: c\nname: C\nwhen: {event: nope}\n"], "nope"),
+                           (_texts(*[f"r{i}" for i in range(51)]), "50")):
+        with pytest.raises(RuleError) as error:
+            store.save_all("pizza", texts, user="amin")
+        assert problem in str(error.value)
+    assert [r["id"] for r in store.rules("pizza")] == ["a"], "a refused save changes nothing"

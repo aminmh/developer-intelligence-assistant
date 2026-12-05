@@ -6,10 +6,15 @@ severity, due date and assignment order of the check-ins it opens, and their ver
 """
 from __future__ import annotations
 
+import json
 import re
+import sqlite3
+from pathlib import Path
 from typing import Any
 
 import yaml
+
+from checkins.store import now_iso, store_path
 
 MAX_RULE_BYTES = 8 * 1024
 EVENTS = ("new_issue", "issue_regression", "route_p95_regression")
@@ -139,3 +144,98 @@ def parse_rule(text: str) -> dict[str, Any]:
     return {"id": rule_id, "name": name.strip(), "enabled": enabled, "when": when,
             "then": {"severity": severity, "due_days": due_days, "assign": assign},
             "verify": {"quiet_hours": quiet_hours}}
+
+
+# ---- versioned rules per project (spec clauses 1-2) ----------------------------------------------------------------------
+
+MAX_RULES = 50
+
+
+class RuleStore:
+    """Every saved version of every rule, in ``checkins.sqlite``. A project that never saved rules gets the templates;
+    once it saves, its own list (possibly empty) is what applies."""
+
+    def __init__(self, path: Path | str | None = None):
+        self.path = Path(path) if path else store_path()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connect() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS check_in_rules (
+                project_id TEXT NOT NULL, rule_id TEXT NOT NULL, version INTEGER NOT NULL, yaml_text TEXT,
+                deleted INTEGER NOT NULL DEFAULT 0, saved_by TEXT NOT NULL, saved_at TEXT NOT NULL,
+                PRIMARY KEY (project_id, rule_id, version))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS check_in_rule_sets (
+                project_id TEXT PRIMARY KEY, order_json TEXT NOT NULL, saved_by TEXT NOT NULL, saved_at TEXT NOT NULL)""")
+
+    def _connect(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self.path, timeout=30)
+        db.row_factory = sqlite3.Row
+        return db
+
+    @staticmethod
+    def _public(row: Any) -> dict[str, Any]:
+        item = dict(row)
+        deleted = bool(item["deleted"])
+        base = {"version": item["version"], "deleted": deleted, "saved_by": item["saved_by"],
+                "saved_at": item["saved_at"], "yaml": item["yaml_text"], "is_default": False}
+        return base if deleted else {**parse_rule(item["yaml_text"]), **base}
+
+    def rules(self, project_id: str) -> list[dict[str, Any]]:
+        """The rules that apply now, in order."""
+        with self._connect() as db:
+            rule_set = db.execute("SELECT order_json FROM check_in_rule_sets WHERE project_id=?", (project_id,)).fetchone()
+            if rule_set is None:
+                return [{**parse_rule(text), "version": 0, "deleted": False, "saved_by": None, "saved_at": None,
+                         "yaml": text, "is_default": True} for text in DEFAULT_RULES]
+            current = []
+            for rule_id in json.loads(rule_set["order_json"]):
+                row = db.execute("SELECT * FROM check_in_rules WHERE project_id=? AND rule_id=? ORDER BY version DESC LIMIT 1",
+                                 (project_id, rule_id)).fetchone()
+                if row is not None and not row["deleted"]:
+                    current.append(self._public(row))
+        return current
+
+    def versions(self, project_id: str, rule_id: str) -> list[dict[str, Any]]:
+        with self._connect() as db:
+            rows = db.execute("SELECT * FROM check_in_rules WHERE project_id=? AND rule_id=? ORDER BY version DESC",
+                              (project_id, rule_id)).fetchall()
+        return [{**self._public(row), "id": rule_id} for row in rows]
+
+    def rule(self, project_id: str, rule_id: str, version: int) -> dict[str, Any] | None:
+        """One version of a rule; version 0 is the template of that id."""
+        if version == 0:
+            return next(({**parse_rule(t), "version": 0} for t in DEFAULT_RULES if parse_rule(t)["id"] == rule_id), None)
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM check_in_rules WHERE project_id=? AND rule_id=? AND version=?",
+                             (project_id, rule_id, version)).fetchone()
+        return self._public(row) if row is not None and not row["deleted"] else None
+
+    def save_all(self, project_id: str, texts: list[str], *, user: str) -> list[dict[str, Any]]:
+        """Replace the project's rule list: validate all first, then version each changed rule and mark removed ones."""
+        if not isinstance(texts, list) or len(texts) > MAX_RULES:
+            raise RuleError(f"A project holds at most {MAX_RULES} rules.")
+        parsed = [parse_rule(text) for text in texts]
+        order = [rule["id"] for rule in parsed]
+        duplicate = next((rule_id for rule_id in order if order.count(rule_id) > 1), None)
+        if duplicate:
+            raise RuleError(f"The rule id {duplicate} is used twice.")
+        now = now_iso()
+        with self._connect() as db:
+            latest = {row["rule_id"]: row for row in db.execute(
+                "SELECT r.* FROM check_in_rules r JOIN (SELECT rule_id, MAX(version) AS v FROM check_in_rules "
+                "WHERE project_id=? GROUP BY rule_id) m ON r.rule_id=m.rule_id AND r.version=m.v WHERE r.project_id=?",
+                (project_id, project_id))}
+            for text, rule_id in zip(texts, order):
+                last = latest.get(rule_id)
+                if last is None or last["deleted"] or last["yaml_text"] != text:
+                    db.execute("INSERT INTO check_in_rules (project_id, rule_id, version, yaml_text, saved_by, saved_at) "
+                               "VALUES (?, ?, ?, ?, ?, ?)",
+                               (project_id, rule_id, (last["version"] if last else 0) + 1, text, user, now))
+            for rule_id, last in latest.items():
+                if rule_id not in order and not last["deleted"]:
+                    db.execute("INSERT INTO check_in_rules (project_id, rule_id, version, yaml_text, deleted, saved_by, "
+                               "saved_at) VALUES (?, ?, ?, NULL, 1, ?, ?)",
+                               (project_id, rule_id, last["version"] + 1, user, now))
+            db.execute("INSERT INTO check_in_rule_sets (project_id, order_json, saved_by, saved_at) VALUES (?, ?, ?, ?) "
+                       "ON CONFLICT(project_id) DO UPDATE SET order_json=excluded.order_json, saved_by=excluded.saved_by, "
+                       "saved_at=excluded.saved_at", (project_id, json.dumps(order), user, now))
+        return self.rules(project_id)
