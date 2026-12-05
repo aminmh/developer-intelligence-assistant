@@ -18,7 +18,8 @@ The VS Code extension must read contract change events outside a browser session
 - A token can do the following:
   - read events, impact and generated code;
   - acknowledge events for its owner;
-  - preview and share contract drafts, as described below.
+  - preview and share contract drafts, as described below;
+  - start an agent change verification and upload its test results, when its owner operates the project (added 2026-12-05, @.archcore/regression/coding-agents-verify-changes-through-mcp-over-ide-tokens.adr.md).
 
   It cannot change contracts or anything else.
 - A workspace is matched to a project by its Git remote, compared with the configured Git sources: `owner/name` on GitHub, `host/path` on other hosts such as a self-hosted GitLab. Otherwise the user chooses the project by hand.

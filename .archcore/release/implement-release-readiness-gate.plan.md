@@ -97,7 +97,7 @@ Give a CI job and a coding agent one enforceable answer for "may this commit rep
 
 ### Phase 4: Fewer developer inputs
 
-Goal: a developer adds one CI line and one secret, and opens the app only to accept a finding. Built on the monorepo branch `feature/release-readiness-gate` (pull request #22).
+Goal: a developer adds one CI line and one secret, and opens the app only to accept a finding. Built on the monorepo branch `feature/release-readiness-gate` (pull request #22); published as pull request #23, stacked on it.
 
 12. [x] T12 One-line CI step that infers project, commit and environment
 

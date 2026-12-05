@@ -548,6 +548,21 @@
       "type": "depends_on"
     },
     {
+      "source": "runtime-telemetry/runtime-keeps-normalized-query-shapes-not-raw-sql.adr.md",
+      "target": "runtime-telemetry/runtime-trace-summary.spec.md",
+      "type": "related"
+    },
+    {
+      "source": "frontend-assist/only-the-ide-api-is-exposed-through-a-gateway.adr.md",
+      "target": "frontend-assist/ide-tokens-are-personal-read-only-bearer-tokens.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "frontend-assist/api-change-alerts-through-an-event-relay.rfc.md",
+      "target": "frontend-assist/only-the-ide-api-is-exposed-through-a-gateway.adr.md",
+      "type": "extends"
+    },
+    {
       "source": "release/release-readiness-gate.spec.md",
       "target": "release/release-gate-blocks-only-on-confirmed-findings.adr.md",
       "type": "implements"
@@ -606,6 +621,126 @@
       "source": "knowledge-base/domain-knowledge-is-removed.adr.md",
       "target": "knowledge-base/project-scoped-graph-identity.spec.md",
       "type": "extends"
+    },
+    {
+      "source": "regression/regression-report-triage.spec.md",
+      "target": "regression/regression-check.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "regression/regression-report-triage.spec.md",
+      "target": "regression/regression-verdicts-cover-production-code-only.adr.md",
+      "type": "implements"
+    },
+    {
+      "source": "regression/regression-verdicts-cover-production-code-only.adr.md",
+      "target": "regression/regression-evidence-comes-from-framework-capabilities.adr.md",
+      "type": "extends"
+    },
+    {
+      "source": "regression/clean-up-regression-report.plan.md",
+      "target": "regression/regression-report-triage.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "frontend-assist/run-the-oxc-facts-spike.plan.md",
+      "target": "frontend-assist/oxc-js-ts-facts-spike.rnd.md",
+      "type": "implements"
+    },
+    {
+      "source": "frontend-assist/oxc-js-ts-facts-spike.rnd.md",
+      "target": "code-quality/framework-knowledge-lives-in-plugins-over-language-facts.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "frontend-assist/run-the-oxc-facts-spike.plan.md",
+      "target": "code-quality/remote-analyzer-worker.spec.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "frontend-assist/tree-sitter-stays-the-js-ts-facts-parser.adr.md",
+      "target": "frontend-assist/oxc-js-ts-facts-spike.rnd.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "frontend-assist/tree-sitter-stays-the-js-ts-facts-parser.adr.md",
+      "target": "code-quality/framework-knowledge-lives-in-plugins-over-language-facts.adr.md",
+      "type": "extends"
+    },
+    {
+      "source": "frontend-assist/ui-map-js-ts-facts.spec.md",
+      "target": "frontend-assist/tree-sitter-stays-the-js-ts-facts-parser.adr.md",
+      "type": "implements"
+    },
+    {
+      "source": "frontend-assist/contract-conformance-findings.spec.md",
+      "target": "frontend-assist/ui-map-js-ts-facts.spec.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "frontend-assist/port-import-aware-recognizers-to-the-ui-map.plan.md",
+      "target": "frontend-assist/ui-map-js-ts-facts.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "regression/agent-independent-verification.plan.md",
+      "target": "regression/agent-change-verification.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "regression/agent-independent-verification.plan.md",
+      "target": "regression/dependency-and-boundary-diff.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "regression/agent-change-verification.spec.md",
+      "target": "regression/regression-check.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "regression/dependency-and-boundary-diff.spec.md",
+      "target": "regression/regression-check.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "regression/agent-change-verification.spec.md",
+      "target": "regression/coding-agents-verify-changes-through-mcp-over-ide-tokens.adr.md",
+      "type": "implements"
+    },
+    {
+      "source": "regression/agent-change-verification.spec.md",
+      "target": "regression/working-trees-are-verification-candidates.adr.md",
+      "type": "implements"
+    },
+    {
+      "source": "regression/agent-change-verification.spec.md",
+      "target": "regression/test-results-are-ingested-never-run.adr.md",
+      "type": "implements"
+    },
+    {
+      "source": "regression/agent-change-verification.spec.md",
+      "target": "release/release-readiness-gate.spec.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "regression/test-results-are-ingested-never-run.adr.md",
+      "target": "regression/developer-runs-targets-app-only-sends-http.adr.md",
+      "type": "extends"
+    },
+    {
+      "source": "regression/coding-agents-verify-changes-through-mcp-over-ide-tokens.adr.md",
+      "target": "frontend-assist/ide-tokens-are-personal-read-only-bearer-tokens.adr.md",
+      "type": "extends"
+    },
+    {
+      "source": "regression/dependency-and-boundary-diff.spec.md",
+      "target": "regression/regression-evidence-comes-from-framework-capabilities.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "release/release-readiness-gate.spec.md",
+      "target": "regression/dependency-and-boundary-diff.spec.md",
+      "type": "depends_on"
     }
   ]
 }
