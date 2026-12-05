@@ -290,6 +290,9 @@ def test_routes_for_probes_record_and_tests_from_baseline(env, tmp_path, monkeyp
     started = client.post(f"{base}/runs", json={})
     assert started.status_code == 202 and started.json()["state"] == "completed"
     assert client.get(f"{base}/runs/{started.json()['run_id']}").status_code == 200
+    listed = client.get("/projects/pizza/baselines").json()["baselines"]
+    assert [(b["baseline_id"], b["probes"], b["total"]) for b in listed] == [(baseline_id, 1, 3)]
+    assert listed[0]["recorded_at"] and "routes" not in listed[0]
     assert client.get(f"/projects/pizza/baselines/bl_other/runs/{started.json()['run_id']}").status_code == 404
     assert client.get(base).json()["runs"][0]["run_id"] == started.json()["run_id"]
     zipped = client.post(f"{base}/tests?format=zip")

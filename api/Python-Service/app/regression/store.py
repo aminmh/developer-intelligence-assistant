@@ -251,6 +251,12 @@ class RegressionStore:
                              (project_id, revision_id)).fetchone()
         return self._baseline(row) if row else None
 
+    def list_baselines(self, project_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        with self._connect() as db:
+            rows = db.execute("SELECT * FROM regression_baselines WHERE project_id=? ORDER BY updated_at DESC LIMIT ?",
+                              (project_id, max(1, min(limit, 200)))).fetchall()
+        return [self._baseline(row) for row in rows]
+
     def save_baseline_routes(self, project_id: str, baseline_id: str, routes: list[dict[str, Any]]) -> dict[str, Any]:
         with self._connect() as db:
             db.execute("UPDATE regression_baselines SET routes_json=?, updated_at=? WHERE baseline_id=? AND project_id=?",

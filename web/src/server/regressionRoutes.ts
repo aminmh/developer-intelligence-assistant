@@ -5,6 +5,8 @@
  * because a check spends model budget on equivalence review. Only the documented fields are forwarded.
  * Replay runs send HTTP to the user's own saved targets; a Bearer target's token is fetched from the
  * OS credential helper here, passed to Python for that run, and never stored.
+ * Upgrade baselines (@.archcore/regression/upgrade-baseline.spec.md) follow the same rules: readers
+ * read them; ranking, selecting, probes, settings, recording and tests need operator access.
  */
 import type { Express, Response } from 'express';
 
@@ -155,12 +157,10 @@ export function registerRegressionRoutes(app: Express, deps: RegressionDependenc
   });
 
   // Characterization tests (spec clauses 19-21): a ZIP the developer adds to the project; nothing is run here.
-  app.post('/api/regression/projects/:projectId/checks/:checkId/tests', async (req, res) => {
-    const user = access(res, req.params.projectId, true); if (!user) return;
-    const zip = req.query.format === 'zip';
-    if (!zip) return forward(res, user, checkPath(req, '/tests'), 'Tests could not be generated.', { method: 'POST', body: '{}' });
+  const testBundle = async (req: any, res: Response, user: { sub: string }, path: string, filename: string) => {
+    if (req.query.format !== 'zip') return forward(res, user, path, 'Tests could not be generated.', { method: 'POST', body: '{}' });
     try {
-      const upstream = await fetch(`${deps.apiUrl}${checkPath(req, '/tests')}?format=zip`, {
+      const upstream = await fetch(`${deps.apiUrl}${path}?format=zip`, {
         method: 'POST',
         headers: { 'X-Internal-Secret': deps.internalSecret, 'X-User-Id': user.sub, 'Content-Type': 'application/json' },
         body: '{}',
@@ -171,38 +171,104 @@ export function registerRegressionRoutes(app: Express, deps: RegressionDependenc
         return res.status(upstream.ok ? 502 : upstream.status).json({ detail: typeof data.detail === 'string' ? data.detail : 'Tests could not be generated.' });
       }
       res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', `attachment; filename="regression-tests-${encodeURIComponent(req.params.checkId)}.zip"`);
+      res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(filename)}"`);
       return res.status(200).send(Buffer.from(await upstream.arrayBuffer()));
     } catch {
       return res.status(502).json({ detail: 'Tests could not be generated.' });
     }
+  };
+  app.post('/api/regression/projects/:projectId/checks/:checkId/tests', async (req, res) => {
+    const user = access(res, req.params.projectId, true); if (!user) return;
+    return testBundle(req, res, user, checkPath(req, '/tests'), `regression-tests-${req.params.checkId}.zip`);
   });
 
-  app.post('/api/regression/projects/:projectId/checks/:checkId/replay-runs', async (req, res) => {
-    const user = access(res, req.params.projectId, true); if (!user) return;
+  /**
+   * Start a replay run: the target comes from the body or the saved settings; a Bearer target's token is
+   * fetched from the credential helper and sent to Python for this run only.
+   */
+  const startRun = async (req: any, res: Response, user: { sub: string }, statePath: string, runsPath: string,
+    kind: 'baseline' | 'candidate', forwardKind: boolean) => {
     const fallback = 'The replay could not be started.';
-    const { kind } = body(req);
-    if (kind !== 'baseline' && kind !== 'candidate') return res.status(422).json({ detail: 'kind must be baseline or candidate.' });
     try {
       let targetId = typeof body(req).target_id === 'string' ? body(req).target_id : '';
       if (!targetId) {
-        const replay = await upstreamJson(user, checkPath(req, '/replay'));
-        if (!replay.response.ok) return res.status(replay.response.status).json(replay.data);
-        targetId = replay.data.settings?.[`${kind}_target_id`] || '';
+        const state = await upstreamJson(user, statePath);
+        if (!state.response.ok) return res.status(state.response.status).json(state.data);
+        targetId = state.data.settings?.[`${kind}_target_id`] || '';
       }
       if (!targetId) return res.status(422).json({ detail: `Choose the ${kind} target first.` });
       const target = await upstreamJson(user,
         `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/performance/targets/${encodeURIComponent(targetId)}`);
       if (!target.response.ok) return res.status(target.response.status).json(target.data);
-      const forwarded: Record<string, unknown> = { kind, target_id: targetId };
+      const forwarded: Record<string, unknown> = { ...(forwardKind ? { kind } : {}), target_id: targetId };
       if (target.data.target?.auth_mode === 'bearer') {
         const credential = deps.bearerToken ? await deps.bearerToken(targetId) : { status: 503, detail: 'The credential helper is unavailable.' };
         if (!credential.token) return res.status(credential.status === 200 ? 503 : credential.status).json({ detail: credential.detail || fallback });
         forwarded.bearer_token = credential.token;
       }
-      return forward(res, user, checkPath(req, '/replay-runs'), fallback, { method: 'POST', body: JSON.stringify(forwarded) });
+      return forward(res, user, runsPath, fallback, { method: 'POST', body: JSON.stringify(forwarded) });
     } catch {
       return res.status(502).json({ detail: fallback });
     }
+  };
+  app.post('/api/regression/projects/:projectId/checks/:checkId/replay-runs', async (req, res) => {
+    const user = access(res, req.params.projectId, true); if (!user) return;
+    const { kind } = body(req);
+    if (kind !== 'baseline' && kind !== 'candidate') return res.status(422).json({ detail: 'kind must be baseline or candidate.' });
+    return startRun(req, res, user, checkPath(req, '/replay'), checkPath(req, '/replay-runs'), kind, true);
+  });
+
+  // --- upgrade baselines (@.archcore/regression/upgrade-baseline.spec.md) ----------------------------
+  // Readers read baselines; ranking, selecting, probes, settings, recording and tests are operator actions.
+  const baselinePath = (req: any, suffix = '') => `/projects/${encodeURIComponent(req.params.projectId)}/baselines`
+    + (req.params.baselineId ? `/${encodeURIComponent(req.params.baselineId)}` : '') + suffix;
+  const B = '/api/regression/projects/:projectId/baselines';
+
+  app.get(B, async (req, res) => {
+    const user = access(res, req.params.projectId, false); if (!user) return;
+    return forward(res, user, baselinePath(req), 'Upgrade baselines are unavailable.');
+  });
+  app.post(B, async (req, res) => {
+    const user = access(res, req.params.projectId, true); if (!user) return;
+    return forward(res, user, baselinePath(req), 'The baseline could not be created.',
+      { method: 'POST', body: JSON.stringify(pick(body(req), ['revision', 'packages'])) });
+  });
+  app.get(`${B}/:baselineId`, async (req, res) => {
+    const user = access(res, req.params.projectId, false); if (!user) return;
+    return forward(res, user, baselinePath(req), 'The baseline is unavailable.');
+  });
+  app.get(`${B}/:baselineId/runs/:runId`, async (req, res) => {
+    const user = access(res, req.params.projectId, false); if (!user) return;
+    return forward(res, user, baselinePath(req, `/runs/${encodeURIComponent(req.params.runId)}`), 'The recording run is unavailable.');
+  });
+  app.put(`${B}/:baselineId/selection`, async (req, res) => {
+    const user = access(res, req.params.projectId, true); if (!user) return;
+    const selection = Array.isArray(body(req).selection)
+      ? body(req).selection.map((row: any) => (row && typeof row === 'object' ? pick(row, ['method', 'path']) : row)) : body(req).selection;
+    return forward(res, user, baselinePath(req, '/selection'), 'The selection could not be saved.',
+      { method: 'PUT', body: JSON.stringify({ selection }) });
+  });
+  app.post(`${B}/:baselineId/probes/generate`, async (req, res) => {
+    const user = access(res, req.params.projectId, true); if (!user) return;
+    return forward(res, user, baselinePath(req, '/probes/generate'), 'Probes could not be proposed.', { method: 'POST', body: '{}' });
+  });
+  app.put(`${B}/:baselineId/probes`, async (req, res) => {
+    const user = access(res, req.params.projectId, true); if (!user) return;
+    return forward(res, user, baselinePath(req, '/probes'), 'The probes could not be saved.',
+      { method: 'PUT', body: JSON.stringify(pick(body(req), ['probes'])) });
+  });
+  app.put(`${B}/:baselineId/replay-settings`, async (req, res) => {
+    const user = access(res, req.params.projectId, true); if (!user) return;
+    return forward(res, user, baselinePath(req, '/replay-settings'), 'Replay settings could not be saved.', {
+      method: 'PUT', body: JSON.stringify(pick(body(req), ['baseline_target_id', 'disposable', 'reset_path', 'ignore'])),
+    });
+  });
+  app.post(`${B}/:baselineId/runs`, async (req, res) => {
+    const user = access(res, req.params.projectId, true); if (!user) return;
+    return startRun(req, res, user, baselinePath(req), baselinePath(req, '/runs'), 'baseline', false);
+  });
+  app.post(`${B}/:baselineId/tests`, async (req, res) => {
+    const user = access(res, req.params.projectId, true); if (!user) return;
+    return testBundle(req, res, user, baselinePath(req, '/tests'), `baseline-tests-${req.params.baselineId}.zip`);
   });
 }

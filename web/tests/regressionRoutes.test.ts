@@ -207,3 +207,69 @@ test('readers read boundary rules; only operators replace them, with documented 
     assert.deepEqual(received[0].body, { rules: [{ rule_id: 'a', from: 'Controller', to: 'Repository', kind: 'forbid' }] });
   });
 });
+
+test('viewers read upgrade baselines but cannot rank, select, edit, record or download tests', async () => {
+  await withServers('viewer', { status: 200, body: { baselines: [] } }, async (url, received) => {
+    assert.equal((await fetch(`${url}/api/regression/projects/shop/baselines`)).status, 200);
+    assert.equal((await fetch(`${url}/api/regression/projects/shop/baselines/bl_1`)).status, 200);
+    assert.equal((await fetch(`${url}/api/regression/projects/shop/baselines/bl_1/runs/r1`)).status, 200);
+    assert.deepEqual(received.map((r) => r.url), ['/projects/shop/baselines', '/projects/shop/baselines/bl_1',
+      '/projects/shop/baselines/bl_1/runs/r1']);
+    for (const [method, path] of [['POST', ''], ['PUT', '/bl_1/selection'], ['POST', '/bl_1/probes/generate'],
+      ['PUT', '/bl_1/probes'], ['PUT', '/bl_1/replay-settings'], ['POST', '/bl_1/runs'], ['POST', '/bl_1/tests']]) {
+      const response = await fetch(`${url}/api/regression/projects/shop/baselines${path}`, { method });
+      assert.equal(response.status, 403, path);
+    }
+    assert.equal(received.length, 3);
+  });
+});
+
+test('baseline writes forward only their documented fields', async () => {
+  await withServers('alice', { status: 200, body: {} }, async (url, received) => {
+    const send = (method: string, path: string, payload: unknown) => fetch(`${url}/api/regression/projects/shop/baselines${path}`, {
+      method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    await send('POST', '', { revision: 'rev_a', packages: ['guzzlehttp/guzzle'], preselect: 999 });
+    await send('PUT', '/bl_1/selection', { selection: [{ method: 'GET', path: '/a', score: 9 }], other: 1 });
+    await send('PUT', '/bl_1/probes', { probes: [], extra: 1 });
+    await send('PUT', '/bl_1/replay-settings', { baseline_target_id: 't', candidate_target_id: 'x', disposable: true, ignore: [] });
+    assert.deepEqual(received.map((r) => [r.method, r.url, r.body]), [
+      ['POST', '/projects/shop/baselines', { revision: 'rev_a', packages: ['guzzlehttp/guzzle'] }],
+      ['PUT', '/projects/shop/baselines/bl_1/selection', { selection: [{ method: 'GET', path: '/a' }] }],
+      ['PUT', '/projects/shop/baselines/bl_1/probes', { probes: [] }],
+      ['PUT', '/projects/shop/baselines/bl_1/replay-settings', { baseline_target_id: 't', disposable: true, ignore: [] }],
+    ]);
+  });
+});
+
+test('recording a baseline uses its saved target and the helper token, without a kind', async () => {
+  const reply = (url: string): Reply => {
+    if (url === '/projects/shop/baselines/bl_1') return { status: 200, body: { settings: { baseline_target_id: 't-tok' } } };
+    if (url.includes('/performance/targets/t-tok')) return { status: 200, body: { target: { auth_mode: 'bearer' } } };
+    return { status: 202, body: { run_id: 'r1', state: 'running' } };
+  };
+  await withServers('alice', reply, async (url, received) => {
+    const response = await fetch(`${url}/api/regression/projects/shop/baselines/bl_1/runs`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bearer_token: 'from-browser' }) });
+    assert.equal(response.status, 202);
+    assert.deepEqual(received.map((r) => r.url), ['/projects/shop/baselines/bl_1',
+      '/code-quality/projects/shop/performance/targets/t-tok', '/projects/shop/baselines/bl_1/runs']);
+    assert.deepEqual(received[2].body, { target_id: 't-tok', bearer_token: 'helper-token' });
+  }, async () => ({ status: 200, token: 'helper-token' }));
+  await withServers('alice', { status: 200, body: { settings: {} } }, async (url, received) => {
+    const response = await fetch(`${url}/api/regression/projects/shop/baselines/bl_1/runs`, { method: 'POST' });
+    assert.equal(response.status, 422);
+    assert.equal((await response.json()).detail, 'Choose the baseline target first.');
+    assert.equal(received.length, 1);
+  });
+});
+
+test('an operator downloads a baseline test bundle as a ZIP', async () => {
+  const zip = Buffer.from([0x50, 0x4b, 0x05, 0x06, ...new Array(18).fill(0)]);
+  await withServers('alice', { status: 200, body: zip }, async (url, received) => {
+    const response = await fetch(`${url}/api/regression/projects/shop/baselines/bl_1/tests?format=zip`, { method: 'POST' });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-disposition') || '', /baseline-tests-bl_1\.zip/);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), zip);
+    assert.equal(received[0].url, '/projects/shop/baselines/bl_1/tests?format=zip');
+  });
+});

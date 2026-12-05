@@ -210,6 +210,14 @@ async def create_baseline(project_id: str, request: Request) -> dict[str, Any]:
         raise HTTPException(409, str(exc)) from exc
 
 
+@router.get("/projects/{project_id}/baselines", summary="List the project's upgrade baselines, newest first")
+def list_baselines(project_id: str, request: Request) -> dict[str, Any]:
+    from regression import baselines
+
+    _authorize(request, project_id)
+    return {"baselines": baselines.summaries(project_id, store=_store())}
+
+
 @router.get("/projects/{project_id}/baselines/{baseline_id}", summary="Read one upgrade baseline")
 def get_baseline(project_id: str, baseline_id: str, request: Request) -> dict[str, Any]:
     from regression import baselines

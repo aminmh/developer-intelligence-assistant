@@ -88,6 +88,20 @@ def read(project_id: str, baseline_id: str, *, store: RegressionStore | None = N
     return view(store.get_baseline(project_id, baseline_id), store)
 
 
+def summaries(project_id: str, *, store: RegressionStore | None = None) -> list[dict[str, Any]]:
+    """The project's baselines without their route lists, newest first, with their newest recording."""
+    store = store or RegressionStore()
+    out = []
+    for baseline in store.list_baselines(project_id):
+        recorded = store.latest_run(project_id, baseline["baseline_id"], "baseline")
+        out.append({key: baseline[key] for key in ("baseline_id", "revision_id", "packages", "signals", "created_at",
+                                                    "updated_at")}
+                   | {"total": len(baseline["routes"]), "selected": sum(1 for r in baseline["routes"] if r.get("selected")),
+                      "probes": len(store.get_probes(project_id, baseline["baseline_id"])),
+                      "recorded_at": recorded["finished_at"] if recorded else None})
+    return out
+
+
 def view(baseline: dict[str, Any], store: RegressionStore | None = None) -> dict[str, Any]:
     out = {**baseline, "total": len(baseline["routes"]), "selected": sum(1 for r in baseline["routes"] if r.get("selected"))}
     if store is not None:
