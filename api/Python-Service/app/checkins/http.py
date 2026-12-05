@@ -337,3 +337,75 @@ def post_events(project_id: str, body: EventsBody, x_user_id: UserId = None) -> 
     counts = derive_from_events(project, body.source, events, _store(), complete_types=body.complete_types,
                                 sync_owner=x_user_id)
     return {"counts": counts}
+
+
+
+# ---- the daily digest and the weekly budget (.archcore/check-in-calendar/check-in-digest-and-noise-budget.spec.md) ------
+
+class DigestBody(BaseModel):
+    email: str = Field(max_length=254)
+    hour_utc: int
+    weekly_budget: int | None = None
+
+
+def _acting_user(x_user_id: str | None) -> str:
+    if not x_user_id:
+        raise HTTPException(status_code=400, detail="The digest belongs to the acting user (X-User-Id).")
+    return x_user_id
+
+
+@router.get("/digest/subscription")
+def get_digest_subscription(x_user_id: UserId = None) -> dict[str, Any]:
+    from checkins.digest import DigestSubscriptions, smtp_settings
+
+    user = _acting_user(x_user_id)
+    store = _store()
+    return {"subscription": DigestSubscriptions(store.path).subscription(user), "weekly_budget": store.weekly_budget(user),
+            "smtp_configured": smtp_settings() is not None}
+
+
+@router.put("/digest/subscription")
+def save_digest_subscription(body: DigestBody, x_user_id: UserId = None) -> dict[str, Any]:
+    """Subscribe the acting user to the daily digest and set their weekly budget (spec F3)."""
+    from checkins.digest import DigestSubscriptions, smtp_settings
+
+    user = _acting_user(x_user_id)
+    store = _store()
+    try:
+        if body.weekly_budget is not None:
+            store.set_weekly_budget(user, body.weekly_budget)
+        subscription = DigestSubscriptions(store.path).subscribe(user, body.email, body.hour_utc)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"subscription": subscription, "weekly_budget": store.weekly_budget(user),
+            "smtp_configured": smtp_settings() is not None}
+
+
+@router.delete("/digest/subscription")
+def delete_digest_subscription(x_user_id: UserId = None) -> dict[str, Any]:
+    from checkins.digest import DigestSubscriptions
+
+    return {"unsubscribed": DigestSubscriptions(_store().path).unsubscribe(_acting_user(x_user_id))}
+
+
+@router.get("/digest/preview")
+def preview_digest(x_user_id: UserId = None) -> dict[str, Any]:
+    """What the acting user's next digest would say, whether or not SMTP is configured."""
+    from datetime import datetime, timedelta, timezone
+
+    from checkins.digest import DigestSubscriptions, build_digest
+    from checkins.store import parse_time
+
+    user = _acting_user(x_user_id)
+    store = _store()
+    subscription = DigestSubscriptions(store.path).subscription(user)
+    now = datetime.now(timezone.utc)
+    since = parse_time(subscription["last_sent_at"]) if subscription and subscription["last_sent_at"] else now - timedelta(days=1)
+    digest = build_digest(store, user, since=since, now=now, app_url=_app_url())
+    return {"subject": digest["subject"], "text": digest["text"], "count": digest["count"]}
+
+
+def _app_url() -> str:
+    import os
+
+    return os.environ.get("CHECKIN_APP_URL") or os.environ.get("WEB_ORIGIN") or "http://localhost:3000"

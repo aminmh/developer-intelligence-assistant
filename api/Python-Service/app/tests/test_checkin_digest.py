@@ -50,3 +50,95 @@ def test_empty_digest(tmp_path):
     store = CheckInStore(tmp_path / "checkins.sqlite")
     digest = build_digest(store, "amin", since=NOW - timedelta(days=1), now=NOW, app_url=APP)
     assert (digest["count"], digest["sections"]) == (0, {"overdue": [], "due_today": [], "held": [], "new": []})
+
+
+# ---- subscriptions and delivery (spec 9-11, F1-F3; plan T44) ---------------------------------------------------------
+
+import pytest  # noqa: E402
+
+from checkins.digest import DigestSubscriptions, SmtpSettings, send_due_digests  # noqa: E402
+
+SMTP = SmtpSettings(host="smtp.example.com", port=587, user="u", password="p", sender="dia@example.com", starttls=True)
+
+
+def _setup(tmp_path):
+    store = CheckInStore(tmp_path / "checkins.sqlite")
+    subscriptions = DigestSubscriptions(store.path)
+    subscriptions.subscribe("amin", "amin@example.com", 6)
+    subscriptions.subscribe("sara", "sara@example.com", 9)
+    _add(store, "late", due=datetime(2026, 12, 7, 23, 59, 59, tzinfo=timezone.utc))
+    _add(store, "sara-late", due=datetime(2026, 12, 7, 23, 59, 59, tzinfo=timezone.utc), owner="sara")
+    return store, subscriptions
+
+
+def test_due_digests_are_sent_once_a_day(tmp_path):
+    store, subscriptions = _setup(tmp_path)
+    mails = []
+    send = lambda settings, to, subject, text: mails.append((to, subject, text))  # noqa: E731
+    report = send_due_digests(store, now=NOW, app_url=APP, settings=SMTP, sender=send)  # 07:00 UTC
+    assert report == {"configured": True, "sent": 1, "empty": 0, "failed": 0}
+    assert [to for to, _, _ in mails] == ["amin@example.com"], "sara's hour (09) has not come yet"
+    assert "Check-in late" in mails[0][2]
+    assert subscriptions.subscription("amin")["last_sent_at"].startswith("2026-12-09T07:00")
+    again = send_due_digests(store, now=NOW + timedelta(hours=3), app_url=APP, settings=SMTP, sender=send)
+    assert again["sent"] == 1 and [to for to, _, _ in mails] == ["amin@example.com", "sara@example.com"]
+    tomorrow = send_due_digests(store, now=NOW + timedelta(days=1), app_url=APP, settings=SMTP, sender=send)
+    assert tomorrow["sent"] == 1, "a new UTC day brings a new digest"
+
+
+def test_empty_digests_are_not_sent_and_failures_are_retried(tmp_path):
+    store = CheckInStore(tmp_path / "checkins.sqlite")
+    subscriptions = DigestSubscriptions(store.path)
+    subscriptions.subscribe("amin", "amin@example.com", 0)
+    mails = []
+    report = send_due_digests(store, now=NOW, app_url=APP, settings=SMTP, sender=lambda *a: mails.append(a))
+    assert (report["empty"], mails) == (1, [])
+    _add(store, "late", due=datetime(2026, 12, 7, 23, 59, 59, tzinfo=timezone.utc))
+
+    def broken(*_args):
+        raise OSError("connection refused")
+
+    report = send_due_digests(store, now=NOW, app_url=APP, settings=SMTP, sender=broken)
+    assert report["failed"] == 1
+    assert subscriptions.subscription("amin")["last_sent_at"] is None, "a failed digest is tried again"
+
+
+def test_without_smtp_nothing_is_sent(tmp_path, monkeypatch):
+    store, subscriptions = _setup(tmp_path)
+    monkeypatch.delenv("CHECKIN_SMTP_HOST", raising=False)
+    report = send_due_digests(store, now=NOW, app_url=APP, sender=lambda *a: pytest.fail("must not send"))
+    assert report == {"configured": False, "sent": 0, "empty": 0, "failed": 0}
+    assert subscriptions.subscription("amin")["last_sent_at"] is None
+
+
+@pytest.mark.parametrize("email, hour", [("not-an-address", 6), ("a@b.c", 24), ("a@b.c", -1), ("x" * 250 + "@b.c", 6)])
+def test_subscriptions_are_validated(tmp_path, email, hour):
+    with pytest.raises(ValueError):
+        DigestSubscriptions(tmp_path / "checkins.sqlite").subscribe("amin", email, hour)
+
+
+def test_digest_routes_act_for_the_named_user(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from checkins import http
+
+    store = CheckInStore(tmp_path / "checkins.sqlite")
+    _add(store, "late", due=datetime(2026, 12, 7, 23, 59, 59, tzinfo=timezone.utc))
+    monkeypatch.setattr(http, "_store", lambda: store)
+    monkeypatch.setenv("RAG_CALLBACK_SECRET", "s" * 32)
+    monkeypatch.delenv("CHECKIN_SMTP_HOST", raising=False)
+    app = FastAPI()
+    app.include_router(http.router)
+    client = TestClient(app, headers={"x-internal-secret": "s" * 32, "x-user-id": "amin"})
+    assert client.get("/checkins/digest/subscription").json() == {
+        "subscription": None, "weekly_budget": 10, "smtp_configured": False}
+    saved = client.put("/checkins/digest/subscription", json={"email": "amin@example.com", "hour_utc": 6, "weekly_budget": 5})
+    assert saved.status_code == 200
+    assert (saved.json()["subscription"]["email"], saved.json()["weekly_budget"]) == ("amin@example.com", 5)
+    assert client.put("/checkins/digest/subscription", json={"email": "nope", "hour_utc": 6}).status_code == 400
+    assert client.put("/checkins/digest/subscription", json={"email": "a@b.c", "hour_utc": 6, "weekly_budget": 0}).status_code == 400
+    preview = client.get("/checkins/digest/preview").json()
+    assert preview["count"] == 1 and "Check-in late" in preview["text"]
+    assert client.delete("/checkins/digest/subscription").json() == {"unsubscribed": True}
+    assert client.get("/checkins/digest/subscription", headers={"x-user-id": ""}).status_code == 400
