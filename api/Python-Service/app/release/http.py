@@ -11,6 +11,7 @@ Every resolvable request answers 200 with an outcome: a CI job reads ``outcome``
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
@@ -66,8 +67,30 @@ def _pair_check(store: Any, project_id: str, base_revision_id: str, candidate_re
     return None
 
 
+def gate_link(project_id: str, candidate: str, environment: str, finding_id: str | None = None) -> str:
+    """A relative link to the gate panel (automation spec 11-12); the web server or CI prefixes the origin."""
+    query = {"tab": "code-quality", "panel": "regression", "project": project_id,
+             "gate_candidate": candidate, "gate_env": environment}
+    if finding_id:
+        query["finding"] = finding_id
+    return "/?" + urlencode(query)
+
+
 def read_gate(project_id: str, candidate: str, environment: str, *, baseline: str | None = None,
               user_id: str, can_start: bool) -> dict[str, Any]:
+    """The gate with links: one to the panel, and one per finding that needs acceptance."""
+    from release.gate import NEEDS_ACCEPTANCE
+
+    gate = _read_gate(project_id, candidate, environment, baseline=baseline, user_id=user_id, can_start=can_start)
+    gate["links"] = {"panel": gate_link(project_id, candidate, environment)}
+    for finding in gate.get("findings") or []:
+        if finding.get("effect") == NEEDS_ACCEPTANCE and finding.get("finding_id"):
+            finding["link"] = gate_link(project_id, candidate, environment, finding["finding_id"])
+    return gate
+
+
+def _read_gate(project_id: str, candidate: str, environment: str, *, baseline: str | None = None,
+               user_id: str, can_start: bool) -> dict[str, Any]:
     """Clauses 1–6: resolve both commits, then evaluate an existing check or start one."""
     validate_commit(project_id, candidate)
     validate_environment(environment)
@@ -173,3 +196,109 @@ async def post_release_acceptance(project_id: str, request: Request) -> dict[str
     user_id = _authorize(request, project_id)
     body = await _json_body(request)
     return await run_in_threadpool(accept_finding, project_id, body, user_id=user_id)
+
+
+# --- commit statuses DIA posts, and deploy events (release-gate-automation spec 5-14) ------------------
+# Only the web server calls these, with the internal secret: it holds the Git source token.
+
+STATUS_STATES = {"pass": "success", "conditional": "pending", "block": "failure", "incomplete": "pending"}
+STATUS_DESCRIPTIONS = {"pass": "Release gate passed.", "conditional": "Findings need acceptance.",
+                       "block": "Confirmed findings block this release.", "incomplete": "The release gate has no answer yet."}
+DEPLOY_EVENT_USER = "deployment-event"
+STARTED_BY_GATE = "release-gate"
+
+
+def _internal(request: Request) -> None:
+    from telemetry.http import authorize_internal
+
+    authorize_internal(request)
+
+
+def _git_source(registry: Any, project_id: str) -> dict[str, Any] | None:
+    return next((row for row in registry.list_git_sources() if row.get("project_id") == project_id), None)
+
+
+def status_item(row: dict[str, Any], registry: Any) -> dict[str, Any] | None:
+    """One queued status with the current gate outcome, or None when the project lost its Git source."""
+    source = _git_source(registry, row["project_id"])
+    if source is None:
+        return None
+    gate = read_gate(row["project_id"], row["commit_sha"], row["environment"], user_id=STARTED_BY_GATE, can_start=True)
+    outcome = gate["outcome"]
+    description = STATUS_DESCRIPTIONS.get(outcome, outcome)
+    if outcome == INCOMPLETE and gate.get("reason"):
+        description = f"{description} ({gate['reason']})"
+    return {"project_id": row["project_id"], "environment": row["environment"], "commit_sha": row["commit_sha"],
+            "outcome": outcome, "state": STATUS_STATES.get(outcome, "pending"), "context": f"release-gate/{row['environment']}",
+            "description": description[:140], "link": gate["links"]["panel"],
+            "posted_outcome": row.get("posted_outcome"), "attempts": row.get("attempts", 0),
+            "git_source": {key: source.get(key) for key in ("repository", "remote_url", "credential_id", "user_id")}}
+
+
+
+def status_queue() -> list[dict[str, Any]]:
+    """Clause 7: queued statuses whose outcome changed since the last post (clause 8)."""
+    registry, releases = _registry(), _release_store()
+    items = []
+    for row in releases.pending_statuses():
+        try:
+            item = status_item(row, registry)
+        except ValueError:
+            continue
+        if item and item["outcome"] != row.get("posted_outcome"):
+            items.append(item)
+    return items
+
+
+@router.get("/release/status-queue", summary="Commit statuses for the web server to post")
+async def get_status_queue(request: Request) -> dict[str, Any]:
+    _internal(request)
+    return {"items": await run_in_threadpool(status_queue)}
+
+
+@router.post("/release/status-queue/ack", summary="Record a posted commit status, or why posting failed")
+async def post_status_ack(request: Request) -> dict[str, Any]:
+    _internal(request)
+    body = await _json_body(request)
+    fields = [body.get(key) for key in ("project_id", "environment", "commit_sha")]
+    if not all(isinstance(value, str) and value for value in fields):
+        raise HTTPException(422, "Name the project_id, environment and commit_sha of the status.")
+    error = body.get("error") if isinstance(body.get("error"), str) else None
+    found = _release_store().ack_status(*fields, state=str(body.get("state") or ""),
+                                        outcome=str(body.get("outcome") or ""), error=error and error[:200])
+    if not found:
+        raise HTTPException(404, "No such queued status.")
+    return {"acknowledged": True}
+
+
+def record_deploy_event(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Clauses 5-6, F2: a successful deploy of a known commit records the environment's baseline."""
+    repository, environment, commit = (body.get(key) for key in ("repository", "environment", "commit_sha"))
+    if not all(isinstance(value, str) and value for value in (repository, environment, commit)):
+        raise HTTPException(422, "Name the repository, environment and commit_sha of the deploy.")
+    registry = _registry()
+    source = registry.git_source_for_repository(repository)
+    if source is None:
+        return 202, {"recorded": False, "reason": "unknown_repository"}
+    project_id = source["project_id"]
+    try:
+        known = registry.get(project_id, commit).get("state") != "awaiting_source"
+    except ValueError:
+        known = False
+    if not known:  # DIA never saw this commit pushed
+        return 202, {"recorded": False, "reason": "unknown_commit"}
+    try:
+        return 201, {"recorded": True, **_release_store().record_baseline(project_id, environment, commit,
+                                                                           user=DEPLOY_EVENT_USER)}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/release/deploy-events", summary="Record the baseline a successful deploy reports")
+async def post_deploy_event(request: Request):
+    from fastapi.responses import JSONResponse
+
+    _internal(request)
+    body = await _json_body(request)
+    status, payload = await run_in_threadpool(record_deploy_event, body)
+    return JSONResponse(payload, status_code=status)

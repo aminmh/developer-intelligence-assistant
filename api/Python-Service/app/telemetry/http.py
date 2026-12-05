@@ -720,6 +720,11 @@ async def report_deployments(request: Request) -> dict:
         from telemetry.events import publish_runtime_update
         publish_runtime_update()
     queued = sum(registry.queue_if_deployable(project, commit) for project, commit in pairs)
+    if changed:  # recorded release baselines follow the one commit an environment now runs
+        from release.auto import record_deployed_quietly
+
+        for project in sorted({record["project_id"] for record in clean}):
+            record_deployed_quietly(project)
     if event_id is not None:
         registry.mark_event(host_id, event_id)
     return {"accepted": True, "containers": len(clean), "queued": queued}
