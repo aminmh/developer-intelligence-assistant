@@ -15,9 +15,16 @@ const TEMPLATES: Record<string, string> = {
   new_issue: 'id: new-rule\nname: New rule\nenabled: true\nwhen:\n  event: new_issue\n  environments: [production]\nthen:\n  severity: from_count\n  assign: [codeowners, project_owner, sync_owner]\nverify:\n  quiet_hours: 72\n',
   issue_regression: 'id: regression-rule\nname: Regression rule\nenabled: true\nwhen:\n  event: issue_regression\nthen:\n  severity: high\n  assign: [codeowners, project_owner, sync_owner]\nverify:\n  quiet_hours: 72\n',
   route_p95_regression: 'id: slow-routes\nname: Slow routes\nenabled: true\nwhen:\n  event: route_p95_regression\n  min_increase_pct: 15\nthen:\n  severity: medium\n  due_days: 7\n  assign: [project_owner]\nverify:\n  quiet_hours: 72\n',
+  ci_failed: 'id: failed-ci\nname: Failed CI run\nenabled: true\nwhen:\n  event: ci_failed\n  branches: [main]\nthen:\n  severity: high\n  due_days: 1\n  assign: [project_owner]\n',
+  stale_pull_request: 'id: stale-prs\nname: Stale pull request\nenabled: true\nwhen:\n  event: stale_pull_request\n  min_age_days: 7\nthen:\n  severity: low\n  due_days: 3\n  assign: [project_owner]\n',
+  dependabot_alert: 'id: dependabot\nname: Dependabot alert\nenabled: true\nwhen:\n  event: dependabot_alert\nthen:\n  severity: from_count\n  assign: [project_owner]\n',
+  custom_event: 'id: custom-events\nname: Custom event\nenabled: true\nwhen:\n  event: custom_event\nthen:\n  severity: from_count\n  assign: [project_owner]\n',
 };
+/** Events that arrive from GitHub or a sender with an event token; they cannot be tried on past data. */
+const SOURCE_EVENTS = new Set(['ci_failed', 'stale_pull_request', 'dependabot_alert', 'custom_event']);
 const EVENT_LABELS: Record<string, string> = {
   new_issue: 'New Sentry issue', issue_regression: 'Sentry regression', route_p95_regression: 'Route p95 regression',
+  ci_failed: 'Failed CI run', stale_pull_request: 'Stale pull request', dependabot_alert: 'Dependabot alert', custom_event: 'Custom event',
 };
 
 const rules = ref<Rule[]>([]);
@@ -85,7 +92,12 @@ const removeRule = (index: number) => {
 };
 
 const tryRule = async (index: number) => {
-  trying.value = true; error.value = ''; dryRun.value = null;
+  error.value = ''; notice.value = ''; dryRun.value = null;
+  if (SOURCE_EVENTS.has(/event:\s*([a-z_0-9]+)/.exec(drafts.value[index] ?? '')?.[1] || '')) {
+    notice.value = 'This rule acts on GitHub and custom events as they arrive, so it cannot be tried on past data.';
+    return;
+  }
+  trying.value = true;
   try {
     const response = await makeRequest(`${base.value}/rules/dry-run`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rule: drafts.value[index] }) });
@@ -106,7 +118,7 @@ const save = async () => {
     rules.value = data.rules;
     drafts.value = data.rules.map((rule) => rule.yaml);
     saved.value = [...drafts.value];
-    notice.value = 'Saved. Rules apply from the next Sentry sync; existing check-ins keep the rule version that opened them.';
+    notice.value = 'Saved. Rules apply from the next Sentry sync or source event; existing check-ins keep the rule version that opened them.';
   } catch { error.value = 'The rules could not be saved.'; }
   finally { saving.value = false; }
 };
@@ -283,7 +295,7 @@ watch(() => props.projectId, () => {
           </ul>
         </div>
       </template>
-      <p v-else class="rt-hint">No rules: Sentry issues and route changes open no check-ins for this project.</p>
+      <p v-else class="rt-hint">No rules: Sentry issues, route changes and source events open no check-ins for this project.</p>
     </div>
 
     <h4 class="cr-sub">CODEOWNERS owners</h4>

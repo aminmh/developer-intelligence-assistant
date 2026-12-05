@@ -283,6 +283,23 @@ test('rules panel adds from a template and removes rules', async () => {
   assert.equal(view.state.selected.value, 1);
 });
 
+test('rules panel labels, adds and explains source-event rules', async () => {
+  const view = rulesView((_method, url) => url.endsWith('/rules') ? reply({ rules: RULES })
+    : url.endsWith('/owner-map') ? reply({ owner_map: {} }) : reply({ members: [] }));
+  await view.settle();
+  for (const [event, label] of [['ci_failed', 'Failed CI run'], ['stale_pull_request', 'Stale pull request'],
+    ['dependabot_alert', 'Dependabot alert'], ['custom_event', 'Custom event']]) {
+    view.state.addRule(event);
+    const last = view.state.drafts.value.length - 1;
+    assert.match(view.state.drafts.value[last], new RegExp(`event: ${event}`), `${event} has its own template`);
+    assert.equal(view.state.summaries.value[last].event, label);
+  }
+  const before = view.sent.length;
+  await view.state.tryRule(view.state.drafts.value.length - 1); await view.settle();
+  assert.equal(view.sent.length, before, 'a source-event rule is not dry-run against Sentry issues');
+  assert.match(view.state.notice.value, /as they arrive/);
+});
+
 test('owner map editor saves handles for members', async () => {
   let membersAllowed = true;
   const view = rulesView((method, url, body) => {
