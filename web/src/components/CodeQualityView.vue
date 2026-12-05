@@ -863,6 +863,13 @@ const qualityTabs = [
   { id: 'rules' as const, label: 'Checks', icon: ListChecks, domId: 'quality-rules-tab', panel: 'quality-rules-panel' },
   { id: 'external' as const, label: 'External analyzers', icon: Plug, domId: 'quality-external-analyzers-tab', panel: 'quality-external-analyzers-panel' },
 ];
+// On a narrow screen the tabs scroll sideways; keep the selected one visible.
+const revealActiveTab = () => {
+  const id = qualityTabs.find((tab) => tab.id === activeTab.value)?.domId;
+  if (id) document.getElementById(id)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+};
+watch(activeTab, () => void nextTick(revealActiveTab));
+onMounted(() => void nextTick(revealActiveTab));
 
 const revisionLabel = (project: ProjectRevision) => {
   const identity = project.commit_sha ? project.commit_sha.slice(0, 12) : project.revision_id || 'upload revision';
@@ -946,8 +953,9 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
 <template>
   <section role="region" aria-label="Code quality assessment" tabindex="0" class="cq-page">
     <div class="cq-wrap">
-      <!-- Control bar: revision, index status, sections, actions -->
+      <!-- Control bar: the revision row (revision, index status, revision actions), then the sections -->
       <div class="cq-bar">
+        <div class="cq-bar-row">
         <label class="cq-rev" for="quality-revision">
           <GitBranch aria-hidden="true" />
           <span class="sr-only">Project revision</span>
@@ -967,6 +975,17 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
           {{ indexState === 'ready' ? 'Index ready' : indexState === 'blocked' ? 'Not ready' : indexState === 'loading' ? 'Loading…' : 'Checking index…' }}
         </span>
 
+        <div class="cq-bar-actions">
+          <button v-if="selectedProject?.revision_id" type="button" class="cq-btn cq-btn-sm" data-variant="danger" :disabled="assessing || deletingRevision" @click="revisionDeleteTarget = selectedProject; revisionDeleteError = ''">
+            <Trash2 aria-hidden="true" />Remove revision
+          </button>
+          <button type="button" class="cq-btn cq-btn-lg" data-variant="primary" :disabled="!canAssess" @click="startAssessment">
+            <LoaderCircle v-if="assessing" class="cq-spin" aria-hidden="true" /><Play v-else aria-hidden="true" />
+            {{ assessing ? 'Assessing revision…' : weightsChanged ? 'Save weights and assess' : 'Assess this revision' }}
+          </button>
+        </div>
+        </div>
+
         <nav class="cq-tabs" role="tablist" aria-label="Code Quality sections">
           <button
             v-for="tab in qualityTabs"
@@ -979,16 +998,6 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
             @click="activeTab = tab.id"
           ><component :is="tab.icon" aria-hidden="true" />{{ tab.label }}</button>
         </nav>
-
-        <div class="cq-bar-actions">
-          <button v-if="selectedProject?.revision_id" type="button" class="cq-btn cq-btn-sm" data-variant="danger" :disabled="assessing || deletingRevision" @click="revisionDeleteTarget = selectedProject; revisionDeleteError = ''">
-            <Trash2 aria-hidden="true" />Remove revision
-          </button>
-          <button type="button" class="cq-btn cq-btn-lg" data-variant="primary" :disabled="!canAssess" @click="startAssessment">
-            <LoaderCircle v-if="assessing" class="cq-spin" aria-hidden="true" /><Play v-else aria-hidden="true" />
-            {{ assessing ? 'Assessing revision…' : weightsChanged ? 'Save weights and assess' : 'Assess this revision' }}
-          </button>
-        </div>
       </div>
 
       <!-- Precheck: blocked revision -->

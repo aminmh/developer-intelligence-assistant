@@ -1569,7 +1569,7 @@ textarea.cq-input { height: auto; min-height: 4rem; padding: 0.5rem 0.75rem; res
 details[open] > summary .cq-chev { transform: rotate(180deg); }
 
 /* Control bar */
-.cq-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.625rem; padding: 0.625rem; border: 1px solid var(--shell-line); border-radius: 0.875rem; background: color-mix(in srgb, var(--cq-solid) 60%, transparent); }
+.cq-bar { display: flex; flex-direction: column; align-items: stretch; gap: 0.625rem; padding: 0.625rem; border: 1px solid var(--shell-line); border-radius: 0.875rem; background: color-mix(in srgb, var(--cq-solid) 60%, transparent); }
 .cq-rev { display: inline-flex; align-items: center; gap: 0.5rem; height: 2.5rem; min-width: min(17rem, 100%); max-width: 26rem; flex: 1 1 15rem; padding: 0 0.75rem; border: 1px solid var(--shell-line-strong); border-radius: 0.625rem; background: var(--shell-field); font-family: var(--font-mono); font-size: 0.8125rem; }
 .cq-rev:focus-within { border-color: rgb(var(--shell-grad-a-rgb) / 0.6); box-shadow: 0 0 0 3px rgb(var(--shell-grad-a-rgb) / 0.15); }
 .cq-rev > svg { width: 1rem; height: 1rem; flex-shrink: 0; color: rgb(var(--shell-grad-a-rgb)); }
@@ -1585,6 +1585,9 @@ details[open] > summary .cq-chev { transform: rotate(180deg); }
 .cq-tabs button svg { width: 0.9375rem; height: 0.9375rem; }
 .cq-tabs button:hover:not([aria-selected="true"]) { color: var(--shell-text); }
 .cq-tabs button[aria-selected="true"] { background: var(--shell-grad); color: #0b0f1e; font-weight: 600; box-shadow: 0 0 16px rgb(var(--shell-grad-a-rgb) / 0.3); }
+.cq-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.625rem; }
+.cq-bar > .cq-tabs { align-self: flex-start; max-width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+.cq-bar > .cq-tabs button { flex-shrink: 0; white-space: nowrap; }
 .cq-bar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-left: auto; }
 .cq-bar-actions .cq-btn { height: 2.5rem; padding: 0 0.875rem; border-radius: 0.625rem; font-size: 0.8125rem; }
 .cq-addrow .cq-btn { height: 2.25rem; }
