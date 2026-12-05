@@ -133,3 +133,50 @@ def test_comparison_names_the_current_revision_creation_time():
     revisions = [{**REVISIONS[0], "created_at": "2026-12-05T10:00:00+00:00"}, *REVISIONS[1:]]
     result = compare_routes("pizza", revisions, lambda _p, rev: SUMMARIES[rev])
     assert result["current_revision_created_at"] == "2026-12-05T10:00:00+00:00"
+
+
+# ---- after Sentry syncs (spec F4-F5; plan T25) ---------------------------------------------------------------------
+
+def test_sync_runs_the_latency_check_and_survives_clickhouse_errors(tmp_path, monkeypatch):
+    from checkins.rules import RuleStore
+    from telemetry.sentry.sync import claim_sync, run_sync
+    from tests.test_sentry_import import ISSUE, Fakes, _sentry
+
+    RuleStore(tmp_path / "checkins.sqlite").save_all("pizza", [
+        "id: issues\nname: Issues\nwhen: {event: new_issue}\n",
+        "id: slow\nname: Slow\nwhen: {event: route_p95_regression, min_increase_pct: 15}\n"], user="amin")
+
+    def sync(route_summary):
+        fakes = Fakes(tmp_path, _sentry([ISSUE]))
+        fakes.connect(monkeypatch)
+        monkeypatch.setattr(fakes.deps.registry, "project_revisions", lambda _p: REVISIONS, raising=False)
+        fakes.deps.route_summary = route_summary
+        return run_sync("pizza", "t", claim_sync("pizza", fakes.deps), fakes.deps)
+
+    result = sync(lambda _p, rev: SUMMARIES[rev])
+    assert result["status"] == "succeeded"
+    assert result["latency"]["created"] == 2  # GET /health +200 %, GET /orders +15 %
+    fingerprints = {c["fingerprint"] for c in CheckInStore(tmp_path / "checkins.sqlite").list(project_id="pizza")}
+    assert fingerprints == {"sentry:42", "route:route:GET /health", "route:route:GET /orders"}
+
+    def down(_p, _rev):
+        raise ConnectionError("ClickHouse is down")
+
+    failed = sync(down)
+    assert (failed["status"], failed.get("latency_failed")) == ("succeeded", True)
+    assert len(CheckInStore(tmp_path / "checkins.sqlite").list(project_id="pizza")) == 3
+
+
+def test_sync_skips_the_latency_check_without_an_enabled_route_rule(tmp_path, monkeypatch):
+    from telemetry.sentry.sync import claim_sync, run_sync
+    from tests.test_sentry_import import ISSUE, Fakes, _sentry
+
+    fakes = Fakes(tmp_path, _sentry([ISSUE]))
+    fakes.connect(monkeypatch)
+
+    def never(_p, _rev):
+        raise AssertionError("the latency check must not run")
+
+    fakes.deps.route_summary = never
+    result = run_sync("pizza", "t", claim_sync("pizza", fakes.deps), fakes.deps)  # default templates: route rule off
+    assert "latency" not in result and "latency_failed" not in result

@@ -243,8 +243,10 @@ def dry_run_rule(project_id: str, body: DryRunBody) -> dict[str, Any]:
         rule = {**parse_rule(body.rule), "enabled": True}  # a disabled rule can be tried before it is switched on
     except RuleError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    since = datetime.now(timezone.utc) - timedelta(days=DRY_RUN_DAYS)
     store = _store()
+    if rule["when"]["event"] == "route_p95_regression":
+        return _dry_run_routes(project, rule, store)
+    since = datetime.now(timezone.utc) - timedelta(days=DRY_RUN_DAYS)
     recent = [issue for issue in _recent_issues(project)
               if issue.get("last_seen") and parse_time(issue["last_seen"]) >= since]
     matches = []
@@ -258,6 +260,31 @@ def dry_run_rule(project_id: str, body: DryRunBody) -> dict[str, Any]:
                         "environment": issue.get("environment"), "count": issue.get("count"),
                         "last_seen": issue.get("last_seen"), "action": "reopen" if existing else "create"})
     return {"rule": rule, "checked": len(recent), "days": DRY_RUN_DAYS, "matches": matches}
+
+
+def _route_comparison(project_id: str) -> dict[str, Any]:
+    from checkins.latency import compare_routes, runtime_route_summary
+    from telemetry.registry import default_registry
+
+    return compare_routes(project_id, default_registry().project_revisions(project_id), runtime_route_summary)
+
+
+def _dry_run_routes(project_id: str, rule: dict[str, Any], store: Any) -> dict[str, Any]:
+    """The routes a route rule would open trend check-ins for now (check-in-rules spec 19)."""
+    from checkins.latency import regressions
+
+    try:
+        comparison = _route_comparison(project_id)
+    except Exception as exc:  # noqa: BLE001 — Runtime data missing: say so instead of claiming no regressions
+        raise HTTPException(status_code=503, detail="Route latency is unavailable, so the rule cannot be tried.") from exc
+    matches = []
+    for row in regressions(comparison, rule["when"].get("min_increase_pct", 15)):
+        existing = store.find(project_id, f"route:{row['route_id']}")
+        if existing is not None and existing["status"] != "resolved":
+            continue
+        matches.append({**row, "action": "reopen" if existing else "create"})
+    return {"rule": rule, "checked": len(comparison["routes"]), "matches": matches,
+            "current_revision": comparison["current_revision"], "baseline_revision": comparison["baseline_revision"]}
 
 
 @router.get("/projects/{project_id}/owner-map")

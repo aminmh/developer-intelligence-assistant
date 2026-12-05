@@ -52,6 +52,12 @@ def _derive_checkins(project_id: str, issues: list[dict[str, Any]], store: Any, 
     return derive_from_sentry(project_id, issues, store, owner_sub=owner_sub, codeowners=codeowners)
 
 
+def _route_summary(project_id: str, revision_id: str) -> list[dict[str, Any]]:
+    from checkins.latency import runtime_route_summary
+
+    return runtime_route_summary(project_id, revision_id)
+
+
 def _snapshot_archive(key: str) -> bytes:
     from index.storage import get_storage
 
@@ -85,6 +91,7 @@ class SyncDeps:
     verify_checkins: Callable[..., dict[str, int]] = _verify_checkins
     checkin_quiet_hours: float = 72.0
     archive_loader: Callable[[str], bytes] = _snapshot_archive  # snapshot ZIPs, for CODEOWNERS
+    route_summary: Callable[[str, str], list[dict[str, Any]]] = _route_summary  # route p95 per revision
 
     def __post_init__(self) -> None:
         if self.runs is None:
@@ -183,6 +190,11 @@ def run_sync(project_id: str, token: str, run_id: str, deps: SyncDeps) -> dict[s
         except Exception:  # noqa: BLE001 — check-ins are refreshed on the next sync
             logger.warning("sentry_checkins_failed project=%s", project_id, exc_info=True)
             result["checkins_failed"] = True
+        try:
+            _latency_check(project_id, deps, run_id, result)
+        except Exception:  # noqa: BLE001 — check-in-rules F4-F5: no check-in changes, the sync keeps its status
+            logger.warning("sentry_checkin_latency_failed project=%s", project_id, exc_info=True)
+            result["latency_failed"] = True
 
     for revision_id in sorted(r for r in stored if r):
         revision = revisions[revision_id]
@@ -277,3 +289,16 @@ def sync_traces(project_id: str, connection: dict[str, Any], client: SentryClien
         if advance_to:
             deps.issues.set_trace_cursor(project_id, advance_to)
     return result
+
+
+def _latency_check(project_id: str, deps: SyncDeps, run_id: str, result: dict[str, Any]) -> None:
+    """Trend check-ins from route p95 changes, only when the project enables a route rule (check-in-rules 15-18)."""
+    from checkins.latency import compare_routes, derive_latency
+    from checkins.rules import RuleStore
+
+    rules = RuleStore(deps.checkins.path).rules(project_id)
+    if not any(rule.get("enabled") and rule["when"]["event"] == "route_p95_regression" for rule in rules):
+        return
+    comparison = compare_routes(project_id, deps.registry.project_revisions(project_id), deps.route_summary)
+    result["latency"] = derive_latency(project_id, deps.checkins, rules, comparison,
+                                       sync_owner=deps.runs.get(run_id).get("owner_sub"))

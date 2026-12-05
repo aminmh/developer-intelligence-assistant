@@ -21,6 +21,16 @@ MAX_REVISIONS_SCANNED = 10
 RouteSummary = Callable[[str, str], list[dict[str, Any]]]
 
 
+def runtime_route_summary(project_id: str, revision_id: str) -> list[dict[str, Any]]:
+    """Per-route requests and p95 of one revision from the Runtime rollups; raises when ClickHouse is unavailable."""
+    from telemetry.runtime import ClickHouseRuntime
+
+    summary = ClickHouseRuntime().summary(project_id, revision_id, set())
+    if summary.get("available") is False:  # not configured or failing: report it rather than claim no traffic
+        raise RuntimeError(str(summary.get("reason") or "Runtime data is unavailable.")[:200])
+    return summary.get("routes") or []
+
+
 def compare_routes(project_id: str, revisions: list[dict[str, Any]], route_summary: RouteSummary, *,
                    min_requests: int = MIN_REQUESTS) -> dict[str, Any]:
     """Per-route p95 of the newest revision with traffic against the one before it (newest-first ``revisions``)."""

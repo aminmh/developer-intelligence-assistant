@@ -236,3 +236,19 @@ def test_owner_map_round_trip(client):
     assert saved.json() == {"owner_map": {"@payments": "sub-pay"}}
     bad = client.put("/checkins/projects/pizza/owner-map", json={"owner_map": {"two words": "x"}})
     assert bad.status_code == 400
+
+
+def test_dry_run_of_a_route_rule_lists_slower_routes(client, monkeypatch):
+    comparison = {"current_revision": "rev_new", "baseline_revision": "rev_old", "current_revision_created_at": None,
+                  "routes": [{"route_id": "route:GET /orders", "method": "GET", "route": "/orders", "increase_pct": 30.0,
+                              "current_p95_ms": 260.0, "baseline_p95_ms": 200.0, "current_requests": 50,
+                              "baseline_requests": 50},
+                             {"route_id": "route:GET /health", "method": "GET", "route": "/health", "increase_pct": 4.0,
+                              "current_p95_ms": 5.2, "baseline_p95_ms": 5.0, "current_requests": 900,
+                              "baseline_requests": 900}]}
+    monkeypatch.setattr(http, "_route_comparison", lambda project_id: comparison)
+    rule = "id: slow\nname: Slow\nwhen: {event: route_p95_regression, min_increase_pct: 15}\n"
+    result = client.post("/checkins/projects/pizza/rules/dry-run", json={"rule": rule}).json()
+    assert [(m["route_id"], m["action"]) for m in result["matches"]] == [("route:GET /orders", "create")]
+    assert (result["current_revision"], result["baseline_revision"]) == ("rev_new", "rev_old")
+    assert client.store.list(project_id="pizza") == []
