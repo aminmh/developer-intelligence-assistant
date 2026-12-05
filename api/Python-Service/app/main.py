@@ -367,6 +367,8 @@ from runs.http import router as runs_router  # noqa: E402 — after app exists
 app.include_router(runs_router)
 from telemetry.sentry.http import router as sentry_router  # noqa: E402 — after app exists
 app.include_router(sentry_router)
+from checkins.http import router as checkins_router  # noqa: E402 — after app exists
+app.include_router(checkins_router)
 from data_admin.http import router as data_admin_router  # noqa: E402 — after app exists
 app.include_router(data_admin_router)
 from routers.bug_reporting import router as bug_reporting_router
