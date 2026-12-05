@@ -1,0 +1,182 @@
+<script setup lang="ts">
+// A project's check-ins as a week calendar and an agenda list (plan T9).
+// Contract: .archcore/check-in-calendar/check-in-lifecycle.spec.md; day arithmetic in ./calendar.ts.
+import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, List, RefreshCw } from 'lucide-vue-next';
+import { computed, ref, watch } from 'vue';
+import { makeRequest } from '../../ui/makeRequest';
+import { agenda, groupWeek, isOverdue, type CheckInItem } from './calendar';
+
+const props = defineProps<{ projectId: string; now?: string }>();
+
+type CheckIn = CheckInItem & { owner_sub?: string | null; kind?: string; source?: string; reopen_count?: number };
+type StatusFilter = 'active' | 'all' | 'open' | 'in_progress' | 'awaiting_verification' | 'snoozed' | 'resolved' | 'dismissed';
+
+const ACTIVE = new Set(['open', 'in_progress', 'awaiting_verification', 'snoozed']);
+const STATUS_LABELS: Record<string, string> = {
+  open: 'Open', in_progress: 'In progress', awaiting_verification: 'Awaiting verification',
+  resolved: 'Resolved', snoozed: 'Snoozed', dismissed: 'Dismissed',
+};
+const SEVERITY_TONES: Record<string, string> = { critical: 'bad', high: 'warn' };
+const DAY_MS = 86_400_000;
+
+const checkIns = ref<CheckIn[]>([]);
+const loading = ref(false);
+const error = ref('');
+const view = ref<'week' | 'list'>('week');
+const statusFilter = ref<StatusFilter>('active');
+const mineOnly = ref(false);
+const weekOffset = ref(0);
+const selectedId = ref('');
+
+const now = computed(() => (props.now ? new Date(props.now) : new Date()));
+const anchor = computed(() => new Date(now.value.getTime() + weekOffset.value * 7 * DAY_MS));
+const visible = computed(() => checkIns.value.filter((item) =>
+  statusFilter.value === 'all' ? true
+    : statusFilter.value === 'active' ? ACTIVE.has(item.status) : item.status === statusFilter.value));
+const week = computed(() => groupWeek(visible.value, now.value, anchor.value));
+const list = computed(() => agenda(visible.value, now.value));
+const overdueCount = computed(() => visible.value.filter((item) => isOverdue(item, now.value)).length);
+const weekLabel = computed(() => {
+  const days = week.value.days;
+  return `${dayLabel(days[0].key, { month: 'short', day: 'numeric' })} – ${dayLabel(days[6].key, { month: 'short', day: 'numeric', year: 'numeric' })}`;
+});
+
+function dayLabel(key: string, options: Intl.DateTimeFormatOptions) {
+  return new Intl.DateTimeFormat(undefined, { ...options, timeZone: 'UTC' }).format(new Date(`${key}T00:00:00Z`));
+}
+function dueLabel(item: CheckIn) {
+  return item.due_at ? dayLabel(item.due_at.slice(0, 10), { weekday: 'short', month: 'short', day: 'numeric' }) : 'No due date';
+}
+
+const load = async () => {
+  loading.value = true; error.value = '';
+  try {
+    const params = new URLSearchParams({ limit: '500' });
+    if (mineOnly.value) params.set('owner', 'mine');
+    const response = await makeRequest(`/api/runtime/projects/${encodeURIComponent(props.projectId)}/checkins?${params}`);
+    const data = await response.json().catch(() => ({})) as { check_ins?: CheckIn[]; detail?: unknown };
+    if (!response.ok) {
+      checkIns.value = [];
+      error.value = typeof data.detail === 'string' ? data.detail : 'Check-ins are unavailable.';
+      return;
+    }
+    checkIns.value = data.check_ins ?? [];
+  } catch { checkIns.value = []; error.value = 'Check-ins are unavailable.'; }
+  finally { loading.value = false; }
+};
+
+const showWeek = (offset: number) => { weekOffset.value = offset; };
+const select = (id: string) => { selectedId.value = selectedId.value === id ? '' : id; };
+/** Called by the detail panel after a move, so the calendar shows the new state. */
+const replace = (updated: CheckIn) => {
+  checkIns.value = checkIns.value.map((item) => (item.id === updated.id ? { ...item, ...updated } : item));
+};
+
+watch(() => props.projectId, () => { selectedId.value = ''; weekOffset.value = 0; void load(); }, { immediate: true });
+watch(mineOnly, () => void load());
+</script>
+
+<template>
+  <section class="rt-card" aria-labelledby="ci-title">
+    <div class="rt-sec-head">
+      <h2 id="ci-title" class="rt-sec-title"><CalendarDays aria-hidden="true" />Check-ins</h2>
+      <span v-if="overdueCount" class="rt-tag" data-tone="bad">{{ overdueCount }} overdue</span>
+      <span class="rt-hint rt-m0 rt-push">Problems Sentry reported, each with an owner and a due date. Done items close after Sentry stays quiet.</span>
+    </div>
+
+    <div class="ci-toolbar">
+      <div class="ci-seg" role="group" aria-label="View">
+        <button type="button" class="rt-btn rt-btn-sm" :aria-pressed="view === 'week'" @click="view = 'week'"><CalendarDays aria-hidden="true" />Week</button>
+        <button type="button" class="rt-btn rt-btn-sm" :aria-pressed="view === 'list'" @click="view = 'list'"><List aria-hidden="true" />List</button>
+      </div>
+      <div v-if="view === 'week'" class="ci-seg" role="group" aria-label="Week">
+        <button type="button" class="rt-btn rt-btn-sm" aria-label="Previous week" @click="showWeek(weekOffset - 1)"><ChevronLeft aria-hidden="true" /></button>
+        <button type="button" class="rt-btn rt-btn-sm" :disabled="weekOffset === 0" @click="showWeek(0)">This week</button>
+        <button type="button" class="rt-btn rt-btn-sm" aria-label="Next week" @click="showWeek(weekOffset + 1)"><ChevronRight aria-hidden="true" /></button>
+        <span class="ci-range" aria-live="polite">{{ weekLabel }}</span>
+      </div>
+      <label class="ci-field">Status
+        <select v-model="statusFilter">
+          <option value="active">Active</option>
+          <option value="all">All</option>
+          <option v-for="(label, value) in STATUS_LABELS" :key="value" :value="value">{{ label }}</option>
+        </select>
+      </label>
+      <label class="ci-check"><input v-model="mineOnly" type="checkbox" />Mine only</label>
+      <button type="button" class="rt-btn rt-btn-sm rt-push" :disabled="loading" @click="load"><RefreshCw :class="{ 'rt-spin': loading }" aria-hidden="true" />Refresh</button>
+    </div>
+
+    <p v-if="error" class="rt-note" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span>{{ error }}</span></p>
+    <p v-else-if="loading && !checkIns.length" class="rt-hint">Loading check-ins…</p>
+    <p v-else-if="!visible.length" class="rt-hint">No check-ins match. New ones appear after the next Sentry sync.</p>
+
+    <template v-else-if="view === 'week'">
+      <div v-if="week.overdue.length" class="ci-overdue" aria-label="Overdue">
+        <h3 class="ci-day-title">Overdue</h3>
+        <button v-for="item in week.overdue" :key="item.id" type="button" class="ci-item" data-overdue="true"
+          :aria-pressed="selectedId === item.id" @click="select(item.id)">
+          <span class="rt-tag" :data-tone="SEVERITY_TONES[item.severity]">{{ item.severity }}</span>
+          <span class="ci-item-title">{{ item.title }}</span>
+          <span class="rt-hint rt-m0">{{ dueLabel(item) }}</span>
+        </button>
+      </div>
+      <ol class="ci-week">
+        <li v-for="day in week.days" :key="day.key" class="ci-day" :data-today="day.today">
+          <h3 class="ci-day-title">{{ dayLabel(day.key, { weekday: 'short', day: 'numeric' }) }}<span v-if="day.today" class="rt-hint rt-m0"> · today</span></h3>
+          <button v-for="item in day.items" :key="item.id" type="button" class="ci-item" :data-status="item.status"
+            :aria-pressed="selectedId === item.id" @click="select(item.id)">
+            <span class="rt-tag" :data-tone="SEVERITY_TONES[item.severity]">{{ item.severity }}</span>
+            <span class="ci-item-title">{{ item.title }}</span>
+            <span v-if="item.status !== 'open'" class="rt-hint rt-m0">{{ STATUS_LABELS[item.status] || item.status }}</span>
+          </button>
+        </li>
+      </ol>
+      <p v-if="week.undated.length" class="rt-hint">{{ week.undated.length }} without a due date — see the list.</p>
+    </template>
+
+    <div v-else class="ci-table-wrap">
+      <table class="ci-table">
+        <thead><tr><th scope="col">Check-in</th><th scope="col">Severity</th><th scope="col">Status</th><th scope="col">Owner</th><th scope="col">Due</th></tr></thead>
+        <tbody>
+          <tr v-for="item in list" :key="item.id" :data-overdue="isOverdue(item, now)" :aria-selected="selectedId === item.id">
+            <td><button type="button" class="rt-link ci-link" @click="select(item.id)">{{ item.title }}</button></td>
+            <td><span class="rt-tag" :data-tone="SEVERITY_TONES[item.severity]">{{ item.severity }}</span></td>
+            <td>{{ STATUS_LABELS[item.status] || item.status }}</td>
+            <td>{{ item.owner_sub || 'Unassigned' }}</td>
+            <td>{{ dueLabel(item) }}<span v-if="isOverdue(item, now)" class="ci-late"> · overdue</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.ci-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-top: .75rem; }
+.ci-seg { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
+.ci-seg [aria-pressed="true"] { border-color: currentColor; font-weight: 600; }
+.ci-range { font-size: .8rem; font-weight: 600; margin-left: .25rem; }
+.ci-field, .ci-check { display: flex; align-items: center; gap: .35rem; font-size: .8rem; }
+.ci-field select { padding: .3rem .45rem; border: 1px solid var(--shell-line); border-radius: .5rem; background: transparent; color: inherit; font: inherit; }
+.ci-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .5rem; margin: .75rem 0 0; padding: 0; list-style: none; }
+.ci-day { min-height: 6rem; padding: .5rem; border: 1px solid var(--shell-line); border-radius: .6rem; display: flex; flex-direction: column; gap: .35rem; }
+.ci-day[data-today="true"] { border-color: currentColor; }
+.ci-day-title { margin: 0; font-size: .75rem; font-weight: 600; }
+.ci-overdue { margin-top: .75rem; padding: .5rem; border: 1px solid var(--shell-line); border-left-width: 3px; border-radius: .6rem; display: grid; gap: .35rem; }
+.ci-item { display: grid; gap: .2rem; justify-items: start; width: 100%; padding: .4rem; border: 1px solid var(--shell-line); border-radius: .45rem; background: transparent; color: inherit; font: inherit; font-size: .78rem; text-align: left; cursor: pointer; }
+.ci-item[aria-pressed="true"] { border-color: currentColor; }
+.ci-item[data-status="awaiting_verification"], .ci-item[data-status="snoozed"] { opacity: .75; }
+.ci-item-title { overflow-wrap: anywhere; }
+.ci-table-wrap { margin-top: .75rem; overflow-x: auto; }
+.ci-table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+.ci-table th { text-align: left; font-weight: 600; padding: .4rem .5rem; border-bottom: 1px solid var(--shell-line); }
+.ci-table td { vertical-align: top; padding: .5rem; border-bottom: 1px solid var(--shell-line); }
+.ci-table tr[aria-selected="true"] td { font-weight: 600; }
+.ci-link { background: none; border: 0; padding: 0; font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.ci-late { font-weight: 600; }
+.ci-toolbar svg, .ci-item svg { width: 1rem; height: 1rem; }
+@media (max-width: 48rem) {
+  .ci-week { grid-template-columns: minmax(0, 1fr); }
+  .ci-day { min-height: 0; }
+}
+</style>
