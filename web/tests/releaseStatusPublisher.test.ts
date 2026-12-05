@@ -9,7 +9,7 @@ const SHA = 'b'.repeat(40);
 const item = (overrides: Partial<StatusItem['git_source']> = {}): StatusItem => ({
   project_id: 'pizza', environment: 'production', commit_sha: SHA, outcome: 'conditional', state: 'pending',
   context: 'release-gate/production', description: 'Findings need acceptance.',
-  link: `/?tab=code-quality&panel=regression&project=pizza&gate_candidate=${SHA}&gate_env=production`,
+  link: `/?tab=code-quality&panel=release-gate&project=pizza&gate_candidate=${SHA}&gate_env=production`,
   git_source: { repository: 'acme/pizza', remote_url: null, credential_id: 'cred', user_id: 'u1', host: 'github.com',
     path: 'acme/pizza', ...overrides },
 });
@@ -20,7 +20,7 @@ test('statuses go to GitHub or the GitLab host with an absolute link to the gate
   assert.equal((github.init.headers as Record<string, string>).Authorization, 'Bearer tok');
   const body = JSON.parse(String(github.init.body));
   assert.deepEqual(body, { state: 'pending', context: 'release-gate/production', description: 'Findings need acceptance.',
-    target_url: `https://dia.example.com/?tab=code-quality&panel=regression&project=pizza&gate_candidate=${SHA}&gate_env=production` });
+    target_url: `https://dia.example.com/?tab=code-quality&panel=release-gate&project=pizza&gate_candidate=${SHA}&gate_env=production` });
 
   const gitlab = statusRequest({ ...item({ host: 'gitlab.example.com', path: 'team/sub/pizza' }), state: 'failure' },
     'https://dia.example.com', 'tok');

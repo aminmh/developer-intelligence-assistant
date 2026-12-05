@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { acceptanceBody, gateLinkFrom, gatePath, groupFindings, outcomeView, shouldPoll, type GateFinding } from '../src/utils/releaseGate';
+import { acceptanceBody, gateLinkFrom, gatePath, groupFindings, legacyGateLinkSearch, outcomeView, shouldPoll, type GateFinding } from '../src/utils/releaseGate';
 
 const SHA = 'b'.repeat(40);
 
@@ -60,10 +60,17 @@ test('an acceptance needs a reason and an expiry the service accepts', () => {
 
 test('a status or CI link opens one gate, and a malformed link opens only the panel', () => {
   const finding = 'fnd_0123abcd';
-  assert.deepEqual(gateLinkFrom(`?tab=code-quality&panel=regression&project=shop&gate_candidate=${SHA}&gate_env=staging&finding=${finding}`),
+  assert.deepEqual(gateLinkFrom(`?tab=code-quality&panel=release-gate&project=shop&gate_candidate=${SHA}&gate_env=staging&finding=${finding}`),
     { project: 'shop', candidate: SHA, environment: 'staging', finding });
   assert.deepEqual(gateLinkFrom(`?gate_candidate=${SHA}`), { project: '', candidate: SHA, environment: 'production', finding: '' });
   assert.equal(gateLinkFrom('?tab=code-quality&panel=regression'), null);
   assert.equal(gateLinkFrom(`?gate_candidate=${SHA}&gate_env=prod%20env`), null);
   assert.equal(gateLinkFrom(`?gate_candidate=${SHA}&finding=<script>`)?.finding, '');
+});
+
+test('gate links posted for the old Regression tab open the release gate tab', () => {
+  assert.equal(legacyGateLinkSearch(`?tab=code-quality&panel=regression&project=shop&gate_candidate=${SHA}&gate_env=staging`),
+    `?tab=code-quality&panel=release-gate&project=shop&gate_candidate=${SHA}&gate_env=staging`);
+  assert.equal(legacyGateLinkSearch('?tab=code-quality&panel=regression'), null, 'the Regression tab itself stays');
+  assert.equal(legacyGateLinkSearch(`?tab=code-quality&panel=release-gate&gate_candidate=${SHA}`), null);
 });

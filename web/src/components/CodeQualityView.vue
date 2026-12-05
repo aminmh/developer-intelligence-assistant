@@ -4,7 +4,7 @@ import {
   AlertCircle, Copy, Flag, ArrowDownRight, ArrowRight, ArrowUpRight, Boxes, Bug, Calendar, ChevronDown, ChevronsUpDown, CircleCheck, Code, Cpu,
   Eye, Files, FileSearch, FlaskConical, Gauge, GitBranch, GitCommitHorizontal, GitCompareArrows, Library, LifeBuoy, ListChecks,
   LoaderCircle, Play, Plug, Radar, RefreshCw, Save, SearchCode, ShieldAlert, SlidersHorizontal, Sparkles, Trash2, TriangleAlert,
-  Waypoints, Wrench, X, Zap, Workflow, BookOpen, Languages, Accessibility, ShieldCheck,
+  Waypoints, Wrench, X, Zap, Workflow, BookOpen, Languages, Accessibility, ShieldCheck, Rocket,
 } from 'lucide-vue-next';
 import ConfirmModal from './ConfirmModal.vue';
 import { toastMessage } from '../composables/useToasts';
@@ -21,6 +21,7 @@ import ExternalAnalyzerSetup from './code-quality/ExternalAnalyzerSetup.vue';
 import { useUrlTab } from '../composables/useUrlTab';
 import { useProjectScope } from '../composables/useProjectScope';
 import type { UploadedFile } from '../types';
+import { openLegacyGateLink } from '../utils/releaseGate';
 import { assessmentRevisions, isWorkingTreeRevision, revisionKey, type ProjectRevision } from '../code-quality/projectRevisions';
 
 const props = defineProps<{ files: UploadedFile[] }>();
@@ -79,11 +80,13 @@ type HistoryRow = Pick<Report, 'report_id' | 'project_id' | 'revision_id' | 'com
 
 const registeredRevisions = ref<ProjectRevision[]>([]);
 const projects = computed(() => assessmentRevisions(props.files, registeredRevisions.value));
-type QualityTab = 'assessment' | 'compare' | 'regression' | 'performance' | 'rules' | 'external';
+type QualityTab = 'assessment' | 'compare' | 'regression' | 'release-gate' | 'performance' | 'rules' | 'external';
 type ReportSection = 'diagnostics' | 'plan' | 'findings';
 // The sections of one report, as tabs under the scores; kept in the URL (?section=) so a reload or a shared link opens the same one.
 const reportSection = useUrlTab<ReportSection>({ values: ['diagnostics', 'plan', 'findings'], fallback: 'findings', queryKey: 'section' });
-const activeTab = useUrlTab<QualityTab>({ values: ['assessment', 'compare', 'regression', 'performance', 'rules', 'external'], fallback: 'assessment' });
+// Gate links posted before the release gate had its own tab named `panel=regression`; open them on the gate tab.
+openLegacyGateLink();
+const activeTab = useUrlTab<QualityTab>({ values: ['assessment', 'compare', 'regression', 'release-gate', 'performance', 'rules', 'external'], fallback: 'assessment' });
 const selectedRevision = ref('');
 // The header switcher picks the project; this page lists that project's revisions.
 const scope = useProjectScope();
@@ -854,7 +857,8 @@ const categoryMeta: Record<CategoryId, { color: string; icon: unknown }> = {
 const qualityTabs = [
   { id: 'assessment' as const, label: 'Assessment', icon: Gauge, domId: 'quality-assessment-tab', panel: 'quality-assessment-panel' },
   { id: 'compare' as const, label: 'Compare', icon: GitCompareArrows, domId: 'quality-compare-tab', panel: 'quality-compare-panel' },
-  { id: 'regression' as const, label: 'Regression', icon: ShieldCheck, domId: 'quality-regression-tab', panel: 'quality-regression-panel' },
+  { id: 'regression' as const, label: 'Regression check', icon: ShieldCheck, domId: 'quality-regression-tab', panel: 'quality-regression-panel' },
+  { id: 'release-gate' as const, label: 'Release gate', icon: Rocket, domId: 'quality-release-gate-tab', panel: 'quality-release-gate-panel' },
   { id: 'performance' as const, label: 'Performance', icon: Zap, domId: 'quality-performance-tab', panel: 'quality-performance-panel' },
   { id: 'rules' as const, label: 'Checks', icon: ListChecks, domId: 'quality-rules-tab', panel: 'quality-rules-panel' },
   { id: 'external' as const, label: 'External analyzers', icon: Plug, domId: 'quality-external-analyzers-tab', panel: 'quality-external-analyzers-panel' },
@@ -1455,7 +1459,9 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
       <div v-else-if="activeTab === 'regression'" id="quality-regression-panel" role="tabpanel" aria-labelledby="quality-regression-tab" class="cq-legacy">
         <RegressionCheck @ask-agent="(prompt: string) => emit('askAgent', prompt)" :project-id="selectedProject?.project_id || ''" :candidate-revision-id="selectedProject?.revision_id || ''"
                          :revisions="projects.filter((item) => item.project_id === selectedProject?.project_id)" />
-        <ReleaseGate class="mt-6" :project-id="selectedProject?.project_id || ''" :candidate-commit="selectedProject?.commit_sha || ''" />
+      </div>
+      <div v-else-if="activeTab === 'release-gate'" id="quality-release-gate-panel" role="tabpanel" aria-labelledby="quality-release-gate-tab" class="cq-legacy">
+        <ReleaseGate :project-id="selectedProject?.project_id || ''" :candidate-commit="selectedProject?.commit_sha || ''" />
       </div>
       <div v-else-if="activeTab === 'performance'" id="quality-performance-panel" role="tabpanel" aria-labelledby="quality-performance-tab" class="cq-legacy">
         <PerformanceSetup :project-id="selectedProject?.project_id || ''" :revision-id="selectedProject?.revision_id || ''" />
