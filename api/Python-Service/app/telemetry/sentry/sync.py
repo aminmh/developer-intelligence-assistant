@@ -45,10 +45,17 @@ def _symbol_collection(project_id: str, revision: dict[str, Any]) -> str:
 
 
 def _derive_checkins(project_id: str, issues: list[dict[str, Any]], store: Any, *,
-                     owner_sub: str | None = None) -> dict[str, int]:
+                     owner_sub: str | None = None, codeowners: Callable[[dict[str, Any]], str | None] | None = None,
+                     ) -> dict[str, int]:
     from checkins.sentry import derive_from_sentry
 
-    return derive_from_sentry(project_id, issues, store, owner_sub=owner_sub)
+    return derive_from_sentry(project_id, issues, store, owner_sub=owner_sub, codeowners=codeowners)
+
+
+def _snapshot_archive(key: str) -> bytes:
+    from index.storage import get_storage
+
+    return get_storage().get_snapshot_archive(key)
 
 
 def _verify_checkins(project_id: str, issues: dict[str, dict[str, Any]], store: Any, *, complete: bool,
@@ -77,6 +84,7 @@ class SyncDeps:
     derive_checkins: Callable[..., dict[str, int]] = _derive_checkins
     verify_checkins: Callable[..., dict[str, int]] = _verify_checkins
     checkin_quiet_hours: float = 72.0
+    archive_loader: Callable[[str], bytes] = _snapshot_archive  # snapshot ZIPs, for CODEOWNERS
 
     def __post_init__(self) -> None:
         if self.runs is None:
@@ -162,8 +170,13 @@ def run_sync(project_id: str, token: str, run_id: str, deps: SyncDeps) -> dict[s
         try:
             known = {i["issue_id"]: i for i in deps.issues.issues(project_id, limit=1000)}
             synced = [issue for issue_id, issue in known.items() if issue_id in stored_ids]
+            from checkins.codeowners import codeowners_resolver
+
             owner_sub = deps.runs.get(run_id).get("owner_sub")
-            result["checkins"] = deps.derive_checkins(project_id, synced, deps.checkins, owner_sub=owner_sub)
+            codeowners = codeowners_resolver(project_id, deps.checkins, registry=deps.registry,
+                                             archive_loader=deps.archive_loader)
+            result["checkins"] = deps.derive_checkins(project_id, synced, deps.checkins, owner_sub=owner_sub,
+                                                      codeowners=codeowners)
             complete = error_code is None and bool(client.listing_complete)
             result["verification"] = deps.verify_checkins(project_id, known, deps.checkins, complete=complete,
                                                            quiet_hours=deps.checkin_quiet_hours)

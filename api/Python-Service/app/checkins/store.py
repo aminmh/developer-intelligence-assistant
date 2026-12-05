@@ -79,6 +79,9 @@ class CheckInStore:
             db.execute("CREATE INDEX IF NOT EXISTS check_in_activity_item ON check_in_activity(check_in_id, id)")
             db.execute("""CREATE TABLE IF NOT EXISTS check_in_projects (
                 project_id TEXT PRIMARY KEY, default_owner_sub TEXT, updated_at TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS check_in_owner_map (
+                project_id TEXT NOT NULL, handle TEXT NOT NULL, owner_sub TEXT NOT NULL, updated_at TEXT NOT NULL,
+                PRIMARY KEY (project_id, handle))""")
             db.execute("""CREATE TABLE IF NOT EXISTS check_in_analyses (
                 check_in_id TEXT PRIMARY KEY, result_json TEXT NOT NULL, model TEXT NOT NULL, provider TEXT NOT NULL,
                 created_at TEXT NOT NULL, rating TEXT, rated_by TEXT, rated_at TEXT)""")
@@ -209,6 +212,32 @@ class CheckInStore:
             db.execute("INSERT INTO check_in_projects (project_id, default_owner_sub, updated_at) VALUES (?, ?, ?) "
                        "ON CONFLICT(project_id) DO UPDATE SET default_owner_sub=excluded.default_owner_sub, "
                        "updated_at=excluded.updated_at", (project_id, owner_sub or None, now_iso()))
+
+    # ---- CODEOWNERS owner map (.archcore/check-in-calendar/check-in-rules.spec.md clause 12) ----------------------------
+
+    def owner_map(self, project_id: str) -> dict[str, str]:
+        """CODEOWNERS handle or email (lowercased) -> project member subject."""
+        with self._connect() as db:
+            rows = db.execute("SELECT handle, owner_sub FROM check_in_owner_map WHERE project_id=? ORDER BY handle",
+                              (project_id,)).fetchall()
+        return {row["handle"]: row["owner_sub"] for row in rows}
+
+    def set_owner_map(self, project_id: str, entries: dict[str, str]) -> dict[str, str]:
+        """Replace the project's owner map."""
+        if len(entries) > 500:
+            raise ValueError("An owner map holds at most 500 entries.")
+        cleaned = {}
+        for handle, owner_sub in entries.items():
+            if (not isinstance(handle, str) or not isinstance(owner_sub, str) or not 0 < len(handle.strip()) <= 255
+                    or not 0 < len(owner_sub) <= 255 or any(c.isspace() for c in handle.strip())):
+                raise ValueError("Each owner-map entry maps one CODEOWNERS handle or email to a member id.")
+            cleaned[handle.strip().lower()] = owner_sub
+        now = now_iso()
+        with self._connect() as db:
+            db.execute("DELETE FROM check_in_owner_map WHERE project_id=?", (project_id,))
+            db.executemany("INSERT INTO check_in_owner_map (project_id, handle, owner_sub, updated_at) VALUES (?, ?, ?, ?)",
+                           [(project_id, handle, owner_sub, now) for handle, owner_sub in cleaned.items()])
+        return self.owner_map(project_id)
 
     # ---- AI root cause (.archcore/check-in-calendar/check-in-root-cause.spec.md clauses 7 and 9) -----------------------
 
