@@ -176,3 +176,30 @@ export function createGitHubCheckinPoller(options: GitHubCheckinPollerOptions) {
   }
   return { pollOnce };
 }
+
+// ---- webhooks (spec 12) ------------------------------------------------------------------------------------------------
+
+export const CHECKIN_WEBHOOK_EVENTS = new Set(['workflow_run', 'pull_request', 'dependabot_alert']);
+const ALERT_GONE = new Set(['fixed', 'dismissed', 'auto_dismissed']);
+
+/** The source events one verified GitHub delivery reports for a source tracking ``branch``; [] when it says nothing. */
+export function mapWebhookEvent(event: string, payload: any, branch: string): SourceEvent[] {
+  if (event === 'workflow_run' && payload?.action === 'completed') {
+    return mapWorkflowRuns(payload.workflow_run ? [payload.workflow_run] : [], branch);
+  }
+  if (event === 'pull_request' && payload?.action === 'closed' && Number.isInteger(payload.number)) {
+    const pull = payload.pull_request ?? {};
+    return [{ source: 'github', type: 'stale_pull_request', key: `pr:${payload.number}`, state: 'recovered',
+      title: `PR #${payload.number} “${text(pull.title, 160)}” was ${pull.merged ? 'merged' : 'closed'}`,
+      url: text(pull.html_url, 1024) || undefined, details: {} }];
+  }
+  if (event === 'dependabot_alert' && Number.isInteger(payload?.alert?.number)) {
+    if (['created', 'reopened', 'reintroduced'].includes(payload.action)) return mapDependabotAlerts([{ ...payload.alert, state: 'open' }]);
+    if (ALERT_GONE.has(payload.action)) {
+      return [{ source: 'github', type: 'dependabot_alert', key: `dependabot:${payload.alert.number}`, state: 'recovered',
+        title: `Dependabot alert #${payload.alert.number} ${String(payload.action).replace('_', ' ')}`,
+        url: text(payload.alert.html_url, 1024) || undefined, details: {} }];
+    }
+  }
+  return [];
+}

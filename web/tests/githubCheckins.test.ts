@@ -115,3 +115,72 @@ test('a full first page is never treated as complete', async () => {
   assert.deepEqual(posted.complete_types, ['dependabot_alert']);
   assert.equal(posted.events.length, 100);
 });
+
+// ---- webhooks (spec 12; plan T34) ---------------------------------------------------------------------------------
+import { createHmac } from 'node:crypto';
+import { registerCodeQualityRoutes } from '../src/server/codeQualityRoutes';
+
+const WEBHOOK_SECRET = 's'.repeat(40);
+
+async function deliver(event: string, payload: unknown, sign = true) {
+  const handlers = new Map<string, (...args: any[]) => Promise<unknown>>();
+  const app = Object.fromEntries(['get', 'post', 'put', 'delete', 'patch'].map((method) => [method,
+    (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`${method.toUpperCase()} ${path}`, handler)]));
+  registerCodeQualityRoutes(app as any, { apiUrl: 'http://python-api', internalSecret: 'x'.repeat(40), helperUrl: 'http://127.0.0.1:47831',
+    webOrigin: 'http://localhost:3000', getUser: () => ({ sub: 'alice' }), canAccessProject: () => true, gitReconcileIntervalMs: 0 } as any);
+  const raw = Buffer.from(JSON.stringify(payload));
+  const signature = sign ? `sha256=${createHmac('sha256', WEBHOOK_SECRET).update(raw).digest('hex')}` : 'sha256=bad';
+  const posted: any[] = [];
+  const original = globalThis.fetch;
+  const previousSecret = process.env.CODE_QUALITY_GITHUB_WEBHOOK_SECRET;
+  process.env.CODE_QUALITY_GITHUB_WEBHOOK_SECRET = WEBHOOK_SECRET;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('/telemetry/git/webhook-target?')) {
+      return reply({ project_id: 'pizza', user_id: 'alice', repository: 'acme/pizza', branch: 'main', credential_id: 'cred-1' });
+    }
+    if (url.endsWith('/checkins/projects/pizza/events')) { posted.push(JSON.parse(String(init?.body))); return reply({ counts: {} }); }
+    throw new Error(`Unexpected request ${url}`);
+  }) as typeof fetch;
+  const res = { statusCode: 200, body: undefined as any,
+    status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return this; } };
+  try {
+    await handlers.get('POST /api/code-quality/github/webhook')!({ body: {}, rawBody: raw, header: (name: string) =>
+      ({ 'x-hub-signature-256': signature, 'x-github-event': event } as Record<string, string>)[name.toLowerCase()] }, res);
+  } finally {
+    globalThis.fetch = original;
+    if (previousSecret === undefined) delete process.env.CODE_QUALITY_GITHUB_WEBHOOK_SECRET;
+    else process.env.CODE_QUALITY_GITHUB_WEBHOOK_SECRET = previousSecret;
+  }
+  return { res, posted };
+}
+
+const repository = { full_name: 'acme/pizza' };
+
+test('forwards verified GitHub webhook events', async () => {
+  const failed = await deliver('workflow_run', { action: 'completed', repository,
+    workflow_run: run(12, 10, 'CI', 'failure', '2026-12-05T12:00:00Z') });
+  assert.equal(failed.res.statusCode, 202);
+  assert.deepEqual(failed.posted.map((b) => [b.source, b.events.map((e: any) => [e.key, e.state]), b.complete_types]),
+    [['github', [['workflow:10:main', 'active']], []]]);
+  const merged = await deliver('pull_request', { action: 'closed', number: 5, repository,
+    pull_request: { number: 5, title: 'Add coupons', html_url: 'https://github.com/acme/pizza/pull/5', merged: true } });
+  assert.deepEqual(merged.posted[0].events.map((e: any) => [e.key, e.type, e.state]), [['pr:5', 'stale_pull_request', 'recovered']]);
+  const fixed = await deliver('dependabot_alert', { action: 'fixed', repository, alert: { number: 3, state: 'fixed',
+    dependency: { package: { name: 'lodash', ecosystem: 'npm' } }, security_advisory: { severity: 'high', summary: 'x' } } });
+  assert.deepEqual(fixed.posted[0].events.map((e: any) => [e.key, e.state]), [['dependabot:3', 'recovered']]);
+  const created = await deliver('dependabot_alert', { action: 'created', repository, alert: { number: 4, state: 'open',
+    dependency: { package: { name: 'axios', ecosystem: 'npm' } }, security_advisory: { severity: 'critical', summary: 'SSRF' } } });
+  assert.deepEqual(created.posted[0].events.map((e: any) => [e.key, e.state, e.severity]), [['dependabot:4', 'active', 'critical']]);
+});
+
+test('ignores other branches, unhandled actions and unsigned deliveries', async () => {
+  const otherBranch = await deliver('workflow_run', { action: 'completed', repository,
+    workflow_run: run(13, 10, 'CI', 'failure', '2026-12-05T12:00:00Z', 'feature/x') });
+  assert.deepEqual([otherBranch.res.statusCode, otherBranch.posted.length], [202, 0]);
+  const opened = await deliver('pull_request', { action: 'opened', number: 6, repository, pull_request: { number: 6 } });
+  assert.deepEqual([opened.res.statusCode, opened.posted.length], [202, 0]);
+  const unsigned = await deliver('workflow_run', { action: 'completed', repository,
+    workflow_run: run(14, 10, 'CI', 'failure', '2026-12-05T12:00:00Z') }, false);
+  assert.deepEqual([unsigned.res.statusCode, unsigned.posted.length], [401, 0]);
+});
