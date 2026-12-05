@@ -1,5 +1,6 @@
 import type { Express } from 'express';
 import { timingSafeEqual } from 'node:crypto';
+import { deployEventFromGitLab, forwardDeployEvent } from './releaseStatusPublisher';
 
 /**
  * GitLab push webhook: a verified push makes Developer Assistant fetch the branch head and index it, so API
@@ -41,8 +42,18 @@ export function registerGitLabWebhook(app: Express, deps: GitWebhookDependencies
     if (!sameSecret(req.header('x-gitlab-token') || '', secret)) {
       return res.status(401).json({ detail: 'GitLab webhook verification failed.' });
     }
-    if (req.header('x-gitlab-event') !== 'Push Hook') return res.status(202).json({ accepted: true, ignored: true });
     const payload = (req.body && typeof req.body === 'object') ? req.body as any : {};
+    if (req.header('x-gitlab-event') === 'Deployment Hook') {
+      // A successful deploy records the environment's release baseline (release-gate-automation spec clause 6).
+      const event = deployEventFromGitLab(payload);
+      if (!event) return res.status(202).json({ accepted: true, ignored: true });
+      try {
+        const forwarded = await forwardDeployEvent(deps.apiUrl, deps.internalSecret, event);
+        return res.status(forwarded.status).json(forwarded.status === 202 ? { accepted: true, ...(forwarded.body as object) }
+          : { detail: 'The release baseline could not be recorded.' });
+      } catch { return res.status(503).json({ detail: 'The release baseline could not be recorded.' }); }
+    }
+    if (req.header('x-gitlab-event') !== 'Push Hook') return res.status(202).json({ accepted: true, ignored: true });
     const repository = payload.project?.web_url;
     const ref = payload.ref;
     const deleted = /^0+$/.test(String(payload.after || ''));

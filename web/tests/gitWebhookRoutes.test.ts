@@ -9,8 +9,17 @@ const SECRET = 's'.repeat(32);
 async function harness(branch = 'release.5.6.0', syncOk = true) {
   const synced: Array<{ target: GitTarget; pushedBy?: string }> = [];
   const lookups: string[] = [];
+  const deploys: unknown[] = [];
   const api = http.createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://api');
+    if (url.pathname === '/release/deploy-events') {
+      assert.equal(req.headers['x-internal-secret'], 'internal');
+      let raw = '';
+      req.on('data', (chunk) => { raw += chunk; });
+      req.on('end', () => { deploys.push(JSON.parse(raw)); res.writeHead(201, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ recorded: true })); });
+      return;
+    }
     lookups.push(url.searchParams.get('repository') || '');
     assert.equal(req.headers['x-internal-secret'], 'internal');
     if (url.searchParams.get('repository') !== 'https://gitlab.example.test/skiplanner/skiplanner-api') {
@@ -33,7 +42,7 @@ async function harness(branch = 'release.5.6.0', syncOk = true) {
     method: 'POST', body: JSON.stringify(body),
     headers: { 'Content-Type': 'application/json', 'X-Gitlab-Token': SECRET, 'X-Gitlab-Event': 'Push Hook', ...headers },
   });
-  return { synced, lookups, send, close: () => { server.close(); api.close(); } };
+  return { synced, lookups, deploys, send, close: () => { server.close(); api.close(); } };
 }
 
 const PUSH = { ref: 'refs/heads/release.5.6.0', after: 'a'.repeat(40), user_name: 'Sara',
@@ -84,4 +93,24 @@ test('a failed sync is reported and an unconfigured secret disables the route', 
       method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json', 'X-Gitlab-Token': 'short' } });
     assert.equal(res.status, 503);
   } finally { server.close(); }
+});
+
+test('a successful GitLab deployment records the release baseline; other deployments are ignored', async () => {
+  const h = await harness();
+  const sha = 'c'.repeat(40);
+  const deployment = { object_kind: 'deployment', status: 'success', environment: 'production', short_sha: sha.slice(0, 8),
+    commit_url: `https://gitlab.example.test/skiplanner/skiplanner-api/-/commit/${sha}`,
+    project: { web_url: 'https://gitlab.example.test/skiplanner/skiplanner-api' } };
+  try {
+    const res = await h.send(deployment, { 'X-Gitlab-Event': 'Deployment Hook' });
+    assert.equal(res.status, 202);
+    assert.deepEqual(await res.json(), { accepted: true, recorded: true });
+    assert.deepEqual(h.deploys, [{ repository: 'https://gitlab.example.test/skiplanner/skiplanner-api',
+      environment: 'production', commit_sha: sha }]);
+    const running = await h.send({ ...deployment, status: 'running' }, { 'X-Gitlab-Event': 'Deployment Hook' });
+    assert.deepEqual(await running.json(), { accepted: true, ignored: true });
+    assert.equal((await h.send(deployment, { 'X-Gitlab-Event': 'Deployment Hook', 'X-Gitlab-Token': 'x'.repeat(32) })).status, 401);
+    assert.equal(h.deploys.length, 1);
+    assert.deepEqual(h.synced, [], 'a deployment never syncs the branch');
+  } finally { h.close(); }
 });
