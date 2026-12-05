@@ -1,0 +1,194 @@
+<script setup lang="ts">
+// A project's check-in rules: ordered YAML, tried against recent data, saved as a whole (plan T27).
+// Contract: .archcore/check-in-calendar/check-in-rules.spec.md — the first enabled rule that matches wins.
+import { AlertTriangle, ArrowDown, ArrowUp, FlaskConical, Plus, Save, Trash2, X } from 'lucide-vue-next';
+import { computed, ref, watch } from 'vue';
+import { makeRequest } from '../../ui/makeRequest';
+
+const props = defineProps<{ projectId: string }>();
+const emit = defineEmits<{ (event: 'close'): void }>();
+
+type Rule = { id: string; name: string; enabled: boolean; when: { event: string }; yaml: string; version: number; is_default: boolean };
+type DryRun = { checked: number; matches: Array<Record<string, any>>; current_revision?: string | null; baseline_revision?: string | null };
+
+const TEMPLATES: Record<string, string> = {
+  new_issue: 'id: new-rule\nname: New rule\nenabled: true\nwhen:\n  event: new_issue\n  environments: [production]\nthen:\n  severity: from_count\n  assign: [codeowners, project_owner, sync_owner]\nverify:\n  quiet_hours: 72\n',
+  issue_regression: 'id: regression-rule\nname: Regression rule\nenabled: true\nwhen:\n  event: issue_regression\nthen:\n  severity: high\n  assign: [codeowners, project_owner, sync_owner]\nverify:\n  quiet_hours: 72\n',
+  route_p95_regression: 'id: slow-routes\nname: Slow routes\nenabled: true\nwhen:\n  event: route_p95_regression\n  min_increase_pct: 15\nthen:\n  severity: medium\n  due_days: 7\n  assign: [project_owner]\nverify:\n  quiet_hours: 72\n',
+};
+const EVENT_LABELS: Record<string, string> = {
+  new_issue: 'New Sentry issue', issue_regression: 'Sentry regression', route_p95_regression: 'Route p95 regression',
+};
+
+const rules = ref<Rule[]>([]);
+const drafts = ref<string[]>([]);
+const saved = ref<string[]>([]);
+const selected = ref(0);
+const loading = ref(false);
+const saving = ref(false);
+const trying = ref(false);
+const error = ref('');
+const notice = ref('');
+const dryRun = ref<DryRun | null>(null);
+
+const base = computed(() => `/api/runtime/projects/${encodeURIComponent(props.projectId)}/checkins`);
+const usingTemplates = computed(() => rules.value.length > 0 && rules.value.every((rule) => rule.is_default));
+const dirty = computed(() => JSON.stringify(drafts.value) !== JSON.stringify(saved.value));
+/** What the list shows for each draft, read from its YAML text without a parser. */
+const summaries = computed(() => drafts.value.map((text) => ({
+  id: /^id:\s*(.+)$/m.exec(text)?.[1]?.trim() || '(no id)',
+  name: /^name:\s*(.+)$/m.exec(text)?.[1]?.trim() || '',
+  enabled: !/^enabled:\s*false\s*$/m.test(text),
+  event: EVENT_LABELS[/event:\s*([a-z_0-9]+)/.exec(text)?.[1] || ''] || 'Unknown event',
+})));
+
+const detailOf = (data: any, fallback: string) => (typeof data?.detail === 'string' ? data.detail : fallback);
+
+const load = async () => {
+  loading.value = true; error.value = ''; notice.value = ''; dryRun.value = null;
+  try {
+    const response = await makeRequest(`${base.value}/rules`);
+    const data = await response.json().catch(() => ({})) as { rules?: Rule[] };
+    if (!response.ok) { error.value = detailOf(data, 'Rules are unavailable.'); return; }
+    rules.value = data.rules ?? [];
+    drafts.value = rules.value.map((rule) => rule.yaml);
+    saved.value = [...drafts.value];
+    selected.value = 0;
+  } catch { error.value = 'Rules are unavailable.'; }
+  finally { loading.value = false; }
+};
+
+const select = (index: number) => { selected.value = index; dryRun.value = null; };
+const move = (index: number, delta: number) => {
+  const target = index + delta;
+  if (target < 0 || target >= drafts.value.length) return;
+  const next = [...drafts.value];
+  [next[index], next[target]] = [next[target], next[index]];
+  drafts.value = next;
+  if (selected.value === index) selected.value = target;
+  else if (selected.value === target) selected.value = index;
+};
+const setEnabled = (index: number, enabled: boolean) => {
+  const text = drafts.value[index];
+  const line = `enabled: ${enabled}`;
+  const next = /^enabled:.*$/m.test(text) ? text.replace(/^enabled:.*$/m, line)
+    : /^name:.*$/m.test(text) ? text.replace(/^(name:.*)$/m, `$1\n${line}`) : `${line}\n${text}`;
+  drafts.value = drafts.value.map((value, position) => (position === index ? next : value));
+};
+const addRule = (event: string) => {
+  drafts.value = [...drafts.value, TEMPLATES[event] ?? TEMPLATES.new_issue];
+  select(drafts.value.length - 1);
+};
+const removeRule = (index: number) => {
+  drafts.value = drafts.value.filter((_, position) => position !== index);
+  select(Math.max(0, Math.min(selected.value, drafts.value.length - 1)));
+};
+
+const tryRule = async (index: number) => {
+  trying.value = true; error.value = ''; dryRun.value = null;
+  try {
+    const response = await makeRequest(`${base.value}/rules/dry-run`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rule: drafts.value[index] }) });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) { error.value = detailOf(data, 'The rule could not be tried.'); return; }
+    dryRun.value = data as DryRun;
+  } catch { error.value = 'The rule could not be tried.'; }
+  finally { trying.value = false; }
+};
+
+const save = async () => {
+  saving.value = true; error.value = ''; notice.value = '';
+  try {
+    const response = await makeRequest(`${base.value}/rules`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rules: drafts.value }) });
+    const data = await response.json().catch(() => ({})) as { rules?: Rule[] };
+    if (!response.ok || !data.rules) { error.value = detailOf(data, 'The rules could not be saved.'); return; }
+    rules.value = data.rules;
+    drafts.value = data.rules.map((rule) => rule.yaml);
+    saved.value = [...drafts.value];
+    notice.value = 'Saved. Rules apply from the next Sentry sync; existing check-ins keep the rule version that opened them.';
+  } catch { error.value = 'The rules could not be saved.'; }
+  finally { saving.value = false; }
+};
+
+watch(() => props.projectId, () => void load(), { immediate: true });
+</script>
+
+<template>
+  <section class="cr-panel" aria-labelledby="cr-title">
+    <div class="cr-head">
+      <h3 id="cr-title" class="cr-title">Check-in rules</h3>
+      <span v-if="usingTemplates" class="rt-tag">default templates</span>
+      <span class="rt-hint rt-m0 rt-push">The first enabled rule that matches decides; order matters.</span>
+      <button type="button" class="rt-btn rt-btn-sm" aria-label="Close rules" @click="emit('close')"><X aria-hidden="true" /></button>
+    </div>
+    <p v-if="error" class="rt-note" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span>{{ error }}</span></p>
+    <p v-if="notice" class="rt-note" data-tone="ok" role="status"><span>{{ notice }}</span></p>
+    <p v-if="loading" class="rt-hint">Loading rules…</p>
+
+    <div v-else class="cr-body">
+      <ol class="cr-list" aria-label="Rules in order">
+        <li v-for="(rule, index) in summaries" :key="index" :aria-current="selected === index ? 'true' : undefined">
+          <button type="button" class="cr-pick" @click="select(index)">
+            <span class="cr-name">{{ rule.name || rule.id }}</span>
+            <span class="rt-hint rt-m0">{{ rule.event }}<span v-if="!rule.enabled"> · off</span></span>
+          </button>
+          <span class="cr-tools">
+            <label class="cr-switch"><input type="checkbox" :checked="rule.enabled" :aria-label="`Enable ${rule.name || rule.id}`"
+              @change="setEnabled(index, ($event.target as HTMLInputElement).checked)" />On</label>
+            <button type="button" class="rt-btn rt-btn-sm" :disabled="index === 0" :aria-label="`Move ${rule.id} up`" @click="move(index, -1)"><ArrowUp aria-hidden="true" /></button>
+            <button type="button" class="rt-btn rt-btn-sm" :disabled="index === summaries.length - 1" :aria-label="`Move ${rule.id} down`" @click="move(index, 1)"><ArrowDown aria-hidden="true" /></button>
+            <button type="button" class="rt-btn rt-btn-sm" data-variant="danger" :aria-label="`Remove ${rule.id}`" @click="removeRule(index)"><Trash2 aria-hidden="true" /></button>
+          </span>
+        </li>
+      </ol>
+      <div class="rt-actions">
+        <span class="rt-hint rt-m0">Add:</span>
+        <button v-for="(label, event) in EVENT_LABELS" :key="event" type="button" class="rt-btn rt-btn-sm" @click="addRule(event)"><Plus aria-hidden="true" />{{ label }}</button>
+      </div>
+
+      <template v-if="drafts.length">
+        <label class="cr-editor">YAML of “{{ summaries[selected]?.name || summaries[selected]?.id }}”
+          <textarea v-model="drafts[selected]" rows="14" spellcheck="false" autocomplete="off"></textarea>
+        </label>
+        <div class="rt-actions">
+          <button type="button" class="rt-btn rt-btn-sm" :disabled="trying" @click="tryRule(selected)"><FlaskConical aria-hidden="true" />{{ trying ? 'Trying…' : 'Try on recent data' }}</button>
+          <button type="button" class="rt-btn rt-btn-sm" data-variant="primary" :disabled="saving || !dirty" @click="save"><Save aria-hidden="true" />Save rules</button>
+          <span v-if="dirty" class="rt-hint rt-m0">Unsaved changes</span>
+        </div>
+        <div v-if="dryRun" class="cr-dry" aria-live="polite">
+          <p class="rt-hint rt-m0">
+            {{ dryRun.matches.length }} of {{ dryRun.checked }} {{ dryRun.current_revision !== undefined ? 'routes' : 'issues seen in the last 7 days' }} would open or reopen a check-in. Nothing was created.
+          </p>
+          <ul v-if="dryRun.matches.length" class="cr-matches">
+            <li v-for="(match, index) in dryRun.matches.slice(0, 20)" :key="index">
+              <b>{{ match.action }}</b>
+              <span v-if="match.route_id"> {{ match.method }} {{ match.route }} — p95 {{ match.baseline_p95_ms }} → {{ match.current_p95_ms }} ms (+{{ match.increase_pct }}%)</span>
+              <span v-else> {{ match.exception_type }} (issue {{ match.issue_id }}, {{ match.count }} events, {{ match.environment || 'no environment' }})</span>
+            </li>
+          </ul>
+        </div>
+      </template>
+      <p v-else class="rt-hint">No rules: Sentry issues and route changes open no check-ins for this project.</p>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.cr-panel { margin-top: .75rem; padding: .75rem; border: 1px solid var(--shell-line); border-radius: .6rem; display: grid; gap: .6rem; }
+.cr-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.cr-title { margin: 0; font-size: .95rem; }
+.cr-body { display: grid; gap: .6rem; }
+.cr-list { margin: 0; padding: 0; list-style: none; display: grid; gap: .35rem; }
+.cr-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; padding: .35rem .5rem; border: 1px solid var(--shell-line); border-radius: .5rem; }
+.cr-list li[aria-current="true"] { border-color: currentColor; }
+.cr-pick { display: grid; gap: .1rem; background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; min-width: 0; }
+.cr-name { font-size: .82rem; font-weight: 600; overflow-wrap: anywhere; }
+.cr-tools { display: flex; align-items: center; gap: .25rem; }
+.cr-switch { display: flex; align-items: center; gap: .25rem; font-size: .78rem; }
+.cr-editor { display: grid; gap: .3rem; font-size: .8rem; font-weight: 600; }
+.cr-editor textarea { width: 100%; min-width: 0; box-sizing: border-box; padding: .5rem; border: 1px solid var(--shell-line); border-radius: .5rem; background: transparent; color: inherit; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8rem; font-weight: 400; }
+.cr-dry { padding: .5rem; border: 1px dashed var(--shell-line); border-radius: .5rem; }
+.cr-matches { margin: .3rem 0 0; padding-left: 1rem; font-size: .8rem; display: grid; gap: .2rem; }
+.cr-panel svg { width: 1rem; height: 1rem; }
+</style>

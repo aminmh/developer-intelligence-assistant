@@ -209,3 +209,76 @@ test('detail offers analysis only for Sentry check-ins', async () => {
   assert.equal(view.state.canAnalyze.value, false);
   assert.equal(view.state.activityText({ actor: 'alice', action: 'analyzed', to_status: null }), 'alice asked for an AI analysis');
 });
+
+// ---- Rules panel (plan T27-T28; .archcore/check-in-calendar/check-in-rules.spec.md) ----------------------------------
+const RULE_A = 'id: new-sentry-issue\nname: New Sentry issue\nenabled: true\nwhen:\n  event: new_issue\n';
+const RULE_B = 'id: slow\nname: Slow routes\nwhen: {event: route_p95_regression, min_increase_pct: 15}\n';
+const RULES = [
+  { id: 'new-sentry-issue', name: 'New Sentry issue', enabled: true, when: { event: 'new_issue' }, yaml: RULE_A, version: 0, is_default: true },
+  { id: 'slow', name: 'Slow routes', enabled: true, when: { event: 'route_p95_regression' }, yaml: RULE_B, version: 2, is_default: false },
+];
+
+function rulesView(respond: (method: string, url: string, body: any) => Response) {
+  const sent: { method: string; url: string; body?: any }[] = [];
+  const view = mountSetup('CheckInRules.vue', { projectId: 'pizza' }, ({ url, init }) => {
+    const method = init?.method || 'GET';
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    sent.push({ method, url, body });
+    return respond(method, url, body);
+  });
+  return { ...view, sent };
+}
+
+test('rules panel dry-runs and saves the edited list', async () => {
+  let refuse = true;
+  const view = rulesView((method, url, body) => {
+    if (url.endsWith('/rules/dry-run')) return reply({ checked: 3, matches: [{ issue_id: '42', action: 'create' }], rule: { id: 'x' } });
+    if (url.endsWith('/rules') && method === 'PUT') {
+      return refuse ? reply({ detail: 'when.event must be one of new_issue, issue_regression, route_p95_regression; got \'nope\'.' }, 400)
+        : reply({ rules: body.rules.map((yaml: string, index: number) => ({ ...RULES[index % 2], yaml })) });
+    }
+    if (url.endsWith('/rules')) return reply({ rules: RULES });
+    if (url.endsWith('/owner-map')) return reply({ owner_map: {} });
+    return reply({ members: [] });
+  });
+  await view.settle();
+  assert.deepEqual(Array.from(view.state.drafts.value), [RULE_A, RULE_B]);
+  assert.equal(view.state.usingTemplates.value, false, 'one saved rule means the project has its own list');
+  view.state.selected.value = 0;
+  view.state.drafts.value[0] = RULE_A.replace('new_issue', 'nope');
+  assert.equal(view.state.dirty.value, true);
+  await view.state.tryRule(0); await view.settle();
+  assert.deepEqual(view.sent.find((s) => s.url.endsWith('/dry-run'))!.body, { rule: RULE_A.replace('new_issue', 'nope') });
+  assert.equal(view.state.dryRun.value.matches.length, 1);
+  view.state.move(1, -1);
+  assert.deepEqual(Array.from(view.state.drafts.value).map((t: string) => t.split('\n')[0]), ['id: slow', 'id: new-sentry-issue']);
+  view.state.setEnabled(0, false);
+  assert.match(view.state.drafts.value[0], /^enabled: false$/m);
+  view.state.setEnabled(1, false);
+  assert.match(view.state.drafts.value[1], /^enabled: false$/m);
+  assert.doesNotMatch(view.state.drafts.value[1], /enabled: true/);
+  await view.state.save(); await view.settle();
+  assert.match(view.state.error.value, /nope/);
+  assert.equal(view.state.dirty.value, true, 'a refused save keeps the edits');
+  refuse = false;
+  view.state.drafts.value[1] = RULE_A;
+  await view.state.save(); await view.settle();
+  const saved = view.sent.filter((s) => s.method === 'PUT' && s.url.endsWith('/rules')).at(-1)!;
+  assert.deepEqual(saved.body.rules.map((t: string) => t.split('\n')[0]), ['id: slow', 'id: new-sentry-issue']);
+  assert.equal(view.state.error.value, '');
+  assert.equal(view.state.dirty.value, false);
+});
+
+test('rules panel adds from a template and removes rules', async () => {
+  const view = rulesView((_method, url) => url.endsWith('/rules') ? reply({ rules: RULES.map((r) => ({ ...r, is_default: true })) })
+    : url.endsWith('/owner-map') ? reply({ owner_map: {} }) : reply({ members: [] }));
+  await view.settle();
+  assert.equal(view.state.usingTemplates.value, true);
+  view.state.addRule('issue_regression');
+  assert.equal(view.state.drafts.value.length, 3);
+  assert.match(view.state.drafts.value[2], /event: issue_regression/);
+  assert.equal(view.state.selected.value, 2);
+  view.state.removeRule(0);
+  assert.equal(view.state.drafts.value.length, 2);
+  assert.equal(view.state.selected.value, 1);
+});

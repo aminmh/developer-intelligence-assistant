@@ -1,11 +1,12 @@
 <script setup lang="ts">
 // A project's check-ins as a week calendar and an agenda list (plan T9).
 // Contract: .archcore/check-in-calendar/check-in-lifecycle.spec.md; day arithmetic in ./calendar.ts.
-import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, List, RefreshCw } from 'lucide-vue-next';
+import { AlertTriangle, CalendarDays, ChevronLeft, ChevronRight, List, RefreshCw, SlidersHorizontal } from 'lucide-vue-next';
 import { computed, ref, watch } from 'vue';
 import { makeRequest } from '../../ui/makeRequest';
 import { agenda, groupWeek, isOverdue, type CheckInItem } from './calendar';
 import CheckInDetail from './CheckInDetail.vue';
+import CheckInRules from './CheckInRules.vue';
 
 const props = defineProps<{ projectId: string; now?: string }>();
 
@@ -28,6 +29,7 @@ const statusFilter = ref<StatusFilter>('active');
 const mineOnly = ref(false);
 const weekOffset = ref(0);
 const selectedId = ref('');
+const showRules = ref(false);
 
 const now = computed(() => (props.now ? new Date(props.now) : new Date()));
 const anchor = computed(() => new Date(now.value.getTime() + weekOffset.value * 7 * DAY_MS));
@@ -73,7 +75,7 @@ const replace = (updated: CheckIn) => {
   checkIns.value = checkIns.value.map((item) => (item.id === updated.id ? { ...item, ...updated } : item));
 };
 
-watch(() => props.projectId, () => { selectedId.value = ''; weekOffset.value = 0; void load(); }, { immediate: true });
+watch(() => props.projectId, () => { selectedId.value = ''; showRules.value = false; weekOffset.value = 0; void load(); }, { immediate: true });
 watch(mineOnly, () => void load());
 </script>
 
@@ -104,7 +106,8 @@ watch(mineOnly, () => void load());
         </select>
       </label>
       <label class="ci-check"><input v-model="mineOnly" type="checkbox" />Mine only</label>
-      <button type="button" class="rt-btn rt-btn-sm rt-push" :disabled="loading" @click="load"><RefreshCw :class="{ 'rt-spin': loading }" aria-hidden="true" />Refresh</button>
+      <button type="button" class="rt-btn rt-btn-sm rt-push" :aria-pressed="showRules" @click="showRules = !showRules"><SlidersHorizontal aria-hidden="true" />Rules</button>
+      <button type="button" class="rt-btn rt-btn-sm" :disabled="loading" @click="load"><RefreshCw :class="{ 'rt-spin': loading }" aria-hidden="true" />Refresh</button>
     </div>
 
     <p v-if="error" class="rt-note" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span>{{ error }}</span></p>
@@ -149,6 +152,8 @@ watch(mineOnly, () => void load());
         </tbody>
       </table>
     </div>
+
+    <CheckInRules v-if="showRules" :project-id="projectId" @close="showRules = false" />
 
     <CheckInDetail v-if="selectedId" :key="selectedId" :project-id="projectId" :check-in-id="selectedId" :now="$props.now"
       @updated="replace" @close="selectedId = ''" />
