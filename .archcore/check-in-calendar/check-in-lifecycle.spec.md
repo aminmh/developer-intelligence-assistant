@@ -48,12 +48,12 @@ Dismiss reasons: `noise`, `duplicate`, `wont_fix`, `not_mine`, `other`.
 6. WHEN a check-in moves to `dismissed`, the store MUST require one of the listed dismiss reasons.
 7. WHEN a check-in moves to `snoozed`, the store MUST require a return date in the future.
 8. WHEN a status or owner changes, the store MUST append one activity entry naming the actor.
-9. WHEN a Sentry sync succeeds, the derivation MUST create a check-in fingerprinted `sentry:<issue id>` for each stored issue without one.
+9. WHEN a Sentry sync succeeds, the derivation MUST fingerprint each check-in it creates `sentry:<issue id>`; which issues qualify follows @.archcore/check-in-calendar/check-in-rules.spec.md.
 10. WHEN a Sentry sync succeeds, the derivation MUST refresh existing check-ins' evidence from the stored issue summary, never an event payload.
 11. WHEN an issue was last seen after its resolved check-in's resolution, the derivation MUST reopen it with reason `new_events`.
 12. WHILE a check-in is dismissed, the derivation MUST leave its status unchanged.
-13. WHEN creating a check-in, the derivation MUST assign the project default owner, else the sync's starting user unless it starts with `system:`.
-14. WHEN creating a check-in, the derivation MUST set severity and due date from the severity table.
+13. WHEN an assignment source yields a subject starting with `system:`, the derivation MUST skip that source.
+14. WHEN a rule sets no severity or due date, the derivation MUST take them from the severity table.
 15. WHEN a Sentry sync succeeds, the verifier MUST reopen awaiting check-ins whose issue was seen after the done time, with reason `verification_failed`.
 16. WHEN a sync read the complete listing and the quiet window passed since the done time, the verifier MUST resolve the check-in with reason `quiet_window`.
 17. The check-in API MUST NOT accept `resolved` as a requested status.

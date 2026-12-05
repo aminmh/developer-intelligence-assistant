@@ -137,22 +137,68 @@ Contract: @.archcore/check-in-calendar/check-in-root-cause.spec.md. Recent-commi
    - done when: `cd web && npx tsx --test tests/checkinViews.test.ts` passes "detail asks for an analysis and rates it"
    - proof: `npx tsx --test tests/checkinViews.test.ts` @ b4c970e
 
-### Phase 4: Rules, templates and ownership
+### Phase 4: Rules engine and CODEOWNERS (backend)
 
-Covers: none — no check-in spec yet; rules editable in the UI and as YAML, default templates (new issue, issue regression, performance regression against the trace baseline), CODEOWNERS assignment; expand when Phase 3 is proven.
+Contract: @.archcore/check-in-calendar/check-in-rules.spec.md; decisions in @.archcore/check-in-calendar/check-in-rules-compare-revisions-and-map-codeowners.adr.md.
 
-### Phase 5: GitHub source, inbound webhook and iCal feed
+17. [x] T17 Keep Sentry's issue substatus in stored summaries so regressions are visible
 
-Covers: none — no check-in spec yet; GitHub failed CI, stale PRs and Dependabot through the existing git source, a generic inbound webhook, a per-user iCal feed; expand when Phase 4 is proven.
+   - files: @api/Python-Service/app/telemetry/sentry/errors.py @api/Python-Service/app/telemetry/sentry/store.py @api/Python-Service/app/tests/test_sentry_import.py
+   - covers: none
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_sentry_import.py` passes "test_summary_keeps_the_issue_substatus"
+   - proof: `python -m pytest app/tests/test_sentry_import.py` @ 6c4bd57
 
-### Phase 6: Daily digest and noise budget
+18. [x] T18 Parse and validate rule YAML with default templates
 
-Covers: none — no check-in spec yet; daily email digest, per-user weekly budget with overflow into the digest, per-rule stats; expand when Phase 5 is proven.
+   - files: @api/Python-Service/app/checkins/rules.py @api/Python-Service/app/tests/test_checkin_rules.py
+   - covers: check-in-rules#3, check-in-rules#F1
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_rules.py` passes "test_parser_rejects_unknown_keys_events_and_ranges"
+   - proof: `python -m pytest app/tests/test_checkin_rules.py` @ 78988b5
+
+19. [x] T19 Store rule versions per project, serving default templates until one is saved
+
+   - files: @api/Python-Service/app/checkins/rules.py @api/Python-Service/app/tests/test_checkin_rules.py
+   - covers: check-in-rules#1-2
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_rules.py` passes "test_saving_a_rule_keeps_earlier_versions"
+   - proof: `python -m pytest app/tests/test_checkin_rules.py` @ 4888718
+
+20. [x] T20 Create and verify Sentry check-ins through the project's enabled rules
+
+   - files: @api/Python-Service/app/checkins/sentry.py @api/Python-Service/app/checkins/store.py @api/Python-Service/app/checkins/policy.py @api/Python-Service/app/checkins/rules.py @api/Python-Service/app/checkins/verification.py @api/Python-Service/app/tests/test_checkin_sentry.py @api/Python-Service/app/tests/test_checkin_verification.py
+   - covers: check-in-rules#4-10, check-in-rules#13
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_sentry.py` passes "test_issue_matching_no_enabled_rule_creates_no_checkin"
+   - proof: `python -m pytest app/tests/test_checkin_sentry.py` @ 8a9c707
+
+21. [x] T21 Assign check-ins from CODEOWNERS through the per-project owner map
+
+   - files: @api/Python-Service/app/checkins/codeowners.py @api/Python-Service/app/checkins/store.py @api/Python-Service/app/telemetry/sentry/sync.py @api/Python-Service/app/tests/test_checkin_codeowners.py
+   - covers: check-in-rules#11-12, check-in-rules#F2
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_codeowners.py` passes "test_mapped_owner_of_the_innermost_frame_is_assigned"
+   - proof: `python -m pytest app/tests/test_checkin_codeowners.py` @ d30ad7c
+
+22. [x] T22 Serve rules, versions, dry runs and the owner map through the check-in API
+
+   - files: @api/Python-Service/app/checkins/http.py @api/Python-Service/app/tests/test_checkin_http.py
+   - covers: check-in-rules#14, check-in-rules#F3
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_http.py` passes "test_dry_run_lists_matches_and_creates_nothing"
+   - proof: `python -m pytest app/tests/test_checkin_http.py` @ a14d388
+
+### Phase 5: Performance-regression rule and rules UI
+
+Covers: check-in-rules#15-16; route p95 of the current vs the previous revision from the per-revision rollups, trend check-ins, web routes and the rules, dry-run and owner-map editors; expand when Phase 4 is proven.
+
+### Phase 6: GitHub source, inbound webhook and iCal feed
+
+Covers: none; GitHub failed CI, stale PRs and Dependabot through the existing git source, a generic inbound webhook, a per-user iCal feed; expand when Phase 5 is proven.
+
+### Phase 7: Daily digest and noise budget
+
+Covers: none; daily email digest, per-user weekly budget with overflow into the digest, per-rule stats; expand when Phase 6 is proven.
 
 ## Waiting on
 
 - A real Sentry project with recurring issues to run the loop end to end on a design-partner project (owner: user).
-- A mail transport (SMTP host or provider) for the Phase 6 digest (owner: user).
+- A mail transport (SMTP host or provider) for the Phase 7 digest (owner: user).
 
 ## Acceptance Criteria
 
@@ -179,4 +225,8 @@ Covers: none — no check-in spec yet; daily email digest, per-user weekly budge
 - create plan check-in-calendar-mvp
 - create spec check-in-lifecycle (written 2026-12-05 after Phase 1, recording its behavior)
 - create spec check-in-root-cause (before Phase 3)
+- create adr check-in-rules-compare-revisions-and-map-codeowners
+- create spec check-in-rules (before Phase 4)
+- amend spec check-in-lifecycle (clauses 9, 13, 14 defer to rules)
+- amend adr sentry-import-keeps-summaries-not-payloads (summary keeps the issue substatus)
 - none spec sentry-runtime-evidence (read only; the sync gains a post-sync hook)
