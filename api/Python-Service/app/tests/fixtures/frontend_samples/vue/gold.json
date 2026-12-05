@@ -1,0 +1,298 @@
+{
+ "sample": "vue",
+ "repo": "mutoe/vue3-realworld-example-app",
+ "commit": "741c215ef0f674f90fcb03c5493a1b3a3a7f1b03",
+ "local_prefixes": [
+  "src/"
+ ],
+ "http_calls": [
+  {
+   "method": "POST",
+   "url": "/users/login",
+   "file": "src/services/api.ts",
+   "line": 379
+  },
+  {
+   "method": "POST",
+   "url": "/users",
+   "file": "src/services/api.ts",
+   "line": 404
+  },
+  {
+   "method": "GET",
+   "url": "/user",
+   "file": "src/services/api.ts",
+   "line": 427
+  },
+  {
+   "method": "PUT",
+   "url": "/user",
+   "file": "src/services/api.ts",
+   "line": 454
+  },
+  {
+   "method": "GET",
+   "url": "/profiles/{}",
+   "file": "src/services/api.ts",
+   "line": 477
+  },
+  {
+   "method": "POST",
+   "url": "/profiles/{}/follow",
+   "file": "src/services/api.ts",
+   "line": 498
+  },
+  {
+   "method": "DELETE",
+   "url": "/profiles/{}/follow",
+   "file": "src/services/api.ts",
+   "line": 520
+  },
+  {
+   "method": "GET",
+   "url": "/articles/feed",
+   "file": "src/services/api.ts",
+   "line": 558
+  },
+  {
+   "method": "GET",
+   "url": "/articles",
+   "file": "src/services/api.ts",
+   "line": 602
+  },
+  {
+   "method": "POST",
+   "url": "/articles",
+   "file": "src/services/api.ts",
+   "line": 630
+  },
+  {
+   "method": "GET",
+   "url": "/articles/{}",
+   "file": "src/services/api.ts",
+   "line": 652
+  },
+  {
+   "method": "PUT",
+   "url": "/articles/{}",
+   "file": "src/services/api.ts",
+   "line": 679
+  },
+  {
+   "method": "DELETE",
+   "url": "/articles/{}",
+   "file": "src/services/api.ts",
+   "line": 702
+  },
+  {
+   "method": "GET",
+   "url": "/articles/{}/comments",
+   "file": "src/services/api.ts",
+   "line": 718
+  },
+  {
+   "method": "POST",
+   "url": "/articles/{}/comments",
+   "file": "src/services/api.ts",
+   "line": 745
+  },
+  {
+   "method": "DELETE",
+   "url": "/articles/{}/comments/{}",
+   "file": "src/services/api.ts",
+   "line": 772
+  },
+  {
+   "method": "POST",
+   "url": "/articles/{}/favorite",
+   "file": "src/services/api.ts",
+   "line": 789
+  },
+  {
+   "method": "DELETE",
+   "url": "/articles/{}/favorite",
+   "file": "src/services/api.ts",
+   "line": 811
+  },
+  {
+   "method": "GET",
+   "url": "/tags",
+   "file": "src/services/api.ts",
+   "line": 833
+  }
+ ],
+ "components": [
+  {
+   "name": "App",
+   "file": "src/App.vue",
+   "line": 1
+  },
+  {
+   "name": "AppFooter",
+   "file": "src/components/AppFooter.vue",
+   "line": 1
+  },
+  {
+   "name": "AppLink",
+   "file": "src/components/AppLink.vue",
+   "line": 1
+  },
+  {
+   "name": "AppNavigation",
+   "file": "src/components/AppNavigation.vue",
+   "line": 1
+  },
+  {
+   "name": "AppPagination",
+   "file": "src/components/AppPagination.vue",
+   "line": 1
+  },
+  {
+   "name": "ArticleDetail",
+   "file": "src/components/ArticleDetail.vue",
+   "line": 1
+  },
+  {
+   "name": "ArticleDetailComment",
+   "file": "src/components/ArticleDetailComment.vue",
+   "line": 1
+  },
+  {
+   "name": "ArticleDetailComments",
+   "file": "src/components/ArticleDetailComments.vue",
+   "line": 1
+  },
+  {
+   "name": "ArticleDetailCommentsForm",
+   "file": "src/components/ArticleDetailCommentsForm.vue",
+   "line": 1
+  },
+  {
+   "name": "ArticleDetailMeta",
+   "file": "src/components/ArticleDetailMeta.vue",
+   "line": 1
+  },
+  {
+   "name": "ArticlesList",
+   "file": "src/components/ArticlesList.vue",
+   "line": 1
+  },
+  {
+   "name": "ArticlesListArticlePreview",
+   "file": "src/components/ArticlesListArticlePreview.vue",
+   "line": 1
+  },
+  {
+   "name": "ArticlesListNavigation",
+   "file": "src/components/ArticlesListNavigation.vue",
+   "line": 1
+  },
+  {
+   "name": "PopularTags",
+   "file": "src/components/PopularTags.vue",
+   "line": 1
+  },
+  {
+   "name": "Article",
+   "file": "src/pages/Article.vue",
+   "line": 1
+  },
+  {
+   "name": "EditArticle",
+   "file": "src/pages/EditArticle.vue",
+   "line": 1
+  },
+  {
+   "name": "Home",
+   "file": "src/pages/Home.vue",
+   "line": 1
+  },
+  {
+   "name": "Login",
+   "file": "src/pages/Login.vue",
+   "line": 1
+  },
+  {
+   "name": "NotFound",
+   "file": "src/pages/NotFound.vue",
+   "line": 1
+  },
+  {
+   "name": "Profile",
+   "file": "src/pages/Profile.vue",
+   "line": 1
+  },
+  {
+   "name": "Register",
+   "file": "src/pages/Register.vue",
+   "line": 1
+  },
+  {
+   "name": "Settings",
+   "file": "src/pages/Settings.vue",
+   "line": 1
+  }
+ ],
+ "routes": [
+  {
+   "path": "/",
+   "file": "src/pages/Home.vue"
+  },
+  {
+   "path": "/my-feeds",
+   "file": "src/pages/Home.vue"
+  },
+  {
+   "path": "/tag/{}",
+   "file": "src/pages/Home.vue"
+  },
+  {
+   "path": "/article/{}",
+   "file": "src/pages/Article.vue"
+  },
+  {
+   "path": "/article/{}/edit",
+   "file": "src/pages/EditArticle.vue"
+  },
+  {
+   "path": "/article/create",
+   "file": "src/pages/EditArticle.vue"
+  },
+  {
+   "path": "/login",
+   "file": "src/pages/Login.vue"
+  },
+  {
+   "path": "/register",
+   "file": "src/pages/Register.vue"
+  },
+  {
+   "path": "/profile/{}",
+   "file": "src/pages/Profile.vue"
+  },
+  {
+   "path": "/profile/{}/favorites",
+   "file": "src/pages/Profile.vue"
+  },
+  {
+   "path": "/settings",
+   "file": "src/pages/Settings.vue"
+  }
+ ],
+ "stores": [
+  {
+   "name": "useUserStore",
+   "file": "src/store/user.ts",
+   "line": 11
+  }
+ ],
+ "notes": [
+  "local_prefixes: tsconfig paths 'src/*' and vite resolve.alias 'src'; relative './' imports also used.",
+  "HTTP: all endpoints live in a swagger-typescript-api generated client (src/services/api.ts, class Api). Labeled each generated method's this.request<...>({path, method}) call site (line of `this.request`), 19 total. App call sites like api.articles.getArticle(slug) show no path string, so not labeled. Inner HttpClient.request/customFetch fetch is a generic wrapper, not labeled.",
+  "baseUrl `${CONFIG.API_HOST}/api` (src/services/index.ts) is a base prefix, excluded from urls.",
+  "getArticles/getArticlesFeed pass limit/offset/tag/author/favorited via `query`; urls kept without query.",
+  "Routes: catch-all '/:pathMatch(.*)*' (NotFound.vue) skipped. '/', '/my-feeds', '/tag/{}' all render Home.vue; '/article/{}/edit' and '/article/create' render EditArticle.vue; both profile routes render Profile.vue. All lazy () => import('./pages/...').",
+  "Stores: only Pinia defineStore useUserStore. userStorage (new Storage<User>('user')) is a localStorage wrapper, not reactive shared state, so excluded. reactive() forms in pages/ArticleDetail are component-local, not module-level stores.",
+  "No defineComponent in .ts/.js; all 22 components are .vue SFCs. Excluded *.spec.ts, setup-tests.ts, src/utils/test/*, *.d.ts."
+ ]
+}

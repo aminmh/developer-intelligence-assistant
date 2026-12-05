@@ -23,10 +23,10 @@ from typing import Any
 
 from projects.frontend.parsing import (
     GRAMMARS, Parsed, build_address, build_url, call_arguments, call_name, enclosing_symbol, field, object_keys, object_pairs,
-    parse_file, string_value, text, unwrap, walk,
+    parse_file, string_value, text, unwrap, url_parts, walk,
 )
 
-EXTRACTOR_VERSION = 9
+EXTRACTOR_VERSION = 10
 MAX_FILES = 5000
 MAX_FILE_BYTES = 1_000_000
 MAX_ITEMS = 5000
@@ -48,6 +48,19 @@ _ROUTE_KEYS = {"component", "element", "Component", "loadComponent", "loadChildr
                "redirect", "components", "lazy"}
 _STORE_CALLS = {"defineStore": "pinia", "createSlice": "redux", "configureStore": "redux", "createStore": "store",
                 "createContext": "context", "createFeature": "ngrx", "createReducer": "ngrx"}
+# Recognition by import origin (spec ui-map-js-ts-facts): (package, exported name) pairs.
+_CLIENT_EXPORTS = {("axios", "default"), ("ky", "default"), ("ofetch", "ofetch"), ("ofetch", "$fetch"),
+                   ("@angular/common/http", "HttpClient")}
+_STORE_FACTORIES = {
+    ("pinia", "defineStore"): "pinia", ("@reduxjs/toolkit", "createSlice"): "redux",
+    ("@reduxjs/toolkit", "configureStore"): "redux", ("redux", "createStore"): "redux", ("vuex", "createStore"): "store",
+    ("zustand", "create"): "zustand", ("react", "createContext"): "context", ("react-router", "createContext"): "context",
+    ("react-router-dom", "createContext"): "context", ("@ngrx/store", "createFeature"): "ngrx",
+    ("@ngrx/store", "createReducer"): "ngrx",
+}
+# `tags`, `articles/{slug}`, `articles?{qs}`: a relative endpoint, not a URL with a scheme or a placeholder-only value.
+_RELATIVE_ENDPOINT = re.compile(r"^[A-Za-z0-9_\-][A-Za-z0-9_\-./{}]*(\?.*)?$")
+_STORE_CLASSES = {("@tanstack/react-query", "QueryClient"): "query-client", ("@tanstack/vue-query", "QueryClient"): "query-client"}
 _TEMPLATE_TAG = re.compile(r"<([A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*)[\s/>]")
 _FRAMEWORK_PACKAGES = (("angular", "@angular/core"), ("vue", "nuxt"), ("vue", "vue"), ("react", "next"), ("react", "react"))
 
@@ -116,7 +129,7 @@ class _File:
         self.path = path
         self.imports: dict[str, list[str]] = {}       # specifier -> imported local names
         self.lazy_imports: list[str] = []
-        self.constants: dict[str, str] = {}
+        self.constants: _Scope = _Scope(self)
         self.http_calls: list[dict[str, Any]] = []
         self.components: list[dict[str, Any]] = []
         self.stores: list[dict[str, Any]] = []
@@ -126,6 +139,201 @@ class _File:
         self.identifiers: set[str] = set()
         self.exports: set[str] = set()                # names this file declares and exports
         self.reexports: list[tuple[str, list[str] | None]] = []   # (specifier, names or None for `*`)
+        # local name -> (module specifier, imported name: "default", "*", or the exported name); value imports only
+        self.bindings: dict[str, tuple[str, str]] = {}
+        # module-level `const` name -> (initializer node, the parsed block it belongs to)
+        self.module_values: dict[str, tuple[Any, Parsed]] = {}
+        # class field or constructor parameter property -> the import it was injected or typed from
+        self.field_origins: dict[str, tuple[str, str]] = {}
+
+
+MAX_HOPS = 6  # steps through aliases, imports, and barrels before a value counts as unknown
+
+
+class _Scope(dict):
+    """A file's address constants: its own string literals and class fields, then module-level
+    constants of this and other files, resolved through :class:`_Values` once all files are collected."""
+
+    def __init__(self, owner: "_File") -> None:
+        super().__init__()
+        self.owner = owner
+        self.values: _Values | None = None
+
+    def get(self, key: str, default: Any = None) -> Any:
+        if key in self:
+            return self[key]
+        found = self.values.text(self.owner, key) if self.values is not None else None
+        return default if found is None else found
+
+
+class _Values:
+    """Follows a name to the value it stands for: module constants, imports, `import * as`, re-export
+    barrels, and object members (`articlePaths.delete`), at most ``MAX_HOPS`` steps and never in a cycle."""
+
+    def __init__(self, facts: dict[str, "_File"], resolver: "_Resolver") -> None:
+        self.facts = facts
+        self.resolver = resolver
+        self._active: set[tuple[str, str]] = set()
+
+    def target(self, file: "_File", name: str, hops: int = 0) -> tuple[Any, Parsed, "_File"] | None:
+        """The value node a dotted name stands for, with its parsed block and file."""
+        if hops > MAX_HOPS:
+            return None
+        head, *rest = name.split(".")
+        found = self._head(file, head, rest, hops)
+        if found is None:
+            return None
+        node, parsed, owner = found
+        for part in rest:
+            node = unwrap(node)
+            if node is not None and node.type in ("identifier", "member_expression"):
+                followed = self.target(owner, text(node, parsed.source), hops + 1)
+                if followed is None:
+                    return None
+                node, parsed, owner = followed
+                node = unwrap(node)
+            if node is None or node.type != "object":
+                return None
+            member = object_pairs(node, parsed.source).get(part)
+            if member is None:
+                return None
+            node = member
+        node = unwrap(node)
+        if node is not None and node.type in ("identifier", "member_expression"):   # an alias of another value
+            return self.target(owner, text(node, parsed.source), hops + 1)
+        return (node, parsed, owner) if node is not None else None
+
+    def _head(self, file: "_File", head: str, rest: list[str], hops: int) -> tuple[Any, Parsed, "_File"] | None:
+        if head in file.module_values:
+            node, parsed = file.module_values[head]
+            return node, parsed, file
+        binding = file.bindings.get(head)
+        if binding is None:
+            return None
+        specifier, imported = binding
+        if imported == "*":                                  # `import * as paths` then `paths.home`
+            if not rest:
+                return None
+            imported = rest.pop(0)
+        if imported == "default":                            # default exports are not followed
+            return None
+        return self._export(self.resolver.resolve(specifier, file.path), imported, hops + 1)
+
+    def _export(self, path: str | None, name: str, hops: int) -> tuple[Any, Parsed, "_File"] | None:
+        owner = self.facts.get(path) if path else None
+        if owner is None or hops > MAX_HOPS:
+            return None
+        if name in owner.module_values:
+            node, parsed = owner.module_values[name]
+            return node, parsed, owner
+        if name in owner.bindings:                           # `import { x } from './a'; export { x }`
+            return self.target(owner, name, hops + 1)
+        for specifier, names in owner.reexports:             # barrels: `export * from './paths'`
+            if names is None or name in names:
+                found = self._export(self.resolver.resolve(specifier, owner.path), name, hops + 1)
+                if found is not None:
+                    return found
+        return None
+
+    def text(self, file: "_File", name: str) -> str | None:
+        """The address text a name stands for, or None when it is not a string or cannot be followed."""
+        key = (file.path, name)
+        if key in self._active or len(self._active) > 4 * MAX_HOPS:
+            return None
+        self._active.add(key)
+        try:
+            found = self.target(file, name)
+            if found is None:
+                return None
+            node, parsed, owner = found
+            literal = string_value(node, parsed.source)
+            if literal is not None:
+                return literal
+            if node.type in ("template_string", "binary_expression"):
+                return build_address(node, parsed.source, owner.constants)
+            return None
+        finally:
+            self._active.discard(key)
+
+    def value(self, node: Any, parsed: Parsed, file: "_File") -> tuple[Any, Parsed, "_File"]:
+        """A node as written, or the value it names when it is an identifier or member expression."""
+        node = unwrap(node)
+        if node is not None and node.type in ("identifier", "member_expression"):
+            found = self.target(file, text(node, parsed.source))
+            if found is not None:
+                return found
+        return node, parsed, file
+
+
+def _value_of(node: Any, parsed: Parsed, facts: "_File") -> tuple[Any, Parsed, "_File"]:
+    values = facts.constants.values
+    return values.value(node, parsed, facts) if values is not None else (unwrap(node), parsed, facts)
+
+
+def _path_text(node: Any, parsed: Parsed, facts: "_File") -> str | None:
+    """A route path written as a literal, a template, or a constant from this or another file."""
+    node = unwrap(node)
+    if node is None:
+        return None
+    literal = string_value(node, parsed.source)
+    if literal is not None:
+        return literal
+    if node.type in ("identifier", "member_expression"):
+        return facts.constants.get(text(node, parsed.source))
+    if node.type in ("template_string", "binary_expression"):
+        return build_address(node, parsed.source, facts.constants)
+    return None
+
+
+def _is_children_value(array: Any, source: bytes) -> bool:
+    """An array that is the `children:` of an object: it is read through that object, not on its own."""
+    pair = array.parent
+    if pair is None or pair.type != "pair" or field(pair, "key") is None:
+        return False
+    return text(field(pair, "key"), source).strip("'\"") == "children"
+
+
+def _is_type_only(node: Any) -> bool:
+    """`import type {...}` or `import { type X }`: erased at compile time, so it binds no runtime value."""
+    return any(child.type == "type" for child in node.children)
+
+
+def _import_bindings(node: Any, specifier: str, source: bytes) -> dict[str, tuple[str, str]]:
+    """Local name -> (specifier, imported name) for one `import_statement`."""
+    bindings: dict[str, tuple[str, str]] = {}
+    if _is_type_only(node):
+        return bindings
+    clause = next((child for child in node.named_children if child.type == "import_clause"), None)
+    for part in clause.named_children if clause is not None else ():
+        if part.type == "identifier":                                   # import Default from 'x'
+            bindings[text(part, source)] = (specifier, "default")
+        elif part.type == "namespace_import":                           # import * as ns from 'x'
+            local = next((c for c in part.named_children if c.type == "identifier"), None)
+            if local is not None:
+                bindings[text(local, source)] = (specifier, "*")
+        elif part.type == "named_imports":                              # import { a, b as c } from 'x'
+            for item in part.named_children:
+                if item.type != "import_specifier" or _is_type_only(item):
+                    continue
+                name, alias = field(item, "name"), field(item, "alias")
+                if name is not None:
+                    bindings[text(alias or name, source)] = (specifier, text(name, source))
+    return bindings
+
+
+def _module_values(node: Any, parsed: Parsed, facts: _File) -> None:
+    """Record the initializer of each module-level `const` in one top-level statement."""
+    declaration = field(node, "declaration") if node.type == "export_statement" else node
+    if declaration is None or declaration.type != "lexical_declaration":
+        return
+    if not any(child.type == "const" for child in declaration.children):
+        return
+    for declarator in declaration.named_children:
+        if declarator.type != "variable_declarator":
+            continue
+        name, value = field(declarator, "name"), field(declarator, "value")
+        if name is not None and name.type == "identifier" and value is not None:
+            facts.module_values[text(name, parsed.source)] = (value, parsed)
 
 
 def _export_names(node: Any, source: bytes) -> list[str]:
@@ -145,7 +353,9 @@ def _collect_imports(parsed: Parsed, facts: _File) -> None:
             if specifier:
                 names = [text(n, parsed.source) for n in walk(node) if n.type == "identifier"]
                 facts.imports.setdefault(specifier, []).extend(names)
+                facts.bindings.update(_import_bindings(node, specifier, parsed.source))
         elif node.type in ("lexical_declaration", "variable_declaration", "export_statement"):
+            _module_values(node, parsed, facts)
             source_node = field(node, "source") if node.type == "export_statement" else None
             reexport = string_value(source_node, parsed.source) if source_node is not None else None
             if reexport:                                  # `export * from './x'`: barrels link a path alias to the module
@@ -191,13 +401,121 @@ def _body_keys(node: Any, parsed: Parsed) -> tuple[list[str] | None, bool]:
     return object_keys(node, parsed.source)
 
 
+def _is_package(specifier: str, facts: _File) -> bool:
+    """An import from an installed package rather than a project file (relative path or a resolvable alias)."""
+    if specifier.startswith((".", "/")):
+        return False
+    values = facts.constants.values
+    return values is None or values.resolver.resolve(specifier, facts.path) is None
+
+
+def _import_origin(binding: tuple[str, str] | None, facts: _File, wanted: Any) -> str | None:
+    """"match" when the binding is one of ``wanted``, "other" when it is another package's export, else None."""
+    if binding is None:
+        return None
+    if binding in wanted:
+        return "match"
+    return "other" if _is_package(binding[0], facts) else None
+
+
+def _callee_root(node: Any, source: bytes) -> str | None:
+    """`axios` for `axios.create(...)` or `new axios.Axios()`: the leftmost name of a call or construction."""
+    node = unwrap(node)
+    while node is not None and node.type == "await_expression" and node.named_children:
+        node = unwrap(node.named_children[0])
+    callee = field(node, "function") if node is not None and node.type == "call_expression" else \
+        field(node, "constructor") if node is not None and node.type == "new_expression" else None
+    while callee is not None and callee.type == "member_expression":
+        callee = field(callee, "object")
+    return text(callee, source) if callee is not None and callee.type == "identifier" else None
+
+
+def _client_origin(facts: _File, name: str) -> str | None:
+    """Where a receiver name comes from: "match" for an HTTP client or an instance made from one, "other" for
+    another package, None when it cannot be traced to a package (local code or a global)."""
+    origin = _import_origin(facts.bindings.get(name), facts, _CLIENT_EXPORTS)
+    if origin is not None:
+        return origin
+    values = facts.constants.values
+    found = values.target(facts, name) if values is not None else \
+        ((*facts.module_values[name], facts) if name in facts.module_values else None)
+    if found is None:
+        return None
+    node, where, owner = found
+    root = _callee_root(node, where.source)                     # `export const api = axios.create(...)`
+    return _import_origin(owner.bindings.get(root), owner, _CLIENT_EXPORTS) if root else None
+
+
+def _receiver_origin(target: str, facts: _File) -> str | None:
+    """Origin of the object a request method is called on: `this.http`, `api`, `axios`."""
+    parts = target.split(".")
+    if parts[0] == "this":
+        return _import_origin(facts.field_origins.get(parts[1]), facts, _CLIENT_EXPORTS) if len(parts) == 2 else None
+    return _client_origin(facts, parts[0])
+
+
+def _injected_fields(parsed: Parsed, facts: _File) -> None:
+    """Class fields set with `inject(X)` and constructor parameter properties typed `X`, by X's import."""
+    for node in walk(parsed.root):
+        if node.type == "public_field_definition" and field(node, "name") is not None:
+            value = unwrap(field(node, "value"))
+            if value is None or value.type != "call_expression":
+                continue
+            _target, called = call_name(value, parsed.source)
+            arguments = call_arguments(value)
+            if called == "inject" and arguments and arguments[0].type == "identifier":
+                binding = facts.bindings.get(text(arguments[0], parsed.source))
+                if binding is not None:
+                    facts.field_origins[text(field(node, "name"), parsed.source)] = binding
+        elif node.type in ("required_parameter", "optional_parameter"):
+            if not any(child.type == "accessibility_modifier" or child.type == "readonly" for child in node.children):
+                continue                                         # only parameter properties become `this.x`
+            pattern, annotation = field(node, "pattern"), field(node, "type")
+            type_name = next((t for t in walk(annotation) if t.type == "type_identifier"), None) if annotation is not None else None
+            if pattern is not None and pattern.type == "identifier" and type_name is not None:
+                binding = facts.bindings.get(text(type_name, parsed.source))
+                if binding is not None:
+                    facts.field_origins[text(pattern, parsed.source)] = binding
+
+
+def _store_call(target: str, name: str, facts: _File, uses_zustand: bool) -> tuple[str | None, str | None]:
+    """(store kind, origin) of a call that creates a store, or (None, None)."""
+    if target:                                                  # React.createContext, toolkit.createSlice
+        binding = facts.bindings.get(target.split(".")[0])
+        if binding is not None and binding[1] in ("*", "default"):
+            key = (binding[0], name)
+            if key in _STORE_FACTORIES:
+                return _STORE_FACTORIES[key], "import"
+            if _is_package(binding[0], facts):
+                return None, None
+        if binding is None and target in ("Vuex", "React", "toolkit") and name in _STORE_CALLS:
+            return _STORE_CALLS[name], "name"
+        return None, None
+    binding = facts.bindings.get(name)
+    origin = _import_origin(binding, facts, _STORE_FACTORIES)
+    if origin == "match":
+        return _STORE_FACTORIES[binding], "import"
+    if origin == "other":
+        return None, None                                       # traced to a package that makes no stores
+    if name in _STORE_CALLS:
+        return _STORE_CALLS[name], "name"
+    if name == "create" and uses_zustand:
+        return "zustand", "name"
+    return None, None
+
+
 def _http_call(node: Any, parsed: Parsed, facts: _File) -> None:
     target, name = call_name(node, parsed.source)
     arguments = call_arguments(node)
     method, url_node, client = None, None, target or name
     body_node, options = None, {}
+    origin = "name"
     options_seen = True  # False when a config argument exists but is not an object literal
     if not target and name in _HTTP_FUNCTIONS and arguments:
+        traced = _import_origin(facts.bindings.get(name), facts, _CLIENT_EXPORTS)
+        if traced == "other":
+            return                                              # e.g. a `ky` from another package
+        origin = "import" if traced == "match" else "name"
         config = object_pairs(arguments[0], parsed.source)
         if config and "url" in config:                       # axios({url, method, params, data})
             url_node, options = config["url"], config
@@ -209,7 +527,11 @@ def _http_call(node: Any, parsed: Parsed, facts: _File) -> None:
         method_node = options.get("method")
         method = (string_value(unwrap(method_node), parsed.source) or "GET") if method_node is not None else "GET"
         body_node = options.get("body") or options.get("data")
-    elif target and name.lower() in HTTP_METHODS and arguments and _HTTP_CLIENT.match(target.rsplit(".", 1)[-1]):
+    elif target and name.lower() in HTTP_METHODS and arguments:
+        receiver = _receiver_origin(target, facts)
+        if receiver == "other" or (receiver is None and not _HTTP_CLIENT.match(target.rsplit(".", 1)[-1])):
+            return                                              # another package's object, or an untraced non-client name
+        origin = "import" if receiver == "match" else "name"
         method, url_node = name, arguments[0]
         with_body = name.lower() in ("post", "put", "patch")
         if with_body and len(arguments) > 1:
@@ -218,14 +540,29 @@ def _http_call(node: Any, parsed: Parsed, facts: _File) -> None:
         if len(arguments) > config_index:
             options = object_pairs(arguments[config_index], parsed.source)
             options_seen = unwrap(arguments[config_index]).type == "object"
-    elif target and name == "request" and arguments and _HTTP_CLIENT.match(target.rsplit(".", 1)[-1]):
+    elif target and name == "request" and arguments:
+        receiver = _receiver_origin(target, facts)
+        if receiver == "other":
+            return
         config = object_pairs(arguments[0], parsed.source)
         first = string_value(arguments[0], parsed.source)
-        if config and "url" in config:                       # axios.request({url, method})
-            url_node, options = config["url"], config
+        address = (config.get("url") or config.get("path")) if config else None
+        named_client = receiver is None and _HTTP_CLIENT.match(target.rsplit(".", 1)[-1])
+        if address is not None and "method" in config:
+            # this.request({path, method}) of a generated client, or axios.request({url, method})
+            origin = "import" if receiver == "match" else "shape"
+            url_node, options = address, config
             method = string_value(unwrap(config.get("method")), parsed.source) or "GET"
             body_node = config.get("data") or config.get("body")
+        elif receiver != "match" and not named_client:
+            return
+        elif address is not None:                               # axios.request({url}): GET
+            origin = "import" if receiver == "match" else "name"
+            url_node, options = address, config
+            method = "GET"
+            body_node = config.get("data") or config.get("body")
         elif first and first.lower() in HTTP_METHODS and len(arguments) > 1:  # http.request('GET', url, options)
+            origin = "import" if receiver == "match" else "name"
             method, url_node = first, arguments[1]
             if len(arguments) > 2:
                 options = object_pairs(arguments[2], parsed.source)
@@ -237,6 +574,16 @@ def _http_call(node: Any, parsed: Parsed, facts: _File) -> None:
     if url_node.type in ("arrow_function", "function_expression", "object", "array", "number", "true", "false"):
         return
     url, query, query_complete = build_url(url_node, parsed.source, facts.constants)
+    if origin in ("import", "shape"):
+        # A traced client resolves a path without a leading slash against its base URL (axios `defaults.baseURL`):
+        # `axios.get('tags')`, `axios.get(`articles/${slug}`)`. Untraced names keep the slash rule, so
+        # `map.get('key')` stays out.
+        if url is None:
+            address = build_address(url_node, parsed.source, facts.constants)
+            if _RELATIVE_ENDPOINT.match(address):
+                url, query, query_complete = url_parts("/" + address)
+        elif _RELATIVE_ENDPOINT.match(url):
+            url = "/" + url
     params_node = options.get("params") or options.get("query")
     if params_node is not None:
         keys, complete = object_keys(params_node, parsed.source)
@@ -246,7 +593,7 @@ def _http_call(node: Any, parsed: Parsed, facts: _File) -> None:
     facts.http_calls.append({
         "method": method.upper(), "url": url, "raw": text(url_node, parsed.source)[:200],
         "file": facts.path, "line": parsed.line(node), "symbol": enclosing_symbol(node, parsed.source),
-        "client": client[:60],
+        "client": client[:60], "origin": origin,
         # What the checker may rely on: names are trusted as complete only when every part was visible.
         "query": query, "query_complete": bool(query_complete and options_seen and url is not None),
         "has_body": body_node is not None, "body_keys": body_keys, "body_complete": bool(body_keys is not None and body_complete),
@@ -291,7 +638,7 @@ def _request_builder(node: Any, parsed: Parsed, facts: _File) -> None:
     facts.http_calls.append({
         "method": method.upper(), "url": url, "raw": text(arguments[1], parsed.source)[:200],
         "file": facts.path, "line": parsed.line(node), "symbol": enclosing_symbol(node, parsed.source),
-        "client": "RequestBuilder",
+        "client": "RequestBuilder", "origin": "name",
         # Parameters and the body are added later through rb.query()/rb.body(); they are not read here.
         "query": query, "query_complete": False,
         "has_body": method.lower() in ("post", "put", "patch"), "body_keys": None, "body_complete": False,
@@ -347,35 +694,60 @@ def _route_component(value: Any, parsed: Parsed) -> dict[str, Any]:
     return result
 
 
-def _route_objects(array: Any, parsed: Parsed, prefix: str, seen: set[int]) -> list[dict[str, Any]]:
+def _route_objects(array: Any, parsed: Parsed, prefix: str, seen: set[int], facts: "_File",
+                   depth: int = 0, list_file: "_File | None" = None) -> list[dict[str, Any]]:
+    """Routes of one route array; elements and `children` may be route objects declared in other files.
+    ``list_file`` is the file whose route list this is; a route declared elsewhere records its own file."""
     routes: list[dict[str, Any]] = []
     seen.add(array.id)
+    list_file = list_file or facts
+    if depth > MAX_HOPS:
+        return routes
     for element in array.named_children:
-        pairs = object_pairs(element, parsed.source)
-        path = string_value(unwrap(pairs.get("path")), parsed.source) if "path" in pairs else None
+        obj, where, owner = _value_of(element, parsed, facts)
+        if obj is None or obj.type != "object":
+            continue
+        pairs = object_pairs(obj, where.source)
+        path = _path_text(pairs.get("path"), where, owner) if "path" in pairs else None
+        if path is None and "index" in pairs and pairs.keys() & _ROUTE_KEYS:
+            path = ""                                     # React Router `{ index: true }` renders at its parent's path
         if path is None and not ("children" in pairs and pairs.keys() & _ROUTE_KEYS):
             continue
         full = _join_route(prefix, path or "")
         target = next((pairs[key] for key in ("component", "Component", "element", "loadComponent", "lazy") if key in pairs), None)
-        route = {"path": full, "segment": path or "", "group": array.id, "line": parsed.line(element), "kind": "config", "children_module": None,
-                 "redirect": string_value(unwrap(pairs.get("redirectTo") or pairs.get("redirect")), parsed.source),
-                 **_route_component(target, parsed)}
+        route = {"path": full, "segment": path or "", "group": array.id, "line": where.line(obj), "kind": "config", "children_module": None,
+                 "redirect": string_value(unwrap(pairs.get("redirectTo") or pairs.get("redirect")), where.source),
+                 **_route_component(target, where)}
+        if owner is not list_file:
+            route["defined_in"] = owner.path              # modules in this route resolve from the file that declares it
         if "loadChildren" in pairs:
-            route["children_module"] = _import_specifier(pairs["loadChildren"], parsed.source)
+            route["children_module"] = _import_specifier(pairs["loadChildren"], where.source)
             route["lazy"] = True
         if route["component"] or route["module"] or route["redirect"] or route["children_module"] or path is not None:
             routes.append(route)
-        children = unwrap(pairs.get("children"))
+        children, child_where, child_owner = _value_of(pairs.get("children"), where, owner)
         if children is not None and children.type == "array":
-            routes.extend(_route_objects(children, parsed, full, seen))
+            routes.extend(_route_objects(children, child_where, full, seen, child_owner, depth + 1, list_file))
     return routes
 
 
-def _is_route_array(array: Any, parsed: Parsed) -> bool:
+def _is_route_array(array: Any, parsed: Parsed, facts: "_File", depth: int = 0) -> bool:
+    """An array with a route object (`path` plus a route key), also nested under a path-less layout route."""
+    if depth > 3:
+        return False
     for element in array.named_children:
-        pairs = object_pairs(element, parsed.source)
-        if "path" in pairs and string_value(unwrap(pairs["path"]), parsed.source) is not None and pairs.keys() & _ROUTE_KEYS:
+        obj, where, owner = _value_of(element, parsed, facts)
+        if obj is None or obj.type != "object":
+            continue
+        pairs = object_pairs(obj, where.source)
+        if not pairs.keys() & _ROUTE_KEYS:
+            continue
+        if "path" in pairs and _path_text(pairs["path"], where, owner) is not None:
             return True
+        if "path" not in pairs and "children" in pairs:
+            children, child_where, child_owner = _value_of(pairs["children"], where, owner)
+            if children is not None and children.type == "array" and _is_route_array(children, child_where, child_owner, depth + 1):
+                return True
     return False
 
 
@@ -431,9 +803,13 @@ def _jsx_names(node: Any, parsed: Parsed) -> list[str]:
     return names
 
 
-def _scan(parsed: Parsed, facts: _File, framework: str) -> None:
-    _collect_imports(parsed, facts)
+def _scan(parsed: Parsed, facts: _File, framework: str, imports_collected: bool = False) -> None:
+    """Recognize one parsed block. ``build_ui_map`` collects imports and constants of every file first
+    (``imports_collected``), so values from other files resolve during the scan."""
+    if not imports_collected:
+        _collect_imports(parsed, facts)
     _class_fields(parsed, facts)
+    _injected_fields(parsed, facts)
     seen_arrays: set[int] = set()
     uses_zustand = any("zustand" in specifier for specifier in facts.imports)
     for node in walk(parsed.root):
@@ -452,21 +828,30 @@ def _scan(parsed: Parsed, facts: _File, framework: str) -> None:
                 continue
             _http_call(node, parsed, facts)
             target, name = call_name(node, parsed.source)
-            store_kind = _STORE_CALLS.get(name) if not target or target in ("Vuex", "React", "toolkit") else None
-            if not target and name == "create" and uses_zustand:
-                store_kind = "zustand"
+            store_kind, store_origin = _store_call(target, name, facts, uses_zustand)
             if store_kind:
                 owner = enclosing_symbol(node, parsed.source).split(".")[0]
                 arguments = call_arguments(node)
                 label = owner or (string_value(arguments[0], parsed.source) if arguments else None) or name
-                facts.stores.append({"name": label, "kind": store_kind, "file": facts.path, "line": parsed.line(node)})
-        elif kind == "new_expression" and framework == "angular":
-            _request_builder(node, parsed, facts)
-        elif kind == "new_expression" and text(node, parsed.source).startswith("new Vuex.Store"):
-            owner = enclosing_symbol(node, parsed.source).split(".")[0]
-            facts.stores.append({"name": owner or "store", "kind": "store", "file": facts.path, "line": parsed.line(node)})
-        elif kind == "array" and node.id not in seen_arrays and _is_route_array(node, parsed):
-            facts.route_lists.append((parsed.line(node), _route_objects(node, parsed, "", seen_arrays)))
+                facts.stores.append({"name": label, "kind": store_kind, "file": facts.path, "line": parsed.line(node),
+                                     "origin": store_origin})
+        elif kind == "new_expression":
+            constructor = field(node, "constructor")
+            binding = facts.bindings.get(text(constructor, parsed.source)) if constructor is not None else None
+            if binding in _STORE_CLASSES:                       # export const queryClient = new QueryClient()
+                owner = enclosing_symbol(node, parsed.source).split(".")[0]
+                facts.stores.append({"name": owner or binding[1], "kind": _STORE_CLASSES[binding], "file": facts.path,
+                                     "line": parsed.line(node), "origin": "import"})
+            elif framework == "angular":
+                _request_builder(node, parsed, facts)
+            elif text(node, parsed.source).startswith("new Vuex.Store"):
+                owner = enclosing_symbol(node, parsed.source).split(".")[0]
+                vuex = facts.bindings.get("Vuex")
+                facts.stores.append({"name": owner or "store", "kind": "store", "file": facts.path, "line": parsed.line(node),
+                                     "origin": "import" if vuex is not None and vuex[0] == "vuex" else "name"})
+        elif (kind == "array" and node.id not in seen_arrays and not _is_children_value(node, parsed.source)
+              and _is_route_array(node, parsed, facts)):
+            facts.route_lists.append((parsed.line(node), _route_objects(node, parsed, "", seen_arrays, facts)))
         elif kind == "decorator" and framework == "angular":
             call = next((c for c in node.named_children if c.type == "call_expression"), None)
             decorated = _decorator_class(node)
@@ -484,7 +869,9 @@ def _scan(parsed: Parsed, facts: _File, framework: str) -> None:
                     "inline_template": string_value(unwrap(options.get("template")), parsed.source) or "",
                     "tags": [], "identifiers": None})
             elif decorator_name == "Injectable":
-                facts.stores.append({"name": class_name, "kind": "service", "file": facts.path, "line": parsed.line(decorated)})
+                injectable = facts.bindings.get("Injectable")
+                facts.stores.append({"name": class_name, "kind": "service", "file": facts.path, "line": parsed.line(decorated),
+                                     "origin": "import" if injectable == ("@angular/core", "Injectable") else "name"})
     if framework == "react":
         routes: list[dict[str, Any]] = []
         _jsx_routes(parsed.root, parsed, "", routes)
@@ -536,6 +923,60 @@ def _file_routes(files: list[str], app: dict[str, Any]) -> list[dict[str, Any]]:
 
 # ── assembly ─────────────────────────────────────────────────────────────────
 
+_CONFIG_NAMES = ("tsconfig.json", "tsconfig.base.json", "tsconfig.app.json", "jsconfig.json")
+
+
+def _project_relative(path: str) -> str:
+    """A normalized path relative to the application root; "" for the root itself."""
+    normal = posixpath.normpath(path)
+    return "" if normal == "." else normal.lstrip("/")
+
+
+def _config_paths(app_root: Path, rel: str, data: dict[str, Any], depth: int = 0) -> dict[str, Any]:
+    """`baseUrl` and `paths` of one tsconfig, merged over its relative `extends` chain, as project-relative paths.
+
+    A config named by `extends` that is a package (`@vue/tsconfig/...`), missing, or unreadable is skipped."""
+    merged: dict[str, Any] = {}
+    extends = data.get("extends")
+    for parent in [extends] if isinstance(extends, str) else extends if isinstance(extends, list) else []:
+        if depth >= MAX_HOPS or not isinstance(parent, str) or not parent.startswith("."):
+            continue
+        parent_rel = _project_relative(posixpath.join(posixpath.dirname(rel), parent))
+        if not parent_rel.endswith(".json"):
+            parent_rel += ".json"
+        if (app_root / parent_rel).is_file():
+            merged.update(_config_paths(app_root, parent_rel, _read_json(app_root / parent_rel), depth + 1))
+    options = data.get("compilerOptions") or {}
+    here = posixpath.dirname(rel)
+    if options.get("baseUrl") is not None:
+        merged["base"] = _project_relative(posixpath.join(here, str(options["baseUrl"])))
+    if isinstance(options.get("paths"), dict):
+        # `paths` are relative to `baseUrl` when one is set (here or inherited), else to the declaring config.
+        merged["paths"] = options["paths"]
+        merged["paths_base"] = merged.get("base", _project_relative(here))
+    return merged
+
+
+def _config_options(app_root: Path) -> list[dict[str, Any]]:
+    """`baseUrl` and `paths` of each tsconfig the project uses: the usual names and every config they
+    reference (`references`), each merged over its `extends` chain. Missing references are skipped."""
+    found: list[dict[str, Any]] = []
+    queue, seen = list(_CONFIG_NAMES), set()
+    while queue and len(seen) < 32:
+        rel = _project_relative(queue.pop(0))
+        if (app_root / rel).is_dir():
+            rel = _project_relative(posixpath.join(rel, "tsconfig.json"))
+        if rel in seen or not (app_root / rel).is_file():
+            continue
+        seen.add(rel)
+        data = _read_json(app_root / rel)
+        found.append(_config_paths(app_root, rel, data))
+        for reference in data.get("references") or []:
+            if isinstance(reference, dict) and isinstance(reference.get("path"), str):
+                queue.append(posixpath.join(posixpath.dirname(rel), reference["path"]))
+    return found
+
+
 class _Resolver:
     """Resolve an import specifier to a project file."""
 
@@ -544,16 +985,15 @@ class _Resolver:
         self.aliases: list[tuple[str, str]] = []
         self.exact: dict[str, str] = {}
         self.bases: list[str] = []
-        for config in ("tsconfig.json", "tsconfig.base.json", "tsconfig.app.json", "jsconfig.json"):
-            options = _read_json(app_root / config).get("compilerOptions") or {}
-            base = str(options.get("baseUrl") or ".").strip("./")
-            if options.get("baseUrl") is not None and base not in self.bases:
-                self.bases.append(base)
+        for options in _config_options(app_root):
+            if options.get("base") is not None and options["base"] not in self.bases:
+                self.bases.append(options["base"])
+            base = options.get("paths_base", "")
             for pattern, targets in (options.get("paths") or {}).items():
                 if isinstance(targets, list) and targets and "*" not in pattern and "*" not in str(targets[0]):
-                    self.exact.setdefault(pattern, posixpath.normpath(posixpath.join(base, str(targets[0]))).strip("./"))
+                    self.exact.setdefault(pattern, _project_relative(posixpath.join(base, str(targets[0]))))
                 if isinstance(targets, list) and targets and pattern.endswith("/*") and str(targets[0]).endswith("/*"):
-                    target = posixpath.normpath(posixpath.join(base, str(targets[0])[:-2])).strip("./")
+                    target = _project_relative(posixpath.join(base, str(targets[0])[:-2]))
                     self.aliases.append((pattern[:-1], f"{target}/" if target else ""))
         source_dir = "src/" if any(path.startswith("src/") for path in files) else ""
         self.aliases.extend([("@/", source_dir), ("~/", source_dir), ("~~/", ""), ("@@/", "")])
@@ -680,6 +1120,7 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
     if truncated:
         notes.append(f"Only the first {MAX_FILES} source files were read.")
     facts: dict[str, _File] = {}
+    parsed_blocks: dict[str, list[Parsed]] = {}
     templates: dict[str, str] = {}
     unparsed = 0
     for path in paths:
@@ -702,14 +1143,22 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
             unparsed += 1
             continue
         entry.template = template.decode("utf-8", errors="replace")
-        for parsed in blocks:
-            _scan(parsed, entry, framework)
-        if path.endswith(".vue"):
-            entry.components.append({"name": _vue_component_name(path), "kind": "vue", "file": path, "line": 1, "tags": []})
+        for parsed in blocks:                    # imports and constants of every file first, so values resolve across files
+            _collect_imports(parsed, entry)
+        parsed_blocks[path] = blocks
     if unparsed:
         notes.append(f"{unparsed} file(s) were too large or unreadable and were skipped.")
 
     resolver = _Resolver(app_root, known)
+    values = _Values(facts, resolver)
+    for entry in facts.values():
+        entry.constants.values = values
+    for path, blocks in parsed_blocks.items():
+        entry = facts[path]
+        for parsed in blocks:
+            _scan(parsed, entry, framework, imports_collected=True)
+        if path.endswith(".vue"):
+            entry.components.append({"name": _vue_component_name(path), "kind": "vue", "file": path, "line": 1, "tags": []})
     imports: dict[str, list[str]] = {}
     imported_names: dict[str, dict[str, set[str]]] = {}
     for path, entry in facts.items():
@@ -891,15 +1340,16 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
     for path, _prefix, route_list in pending:
         for prefix in sorted(mounted[path]):
             for route in route_list:
-                target_file = resolver.resolve(route["module"], path) if route.get("module") else None
+                origin = route.get("defined_in") or path   # a route object imported from another file resolves from there
+                target_file = resolver.resolve(route["module"], origin) if route.get("module") else None
                 if route.get("children_module"):
-                    loaded = resolver.resolve(route["children_module"], path)
+                    loaded = resolver.resolve(route["children_module"], origin)
                     if loaded and routing_files(loaded):
                         continue                         # a container: its own routes are listed with this path as prefix
                 component = None
                 if route.get("component"):
                     component = next((c for c in by_file.get(target_file or "", []) if c["name"] == route["component"]), None) \
-                        or pick(route["component"], path)
+                        or pick(route["component"], origin)
                 elif target_file and len(by_file.get(target_file, [])) == 1:
                     component = by_file[target_file][0]
                 routes.append({

@@ -1,0 +1,430 @@
+{
+  "sample": "heldout",
+  "repo": "angelguzmaning/ts-redux-react-realworld-example-app",
+  "commit": "cb397562724ea7f53758d5511c220690b99fe2f5",
+  "local_prefixes": [],
+  "http_calls": [
+    {
+      "method": "GET",
+      "url": "/articles",
+      "file": "src/services/conduit.ts",
+      "line": 28
+    },
+    {
+      "method": "GET",
+      "url": "/tags",
+      "file": "src/services/conduit.ts",
+      "line": 32
+    },
+    {
+      "method": "POST",
+      "url": "/users/login",
+      "file": "src/services/conduit.ts",
+      "line": 37
+    },
+    {
+      "method": "GET",
+      "url": "/user",
+      "file": "src/services/conduit.ts",
+      "line": 46
+    },
+    {
+      "method": "POST",
+      "url": "/articles/{}/favorite",
+      "file": "src/services/conduit.ts",
+      "line": 51
+    },
+    {
+      "method": "DELETE",
+      "url": "/articles/{}/favorite",
+      "file": "src/services/conduit.ts",
+      "line": 55
+    },
+    {
+      "method": "PUT",
+      "url": "/user",
+      "file": "src/services/conduit.ts",
+      "line": 60
+    },
+    {
+      "method": "POST",
+      "url": "/users",
+      "file": "src/services/conduit.ts",
+      "line": 70
+    },
+    {
+      "method": "POST",
+      "url": "/articles",
+      "file": "src/services/conduit.ts",
+      "line": 80
+    },
+    {
+      "method": "GET",
+      "url": "/articles/{}",
+      "file": "src/services/conduit.ts",
+      "line": 89
+    },
+    {
+      "method": "PUT",
+      "url": "/articles/{}",
+      "file": "src/services/conduit.ts",
+      "line": 95
+    },
+    {
+      "method": "GET",
+      "url": "/profiles/{}",
+      "file": "src/services/conduit.ts",
+      "line": 104
+    },
+    {
+      "method": "POST",
+      "url": "/profiles/{}/follow",
+      "file": "src/services/conduit.ts",
+      "line": 109
+    },
+    {
+      "method": "DELETE",
+      "url": "/profiles/{}/follow",
+      "file": "src/services/conduit.ts",
+      "line": 114
+    },
+    {
+      "method": "GET",
+      "url": "/articles/feed",
+      "file": "src/services/conduit.ts",
+      "line": 124
+    },
+    {
+      "method": "GET",
+      "url": "/articles/{}/comments",
+      "file": "src/services/conduit.ts",
+      "line": 128
+    },
+    {
+      "method": "DELETE",
+      "url": "/articles/{}/comments/{}",
+      "file": "src/services/conduit.ts",
+      "line": 133
+    },
+    {
+      "method": "POST",
+      "url": "/articles/{}/comments",
+      "file": "src/services/conduit.ts",
+      "line": 137
+    },
+    {
+      "method": "DELETE",
+      "url": "/articles/{}",
+      "file": "src/services/conduit.ts",
+      "line": 142
+    }
+  ],
+  "components": [
+    {
+      "name": "App",
+      "file": "src/components/App/App.tsx",
+      "line": 19
+    },
+    {
+      "name": "GuestOnlyRoute",
+      "file": "src/components/App/App.tsx",
+      "line": 81
+    },
+    {
+      "name": "UserOnlyRoute",
+      "file": "src/components/App/App.tsx",
+      "line": 95
+    },
+    {
+      "name": "ArticleEditor",
+      "file": "src/components/ArticleEditor/ArticleEditor.tsx",
+      "line": 9
+    },
+    {
+      "name": "ArticlePreview",
+      "file": "src/components/ArticlePreview/ArticlePreview.tsx",
+      "line": 5
+    },
+    {
+      "name": "TagList",
+      "file": "src/components/ArticlePreview/ArticlePreview.tsx",
+      "line": 54
+    },
+    {
+      "name": "ArticlesViewer",
+      "file": "src/components/ArticlesViewer/ArticlesViewer.tsx",
+      "line": 11
+    },
+    {
+      "name": "ArticlesTabSet",
+      "file": "src/components/ArticlesViewer/ArticlesViewer.tsx",
+      "line": 35
+    },
+    {
+      "name": "Tab",
+      "file": "src/components/ArticlesViewer/ArticlesViewer.tsx",
+      "line": 57
+    },
+    {
+      "name": "ArticleList",
+      "file": "src/components/ArticlesViewer/ArticlesViewer.tsx",
+      "line": 74
+    },
+    {
+      "name": "ContainerPage",
+      "file": "src/components/ContainerPage/ContainerPage.tsx",
+      "line": 1
+    },
+    {
+      "name": "Errors",
+      "file": "src/components/Errors/Errors.tsx",
+      "line": 3
+    },
+    {
+      "name": "Footer",
+      "file": "src/components/Footer/Footer.tsx",
+      "line": 1
+    },
+    {
+      "name": "FormGroup",
+      "file": "src/components/FormGroup/FormGroup.tsx",
+      "line": 3
+    },
+    {
+      "name": "TextAreaFormGroup",
+      "file": "src/components/FormGroup/FormGroup.tsx",
+      "line": 28
+    },
+    {
+      "name": "ListFormGroup",
+      "file": "src/components/FormGroup/FormGroup.tsx",
+      "line": 55
+    },
+    {
+      "name": "GenericForm",
+      "file": "src/components/GenericForm/GenericForm.tsx",
+      "line": 19
+    },
+    {
+      "name": "Header",
+      "file": "src/components/Header/Header.tsx",
+      "line": 6
+    },
+    {
+      "name": "NavItem",
+      "file": "src/components/Header/Header.tsx",
+      "line": 30
+    },
+    {
+      "name": "GuestLinks",
+      "file": "src/components/Header/Header.tsx",
+      "line": 41
+    },
+    {
+      "name": "UserLinks",
+      "file": "src/components/Header/Header.tsx",
+      "line": 50
+    },
+    {
+      "name": "ArticlePage",
+      "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+      "line": 38
+    },
+    {
+      "name": "ArticlePageBanner",
+      "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+      "line": 92
+    },
+    {
+      "name": "ArticleMeta",
+      "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+      "line": 104
+    },
+    {
+      "name": "ArticleAuthorInfo",
+      "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+      "line": 130
+    },
+    {
+      "name": "NonOwnerArticleMetaActions",
+      "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+      "line": 153
+    },
+    {
+      "name": "OwnerArticleMetaActions",
+      "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+      "line": 225
+    },
+    {
+      "name": "CommentSection",
+      "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+      "line": 257
+    },
+    {
+      "name": "CommentForm",
+      "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+      "line": 300
+    },
+    {
+      "name": "ArticleComment",
+      "file": "src/components/Pages/ArticlePage/ArticlePage.tsx",
+      "line": 347
+    },
+    {
+      "name": "EditArticle",
+      "file": "src/components/Pages/EditArticle/EditArticle.tsx",
+      "line": 9
+    },
+    {
+      "name": "Home",
+      "file": "src/components/Pages/Home/Home.tsx",
+      "line": 11
+    },
+    {
+      "name": "HomeSidebar",
+      "file": "src/components/Pages/Home/Home.tsx",
+      "line": 95
+    },
+    {
+      "name": "Login",
+      "file": "src/components/Pages/Login/Login.tsx",
+      "line": 11
+    },
+    {
+      "name": "NewArticle",
+      "file": "src/components/Pages/NewArticle/NewArticle.tsx",
+      "line": 7
+    },
+    {
+      "name": "ProfilePage",
+      "file": "src/components/Pages/ProfilePage/ProfilePage.tsx",
+      "line": 13
+    },
+    {
+      "name": "Register",
+      "file": "src/components/Pages/Register/Register.tsx",
+      "line": 10
+    },
+    {
+      "name": "Settings",
+      "file": "src/components/Pages/Settings/Settings.tsx",
+      "line": 20
+    },
+    {
+      "name": "Pagination",
+      "file": "src/components/Pagination/Pagination.tsx",
+      "line": 3
+    },
+    {
+      "name": "UserInfo",
+      "file": "src/components/UserInfo/UserInfo.tsx",
+      "line": 4
+    },
+    {
+      "name": "ToggleFollowButton",
+      "file": "src/components/UserInfo/UserInfo.tsx",
+      "line": 44
+    },
+    {
+      "name": "EditProfileButton",
+      "file": "src/components/UserInfo/UserInfo.tsx",
+      "line": 64
+    }
+  ],
+  "routes": [
+    {
+      "path": "/login",
+      "file": "src/components/Pages/Login/Login.tsx"
+    },
+    {
+      "path": "/register",
+      "file": "src/components/Pages/Register/Register.tsx"
+    },
+    {
+      "path": "/settings",
+      "file": "src/components/Pages/Settings/Settings.tsx"
+    },
+    {
+      "path": "/editor",
+      "file": "src/components/Pages/NewArticle/NewArticle.tsx"
+    },
+    {
+      "path": "/editor/{}",
+      "file": "src/components/Pages/EditArticle/EditArticle.tsx"
+    },
+    {
+      "path": "/profile/{}",
+      "file": "src/components/Pages/ProfilePage/ProfilePage.tsx"
+    },
+    {
+      "path": "/article/{}",
+      "file": "src/components/Pages/ArticlePage/ArticlePage.tsx"
+    },
+    {
+      "path": "/",
+      "file": "src/components/Pages/Home/Home.tsx"
+    }
+  ],
+  "stores": [
+    {
+      "name": "store",
+      "file": "src/state/store.ts",
+      "line": 14
+    },
+    {
+      "name": "slice",
+      "file": "src/components/App/App.slice.ts",
+      "line": 15
+    },
+    {
+      "name": "slice",
+      "file": "src/components/ArticleEditor/ArticleEditor.slice.tsx",
+      "line": 22
+    },
+    {
+      "name": "slice",
+      "file": "src/components/ArticlesViewer/ArticlesViewer.slice.ts",
+      "line": 23
+    },
+    {
+      "name": "slice",
+      "file": "src/components/Pages/ArticlePage/ArticlePage.slice.ts",
+      "line": 39
+    },
+    {
+      "name": "slice",
+      "file": "src/components/Pages/Home/Home.slice.ts",
+      "line": 14
+    },
+    {
+      "name": "slice",
+      "file": "src/components/Pages/Login/Login.slice.ts",
+      "line": 22
+    },
+    {
+      "name": "slice",
+      "file": "src/components/Pages/ProfilePage/ProfilePage.slice.ts",
+      "line": 15
+    },
+    {
+      "name": "slice",
+      "file": "src/components/Pages/Register/Register.slice.ts",
+      "line": 21
+    },
+    {
+      "name": "slice",
+      "file": "src/components/Pages/Settings/Settings.slice.ts",
+      "line": 19
+    }
+  ],
+  "notes": [
+    "tsconfig has no baseUrl/paths and there are no bundler aliases (CRA); all local imports are relative, so local_prefixes is [].",
+    "All HTTP calls are in src/services/conduit.ts and use axios with relative URLs that have no leading slash (e.g. `articles/${slug}`), resolved against axios.defaults.baseURL = settings.baseApiUrl ('https://api.realworld.io/api/'). Each is labelled with a leading '/' and without the base. The axios.defaults.* assignments (baseURL, and headers.Authorization in App.tsx, types/user.ts and Settings.tsx) are not calls.",
+    "getArticles and getFeed append '?${objectToQueryString(...)}'; the query is dropped, giving /articles and /articles/feed.",
+    "Routes: /login and /register are declared through the custom GuestOnlyRoute wrapper, and /settings, /editor and /editor/:slug through UserOnlyRoute. Both wrappers pass `path` on to <Route>, so these count as route declarations. path='*' (Redirect to '/') is skipped. The route file is the file of the child component that is rendered (e.g. <Login/>).",
+    "/profile/:username is not exact. ProfilePage also serves /profile/:username/favorites by checking useLocation().pathname.endsWith('favorites'), with no separate <Route>, so no /profile/{}/favorites route is labelled.",
+    "GuestOnlyRoute and UserOnlyRoute (App.tsx) are module-level functions with uppercase names that return JSX, so they count as components. GenericForm is `export const GenericForm: FC<...> = (...) => (...)`; its line is the `export const` line. renderBanner in Home.tsx returns JSX but its name is lowercase, so it is excluded.",
+    "Stores: one configureStore (`store`) plus nine createSlice instances. Each slice is a non-exported module-level variable named `slice`; only slice.reducer and slice.actions are exported. Source quirk: ArticlePage.slice uses name 'settings', the same name as the Settings slice.",
+    "Excluded: test files (*.test.tsx, including Header/Heater.test.tsx and services/conduit.test.tsx), setupTests.ts and react-app-env.d.ts."
+  ]
+}
