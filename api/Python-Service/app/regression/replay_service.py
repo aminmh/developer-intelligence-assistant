@@ -59,8 +59,15 @@ def save_settings(store: RegressionStore, project_id: str, check_id: str, value:
 
 
 def state(store: RegressionStore, project_id: str, check_id: str) -> dict[str, Any]:
+    """The check's own probes and runs, and the saved upgrade baseline its candidate would replay against."""
+    from regression.replay import saved_baseline
+
+    saved = saved_baseline(store, project_id, check_id)
     return {"probes": store.get_probes(project_id, check_id), "settings": store.get_settings(project_id, check_id),
-            "runs": store.runs(project_id, check_id)}
+            "runs": store.runs(project_id, check_id),
+            "saved_baseline": {"baseline_id": saved["baseline_id"], "run_id": saved["run"]["run_id"],
+                               "recorded_at": saved["run"]["finished_at"], "probes": len(saved["probes"])}
+            if saved else None}
 
 
 def _candidate_hints(project_id: str, revision_id: str) -> list[dict[str, Any]]:
@@ -213,9 +220,17 @@ def test_bundle(store: RegressionStore, project_id: str, check_id: str, *,
     except Exception:  # noqa: BLE001 — the request file still works without templates
         templates, bodies = [], {}
         notes.append("The base revision's source could not be read, so only the request file is included.")
-    bundle = build_bundle(check, store.get_probes(project_id, check_id), store.latest_run(project_id, check_id, "baseline"),
-                          lambda run_id, probe_id: recordings.load(project_id, check_id, run_id, probe_id, 1),
-                          store.get_settings(project_id, check_id), templates, symbol_bodies=bodies,
+    from regression.replay import _settings_with, saved_baseline
+
+    probes, run, settings, owner = (store.get_probes(project_id, check_id), store.latest_run(project_id, check_id, "baseline"),
+                                    store.get_settings(project_id, check_id), check_id)
+    saved = saved_baseline(store, project_id, check_id)
+    if saved:  # clause 13: the base revision's saved baseline stands in for a baseline run of the check
+        probes, run, settings, owner = (saved["probes"], saved["run"], _settings_with(settings, saved["settings"]),
+                                        saved["baseline_id"])
+    bundle = build_bundle(check, probes, run,
+                          lambda run_id, probe_id: recordings.load(project_id, owner, run_id, probe_id, 1),
+                          settings, templates, symbol_bodies=bodies,
                           model_call=model_call, provider=_provider(project_id), notes=notes, installed=installed,
                           documentation=lambda: docs(project_id, check["base_revision_id"], TEST_DOCS_TOPIC))
     return {**bundle, "notes": [*notes, *(row["reason"] for row in bundle["partial"])], "check_id": check_id}

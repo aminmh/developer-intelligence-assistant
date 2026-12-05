@@ -235,6 +235,74 @@ async def put_baseline_selection(project_id: str, baseline_id: str, request: Req
         raise HTTPException(422, str(exc)) from exc
 
 
+@router.post("/projects/{project_id}/baselines/{baseline_id}/probes/generate",
+             summary="Propose probes for the baseline's selected routes")
+async def generate_baseline_probes(project_id: str, baseline_id: str, request: Request) -> dict[str, Any]:
+    from regression import baselines
+
+    _authorize(request, project_id)
+    store = _store()
+    return await run_in_threadpool(_replay_call, lambda: baselines.propose_probes(project_id, baseline_id, store=store))
+
+
+@router.put("/projects/{project_id}/baselines/{baseline_id}/probes", summary="Save the baseline's reviewed probes")
+async def put_baseline_probes(project_id: str, baseline_id: str, request: Request) -> dict[str, Any]:
+    from regression import baselines
+
+    _authorize(request, project_id)
+    body = await _body(request)
+    store = _store()
+    return {"probes": _replay_call(lambda: baselines.save_probes(project_id, baseline_id, body.get("probes"), store=store))}
+
+
+@router.put("/projects/{project_id}/baselines/{baseline_id}/replay-settings",
+            summary="Save the baseline target, the disposable flag, reset path and ignore rules")
+async def put_baseline_settings(project_id: str, baseline_id: str, request: Request) -> dict[str, Any]:
+    from regression import baselines
+
+    _authorize(request, project_id)
+    body = await _body(request)
+    store = _store()
+    return {"settings": _replay_call(lambda: baselines.save_settings(project_id, baseline_id, body, store=store))}
+
+
+@router.post("/projects/{project_id}/baselines/{baseline_id}/runs", status_code=202,
+             summary="Record the baseline on the running base version, in the background")
+async def record_baseline(project_id: str, baseline_id: str, request: Request) -> dict[str, Any]:
+    from regression import baselines
+
+    user_id = _authorize(request, project_id)
+    body = await _body(request)
+    store = _store()
+    return await run_in_threadpool(_replay_call, lambda: baselines.record(user_id, project_id, baseline_id, body,
+                                                                         store=store, recordings=_recordings()))
+
+
+@router.get("/projects/{project_id}/baselines/{baseline_id}/runs/{run_id}", summary="Read one baseline recording run")
+def get_baseline_run(project_id: str, baseline_id: str, run_id: str, request: Request) -> dict[str, Any]:
+    _authorize(request, project_id)
+    run = _replay_call(lambda: _store().get_run(project_id, run_id))
+    if run["check_id"] != baseline_id:
+        raise HTTPException(404, "The run was not found for this baseline.")
+    return run
+
+
+@router.post("/projects/{project_id}/baselines/{baseline_id}/tests",
+             summary="Characterization tests and a request file from the baseline's recording")
+async def build_baseline_tests(project_id: str, baseline_id: str, request: Request) -> Any:
+    from regression import baselines
+    from regression.characterize import bundle_zip
+
+    _authorize(request, project_id)
+    store = _store()
+    bundle = await run_in_threadpool(_replay_call, lambda: baselines.test_bundle(project_id, baseline_id, store=store,
+                                                                                recordings=_recordings()))
+    if request.query_params.get("format") == "zip":
+        return Response(bundle_zip(bundle), media_type="application/zip", headers={
+            "Content-Disposition": f'attachment; filename="baseline-tests-{baseline_id}.zip"'})
+    return bundle
+
+
 @router.delete("/projects/{project_id}/regression-checks/{check_id}", status_code=204, response_class=Response,
                summary="Delete one regression check")
 def delete_regression_check(project_id: str, check_id: str, request: Request) -> Response:
