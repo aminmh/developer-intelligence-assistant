@@ -227,18 +227,65 @@ Contract: @.archcore/check-in-calendar/check-in-rules.spec.md; decisions in @.ar
    - done when: `cd web && npx tsx --test tests/checkinViews.test.ts` passes "owner map editor saves handles for members"
    - proof: `npx tsx --test tests/checkinViews.test.ts` @ b112bcc
 
-### Phase 6: GitHub source, inbound webhook and iCal feed
+### Phase 6: Source events and GitHub
 
-Covers: none; GitHub failed CI, stale PRs and Dependabot through the existing git source, a generic inbound webhook, a per-user iCal feed; expand when Phase 5 is proven.
+Contract: @.archcore/check-in-calendar/check-in-source-events.spec.md; decisions in @.archcore/check-in-calendar/check-in-sources-github-polling-webhooks-and-scoped-tokens.adr.md.
 
-### Phase 7: Daily digest and noise budget
+29. [x] T29 Accept rule events for CI failures, stale pull requests, Dependabot alerts and custom events
 
-Covers: none; daily email digest, per-user weekly budget with overflow into the digest, per-rule stats; expand when Phase 6 is proven.
+   - files: @api/Python-Service/app/checkins/rules.py @api/Python-Service/app/tests/test_checkin_rules.py
+   - covers: check-in-source-events#6-8
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_rules.py` passes "test_source_event_rules_match_their_filters"
+   - proof: `python -m pytest app/tests/test_checkin_rules.py` @ 3307b69
+
+30. [x] T30 Derive check-ins from source events, resolving them when the source recovers
+
+   - files: @api/Python-Service/app/checkins/events.py @api/Python-Service/app/tests/test_checkin_events.py
+   - covers: check-in-source-events#1-5, check-in-source-events#9
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_events.py` passes "test_recovered_event_resolves_and_missing_keys_recover_complete_types"
+   - proof: `python -m pytest app/tests/test_checkin_events.py` @ 5b879dd
+
+31. [x] T31 Serve an internal route that accepts batches of source events
+
+   - files: @api/Python-Service/app/checkins/http.py @api/Python-Service/app/tests/test_checkin_events.py
+   - covers: check-in-source-events#F3
+   - done when: `cd api/Python-Service && python -m pytest app/tests/test_checkin_events.py` passes "test_events_route_rejects_malformed_batches"
+   - proof: `python -m pytest app/tests/test_checkin_events.py` @ 7b4b609
+
+32. [x] T32 Map GitHub workflow runs, pull requests and Dependabot alerts to source events
+
+   - files: @web/src/server/githubCheckins.ts @web/tests/githubCheckins.test.ts
+   - covers: check-in-source-events#10
+   - done when: `cd web && npx tsx --test tests/githubCheckins.test.ts` passes "maps the latest run per workflow on the tracked branch"
+   - proof: `npx tsx --test tests/githubCheckins.test.ts` @ 784d33b
+
+33. [x] T33 Poll GitHub sources every 10 minutes with the project's Git token
+
+   - files: @web/src/server/githubCheckins.ts @web/server.ts @web/tests/githubCheckins.test.ts
+   - covers: check-in-source-events#11, check-in-source-events#F1-F2
+   - done when: `cd web && npx tsx --test tests/githubCheckins.test.ts` passes "polls each GitHub source and skips signals the token cannot read"
+   - proof: `npx tsx --test tests/githubCheckins.test.ts` @ 1d4cb15
+
+34. [x] T34 Forward workflow_run, pull_request and dependabot_alert webhooks as source events
+
+   - files: @web/src/server/codeQualityRoutes.ts @web/src/server/githubCheckins.ts @web/tests/githubCheckins.test.ts
+   - covers: check-in-source-events#12
+   - done when: `cd web && npx tsx --test tests/githubCheckins.test.ts` passes "forwards verified GitHub webhook events"
+   - proof: `npx tsx --test tests/githubCheckins.test.ts` @ b432862
+
+### Phase 7: Event tokens and the calendar feed
+
+Covers: none yet (a tokens-and-feed spec comes first); per-project event tokens and the external events endpoint, a personal calendar feed token, the .ics feed at a secret URL, and their management UI; expand when Phase 6 is proven.
+
+### Phase 8: Daily digest and noise budget
+
+Covers: none; daily email digest, per-user weekly budget with overflow into the digest, per-rule stats; expand when Phase 7 is proven.
 
 ## Waiting on
 
 - A real Sentry project with recurring issues to run the loop end to end on a design-partner project (owner: user).
-- A mail transport (SMTP host or provider) for the Phase 7 digest (owner: user).
+- A mail transport (SMTP host or provider) for the Phase 8 digest (owner: user).
+- A GitHub token with Actions, Pull requests and Dependabot alerts read access on a real repository, to run Phase 6 end to end (owner: user).
 
 ## Acceptance Criteria
 
