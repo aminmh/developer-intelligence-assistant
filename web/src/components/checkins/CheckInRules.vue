@@ -205,9 +205,25 @@ const revokeEventToken = async (tokenId: string) => {
   } catch { tokenError.value = 'The token could not be revoked.'; }
 };
 
+// ---- rule stats (plan T46; check-in-digest-and-noise-budget spec 6-7) ----
+type RuleStat = { rule_id: string; opened: number; dismissed: number; resolved: number; open: number; dismiss_rate: number;
+  median_hours_to_resolve: number | null; needs_tuning: boolean };
+const stats = ref<RuleStat[]>([]);
+const loadStats = async () => {
+  const response = await makeRequest(`${base.value}/rules/stats`).catch(() => null);
+  stats.value = response?.ok ? ((await response.json().catch(() => ({}))) as { stats?: RuleStat[] }).stats ?? [] : [];
+};
+const statsFor = (ruleId: string) => stats.value.find((row) => row.rule_id === ruleId) ?? null;
+const statsLabel = (ruleId: string) => {
+  const row = statsFor(ruleId);
+  if (!row) return '';
+  const fix = row.median_hours_to_resolve === null ? '' : ` · median fix ${row.median_hours_to_resolve} h`;
+  return `${row.opened} opened · ${Math.round(row.dismiss_rate * 100)}% dismissed${fix}`;
+};
+
 watch(() => props.projectId, () => {
   issuedToken.value = '';
-  void load(); void loadOwnerMap(); void loadMembers(); void loadEventTokens();
+  void load(); void loadOwnerMap(); void loadMembers(); void loadEventTokens(); void loadStats();
 }, { immediate: true });
 </script>
 
@@ -228,7 +244,8 @@ watch(() => props.projectId, () => {
         <li v-for="(rule, index) in summaries" :key="index" :aria-current="selected === index ? 'true' : undefined">
           <button type="button" class="cr-pick" @click="select(index)">
             <span class="cr-name">{{ rule.name || rule.id }}</span>
-            <span class="rt-hint rt-m0">{{ rule.event }}<span v-if="!rule.enabled"> · off</span></span>
+            <span class="rt-hint rt-m0">{{ rule.event }}<span v-if="!rule.enabled"> · off</span><span v-if="statsLabel(rule.id)"> · {{ statsLabel(rule.id) }}</span></span>
+            <span v-if="statsFor(rule.id)?.needs_tuning" class="rt-tag" data-tone="warn" title="Half or more of this rule's check-ins were dismissed">needs tuning</span>
           </button>
           <span class="cr-tools">
             <label class="cr-switch"><input type="checkbox" :checked="rule.enabled" :aria-label="`Enable ${rule.name || rule.id}`"

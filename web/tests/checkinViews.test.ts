@@ -383,3 +383,55 @@ test('calendar card creates and revokes the feed address', async () => {
   assert.deepEqual(sent.filter((s) => s.includes('feed-token')), [
     'GET /api/checkins/feed-token', 'POST /api/checkins/feed-token', 'DELETE /api/checkins/feed-token']);
 });
+
+// ---- digest settings, held check-ins and rule stats (plan T46) -------------------------------------------------------
+test('digest settings save the address, hour and weekly budget', async () => {
+  const sent: { method: string; url: string; body?: any }[] = [];
+  let subscription: any = null;
+  const view = mountSetup('CheckInCalendar.vue', { projectId: 'pizza', now: NOW }, ({ url, init }) => {
+    const method = init?.method || 'GET';
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    sent.push({ method, url, body });
+    if (url === '/api/checkins/digest' && method === 'PUT') {
+      if (!String(body.email).includes('@')) return reply({ detail: 'Give one e-mail address for the digest.' }, 400);
+      subscription = { email: body.email, hour_utc: body.hour_utc, last_sent_at: null };
+      return reply({ subscription, weekly_budget: body.weekly_budget, smtp_configured: false });
+    }
+    if (url === '/api/checkins/digest' && method === 'DELETE') { subscription = null; return reply({ unsubscribed: true }); }
+    if (url === '/api/checkins/digest') return reply({ subscription, weekly_budget: 10, smtp_configured: false });
+    if (url === '/api/checkins/digest/preview') return reply({ subject: 'Check-ins: 1 overdue', text: 'Overdue (1)', count: 1 });
+    if (url === '/api/checkins/feed-token') return reply({ feed: null });
+    return reply({ check_ins: [...CHECK_INS, { id: 'ci_held', title: 'Held one', status: 'open', severity: 'low',
+      due_at: '2026-12-10T23:59:59+00:00', held: true }] });
+  });
+  await view.settle();
+  assert.deepEqual([view.state.digest.value, view.state.weeklyBudget.value, view.state.smtpConfigured.value], [null, 10, false]);
+  assert.equal(view.state.heldCount.value, 1);
+  assert.equal(view.state.week.value.days.some((d: any) => d.items.some((c: any) => c.id === 'ci_held')), false, 'held ones leave the week');
+  assert.equal(view.state.list.value.some((c: any) => c.id === 'ci_held'), true, 'and stay in the list');
+  view.state.digestEmail.value = 'nope';
+  await view.state.saveDigest(); await view.settle();
+  assert.match(view.state.digestError.value, /e-mail/);
+  view.state.digestEmail.value = 'amin@example.com';
+  view.state.digestHour.value = 6;
+  view.state.weeklyBudget.value = 5;
+  await view.state.saveDigest(); await view.settle();
+  assert.deepEqual(sent.filter((s) => s.method === 'PUT').at(-1)!.body, { email: 'amin@example.com', hour_utc: 6, weekly_budget: 5 });
+  assert.equal(view.state.digest.value.email, 'amin@example.com');
+  assert.equal(view.state.digestError.value, '');
+  await view.state.previewDigest(); await view.settle();
+  assert.equal(view.state.digestPreview.value.text, 'Overdue (1)');
+  await view.state.removeDigest(); await view.settle();
+  assert.equal(view.state.digest.value, null);
+});
+
+test('rules panel shows each rule\'s stats and flags noisy rules', async () => {
+  const view = rulesView((_method, url) => url.endsWith('/rules/stats')
+    ? reply({ stats: [{ rule_id: 'slow', opened: 8, dismissed: 5, resolved: 1, open: 2, dismiss_rate: 0.62, median_hours_to_resolve: 30, needs_tuning: true }] })
+    : url.endsWith('/rules') ? reply({ rules: RULES }) : url.endsWith('/owner-map') ? reply({ owner_map: {} })
+      : url.endsWith('/event-tokens') ? reply({ tokens: [] }) : reply({ members: [] }));
+  await view.settle();
+  assert.equal(view.state.statsFor('slow').needs_tuning, true);
+  assert.equal(view.state.statsFor('new-sentry-issue'), null);
+  assert.equal(view.state.statsLabel('slow'), '8 opened · 62% dismissed · median fix 30 h');
+});

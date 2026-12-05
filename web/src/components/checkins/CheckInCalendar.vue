@@ -36,7 +36,9 @@ const anchor = computed(() => new Date(now.value.getTime() + weekOffset.value * 
 const visible = computed(() => checkIns.value.filter((item) =>
   statusFilter.value === 'all' ? true
     : statusFilter.value === 'active' ? ACTIVE.has(item.status) : item.status === statusFilter.value));
-const week = computed(() => groupWeek(visible.value, now.value, anchor.value));
+// Held check-ins (past the weekly budget) wait for the digest: counted on the week, kept in the list.
+const week = computed(() => groupWeek(visible.value.filter((item) => !item.held), now.value, anchor.value));
+const heldCount = computed(() => visible.value.filter((item) => item.held).length);
 const list = computed(() => agenda(visible.value, now.value));
 const overdueCount = computed(() => visible.value.filter((item) => isOverdue(item, now.value)).length);
 const weekLabel = computed(() => {
@@ -110,6 +112,50 @@ const revokeFeed = async () => {
 
 watch(() => props.projectId, () => { selectedId.value = ''; showRules.value = false; weekOffset.value = 0; void load(); }, { immediate: true });
 void loadFeed();  // after the project's check-ins: the feed covers all projects, so it loads once
+
+// ---- daily digest and weekly budget (plan T46; check-in-digest-and-noise-budget spec) ----
+type Digest = { email: string; hour_utc: number; last_sent_at: string | null };
+const digest = ref<Digest | null>(null);
+const digestEmail = ref('');
+const digestHour = ref(7);
+const weeklyBudget = ref(10);
+const smtpConfigured = ref(true);
+const digestError = ref('');
+const digestPreview = ref<{ subject: string; text: string; count: number } | null>(null);
+const showDigest = (data: { subscription?: Digest | null; weekly_budget?: number; smtp_configured?: boolean }) => {
+  digest.value = data.subscription ?? null;
+  if (digest.value) { digestEmail.value = digest.value.email; digestHour.value = digest.value.hour_utc; }
+  if (typeof data.weekly_budget === 'number') weeklyBudget.value = data.weekly_budget;
+  if (typeof data.smtp_configured === 'boolean') smtpConfigured.value = data.smtp_configured;
+};
+const loadDigest = async () => {
+  const response = await makeRequest('/api/checkins/digest').catch(() => null);
+  if (response?.ok) showDigest(await response.json().catch(() => ({})));
+};
+const saveDigest = async () => {
+  digestError.value = '';
+  try {
+    const response = await makeRequest('/api/checkins/digest', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: digestEmail.value.trim(), hour_utc: Number(digestHour.value), weekly_budget: Number(weeklyBudget.value) }) });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) { digestError.value = feedDetail(data, 'The digest settings could not be saved.'); return; }
+    showDigest(data);
+  } catch { digestError.value = 'The digest settings could not be saved.'; }
+};
+const removeDigest = async () => {
+  digestError.value = '';
+  const response = await makeRequest('/api/checkins/digest', { method: 'DELETE' }).catch(() => null);
+  if (!response?.ok) { digestError.value = 'The digest could not be turned off.'; return; }
+  digest.value = null;
+  digestPreview.value = null;
+};
+const previewDigest = async () => {
+  digestError.value = '';
+  const response = await makeRequest('/api/checkins/digest/preview').catch(() => null);
+  if (!response?.ok) { digestError.value = 'The digest preview is unavailable.'; return; }
+  digestPreview.value = await response.json().catch(() => null);
+};
+void loadDigest();
 watch(mineOnly, () => void load());
 </script>
 
@@ -158,6 +204,24 @@ watch(mineOnly, () => void load());
         <button type="button" class="rt-btn rt-btn-sm" data-variant="primary" @click="createFeed"><CalendarPlus aria-hidden="true" />{{ feed ? 'Create a new address (the old one stops working)' : 'Create calendar address' }}</button>
         <button v-if="feed" type="button" class="rt-btn rt-btn-sm" data-variant="danger" @click="revokeFeed"><Trash2 aria-hidden="true" />Turn off</button>
       </div>
+
+      <h3 class="ci-day-title">Daily digest and weekly budget</h3>
+      <p class="rt-hint rt-m0">Once a day: what is overdue, due today, new, and held because you already got {{ weeklyBudget }} check-ins this week. Critical ones are never held.</p>
+      <p v-if="!smtpConfigured" class="rt-note" data-tone="warn"><span>E-mail is not configured on this server yet (CHECKIN_SMTP_HOST), so digests are not sent; the preview still works.</span></p>
+      <p v-if="digestError" class="rt-note" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span>{{ digestError }}</span></p>
+      <form class="ci-digest" @submit.prevent="saveDigest">
+        <label>E-mail<input v-model="digestEmail" type="email" required autocomplete="email" /></label>
+        <label>Hour (UTC)<input v-model.number="digestHour" type="number" min="0" max="23" required /></label>
+        <label>Weekly budget<input v-model.number="weeklyBudget" type="number" min="1" max="100" required /></label>
+        <div class="rt-actions">
+          <button type="submit" class="rt-btn rt-btn-sm" data-variant="primary">{{ digest ? 'Save digest' : 'Send me a daily digest' }}</button>
+          <button type="button" class="rt-btn rt-btn-sm" @click="previewDigest">Preview</button>
+          <button v-if="digest" type="button" class="rt-btn rt-btn-sm" data-variant="danger" @click="removeDigest">Stop the digest</button>
+        </div>
+      </form>
+      <p v-if="digest?.last_sent_at" class="rt-hint rt-m0">Last sent {{ new Date(digest.last_sent_at).toLocaleString() }}.</p>
+      <pre v-if="digestPreview" class="ci-digest-preview"><b>{{ digestPreview.subject }}</b>
+{{ digestPreview.text }}</pre>
     </div>
 
     <p v-if="error" class="rt-note" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span>{{ error }}</span></p>
@@ -185,6 +249,7 @@ watch(mineOnly, () => void load());
           </button>
         </li>
       </ol>
+      <p v-if="heldCount" class="rt-hint">{{ heldCount }} more held for your digest (past your weekly budget) — see the list.</p>
       <p v-if="week.undated.length" class="rt-hint">{{ week.undated.length }} without a due date — see the list.</p>
     </template>
 
@@ -235,6 +300,10 @@ watch(mineOnly, () => void load());
 .ci-late { font-weight: 600; }
 .ci-feed { margin-top: .75rem; padding: .6rem; border: 1px dashed var(--shell-line); border-radius: .6rem; display: grid; gap: .45rem; }
 .ci-feed-url { overflow-wrap: anywhere; font-size: .78rem; }
+.ci-digest { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .5rem; }
+.ci-digest label { display: grid; gap: .2rem; flex: 1 1 9rem; min-width: 0; font-size: .78rem; font-weight: 600; }
+.ci-digest input { min-width: 0; padding: .35rem .5rem; border: 1px solid var(--shell-line); border-radius: .5rem; background: transparent; color: inherit; font: inherit; font-weight: 400; }
+.ci-digest-preview { margin: 0; padding: .5rem; overflow-x: auto; border: 1px solid var(--shell-line); border-radius: .4rem; font-size: .75rem; white-space: pre-wrap; }
 .ci-feed svg { width: 1rem; height: 1rem; }
 .ci-toolbar svg, .ci-item svg { width: 1rem; height: 1rem; }
 @media (max-width: 48rem) {
