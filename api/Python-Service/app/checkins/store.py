@@ -41,7 +41,8 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _parse(value: str) -> datetime:
+def parse_time(value: str) -> datetime:
+    """An ISO-8601 time (``Z`` or offset); naive times count as UTC."""
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
@@ -164,7 +165,7 @@ class CheckInStore:
             if not snooze_until:
                 raise ValueError("Snoozing needs a return date.")
             try:
-                returns_at = _parse(snooze_until)
+                returns_at = parse_time(snooze_until)
             except (TypeError, ValueError) as exc:
                 raise ValueError("The snooze return date is invalid.") from exc
             if returns_at <= datetime.now(timezone.utc):

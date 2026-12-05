@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
-from checkins.store import CheckInStore
+from checkins.store import CheckInStore, parse_time
 
 ACTOR = "sentry"
 _EVIDENCE_FIELDS = ("issue_id", "exception_type", "count", "first_seen", "last_seen", "permalink", "symbol_id",
@@ -29,8 +29,19 @@ def title(issue: dict[str, Any]) -> str:
     return f"{issue['exception_type']}: {message}"[:300] if message else str(issue["exception_type"])[:300]
 
 
+def seen_since(issue: dict[str, Any], moment: str | None) -> bool:
+    """True when Sentry last saw the issue after ``moment`` (an event arrived since then)."""
+    if not moment or not issue.get("last_seen"):
+        return False
+    try:
+        return parse_time(issue["last_seen"]) > parse_time(moment)
+    except ValueError:
+        return False
+
+
 def derive_from_sentry(project_id: str, issues: Iterable[dict[str, Any]], store: CheckInStore) -> dict[str, int]:
-    """Create a check-in for each new issue and refresh the evidence of known ones."""
+    """Create a check-in for each new issue, refresh the evidence of known ones, and reopen a resolved
+    check-in whose issue recurred after it was resolved. A dismissed check-in stays dismissed."""
     counts = {"created": 0, "updated": 0, "reopened": 0}
     for issue in issues:
         key = fingerprint(issue["issue_id"])
@@ -41,5 +52,9 @@ def derive_from_sentry(project_id: str, issues: Iterable[dict[str, Any]], store:
             counts["created"] += 1
             continue
         store.update(existing["id"], title=title(issue), evidence=evidence(issue), actor=ACTOR)
-        counts["updated"] += 1
+        if existing["status"] == "resolved" and seen_since(issue, existing["status_at"]):
+            store.transition(existing["id"], "open", actor=ACTOR, reason="new_events")
+            counts["reopened"] += 1
+        else:
+            counts["updated"] += 1
     return counts
