@@ -187,7 +187,7 @@ def test_queue_returns_changed_outcomes_and_ack_stops_final_ones(client):
     assert (item["outcome"], item["state"], item["context"]) == ("conditional", "pending", "release-gate/production")
     assert len(item["description"]) <= 140 and item["link"].startswith("/?")
     assert item["git_source"] == {"repository": "acme/pizza", "remote_url": None, "credential_id": "cred_1",
-                                  "user_id": "u1"}
+                                  "user_id": "u1", "host": "github.com", "path": "acme/pizza"}
 
     # Clause 8: once posted, the same outcome is not offered again.
     ack = {"project_id": "pizza", "environment": "production", "commit_sha": SHA_CANDIDATE,
@@ -216,7 +216,7 @@ def test_queue_returns_changed_outcomes_and_ack_stops_final_ones(client):
 
 
 def test_queue_deploy_events_record_baselines(client):
-    http_client, releases, _, _ = client
+    http_client, releases, _, registry = client
     event = {"repository": "acme/pizza", "environment": "production", "commit_sha": SHA_CANDIDATE}
 
     assert http_client.post("/release/deploy-events", json=event).status_code == 401
@@ -232,5 +232,10 @@ def test_queue_deploy_events_record_baselines(client):
     unseen = http_client.post("/release/deploy-events", json={**event, "commit_sha": SHA_UNKNOWN}, headers=INTERNAL)
     assert (unseen.status_code, unseen.json()["reason"]) == (202, "unknown_commit")
     assert releases.baseline("pizza", "production")["commit_sha"] == SHA_CANDIDATE
+    # A GitLab project URL resolves to the stored host/path key.
+    registry.sources.append({**SOURCE, "project_id": "pizza", "repository": "gitlab.example.com/team/pizza",
+                             "remote_url": "https://gitlab.example.com/team/pizza.git"})
+    gitlab = {**event, "repository": "https://gitlab.example.com/team/pizza", "environment": "staging"}
+    assert http_client.post("/release/deploy-events", json=gitlab, headers=INTERNAL).status_code == 201
     assert http_client.post("/release/deploy-events", json={"repository": "acme/pizza"},
                             headers=INTERNAL).status_code == 422

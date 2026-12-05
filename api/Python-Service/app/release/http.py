@@ -228,11 +228,15 @@ def status_item(row: dict[str, Any], registry: Any) -> dict[str, Any] | None:
     description = STATUS_DESCRIPTIONS.get(outcome, outcome)
     if outcome == INCOMPLETE and gate.get("reason"):
         description = f"{description} ({gate['reason']})"
+    from telemetry.git_source import parse_remote
+
+    remote = parse_remote(source.get("remote_url") or source["repository"])
     return {"project_id": row["project_id"], "environment": row["environment"], "commit_sha": row["commit_sha"],
             "outcome": outcome, "state": STATUS_STATES.get(outcome, "pending"), "context": f"release-gate/{row['environment']}",
             "description": description[:140], "link": gate["links"]["panel"],
             "posted_outcome": row.get("posted_outcome"), "attempts": row.get("attempts", 0),
-            "git_source": {key: source.get(key) for key in ("repository", "remote_url", "credential_id", "user_id")}}
+            "git_source": {**{key: source.get(key) for key in ("repository", "remote_url", "credential_id", "user_id")},
+                           "host": remote.host, "path": remote.path}}
 
 
 
@@ -276,6 +280,12 @@ def record_deploy_event(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     repository, environment, commit = (body.get(key) for key in ("repository", "environment", "commit_sha"))
     if not all(isinstance(value, str) and value for value in (repository, environment, commit)):
         raise HTTPException(422, "Name the repository, environment and commit_sha of the deploy.")
+    from telemetry.git_source import parse_remote
+
+    try:  # GitHub sends owner/name, GitLab the project URL: both resolve to the stored repository key
+        repository = parse_remote(repository).identity
+    except ValueError:
+        return 202, {"recorded": False, "reason": "unknown_repository"}
     registry = _registry()
     source = registry.git_source_for_repository(repository)
     if source is None:
