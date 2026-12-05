@@ -298,3 +298,34 @@ def save_owner_map(project_id: str, body: OwnerMapBody) -> dict[str, Any]:
         return {"owner_map": _store().set_owner_map(_project(project_id), body.owner_map)}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ---- source events (.archcore/check-in-calendar/check-in-source-events.spec.md) -----------------------------------------
+
+class EventsBody(BaseModel):
+    source: str = Field(max_length=32)
+    events: list[dict[str, Any]] = Field(max_length=200)
+    complete_types: list[str] = Field(default_factory=list, max_length=8)
+
+
+@router.post("/projects/{project_id}/events")
+def post_events(project_id: str, body: EventsBody, x_user_id: UserId = None) -> dict[str, Any]:
+    """Apply one batch of source events; the whole batch is validated before anything changes (spec F3)."""
+    from checkins.events import SOURCES, EventError, derive_from_events, normalize_event
+    from checkins.rules import SOURCE_EVENTS
+
+    project = _project(project_id)
+    if body.source not in SOURCES:
+        raise HTTPException(status_code=400, detail=f"source must be one of {', '.join(SOURCES)}.")
+    unknown = [type_ for type_ in body.complete_types if type_ not in SOURCE_EVENTS]
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"Unknown complete type: {unknown[0]}.")
+    try:
+        events = [normalize_event(raw) for raw in body.events]
+    except EventError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if any(event["source"] != body.source for event in events):
+        raise HTTPException(status_code=400, detail="Every event in a batch must come from the batch's source.")
+    counts = derive_from_events(project, body.source, events, _store(), complete_types=body.complete_types,
+                                sync_owner=x_user_id)
+    return {"counts": counts}

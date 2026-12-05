@@ -95,3 +95,49 @@ def test_malformed_events_are_refused(raw, problem):
     with pytest.raises(EventError) as error:
         normalize_event(raw)
     assert problem in str(error.value)
+
+
+# ---- internal events route (spec F3; plan T31) -----------------------------------------------------------------------
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from checkins import http
+    from checkins.rules import RuleStore
+
+    store = CheckInStore(tmp_path / "checkins.sqlite")
+    RuleStore(store.path).save_all("pizza", ["id: ci\nname: CI\nwhen: {event: ci_failed}\n"], user="amin")
+    monkeypatch.setattr(http, "_store", lambda: store)
+    monkeypatch.setenv("RAG_CALLBACK_SECRET", "s" * 32)
+    app = FastAPI()
+    app.include_router(http.router)
+    test_client = TestClient(app)
+    test_client.headers.update({"x-internal-secret": "s" * 32})
+    test_client.store = store
+    return test_client
+
+
+EVENT = {"source": "github", "type": "ci_failed", "key": "workflow:7:main", "state": "active", "title": "CI failed"}
+
+
+def test_events_route_applies_a_batch(client):
+    response = client.post("/checkins/projects/pizza/events", json={"source": "github", "events": [EVENT]})
+    assert response.status_code == 200
+    assert response.json()["counts"] == {"created": 1, "updated": 0, "reopened": 0, "resolved": 0}
+    done = client.post("/checkins/projects/pizza/events",
+                       json={"source": "github", "events": [], "complete_types": ["ci_failed"]})
+    assert done.json()["counts"]["resolved"] == 1
+
+
+def test_events_route_rejects_malformed_batches(client):
+    for body in ({"source": "gitlab", "events": [EVENT]},
+                 {"source": "custom", "events": [EVENT]},  # an event of another source
+                 {"source": "github", "events": [EVENT, {**EVENT, "state": "gone"}]},
+                 {"source": "github", "events": [EVENT], "complete_types": ["new_issue"]},
+                 {"source": "github", "events": [EVENT] * 201}):
+        response = client.post("/checkins/projects/pizza/events", json=body)
+        assert response.status_code in (400, 422), body
+    assert client.store.list(project_id="pizza") == [], "a refused batch changes nothing"
+    assert client.post("/checkins/projects/../events", json={"source": "github", "events": []}).status_code in (400, 404, 405)
