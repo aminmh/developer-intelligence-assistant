@@ -1,0 +1,112 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Use the check-in improvement plan — Developer Intelligence Assistant guide"><title>Check-in improvement plan · Developer Intelligence Assistant</title><link rel="stylesheet" href="style.css"><style>.table-scroll{overflow-x:auto;margin:1rem 0}.table-scroll table{border-collapse:collapse;width:100%;min-width:34rem}.table-scroll th,.table-scroll td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}.table-scroll th{background:var(--soft)}main :not(pre)>code{overflow-wrap:anywhere}pre{overflow-x:auto}</style></head><body><header><p class="eyebrow">User guide</p><h1>Check-in improvement plan</h1><p class="lede">Turn a project's check-ins, release gate, code quality, route latency, Sentry and API contract evidence into prioritized tasks that close only when their evidence is gone, and see whether the work made the project better.</p><details class="topics"><summary>Topics</summary><nav aria-label="Guide topics"><a href="index.html">Overview</a><a href="architecture.html">Architecture</a><a href="install.html">Install and recovery</a><a href="workflows.html">Index and Chat</a><a href="business-rules.html">Business rule documents</a><a href="frontend-assistant.html">Front-End assistant</a><a href="api-change-alerts.html">API change alerts</a><a href="schema.html">Database schema</a><a href="quality.html">Code Quality</a><a href="regression-tracker.html">Regression tracker</a><a href="release-gate.html">Release gate</a><a href="check-ins.html">Check-ins</a><a href="improvement-plan.html">Check-in improvement plan</a><a href="runtime.html">Runtime telemetry</a><a href="reference.html">Reference and limits</a></nav></details></header><main>
+<div class="callout"><strong>New after Release 1.2.1 (PR #59).</strong> The improvement plan arrives with <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/59">pull request #59</a> into <code>release.1.2.1</code>. It is not merged yet; until it is, use the branch <code>feature/checkin-improvement-plan</code>.</div>
+
+<h2 id="what">What the plan is</h2>
+<p>The plan is one AI-written list of improvement tasks per project, inside the Check-in Calendar. It reads the evidence of a period you choose, groups it into tasks, and ranks them P0, P1 and P2. Three things keep it honest:</p>
+<ul>
+<li><strong>Priority is computed, not chosen by the AI.</strong> Code scores every evidence item; the model only groups items and writes the steps.</li>
+<li><strong>Only evidence closes a task.</strong> Nobody can tick a task as done. It closes when everything it cites is resolved at its source.</li>
+<li><strong>Improvement is measured.</strong> A closed task's metric is compared before and after the work, and a scorecard compares the project with its baseline.</li>
+</ul>
+<p>The plan is labelled <strong>“AI plan — a hypothesis, review before acting”</strong>. Read the tasks as suggestions to check, not as instructions. The plan never changes a check-in, a severity or a release gate finding.</p>
+
+<h2 id="before">Before you begin</h2>
+<ul>
+<li><strong>Allow the external model.</strong> The plan is written by the remote model only. A project administrator turns on <strong>Allow source to go to the external model</strong> in <strong>Project access</strong>. Without it, writing a plan fails with: <em>“This project does not allow sending its source code to the external model.”</em> (HTTP 409).</li>
+<li><strong>Configure a remote model.</strong> If none is configured, writing a plan fails with <em>“No remote model is configured for plans.”</em> (HTTP 503). It never falls back to a local model.</li>
+<li><strong>Have evidence.</strong> Connect at least one source (see <a href="#sources">What the plan reads</a>). If no source has anything in the period, the run fails because there is nothing to plan.</li>
+<li><strong>Roles.</strong> Any project member can read the plan, recheck its progress and move tasks. Only operators can write a new version, assign owners or change the plan settings.</li>
+</ul>
+<p>Only summaries go to the model: no source code, titles shortened to 200 characters, and the evidence marked as data rather than instructions.</p>
+
+<h2 id="open">Step 1: Open the Plan view</h2>
+<ol>
+<li>Pick the project in the header switcher.</li>
+<li>Open the <strong>Check-ins</strong> tab.</li>
+<li>In the calendar toolbar, switch from <strong>Week</strong> or <strong>List</strong> to <strong>Plan</strong>.</li>
+</ol>
+<p>If the project has no plan yet, the view says <em>“No plan yet. Choose the evidence period and write one.”</em></p>
+
+<h2 id="period">Step 2: Choose the evidence period</h2>
+<ol>
+<li>In <strong>Evidence from</strong>, choose <strong>Last 7 days</strong>, <strong>Last 14 days</strong>, <strong>Last 30 days</strong> (the default) or <strong>Last 90 days</strong>.</li>
+<li>Or choose <strong>Custom dates</strong> and fill in <strong>From</strong> and <strong>To</strong>. The period can be at most 180 days, cannot end in the future, and cannot start after it ends.</li>
+<li>Select <strong>Write the plan</strong> (or <strong>Write a new version</strong> when a plan exists). Writing takes a minute or two; the view updates by itself.</li>
+</ol>
+<p>Only one plan per project is written at a time; a second request while one runs is refused (HTTP 409). A new version replaces the current one. Tasks you already accepted or started carry over to the new version, with their status and owner, when the new task covers mostly the same evidence.</p>
+
+<h2 id="sources">What the plan reads</h2>
+<p>Each source contributes only what it observed inside the period, up to 150 items per source and 150 in all, highest score first.</p>
+<div class="table-scroll"><table><thead><tr><th>Source</th><th>What counts as evidence</th></tr></thead><tbody>
+<tr><td>Check-ins</td><td>Active check-ins: open, in progress, awaiting verification or snoozed. Selecting a check-in chip in a task opens that check-in.</td></tr>
+<tr><td>Release gate</td><td>Findings of the newest finished gate check that nobody has accepted yet, identified by their acceptance key. See <a href="release-gate.html">Release gate</a>.</td></tr>
+<tr><td>Code quality and security</td><td>Findings identified by rule and file (not line, so moving code does not make a new item). See <a href="quality.html">Code Quality</a>.</td></tr>
+<tr><td>Route latency</td><td>Slow routes, unless an active check-in already tracks them.</td></tr>
+<tr><td>Sentry</td><td>Sentry issues that no active check-in tracks yet.</td></tr>
+<tr><td>API contracts</td><td>Breaking contract changes. A change the release gate already reports is counted once, under the gate.</td></tr>
+</tbody></table></div>
+<p>Under the plan's header, a line per source tells you when it had <em>no evidence in this period</em> or <em>could not be read, left out</em>. A source that could not be read is skipped, not counted as clean.</p>
+
+<h2 id="priority">Step 3: Read the priorities</h2>
+<p>Tasks are grouped in bands. The band comes from a score computed in code, never from the AI:</p>
+<ul>
+<li>Each evidence item scores from its <strong>severity</strong>, how often it <strong>came back</strong>, how many days it is <strong>overdue</strong>, how many <strong>users or events</strong> it touches (or how much a route slowed down), and whether it <strong>blocks a release</strong> or waits for acceptance at the gate.</li>
+<li>A task scores by its worst item plus a quarter of the rest.</li>
+<li><strong>P0</strong> (score 60 or more): urgent, such as a release blocker or a critical recurring problem. <strong>P1</strong> (25 to 60): important. <strong>P2</strong> (below 25): worth doing when there is room.</li>
+</ul>
+<p>The model may order tasks inside a band, but cannot move a task to another band. If it leaves out a P0 item, the plan adds that item as its own task, tagged <strong>Added: top priority</strong>.</p>
+<p>Each task shows why it matters, its steps, the expected outcome, its effort, a suggested owner (only from the project's candidate owners), and chips for the evidence it cites with each item's current state.</p>
+
+<h2 id="tasks">Step 4: Work the tasks</h2>
+<p>You move a task with its buttons. There is no “done” button:</p>
+<div class="table-scroll"><table><thead><tr><th>Status</th><th>Moves</th></tr></thead><tbody>
+<tr><td>Proposed</td><td><strong>Accept</strong> or <strong>Drop</strong></td></tr>
+<tr><td>Accepted</td><td><strong>Start</strong> (in progress) or <strong>Drop</strong></td></tr>
+<tr><td>In progress</td><td><strong>Pause</strong> (back to accepted) or <strong>Drop</strong></td></tr>
+<tr><td>Dropped</td><td><strong>Restore</strong> (back to proposed)</td></tr>
+<tr><td>Done</td><td>None: only evidence gets a task here</td></tr>
+</tbody></table></div>
+<p>A task becomes <strong>Done</strong> when every evidence item it cites is resolved, accepted or dismissed at its source: the check-in is verified, the code quality finding is gone, the gate finding is accepted, and so on. The task then says <em>“Closed by evidence on …”</em>. If one of its items comes back, the task reopens as in progress. A source the plan cannot read keeps its last known state; unknown is never treated as resolved.</p>
+<p>Dismissed evidence closes a task too, but it is counted apart from fixes, so dismissing cannot inflate the progress numbers.</p>
+<p>Progress is rechecked when you open the plan, at most every 15 minutes. Select <strong>Recheck progress</strong> to do it now; the view reports how many tasks closed, reopened and had their outcome measured.</p>
+
+<h2 id="measure">Step 5: See whether it worked</h2>
+<h3>Per task: before and after</h3>
+<p>When a task closes, its metric is recorded and an observation window of 7 to 14 days starts. Meanwhile the task says <em>“Measuring the result until …”</em>. When the window ends, the task shows the value before and after, and one outcome:</p>
+<ul>
+<li><strong>Improved</strong>: the metric moved the right way.</li>
+<li><strong>No measurable change</strong>: it did not move enough to count.</li>
+<li><strong>Got worse</strong>: the task reopens.</li>
+<li><strong>Not measurable</strong>: a side of the comparison is unknown. It is never shown as better.</li>
+</ul>
+<h3>The scorecard</h3>
+<p>The scorecard compares the plan's evidence period (<strong>Baseline</strong>) with the same number of days ending today (<strong>Now</strong>). Its rows include the weighted risk of the plan's evidence, the share of evidence resolved, active, critical/high and overdue check-ins, median hours to resolve, reopen and dismiss rates, the code quality score, gate findings that block or await acceptance, slow routes and Sentry issues without a check-in. When either side is unknown, the change shows <strong>n/a</strong>.</p>
+<p>Above it, <strong>Since this plan started</strong> sums up tasks done, measured improvements, outcomes still being observed and the change in weighted risk, with a bar of the evidence closed. Metrics are per project and per task only, never per developer.</p>
+
+<h2 id="weekly">Weekly refresh and auto-regenerate</h2>
+<ul>
+<li><strong>Weekly refresh</strong> (on by default): once the newest snapshot of a plan is 7 days old, progress is rechecked and a snapshot recorded. This does not call the model.</li>
+<li><strong>Auto-regenerate</strong> (off by default): the weekly round also writes a new version from the same length of period ending today. It runs only when the project allows the external model and a remote model is configured. A version written this way says <em>“by the weekly refresh”</em>.</li>
+</ul>
+<p>Only operators can change these settings. The Plan view has no switch for them yet; operators set them through the plan settings endpoint:</p>
+<pre><code class="language-bash">PUT /api/runtime/projects/&lt;project-id&gt;/checkins/plan/settings
+{"weekly_refresh": true, "auto_regenerate": true}</code></pre>
+
+<h2 id="errors">When writing a plan fails</h2>
+<div class="table-scroll"><table><thead><tr><th>Message</th><th>What to do</th></tr></thead><tbody>
+<tr><td>This project does not allow sending its source code to the external model. (409)</td><td>Ask a project administrator to turn on <strong>Allow source to go to the external model</strong> in <strong>Project access</strong>.</td></tr>
+<tr><td>No remote model is configured for plans. (503)</td><td>Configure a remote model; the plan does not use local models.</td></tr>
+<tr><td>A plan for this project is already being written. (409)</td><td>Wait for the running plan to finish.</td></tr>
+<tr><td>The evidence period … (400)</td><td>Fix the dates: at most 180 days, not in the future, start before end.</td></tr>
+<tr><td>Nothing to plan</td><td>No source had evidence in the period. Choose a longer period or connect a source.</td></tr>
+<tr><td>The plan is unusable</td><td>The model's answer cited no known evidence. The previous plan stays; try again.</td></tr>
+<tr><td>The model could not be reached. Try again.</td><td>Check the remote model provider and retry.</td></tr>
+</tbody></table></div>
+
+<h2 id="limits">Limits</h2>
+<ul>
+<li>The plan is only as good as the connected sources; a project with few sources gets a thin plan.</li>
+<li>Outcomes appear a week or two after a task closes.</li>
+<li>There is no Jira or Linear sync yet. Tasks keep a stable identity across versions so a later sync will not duplicate tickets.</li>
+</ul>
+<h2>Source</h2><p>These steps follow the improvement plan specification and decision in the repository's <code>.archcore/check-in-calendar/</code> folder on the branch <code>feature/checkin-improvement-plan</code>.</p></main><footer><p>Documentation scope: <strong>after Release 1.2.1</strong> (PR #59, not merged yet).</p><p><a href="index.html">Back to the user guide</a></p></footer></body></html>
