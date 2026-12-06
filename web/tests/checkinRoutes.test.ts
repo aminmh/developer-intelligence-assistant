@@ -278,3 +278,79 @@ test('project members read rule stats', async () => {
     assert.equal(new URL(mock.calls[0].url).pathname, '/checkins/projects/pizza/rules/stats');
   } finally { mock.restore(); }
 });
+
+// Improvement plan (.archcore/check-in-calendar/check-in-improvement-plan.spec.md, clauses 28-34).
+const PLAN = 'GET /api/runtime/projects/:projectId/checkins/plan';
+const GENERATE = 'POST /api/runtime/projects/:projectId/checkins/plan';
+const PLAN_TASK = 'PUT /api/runtime/projects/:projectId/checkins/plan/tasks/:taskId';
+const TASK_ID = `ipt_${'a'.repeat(32)}`;
+
+test('plan routes come before the check-in routes so plan is never read as a check-in id', () => {
+  const { handlers } = harness();
+  const order = [...handlers.keys()];
+  assert.ok(order.indexOf(PLAN) < order.indexOf('GET /api/runtime/projects/:projectId/checkins/:checkInId'));
+});
+
+test('members read the plan; only operators write a new version, with a checked period', async () => {
+  const mock = mockFetch((url, init) => json(init?.method === 'POST' ? { run_id: 'ipr_1' } : { plan: null }, init?.method === 'POST' ? 202 : 200));
+  try {
+    const member = harness({ canOperate: false });
+    const read = member.response();
+    await member.handlers.get(PLAN)!({ params: { projectId: 'pizza' } }, read);
+    assert.equal(read.statusCode, 200);
+    assert.equal(new URL(mock.calls[0].url).pathname, '/checkins/projects/pizza/plan');
+    const refused = member.response();
+    await member.handlers.get(GENERATE)!({ params: { projectId: 'pizza' }, body: {} }, refused);
+    assert.equal(refused.statusCode, 403);
+    const operator = harness();
+    const bad = operator.response();
+    await operator.handlers.get(GENERATE)!({ params: { projectId: 'pizza' }, body: { period_from: '1/2/2026' } }, bad);
+    assert.equal(bad.statusCode, 400);
+    const started = operator.response();
+    await operator.handlers.get(GENERATE)!({ params: { projectId: 'pizza' },
+      body: { period_from: '2026-11-01', period_to: '2026-11-30', provider: 'local' } }, started);
+    assert.equal(started.statusCode, 202);
+    const sent = mock.calls.at(-1)!;
+    assert.deepEqual(JSON.parse(String(sent.init?.body)), { period_from: '2026-11-01', period_to: '2026-11-30' });
+    assert.equal(headers(sent)['X-User-Id'], 'alice');
+  } finally { mock.restore(); }
+});
+
+test('plan tasks: id and status are checked, done is never forwarded, assigning needs an operator', async () => {
+  const mock = mockFetch(() => json({ task: { task_id: TASK_ID } }));
+  try {
+    const member = harness({ canOperate: false });
+    for (const [params, body, status] of [
+      [{ projectId: 'pizza', taskId: 'ipt_bad' }, { status: 'accepted' }, 400],
+      [{ projectId: 'pizza', taskId: TASK_ID }, { status: 'done' }, 400],
+      [{ projectId: 'pizza', taskId: TASK_ID }, { assign: true, owner_sub: 'bob' }, 403],
+    ] as const) {
+      const res = member.response();
+      await member.handlers.get(PLAN_TASK)!({ params, body }, res);
+      assert.equal(res.statusCode, status);
+    }
+    assert.equal(mock.calls.length, 0);
+    const moved = member.response();
+    await member.handlers.get(PLAN_TASK)!({ params: { projectId: 'pizza', taskId: TASK_ID }, body: { status: 'accepted' } }, moved);
+    assert.equal(moved.statusCode, 200);
+    assert.equal(new URL(mock.calls[0].url).pathname, `/checkins/projects/pizza/plan/tasks/${TASK_ID}`);
+    assert.deepEqual(JSON.parse(String(mock.calls[0].init?.body)), { status: 'accepted' });
+  } finally { mock.restore(); }
+});
+
+test('plan settings are two switches and only operators change them', async () => {
+  const mock = mockFetch(() => json({ settings: { weekly_refresh: true, auto_regenerate: false } }));
+  try {
+    const member = harness({ canOperate: false });
+    const refused = member.response();
+    await member.handlers.get('PUT /api/runtime/projects/:projectId/checkins/plan/settings')!(
+      { params: { projectId: 'pizza' }, body: { weekly_refresh: true, auto_regenerate: true } }, refused);
+    assert.equal(refused.statusCode, 403);
+    const operator = harness();
+    const bad = operator.response();
+    await operator.handlers.get('PUT /api/runtime/projects/:projectId/checkins/plan/settings')!(
+      { params: { projectId: 'pizza' }, body: { weekly_refresh: 'yes', auto_regenerate: true } }, bad);
+    assert.equal(bad.statusCode, 400);
+    assert.equal(mock.calls.length, 0);
+  } finally { mock.restore(); }
+});
