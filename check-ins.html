@@ -1,0 +1,105 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Follow up on Sentry issues, failed CI and stale pull requests with check-ins — Developer Intelligence Assistant guide"><title>Check-ins · Developer Intelligence Assistant</title><link rel="stylesheet" href="style.css"><style>.table-scroll{overflow-x:auto;margin:1rem 0}.table-scroll table{border-collapse:collapse;width:100%;min-width:34rem}.table-scroll th,.table-scroll td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}.table-scroll th{background:var(--soft)}main :not(pre)>code{overflow-wrap:anywhere}pre{overflow-x:auto}</style></head><body><header><p class="eyebrow">User guide</p><h1>Check-ins</h1><p class="lede">A calendar of follow-ups with an owner and a due date. Sentry issues, failed CI runs, stale pull requests and Dependabot alerts become check-ins by rules you control, and they close when the problem stays gone.</p><details class="topics"><summary>Topics</summary><nav aria-label="Guide topics"><a href="index.html">Overview</a><a href="architecture.html">Architecture</a><a href="install.html">Install and recovery</a><a href="workflows.html">Index and Chat</a><a href="business-rules.html">Business rule documents</a><a href="frontend-assistant.html">Front-End assistant</a><a href="api-change-alerts.html">API change alerts</a><a href="schema.html">Database schema</a><a href="quality.html">Code Quality</a><a href="regression-tracker.html">Regression tracker</a><a href="release-gate.html">Release gate</a><a href="check-ins.html">Check-ins</a><a href="improvement-plan.html">Check-in improvement plan</a><a href="runtime.html">Runtime telemetry</a><a href="reference.html">Reference and limits</a></nav></details><details class="topics"><summary>On this page</summary><nav aria-label="On this page"><a href="#how-it-works">How it works</a><a href="#open-the-page">Open the page</a><a href="#work-a-check-in">Work a check-in</a><a href="#rules">Rules</a><a href="#create-a-rule-with-ai">Create a rule with AI</a><a href="#other-sources">GitHub and custom events</a><a href="#owners">Owners and CODEOWNERS</a><a href="#sentry-issues">Sentry issues</a><a href="#noise">Keep it quiet</a><a href="#limits">Limits</a></nav></details></header><main><div class="callout"><strong>New after Release 1.0.</strong> Check-ins are on the <code>release.1.2.0</code> branch (<a href="https://github.com/aminmh/developer-intelligence-assistant/pull/53">pull request #53</a>). The separate Check-ins page arrives with <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/56">pull request #56</a>; reordering rules apart from their YAML, <strong>Create by AI</strong>, and the Sentry issue filters and sorting arrive with <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/57">pull request #57</a>. Until they merge, those parts are not in the app you run.</div>
+<h2 id="how-it-works">How it works</h2>
+<p>A <strong>check-in</strong> is one thing a person should look at: a Sentry issue, a failed CI run, a pull request nobody has touched, a Dependabot alert, or an event your own script reports. Each has a severity, an owner and a due date, and it moves through a short life: open, in progress, awaiting verification, then resolved.</p>
+<p>The path is always the same: a <strong>source</strong> reports a signal, the project's <strong>rules</strong> decide whether it becomes a check-in and how urgent it is, and the check-in shows on the <strong>calendar</strong> for its owner. You never have to close one by hand when the problem is really gone: the app resolves it once the source stays quiet.</p>
+
+<h2 id="open-the-page">Open the page</h2>
+<ol>
+<li>Pick a project in the header.</li>
+<li>Choose <strong>Check-ins</strong> in the sidebar, under Analyze.</li>
+<li>Read the <strong>Week</strong> view for what is due when, or the <strong>List</strong> view for everything with its status. <strong>Mine only</strong> shows your own.</li>
+</ol>
+<p>In the week, each day shows its first three check-ins and a <strong>+N more</strong> link that opens the rest in a scrolling box. Overdue items sit in a strip above the week. Check-ins held back for your digest (see <a href="#noise">Keep it quiet</a>) are counted below the week and listed in the List view.</p>
+<p>The Check-ins page also holds the project's <a href="#sentry-issues">Sentry</a> connection and issue list.</p>
+
+<h2 id="work-a-check-in">Work a check-in</h2>
+<p>Open a check-in to see its evidence and activity. You can start it, mark it done, snooze it, dismiss it, or reopen it.</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Status</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>open</code></td><td>Waiting for someone to act.</td></tr>
+<tr><td><code>in_progress</code></td><td>Someone is working on it.</td></tr>
+<tr><td><code>awaiting_verification</code></td><td>Marked done. The app now watches the source.</td></tr>
+<tr><td><code>resolved</code></td><td>The source stayed quiet for the quiet window (72 hours by default). You cannot set this yourself.</td></tr>
+<tr><td><code>snoozed</code></td><td>Hidden until a date you choose.</td></tr>
+<tr><td><code>dismissed</code></td><td>Closed with a reason: noise, duplicate, won't fix, not mine, or other. Later events never reopen it.</td></tr>
+</tbody></table></div>
+<p>If the problem appears again after you marked a check-in done, it reopens by itself (<code>verification_failed</code>). A resolved Sentry check-in reopens when the issue gets new events.</p>
+<p>When a rule sets no severity, it comes from the event count, and the due date follows the severity:</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Severity</th><th>Events</th><th>Due</th></tr></thead>
+<tbody>
+<tr><td>critical</td><td>1000 or more</td><td>same day</td></tr>
+<tr><td>high</td><td>100 or more</td><td>2 days</td></tr>
+<tr><td>medium</td><td>10 or more</td><td>5 days</td></tr>
+<tr><td>low</td><td>fewer than 10</td><td>7 days</td></tr>
+</tbody></table></div>
+<p>For a Sentry check-in you can ask for an <strong>AI root cause</strong>. It is a labelled hypothesis built from the stored issue summary and the code of the frames it points at, and it needs the project's consent to use a remote model. Rate it helpful or not helpful so the team can see how it does.</p>
+
+<h2 id="rules">Rules</h2>
+<p>Choose <strong>Rules</strong> on the Check-ins page. Each rule is a short piece of YAML with the event it reacts to, the severity and due date of the check-ins it opens, who they go to, and how long to wait before verifying. <strong>The first enabled rule that matches decides</strong>, so order matters.</p>
+<pre><code>id: big-production-issues
+name: Big production issues
+enabled: true
+when:
+  event: new_issue
+  environments: [production]
+  min_events: 100
+then:
+  severity: high
+  due_days: 2
+  assign: [codeowners, project_owner, sync_owner]
+verify:
+  quiet_hours: 72</code></pre>
+<p>Events you can react to: <code>new_issue</code>, <code>issue_regression</code>, <code>route_p95_regression</code>, <code>ci_failed</code>, <code>stale_pull_request</code>, <code>dependabot_alert</code> and <code>custom_event</code>. Use <strong>Add</strong> to start from a template for one of them.</p>
+<ul>
+<li><strong>Try on recent data</strong> shows which issues or routes of the last 7 days the rule would act on. Nothing is created.</li>
+<li><strong>Save rule YAML</strong> saves added, edited and removed rules. Each changed rule becomes a new version; existing check-ins keep the version that opened them.</li>
+<li><strong>Reorder</strong> with the arrows; the list slides into place. A bar then offers <strong>Save order</strong> or <strong>Undo</strong>. Order is saved on its own: it never saves unsaved YAML edits, and saving YAML never changes the saved order.</li>
+<li>A rule that opened at least 5 check-ins with half or more dismissed is flagged <strong>needs tuning</strong>.</li>
+</ul>
+<p>Rules need operator access to the project.</p>
+
+<h2 id="create-a-rule-with-ai">Create a rule with AI</h2>
+<ol>
+<li>In Rules, choose <strong>Create by AI</strong>.</li>
+<li>Describe the rule in your own words, for example: <em>Open a high check-in when a production issue has more than 100 events, and assign it to the code owner.</em></li>
+<li>Choose <strong>Generate rule</strong>. The draft appears in the list, unsaved.</li>
+<li>Read the YAML, use <strong>Try on recent data</strong>, then save it like any rule.</li>
+</ol>
+<p>The model's draft goes through the same checks as a rule you wrote. If it is invalid, the model gets one chance to correct it; if it still fails you see why and can rephrase. Your description is sent to the remote model, so the project must have allowed remote sources, and a remote model must be configured. Nothing is saved until you save it.</p>
+
+<h2 id="other-sources">GitHub and custom events</h2>
+<p>For a project with a GitHub source, the app reads failed workflow runs, open pull requests and open Dependabot alerts on a schedule and when GitHub sends a webhook. A rule for <code>ci_failed</code> (optionally limited to <code>branches</code>), <code>stale_pull_request</code> (with <code>min_age_days</code>) or <code>dependabot_alert</code> turns them into check-ins, and they resolve themselves when the run passes, the pull request closes or the alert is fixed.</p>
+<p>Your own scripts can report events too. In Rules, under <strong>Event tokens</strong>, create a token (the text is shown once), then post to it:</p>
+<pre><code>curl -X POST https://YOUR-HOST/api/checkin-events/projects/PROJECT \
+  -H "Authorization: Bearer evt_…" -H "Content-Type: application/json" \
+  -d '{"events":[{"type":"custom_event","key":"backup-db1","state":"active","title":"Nightly backup failed","details":{"name":"backup_failed"}}]}'</code></pre>
+<p>Send the same key with <code>"state":"recovered"</code> when it is fixed. A token works for one project, lasts a year, and stops working if its creator can no longer manage the project. A project can hold 20.</p>
+
+<h2 id="owners">Owners and CODEOWNERS</h2>
+<p>A rule's <code>assign</code> list is tried in order: <code>codeowners</code> (the people CODEOWNERS names for the file that threw), <code>project_owner</code> (the project's default owner) and <code>sync_owner</code> (whoever pressed Sync). Under <strong>CODEOWNERS owners</strong> in Rules, map each CODEOWNERS handle or e-mail to a member. A handle with no row is never assigned; the next source is tried.</p>
+
+<h2 id="sentry-issues">Sentry issues</h2>
+<p>Connect Sentry as described in <a href="runtime.html">Runtime telemetry</a>: the organization and project slugs and a token, kept in your computer's credential store. <strong>Sync now</strong> imports the project's issues, and the app syncs again every 10 minutes. The first sync of a large project can take a while; the status line says when it finishes.</p>
+<p>Only summaries are imported: the exception type, a message with values removed, in-app frames, counts and dates.</p>
+<p>The issue table shows a short summary of each error; choose <strong>Show more</strong> to read a long message such as a SQL statement. Above it:</p>
+<ul>
+<li><strong>Filter</strong> opens category chips (Slow queries, N+1 queries, Database, Validation and bad requests, Not found and access, Templates, Application errors) and one chip per check-in rule of the project. A rule you add later appears there by itself. Chips in one row combine with "or"; the two rows combine with "and".</li>
+<li><strong>Sort by</strong> offers last seen, most events, and <strong>slowest first</strong>, which orders slow queries by how long the offending query ran. A Duration column appears when any issue has one; issues Sentry has not reported since this arrived show a dash until its next sync.</li>
+</ul>
+
+<h2 id="noise">Keep it quiet</h2>
+<ul>
+<li><strong>Weekly budget.</strong> Each person receives at most 10 new check-ins a week by default (1 to 100). Extra ones are <em>held</em>: still in the List view and the feed, summed under the week, and in your digest. Critical check-ins are never held.</li>
+<li><strong>Daily digest.</strong> Subscribe to an e-mail with what is overdue or due today, what opened since the last one, and what was held. It is sent only when the server has SMTP configured, and never when there is nothing to list. <strong>Preview</strong> shows it without sending.</li>
+<li><strong>Calendar feed.</strong> <strong>Subscribe</strong> gives a private address for Google Calendar, Outlook or Apple Calendar that shows your check-ins as all-day events on their due dates. Create a new address to replace the old one, or turn it off.</li>
+</ul>
+
+<h2 id="limits">Limits</h2>
+<ul>
+<li>GitHub sources are read only on github.com; GitLab and GitHub Enterprise are not covered yet.</li>
+<li>Verification reads the 1000 most recently seen Sentry issues of the project, and never resolves anything after an incomplete or rate-limited sync.</li>
+<li>Slack delivery of the digest is not available.</li>
+<li>The AI root cause and drafted rules are suggestions; a person reads and decides.</li>
+</ul><h2>Source</h2><p>These steps follow the specifications in the repository's <code>.archcore/check-in-calendar/</code> folder.</p></main><footer><p>Documentation scope: <strong>after Release 1.0</strong> (not merged yet).</p><p><a href="index.html">Back to the user guide</a></p></footer></body></html>
