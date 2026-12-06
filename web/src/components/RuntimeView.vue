@@ -7,8 +7,6 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import ConfirmModal from './ConfirmModal.vue';
 import RemoteHostMonitor from './RemoteHostMonitor.vue';
 import RuntimeSetupWizard from './runtime/RuntimeSetupWizard.vue';
-import SentryPanel from './runtime/SentryPanel.vue';
-import CheckInCalendar from './checkins/CheckInCalendar.vue';
 import ToggleCard from './ToggleCard.vue';
 import { makeRequest } from '../ui/makeRequest';
 import { runtimeOptionLabel, runtimeProjectOptions } from '../utils/runtimeProjects';
@@ -121,8 +119,6 @@ const options = computed(() => runtimeProjectOptions(projects.value));
 const selected = computed(() => options.value.find((item) => item.key === selectedKey.value) || null);
 // The header switcher picks the project; this page lists that project's revisions and deployments.
 const scope = useProjectScope();
-// Sentry evidence needs no collector data, so its panel follows the project alone.
-const sentryProjectId = computed(() => scope.projectId.value || selected.value?.project_id || '');
 const scopedOptions = computed(() => scope.projectId.value
   ? options.value.filter((item) => item.project_id === scope.projectId.value)
   : options.value);
@@ -1150,9 +1146,6 @@ const setupBannerTone = computed(() => (setupState.value === 'error' ? 'bad' : s
         <div class="rt-sec-head"><h2 class="rt-sec-title"><RefreshCw class="rt-spin" aria-hidden="true" />Containers</h2><span class="rt-hint rt-m0">{{ waitingForFirstReport ? `Waiting for the host agent's first report for ${waitingForFirstReport}…` : 'Loading containers…' }}</span></div>
         <div class="rt-containers"><div v-for="row in 2" :key="row" class="rt-skeleton"></div></div>
       </section>
-
-      <SentryPanel v-if="sentryProjectId" :key="sentryProjectId" :project-id="sentryProjectId" />
-      <CheckInCalendar v-if="sentryProjectId" :project-id="sentryProjectId" />
 
       <template v-if="options.length && detail && !error">
         <div v-if="detail.snapshot.state !== 'awaiting_source' && detail.telemetry.reason" class="rt-banner" data-tone="warn"><AlertTriangle aria-hidden="true" /><span class="rt-banner-text">{{ detail.telemetry.reason }} Start the local runtime telemetry profile and instrument the PHP application with the Phase 1 identity attributes. The synthetic Phase 0 collector doesn't accept application spans.</span></div>

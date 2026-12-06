@@ -44,8 +44,15 @@ export function registerCheckInRoutes(app: Express, dependencies: CheckInRouteDe
       ...(init.body ? { 'Content-Type': 'application/json' } : {}),
     },
   });
-  const reply = async (res: Response, upstream: globalThis.Response, fallback: string) =>
-    res.status(upstream.status).json(await upstream.json().catch(() => ({ detail: fallback })));
+  // A bare "Not Found" is FastAPI's answer for a route it does not have, which means the API is older than
+  // this web app. Say that instead of leaving the user to guess what was not found.
+  const reply = async (res: Response, upstream: globalThis.Response, fallback: string) => {
+    const body = await upstream.json().catch(() => ({ detail: fallback })) as { detail?: unknown };
+    if (upstream.status === 404 && body?.detail === 'Not Found') {
+      return res.status(404).json({ detail: `${fallback.replace(/\.$/, '')}: the API does not offer this check-in feature. Update and restart the API service.` });
+    }
+    return res.status(upstream.status).json(body);
+  };
   const reader = (res: Response, projectId: string) => {
     const user = dependencies.getUser(res);
     if (!user?.sub) { res.status(401).json({ detail: 'Sign in to use check-ins.' }); return null; }
