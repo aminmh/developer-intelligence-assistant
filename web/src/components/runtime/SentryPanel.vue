@@ -308,7 +308,8 @@ onUnmounted(() => window.clearTimeout(pollTimer));
         <table class="sn-table">
           <thead><tr><th scope="col" class="sn-error">Error</th><th scope="col" class="sn-mid sn-col-sym">Thrown at</th><th v-if="hasDurations" scope="col" class="sn-mid sn-num sn-col-dur">Duration</th><th scope="col" class="sn-mid sn-num sn-col-ev">Events</th><th scope="col" class="sn-mid sn-col-seen">Last seen</th><th scope="col" class="sn-mid sn-col-link"><span class="sr-only">Sentry link</span></th></tr></thead>
           <tbody>
-            <tr v-for="issue in pageIssues" :key="issue.issue_id">
+            <template v-for="issue in pageIssues" :key="issue.issue_id">
+            <tr :data-code-open="!!sources[issue.issue_id]?.data">
               <td class="sn-error">
                 <span class="rt-tag sn-cat">{{ categoryLabel(categoryOf(issue)) }}</span>
                 <b class="rt-mono">{{ issue.exception_type }}</b>
@@ -316,11 +317,6 @@ onUnmounted(() => window.clearTimeout(pollTimer));
                 <div class="sn-row-actions">
                   <button v-if="isLong(issue)" type="button" class="rt-link sn-more" :aria-expanded="expanded.has(issue.issue_id)" @click="toggle(issue.issue_id)">{{ expanded.has(issue.issue_id) ? 'Show less' : 'Show more' }}</button>
                   <button v-if="issue.symbol_id || issue.handler_symbol_id" type="button" class="rt-link sn-more" :aria-expanded="!!sources[issue.issue_id]?.data" :disabled="sources[issue.issue_id]?.loading" @click="showCode(issue)">{{ sources[issue.issue_id]?.loading ? 'Loading code…' : sources[issue.issue_id]?.data ? 'Hide code' : 'Show code' }}</button>
-                </div>
-                <p v-if="sources[issue.issue_id]?.error" class="rt-hint" role="alert">{{ sources[issue.issue_id]?.error }}</p>
-                <div v-if="sources[issue.issue_id]?.data" class="sn-code">
-                  <p class="rt-mono sn-code-file">{{ sources[issue.issue_id]!.data!.file }}:{{ sources[issue.issue_id]!.data!.line }}<template v-if="handlerOf(issue)"> · request handler</template></p>
-                  <pre class="rt-mono">{{ sources[issue.issue_id]!.data!.source }}</pre>
                 </div>
               </td>
               <td class="rt-mono sn-sym sn-mid" :data-unresolved="!issue.symbol_id && !handlerOf(issue)">
@@ -332,6 +328,16 @@ onUnmounted(() => window.clearTimeout(pollTimer));
               <td class="sn-mid sn-when">{{ when(issue.last_seen) }}</td>
               <td class="sn-mid"><a v-if="issue.permalink" class="rt-link" :href="issue.permalink" target="_blank" rel="noopener noreferrer" :aria-label="`Open ${issue.exception_type} in Sentry`"><ExternalLink aria-hidden="true" /></a></td>
             </tr>
+            <tr v-if="sources[issue.issue_id]?.data || sources[issue.issue_id]?.error" class="sn-code-row">
+              <td :colspan="hasDurations ? 6 : 5">
+                <p v-if="sources[issue.issue_id]?.error" class="rt-hint" role="alert">{{ sources[issue.issue_id]?.error }}</p>
+                <div v-if="sources[issue.issue_id]?.data" class="sn-code">
+                  <p class="rt-mono sn-code-file">{{ sources[issue.issue_id]!.data!.file }}:{{ sources[issue.issue_id]!.data!.line }}<template v-if="handlerOf(issue)"> · request handler</template></p>
+                  <pre class="rt-mono">{{ sources[issue.issue_id]!.data!.source }}</pre>
+                </div>
+              </td>
+            </tr>
+            </template>
           </tbody>
         </table>
       </div>
@@ -395,9 +401,11 @@ onUnmounted(() => window.clearTimeout(pollTimer));
 .sn-sym { overflow-wrap: anywhere; font-size: .76rem; text-align: left; }
 .sn-sym[data-unresolved="true"] { opacity: .7; }
 .sn-handler { opacity: .85; }
-.sn-code { margin-top: .5rem; min-width: 0; }
+.sn-table tr[data-code-open="true"] td { border-bottom: 0; }
+.sn-table .sn-code-row td { padding-top: 0; }
+.sn-code { min-width: 0; }
 .sn-code-file { font-size: .74rem; opacity: .8; margin: 0 0 .25rem; }
-.sn-code pre { margin: 0; padding: .6rem .75rem; max-height: 18rem; overflow: auto; font-size: .74rem; line-height: 1.5;
+.sn-code pre { margin: 0; padding: .6rem .75rem; max-height: 30rem; overflow: auto; font-size: .74rem; line-height: 1.5;
   border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: .5rem; }
 .sn-num { font-variant-numeric: tabular-nums; }
 .sn-table svg { width: 1rem; height: 1rem; }
