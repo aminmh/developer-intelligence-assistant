@@ -310,8 +310,8 @@ onUnmounted(() => window.clearTimeout(pollTimer));
           <tbody>
             <tr v-for="issue in pageIssues" :key="issue.issue_id">
               <td class="sn-error">
-                <b class="rt-mono">{{ issue.exception_type }}</b>
                 <span class="rt-tag sn-cat">{{ categoryLabel(categoryOf(issue)) }}</span>
+                <b class="rt-mono">{{ issue.exception_type }}</b>
                 <p class="sn-msg" :data-open="expanded.has(issue.issue_id)">{{ expanded.has(issue.issue_id) ? issue.normalized_message : flat(issue.normalized_message) }}</p>
                 <div class="sn-row-actions">
                   <button v-if="isLong(issue)" type="button" class="rt-link sn-more" :aria-expanded="expanded.has(issue.issue_id)" @click="toggle(issue.issue_id)">{{ expanded.has(issue.issue_id) ? 'Show less' : 'Show more' }}</button>
@@ -363,7 +363,7 @@ onUnmounted(() => window.clearTimeout(pollTimer));
 .sn-chip[aria-pressed="true"] { border-color: transparent; background: var(--shell-grad); color: #0b0f1e; font-weight: 600; }
 .sn-chip[aria-pressed="true"] span { opacity: .8; }
 .sn-clear { justify-self: start; display: inline-flex; align-items: center; gap: .25rem; padding: 0; background: none; border: 0; font: inherit; font-size: .78rem; cursor: pointer; }
-.sn-cat { margin-left: .4rem; }
+.sn-cat { display: block; width: fit-content; margin: 0 0 .35rem; }
 .sn-page { margin-top: .6rem; }
 .sn-toggle { display: inline-flex; align-items: center; gap: .5rem; padding: 0; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
 .sn-toggle:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: .3rem; }
