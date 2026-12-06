@@ -1329,6 +1329,7 @@ onUnmounted(() => narrowQuery?.removeEventListener('change', syncNarrow));
   </div>
   <div v-else class="app-shell flex h-screen w-screen gap-3 overflow-hidden p-3 font-sans"
     :data-theme="appearance.resolvedTheme.value"
+    :data-sidebar-collapsed="sidebarIsCollapsed"
     :data-palette="appearance.preferences.palette"
     :data-accent="appearance.preferences.accent"
     :data-neon="appearance.preferences.neonBorder"

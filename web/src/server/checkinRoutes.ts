@@ -155,6 +155,18 @@ export function registerCheckInRoutes(app: Express, dependencies: CheckInRouteDe
     } catch { return res.status(502).json({ detail: 'The rule could not be tried.' }); }
   });
 
+  app.post('/api/runtime/projects/:projectId/checkins/rules/draft', async (req, res) => {
+    try {
+      const user = operator(res, req.params.projectId); if (!user) return;
+      const description = req.body?.description;
+      if (typeof description !== 'string' || !description.trim() || description.length > 1500) {
+        return res.status(400).json({ detail: 'description must be 1 to 1500 characters.' });
+      }
+      return await reply(res, await forward(projectPath(req.params.projectId, '/rules/draft'), user,
+        { method: 'POST', body: JSON.stringify({ description }) }), 'The rule could not be drafted.');
+    } catch { return res.status(502).json({ detail: 'The rule could not be drafted.' }); }
+  });
+
   app.get('/api/runtime/projects/:projectId/checkins/owner-map', async (req, res) => {
     try {
       const user = reader(res, req.params.projectId); if (!user) return;

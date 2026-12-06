@@ -224,6 +224,42 @@ def save_rules(project_id: str, body: RulesBody, x_user_id: UserId = None) -> di
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+class DraftBody(BaseModel):
+    description: str = Field(..., min_length=1, max_length=1500)
+
+
+@router.post("/projects/{project_id}/rules/draft")
+def draft_rule_from_description(project_id: str, body: DraftBody) -> dict[str, Any]:
+    """Ask the remote model for rule YAML that matches a description; the rule is returned, never saved."""
+    import logging
+
+    from checkins.rule_draft import RuleDraftError, draft_rule
+    from infra import remote_consent
+    from runtime import llm
+
+    project = _project(project_id)
+    try:
+        remote_consent.require_remote_source_allowed(project)
+    except remote_consent.RemoteSourceNotAllowed as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not llm.remote_configured():
+        raise HTTPException(status_code=503, detail="No remote model is configured for drafting rules.")
+    taken = [rule["id"] for rule in _rule_store().rules(project)]
+    try:
+        return draft_rule(body.description, taken, model_call=_draft_model_call())
+    except RuleDraftError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 — the model's error text may echo the prompt; log the type only
+        logging.getLogger(__name__).warning("checkin_rule_draft_failed error_type=%s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="The model could not be reached. Try again.") from exc
+
+
+def _draft_model_call():
+    from runtime.llm import complete_with_model
+
+    return lambda prompt, **kwargs: tuple(complete_with_model(prompt, **kwargs))
+
+
 @router.get("/projects/{project_id}/rules/stats")
 def rules_stats(project_id: str) -> dict[str, Any]:
     """Opened, dismissed and resolved check-ins per rule, with rules that need tuning flagged (digest spec 6-7)."""

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // A project's check-in rules: ordered YAML, tried against recent data, saved as a whole (plan T27).
 // Contract: .archcore/check-in-calendar/check-in-rules.spec.md — the first enabled rule that matches wins.
-import { AlertTriangle, ArrowDown, ArrowUp, FlaskConical, Plus, Save, Trash2, X } from 'lucide-vue-next';
+import { AlertTriangle, ArrowDown, ArrowUp, FlaskConical, ListOrdered, Plus, Save, Sparkles, Trash2, X } from 'lucide-vue-next';
 import { computed, ref, watch } from 'vue';
 import { makeRequest } from '../../ui/makeRequest';
 
@@ -28,11 +28,21 @@ const EVENT_LABELS: Record<string, string> = {
 };
 
 const rules = ref<Rule[]>([]);
-const drafts = ref<string[]>([]);
-const saved = ref<string[]>([]);
+/**
+ * One entry per rule. ``key`` is stable while the rule moves (so the list can animate); ``savedText`` is the YAML the
+ * server holds, null for a rule not saved yet. The order the server holds is ``savedOrder``: rules are saved as YAML
+ * and re-ordered by two separate actions, so editing a rule never re-orders the list on the server, and the other way.
+ */
+type Item = { key: number; text: string; savedText: string | null };
+const items = ref<Item[]>([]);
+const removed = ref<Item[]>([]); // saved rules taken off the list but still on the server
+const savedOrder = ref<number[]>([]);
+let nextKey = 1;
+const drafts = computed(() => items.value.map((item) => item.text));
 const selected = ref(0);
 const loading = ref(false);
 const saving = ref(false);
+const savingOrder = ref(false);
 const trying = ref(false);
 const error = ref('');
 const notice = ref('');
@@ -40,7 +50,14 @@ const dryRun = ref<DryRun | null>(null);
 
 const base = computed(() => `/api/runtime/projects/${encodeURIComponent(props.projectId)}/checkins`);
 const usingTemplates = computed(() => rules.value.length > 0 && rules.value.every((rule) => rule.is_default));
-const dirty = computed(() => JSON.stringify(drafts.value) !== JSON.stringify(saved.value));
+/** Rules whose text, existence or removal differs from the server (not their order). */
+const dirty = computed(() => removed.value.length > 0 || items.value.some((item) => item.savedText === null || item.text !== item.savedText));
+/** The saved rules in the order shown differ from the order the server holds. */
+const orderDirty = computed(() => {
+  const shown = items.value.filter((item) => item.savedText !== null).map((item) => item.key);
+  const held = savedOrder.value.filter((key) => !removed.value.some((item) => item.key === key));
+  return JSON.stringify(shown) !== JSON.stringify(held);
+});
 /** What the list shows for each draft, read from its YAML text without a parser. */
 const summaries = computed(() => drafts.value.map((text) => ({
   id: /^id:\s*(.+)$/m.exec(text)?.[1]?.trim() || '(no id)',
@@ -51,6 +68,13 @@ const summaries = computed(() => drafts.value.map((text) => ({
 
 const detailOf = (data: any, fallback: string) => (typeof data?.detail === 'string' ? data.detail : fallback);
 
+/** Show what the server holds: every rule saved, nothing removed, the saved order the one shown. */
+const adopt = (list: Rule[]) => {
+  items.value = list.map((rule) => ({ key: nextKey++, text: rule.yaml, savedText: rule.yaml }));
+  removed.value = [];
+  savedOrder.value = items.value.map((item) => item.key);
+};
+
 const load = async () => {
   loading.value = true; error.value = ''; notice.value = ''; dryRun.value = null;
   try {
@@ -58,8 +82,7 @@ const load = async () => {
     const data = await response.json().catch(() => ({})) as { rules?: Rule[] };
     if (!response.ok) { error.value = detailOf(data, 'Rules are unavailable.'); return; }
     rules.value = data.rules ?? [];
-    drafts.value = rules.value.map((rule) => rule.yaml);
-    saved.value = [...drafts.value];
+    adopt(rules.value);
     selected.value = 0;
   } catch { error.value = 'Rules are unavailable.'; }
   finally { loading.value = false; }
@@ -69,26 +92,28 @@ const select = (index: number) => { selected.value = index; dryRun.value = null;
 const move = (index: number, delta: number) => {
   const target = index + delta;
   if (target < 0 || target >= drafts.value.length) return;
-  const next = [...drafts.value];
+  const next = [...items.value];
   [next[index], next[target]] = [next[target], next[index]];
-  drafts.value = next;
+  items.value = next;
   if (selected.value === index) selected.value = target;
   else if (selected.value === target) selected.value = index;
 };
 const setEnabled = (index: number, enabled: boolean) => {
-  const text = drafts.value[index];
+  const text = items.value[index].text;
   const line = `enabled: ${enabled}`;
   const next = /^enabled:.*$/m.test(text) ? text.replace(/^enabled:.*$/m, line)
     : /^name:.*$/m.test(text) ? text.replace(/^(name:.*)$/m, `$1\n${line}`) : `${line}\n${text}`;
-  drafts.value = drafts.value.map((value, position) => (position === index ? next : value));
+  items.value[index].text = next;
 };
-const addRule = (event: string) => {
-  drafts.value = [...drafts.value, TEMPLATES[event] ?? TEMPLATES.new_issue];
-  select(drafts.value.length - 1);
+const addText = (text: string) => {
+  items.value = [...items.value, { key: nextKey++, text, savedText: null }];
+  select(items.value.length - 1);
 };
+const addRule = (event: string) => addText(TEMPLATES[event] ?? TEMPLATES.new_issue);
 const removeRule = (index: number) => {
-  drafts.value = drafts.value.filter((_, position) => position !== index);
-  select(Math.max(0, Math.min(selected.value, drafts.value.length - 1)));
+  const [gone] = items.value.splice(index, 1);
+  if (gone?.savedText !== null && gone) removed.value = [...removed.value, gone];
+  select(Math.max(0, Math.min(selected.value, items.value.length - 1)));
 };
 
 const tryRule = async (index: number) => {
@@ -108,19 +133,79 @@ const tryRule = async (index: number) => {
   finally { trying.value = false; }
 };
 
+const putRules = async (sent: Array<{ key: number; text: string }>) => {
+  const response = await makeRequest(`${base.value}/rules`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rules: sent.map((rule) => rule.text) }) });
+  const data = await response.json().catch(() => ({})) as { rules?: Rule[] };
+  if (!response.ok || !data.rules) { error.value = detailOf(data, 'The rules could not be saved.'); return null; }
+  rules.value = data.rules;
+  // The server answers in the order it was given, so each answer belongs to the key at its position.
+  return sent.map((rule, position) => ({ key: rule.key, yaml: data.rules![position]?.yaml ?? rule.text }));
+};
+
+/** Saves the YAML of added, edited and removed rules; the order the server holds stays as it is. */
 const save = async () => {
   saving.value = true; error.value = ''; notice.value = '';
   try {
-    const response = await makeRequest(`${base.value}/rules`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rules: drafts.value }) });
-    const data = await response.json().catch(() => ({})) as { rules?: Rule[] };
-    if (!response.ok || !data.rules) { error.value = detailOf(data, 'The rules could not be saved.'); return; }
-    rules.value = data.rules;
-    drafts.value = data.rules.map((rule) => rule.yaml);
-    saved.value = [...drafts.value];
+    const byKey = new Map(items.value.map((item) => [item.key, item]));
+    const sent = [
+      ...savedOrder.value.filter((key) => byKey.has(key)).map((key) => ({ key, text: byKey.get(key)!.text })),
+      ...items.value.filter((item) => !savedOrder.value.includes(item.key)).map((item) => ({ key: item.key, text: item.text })),
+    ];
+    const saved = await putRules(sent);
+    if (!saved) return;
+    const yamlOf = new Map(saved.map((row) => [row.key, row.yaml]));
+    items.value = items.value.map((item) => ({ ...item, text: yamlOf.get(item.key) ?? item.text, savedText: yamlOf.get(item.key) ?? item.text }));
+    removed.value = [];
+    savedOrder.value = saved.map((row) => row.key);
     notice.value = 'Saved. Rules apply from the next Sentry sync or source event; existing check-ins keep the rule version that opened them.';
   } catch { error.value = 'The rules could not be saved.'; }
   finally { saving.value = false; }
+};
+
+/** Saves only the order of the saved rules; edits and new rules stay as drafts, and their text is not sent. */
+const saveOrder = async () => {
+  savingOrder.value = true; error.value = ''; notice.value = '';
+  try {
+    const sent = [
+      ...items.value.filter((item) => item.savedText !== null).map((item) => ({ key: item.key, text: item.savedText as string })),
+      ...removed.value.map((item) => ({ key: item.key, text: item.savedText as string })), // still saved until the YAML is saved
+    ];
+    const saved = await putRules(sent);
+    if (!saved) return;
+    savedOrder.value = saved.map((row) => row.key);
+    notice.value = 'Order saved. A rule that comes first wins when several match.';
+  } catch { error.value = 'The order could not be saved.'; }
+  finally { savingOrder.value = false; }
+};
+
+/** Put the saved rules back in the order the server holds; unsaved new rules stay at the end. */
+const revertOrder = () => {
+  const byKey = new Map(items.value.map((item) => [item.key, item]));
+  const held = savedOrder.value.map((key) => byKey.get(key)).filter((item): item is Item => Boolean(item));
+  const fresh = items.value.filter((item) => item.savedText === null);
+  const selectedKey = items.value[selected.value]?.key;
+  items.value = [...held, ...fresh];
+  selected.value = Math.max(0, items.value.findIndex((item) => item.key === selectedKey));
+};
+
+// ---- Create by AI: the model drafts YAML from a description; the draft is added unsaved ----
+const aiOpen = ref(false);
+const aiText = ref('');
+const aiBusy = ref(false);
+const generate = async () => {
+  if (!aiText.value.trim()) return;
+  aiBusy.value = true; error.value = ''; notice.value = '';
+  try {
+    const response = await makeRequest(`${base.value}/rules/draft`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ description: aiText.value.trim() }) });
+    const data = await response.json().catch(() => ({})) as { yaml?: string };
+    if (!response.ok || !data.yaml) { error.value = detailOf(data, 'The rule could not be drafted.'); return; }
+    addText(data.yaml);
+    aiText.value = ''; aiOpen.value = false;
+    notice.value = 'Drafted by AI. Read it, try it on recent data, then save.';
+  } catch { error.value = 'The rule could not be drafted.'; }
+  finally { aiBusy.value = false; }
 };
 
 // ---- CODEOWNERS owner map (plan T28; check-in-rules spec 12) ----
@@ -252,8 +337,8 @@ watch(() => props.projectId, () => {
     <p v-if="loading" class="rt-hint">Loading rules…</p>
 
     <div v-else class="cr-body">
-      <ol class="cr-list" aria-label="Rules in order">
-        <li v-for="(rule, index) in summaries" :key="index" :aria-current="selected === index ? 'true' : undefined">
+      <TransitionGroup name="cr-flip" tag="ol" class="cr-list" aria-label="Rules in order">
+        <li v-for="(rule, index) in summaries" :key="items[index].key" :aria-current="selected === index ? 'true' : undefined">
           <button type="button" class="cr-pick" @click="select(index)">
             <span class="cr-name">{{ rule.name || rule.id }}</span>
             <span class="rt-hint rt-m0">{{ rule.event }}<span v-if="!rule.enabled"> · off</span><span v-if="statsLabel(rule.id)"> · {{ statsLabel(rule.id) }}</span></span>
@@ -267,20 +352,37 @@ watch(() => props.projectId, () => {
             <button type="button" class="rt-btn rt-btn-sm" data-variant="danger" :aria-label="`Remove ${rule.id}`" @click="removeRule(index)"><Trash2 aria-hidden="true" /></button>
           </span>
         </li>
-      </ol>
+      </TransitionGroup>
+      <div v-if="orderDirty" class="cr-order-bar" role="status">
+        <ListOrdered aria-hidden="true" />
+        <span>The order changed. Order is saved on its own, apart from the rule YAML.</span>
+        <button type="button" class="rt-btn rt-btn-sm" data-variant="primary" :disabled="savingOrder" @click="saveOrder">{{ savingOrder ? 'Saving…' : 'Save order' }}</button>
+        <button type="button" class="rt-btn rt-btn-sm" :disabled="savingOrder" @click="revertOrder">Undo</button>
+      </div>
       <div class="rt-actions">
         <span class="rt-hint rt-m0">Add:</span>
         <button v-for="(label, event) in EVENT_LABELS" :key="event" type="button" class="rt-btn rt-btn-sm" @click="addRule(event)"><Plus aria-hidden="true" />{{ label }}</button>
+        <button type="button" class="rt-btn rt-btn-sm cr-ai-btn" :aria-expanded="aiOpen" @click="aiOpen = !aiOpen"><Sparkles aria-hidden="true" />Create by AI</button>
       </div>
+      <form v-if="aiOpen" class="cr-ai" @submit.prevent="generate">
+        <label>Describe the rule you need
+          <textarea v-model="aiText" rows="3" maxlength="1500" :disabled="aiBusy" autocomplete="off"
+            placeholder="e.g. Open a high-severity check-in when a production issue has more than 100 events, assigned to the code owner"></textarea>
+        </label>
+        <div class="rt-actions">
+          <button type="submit" class="rt-btn rt-btn-sm" data-variant="primary" :disabled="aiBusy || !aiText.trim()"><Sparkles aria-hidden="true" />{{ aiBusy ? 'Drafting…' : 'Generate rule' }}</button>
+          <span class="rt-hint rt-m0">The description goes to the remote model. The draft is added unsaved; nothing changes until you save.</span>
+        </div>
+      </form>
 
       <template v-if="drafts.length">
         <label class="cr-editor">YAML of “{{ summaries[selected]?.name || summaries[selected]?.id }}”
-          <textarea v-model="drafts[selected]" rows="14" spellcheck="false" autocomplete="off"></textarea>
+          <textarea v-model="items[selected].text" rows="14" spellcheck="false" autocomplete="off"></textarea>
         </label>
         <div class="rt-actions">
           <button type="button" class="rt-btn rt-btn-sm" :disabled="trying" @click="tryRule(selected)"><FlaskConical aria-hidden="true" />{{ trying ? 'Trying…' : 'Try on recent data' }}</button>
-          <button type="button" class="rt-btn rt-btn-sm" data-variant="primary" :disabled="saving || !dirty" @click="save"><Save aria-hidden="true" />Save rules</button>
-          <span v-if="dirty" class="rt-hint rt-m0">Unsaved changes</span>
+          <button type="button" class="rt-btn rt-btn-sm" data-variant="primary" :disabled="saving || !dirty" @click="save"><Save aria-hidden="true" />Save rule YAML</button>
+          <span v-if="dirty" class="rt-hint rt-m0">Unsaved YAML changes</span>
         </div>
         <div v-if="dryRun" class="cr-dry" aria-live="polite">
           <p class="rt-hint rt-m0">
@@ -346,6 +448,16 @@ watch(() => props.projectId, () => {
 .cr-list { margin: 0; padding: 0; list-style: none; display: grid; gap: .35rem; }
 .cr-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; padding: .35rem .5rem; border: 1px solid var(--shell-line); border-radius: .5rem; }
 .cr-list li[aria-current="true"] { border-color: currentColor; }
+.cr-flip-move { transition: transform 320ms cubic-bezier(.2, .8, .2, 1); }
+.cr-flip-enter-active, .cr-flip-leave-active { transition: opacity 220ms ease, transform 220ms ease; }
+.cr-flip-enter-from, .cr-flip-leave-to { opacity: 0; transform: translateY(-.4rem); }
+.cr-flip-leave-active { position: absolute; left: 0; right: 0; }
+.cr-list { position: relative; }
+.cr-order-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .4rem .6rem; border: 1px dashed currentColor; border-radius: .5rem; font-size: .8rem; animation: chat-rise 220ms var(--app-motion-ease) both; }
+.cr-order-bar span { flex: 1 1 14rem; }
+.cr-ai { display: grid; gap: .4rem; padding: .6rem; border: 1px solid var(--shell-line); border-radius: .5rem; }
+.cr-ai label { display: grid; gap: .3rem; font-size: .8rem; font-weight: 600; }
+.cr-ai textarea { width: 100%; min-width: 0; box-sizing: border-box; padding: .5rem; border: 1px solid var(--shell-line); border-radius: .5rem; background: transparent; color: inherit; font: inherit; font-weight: 400; }
 .cr-pick { display: grid; gap: .1rem; background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; min-width: 0; }
 .cr-name { font-size: .82rem; font-weight: 600; overflow-wrap: anywhere; }
 .cr-tools { display: flex; align-items: center; gap: .25rem; }

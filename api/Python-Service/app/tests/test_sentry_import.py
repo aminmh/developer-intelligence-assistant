@@ -90,6 +90,8 @@ class Transport:
 
     def __call__(self, url, headers):
         self.calls.append((url, headers))
+        if "/api/0/projects/" in url:  # the slug-to-id lookup that precedes every issue listing
+            return 200, {}, json.dumps({"id": "42", "slug": "p"}).encode()
         for prefix, response in self.routes:
             if url.startswith(prefix):
                 status, extra, body = response(url) if callable(response) else response
@@ -113,10 +115,11 @@ def test_client_pages_issues_until_results_false_with_a_bearer_token():
     client = SentryClient(BASE, " sntrys_token ", transport=transport)
     assert [i["id"] for i in client.issues("acme", "pizza-api", since="2026-11-01T00:00:00Z")] == ["1", "2"]
     assert client.listing_complete
-    first_url, headers = transport.calls[0]
+    assert "/api/0/projects/acme/pizza-api/" in transport.calls[0][0]  # the issues list needs the numeric id
+    first_url, headers = transport.calls[1]
     assert headers["Authorization"] == "Bearer sntrys_token"
     assert "query=is%3Aunresolved+lastSeen%3A%3E2026-11-01T00%3A00%3A00Z" in first_url
-    assert "project=pizza-api" in first_url and "sort=date" in first_url
+    assert "project=42" in first_url and "sort=date" in first_url
 
 
 def test_client_refusals_map_to_codes():
@@ -140,7 +143,7 @@ def test_client_stops_when_the_rate_limit_is_used_up_or_paging_leaves_the_host()
     with pytest.raises(SentryRateLimited):
         for issue in client.issues("acme", "p"):
             seen.append(issue["id"])
-    assert seen == ["1"] and not client.listing_complete and len(transport.calls) == 1
+    assert seen == ["1"] and not client.listing_complete and len(transport.calls) == 2  # project lookup + one page
     evil = '<https://evil.example/api/0/x>; rel="next"; results="true"; cursor="1"'
     client = SentryClient(BASE, "t", transport=Transport([(ISSUES, (200, {"link": evil}, [{"id": "1"}]))]))
     with pytest.raises(SentryError, match="another host"):
@@ -213,7 +216,7 @@ def test_summary_normalizes_messages():
 def test_summary_keeps_only_the_listed_fields_and_innermost_in_app_frames():
     summary = summarize(ISSUE, _event())
     assert set(summary) == {"issue_id", "exception_type", "normalized_message", "frames", "count", "first_seen",
-                            "last_seen", "permalink", "release", "release_commit", "environment", "substatus"}
+                            "last_seen", "permalink", "release", "release_commit", "environment", "substatus", "issue_type", "duration_ms"}
     assert summary["exception_type"] == "App\\Exceptions\\CardDeclined"
     assert [f["function"] for f in summary["frames"]] == ["App\\Services\\PaymentService::charge",
                                                           "App\\Http\\Controllers\\OrderController::store"]
@@ -502,3 +505,22 @@ def test_summary_keeps_the_issue_substatus(tmp_path):
     store = SentryIssueStore(path)
     store.upsert("pizza", regressed, None, False)
     assert store.issues("pizza")[0]["substatus"] == "regressed"
+
+
+def test_slow_query_issue_keeps_its_longest_offending_span(tmp_path):
+    from telemetry.sentry.errors import duration_ms
+    from telemetry.sentry.store import SentryIssueStore
+
+    event = {**_event(), "occurrence": {"evidenceData": {"offenderSpanIds": ["a1", "b2"]}},
+             "entries": [{"type": "spans", "data": [
+                 {"span_id": "a1", "start_timestamp": 10.0, "timestamp": 10.25},
+                 {"span_id": "b2", "start_timestamp": 11.0, "timestamp": 12.5},
+                 {"span_id": "zz", "start_timestamp": 0.0, "timestamp": 99.0}]}]}
+    assert duration_ms(event) == 1500
+    assert duration_ms(_event()) is None  # an error event has no offending spans
+    summary = summarize({**ISSUE, "issueType": "performance_slow_db_query"}, event)
+    assert summary["issue_type"] == "performance_slow_db_query" and summary["duration_ms"] == 1500
+    store = SentryIssueStore(tmp_path / "s.sqlite")
+    store.upsert("pizza", {**summary, "frames": []}, None, False)
+    row = store.issues("pizza")[0]
+    assert row["duration_ms"] == 1500 and row["issue_type"] == "performance_slow_db_query"

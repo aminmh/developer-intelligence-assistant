@@ -1,9 +1,10 @@
 <script setup lang="ts">
 // Sentry as a runtime evidence source for one project: connection, sync status and imported issues.
 // Contract: .archcore/runtime-telemetry/sentry-runtime-evidence.spec.md
-import { AlertTriangle, Bug, Check, ExternalLink, RefreshCw, Trash2 } from 'lucide-vue-next';
+import { AlertTriangle, Bug, Check, ExternalLink, ListFilter, RefreshCw, Trash2, X } from 'lucide-vue-next';
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { makeRequest } from '../../ui/makeRequest';
+import { CATEGORIES, categoryLabel, categoryOf, formatDuration, type CategoryId } from './sentryCategories';
 
 const props = defineProps<{ projectId: string }>();
 
@@ -13,7 +14,7 @@ type Frame = { path: string; function?: string | null; line?: number | null; sym
 type Issue = {
   issue_id: string; exception_type: string; normalized_message: string; frames: Frame[]; symbol_id: string | null;
   count: number; last_seen: string | null; permalink: string | null; release: string | null; release_unmatched: boolean;
-  environment: string | null;
+  environment: string | null; issue_type?: string | null; duration_ms?: number | null;
 };
 type Run = { id: string; status: string; detail?: string | null; error?: string | null; error_code?: string | null;
   created_at: string; finished_at?: string | null; trigger: string };
@@ -38,6 +39,26 @@ const detailOf = async (response: Response, fallback: string) => {
   return typeof detail === 'string' ? detail : detail?.message || fallback;
 };
 
+// The check-in rules of the project and which rule opened a check-in for each issue; every rule, including one
+// added later, is a filter option. A project whose rules cannot be read just has no rule filter.
+type RuleRef = { id: string; name: string };
+const ruleList = ref<RuleRef[]>([]);
+const ruleOfIssue = ref<Record<string, string>>({});
+const loadRuleLinks = async () => {
+  const [rules, checkIns] = await Promise.all([
+    makeRequest(`${base.value}/checkins/rules`).catch(() => null),
+    makeRequest(`${base.value}/checkins?limit=1000`).catch(() => null),
+  ]);
+  const parsed = async (response: Response | null) => (response?.ok ? await response.json().catch(() => ({})) : {}) as any;
+  ruleList.value = ((await parsed(rules)).rules ?? []).map((rule: { yaml: string; id: string }) => ({
+    id: rule.id, name: /^name:\s*(.+)$/m.exec(rule.yaml)?.[1]?.trim() || rule.id }));
+  const links: Record<string, string> = {};
+  for (const item of (await parsed(checkIns)).check_ins ?? []) {
+    if (item.source === 'sentry' && item.rule_id && item.evidence?.issue_id) links[String(item.evidence.issue_id)] = item.rule_id;
+  }
+  ruleOfIssue.value = links;
+};
+
 const loadRuns = async () => {
   const response = await makeRequest(`${base.value}/runs?type=sentry_sync&limit=1`);
   if (!response.ok) return;
@@ -45,7 +66,7 @@ const loadRuns = async () => {
   lastRun.value = runs[0] ?? null;
 };
 const loadIssues = async () => {
-  const response = await makeRequest(`${base.value}/sentry/issues?limit=50`);
+  const [response] = await Promise.all([makeRequest(`${base.value}/sentry/issues?limit=1000`), loadRuleLinks()]);
   if (!response.ok) { error.value = await detailOf(response, 'Sentry issues are unavailable.'); return; }
   issues.value = ((await response.json().catch(() => ({}))) as { issues?: Issue[] }).issues ?? [];
 };
@@ -108,6 +129,62 @@ const syncNow = async () => {
   poll();
 };
 
+// ---- filters and sorting (applied in the browser to the imported issues) ----
+const NO_RULE = '__none__';
+type SortKey = 'recent' | 'events' | 'slowest';
+const sortKey = ref<SortKey>('recent');
+const filterOpen = ref(false);
+const pickedCategories = ref<Set<CategoryId>>(new Set());
+const pickedRules = ref<Set<string>>(new Set());
+const PAGE = 50;
+const shownCount = ref(PAGE);
+
+const categoryCounts = computed(() => {
+  const counts = new Map<CategoryId, number>();
+  for (const issue of issues.value) counts.set(categoryOf(issue), (counts.get(categoryOf(issue)) ?? 0) + 1);
+  return counts;
+});
+const ruleCounts = computed(() => {
+  const counts = new Map<string, number>();
+  for (const issue of issues.value) {
+    const key = ruleOfIssue.value[issue.issue_id] ?? NO_RULE;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+});
+/** Every rule of the project, then "No rule" when some issues have none: a new rule appears here by itself. */
+const ruleOptions = computed<RuleRef[]>(() => [...ruleList.value, ...(ruleCounts.value.has(NO_RULE) ? [{ id: NO_RULE, name: 'No rule' }] : [])]);
+const hasDurations = computed(() => issues.value.some((issue) => issue.duration_ms != null));
+const activeFilters = computed(() => pickedCategories.value.size + pickedRules.value.size);
+
+const visibleIssues = computed(() => {
+  const list = issues.value.filter((issue) =>
+    (!pickedCategories.value.size || pickedCategories.value.has(categoryOf(issue)))
+    && (!pickedRules.value.size || pickedRules.value.has(ruleOfIssue.value[issue.issue_id] ?? NO_RULE)));
+  const time = (issue: Issue) => (issue.last_seen ? Date.parse(issue.last_seen) : 0);
+  // The slowest first; issues with no recorded duration follow, newest first.
+  if (sortKey.value === 'slowest') return list.sort((a, b) => (b.duration_ms ?? -1) - (a.duration_ms ?? -1) || time(b) - time(a));
+  if (sortKey.value === 'events') return list.sort((a, b) => b.count - a.count || time(b) - time(a));
+  return list.sort((a, b) => time(b) - time(a));
+});
+const pageIssues = computed(() => visibleIssues.value.slice(0, shownCount.value));
+const flip = (set: Set<any>, value: any) => { const next = new Set(set); if (next.has(value)) next.delete(value); else next.add(value); return next; };
+const toggleCategory = (id: CategoryId) => { pickedCategories.value = flip(pickedCategories.value, id); shownCount.value = PAGE; };
+const toggleRule = (id: string) => { pickedRules.value = flip(pickedRules.value, id); shownCount.value = PAGE; };
+const clearFilters = () => { pickedCategories.value = new Set(); pickedRules.value = new Set(); shownCount.value = PAGE; };
+watch(sortKey, () => { shownCount.value = PAGE; });
+
+// Long messages (SQL, stack text) show as a short summary; "Show more" opens one row at a time.
+const SUMMARY_CHARS = 140;
+const expanded = ref<Set<string>>(new Set());
+const flat = (text: string) => text.replace(/\s+/g, ' ').trim();
+const isLong = (issue: Issue) => flat(issue.normalized_message).length > SUMMARY_CHARS || issue.normalized_message.includes('\n');
+const toggle = (id: string) => {
+  const next = new Set(expanded.value);
+  if (next.has(id)) next.delete(id); else next.add(id);
+  expanded.value = next;
+};
+
 const thrownAt = (issue: Issue) => issue.symbol_id
   || (issue.frames[0] ? `${issue.frames[0].path}:${issue.frames[0].line ?? '?'} (unresolved)` : 'no in-app frame');
 const when = (value?: string | null) => value ? new Date(value).toLocaleString() : '—';
@@ -131,8 +208,8 @@ onUnmounted(() => window.clearTimeout(pollTimer));
         <Check v-if="tokenSaved" aria-hidden="true" /><AlertTriangle v-else aria-hidden="true" />
         {{ connection.organization }}/{{ connection.sentry_project }}
       </span>
-      <span class="rt-hint rt-m0 rt-push">Errors this project reports to Sentry, linked to code. Syncs every 10 minutes.</span>
     </div>
+    <p class="rt-hint sn-sub">Errors this project reports to Sentry, linked to code. Syncs every 10 minutes.</p>
 
     <p v-if="error" class="rt-note" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span>{{ error }}</span></p>
     <p v-if="connection && !tokenSaved" class="rt-note" data-tone="warn"><AlertTriangle aria-hidden="true" />
@@ -157,34 +234,71 @@ onUnmounted(() => window.clearTimeout(pollTimer));
     </form>
 
     <template v-else>
-      <div class="rt-actions">
-        <button type="button" class="rt-btn rt-btn-sm" :disabled="syncing || !tokenSaved" @click="syncNow"><RefreshCw :class="{ 'rt-spin': syncing }" aria-hidden="true" />Sync now</button>
-        <button type="button" class="rt-btn rt-btn-sm" @click="editing = true">Change connection</button>
-        <button type="button" class="rt-btn rt-btn-sm" data-variant="danger" :disabled="saving" @click="remove"><Trash2 aria-hidden="true" />Disconnect</button>
-        <span class="rt-hint rt-m0" aria-live="polite">{{ runLabel }}</span>
+      <div class="sn-bar">
+        <span class="sn-status" aria-live="polite">{{ runLabel }}</span>
+        <div class="rt-actions sn-actions">
+          <button type="button" class="rt-btn rt-btn-sm" data-variant="primary" :disabled="syncing || !tokenSaved" @click="syncNow"><RefreshCw :class="{ 'rt-spin': syncing }" aria-hidden="true" />{{ syncing ? 'Syncing…' : 'Sync now' }}</button>
+          <button type="button" class="rt-btn rt-btn-sm" @click="editing = true">Change connection</button>
+          <button type="button" class="rt-btn rt-btn-sm" data-variant="danger" :disabled="saving" @click="remove"><Trash2 aria-hidden="true" />Disconnect</button>
+        </div>
       </div>
       <p v-if="lastRun?.status === 'failed' && lastRun.error" class="rt-note" data-tone="bad"><AlertTriangle aria-hidden="true" /><span>{{ lastRun.error }}</span></p>
 
       <p v-if="loading" class="rt-hint">Loading Sentry issues…</p>
       <p v-else-if="!issues.length" class="rt-hint">No unresolved Sentry issues imported yet.</p>
+      <template v-else>
+      <div class="sn-tools">
+        <button type="button" class="rt-btn rt-btn-sm" :aria-expanded="filterOpen" aria-controls="sn-filters" @click="filterOpen = !filterOpen">
+          <ListFilter aria-hidden="true" />Filter<span v-if="activeFilters" class="sn-badge">{{ activeFilters }}</span>
+        </button>
+        <label class="sn-sort">Sort by
+          <select v-model="sortKey">
+            <option value="recent">Last seen (newest)</option>
+            <option value="events">Most events</option>
+            <option value="slowest">Slowest first (duration)</option>
+          </select>
+        </label>
+        <span class="rt-hint rt-m0 rt-push" aria-live="polite">{{ visibleIssues.length }} of {{ issues.length }} issues</span>
+      </div>
+      <div v-if="filterOpen" id="sn-filters" class="sn-filters">
+        <fieldset>
+          <legend>Category</legend>
+          <button v-for="category in CATEGORIES.filter((c) => categoryCounts.has(c.id))" :key="category.id" type="button" class="sn-chip"
+            :aria-pressed="pickedCategories.has(category.id)" @click="toggleCategory(category.id)">{{ category.label }} <span>{{ categoryCounts.get(category.id) }}</span></button>
+        </fieldset>
+        <fieldset v-if="ruleOptions.length">
+          <legend>Check-in rule</legend>
+          <button v-for="rule in ruleOptions" :key="rule.id" type="button" class="sn-chip"
+            :aria-pressed="pickedRules.has(rule.id)" @click="toggleRule(rule.id)">{{ rule.name }} <span>{{ ruleCounts.get(rule.id) ?? 0 }}</span></button>
+        </fieldset>
+        <button v-if="activeFilters" type="button" class="rt-link sn-clear" @click="clearFilters"><X aria-hidden="true" />Clear filters</button>
+      </div>
+      <p v-if="!visibleIssues.length" class="rt-hint">No issues match these filters.</p>
       <div v-else class="sn-table-wrap">
         <table class="sn-table">
-          <thead><tr><th scope="col">Error</th><th scope="col">Thrown at</th><th scope="col" class="sn-num">Events</th><th scope="col">Last seen</th><th scope="col"><span class="sr-only">Sentry link</span></th></tr></thead>
+          <thead><tr><th scope="col" class="sn-error">Error</th><th scope="col" class="sn-mid">Thrown at</th><th v-if="hasDurations" scope="col" class="sn-mid sn-num">Duration</th><th scope="col" class="sn-mid sn-num">Events</th><th scope="col" class="sn-mid">Last seen</th><th scope="col" class="sn-mid"><span class="sr-only">Sentry link</span></th></tr></thead>
           <tbody>
-            <tr v-for="issue in issues" :key="issue.issue_id">
-              <td>
+            <tr v-for="issue in pageIssues" :key="issue.issue_id">
+              <td class="sn-error">
                 <b class="rt-mono">{{ issue.exception_type }}</b>
-                <p class="sn-msg">{{ issue.normalized_message }}</p>
-                <span v-if="issue.release_unmatched" class="rt-tag" data-tone="warn" title="The release names no indexed revision; frames were matched against the latest one.">release not indexed</span>
+                <span class="rt-tag sn-cat">{{ categoryLabel(categoryOf(issue)) }}</span>
+                <p class="sn-msg" :data-open="expanded.has(issue.issue_id)">{{ expanded.has(issue.issue_id) ? issue.normalized_message : flat(issue.normalized_message) }}</p>
+                <div class="sn-row-actions">
+                  <button v-if="isLong(issue)" type="button" class="rt-link sn-more" :aria-expanded="expanded.has(issue.issue_id)" @click="toggle(issue.issue_id)">{{ expanded.has(issue.issue_id) ? 'Show less' : 'Show more' }}</button>
+                  <span v-if="issue.release_unmatched" class="rt-tag" data-tone="warn" title="The release names no indexed revision; frames were matched against the latest one.">release not indexed</span>
+                </div>
               </td>
-              <td class="rt-mono sn-sym" :data-unresolved="!issue.symbol_id">{{ thrownAt(issue) }}</td>
-              <td class="sn-num">{{ issue.count }}</td>
-              <td>{{ when(issue.last_seen) }}</td>
-              <td><a v-if="issue.permalink" class="rt-link" :href="issue.permalink" target="_blank" rel="noopener noreferrer" :aria-label="`Open ${issue.exception_type} in Sentry`"><ExternalLink aria-hidden="true" /></a></td>
+              <td class="rt-mono sn-sym sn-mid" :data-unresolved="!issue.symbol_id">{{ thrownAt(issue) }}</td>
+              <td v-if="hasDurations" class="sn-mid sn-num">{{ issue.duration_ms != null ? formatDuration(issue.duration_ms) : '—' }}</td>
+              <td class="sn-mid sn-num">{{ issue.count.toLocaleString() }}</td>
+              <td class="sn-mid sn-when">{{ when(issue.last_seen) }}</td>
+              <td class="sn-mid"><a v-if="issue.permalink" class="rt-link" :href="issue.permalink" target="_blank" rel="noopener noreferrer" :aria-label="`Open ${issue.exception_type} in Sentry`"><ExternalLink aria-hidden="true" /></a></td>
             </tr>
           </tbody>
         </table>
       </div>
+      <button v-if="visibleIssues.length > shownCount" type="button" class="rt-btn rt-btn-sm sn-page" @click="shownCount += PAGE">Show {{ Math.min(PAGE, visibleIssues.length - shownCount) }} more ({{ visibleIssues.length - shownCount }} left)</button>
+      </template>
     </template>
   </section>
 </template>
@@ -198,10 +312,35 @@ onUnmounted(() => window.clearTimeout(pollTimer));
 .sn-table { width: 100%; border-collapse: collapse; font-size: .82rem; }
 .sn-table th { text-align: left; font-weight: 600; padding: .4rem .5rem; border-bottom: 1px solid var(--shell-line); }
 .sn-table td { vertical-align: top; padding: .5rem; border-bottom: 1px solid var(--shell-line); }
-.sn-msg { margin: .2rem 0; overflow-wrap: anywhere; }
-.sn-sym { overflow-wrap: anywhere; max-width: 22rem; }
+.sn-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-top: .75rem; }
+.sn-sort { display: flex; align-items: center; gap: .4rem; font-size: .8rem; }
+.sn-sort select { padding: .3rem .5rem; border: 1px solid var(--shell-line); border-radius: .5rem; background: transparent; color: inherit; font: inherit; }
+.sn-badge { margin-left: .35rem; min-width: 1.1rem; padding: 0 .3rem; border-radius: 999px; background: var(--shell-grad); color: #0b0f1e; font-size: .7rem; font-weight: 700; text-align: center; }
+.sn-filters { display: grid; gap: .6rem; margin-top: .5rem; padding: .6rem .75rem; border: 1px solid var(--shell-line); border-radius: .75rem; animation: chat-rise 200ms var(--app-motion-ease) both; }
+.sn-filters fieldset { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: 0; padding: 0; border: 0; }
+.sn-filters legend { float: left; margin-right: .4rem; padding: 0; font-size: .75rem; font-weight: 600; opacity: .75; }
+.sn-chip { display: inline-flex; align-items: center; gap: .35rem; padding: .2rem .6rem; border: 1px solid var(--shell-line-strong); border-radius: 999px; background: none; color: inherit; font: inherit; font-size: .78rem; cursor: pointer; }
+.sn-chip span { opacity: .65; font-variant-numeric: tabular-nums; }
+.sn-chip[aria-pressed="true"] { border-color: transparent; background: var(--shell-grad); color: #0b0f1e; font-weight: 600; }
+.sn-chip[aria-pressed="true"] span { opacity: .8; }
+.sn-clear { justify-self: start; display: inline-flex; align-items: center; gap: .25rem; padding: 0; background: none; border: 0; font: inherit; font-size: .78rem; cursor: pointer; }
+.sn-cat { margin-left: .4rem; }
+.sn-page { margin-top: .6rem; }
+.sn-sub { margin: .15rem 0 0; }
+.sn-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; margin-top: .75rem; padding: .5rem .75rem; border: 1px solid var(--shell-line); border-radius: .75rem; }
+.sn-status { font-size: .8rem; opacity: .85; }
+.sn-actions { margin: 0; }
+.sn-table .sn-error { text-align: left; width: 40%; }
+.sn-table .sn-mid { text-align: center; vertical-align: middle; }
+.sn-table td { vertical-align: middle; }
+.sn-msg { margin: .2rem 0; overflow-wrap: anywhere; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sn-msg[data-open="true"] { display: block; white-space: pre-wrap; max-height: 24rem; overflow: auto; }
+.sn-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.sn-more { padding: 0; background: none; border: 0; font: inherit; font-size: .78rem; cursor: pointer; }
+.sn-when { white-space: nowrap; }
+.sn-sym { overflow-wrap: anywhere; max-width: 18rem; font-size: .76rem; }
 .sn-sym[data-unresolved="true"] { opacity: .7; }
-.sn-num { text-align: right; font-variant-numeric: tabular-nums; }
+.sn-num { font-variant-numeric: tabular-nums; }
 .sn-table svg { width: 1rem; height: 1rem; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>

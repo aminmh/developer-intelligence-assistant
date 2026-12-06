@@ -158,6 +158,17 @@ const previewDigest = async () => {
 };
 void loadDigest();
 watch(mineOnly, () => void load());
+
+// A day or the overdue strip shows a few check-ins; the rest open on request so the week stays one screen.
+const DAY_LIMIT = 3;
+const openDays = ref<Set<string>>(new Set());
+const toggleDay = (key: string) => {
+  const next = new Set(openDays.value);
+  if (next.has(key)) next.delete(key); else next.add(key);
+  openDays.value = next;
+};
+const shown = <T,>(key: string, items: T[]) => openDays.value.has(key) ? items : items.slice(0, DAY_LIMIT);
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 </script>
 
 <template>
@@ -231,23 +242,32 @@ watch(mineOnly, () => void load());
 
     <template v-else-if="view === 'week'">
       <div v-if="week.overdue.length" class="ci-overdue" aria-label="Overdue">
-        <h3 class="ci-day-title">Overdue</h3>
-        <button v-for="item in week.overdue" :key="item.id" type="button" class="ci-item" data-overdue="true"
-          :aria-pressed="selectedId === item.id" @click="select(item.id)">
-          <span class="rt-tag" :data-tone="SEVERITY_TONES[item.severity]">{{ item.severity }}</span>
-          <span class="ci-item-title">{{ item.title }}</span>
-          <span class="rt-hint rt-m0">{{ dueLabel(item) }}</span>
-        </button>
+        <h3 class="ci-day-title">Overdue · {{ week.overdue.length }}</h3>
+        <div class="ci-overdue-list">
+          <button v-for="item in shown('overdue', week.overdue)" :key="item.id" type="button" class="ci-item" data-overdue="true"
+            :title="oneLine(item.title)" :aria-pressed="selectedId === item.id" @click="select(item.id)">
+            <span class="ci-item-meta"><span class="rt-tag" :data-tone="SEVERITY_TONES[item.severity]">{{ item.severity }}</span>
+              <span class="rt-hint rt-m0">{{ dueLabel(item) }}</span></span>
+            <span class="ci-item-title">{{ oneLine(item.title) }}</span>
+          </button>
+        </div>
+        <button v-if="week.overdue.length > DAY_LIMIT" type="button" class="rt-link ci-more" :aria-expanded="openDays.has('overdue')" @click="toggleDay('overdue')">
+          {{ openDays.has('overdue') ? 'Show fewer' : `Show all ${week.overdue.length} overdue` }}</button>
       </div>
       <ol class="ci-week">
         <li v-for="day in week.days" :key="day.key" class="ci-day" :data-today="day.today">
           <h3 class="ci-day-title">{{ dayLabel(day.key, { weekday: 'short', day: 'numeric' }) }}<span v-if="day.today" class="rt-hint rt-m0"> · today</span></h3>
-          <button v-for="item in day.items" :key="item.id" type="button" class="ci-item" :data-status="item.status"
-            :aria-pressed="selectedId === item.id" @click="select(item.id)">
-            <span class="rt-tag" :data-tone="SEVERITY_TONES[item.severity]">{{ item.severity }}</span>
-            <span class="ci-item-title">{{ item.title }}</span>
-            <span v-if="item.status !== 'open'" class="rt-hint rt-m0">{{ STATUS_LABELS[item.status] || item.status }}</span>
+          <p v-if="!day.items.length" class="ci-empty">—</p>
+          <div class="ci-day-items">
+          <button v-for="item in shown(day.key, day.items)" :key="item.id" type="button" class="ci-item" :data-status="item.status"
+            :title="oneLine(item.title)" :aria-pressed="selectedId === item.id" @click="select(item.id)">
+            <span class="ci-item-meta"><span class="rt-tag" :data-tone="SEVERITY_TONES[item.severity]">{{ item.severity }}</span>
+              <span v-if="item.status !== 'open'" class="rt-hint rt-m0">{{ STATUS_LABELS[item.status] || item.status }}</span></span>
+            <span class="ci-item-title">{{ oneLine(item.title) }}</span>
           </button>
+          </div>
+          <button v-if="day.items.length > DAY_LIMIT" type="button" class="rt-link ci-more" :aria-expanded="openDays.has(day.key)" @click="toggleDay(day.key)">
+            {{ openDays.has(day.key) ? 'Show fewer' : `+${day.items.length - DAY_LIMIT} more` }}</button>
         </li>
       </ol>
       <p v-if="heldCount" class="rt-hint">{{ heldCount }} more held for your digest (past your weekly budget) — see the list.</p>
@@ -259,7 +279,7 @@ watch(mineOnly, () => void load());
         <thead><tr><th scope="col">Check-in</th><th scope="col">Severity</th><th scope="col">Status</th><th scope="col">Owner</th><th scope="col">Due</th></tr></thead>
         <tbody>
           <tr v-for="item in list" :key="item.id" :data-overdue="isOverdue(item, now)" :aria-selected="selectedId === item.id">
-            <td><button type="button" class="rt-link ci-link" @click="select(item.id)">{{ item.title }}</button></td>
+            <td><button type="button" class="rt-link ci-link" :title="oneLine(item.title)" @click="select(item.id)">{{ oneLine(item.title) }}</button></td>
             <td><span class="rt-tag" :data-tone="SEVERITY_TONES[item.severity]">{{ item.severity }}</span></td>
             <td>{{ STATUS_LABELS[item.status] || item.status }}</td>
             <td>{{ item.owner_sub || 'Unassigned' }}</td>
@@ -284,14 +304,21 @@ watch(mineOnly, () => void load());
 .ci-field, .ci-check { display: flex; align-items: center; gap: .35rem; font-size: .8rem; }
 .ci-field select { padding: .3rem .45rem; border: 1px solid var(--shell-line); border-radius: .5rem; background: transparent; color: inherit; font: inherit; }
 .ci-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .5rem; margin: .75rem 0 0; padding: 0; list-style: none; }
-.ci-day { min-height: 6rem; padding: .5rem; border: 1px solid var(--shell-line); border-radius: .6rem; display: flex; flex-direction: column; gap: .35rem; }
+.ci-day { min-height: 4rem; padding: .5rem; border: 1px solid var(--shell-line); border-radius: .6rem; display: flex; flex-direction: column; gap: .35rem; }
 .ci-day[data-today="true"] { border-color: currentColor; }
 .ci-day-title { margin: 0; font-size: .75rem; font-weight: 600; }
 .ci-overdue { margin-top: .75rem; padding: .5rem; border: 1px solid var(--shell-line); border-left-width: 3px; border-radius: .6rem; display: grid; gap: .35rem; }
+.ci-day-items { display: flex; flex-direction: column; gap: .35rem; max-height: 26rem; overflow-y: auto; }
+.ci-empty { margin: 0; font-size: .75rem; opacity: .4; text-align: center; }
+.ci-more { align-self: start; padding: 0; background: none; border: 0; font: inherit; font-size: .75rem; cursor: pointer; }
+.ci-overdue-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .35rem; }
+.ci-item-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; }
+.ci-clamp, .ci-item-title, .ci-link { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+@media (max-width: 64rem) { .ci-week { grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); } }
 .ci-item { display: grid; gap: .2rem; justify-items: start; width: 100%; padding: .4rem; border: 1px solid var(--shell-line); border-radius: .45rem; background: transparent; color: inherit; font: inherit; font-size: .78rem; text-align: left; cursor: pointer; }
 .ci-item[aria-pressed="true"] { border-color: currentColor; }
 .ci-item[data-status="awaiting_verification"], .ci-item[data-status="snoozed"] { opacity: .75; }
-.ci-item-title { overflow-wrap: anywhere; }
+.ci-item-title { overflow-wrap: anywhere; line-height: 1.35; }
 .ci-table-wrap { margin-top: .75rem; overflow-x: auto; }
 .ci-table { width: 100%; border-collapse: collapse; font-size: .82rem; }
 .ci-table th { text-align: left; font-weight: 600; padding: .4rem .5rem; border-bottom: 1px solid var(--shell-line); }
