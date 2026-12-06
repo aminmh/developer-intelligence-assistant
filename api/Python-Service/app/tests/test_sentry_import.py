@@ -213,7 +213,7 @@ def test_summary_normalizes_messages():
 def test_summary_keeps_only_the_listed_fields_and_innermost_in_app_frames():
     summary = summarize(ISSUE, _event())
     assert set(summary) == {"issue_id", "exception_type", "normalized_message", "frames", "count", "first_seen",
-                            "last_seen", "permalink", "release", "release_commit", "environment"}
+                            "last_seen", "permalink", "release", "release_commit", "environment", "substatus"}
     assert summary["exception_type"] == "App\\Exceptions\\CardDeclined"
     assert [f["function"] for f in summary["frames"]] == ["App\\Services\\PaymentService::charge",
                                                           "App\\Http\\Controllers\\OrderController::store"]
@@ -480,3 +480,25 @@ def test_sync_schedule_lists_connected_projects_only_by_id(tmp_path, monkeypatch
     assert http.list_connections() == {"connections": []}
     fakes.connect(monkeypatch)
     assert http.list_connections() == {"connections": [{"project_id": "pizza", "credential_id": CRED}]}
+
+
+def test_summary_keeps_the_issue_substatus(tmp_path):
+    """Check-in rules tell regressed issues apart (.archcore/check-in-calendar/check-in-rules.spec.md, plan T17)."""
+    import sqlite3
+
+    from telemetry.sentry.store import SentryIssueStore
+
+    regressed = summarize({**ISSUE, "substatus": "regressed"}, _event())
+    assert regressed["substatus"] == "regressed"
+    assert summarize(ISSUE, _event())["substatus"] is None
+    path = tmp_path / "sentry.sqlite"
+    # A store created before the column existed gains it on open.
+    with sqlite3.connect(path) as db:
+        db.execute("""CREATE TABLE sentry_issues (
+            project_id TEXT NOT NULL, issue_id TEXT NOT NULL, revision_id TEXT, release_unmatched INTEGER NOT NULL,
+            exception_type TEXT NOT NULL, normalized_message TEXT NOT NULL, frames_json TEXT NOT NULL,
+            symbol_id TEXT, count INTEGER NOT NULL, first_seen TEXT, last_seen TEXT, permalink TEXT,
+            release TEXT, environment TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (project_id, issue_id))""")
+    store = SentryIssueStore(path)
+    store.upsert("pizza", regressed, None, False)
+    assert store.issues("pizza")[0]["substatus"] == "regressed"

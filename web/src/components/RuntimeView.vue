@@ -8,6 +8,7 @@ import ConfirmModal from './ConfirmModal.vue';
 import RemoteHostMonitor from './RemoteHostMonitor.vue';
 import RuntimeSetupWizard from './runtime/RuntimeSetupWizard.vue';
 import SentryPanel from './runtime/SentryPanel.vue';
+import CheckInCalendar from './checkins/CheckInCalendar.vue';
 import ToggleCard from './ToggleCard.vue';
 import { makeRequest } from '../ui/makeRequest';
 import { runtimeOptionLabel, runtimeProjectOptions } from '../utils/runtimeProjects';
@@ -1151,6 +1152,7 @@ const setupBannerTone = computed(() => (setupState.value === 'error' ? 'bad' : s
       </section>
 
       <SentryPanel v-if="sentryProjectId" :key="sentryProjectId" :project-id="sentryProjectId" />
+      <CheckInCalendar v-if="sentryProjectId" :project-id="sentryProjectId" />
 
       <template v-if="options.length && detail && !error">
         <div v-if="detail.snapshot.state !== 'awaiting_source' && detail.telemetry.reason" class="rt-banner" data-tone="warn"><AlertTriangle aria-hidden="true" /><span class="rt-banner-text">{{ detail.telemetry.reason }} Start the local runtime telemetry profile and instrument the PHP application with the Phase 1 identity attributes. The synthetic Phase 0 collector doesn't accept application spans.</span></div>

@@ -163,6 +163,7 @@ async def lifespan(app: FastAPI):
         next_policy_refresh = 0.0
         next_schema_check = 0.0
         next_contract_refresh = 0.0
+        next_checkin_digest = 0.0
         schema_ready = False
         while True:
             try:
@@ -201,6 +202,17 @@ async def lifespan(app: FastAPI):
                     except Exception as exc:
                         logging.getLogger(__name__).warning("Contract URL refresh failed: %s", type(exc).__name__)
                     next_contract_refresh = now + 300
+                if now >= next_checkin_digest:
+                    # Daily check-in digests, once per subscriber per UTC day (check-in-digest-and-noise-budget spec);
+                    # nothing is sent until CHECKIN_SMTP_HOST is configured.
+                    try:
+                        from checkins.digest import send_due_digests
+                        from checkins.http import _app_url
+                        from checkins.store import CheckInStore
+                        await asyncio.to_thread(send_due_digests, CheckInStore(), app_url=_app_url())
+                    except Exception as exc:
+                        logging.getLogger(__name__).warning("Check-in digest round failed: %s", type(exc).__name__)
+                    next_checkin_digest = now + 300
                 if schema_ready and now >= next_policy_refresh:
                     try:
                         from telemetry.policy import refresh_sampling_policy
@@ -367,6 +379,8 @@ from runs.http import router as runs_router  # noqa: E402 — after app exists
 app.include_router(runs_router)
 from telemetry.sentry.http import router as sentry_router  # noqa: E402 — after app exists
 app.include_router(sentry_router)
+from checkins.http import router as checkins_router  # noqa: E402 — after app exists
+app.include_router(checkins_router)
 from data_admin.http import router as data_admin_router  # noqa: E402 — after app exists
 app.include_router(data_admin_router)
 from routers.bug_reporting import router as bug_reporting_router
