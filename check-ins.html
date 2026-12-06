@@ -99,6 +99,7 @@ verify:
 <li>Issues synced before this arrived get the link on their next sync.</li>
 <li>Error issues with an in-app frame get <strong>Show code</strong> too; it shows the code of the function that threw.</li>
 <li>No extra requests go to Sentry; the route lookup happens once per revision during a sync.</li>
+<li><strong>Show code</strong> opens in a fraction of a second: it looks up only the one symbol in the revision's index and reads that file from the stored source, instead of loading every definition of the revision. The first click after the app starts can take a moment longer. <strong>Analyze with AI</strong> finds its code the same way.</li>
 </ul>
 
 <h2 id="noise">Keep it quiet</h2>
