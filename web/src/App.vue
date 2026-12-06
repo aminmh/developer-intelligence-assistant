@@ -7,6 +7,7 @@ import {
   Database,
   LayoutPanelLeft,
   Activity,
+  CalendarDays,
   PanelLeftClose,
   PanelLeftOpen,
   ShieldCheck,
@@ -44,10 +45,11 @@ const DatabaseSchemaView = defineAsyncComponent(() => import('./components/Datab
 const RuntimeView = defineAsyncComponent(() => import('./components/RuntimeView.vue'));
 const CodeQualityView = defineAsyncComponent(() => import('./components/CodeQualityView.vue'));
 const DataAdminView = defineAsyncComponent(() => import('./components/DataAdminView.vue'));
+const CheckInsView = defineAsyncComponent(() => import('./components/CheckInsView.vue'));
 const UiMapView = defineAsyncComponent(() => import('./components/UiMapView.vue'));
 
-type AppTab = 'chat' | 'files' | 'config' | 'logs' | 'schema' | 'runtime' | 'code-quality' | 'data' | 'ui-map';
-const VALID_TABS: AppTab[] = ['chat', 'files', 'config', 'logs', 'schema', 'runtime', 'code-quality', 'data', 'ui-map'];
+type AppTab = 'chat' | 'files' | 'config' | 'logs' | 'schema' | 'runtime' | 'code-quality' | 'data' | 'ui-map' | 'check-ins';
+const VALID_TABS: AppTab[] = ['chat', 'files', 'config', 'logs', 'schema', 'runtime', 'code-quality', 'data', 'ui-map', 'check-ins'];
 const tabFromUrl = (): AppTab => {
   const value = new URLSearchParams(window.location.search).get('tab');
   return VALID_TABS.includes(value as AppTab) ? value as AppTab : 'chat';
@@ -1255,6 +1257,7 @@ const navGroups: Array<{ label: string; items: Array<{ id: AppTab; label: string
   { label: 'analyze', items: [
     { id: 'code-quality', label: 'Code quality', icon: ShieldCheck },
     { id: 'runtime', label: 'Runtime', icon: Activity },
+    { id: 'check-ins', label: 'Check-ins', icon: CalendarDays },
     { id: 'schema', label: 'Database schema', icon: Database },
     { id: 'ui-map', label: 'UI map', icon: LayoutPanelLeft },
   ] },
@@ -1269,6 +1272,7 @@ const pageMeta: Record<AppTab, { title: string; description: string }> = {
   files: { title: 'Knowledge base', description: 'Upload, version and index projects' },
   'code-quality': { title: 'Code quality', description: 'Scores, analyzers and rule reviews' },
   runtime: { title: 'Runtime', description: 'Traces and host telemetry' },
+  'check-ins': { title: 'Check-ins', description: 'Follow-ups and Sentry issues for the project' },
   schema: { title: 'Database schema', description: 'Explore and edit the data model' },
   'ui-map': { title: 'UI map', description: 'Routes, components and requests of a front end' },
   data: { title: 'Data management', description: 'Inspect and remove stored data' },
@@ -1616,6 +1620,8 @@ onUnmounted(() => narrowQuery?.removeEventListener('change', syncNarrow));
 
 
       <UiMapView v-else-if="activeTab === 'ui-map'" />
+
+      <CheckInsView v-else-if="activeTab === 'check-ins'" />
 
       <RuntimeView v-else-if="activeTab === 'runtime'" :use-remote="useRemote" />
       <CodeQualityView v-else-if="activeTab === 'code-quality'" :files="files" @open-knowledge-base="activeTab = 'files'" @revision-removed="fetchFiles" @ask-agent="askAgentFromView" />

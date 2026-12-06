@@ -62,7 +62,8 @@ const load = async () => {
     const data = await response.json().catch(() => ({})) as { check_ins?: CheckIn[]; detail?: unknown };
     if (!response.ok) {
       checkIns.value = [];
-      error.value = typeof data.detail === 'string' ? data.detail : 'Check-ins are unavailable.';
+      error.value = typeof data.detail === 'string' ? data.detail
+        : response.status === 404 ? 'The check-ins service was not found. Update and restart the web server and API.' : 'Check-ins are unavailable.';
       return;
     }
     checkIns.value = data.check_ins ?? [];
