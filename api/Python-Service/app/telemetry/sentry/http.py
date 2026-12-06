@@ -86,6 +86,29 @@ def start_sync(project_id: str, x_sentry_token: str = Header(..., min_length=1, 
     return {"run_id": run_id, **run_sync(project_id, x_sentry_token, run_id, deps)}
 
 
+@router.get("/{project_id}/issues/{issue_id}/source")
+def issue_source(project_id: str, issue_id: str) -> dict[str, Any]:
+    """The code of the handler a slow-query issue's request runs in: file, first line and redacted source."""
+    from checkins.root_cause import gather_sources
+    from index.storage import get_storage
+    from telemetry.registry import default_registry
+    from telemetry.runtime import snapshot_definitions
+
+    issue = next((row for row in _deps().issues.issues(_project(project_id), limit=1000) if row["issue_id"] == issue_id[:64]), None)
+    if issue is None:
+        raise HTTPException(status_code=404, detail="This Sentry issue is not stored.")
+    symbol = issue.get("handler_symbol_id") or issue.get("symbol_id")
+    if not symbol:
+        raise HTTPException(status_code=404, detail="This issue has no code location.")
+    sources, available = gather_sources(project_id, {"revision_id": issue.get("revision_id"), "frames": [{"symbol_id": symbol}]},
+                                        registry=default_registry(), definitions_loader=snapshot_definitions,
+                                        archive_loader=get_storage().get_snapshot_archive)
+    source = sources.get(symbol)
+    if not available or not source:
+        raise HTTPException(status_code=404, detail="The indexed source of this revision is not available.")
+    return {"symbol_id": symbol, "file": source["file"], "line": source["line"], "source": source["source"]}
+
+
 @router.get("/{project_id}/issues")
 def list_issues(project_id: str, revision_id: str | None = Query(None, max_length=64),
                 limit: int = Query(200, ge=1, le=1000)) -> dict[str, Any]:

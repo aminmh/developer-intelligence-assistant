@@ -54,7 +54,8 @@ class SentryIssueStore:
             db.execute("CREATE INDEX IF NOT EXISTS sentry_issues_revision ON sentry_issues(project_id, revision_id)")
             if "substatus" not in {row[1] for row in db.execute("PRAGMA table_info(sentry_issues)")}:
                 db.execute("ALTER TABLE sentry_issues ADD COLUMN substatus TEXT")
-            for column, kind in (("issue_type", "TEXT"), ("duration_ms", "INTEGER")):
+            for column, kind in (("issue_type", "TEXT"), ("duration_ms", "INTEGER"), ("request_name", "TEXT"),
+                                 ("handler_symbol_id", "TEXT")):
                 if column not in {row[1] for row in db.execute("PRAGMA table_info(sentry_issues)")}:
                     db.execute(f"ALTER TABLE sentry_issues ADD COLUMN {column} {kind}")
             db.execute("""CREATE TABLE IF NOT EXISTS sentry_cursors (
@@ -81,19 +82,21 @@ class SentryIssueStore:
         with self._connect() as db:
             db.execute("""INSERT INTO sentry_issues (project_id, issue_id, revision_id, release_unmatched,
                 exception_type, normalized_message, frames_json, symbol_id, count, first_seen, last_seen, permalink,
-                release, environment, updated_at, substatus, issue_type, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                release, environment, updated_at, substatus, issue_type, duration_ms, request_name, handler_symbol_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(project_id, issue_id) DO UPDATE SET revision_id=excluded.revision_id,
                 release_unmatched=excluded.release_unmatched, exception_type=excluded.exception_type,
                 normalized_message=excluded.normalized_message, frames_json=excluded.frames_json,
                 symbol_id=excluded.symbol_id, count=excluded.count, first_seen=excluded.first_seen,
                 last_seen=excluded.last_seen, permalink=excluded.permalink, release=excluded.release,
                 environment=excluded.environment, updated_at=excluded.updated_at, substatus=excluded.substatus,
-                issue_type=excluded.issue_type, duration_ms=excluded.duration_ms""",
+                issue_type=excluded.issue_type, duration_ms=excluded.duration_ms, request_name=excluded.request_name,
+                handler_symbol_id=excluded.handler_symbol_id""",
                        (project_id, summary["issue_id"], revision_id, int(release_unmatched),
                         summary["exception_type"], summary["normalized_message"], json.dumps(frames),
                         thrown_at(frames), summary["count"], summary["first_seen"], summary["last_seen"],
                         summary["permalink"], summary["release"], summary["environment"], _now(),
-                        summary.get("substatus"), summary.get("issue_type"), summary.get("duration_ms")))
+                        summary.get("substatus"), summary.get("issue_type"), summary.get("duration_ms"),
+                        summary.get("transaction"), summary.get("handler_symbol_id")))
 
     def issues(self, project_id: str, *, revision_id: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
         sql, params = "SELECT * FROM sentry_issues WHERE project_id=?", [project_id]

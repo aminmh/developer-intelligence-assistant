@@ -1,12 +1,11 @@
 <script setup lang="ts">
 // A project's check-ins as a week calendar and an agenda list (plan T9).
 // Contract: .archcore/check-in-calendar/check-in-lifecycle.spec.md; day arithmetic in ./calendar.ts.
-import { AlertTriangle, CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, List, ListChecks, RefreshCw, SlidersHorizontal, Trash2 } from 'lucide-vue-next';
-import { computed, ref, watch } from 'vue';
+import { AlertTriangle, CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, List, RefreshCw, SlidersHorizontal, Trash2 } from 'lucide-vue-next';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { makeRequest } from '../../ui/makeRequest';
 import { agenda, groupWeek, isOverdue, type CheckInItem } from './calendar';
 import CheckInDetail from './CheckInDetail.vue';
-import CheckInPlan from './CheckInPlan.vue';
 import CheckInRules from './CheckInRules.vue';
 
 const props = defineProps<{ projectId: string; now?: string }>();
@@ -25,7 +24,7 @@ const DAY_MS = 86_400_000;
 const checkIns = ref<CheckIn[]>([]);
 const loading = ref(false);
 const error = ref('');
-const view = ref<'week' | 'list' | 'plan'>('week');
+const view = ref<'week' | 'list'>('week');
 const statusFilter = ref<StatusFilter>('active');
 const mineOnly = ref(false);
 const weekOffset = ref(0);
@@ -161,14 +160,31 @@ void loadDigest();
 watch(mineOnly, () => void load());
 
 // A day or the overdue strip shows a few check-ins; the rest open on request so the week stays one screen.
-const DAY_LIMIT = 3;
+const DAY_LIMIT = 5; // the open day lists one check-in per row
+const OVERDUE_LIMIT = 3;
 const openDays = ref<Set<string>>(new Set());
 const toggleDay = (key: string) => {
   const next = new Set(openDays.value);
   if (next.has(key)) next.delete(key); else next.add(key);
   openDays.value = next;
 };
-const shown = <T,>(key: string, items: T[]) => openDays.value.has(key) ? items : items.slice(0, DAY_LIMIT);
+const shown = <T,>(key: string, items: T[], limit = DAY_LIMIT) => openDays.value.has(key) ? items : items.slice(0, limit);
+
+// One day is open and wide (two cards across); the others fold into narrow strips. Choosing a strip opens it and
+// folds the day that was open. Until a day is chosen, today is open, else the first day with check-ins.
+const pickedDay = ref('');
+const openDay = computed(() => {
+  const days = week.value.days;
+  return days.find((day) => day.key === pickedDay.value)?.key
+    ?? (days.find((day) => day.today) ?? days.find((day) => day.items.length) ?? days[0])?.key ?? '';
+});
+// Below 56rem the days stack and all stay open (see the CSS), so nothing is inert there.
+const folds = ref(true);
+let foldQuery: MediaQueryList | null = null;
+const syncFolds = () => { folds.value = foldQuery?.matches !== false; };
+onMounted(() => { foldQuery = window.matchMedia('(min-width: 56rem)'); syncFolds(); foldQuery.addEventListener('change', syncFolds); });
+onUnmounted(() => foldQuery?.removeEventListener('change', syncFolds));
+const weekColumns = computed(() => week.value.days.map((day) => (day.key === openDay.value ? '5fr' : '1fr')).join(' '));
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 </script>
 
@@ -184,7 +200,6 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
       <div class="ci-seg" role="group" aria-label="View">
         <button type="button" class="rt-btn rt-btn-sm" :aria-pressed="view === 'week'" @click="view = 'week'"><CalendarDays aria-hidden="true" />Week</button>
         <button type="button" class="rt-btn rt-btn-sm" :aria-pressed="view === 'list'" @click="view = 'list'"><List aria-hidden="true" />List</button>
-        <button type="button" class="rt-btn rt-btn-sm" :aria-pressed="view === 'plan'" @click="view = 'plan'"><ListChecks aria-hidden="true" />Plan</button>
       </div>
       <div v-if="view === 'week'" class="ci-seg" role="group" aria-label="Week">
         <button type="button" class="rt-btn rt-btn-sm" aria-label="Previous week" @click="showWeek(weekOffset - 1)"><ChevronLeft aria-hidden="true" /></button>
@@ -192,14 +207,14 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
         <button type="button" class="rt-btn rt-btn-sm" aria-label="Next week" @click="showWeek(weekOffset + 1)"><ChevronRight aria-hidden="true" /></button>
         <span class="ci-range" aria-live="polite">{{ weekLabel }}</span>
       </div>
-      <label v-if="view !== 'plan'" class="ci-field">Status
+      <label class="ci-field">Status
         <select v-model="statusFilter">
           <option value="active">Active</option>
           <option value="all">All</option>
           <option v-for="(label, value) in STATUS_LABELS" :key="value" :value="value">{{ label }}</option>
         </select>
       </label>
-      <label v-if="view !== 'plan'" class="ci-check"><input v-model="mineOnly" type="checkbox" />Mine only</label>
+      <label class="ci-check"><input v-model="mineOnly" type="checkbox" />Mine only</label>
       <button type="button" class="rt-btn rt-btn-sm rt-push" :aria-pressed="showFeed" @click="showFeed = !showFeed"><CalendarPlus aria-hidden="true" />Subscribe</button>
       <button type="button" class="rt-btn rt-btn-sm" :aria-pressed="showRules" @click="showRules = !showRules"><SlidersHorizontal aria-hidden="true" />Rules</button>
       <button type="button" class="rt-btn rt-btn-sm" :disabled="loading" @click="load"><RefreshCw :class="{ 'rt-spin': loading }" aria-hidden="true" />Refresh</button>
@@ -238,8 +253,7 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 {{ digestPreview.text }}</pre>
     </div>
 
-    <CheckInPlan v-if="view === 'plan'" :project-id="projectId" @select="(id) => { selectedId = id; }" />
-    <p v-else-if="error" class="rt-note" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span>{{ error }}</span></p>
+    <p v-if="error" class="rt-note" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span>{{ error }}</span></p>
     <p v-else-if="loading && !checkIns.length" class="rt-hint">Loading check-ins…</p>
     <p v-else-if="!visible.length" class="rt-hint">No check-ins match. New ones appear after the next Sentry sync.</p>
 
@@ -247,20 +261,25 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
       <div v-if="week.overdue.length" class="ci-overdue" aria-label="Overdue">
         <h3 class="ci-day-title">Overdue · {{ week.overdue.length }}</h3>
         <div class="ci-overdue-list">
-          <button v-for="item in shown('overdue', week.overdue)" :key="item.id" type="button" class="ci-item" data-overdue="true"
+          <button v-for="item in shown('overdue', week.overdue, OVERDUE_LIMIT)" :key="item.id" type="button" class="ci-item" data-overdue="true"
             :title="oneLine(item.title)" :aria-pressed="selectedId === item.id" @click="select(item.id)">
             <span class="ci-item-meta"><span class="rt-tag" :data-tone="SEVERITY_TONES[item.severity]">{{ item.severity }}</span>
               <span class="rt-hint rt-m0">{{ dueLabel(item) }}</span></span>
             <span class="ci-item-title">{{ oneLine(item.title) }}</span>
           </button>
         </div>
-        <button v-if="week.overdue.length > DAY_LIMIT" type="button" class="rt-link ci-more" :aria-expanded="openDays.has('overdue')" @click="toggleDay('overdue')">
+        <button v-if="week.overdue.length > OVERDUE_LIMIT" type="button" class="rt-link ci-more" :aria-expanded="openDays.has('overdue')" @click="toggleDay('overdue')">
           {{ openDays.has('overdue') ? 'Show fewer' : `Show all ${week.overdue.length} overdue` }}</button>
       </div>
-      <ol class="ci-week">
-        <li v-for="day in week.days" :key="day.key" class="ci-day" :data-today="day.today">
-          <h3 class="ci-day-title">{{ dayLabel(day.key, { weekday: 'short', day: 'numeric' }) }}<span v-if="day.today" class="rt-hint rt-m0"> · today</span></h3>
-          <p v-if="!day.items.length" class="ci-empty">—</p>
+      <ol class="ci-week" :style="{ '--ci-cols': weekColumns }">
+        <li v-for="day in week.days" :key="day.key" class="ci-day" :data-today="day.today" :data-open="day.key === openDay" :data-empty="!day.items.length">
+          <button type="button" class="ci-day-head" :disabled="!day.items.length" :aria-expanded="day.key === openDay" :aria-controls="`ci-day-${day.key}`"
+            :aria-label="`${dayLabel(day.key, { weekday: 'long', day: 'numeric', month: 'long' })}, ${day.items.length} check-ins`" @click="pickedDay = day.key">
+            <span class="ci-day-title">{{ dayLabel(day.key, { weekday: 'short', day: 'numeric' }) }}<span v-if="day.today" class="rt-hint rt-m0 ci-today"> · today</span></span>
+            <span class="ci-count" :data-empty="!day.items.length">{{ day.items.length || '—' }}</span>
+          </button>
+          <div :id="`ci-day-${day.key}`" class="ci-day-body" :inert="folds && day.key !== openDay">
+          <p v-if="!day.items.length" class="ci-empty">Nothing due</p>
           <div class="ci-day-items">
           <button v-for="item in shown(day.key, day.items)" :key="item.id" type="button" class="ci-item" :data-status="item.status"
             :title="oneLine(item.title)" :aria-pressed="selectedId === item.id" @click="select(item.id)">
@@ -271,6 +290,7 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
           </div>
           <button v-if="day.items.length > DAY_LIMIT" type="button" class="rt-link ci-more" :aria-expanded="openDays.has(day.key)" @click="toggleDay(day.key)">
             {{ openDays.has(day.key) ? 'Show fewer' : `+${day.items.length - DAY_LIMIT} more` }}</button>
+          </div>
         </li>
       </ol>
       <p v-if="heldCount" class="rt-hint">{{ heldCount }} more held for your digest (past your weekly budget) — see the list.</p>
@@ -306,18 +326,37 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 .ci-range { font-size: .8rem; font-weight: 600; margin-left: .25rem; }
 .ci-field, .ci-check { display: flex; align-items: center; gap: .35rem; font-size: .8rem; }
 .ci-field select { padding: .3rem .45rem; border: 1px solid var(--shell-line); border-radius: .5rem; background: transparent; color: inherit; font: inherit; }
-.ci-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .5rem; margin: .75rem 0 0; padding: 0; list-style: none; }
-.ci-day { min-height: 4rem; padding: .5rem; border: 1px solid var(--shell-line); border-radius: .6rem; display: flex; flex-direction: column; gap: .35rem; }
+.ci-week { display: grid; grid-template-columns: var(--ci-cols, repeat(7, minmax(0, 1fr))); gap: .5rem; margin: .75rem 0 0; padding: 0; list-style: none;
+  transition: grid-template-columns 380ms cubic-bezier(.2, .8, .2, 1); }
+.ci-day { position: relative; min-width: 0; min-height: 18rem; padding: .5rem; border: 1px solid var(--shell-line); border-radius: .6rem; display: flex; flex-direction: column; gap: .35rem; overflow: hidden;
+  transition: border-color 260ms ease, background-color 260ms ease; }
 .ci-day[data-today="true"] { border-color: currentColor; }
-.ci-day-title { margin: 0; font-size: .75rem; font-weight: 600; }
+.ci-day[data-open="false"] { cursor: pointer; background: rgb(255 255 255 / .02); }
+.ci-day[data-open="false"]:not([data-empty="true"]):hover { border-color: var(--shell-line-strong); background: rgb(255 255 255 / .05); }
+/* A day with no check-ins cannot be opened. */
+.ci-day[data-empty="true"] { cursor: default; opacity: .55; }
+.ci-day[data-empty="true"] .ci-day-head { cursor: default; }
+.ci-day-head { display: flex; flex-direction: column; align-items: flex-start; gap: .35rem; width: 100%; padding: 0; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ci-day[data-open="true"] .ci-day-head { cursor: default; flex-direction: row; align-items: center; justify-content: space-between; }
+.ci-day-head:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: .3rem; }
+.ci-day-title { margin: 0; font-size: .75rem; font-weight: 600; white-space: nowrap; }
+.ci-today { display: none; }
+.ci-day[data-open="true"] .ci-today { display: inline; }
+.ci-count { min-width: 1.5rem; padding: .05rem .4rem; border: 1px solid var(--shell-line-strong); border-radius: 999px; font-size: .72rem; font-variant-numeric: tabular-nums; text-align: center; }
+.ci-count[data-empty="true"] { opacity: .45; }
+/* The body keeps the open day's width while it folds, so its cards fade instead of re-wrapping. */
+.ci-day-body { display: flex; flex-direction: column; gap: .35rem; min-width: 0; opacity: 1; transition: opacity 260ms ease 120ms; }
+.ci-day[data-open="false"] .ci-day-body { opacity: 0; visibility: hidden; position: absolute; width: 1px; height: 1px; overflow: hidden; transition: opacity 120ms ease, visibility 0s 120ms; }
 .ci-overdue { margin-top: .75rem; padding: .5rem; border: 1px solid var(--shell-line); border-left-width: 3px; border-radius: .6rem; display: grid; gap: .35rem; }
-.ci-day-items { display: flex; flex-direction: column; gap: .35rem; max-height: 26rem; overflow-y: auto; }
-.ci-empty { margin: 0; font-size: .75rem; opacity: .4; text-align: center; }
+.ci-day-items { display: grid; grid-template-columns: minmax(0, 1fr); gap: .35rem; align-content: start; max-height: 26rem; overflow-y: auto; }
+.ci-empty { margin: 0; font-size: .78rem; opacity: .5; }
 .ci-more { align-self: start; padding: 0; background: none; border: 0; font: inherit; font-size: .75rem; cursor: pointer; }
 .ci-overdue-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .35rem; }
+.ci-day-items .ci-item { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .2rem .6rem; min-height: 3.5rem; padding: .7rem .6rem;
+  border-color: color-mix(in srgb, currentColor 38%, transparent); transition: border-color 160ms ease, background-color 160ms ease; }
+.ci-day-items .ci-item:hover { border-color: color-mix(in srgb, currentColor 65%, transparent); background: rgb(255 255 255 / .04); }
 .ci-item-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; }
 .ci-clamp, .ci-item-title, .ci-link { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-@media (max-width: 64rem) { .ci-week { grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); } }
 .ci-item { display: grid; gap: .2rem; justify-items: start; width: 100%; padding: .4rem; border: 1px solid var(--shell-line); border-radius: .45rem; background: transparent; color: inherit; font: inherit; font-size: .78rem; text-align: left; cursor: pointer; }
 .ci-item[aria-pressed="true"] { border-color: currentColor; }
 .ci-item[data-status="awaiting_verification"], .ci-item[data-status="snoozed"] { opacity: .75; }
@@ -337,8 +376,15 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 .ci-digest-preview { margin: 0; padding: .5rem; overflow-x: auto; border: 1px solid var(--shell-line); border-radius: .4rem; font-size: .75rem; white-space: pre-wrap; }
 .ci-feed svg { width: 1rem; height: 1rem; }
 .ci-toolbar svg, .ci-item svg { width: 1rem; height: 1rem; }
-@media (max-width: 48rem) {
+/* Narrow screens stack the days, all open, as before. */
+@media (max-width: 56rem) {
   .ci-week { grid-template-columns: minmax(0, 1fr); }
-  .ci-day { min-height: 0; }
+  .ci-day, .ci-day[data-open="false"] { min-height: 0; background: none; cursor: default; }
+  .ci-day-head, .ci-day[data-open="true"] .ci-day-head { flex-direction: row; align-items: center; justify-content: space-between; cursor: default; pointer-events: none; }
+  .ci-today { display: inline; }
+  .ci-day[data-open="false"] .ci-day-body { opacity: 1; visibility: visible; position: static; width: auto; height: auto; overflow: visible; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ci-week, .ci-day, .ci-day-body { transition: none; }
 }
 </style>

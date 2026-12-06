@@ -185,6 +185,16 @@ export function registerSentryRoutes(app: Express, dependencies: SentryRouteDepe
     } catch { return res.status(502).json({ detail: 'Sentry issues are unavailable.' }); }
   });
 
+  // The code of the handler a slow-query issue's request runs in.
+  app.get('/api/runtime/projects/:projectId/sentry/issues/:issueId/source', async (req, res) => {
+    try {
+      const user = reader(res, req.params.projectId); if (!user) return;
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(req.params.issueId)) return res.status(400).json({ detail: 'The issue id is not valid.' });
+      return await reply(res, await forward(sentryPath(req.params.projectId, `/issues/${req.params.issueId}/source`), user),
+        'The source is unavailable.');
+    } catch { return res.status(502).json({ detail: 'The source is unavailable.' }); }
+  });
+
   // Background runs of a project (.archcore/runs/analysis-run-store.spec.md clause 13).
   app.get('/api/runtime/projects/:projectId/runs', async (req, res) => {
     try {

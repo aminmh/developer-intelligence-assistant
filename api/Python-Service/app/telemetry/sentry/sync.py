@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 from uuid import uuid4
@@ -13,6 +14,7 @@ from telemetry.sentry.client import SentryClient, SentryRateLimited
 from telemetry.sentry.connection import SentryConnectionStore, SentryError
 from telemetry.sentry.errors import summarize
 from telemetry.sentry.resolve import SymbolIndex, resolve_revision
+from telemetry.sentry.spans import HandlerIndex
 from telemetry.sentry.store import SentryIssueStore, write_exception_vectors, write_symbol_errors
 
 logger = logging.getLogger(__name__)
@@ -30,6 +32,22 @@ def _routes(project_id: str, revision: dict[str, Any]) -> list[dict[str, Any]]:
     from projects.backend_routes import routes_for_revision
 
     return routes_for_revision(project_id, revision["revision_id"]).get("routes") or []
+
+
+_TRANSACTION = re.compile(r"^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\S.*)$")
+_GUESS_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
+
+
+def handler_for_transaction(handlers: HandlerIndex, transaction: str) -> str | None:
+    """The controller symbol behind a request name: ``GET /api/x``, a bare path or a controller action."""
+    found = _TRANSACTION.match(transaction.strip())
+    if found:
+        return handlers.handler(found.group(1), found.group(2), transaction)
+    if transaction.startswith("/"):  # no method named: the first route with that path
+        return next((symbol for method in _GUESS_METHODS if (symbol := handlers.handler(method, transaction))), None)
+    if "\\" in transaction and ("::" in transaction or "@" in transaction):  # a controller action names its handler
+        return handlers.handler("ANY", "", transaction)
+    return None  # a route name such as "app_orders" says nothing about the code
 
 
 def _span_writer():
@@ -124,6 +142,7 @@ def run_sync(project_id: str, token: str, run_id: str, deps: SyncDeps) -> dict[s
     cursor = deps.issues.cursor(project_id)
     revisions: dict[str, dict[str, Any]] = {}
     indexes: dict[str, SymbolIndex | None] = {}
+    handler_indexes: dict[str, HandlerIndex | None] = {}  # one route index per revision, built when first needed
     stored: dict[str, set[str]] = {}  # revision id -> issue ids stored by this sync
     newest: str | None = None
     result: dict[str, Any] = {"stored": 0, "skipped": 0, "unresolved_frames": 0, "release_unmatched": 0}
@@ -156,6 +175,16 @@ def run_sync(project_id: str, token: str, run_id: str, deps: SyncDeps) -> dict[s
                                  for f in summary["frames"]]
             result["unresolved_frames"] += sum(1 for f in summary["frames"] if f["unresolved"])
             result["release_unmatched"] += int(unmatched)
+            if summary.get("transaction") and not summary["frames"] and revision:
+                # A slow query has no stack: the request it ran in leads to the code (spans.HandlerIndex).
+                if revision_id not in handler_indexes:
+                    try:
+                        handler_indexes[revision_id] = HandlerIndex(deps.routes(project_id, revision))
+                    except Exception:  # noqa: BLE001 — the issue is stored without a handler
+                        logger.warning("sentry_routes_unavailable project=%s", project_id, exc_info=True)
+                        handler_indexes[revision_id] = None
+                handlers = handler_indexes[revision_id]
+                summary["handler_symbol_id"] = handler_for_transaction(handlers, summary["transaction"]) if handlers else None
             deps.issues.upsert(project_id, summary, revision_id, unmatched)
             stored.setdefault(revision_id or "", set()).add(summary["issue_id"])
             if summary["last_seen"] and (newest is None or summary["last_seen"] > newest):

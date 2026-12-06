@@ -91,6 +91,22 @@ def duration_ms(event: dict[str, Any]) -> int | None:
     return round(longest * 1000) if longest is not None else None
 
 
+def transaction_name(event: dict[str, Any]) -> str | None:
+    """The request (transaction) an event belongs to, e.g. ``GET /api/orders`` or a controller action.
+
+    Sentry names it in the occurrence evidence of a performance issue, in the ``transaction`` tag, or on the event.
+    The query string is dropped; it is a route name, never request data.
+    """
+    occurrence = event.get("occurrence") if isinstance(event.get("occurrence"), dict) else {}
+    evidence = occurrence.get("evidenceData") or occurrence.get("evidence_data") or {}
+    tags = {t.get("key"): t.get("value") for t in event.get("tags") or [] if isinstance(t, dict)}
+    candidates = [evidence.get("transactionName") if isinstance(evidence, dict) else None,
+                  evidence.get("transaction_name") if isinstance(evidence, dict) else None,
+                  tags.get("transaction"), event.get("transaction")]
+    name = next((c for c in candidates if isinstance(c, str) and c.strip()), None)
+    return " ".join(name.split("?")[0].split())[:200] or None if name else None
+
+
 def summarize(issue: dict[str, Any], event: dict[str, Any]) -> dict[str, Any]:
     """One stored issue summary from a Sentry issue and its latest event (clause 7)."""
     exception = _exception(event)
@@ -117,4 +133,5 @@ def summarize(issue: dict[str, Any], event: dict[str, Any]) -> dict[str, Any]:
         # Sentry's issue type, e.g. "performance_slow_db_query", and the longest offending span of a slow query.
         "issue_type": str(issue.get("issueType") or "")[:64] or None,
         "duration_ms": duration_ms(event),
+        "transaction": transaction_name(event),
     }
