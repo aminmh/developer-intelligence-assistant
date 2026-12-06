@@ -23,8 +23,8 @@ Not covered: the regression check's own evidence (@.archcore/regression/regressi
 - Web: `GET /api/ide/projects/:projectId/release-gate` in @web/src/server/ideRoutes.ts; session routes for baselines and acceptances in @web/src/server/releaseGateRoutes.ts [assumption: new].
 - Evidence read: regression check reports (@api/Python-Service/app/regression/model.py `new_report`; `rule_changes` in @api/Python-Service/app/regression/static_rules_diff.py), Sentry fields on impacted symbols (@.archcore/runtime-telemetry/sentry-runtime-evidence.spec.md clause 31).
 - Baselines read: `SnapshotRegistry.running_deployments` and `get` (@api/Python-Service/app/telemetry/registry.py).
-- Gate fields: `outcome` (`pass`, `conditional`, `block`, `incomplete`), `reason`, `project_id`, `environment`, `baseline` (`commit_sha`, `revision_id`, `source`: `request`, `recorded`, `deployment`), `candidate` (`commit_sha`, `revision_id`), `check_id`, `policy_version`, `findings[]`, `checks[]`, `acceptances[]`.
-- Finding fields: `finding_id`, `category`, `severity` (`blocker`, `high`, `medium`, `low`), `confidence` (`confirmed`, `probable`, `unknown`), `effect` (`blocks`, `needs_acceptance`, `advisory`), `summary`, `evidence[]`, `acceptance`.
+- Gate fields: `outcome` (`pass`, `conditional`, `block`, `incomplete`), `reason`, `project_id`, `environment`, `baseline` (`commit_sha`, `revision_id`, `source`: `request`, `recorded`, `deployment`), `candidate` (`commit_sha`, `revision_id`), `check_id`, `policy_version`, `findings[]`, `checks[]`, `acceptances[]`, `suggestions[]` and `drafted_rules[]` (gap handling).
+- Finding fields: `finding_id`, `category`, `severity` (`blocker`, `high`, `medium`, `low`), `confidence` (`confirmed`, `probable`, `unknown`), `effect` (`blocks`, `needs_acceptance`, `advisory`), `origin` (`confirmed_source`, `inferred`; @.archcore/release/release-gate-gap-handling.spec.md), `summary`, `evidence[]`, `acceptance`.
 - Check fields: `name` (`impact`, `contracts`, `static_rules`, `boundaries`, `replay`, `runtime`), `status` (`passed`, `failed`, `skipped`, `unavailable`), `reason`. `boundaries` is `skipped` for a report made before the module dependency diff existed.
 
 ## Normative Behavior
@@ -60,8 +60,8 @@ Not covered: the regression check's own evidence (@.archcore/regression/regressi
 
 - The gate MUST NOT build, run or deploy project code; the CI job enforces the outcome.
 - `incomplete` is never a pass.
-- Only contract diff classification, the Semgrep rule diff and boundary rules of severity `error` (@.archcore/regression/dependency-and-boundary-diff.spec.md) produce effect `blocks`; all three are deterministic.
-- `policy_version` is `2` since boundary rule findings joined the finding rules; a gate read under version `1` is not comparable.
+- Only contract diff classification, the Semgrep rule diff and boundary rules of severity `error` (@.archcore/regression/dependency-and-boundary-diff.spec.md) produce effect `blocks`; all three are deterministic. Evidence inferred from code when a project has no contract file or rule pack never blocks.
+- `policy_version` is `3`: version 2 added boundary rule findings, version 3 added finding origin and inferred evidence; a gate read under an earlier version is not comparable.
 - Model judgments and Sentry history never change the outcome.
 - A finding id is a hash of category, check id and evidence key, so it is stable across repeated reads.
 - An acceptance binds one finding's category and evidence key to one baseline commit; a new baseline needs new acceptances.

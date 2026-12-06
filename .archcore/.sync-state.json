@@ -781,6 +781,11 @@
       "source": "release/ai-derived-gate-evidence-needs-acceptance-and-never-blocks.adr.md",
       "target": "release/release-gate-blocks-only-on-confirmed-findings.adr.md",
       "type": "extends"
+    },
+    {
+      "source": "release/release-gate-gap-handling.spec.md",
+      "target": "agent-tools/remote-model-source-access-requires-project-consent.adr.md",
+      "type": "depends_on"
     }
   ]
 }

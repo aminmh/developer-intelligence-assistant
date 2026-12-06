@@ -76,13 +76,13 @@ Baseline (2026-12-06): @api/Python-Service/app/release/gate.py computes the outc
 
 8. [ ] T8 Run the gate on a real project with no contract and no rules
 
-   - done when: a commit that removes a route gets `conditional` with an `ai_derived` finding, and no AI-derived finding blocks
+   - done when: a commit that removes a route gets `conditional` with an `inferred` finding, and no inferred finding blocks
    - proof: —
 
 ## Acceptance Criteria
 
-- With no contract file, no enabled rule pack and no boundary rules, a removed route produces a `needs_acceptance` finding with origin `ai_derived`.
-- No finding with origin `ai_derived` has effect `blocks`.
+- With no contract file, no enabled rule pack and no boundary rules, a removed route produces a `needs_acceptance` finding with origin `inferred`.
+- No finding with origin `inferred` has effect `blocks`.
 - A repeat read of the same baseline, candidate and policy version returns the same drafts and finding ids.
 - Without remote model consent the gate records `investigation_unavailable` and returns the outcome the base spec gives.
 - Python release and regression suites, web route tests, `npm run lint` and `npx vite build` show no new failures.
@@ -99,4 +99,4 @@ Baseline (2026-12-06): @api/Python-Service/app/release/gate.py computes the outc
 
 - create spec release-gate-gap-handling
 - create adr ai-derived-gate-evidence-needs-acceptance-and-never-blocks
-- change spec release-readiness-gate — findings gain `origin`, the gate answer gains `suggestions` and `investigation`, `policy_version` becomes 3
+- change spec release-readiness-gate — findings gain `origin`, the gate answer gains `suggestions` and `drafted_rules`, `policy_version` becomes 3
