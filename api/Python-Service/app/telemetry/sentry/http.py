@@ -92,7 +92,7 @@ def issue_source(project_id: str, issue_id: str) -> dict[str, Any]:
     from checkins.root_cause import gather_sources
     from index.storage import storage
     from telemetry.registry import default_registry
-    from telemetry.runtime import snapshot_definitions
+    from telemetry.runtime import snapshot_definitions, snapshot_symbol_definitions
 
     issue = next((row for row in _deps().issues.issues(_project(project_id), limit=1000) if row["issue_id"] == issue_id[:64]), None)
     if issue is None:
@@ -102,7 +102,8 @@ def issue_source(project_id: str, issue_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="This issue has no code location.")
     sources, available = gather_sources(project_id, {"revision_id": issue.get("revision_id"), "frames": [{"symbol_id": symbol}]},
                                         registry=default_registry(), definitions_loader=snapshot_definitions,
-                                        archive_loader=storage.get_snapshot_archive)
+                                        archive_loader=storage.get_snapshot_archive,
+                                        symbol_loader=snapshot_symbol_definitions)
     source = sources.get(symbol)
     if not available or not source:
         raise HTTPException(status_code=404, detail="The source of this revision is not available. Index the project again to see its code.")
