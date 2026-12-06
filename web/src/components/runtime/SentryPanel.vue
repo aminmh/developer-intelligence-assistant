@@ -324,7 +324,8 @@ onUnmounted(() => window.clearTimeout(pollTimer));
                 </div>
               </td>
               <td class="rt-mono sn-sym sn-mid" :data-unresolved="!issue.symbol_id && !handlerOf(issue)">
-                {{ thrownAt(issue) }}<template v-if="handlerOf(issue)"><br /><span class="sn-handler">Runs in {{ handlerOf(issue) }}</span></template>
+                <template v-if="handlerOf(issue)"><span class="sn-handler">Runs in {{ handlerOf(issue) }}</span></template>
+                <template v-else>{{ thrownAt(issue) }}</template>
               </td>
               <td v-if="hasDurations" class="sn-mid sn-num">{{ issue.duration_ms != null ? formatDuration(issue.duration_ms) : '—' }}</td>
               <td class="sn-mid sn-num">{{ issue.count.toLocaleString() }}</td>
