@@ -74,3 +74,25 @@ test('gate links posted for the old Regression tab open the release gate tab', (
   assert.equal(legacyGateLinkSearch('?tab=code-quality&panel=regression'), null, 'the Regression tab itself stays');
   assert.equal(legacyGateLinkSearch(`?tab=code-quality&panel=release-gate&gate_candidate=${SHA}`), null);
 });
+
+test('inferred findings are marked, drafted rules save as project packs, suggestions join the current rules', async () => {
+  const { draftedRuleBody, inferredBy, isInferred, withSuggestion } = await import('../src/utils/releaseGate');
+  const routes = { ...finding('f1', 'needs_acceptance'), origin: 'inferred' as const, evidence: [{ inferred_by: 'route_analysis' }] };
+  const drafted = { ...finding('f2', 'needs_acceptance'), origin: 'inferred' as const, evidence: [{ inferred_by: 'model' }] };
+  assert.equal(inferredBy(routes), 'inferred from routes');
+  assert.equal(inferredBy(drafted), 'drafted by the model');
+  assert.equal(inferredBy({ ...finding('f3', 'blocks'), origin: 'confirmed_source' }), null);
+  assert.equal(isInferred(finding('f4', 'advisory')), false, 'a gate from an older policy has no origin');
+
+  assert.deepEqual(draftedRuleBody('shop', { pack_id: 'drafted-0', title: null, request: 'Find SQL from input.', yaml: 'rules: []' }),
+    { title: 'Find SQL from input.', yaml: 'rules: []', tests: {}, scope: 'project', project_id: 'shop' });
+
+  const suggestion = { rule_id: 'keep-ctl', from: 'Service', to: 'Controller', kind: 'forbid' as const, severity: 'warning' as const,
+    message: 'm', basis: { direction_kept: 'Controller → Service', base_edges: 4 } };
+  const current = [{ rule_id: 'no-repo', from: 'Controller', to: 'Repository', kind: 'forbid' as const, severity: 'error' as const,
+    message: 'x', version: 3 }];
+  const next = withSuggestion(current, suggestion);
+  assert.deepEqual(next.map((rule) => rule.rule_id), ['no-repo', 'keep-ctl']);
+  assert.ok(next.every((rule) => !('basis' in rule) && !('version' in rule)), 'only the documented rule fields travel');
+  assert.equal(withSuggestion(next, suggestion).length, 2, 'saving twice adds nothing');
+});
