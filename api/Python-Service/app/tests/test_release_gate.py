@@ -447,7 +447,9 @@ def test_acceptance_carries_to_new_candidate(gate_client):
     # Another baseline needs new acceptances, and an expired acceptance never carries.
     other_base = done_check(SHA_OTHER, SHA_CANDIDATE)
     assert evaluate(other_base, store=releases, now=NOW)["outcome"] == "conditional"
-    assert evaluate(second, store=releases, now=NOW + timedelta(days=15))["outcome"] == "conditional"
+    # The HTTP route stamps acceptances with the real clock, so expiry is read relative to it, not to NOW.
+    later = datetime.now(timezone.utc) + timedelta(days=15)
+    assert evaluate(second, store=releases, now=later)["outcome"] == "conditional"
 
 
 # --- checks start when a commit is indexed (Phase 4, T17; clause 24) ----------------------------------
@@ -492,3 +494,49 @@ def test_indexed_commit_starts_baseline_checks(tmp_path):
         raise RegressionBusy("rc_active")
 
     assert {r["status"] for r in ready(SHA_OTHER, busy)} >= {"busy"}
+
+
+# --- gap handling: finding origin and inferred contracts (release-gate-gap-handling spec) ------------
+
+def test_origin_labels_and_inferred_contract_never_blocks(store):
+    """Clauses 3 and 10: every finding has an origin; inferred contract changes need acceptance, never block."""
+    findings = findings_from_report(_report())
+    assert {f["origin"] for f in findings} == {"confirmed_source"}  # no gap here: every source is a saved one
+
+    report = _clean()
+    report["inferred_contract"] = {"state": "done", "inferred_by": "route_analysis", "reason": "", "changes": [
+        {"severity": "breaking", "code": "operation_removed", "operation": "POST /orders", "pointer": "",
+         "message": "POST /orders was removed from the contract."},
+        {"severity": "safe", "code": "operation_added", "operation": "GET /vets", "pointer": "", "message": "Added."},
+    ]}
+    gate = evaluate(_check(report), store=store, now=NOW)
+    [removed] = [f for f in gate["findings"] if f["category"] == "api_compatibility"]
+    assert (removed["origin"], removed["effect"], removed["confidence"]) == ("inferred", "needs_acceptance", "probable")
+    assert removed["evidence"][0]["type"] == "inferred_contract_diff" and "inferred from routes" in removed["summary"]
+    assert not [f for f in gate["findings"] if f["effect"] == "blocks"]
+    assert (gate["outcome"], gate["policy_version"]) == ("conditional", "3")
+    contracts = [c for c in gate["checks"] if c["name"] == "contracts"][0]
+    assert contracts["status"] == "failed" and "no contract file" in contracts["reason"]
+
+    # An inferred finding asked to block is capped at needs_acceptance.
+    from release.gate import new_finding
+    capped = new_finding("chk_1", "static_rules", "k", severity="blocker", confidence="confirmed", effect="blocks",
+                         summary="s", evidence=[{}], origin="inferred")
+    assert capped["effect"] == "needs_acceptance"
+
+    # Accepting the inferred finding lets the gate pass.
+    store.accept("pizza", report["check_id"], removed["finding_id"], user="op", reason="Route retired on purpose.",
+                 now=NOW)
+    assert evaluate(_check(report), store=store, now=NOW)["outcome"] == "pass"
+
+
+def test_origin_gap_finding_when_no_contract_can_be_inferred(store):
+    """Clause 9 and F5: no contract and no routes give an advisory gap finding and an unavailable contracts check."""
+    report = _clean()
+    report["inferred_contract"] = {"state": "unavailable", "inferred_by": "route_analysis", "changes": [],
+                                   "reason": "Route analysis found no routes."}
+    gate = evaluate(_check(report), store=store, now=NOW)
+    [gap] = gate["findings"]
+    assert (gap["category"], gap["effect"], gap["origin"]) == ("contract_missing", "advisory", "inferred")
+    assert "OpenAPI" in gap["summary"]
+    assert _status(gate)["contracts"] == "unavailable" and gate["outcome"] == "pass"

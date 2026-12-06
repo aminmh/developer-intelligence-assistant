@@ -62,6 +62,7 @@ def _run_static(project_id, check_id, **kwargs):
     kwargs.setdefault("reviewer", lambda *_: {"reviewed": 0})
     kwargs.setdefault("evidence", lambda *_: ({}, {}))
     kwargs.setdefault("upgrades", lambda *_: [])
+    kwargs.setdefault("drafted", lambda *_a, **_k: {"state": "skipped", "reason": "not under test"})
     kwargs.setdefault("structure", lambda *_a, **_k: {"state": "done", "boundary_findings": [], "rules": [],
                                                       "module_edges": {"added": [], "removed": [], "counts": {}}})
     return run_static(project_id, check_id, **kwargs)

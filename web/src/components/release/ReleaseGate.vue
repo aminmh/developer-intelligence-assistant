@@ -3,11 +3,14 @@
  * Release gate for the selected candidate commit (@.archcore/release/release-readiness-gate.spec.md).
  * Reads the outcome a CI job enforces, lets an operator accept findings that need acceptance and record
  * the commit an environment runs. The service decides; a block cannot be accepted here.
+ * When the project has no contract file or rule pack, findings inferred from code are marked, and the rules the
+ * model drafted or the boundary rules the gate suggests can be saved (@.archcore/release/release-gate-gap-handling.spec.md).
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { makeRequest } from '../../ui/makeRequest';
 import {
-  acceptanceBody, gateLinkFrom, gatePath, groupFindings, outcomeView, shouldPoll, type Gate, type GateFinding,
+  acceptanceBody, draftedRuleBody, gateLinkFrom, gatePath, groupFindings, inferredBy, outcomeView, shouldPoll, withSuggestion,
+  type BoundaryRule, type BoundarySuggestion, type DraftedRule, type Gate, type GateFinding,
 } from '../../utils/releaseGate';
 
 const props = defineProps<{ projectId: string; candidateCommit: string }>();
@@ -21,6 +24,7 @@ const error = ref('');
 const notice = ref('');
 const drafts = reactive<Record<string, { reason: string; days: number; open: boolean }>>({});
 const recordCommit = ref('');
+const saved = reactive<Record<string, boolean>>({});  // drafted rules and suggestions saved since the gate was read
 let timer: ReturnType<typeof setTimeout> | null = null;
 
 // The gate the user last read for this project, so coming back to the tab (or reloading) shows it again instead of an empty form.
@@ -129,6 +133,39 @@ async function accept(finding: GateFinding) {
   await read(true);
 }
 
+async function saveDraftedRule(rule: DraftedRule) {
+  busy.value = true; error.value = ''; notice.value = '';
+  try {
+    const response = await makeRequest('/api/code-quality/rules', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(draftedRuleBody(props.projectId, rule)),
+    });
+    if (!response.ok) { error.value = await detail(response, 'The rule set could not be saved.'); return; }
+    saved[`rule:${rule.pack_id}`] = true;
+    notice.value = 'Saved as a project rule pack. Later checks run it as a confirmed rule, so an ERROR match will block; '
+      + 'the model no longer drafts rules for this project while a pack is enabled.';
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function saveSuggestion(suggestion: BoundarySuggestion) {
+  const path = `/api/regression/projects/${encodeURIComponent(props.projectId)}/boundary-rules`;
+  busy.value = true; error.value = ''; notice.value = '';
+  try {
+    const current = await makeRequest(path);
+    if (!current.ok) { error.value = await detail(current, 'Boundary rules are unavailable.'); return; }
+    const rules: BoundaryRule[] = (await current.json()).rules ?? [];
+    const response = await makeRequest(path, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rules: withSuggestion(rules, suggestion) }),
+    });
+    if (!response.ok) { error.value = await detail(response, 'The boundary rule could not be saved.'); return; }
+    saved[`boundary:${suggestion.rule_id}`] = true;
+    notice.value = `Saved boundary rule ${suggestion.rule_id} (severity ${suggestion.severity}). Later checks evaluate it.`;
+  } finally {
+    busy.value = false;
+  }
+}
+
 async function recordBaseline() {
   const commit = recordCommit.value.trim();
   busy.value = true; error.value = ''; notice.value = '';
@@ -152,8 +189,9 @@ async function recordBaseline() {
     <h3 class="text-lg font-semibold">Release gate</h3>
     <p class="mt-1 text-xs text-slate-500">
       May this commit replace what runs in an environment? The answer is built from the regression check between the deployed
-      commit and this one. A CI job reads the same answer; only confirmed contract breaks and new Semgrep findings of blocking
-      severity block a release.
+      commit and this one. A CI job reads the same answer; only confirmed contract breaks, new Semgrep findings of blocking
+      severity and broken boundary rules block a release. When the project has no contract file or rule pack, findings
+      inferred from code need acceptance instead: they never block.
     </p>
 
     <form class="mt-4 grid gap-3 sm:grid-cols-[10rem_1fr_1fr_auto] sm:items-end" @submit.prevent="read()">
@@ -216,6 +254,8 @@ async function recordBaseline() {
               <div class="flex flex-wrap items-center gap-2">
                 <span class="rounded-full bg-slate-800 px-2 py-0.5 text-slate-300">{{ finding.category.replace(/_/g, ' ') }}</span>
                 <span class="text-slate-400">{{ finding.severity }} · {{ finding.confidence }}</span>
+                <span v-if="inferredBy(finding)" class="rounded-full border border-amber-500/40 px-2 py-0.5 text-amber-200"
+                      title="No contract file or rule pack covers this; it was derived from code and never blocks.">{{ inferredBy(finding) }}</span>
               </div>
               <p class="mt-1.5 break-words text-sm text-slate-200">{{ finding.summary }}</p>
               <details v-if="finding.evidence.length" class="mt-1">
@@ -241,6 +281,44 @@ async function recordBaseline() {
             </li>
           </ul>
         </template>
+      </template>
+      <template v-if="gate.drafted_rules?.length">
+        <h4 class="mt-6 text-sm font-semibold">Rules drafted for this change ({{ gate.drafted_rules.length }})</h4>
+        <p class="mt-1 text-xs text-slate-500">
+          The project enables no rule pack, so the model drafted these rules and Semgrep ran them on both commits. Save one as
+          a project rule pack to keep it: later checks run it as a confirmed rule.
+        </p>
+        <ul class="mt-2 space-y-2">
+          <li v-for="rule in gate.drafted_rules" :key="rule.pack_id" class="rounded-lg border border-slate-800 p-3 text-xs">
+            <p class="text-sm text-slate-200">{{ rule.title || rule.request }}</p>
+            <p class="mt-1 text-slate-400">{{ rule.request }}<template v-if="rule.symbol"> · from {{ rule.symbol }}</template></p>
+            <p v-if="rule.explanation" class="mt-1 text-slate-500">{{ rule.explanation }}</p>
+            <details class="mt-1">
+              <summary class="cursor-pointer text-slate-400">Rule YAML</summary>
+              <pre class="mt-1 max-h-64 overflow-auto whitespace-pre rounded bg-slate-950/70 p-2 font-mono text-[11px] text-slate-300">{{ rule.yaml }}</pre>
+            </details>
+            <p v-if="saved[`rule:${rule.pack_id}`]" class="mt-2 text-emerald-300">Saved as a project rule pack.</p>
+            <button v-else type="button" class="mt-2 min-h-9 rounded-lg border border-slate-700 px-3 disabled:opacity-50"
+                    :disabled="busy || !projectId" @click="saveDraftedRule(rule)">Save as project rule pack</button>
+          </li>
+        </ul>
+      </template>
+
+      <template v-if="gate.suggestions?.length">
+        <h4 class="mt-6 text-sm font-semibold">Suggested boundary rules ({{ gate.suggestions.length }})</h4>
+        <p class="mt-1 text-xs text-slate-500">
+          The project has no boundary rules. These keep the dependency direction the deployed commit already has. They are
+          not checked until you save them.
+        </p>
+        <ul class="mt-2 space-y-2">
+          <li v-for="suggestion in gate.suggestions" :key="suggestion.rule_id" class="rounded-lg border border-slate-800 p-3 text-xs">
+            <p class="font-mono text-sm text-slate-200">{{ suggestion.kind }} {{ suggestion.from }} → {{ suggestion.to }}</p>
+            <p class="mt-1 text-slate-400">{{ suggestion.message }}<template v-if="suggestion.basis"> ({{ suggestion.basis.base_edges }} dependencies today)</template></p>
+            <p v-if="saved[`boundary:${suggestion.rule_id}`]" class="mt-2 text-emerald-300">Saved with severity {{ suggestion.severity }}.</p>
+            <button v-else type="button" class="mt-2 min-h-9 rounded-lg border border-slate-700 px-3 disabled:opacity-50"
+                    :disabled="busy || !projectId" @click="saveSuggestion(suggestion)">Save rule</button>
+          </li>
+        </ul>
       </template>
     </template>
 

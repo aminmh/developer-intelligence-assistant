@@ -6,10 +6,24 @@
 export type Outcome = 'pass' | 'conditional' | 'block' | 'incomplete';
 export type Effect = 'blocks' | 'needs_acceptance' | 'advisory';
 export type Acceptance = { user: string; reason: string; created_at: string; expires_at: string; finding_id: string; check_id: string };
+export type Origin = 'confirmed_source' | 'inferred';
 export type GateFinding = {
   finding_id: string; category: string; severity: 'blocker' | 'high' | 'medium' | 'low';
   confidence: 'confirmed' | 'probable' | 'unknown'; effect: Effect; summary: string;
   evidence: Array<Record<string, unknown>>; acceptance: Acceptance | null;
+  /** Absent on gates read under policy version 2 or earlier: those findings all came from saved sources. */
+  origin?: Origin;
+};
+/** A boundary rule the gate proposes from the base revision's dependency direction (gap handling clauses 7-8). */
+export type BoundarySuggestion = {
+  rule_id: string; from: string; to: string; kind: 'forbid' | 'allow_only'; severity: 'error' | 'warning'; message: string;
+  basis?: { direction_kept: string; base_edges: number };
+};
+export type BoundaryRule = Omit<BoundarySuggestion, 'basis'> & { version?: number };
+/** A Semgrep rule set the model drafted for this change; saving it makes it a project rule pack (clause 11). */
+export type DraftedRule = {
+  pack_id: string; title: string | null; request: string; yaml: string; tests?: Record<string, string> | null;
+  explanation?: string | null; model?: string | null; symbol?: string | null;
 };
 export type GateCheck = { name: string; status: 'passed' | 'failed' | 'skipped' | 'unavailable'; reason: string };
 export type Gate = {
@@ -18,6 +32,7 @@ export type Gate = {
   baseline: { commit_sha: string; revision_id: string | null; source: 'request' | 'recorded' | 'deployment'; recorded_by?: string } | null;
   candidate?: { commit_sha: string; revision_id: string | null };
   findings: GateFinding[]; checks: GateCheck[]; acceptances: Acceptance[]; deployed_commits?: string[];
+  suggestions?: BoundarySuggestion[]; drafted_rules?: DraftedRule[];
 };
 
 // As the web server and the Python service validate them.
@@ -121,4 +136,33 @@ export function openLegacyGateLink(): boolean {
   if (search === null) return false;
   window.history.replaceState(window.history.state, '', `${window.location.pathname}${search}${window.location.hash}`);
   return true;
+}
+
+/**
+ * Release gate gap handling (@.archcore/release/release-gate-gap-handling.spec.md): findings inferred from code
+ * because the project has no contract file or rule pack, and the drafts and suggestions a person may save.
+ */
+export const isInferred = (finding: Pick<GateFinding, 'origin'>) => finding.origin === 'inferred';
+
+/** How an inferred finding was derived, for its badge; null for a finding from a saved contract or rule. */
+export function inferredBy(finding: Pick<GateFinding, 'origin' | 'evidence'>): string | null {
+  if (!isInferred(finding)) return null;
+  const how = finding.evidence.find((item) => typeof item.inferred_by === 'string')?.inferred_by;
+  return how === 'model' ? 'drafted by the model' : how === 'route_analysis' ? 'inferred from routes' : 'inferred';
+}
+
+/** The request that saves a drafted rule set as a project rule pack, enabled for every later check of the project. */
+export function draftedRuleBody(projectId: string, rule: DraftedRule) {
+  const title = (rule.title || rule.request || 'Drafted rules').trim().slice(0, 100);
+  return { title, yaml: rule.yaml, tests: rule.tests ?? {}, scope: 'project' as const, project_id: projectId };
+}
+
+/**
+ * The project's boundary rules with one suggestion added. The route replaces the whole list, so the current rules
+ * travel with it; a rule id already present is left as it is.
+ */
+export function withSuggestion(current: BoundaryRule[], suggestion: BoundarySuggestion): BoundaryRule[] {
+  const fields = ({ rule_id, from, to, kind, severity, message }: BoundaryRule) => ({ rule_id, from, to, kind, severity, message });
+  const rules = current.map(fields);
+  return rules.some((rule) => rule.rule_id === suggestion.rule_id) ? rules : [...rules, fields(suggestion)];
 }
