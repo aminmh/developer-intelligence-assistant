@@ -306,7 +306,7 @@ onUnmounted(() => window.clearTimeout(pollTimer));
       <p v-if="!visibleIssues.length" class="rt-hint">No issues match these filters.</p>
       <div v-else class="sn-table-wrap">
         <table class="sn-table">
-          <thead><tr><th scope="col" class="sn-error">Error</th><th scope="col" class="sn-mid">Thrown at</th><th v-if="hasDurations" scope="col" class="sn-mid sn-num">Duration</th><th scope="col" class="sn-mid sn-num">Events</th><th scope="col" class="sn-mid">Last seen</th><th scope="col" class="sn-mid"><span class="sr-only">Sentry link</span></th></tr></thead>
+          <thead><tr><th scope="col" class="sn-error">Error</th><th scope="col" class="sn-mid sn-col-sym">Thrown at</th><th v-if="hasDurations" scope="col" class="sn-mid sn-num sn-col-dur">Duration</th><th scope="col" class="sn-mid sn-num sn-col-ev">Events</th><th scope="col" class="sn-mid sn-col-seen">Last seen</th><th scope="col" class="sn-mid sn-col-link"><span class="sr-only">Sentry link</span></th></tr></thead>
           <tbody>
             <tr v-for="issue in pageIssues" :key="issue.issue_id">
               <td class="sn-error">
@@ -348,7 +348,7 @@ onUnmounted(() => window.clearTimeout(pollTimer));
 .sn-form input { min-width: 0; padding: .45rem .6rem; border: 1px solid var(--shell-line); border-radius: .5rem; background: transparent; color: inherit; font: inherit; font-weight: 400; }
 .sn-wide { grid-column: 1 / -1; }
 .sn-table-wrap { margin-top: .75rem; overflow-x: auto; }
-.sn-table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+.sn-table { width: 100%; min-width: 58rem; table-layout: fixed; border-collapse: collapse; font-size: .82rem; }
 .sn-table th { text-align: left; font-weight: 600; padding: .4rem .5rem; border-bottom: 1px solid var(--shell-line); }
 .sn-table td { vertical-align: top; padding: .5rem; border-bottom: 1px solid var(--shell-line); }
 .sn-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-top: .75rem; }
@@ -379,18 +379,23 @@ onUnmounted(() => window.clearTimeout(pollTimer));
 .sn-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; margin-top: .75rem; padding: .5rem .75rem; border: 1px solid var(--shell-line); border-radius: .75rem; }
 .sn-status { font-size: .8rem; opacity: .85; }
 .sn-actions { margin: 0; }
-.sn-table .sn-error { text-align: left; width: 40%; }
-.sn-table .sn-mid { text-align: center; vertical-align: middle; }
-.sn-table td { vertical-align: middle; }
+.sn-table .sn-error { text-align: left; }
+.sn-table .sn-col-sym { width: 17rem; }
+.sn-table .sn-col-dur { width: 5.5rem; }
+.sn-table .sn-col-ev { width: 5rem; }
+.sn-table .sn-col-seen { width: 11.5rem; }
+.sn-table .sn-col-link { width: 3rem; }
+.sn-table .sn-mid { text-align: center; }
+.sn-table td { vertical-align: top; }
 .sn-msg { margin: .2rem 0; overflow-wrap: anywhere; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .sn-msg[data-open="true"] { display: block; white-space: pre-wrap; max-height: 24rem; overflow: auto; }
 .sn-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .sn-more { padding: 0; background: none; border: 0; font: inherit; font-size: .78rem; cursor: pointer; }
 .sn-when { white-space: nowrap; }
-.sn-sym { overflow-wrap: anywhere; max-width: 18rem; font-size: .76rem; }
+.sn-sym { overflow-wrap: anywhere; font-size: .76rem; text-align: left; }
 .sn-sym[data-unresolved="true"] { opacity: .7; }
 .sn-handler { opacity: .85; }
-.sn-code { margin-top: .5rem; }
+.sn-code { margin-top: .5rem; min-width: 0; }
 .sn-code-file { font-size: .74rem; opacity: .8; margin: 0 0 .25rem; }
 .sn-code pre { margin: 0; padding: .6rem .75rem; max-height: 18rem; overflow: auto; font-size: .74rem; line-height: 1.5;
   border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: .5rem; }
