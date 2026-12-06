@@ -61,6 +61,36 @@ def _int(value: Any) -> int:
         return 0
 
 
+def _seconds(value: Any) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def duration_ms(event: dict[str, Any]) -> int | None:
+    """The longest offending span of a performance issue's event (a slow query), in whole milliseconds.
+
+    Sentry names the offending spans in the event's occurrence evidence and lists every span in the ``spans``
+    entry; an error event, or one without both, has no duration.
+    """
+    occurrence = event.get("occurrence") if isinstance(event.get("occurrence"), dict) else {}
+    evidence = occurrence.get("evidenceData") or occurrence.get("evidence_data") or {}
+    offenders = evidence.get("offenderSpanIds") or evidence.get("offender_span_ids") if isinstance(evidence, dict) else None
+    if not isinstance(offenders, list) or not offenders:
+        return None
+    wanted = {str(span_id) for span_id in offenders}
+    longest: float | None = None
+    for entry in event.get("entries") or []:
+        if not isinstance(entry, dict) or entry.get("type") != "spans" or not isinstance(entry.get("data"), list):
+            continue
+        for span in entry["data"]:
+            if not isinstance(span, dict) or str(span.get("span_id") or span.get("spanId")) not in wanted:
+                continue
+            start = _seconds(span.get("start_timestamp", span.get("startTimestamp")))
+            end = _seconds(span.get("timestamp"))
+            if start is not None and end is not None and end >= start:
+                longest = max(longest or 0.0, end - start)
+    return round(longest * 1000) if longest is not None else None
+
+
 def summarize(issue: dict[str, Any], event: dict[str, Any]) -> dict[str, Any]:
     """One stored issue summary from a Sentry issue and its latest event (clause 7)."""
     exception = _exception(event)
@@ -84,4 +114,7 @@ def summarize(issue: dict[str, Any], event: dict[str, Any]) -> dict[str, Any]:
         "environment": str(tags.get("environment") or "")[:64] or None,
         # Sentry's word for the issue's state, e.g. "regressed" (check-in rules, sentry storage ADR).
         "substatus": str(issue.get("substatus") or "")[:32] or None,
+        # Sentry's issue type, e.g. "performance_slow_db_query", and the longest offending span of a slow query.
+        "issue_type": str(issue.get("issueType") or "")[:64] or None,
+        "duration_ms": duration_ms(event),
     }

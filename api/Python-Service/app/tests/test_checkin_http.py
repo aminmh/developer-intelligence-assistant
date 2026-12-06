@@ -270,3 +270,47 @@ def test_dry_runs_of_source_event_rules_and_unreadable_latency(client, monkeypat
     route_rule = "id: slow\nname: Slow\nwhen: {event: route_p95_regression}\n"
     assert client.post("/checkins/projects/pizza/rules/dry-run", json={"rule": route_rule}).status_code == 503
     assert client.store.list(project_id="pizza") == []
+
+
+GOOD_DRAFT = "```yaml\nid: slow-routes\nname: Slow routes\nenabled: true\nwhen:\n  event: route_p95_regression\n  min_increase_pct: 20\nthen:\n  severity: medium\n```"
+
+
+@pytest.fixture()
+def drafting(client, monkeypatch):
+    """Consent given, a remote model configured; the model answers from a queue and records its prompts."""
+    import infra.remote_consent as consent
+    import runtime.llm as llm
+
+    state = {"answers": [GOOD_DRAFT], "prompts": []}
+
+    def model_call(prompt, **kwargs):
+        state["prompts"].append(prompt)
+        return state["answers"].pop(0), "gpt-6.1-terra", "remote"
+
+    monkeypatch.setattr(consent, "require_remote_source_allowed", lambda project_id: None)
+    monkeypatch.setattr(llm, "remote_configured", lambda: True)
+    monkeypatch.setattr(http, "_draft_model_call", lambda: model_call)
+    return state
+
+
+def test_rule_draft_returns_valid_yaml_without_saving(client, drafting):
+    done = client.post("/checkins/projects/pizza/rules/draft", json={"description": "Warn when a route gets 20% slower"})
+    assert done.status_code == 200
+    assert done.json()["yaml"].startswith("id: slow-routes") and "```" not in done.json()["yaml"]
+    assert "Warn when a route gets 20% slower" in drafting["prompts"][0]
+    assert all(rule["id"] != "slow-routes" for rule in client.get("/checkins/projects/pizza/rules").json()["rules"])
+
+
+def test_rule_draft_gets_one_correction_round_then_refuses(client, drafting):
+    drafting["answers"] = ["id: x\nwhen:\n  event: nope\n", GOOD_DRAFT]
+    assert client.post("/checkins/projects/pizza/rules/draft", json={"description": "slow"}).status_code == 200
+    assert "name must be text" in drafting["prompts"][1]
+    drafting["answers"] = ["id: x", "id: y"]
+    refused = client.post("/checkins/projects/pizza/rules/draft", json={"description": "slow"})
+    assert refused.status_code == 502 and "valid rule" in refused.json()["detail"]
+
+
+def test_rule_draft_avoids_an_id_already_in_use(client, drafting):
+    drafting["answers"] = [GOOD_DRAFT.replace("slow-routes", "new-sentry-issue")]
+    done = client.post("/checkins/projects/pizza/rules/draft", json={"description": "slow"})
+    assert done.json()["yaml"].startswith("id: new-sentry-issue-2")

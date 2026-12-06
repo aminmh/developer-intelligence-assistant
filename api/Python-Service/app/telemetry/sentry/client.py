@@ -47,6 +47,14 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def _error_body(exc: HTTPError) -> bytes:
+    """The start of an error response (Sentry explains refusals there); empty when it cannot be read."""
+    try:
+        return exc.read(4096)
+    except OSError:
+        return b""
+
+
 def _urllib_transport(url: str, headers: dict[str, str]) -> tuple[int, dict[str, str], bytes]:
     parsed = urlsplit(url)
     check_host(parsed.hostname or "", parsed.port)  # every call, not only when the connection was saved
@@ -55,9 +63,21 @@ def _urllib_transport(url: str, headers: dict[str, str]) -> tuple[int, dict[str,
             body = response.read(MAX_RESPONSE_BYTES + 1)
             return response.status, {k.lower(): v for k, v in response.headers.items()}, body
     except HTTPError as exc:
-        return exc.code, {k.lower(): v for k, v in (exc.headers or {}).items()}, b""
+        return exc.code, {k.lower(): v for k, v in (exc.headers or {}).items()}, _error_body(exc)
     except (URLError, TimeoutError, OSError) as exc:
         raise SentryError("sentry_unreachable", "Sentry could not be reached. Check its URL and retry.") from exc
+
+
+def _reason(body: bytes) -> str:
+    """Sentry's own explanation of a refusal (its ``detail`` text), short and single-line; never the token."""
+    try:
+        data = json.loads(body or b"null")
+    except (UnicodeError, ValueError):
+        return ""
+    detail = data.get("detail") if isinstance(data, dict) else None
+    if isinstance(detail, dict):
+        detail = detail.get("message")
+    return " ".join(detail.split())[:200] if isinstance(detail, str) else ""
 
 
 class SentryClient:
@@ -84,7 +104,8 @@ class SentryClient:
         if status == 404:
             raise SentryError("sentry_not_found", "Sentry has no such organization, project, issue or release.")
         if status != 200:
-            raise SentryError("sentry_failed", f"Sentry answered HTTP {status}.")
+            reason = _reason(body)
+            raise SentryError("sentry_failed", f"Sentry answered HTTP {status}" + (f": {reason}" if reason else "."))
         if len(body) > MAX_RESPONSE_BYTES:
             raise SentryError("sentry_too_large", "Sentry returned more data than the size limit.")
         try:
@@ -102,6 +123,16 @@ class SentryClient:
 
     # --- endpoints ------------------------------------------------------------------------------------
 
+    def project_id(self, organization: str, project: str) -> str:
+        """The numeric id of a Sentry project: the issues list accepts only ids, not slugs."""
+        if project.isdigit():
+            return project
+        data, _ = self._get(self._url(f"projects/{quote(organization)}/{quote(project)}/"))
+        found = data.get("id") if isinstance(data, dict) else None
+        if not isinstance(found, (str, int)) or not str(found).isdigit():
+            raise SentryError("sentry_invalid", "Sentry returned an invalid project.")
+        return str(found)
+
     def issues(self, organization: str, project: str, *, since: str | None = None,
                max_pages: int = MAX_ISSUE_PAGES) -> Iterator[dict[str, Any]]:
         """Unresolved issues of one Sentry project, newest activity first, seen after ``since`` (clause 5).
@@ -110,6 +141,7 @@ class SentryClient:
         yielded stay valid. ``listing_complete`` reads True only once every page was read.
         """
         self.listing_complete = False
+        project = self.project_id(organization, project)
         query = "is:unresolved" + (f" lastSeen:>{since}" if since else "")
         url: str | None = self._url(f"organizations/{quote(organization)}/issues/",
                                     [("project", project), ("query", query), ("sort", "date"),

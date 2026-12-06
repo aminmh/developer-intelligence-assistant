@@ -221,7 +221,8 @@ def _sentry(transactions, traces, *, issues=None, rate_limited_after=None):
         return traces.get(trace_id, (500, {}, {}))
 
     issues_url = f"{BASE}/api/0/organizations/acme/issues/"
-    return Transport([(issues_url + "?", (200, {"link": ""}, issues or [])),
+    return Transport([(f"{BASE}/api/0/projects/", (200, {}, {"id": "42"})),
+                      (issues_url + "?", (200, {"link": ""}, issues or [])),
                       (EVENTS, (200, {"link": _link(False)}, {"data": transactions})),
                       (f"{BASE}/api/0/organizations/acme/trace/", trace)])
 
