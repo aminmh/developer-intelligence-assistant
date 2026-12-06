@@ -42,12 +42,12 @@ def handler_for_transaction(handlers: HandlerIndex, transaction: str) -> str | N
     """The controller symbol behind a request name: ``GET /api/x``, a bare path or a controller action."""
     found = _TRANSACTION.match(transaction.strip())
     if found:
-        return handlers.handler(found.group(1), found.group(2), transaction)
+        return handlers.handler(found.group(1), found.group(2), transaction) or handlers.named(found.group(2))
     if transaction.startswith("/"):  # no method named: the first route with that path
         return next((symbol for method in _GUESS_METHODS if (symbol := handlers.handler(method, transaction))), None)
     if "\\" in transaction and ("::" in transaction or "@" in transaction):  # a controller action names its handler
         return handlers.handler("ANY", "", transaction)
-    return None  # a route name such as "app_orders" says nothing about the code
+    return handlers.named(transaction)  # a Symfony route name; a console command or a custom name matches nothing
 
 
 def _span_writer():

@@ -549,3 +549,22 @@ def test_slow_query_issue_leads_to_the_handler_of_its_request(tmp_path):
     store.upsert("pizza", {**summary, "frames": []}, None, False)
     row = store.issues("pizza")[0]
     assert row["request_name"] == "GET /api/orders/{id}" and row["handler_symbol_id"] == show
+
+
+def test_symfony_default_route_names_lead_to_their_handler():
+    from telemetry.sentry.spans import HandlerIndex
+    from telemetry.sentry.sync import handler_for_transaction
+
+    routes = [
+        {"method": "GET", "path": "/api/tenant/session-clients", "action": "SessionClientController::index",
+         "file": "src/Controller/Tenant/SessionClientController.php", "line": 40},
+        {"method": "GET", "path": "/api/client/session-clients", "action": "SessionClientController::index",
+         "file": "src/Controller/Client/SessionClientController.php", "line": 67},
+    ]
+    handlers = HandlerIndex(routes)
+    tenant = "App\\Controller\\Tenant\\SessionClientController::index"
+    assert handler_for_transaction(handlers, "GET app_tenant_session_client_index") == tenant
+    assert handler_for_transaction(handlers, "app_tenant_session_client_index") == tenant
+    assert handler_for_transaction(handlers, "app_client_session_client_index").startswith("App\\Controller\\Client\\")
+    assert handler_for_transaction(handlers, "app_unknown_route") is None
+    assert handler_for_transaction(handlers, "app:remove-temporary-session-clients") is None
