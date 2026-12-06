@@ -9,7 +9,7 @@
 <li>Choose <strong>Check-ins</strong> in the sidebar, under Analyze.</li>
 <li>Read the <strong>Week</strong> view for what is due when, or the <strong>List</strong> view for everything with its status. <strong>Mine only</strong> shows your own.</li>
 </ol>
-<p>In the week, each day shows its first three check-ins and a <strong>+N more</strong> link that opens the rest in a scrolling box. Overdue items sit in a strip above the week. Check-ins held back for your digest (see <a href="#noise">Keep it quiet</a>) are counted below the week and listed in the List view.</p>
+<p>In the week, one day is open at a time and takes the space of two cards; the other days fold into narrow columns. Choose a folded day to open it and fold the previous one. Each check-in of the open day sits in its own row, and a day with no check-ins cannot be opened. On a narrow screen all days stack. The open day shows its first five check-ins and a <strong>+N more</strong> link that opens the rest in a scrolling box. Overdue items sit in a strip above the week. Check-ins held back for your digest (see <a href="#noise">Keep it quiet</a>) are counted below the week and listed in the List view.</p>
 <p>The Check-ins page also holds the project's <a href="#sentry-issues">Sentry</a> connection and issue list.</p>
 
 <h2 id="work-a-check-in">Work a check-in</h2>
@@ -83,10 +83,19 @@ verify:
 <h2 id="sentry-issues">Sentry issues</h2>
 <p>Connect Sentry as described in <a href="runtime.html">Runtime telemetry</a>: the organization and project slugs and a token, kept in your computer's credential store. <strong>Sync now</strong> imports the project's issues, and the app syncs again every 10 minutes. The first sync of a large project can take a while; the status line says when it finishes.</p>
 <p>Only summaries are imported: the exception type, a message with values removed, in-app frames, counts and dates.</p>
-<p>The issue table shows a short summary of each error; choose <strong>Show more</strong> to read a long message such as a SQL statement. Above it:</p>
+<p>The Sentry section is <strong>collapsed</strong> until you open it; its header line still shows the sync status and how many issues are stored. The issue table shows a short summary of each error; choose <strong>Show more</strong> to read a long message such as a SQL statement. Above it:</p>
 <ul>
-<li><strong>Filter</strong> opens category chips (Slow queries, N+1 queries, Database, Validation and bad requests, Not found and access, Templates, Application errors) and one chip per check-in rule of the project. A rule you add later appears there by itself. Chips in one row combine with "or"; the two rows combine with "and".</li>
+<li><strong>Filter</strong> opens category chips (Slow queries, N+1 queries, Database, Validation and bad requests, Not found and access, Templates, Application errors) and one chip per check-in rule of the project. A rule you add later appears there by itself. <strong>All chips combine with "or"</strong>: pick several and you see the issues that match any of them. A rule chip lists the errors that rule opened check-ins for, never slow queries, so "New Sentry issues" shows errors only. <strong>Clear filters</strong> resets them.</li>
 <li><strong>Sort by</strong> offers last seen, most events, and <strong>slowest first</strong>, which orders slow queries by how long the offending query ran. A Duration column appears when any issue has one; issues Sentry has not reported since this arrived show a dash until its next sync.</li>
+</ul>
+<h3 id="sentry-code">Reach the code of a slow query</h3>
+<p>A slow query has no stack, so Sentry cannot say where it was thrown. Instead the sync keeps the <strong>request</strong> the query ran in and looks it up in the routes of the indexed revision. When it matches, the row shows <em>Runs in</em> the handler (the entry point of that request, not the exact line), and <strong>Show code</strong> opens the handler's file, first line and source, with secrets removed. Choose <strong>Hide code</strong> to close it.</p>
+<ul>
+<li>Sentry names a request by its route name (<code>app_tenant_session_client_index</code>) or its path. Route names are matched for Symfony controllers that rely on the default name (class and method); a route with an explicit name, and console commands, are not linked.</li>
+<li>It needs an indexed revision for the project. Without one, or when no route matches, there is no Show code button on a slow query.</li>
+<li>Issues synced before this arrived get the link on their next sync.</li>
+<li>Error issues with an in-app frame get <strong>Show code</strong> too; it shows the code of the function that threw.</li>
+<li>No extra requests go to Sentry; the route lookup happens once per revision during a sync.</li>
 </ul>
 
 <h2 id="noise">Keep it quiet</h2>
