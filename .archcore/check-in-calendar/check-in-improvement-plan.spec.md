@@ -34,21 +34,23 @@ One AI-written improvement plan per project, inside the Check-in Calendar. It re
 13. The service MUST order tasks by band first; the model's order applies only inside a band.
 14. The service MUST accept an owner hint only from the project's candidate owners.
 15. WHEN a plan is stored, the store MUST make it the project's only current version.
-16. WHEN a new version has a task overlapping an accepted or in-progress task by Jaccard ≥ 0.5, the store MUST carry its status, owner and lineage.
+16. WHEN a new task's evidence overlaps an accepted or in-progress task's by Jaccard ≥ 0.5, the store MUST carry that task's status, owner and lineage.
 17. The store MUST refuse any person's move to `done`.
 18. WHEN every item a task cites is resolved, accepted or dismissed, the resolver MUST close the task as done.
 19. WHEN an item of a done task is present again, the resolver MUST reopen the task to in progress.
-20. The resolver MUST never treat `unknown` as resolved, and MUST keep the last state of an unreadable source.
+20. The resolver MUST NOT treat an `unknown` item as resolved.
 21. WHEN a task closes, the service MUST record its metric and open a 7-to-14-day observation window.
 22. WHEN the window ends, the service MUST judge the outcome improved, unchanged, regressed or not measurable.
 23. WHEN the outcome is regressed, the service MUST reopen the task.
-24. The scorecard MUST compare the evidence period with the same-length window ending now, with no delta when a side is unknown.
+24. WHEN the plan is read, the scorecard MUST compare the evidence period with the same-length window ending now.
 25. WHEN the plan is read, the service MUST recheck progress at most once every 15 minutes.
 26. The weekly round MUST refresh each current plan whose newest snapshot is at least 7 days old.
 27. The weekly round MUST call the model only where auto-regenerate is on, consent is given and a remote model is configured.
 28. The web server MUST let project members read, refresh and move tasks, and only operators generate, assign or change settings.
 29. The web server MUST refuse a task id outside `ipt_` + 32 hex, and the status `done`.
 30. WHEN a gate finding of the pack cites a contract source, the collector MUST leave out that source's contract item and count it as `covered_by_gate`.
+31. IF a source cannot be read during a recheck, THEN the resolver MUST keep its items' last states.
+32. IF a scorecard metric is unknown on either side, THEN the scorecard MUST show no delta for it.
 
 ## Constraints & Invariants
 
@@ -70,8 +72,4 @@ One AI-written improvement plan per project, inside the Check-in Calendar. It re
 
 ## Conformance
 
-- Clauses 1-9, 30, F1: `app/tests/test_checkin_plan_evidence.py`.
-- Clauses 10-17, F2: `app/tests/test_checkin_plan.py`.
-- Clauses 18-27: `app/tests/test_checkin_plan_progress.py`.
-- F3-F8, clause 25: `app/tests/test_checkin_plan_http.py`.
-- Clauses 28-29: `web/tests/checkinRoutes.test.ts` (plan tests); the view: `web/tests/checkinViews.test.ts` (plan tests).
+Each clause is checked by the plan task that covers it, in the build plan related to this spec.
