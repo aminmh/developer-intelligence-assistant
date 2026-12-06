@@ -90,7 +90,7 @@ def start_sync(project_id: str, x_sentry_token: str = Header(..., min_length=1, 
 def issue_source(project_id: str, issue_id: str) -> dict[str, Any]:
     """The code of the handler a slow-query issue's request runs in: file, first line and redacted source."""
     from checkins.root_cause import gather_sources
-    from index.storage import get_storage
+    from index.storage import storage
     from telemetry.registry import default_registry
     from telemetry.runtime import snapshot_definitions
 
@@ -102,10 +102,10 @@ def issue_source(project_id: str, issue_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail="This issue has no code location.")
     sources, available = gather_sources(project_id, {"revision_id": issue.get("revision_id"), "frames": [{"symbol_id": symbol}]},
                                         registry=default_registry(), definitions_loader=snapshot_definitions,
-                                        archive_loader=get_storage().get_snapshot_archive)
+                                        archive_loader=storage.get_snapshot_archive)
     source = sources.get(symbol)
     if not available or not source:
-        raise HTTPException(status_code=404, detail="The indexed source of this revision is not available.")
+        raise HTTPException(status_code=404, detail="The source of this revision is no longer kept. Index the project again to see its code.")
     return {"symbol_id": symbol, "file": source["file"], "line": source["line"], "source": source["source"]}
 
 
