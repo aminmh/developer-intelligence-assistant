@@ -761,6 +761,26 @@
       "source": "release/dia-posts-gate-statuses-with-the-git-source-token.adr.md",
       "target": "release/projects-have-ci-tokens-that-never-accept.adr.md",
       "type": "extends"
+    },
+    {
+      "source": "release/release-gate-gap-handling.spec.md",
+      "target": "release/ai-derived-gate-evidence-needs-acceptance-and-never-blocks.adr.md",
+      "type": "implements"
+    },
+    {
+      "source": "release/release-gate-gap-handling.spec.md",
+      "target": "release/release-readiness-gate.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "release/handle-gaps-in-the-release-gate.plan.md",
+      "target": "release/release-gate-gap-handling.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "release/ai-derived-gate-evidence-needs-acceptance-and-never-blocks.adr.md",
+      "target": "release/release-gate-blocks-only-on-confirmed-findings.adr.md",
+      "type": "extends"
     }
   ]
 }
