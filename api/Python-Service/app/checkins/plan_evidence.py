@@ -195,7 +195,10 @@ def read_gate(sources: Sources, project_id: str, period: Period, now: datetime) 
                       "severity": GATE_SEVERITY.get(finding.get("severity"), "low"),
                       "title": redact(finding.get("summary")), "observed_at": check.get("updated_at"),
                       "facts": {"effect": finding.get("effect"), "origin": finding.get("origin"),
-                                "category": finding.get("category"), "check_id": check.get("check_id")}})
+                                "category": finding.get("category"), "check_id": check.get("check_id"),
+                                "contract_source_ids": sorted({str(row["source_id"]) for row in finding.get("evidence") or []
+                                                               if row.get("type") == "contract_diff"
+                                                               and row.get("source_id")})}})
     return items
 
 
@@ -286,6 +289,15 @@ READERS: dict[str, Callable[[Sources, str, Period, datetime], list[dict[str, Any
     "sentry": read_sentry, "contracts": read_contracts}
 
 
+def _not_in_gate(contracts: list[dict[str, Any]], items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    """Contract breaks the release gate already reports as ``api_compatibility`` findings are left out: one problem
+    is one item, and the gate finding carries the blocking effect and the acceptance (spec clause 30)."""
+    in_gate = {source_id for item in items if item["source"] == "gate"
+               for source_id in item["facts"].get("contract_source_ids") or []}
+    kept = [item for item in contracts if item["facts"].get("source_id") not in in_gate]
+    return kept, len(contracts) - len(kept)
+
+
 def collect_pack(project_id: str, period: Period, sources: Sources, *, now: datetime | None = None) -> dict[str, Any]:
     """Scored items, highest first, and per-source coverage: ok, empty (nothing in the period) or unavailable."""
     now = now or datetime.now(timezone.utc)
@@ -303,7 +315,13 @@ def collect_pack(project_id: str, period: Period, sources: Sources, *, now: date
             item["score"] = item_score(item)
         found.sort(key=lambda item: (-item["score"], item["id"]))
         kept = found[:SOURCE_CAPS[name]]
-        coverage[name] = {"status": "ok" if kept else "empty", "count": len(kept), "total": len(found)}
+        covered = 0
+        if name == "contracts":
+            kept, covered = _not_in_gate(kept, items)
+        # evidence the gate already carries still counts as found: the source is not "empty"
+        coverage[name] = {"status": "ok" if kept or covered else "empty", "count": len(kept), "total": len(found)}
+        if name == "contracts" and covered:
+            coverage[name]["covered_by_gate"] = covered
         items.extend(kept)
     items.sort(key=lambda item: (-item["score"], item["id"]))
     return {"items": items[:MAX_ITEMS], "coverage": coverage}

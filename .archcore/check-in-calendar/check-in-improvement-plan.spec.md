@@ -48,6 +48,7 @@ One AI-written improvement plan per project, inside the Check-in Calendar. It re
 27. The weekly round MUST call the model only where auto-regenerate is on, consent is given and a remote model is configured.
 28. The web server MUST let project members read, refresh and move tasks, and only operators generate, assign or change settings.
 29. The web server MUST refuse a task id outside `ipt_` + 32 hex, and the status `done`.
+30. WHEN a gate finding of the pack cites a contract source, the collector MUST leave out that source's contract item and count it as `covered_by_gate`.
 
 ## Constraints & Invariants
 
@@ -69,7 +70,7 @@ One AI-written improvement plan per project, inside the Check-in Calendar. It re
 
 ## Conformance
 
-- Clauses 1-9, F1: `app/tests/test_checkin_plan_evidence.py`.
+- Clauses 1-9, 30, F1: `app/tests/test_checkin_plan_evidence.py`.
 - Clauses 10-17, F2: `app/tests/test_checkin_plan.py`.
 - Clauses 18-27: `app/tests/test_checkin_plan_progress.py`.
 - F3-F8, clause 25: `app/tests/test_checkin_plan_http.py`.

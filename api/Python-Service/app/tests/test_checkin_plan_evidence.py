@@ -106,3 +106,30 @@ def test_priority_is_computed_and_the_same_for_the_same_input():
     assert item_score(inferred) == 30.0
     assert task_score([65, 20, 20]) == 75.0
     assert [band(70), band(30), band(5)] == ["P0", "P1", "P2"]
+
+
+def test_a_contract_break_the_gate_reports_is_listed_once_as_the_gate_finding(sources):
+    sources.events = [{"event_id": "ce_1", "source_id": "orders-api", "max_severity": "breaking", "created_at": ago(2)},
+                      {"event_id": "ce_2", "source_id": "users-api", "max_severity": "breaking", "created_at": ago(2)}]
+    sources.checks = [{"check_id": "chk_1", "state": "done", "report": {"check_id": "chk_1"}, "updated_at": ago(1),
+                       "created_at": ago(1)}]
+    sources.findings = {"chk_1": [{"acceptance_key": "acc_c", "category": "api_compatibility", "severity": "blocker",
+                                   "effect": "blocks", "origin": "confirmed_source", "summary": "GET /orders: removed",
+                                   "acceptance": None,
+                                   "evidence": [{"type": "contract_diff", "source_id": "orders-api", "code": "removed"}]}]}
+    pack = collect_pack("pizza", _period(), sources, now=NOW)
+    ids = {item["id"] for item in pack["items"]}
+    assert "gate:acc_c" in ids and "contract:ce_1" not in ids
+    assert "contract:ce_2" in ids  # a contract the gate did not compare still counts on its own
+    assert pack["coverage"]["contracts"] == {"status": "ok", "count": 1, "total": 2, "covered_by_gate": 1}
+
+
+def test_contracts_covered_only_by_the_gate_are_not_reported_as_empty(sources):
+    sources.events = [{"event_id": "ce_1", "source_id": "orders-api", "max_severity": "breaking", "created_at": ago(2)}]
+    sources.checks = [{"check_id": "chk_1", "state": "done", "report": {"check_id": "chk_1"}, "updated_at": ago(1),
+                       "created_at": ago(1)}]
+    sources.findings = {"chk_1": [{"acceptance_key": "acc_c", "category": "api_compatibility", "severity": "blocker",
+                                   "effect": "blocks", "summary": "removed", "acceptance": None,
+                                   "evidence": [{"type": "contract_diff", "source_id": "orders-api"}]}]}
+    coverage = collect_pack("pizza", _period(), sources, now=NOW)["coverage"]["contracts"]
+    assert coverage["status"] == "ok" and coverage["count"] == 0 and coverage["covered_by_gate"] == 1
