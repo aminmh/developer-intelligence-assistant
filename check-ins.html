@@ -91,6 +91,7 @@ verify:
 <h3 id="sentry-code">Reach the code of a slow query</h3>
 <p>A slow query has no stack, so Sentry cannot say where it was thrown. Instead the sync keeps the <strong>request</strong> the query ran in and looks it up in the routes of the indexed revision. When it matches, the row shows <em>Runs in</em> the handler (the entry point of that request, not the exact line), and <strong>Show code</strong> opens the handler's file, first line and source, with secrets removed. Choose <strong>Hide code</strong> to close it.</p>
 <ul>
+<li>Sentry names a request by its route name (<code>app_tenant_session_client_index</code>) or its path. Route names are matched for Symfony controllers that rely on the default name (class and method); a route with an explicit name, and console commands, are not linked.</li>
 <li>It needs an indexed revision for the project. Without one, or when no route matches, there is no Show code button on a slow query.</li>
 <li>Issues synced before this arrived get the link on their next sync.</li>
 <li>Error issues with an in-app frame get <strong>Show code</strong> too; it shows the code of the function that threw.</li>
