@@ -13,7 +13,9 @@
 <p>The Check-ins page also holds the project's <a href="#sentry-issues">Sentry</a> connection and issue list.</p>
 
 <h2 id="work-a-check-in">Work a check-in</h2>
-<p>Open a check-in to see its evidence and activity. You can start it, mark it done, snooze it, dismiss it, or reopen it.</p>
+<p>Open a check-in to see it laid out in cards. The header shows the title with its status and severity. On the left are the <strong>actions</strong> (Start, Mark done and so on, with Snooze and Dismiss behind <strong>Snooze or dismiss</strong>), the <strong>evidence</strong> with an <strong>Open in Sentry</strong> link, and the <strong>AI root cause</strong>. On the right are the <strong>details</strong> (owner, when it was opened, when it is due) and the <strong>activity</strong> timeline. On a narrow screen the two sides stack.</p>
+<p>The <strong>due date</strong> is the end of a UTC day, counted from when the check-in was opened, not from when the error happened. The calendar files a check-in under that same day, and the detail shows it as the date with "end of day, UTC" and how far away it is, so the two always agree.</p>
+<p>You can start it, mark it done, snooze it, dismiss it, or reopen it.</p>
 <div class="table-scroll"><table>
 <thead><tr><th>Status</th><th>Meaning</th></tr></thead>
 <tbody>
@@ -34,7 +36,7 @@
 <tr><td>medium</td><td>10 or more</td><td>5 days</td></tr>
 <tr><td>low</td><td>fewer than 10</td><td>7 days</td></tr>
 </tbody></table></div>
-<p>For a Sentry check-in you can ask for an <strong>AI root cause</strong>. It is a labelled hypothesis built from the stored issue summary and the code of the frames it points at, and it needs the project's consent to use a remote model. Rate it helpful or not helpful so the team can see how it does.</p>
+<p>For a Sentry check-in you can ask for an <strong>AI root cause</strong>. It is a labelled hypothesis built from the stored issue summary and the code of the frames it points at (read from the indexed source of that revision), and it needs the project's consent to use a remote model. Rate it helpful or not helpful so the team can see how it does.</p>
 
 <h2 id="rules">Rules</h2>
 <p>Choose <strong>Rules</strong> on the Check-ins page. Each rule is a short piece of YAML with the event it reacts to, the severity and due date of the check-ins it opens, who they go to, and how long to wait before verifying. <strong>The first enabled rule that matches decides</strong>, so order matters.</p>
@@ -89,10 +91,11 @@ verify:
 <li><strong>Sort by</strong> offers last seen, most events, and <strong>slowest first</strong>, which orders slow queries by how long the offending query ran. A Duration column appears when any issue has one; issues Sentry has not reported since this arrived show a dash until its next sync.</li>
 </ul>
 <h3 id="sentry-code">Reach the code of a slow query</h3>
-<p>A slow query has no stack, so Sentry cannot say where it was thrown. Instead the sync keeps the <strong>request</strong> the query ran in and looks it up in the routes of the indexed revision. When it matches, the row shows <em>Runs in</em> the handler (the entry point of that request, not the exact line), and <strong>Show code</strong> opens the handler's file, first line and source, with secrets removed. Choose <strong>Hide code</strong> to close it.</p>
+<p>A slow query has no stack, so Sentry cannot say where it was thrown. Instead the sync keeps the <strong>request</strong> the query ran in and looks it up in the routes of the indexed revision. When it matches, the row shows <em>Runs in</em> the handler (the entry point of that request, not the exact line), and <strong>Show code</strong> opens the handler's file, first line and source, with secrets removed, in a row of its own directly under the log row and as wide as the table. Choose <strong>Hide code</strong> to close it.</p>
 <ul>
+<li>The category of a row (for example <em>Slow queries</em> or <em>Not found and access</em>) is the label at the top of the row.</li>
 <li>Sentry names a request by its route name (<code>app_tenant_session_client_index</code>) or its path. Route names are matched for Symfony controllers that rely on the default name (class and method); a route with an explicit name, and console commands, are not linked.</li>
-<li>It needs an indexed revision for the project. Without one, or when no route matches, there is no Show code button on a slow query.</li>
+<li>It needs the indexed source of the project's revision. If the code cannot be read, the row says so; index the project again. Without an indexed revision, or when no route matches, there is no Show code button on a slow query.</li>
 <li>Issues synced before this arrived get the link on their next sync.</li>
 <li>Error issues with an in-app frame get <strong>Show code</strong> too; it shows the code of the function that threw.</li>
 <li>No extra requests go to Sentry; the route lookup happens once per revision during a sync.</li>
