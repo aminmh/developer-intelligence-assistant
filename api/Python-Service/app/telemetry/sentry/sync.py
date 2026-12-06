@@ -44,6 +44,33 @@ def _symbol_collection(project_id: str, revision: dict[str, Any]) -> str:
     return "sym_" + Snapshot.from_row(project_id, revision).collection
 
 
+def _derive_checkins(project_id: str, issues: list[dict[str, Any]], store: Any, *,
+                     owner_sub: str | None = None, codeowners: Callable[[dict[str, Any]], str | None] | None = None,
+                     ) -> dict[str, int]:
+    from checkins.sentry import derive_from_sentry
+
+    return derive_from_sentry(project_id, issues, store, owner_sub=owner_sub, codeowners=codeowners)
+
+
+def _route_summary(project_id: str, revision_id: str) -> list[dict[str, Any]]:
+    from checkins.latency import runtime_route_summary
+
+    return runtime_route_summary(project_id, revision_id)
+
+
+def _snapshot_archive(key: str) -> bytes:
+    from index.storage import get_storage
+
+    return get_storage().get_snapshot_archive(key)
+
+
+def _verify_checkins(project_id: str, issues: dict[str, dict[str, Any]], store: Any, *, complete: bool,
+                     quiet_hours: float) -> dict[str, int]:
+    from checkins.verification import verify_sentry
+
+    return verify_sentry(project_id, store, issues, complete=complete, quiet_hours=quiet_hours)
+
+
 @dataclass
 class SyncDeps:
     """Seams for tests; production uses the defaults."""
@@ -59,10 +86,20 @@ class SyncDeps:
     routes: Callable[[str, dict[str, Any]], list[dict[str, Any]]] = _routes
     span_writer: Callable[[], Any] = _span_writer
     traces: bool = True
+    checkins: Any = None  # CheckInStore beside the issue store by default
+    derive_checkins: Callable[..., dict[str, int]] = _derive_checkins
+    verify_checkins: Callable[..., dict[str, int]] = _verify_checkins
+    checkin_quiet_hours: float = 72.0
+    archive_loader: Callable[[str], bytes] = _snapshot_archive  # snapshot ZIPs, for CODEOWNERS
+    route_summary: Callable[[str, str], list[dict[str, Any]]] = _route_summary  # route p95 per revision
 
     def __post_init__(self) -> None:
         if self.runs is None:
             self.runs = RunStore(self.issues.path.with_name("runs.sqlite"))
+        if self.checkins is None:
+            from checkins.store import CheckInStore
+
+            self.checkins = CheckInStore(self.issues.path.with_name("checkins.sqlite"))
         if self.registry is None:
             from telemetry.registry import default_registry
 
@@ -133,6 +170,31 @@ def run_sync(project_id: str, token: str, run_id: str, deps: SyncDeps) -> dict[s
     # Clause 19: the cursor moves only when the whole listing was read and stored.
     if status == "succeeded" and error_code is None and client.listing_complete and newest:
         deps.issues.set_cursor(project_id, newest)
+
+    # Check-ins follow a successful sync only; a failed sync changes none. Their errors never fail the sync.
+    if status == "succeeded":
+        stored_ids = set().union(*stored.values()) if stored else set()
+        try:
+            known = {i["issue_id"]: i for i in deps.issues.issues(project_id, limit=1000)}
+            synced = [issue for issue_id, issue in known.items() if issue_id in stored_ids]
+            from checkins.codeowners import codeowners_resolver
+
+            owner_sub = deps.runs.get(run_id).get("owner_sub")
+            codeowners = codeowners_resolver(project_id, deps.checkins, registry=deps.registry,
+                                             archive_loader=deps.archive_loader)
+            result["checkins"] = deps.derive_checkins(project_id, synced, deps.checkins, owner_sub=owner_sub,
+                                                      codeowners=codeowners)
+            complete = error_code is None and bool(client.listing_complete)
+            result["verification"] = deps.verify_checkins(project_id, known, deps.checkins, complete=complete,
+                                                           quiet_hours=deps.checkin_quiet_hours)
+        except Exception:  # noqa: BLE001 — check-ins are refreshed on the next sync
+            logger.warning("sentry_checkins_failed project=%s", project_id, exc_info=True)
+            result["checkins_failed"] = True
+        try:
+            _latency_check(project_id, deps, run_id, result)
+        except Exception:  # noqa: BLE001 — check-in-rules F4-F5: no check-in changes, the sync keeps its status
+            logger.warning("sentry_checkin_latency_failed project=%s", project_id, exc_info=True)
+            result["latency_failed"] = True
 
     for revision_id in sorted(r for r in stored if r):
         revision = revisions[revision_id]
@@ -227,3 +289,16 @@ def sync_traces(project_id: str, connection: dict[str, Any], client: SentryClien
         if advance_to:
             deps.issues.set_trace_cursor(project_id, advance_to)
     return result
+
+
+def _latency_check(project_id: str, deps: SyncDeps, run_id: str, result: dict[str, Any]) -> None:
+    """Trend check-ins from route p95 changes, only when the project enables a route rule (check-in-rules 15-18)."""
+    from checkins.latency import compare_routes, derive_latency
+    from checkins.rules import RuleStore
+
+    rules = RuleStore(deps.checkins.path).rules(project_id)
+    if not any(rule.get("enabled") and rule["when"]["event"] == "route_p95_regression" for rule in rules):
+        return
+    comparison = compare_routes(project_id, deps.registry.project_revisions(project_id), deps.route_summary)
+    result["latency"] = derive_latency(project_id, deps.checkins, rules, comparison,
+                                       sync_owner=deps.runs.get(run_id).get("owner_sub"))

@@ -786,6 +786,121 @@
       "source": "release/release-gate-gap-handling.spec.md",
       "target": "agent-tools/remote-model-source-access-requires-project-consent.adr.md",
       "type": "depends_on"
+    },
+    {
+      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
+      "target": "check-in-calendar/developer-check-in-calendar.prd.md",
+      "type": "implements"
+    },
+    {
+      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
+      "target": "check-in-calendar/check-in-lifecycle.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
+      "target": "check-in-calendar/check-in-calendar-is-built-inside-developer-assistant.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
+      "target": "runtime-telemetry/sentry-runtime-evidence.spec.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "check-in-calendar/check-in-calendar-is-built-inside-developer-assistant.adr.md",
+      "target": "runtime-telemetry/sentry-import-keeps-summaries-not-payloads.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "check-in-calendar/developer-check-in-calendar.prd.md",
+      "target": "check-in-calendar/check-in-calendar-is-built-inside-developer-assistant.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "check-in-calendar/check-in-lifecycle.spec.md",
+      "target": "runtime-telemetry/sentry-runtime-evidence.spec.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "check-in-calendar/check-in-lifecycle.spec.md",
+      "target": "check-in-calendar/check-in-calendar-is-built-inside-developer-assistant.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "check-in-calendar/check-in-root-cause.spec.md",
+      "target": "check-in-calendar/check-in-lifecycle.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "check-in-calendar/check-in-root-cause.spec.md",
+      "target": "agent-tools/remote-model-source-access-requires-project-consent.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
+      "target": "check-in-calendar/check-in-root-cause.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "check-in-calendar/check-in-rules.spec.md",
+      "target": "check-in-calendar/check-in-rules-compare-revisions-and-map-codeowners.adr.md",
+      "type": "implements"
+    },
+    {
+      "source": "check-in-calendar/check-in-rules.spec.md",
+      "target": "check-in-calendar/check-in-lifecycle.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
+      "target": "check-in-calendar/check-in-rules.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "check-in-calendar/check-in-source-events.spec.md",
+      "target": "check-in-calendar/check-in-sources-github-polling-webhooks-and-scoped-tokens.adr.md",
+      "type": "implements"
+    },
+    {
+      "source": "check-in-calendar/check-in-source-events.spec.md",
+      "target": "check-in-calendar/check-in-rules.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
+      "target": "check-in-calendar/check-in-source-events.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "check-in-calendar/check-in-sources-github-polling-webhooks-and-scoped-tokens.adr.md",
+      "target": "frontend-assist/ide-tokens-are-personal-read-only-bearer-tokens.adr.md",
+      "type": "extends"
+    },
+    {
+      "source": "check-in-calendar/check-in-event-tokens-and-calendar-feed.spec.md",
+      "target": "check-in-calendar/check-in-sources-github-polling-webhooks-and-scoped-tokens.adr.md",
+      "type": "implements"
+    },
+    {
+      "source": "check-in-calendar/check-in-event-tokens-and-calendar-feed.spec.md",
+      "target": "check-in-calendar/check-in-source-events.spec.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
+      "target": "check-in-calendar/check-in-event-tokens-and-calendar-feed.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "check-in-calendar/check-in-digest-and-noise-budget.spec.md",
+      "target": "check-in-calendar/check-in-lifecycle.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
+      "target": "check-in-calendar/check-in-digest-and-noise-budget.spec.md",
+      "type": "implements"
     }
   ]
 }

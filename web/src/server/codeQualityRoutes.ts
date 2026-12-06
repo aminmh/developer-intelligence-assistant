@@ -2,6 +2,7 @@ import type { Express, Response } from 'express';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { RAGService } from './rag';
 import { deployEventFromGitHub, forwardDeployEvent } from './releaseStatusPublisher';
+import { CHECKIN_WEBHOOK_EVENTS, mapWebhookEvent } from './githubCheckins';
 
 type AuthUser = { sub: string; email?: string; name?: string } | null;
 
@@ -280,7 +281,25 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
           : { detail: 'The release baseline could not be recorded.' });
       } catch { return res.status(503).json({ detail: 'The release baseline could not be recorded.' }); }
     }
-    if (req.header('x-github-event') !== 'push') return res.status(202).json({ accepted: true, ignored: true });
+    const githubEvent = req.header('x-github-event') || '';
+    if (CHECKIN_WEBHOOK_EVENTS.has(githubEvent)) {
+      // CI runs, closed pull requests and Dependabot alerts become check-in events for the tracked branch
+      // (.archcore/check-in-calendar/check-in-source-events.spec.md clause 12).
+      try {
+        const payload = JSON.parse(rawBody.toString('utf8'));
+        const repository = payload.repository?.full_name;
+        if (typeof repository !== 'string') return res.status(202).json({ accepted: true, ignored: true });
+        const targetResponse = await forward(`/telemetry/git/webhook-target?repository=${encodeURIComponent(repository)}`, null);
+        const target = await targetResponse.json().catch(() => ({})) as any;
+        const events = targetResponse.ok && typeof target.branch === 'string' ? mapWebhookEvent(githubEvent, payload, target.branch) : [];
+        if (!events.length) return res.status(202).json({ accepted: true, ignored: true });
+        const posted = await forward(`/checkins/projects/${encodeURIComponent(target.project_id)}/events`, { sub: 'system:github-webhook' },
+          { method: 'POST', body: JSON.stringify({ source: 'github', events, complete_types: [] }) });
+        return posted.ok ? res.status(202).json({ accepted: true })
+          : res.status(503).json({ detail: 'The check-in event could not be recorded.' });
+      } catch { return res.status(503).json({ detail: 'The check-in event could not be recorded.' }); }
+    }
+    if (githubEvent !== 'push') return res.status(202).json({ accepted: true, ignored: true });
     try {
       const payload = JSON.parse(rawBody.toString('utf8'));
       const repository = payload.repository?.full_name;
