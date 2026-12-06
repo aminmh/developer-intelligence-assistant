@@ -52,7 +52,7 @@ def _authorize(request: Request, project_id: str) -> str:
 
 def _incomplete(reason: str, message: str, check_id: str | None = None) -> dict[str, Any]:
     return {"outcome": INCOMPLETE, "reason": reason, "message": message, "check_id": check_id,
-            "policy_version": POLICY_VERSION, "findings": [], "acceptances": [], "suggestions": [],
+            "policy_version": POLICY_VERSION, "findings": [], "acceptances": [], "suggestions": [], "drafted_rules": [],
             "checks": [{"name": name, "status": UNAVAILABLE, "reason": message} for name in CHECKS]}
 
 

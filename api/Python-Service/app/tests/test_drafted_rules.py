@@ -101,6 +101,8 @@ def test_drafted_rules_find_only_new_matches_and_never_block():
 
     gate = evaluate({"check_id": "chk_9", "state": "done", "report": report}, store=Store(), now=NOW)
     assert gate["outcome"] == "conditional"
+    [offered] = gate["drafted_rules"]  # clause 11: offered for a person to save as a project rule pack
+    assert offered["pack_id"] == "drafted-0" and offered["yaml"] and offered["request"].startswith("Find SQL")
     rules = [c for c in gate["checks"] if c["name"] == "static_rules"][0]
     assert rules["status"] == "failed" and "no rule pack" in rules["reason"]
 
@@ -184,3 +186,38 @@ def test_boundary_suggestions_keep_the_base_direction():
     report["boundary_suggestions"] = suggestions
     gate = evaluate({"check_id": "chk_9", "state": "done", "report": report}, store=Store(), now=NOW)
     assert gate["suggestions"] == suggestions and gate["findings"] == [] and gate["outcome"] == "pass"
+
+
+def test_stored_drafts_are_reused_on_repeat_reads(tmp_path, monkeypatch):
+    """Clauses 12-13: drafts live in the stored report; reading the gate again never asks the model."""
+    from regression import drafted_rules
+    from regression.store import RegressionStore
+
+    model = _model([{"request": "Find SQL built by string interpolation.", "symbol": "App\\Order::save",
+                     "language": "php"}])
+    report = _report()
+    report["drafted_rules"] = _draft(report, model_call=model, generate=_generate(),
+                                     scan=_scan({"base": [], "candidate": [_match(1)]}))
+    assert len(model.calls) == 1
+
+    store = RegressionStore(tmp_path / "r.sqlite")
+    check = store.create("pizza", report["base_revision_id"], report["candidate_revision_id"])
+    report["check_id"] = check["check_id"]
+    store.save("pizza", check["check_id"], state="done", report=report)
+
+    def forbidden(*_a, **_k):
+        raise AssertionError("a gate read must not draft rules again")
+
+    monkeypatch.setattr(drafted_rules, "draft_rules", forbidden)
+
+    class Releases:
+        def acceptance(self, *a, **k):
+            return None
+
+        carried = acceptance
+
+    reads = [evaluate(store.get("pizza", check["check_id"]), store=Releases(), now=NOW) for _ in range(2)]
+    assert [f["finding_id"] for f in reads[0]["findings"]] == [f["finding_id"] for f in reads[1]["findings"]]
+    stored = store.get("pizza", check["check_id"])["report"]["drafted_rules"]["rules"][0]
+    assert stored["yaml"] and stored["request"] and stored["model"] == "gpt-test"  # an operator can read what was accepted
+    assert len(model.calls) == 1

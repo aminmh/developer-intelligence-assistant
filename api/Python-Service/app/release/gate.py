@@ -327,10 +327,15 @@ def _result(check: dict[str, Any], outcome: str, reason: str, findings: list[dic
             checks: list[dict[str, Any]]) -> dict[str, Any]:
     acceptances = [f["acceptance"] for f in findings if f["acceptance"]]
     # Proposed boundary rules are listed for a person to save, never evaluated (gap handling clauses 7-8).
-    suggestions = list((check.get("report") or {}).get("boundary_suggestions") or [])
+    report = check.get("report") or {}
+    suggestions = list(report.get("boundary_suggestions") or [])
+    # Drafted rules a person may save as a project rule pack; their later findings are then confirmed (clause 11).
+    drafted = [{key: rule.get(key) for key in ("pack_id", "title", "request", "yaml", "tests", "explanation", "model",
+                                                 "symbol")}
+               for rule in (report.get("drafted_rules") or {}).get("rules") or [] if not rule.get("discarded")]
     return {"outcome": outcome, "reason": reason, "check_id": check.get("check_id"),
             "policy_version": POLICY_VERSION, "findings": findings, "checks": checks, "acceptances": acceptances,
-            "suggestions": suggestions}
+            "suggestions": suggestions, "drafted_rules": drafted}
 
 
 def evaluate(check: dict[str, Any], *, store: Any, now: datetime | None = None) -> dict[str, Any]:
