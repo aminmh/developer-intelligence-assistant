@@ -16,6 +16,8 @@ from regression.roles import PRODUCTION, role_for
 
 MAX_EXAMPLES = 5
 MAX_LISTED = 500
+MAX_SUGGESTIONS = 5
+MIN_SUGGESTION_EDGES = 2
 
 
 def module_of(path: str, records: Iterable[Any], prefix: str = "") -> tuple[str, str]:
@@ -64,6 +66,38 @@ def diff(base: dict[tuple[str, str], dict[str, Any]], candidate: dict[tuple[str,
             "truncated": len(added) > MAX_LISTED or len(removed) > MAX_LISTED}
 
 
+def _slug(text: str) -> str:
+    import re
+
+    return re.sub(r"[^a-z0-9_-]+", "-", text.lower()).strip("-")[:28] or "x"
+
+
+def suggest_rules(base: dict[tuple[str, str], dict[str, Any]]) -> list[dict[str, Any]]:
+    """Gap handling clause 7: ``forbid`` rules that keep the base revision's dependency direction.
+
+    Works on layers when both ends of an edge have one, else on modules. When the base depends from A
+    on B at least ``MIN_SUGGESTION_EDGES`` times and never from B on A, it proposes forbidding B → A.
+    Suggestions are proposals for a person to save; nothing evaluates them (clause 8).
+    """
+    counts: dict[tuple[str, str], int] = defaultdict(int)
+    for row in base.values():
+        layered = bool(row.get("from_layer") and row.get("to_layer"))
+        source, target = (row["from_layer"], row["to_layer"]) if layered else (row["from"], row["to"])
+        if source != target:
+            counts[(source, target)] += row.get("count", 0)
+    out = []
+    for (source, target), count in sorted(counts.items(), key=lambda item: (-item[1], item[0])):
+        if count < MIN_SUGGESTION_EDGES or (target, source) in counts:
+            continue
+        out.append({"rule_id": f"keep-{_slug(source)}-over-{_slug(target)}"[:64], "from": target, "to": source,
+                    "kind": "forbid", "severity": "warning",
+                    "message": f"{target} must not depend on {source}; today only {source} depends on {target}.",
+                    "basis": {"direction_kept": f"{source} → {target}", "base_edges": count}})
+        if len(out) >= MAX_SUGGESTIONS:
+            break
+    return out
+
+
 def _graph_edges(project_id: str, row: dict[str, Any]) -> list[dict[str, Any]] | None:
     from inspection.graph import InspectionGraph
     from inspection.impact_service import ImpactUnavailable, _collection
@@ -88,4 +122,5 @@ def structure(project_id: str, base_row: dict[str, Any], candidate_row: dict[str
     candidate_pairs = module_edges(after, modules, roles, prefix)
     return {"state": "done", "module_edges": diff(base_pairs, candidate_pairs),
             "boundary_findings": evaluate(rules, list(candidate_pairs.values()), set(base_pairs)),
-            "rules": [{"rule_id": r["rule_id"], "version": r["version"]} for r in rules]}
+            "rules": [{"rule_id": r["rule_id"], "version": r["version"]} for r in rules],
+            "suggestions": [] if rules else suggest_rules(base_pairs)}

@@ -349,8 +349,27 @@ def _structure_evidence(project_id: str, report: dict[str, Any], base_row: dict[
     report["module_edges"] = result["module_edges"]
     report["boundary_findings"] = result["boundary_findings"]
     report["boundary_rules"] = result.get("rules", [])
+    report["boundary_suggestions"] = result.get("suggestions", [])
     if (report.get("impact") or {}).get("truncated"):
         report["notes"].append("The impact walk was truncated; the module dependency diff still compares every edge.")
+
+
+def _drafted_rules(project_id: str, report: dict[str, Any], base: Any, candidate: Any,
+                   drafted: Callable[..., dict[str, Any]] | None) -> dict[str, Any]:
+    """Gap handling clauses 4-6: rules drafted for this change when the project enables no rule pack."""
+    scan = report.get("static_rule_changes") or {}
+    if scan.get("state") != "done":
+        return {"state": "skipped", "reason": "The project's own Semgrep diff did not run."}
+    if scan.get("rule_packs"):
+        return {"state": "skipped", "reason": "The project enables its own rule packs."}
+    from regression.drafted_rules import draft_rules
+
+    try:
+        return (drafted or draft_rules)(project_id, report, base, candidate)
+    except Exception as exc:  # noqa: BLE001 — the rest of the report stands; the gap is stated
+        logger.warning("regression_drafted_rules_failed error_type=%s", type(exc).__name__)
+        return {"state": "unavailable", "reason": "Rules could not be drafted for this change.", "gap": "rules_missing",
+                "rules": [], "discarded": [], "introduced": []}
 
 
 def finish_static(report: dict[str, Any], collections: dict[Any, Any], files: dict[str, str]) -> None:
@@ -375,6 +394,7 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
                rule_scan: Callable[[str, Any, Any, str | None], dict[str, Any]] | None = None,
                structure: Callable[..., dict[str, Any]] | None = None,
                routes: Callable[[Any], list[Any]] | None = None,
+               drafted: Callable[..., dict[str, Any]] | None = None,
                ) -> dict[str, Any]:
     """Run the static part of a check and save the report."""
     store = store or RegressionStore()
@@ -415,6 +435,7 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
         except Exception as exc:  # noqa: BLE001 — the rest of the report stands; the gap is stated
             logger.warning("regression_rule_scan_failed error_type=%s", type(exc).__name__)
             report["static_rule_changes"] = {"state": "unavailable", "reason": "The Semgrep diff scan could not run."}
+        report["drafted_rules"] = _drafted_rules(project_id, report, base, candidate, drafted)
         finish_static(report, collections, files)
         _structure_evidence(project_id, report, base_row, candidate_row, collections, prefix,
                             store.boundary_rules(project_id)["rules"], structure)

@@ -37,7 +37,7 @@ PASSED, FAILED, SKIPPED, UNAVAILABLE = "passed", "failed", "skipped", "unavailab
 CHECKS = ("impact", "contracts", "static_rules", "boundaries", "replay", "runtime")
 # The finding categories each check owns; a check fails when one of them needs action.
 _CHECK_CATEGORIES = {"impact": ("equivalence", "coverage"), "contracts": ("api_compatibility", "contract_missing"),
-                     "static_rules": ("static_rules",), "boundaries": ("boundaries",), "replay": ("replay",),
+                     "static_rules": ("static_rules", "rules_missing", "investigation_unavailable"), "boundaries": ("boundaries",), "replay": ("replay",),
                      "runtime": ("runtime",)}
 # Checks whose findings can block: when one could not run, nothing proves the gate may pass.
 _BLOCKING_CHECKS = ("static_rules",)
@@ -129,6 +129,36 @@ def _static_rules(check_id: str, report: dict[str, Any]) -> list[dict[str, Any]]
     return out
 
 
+def _drafted_rules(check_id: str, report: dict[str, Any]) -> list[dict[str, Any]]:
+    """Gap handling clauses 4-6, 9, F1-F4: matches of rules drafted for this change, or why none were drafted."""
+    drafted = report.get("drafted_rules") or {}
+    if drafted.get("state") == "unavailable":
+        gap = drafted.get("gap") if drafted.get("gap") in ("rules_missing", "investigation_unavailable") else "rules_missing"
+        fix = ("Allow source to go to the remote model for this project, or enable a rule pack."
+               if gap == "investigation_unavailable" else "Enable a rule pack for this project.")
+        return [_finding(
+            check_id, gap, gap, severity="low", confidence="unknown", effect=ADVISORY, origin=INFERRED,
+            summary=f"No rule pack is enabled and no rules could be drafted for this change: {drafted.get('reason', '')} {fix}",
+            evidence=[{"type": "gap", "gap": gap, "reason": drafted.get("reason"),
+                       "discarded": drafted.get("discarded", [])}])]
+    if drafted.get("state") != "done":
+        return []
+    rules = {rule.get("pack_id"): rule for rule in drafted.get("rules") or []}
+    out = []
+    for item in drafted.get("introduced") or []:
+        rule = rules.get(item.get("pack_id")) or {}
+        key = f"drafted|{item.get('request')}|{item.get('file')}|{item.get('line')}"
+        out.append(_finding(
+            check_id, "static_rules", key, severity="medium", confidence="probable", effect=NEEDS_ACCEPTANCE,
+            origin=INFERRED,
+            summary=f"New match of a rule drafted for this change in {item.get('file')}:{item.get('line')}: "
+                    f"{item.get('message') or item.get('request')} (drafted by the model; no rule pack enabled)",
+            evidence=[{"type": "drafted_rule_match", "inferred_by": drafted.get("inferred_by"),
+                       "request": item.get("request"), "rule_title": rule.get("title"), "model": rule.get("model"),
+                       **{k: item.get(k) for k in ("rule", "severity", "file", "line")}}]))
+    return out
+
+
 def _routes(check_id: str, report: dict[str, Any]) -> list[dict[str, Any]]:
     out = []
     for route in report.get("routes") or []:
@@ -209,7 +239,7 @@ def _boundaries(check_id: str, report: dict[str, Any]) -> list[dict[str, Any]]:
 def findings_from_report(report: dict[str, Any]) -> list[dict[str, Any]]:
     """Every finding a regression check report supports, most severe first, deduplicated by id."""
     check_id = str(report.get("check_id") or "")
-    found = [*_contracts(check_id, report), *_inferred_contract(check_id, report), *_static_rules(check_id, report), *_boundaries(check_id, report),
+    found = [*_contracts(check_id, report), *_inferred_contract(check_id, report), *_static_rules(check_id, report), *_drafted_rules(check_id, report), *_boundaries(check_id, report),
              *_routes(check_id, report),
              *_symbols(check_id, report), *_uncovered(check_id, report)]
     unique = list({f["finding_id"]: f for f in found}.values())
@@ -251,7 +281,11 @@ def checks_for(report: dict[str, Any], findings: list[dict[str, Any]]) -> list[d
         impact = judged("impact", "Changed code may have changed behavior.")
 
     scan = report.get("static_rule_changes") or {}
-    if scan.get("state") == "done":
+    rule_findings = [f for f in findings if f["category"] == "static_rules" and f["effect"] != ADVISORY]
+    if scan.get("state") == "done" and rule_findings and all(f["origin"] == INFERRED for f in rule_findings):
+        rules = _check_row("static_rules", FAILED, "Rules drafted for this change match new code; "
+                                                   "the project enables no rule pack.")
+    elif scan.get("state") == "done":
         rules = judged("static_rules", "The candidate introduces Semgrep findings of blocking severity.")
     else:
         rules = _check_row("static_rules", UNAVAILABLE,
@@ -292,8 +326,11 @@ def checks_for(report: dict[str, Any], findings: list[dict[str, Any]]) -> list[d
 def _result(check: dict[str, Any], outcome: str, reason: str, findings: list[dict[str, Any]],
             checks: list[dict[str, Any]]) -> dict[str, Any]:
     acceptances = [f["acceptance"] for f in findings if f["acceptance"]]
+    # Proposed boundary rules are listed for a person to save, never evaluated (gap handling clauses 7-8).
+    suggestions = list((check.get("report") or {}).get("boundary_suggestions") or [])
     return {"outcome": outcome, "reason": reason, "check_id": check.get("check_id"),
-            "policy_version": POLICY_VERSION, "findings": findings, "checks": checks, "acceptances": acceptances}
+            "policy_version": POLICY_VERSION, "findings": findings, "checks": checks, "acceptances": acceptances,
+            "suggestions": suggestions}
 
 
 def evaluate(check: dict[str, Any], *, store: Any, now: datetime | None = None) -> dict[str, Any]:
