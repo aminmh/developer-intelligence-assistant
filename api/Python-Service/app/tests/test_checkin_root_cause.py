@@ -40,6 +40,10 @@ class Registry:
     def get_by_revision_id(self, project_id, revision_id):
         return self.row if revision_id == REVISION else None
 
+    def archive_key(self, project_id, commit_sha):
+        """The real registry keeps the archive key per commit; a revision row does not carry it."""
+        return ARCHIVE_KEY if self.row and commit_sha == self.row["commit_sha"] else None
+
 
 def _archive() -> bytes:
     buffer = BytesIO()
@@ -48,13 +52,14 @@ def _archive() -> bytes:
     return buffer.getvalue()
 
 
-ROW = {"revision_id": REVISION, "commit_sha": "a" * 40, "archive_key": "snapshots/pizza/a.zip"}
+ARCHIVE_KEY = "snapshots/pizza/a.zip"
+ROW = {"revision_id": REVISION, "commit_sha": "a" * 40}
 DEFINITIONS = [{"symbol_id": SYMBOL, "fqn": SYMBOL, "file": "app/Services/PaymentService.php", "line": 4, "end_line": 7}]
 
 
 def _sources(**overrides):
     options = {"registry": Registry(ROW), "definitions_loader": lambda _p, _ref: DEFINITIONS,
-               "archive_loader": lambda key: _archive() if key == ROW["archive_key"] else b""}
+               "archive_loader": lambda key: _archive() if key == ARCHIVE_KEY else b""}
     options.update(overrides)
     return gather_sources("pizza", ISSUE, **options)
 

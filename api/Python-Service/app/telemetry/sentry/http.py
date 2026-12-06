@@ -105,7 +105,7 @@ def issue_source(project_id: str, issue_id: str) -> dict[str, Any]:
                                         archive_loader=storage.get_snapshot_archive)
     source = sources.get(symbol)
     if not available or not source:
-        raise HTTPException(status_code=404, detail="The source of this revision is no longer kept. Index the project again to see its code.")
+        raise HTTPException(status_code=404, detail="The source of this revision is not available. Index the project again to see its code.")
     return {"symbol_id": symbol, "file": source["file"], "line": source["line"], "source": source["source"]}
 
 
