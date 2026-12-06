@@ -164,6 +164,7 @@ async def lifespan(app: FastAPI):
         next_schema_check = 0.0
         next_contract_refresh = 0.0
         next_checkin_digest = 0.0
+        next_checkin_plan_refresh = 0.0
         schema_ready = False
         while True:
             try:
@@ -213,6 +214,16 @@ async def lifespan(app: FastAPI):
                     except Exception as exc:
                         logging.getLogger(__name__).warning("Check-in digest round failed: %s", type(exc).__name__)
                     next_checkin_digest = now + 300
+                if now >= next_checkin_plan_refresh:
+                    # Weekly recheck of improvement plans (check-in-improvement-plan spec); the model is asked
+                    # only where a project switched auto-regenerate on and allows the remote model.
+                    try:
+                        from checkins.plan_service import refresh_due_plans
+                        from checkins.store import CheckInStore
+                        await asyncio.to_thread(refresh_due_plans, CheckInStore())
+                    except Exception as exc:
+                        logging.getLogger(__name__).warning("Improvement plan round failed: %s", type(exc).__name__)
+                    next_checkin_plan_refresh = now + 3600
                 if schema_ready and now >= next_policy_refresh:
                     try:
                         from telemetry.policy import refresh_sampling_policy
@@ -381,6 +392,8 @@ from telemetry.sentry.http import router as sentry_router  # noqa: E402 — afte
 app.include_router(sentry_router)
 from checkins.http import router as checkins_router  # noqa: E402 — after app exists
 app.include_router(checkins_router)
+from checkins.plan_http import router as checkin_plan_router  # noqa: E402
+app.include_router(checkin_plan_router)
 from data_admin.http import router as data_admin_router  # noqa: E402 — after app exists
 app.include_router(data_admin_router)
 from routers.bug_reporting import router as bug_reporting_router

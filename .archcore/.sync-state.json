@@ -901,6 +901,31 @@
       "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
       "target": "check-in-calendar/check-in-digest-and-noise-budget.spec.md",
       "type": "implements"
+    },
+    {
+      "source": "check-in-calendar/check-in-improvement-plan.spec.md",
+      "target": "check-in-calendar/improvement-plan-priority-is-computed-and-tasks-close-on-evidence.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "check-in-calendar/check-in-improvement-plan.spec.md",
+      "target": "check-in-calendar/check-in-lifecycle.spec.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "check-in-calendar/improvement-plan-priority-is-computed-and-tasks-close-on-evidence.adr.md",
+      "target": "release/ai-derived-gate-evidence-needs-acceptance-and-never-blocks.adr.md",
+      "type": "extends"
+    },
+    {
+      "source": "check-in-calendar/check-in-improvement-plan.spec.md",
+      "target": "check-in-calendar/check-in-root-cause.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "check-in-calendar/check-in-improvement-plan.plan.md",
+      "target": "check-in-calendar/check-in-improvement-plan.spec.md",
+      "type": "implements"
     }
   ]
 }

@@ -34,6 +34,9 @@ export type CheckInTokenFunctions = {
 const STATUSES = new Set(['open', 'in_progress', 'awaiting_verification', 'resolved', 'snoozed', 'dismissed']);
 const CHECK_IN_ID = /^ci_[0-9A-Za-z]{1,64}$/;
 const TRANSITION_FIELDS = ['status', 'reason', 'note', 'snooze_until'] as const;
+const PLAN_TASK_ID = /^ipt_[0-9a-f]{32}$/;
+// `done` is not here: only a task's evidence closes it.
+const PLAN_TASK_MOVES = new Set(['proposed', 'accepted', 'in_progress', 'dropped']);
 
 export function registerCheckInRoutes(app: Express, dependencies: CheckInRouteDependencies) {
   const forward = (path: string, user: AuthUser, init: RequestInit = {}) => fetch(`${dependencies.apiUrl}${path}`, {
@@ -272,6 +275,85 @@ export function registerCheckInRoutes(app: Express, dependencies: CheckInRouteDe
       const user = reader(res, req.params.projectId); if (!user) return;
       return await reply(res, await forward(projectPath(req.params.projectId, '/rules/stats'), user), 'Rule stats are unavailable.');
     } catch { return res.status(502).json({ detail: 'Rule stats are unavailable.' }); }
+  });
+
+  // Project improvement plan (.archcore/check-in-calendar/check-in-improvement-plan.spec.md). Registered before the
+  // check-in routes so `plan` is never read as a check-in id. Members read it, refresh it and move tasks; writing a
+  // version (team-wide, spends remote calls), assigning and settings are for operators.
+  const planPath = (projectId: string, suffix = '') => projectPath(projectId, `/plan${suffix}`);
+  const PLAN_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+  app.get('/api/runtime/projects/:projectId/checkins/plan', async (req, res) => {
+    try {
+      const user = reader(res, req.params.projectId); if (!user) return;
+      return await reply(res, await forward(planPath(req.params.projectId), user), 'The plan is unavailable.');
+    } catch { return res.status(502).json({ detail: 'The plan is unavailable.' }); }
+  });
+
+  app.post('/api/runtime/projects/:projectId/checkins/plan', async (req, res) => {
+    try {
+      const user = operator(res, req.params.projectId); if (!user) return;
+      const body: Record<string, string> = {};
+      for (const key of ['period_from', 'period_to'] as const) {
+        const value = req.body?.[key];
+        if (value === undefined || value === null || value === '') continue;
+        if (typeof value !== 'string' || !PLAN_DATE.test(value)) return res.status(400).json({ detail: 'The evidence period needs dates as YYYY-MM-DD.' });
+        body[key] = value;
+      }
+      return await reply(res, await forward(planPath(req.params.projectId), user, { method: 'POST', body: JSON.stringify(body) }),
+        'The plan could not be started.');
+    } catch { return res.status(502).json({ detail: 'The plan could not be started.' }); }
+  });
+
+  app.post('/api/runtime/projects/:projectId/checkins/plan/refresh', async (req, res) => {
+    try {
+      const user = reader(res, req.params.projectId); if (!user) return;
+      return await reply(res, await forward(planPath(req.params.projectId, '/refresh'), user, { method: 'POST' }),
+        'The plan could not be refreshed.');
+    } catch { return res.status(502).json({ detail: 'The plan could not be refreshed.' }); }
+  });
+
+  app.get('/api/runtime/projects/:projectId/checkins/plan/history', async (req, res) => {
+    try {
+      const user = reader(res, req.params.projectId); if (!user) return;
+      return await reply(res, await forward(planPath(req.params.projectId, '/history'), user), 'Plan history is unavailable.');
+    } catch { return res.status(502).json({ detail: 'Plan history is unavailable.' }); }
+  });
+
+  app.put('/api/runtime/projects/:projectId/checkins/plan/tasks/:taskId', async (req, res) => {
+    try {
+      const assigning = req.body?.assign === true;
+      const user = (assigning ? operator : reader)(res, req.params.projectId); if (!user) return;
+      if (!PLAN_TASK_ID.test(req.params.taskId)) return res.status(400).json({ detail: 'Invalid plan task id.' });
+      const status = req.body?.status;
+      if (status !== undefined && !PLAN_TASK_MOVES.has(status)) return res.status(400).json({ detail: 'Unknown plan task status.' });
+      const owner = req.body?.owner_sub;
+      if (assigning && owner !== null && (typeof owner !== 'string' || owner.length > 255)) {
+        return res.status(400).json({ detail: 'An owner is a member id or null.' });
+      }
+      const body = { ...(status !== undefined ? { status } : {}), ...(assigning ? { assign: true, owner_sub: owner } : {}) };
+      return await reply(res, await forward(planPath(req.params.projectId, `/tasks/${req.params.taskId}`), user,
+        { method: 'PUT', body: JSON.stringify(body) }), 'The plan task could not be updated.');
+    } catch { return res.status(502).json({ detail: 'The plan task could not be updated.' }); }
+  });
+
+  app.get('/api/runtime/projects/:projectId/checkins/plan/settings', async (req, res) => {
+    try {
+      const user = reader(res, req.params.projectId); if (!user) return;
+      return await reply(res, await forward(planPath(req.params.projectId, '/settings'), user), 'Plan settings are unavailable.');
+    } catch { return res.status(502).json({ detail: 'Plan settings are unavailable.' }); }
+  });
+
+  app.put('/api/runtime/projects/:projectId/checkins/plan/settings', async (req, res) => {
+    try {
+      const user = operator(res, req.params.projectId); if (!user) return;
+      const { weekly_refresh: weekly, auto_regenerate: auto } = req.body ?? {};
+      if (typeof weekly !== 'boolean' || typeof auto !== 'boolean') {
+        return res.status(400).json({ detail: 'Plan settings are two switches: weekly_refresh and auto_regenerate.' });
+      }
+      return await reply(res, await forward(planPath(req.params.projectId, '/settings'), user,
+        { method: 'PUT', body: JSON.stringify({ weekly_refresh: weekly, auto_regenerate: auto }) }), 'Plan settings could not be saved.');
+    } catch { return res.status(502).json({ detail: 'Plan settings could not be saved.' }); }
   });
 
   app.get('/api/runtime/projects/:projectId/checkins/:checkInId', async (req, res) => {
