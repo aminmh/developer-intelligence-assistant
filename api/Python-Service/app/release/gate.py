@@ -1,11 +1,17 @@
 """Findings of the release gate (.archcore/release/release-readiness-gate.spec.md, clauses 7–12).
 
 Each piece of regression check evidence becomes a finding with a confidence and an effect.
-Only deterministic evidence blocks: breaking contract diffs and introduced Semgrep findings of
-blocking severity. A replayed route whose responses differed needs a person's acceptance, as
+Only deterministic evidence from a source a person saved blocks: breaking contract diffs and
+introduced Semgrep findings of blocking severity. A replayed route whose responses differed needs a person's acceptance, as
 does a risky contract change. Model judgments, static guesses without replay and Sentry history
 are advisory: they inform, never decide
 (.archcore/release/release-gate-blocks-only-on-confirmed-findings.adr.md).
+
+Every finding carries an ``origin``: ``confirmed_source`` when its evidence comes from a contract,
+rule or boundary rule a person saved, ``inferred`` when the evidence was derived from code because
+no such source exists (a contract inferred from routes). Inferred findings need acceptance at most
+and never block (.archcore/release/ai-derived-gate-evidence-needs-acceptance-and-never-blocks.adr.md,
+.archcore/release/release-gate-gap-handling.spec.md).
 """
 from __future__ import annotations
 
@@ -21,13 +27,16 @@ SEVERITIES = ("blocker", "high", "medium", "low")
 BLOCKING_RULE_SEVERITIES = {"ERROR", "HIGH", "CRITICAL"}  # as regression.static_rules_diff.BLOCKING_SEVERITIES
 
 # Bumped whenever a rule below changes what a given report yields (clause 19).
-POLICY_VERSION = "2"  # 2: boundary rule findings (dependency-and-boundary-diff spec)
+# 2: boundary rule findings (dependency-and-boundary-diff spec); 3: finding origin and inferred contracts
+POLICY_VERSION = "3"
+CONFIRMED_SOURCE, INFERRED = "confirmed_source", "inferred"
+ORIGINS = (CONFIRMED_SOURCE, INFERRED)
 
 PASS, CONDITIONAL, BLOCK, INCOMPLETE = "pass", "conditional", "block", "incomplete"
 PASSED, FAILED, SKIPPED, UNAVAILABLE = "passed", "failed", "skipped", "unavailable"
 CHECKS = ("impact", "contracts", "static_rules", "boundaries", "replay", "runtime")
 # The finding categories each check owns; a check fails when one of them needs action.
-_CHECK_CATEGORIES = {"impact": ("equivalence", "coverage"), "contracts": ("api_compatibility",),
+_CHECK_CATEGORIES = {"impact": ("equivalence", "coverage"), "contracts": ("api_compatibility", "contract_missing"),
                      "static_rules": ("static_rules",), "boundaries": ("boundaries",), "replay": ("replay",),
                      "runtime": ("runtime",)}
 # Checks whose findings can block: when one could not run, nothing proves the gate may pass.
@@ -35,20 +44,22 @@ _BLOCKING_CHECKS = ("static_rules",)
 
 
 def _finding(check_id: str, category: str, key: str, *, severity: str, confidence: str, effect: str,
-             summary: str, evidence: list[dict[str, Any]]) -> dict[str, Any]:
+             summary: str, evidence: list[dict[str, Any]], origin: str = CONFIRMED_SOURCE) -> dict[str, Any]:
     digest = hashlib.sha256(f"{category}\x1f{check_id}\x1f{key}".encode()).hexdigest()[:24]
     # The same evidence on another check of the same baseline shares this key, so an acceptance carries (clause 25).
     carried = hashlib.sha256(f"{category}\x1f{key}".encode()).hexdigest()[:24]
+    if origin == INFERRED and effect == BLOCKS:  # inferred evidence never blocks (gap handling ADR)
+        effect = NEEDS_ACCEPTANCE
     return {"finding_id": f"fnd_{digest}", "acceptance_key": f"acc_{carried}", "category": category,
-            "severity": severity, "confidence": confidence, "effect": effect, "summary": summary,
-            "evidence": evidence, "acceptance": None}
+            "severity": severity, "confidence": confidence, "effect": effect, "origin": origin,
+            "summary": summary, "evidence": evidence, "acceptance": None}
 
 
 def new_finding(check_id: str, category: str, key: str, *, severity: str, confidence: str, effect: str,
-                summary: str, evidence: list[dict[str, Any]]) -> dict[str, Any]:
+                summary: str, evidence: list[dict[str, Any]], origin: str = CONFIRMED_SOURCE) -> dict[str, Any]:
     """A finding with the gate's stable ids, for evidence judged outside this module (agent intent)."""
     return _finding(check_id, category, key, severity=severity, confidence=confidence, effect=effect,
-                    summary=summary, evidence=evidence)
+                    summary=summary, evidence=evidence, origin=origin)
 
 
 def _route_name(route: dict[str, Any]) -> str:
@@ -70,6 +81,34 @@ def _contracts(check_id: str, report: dict[str, Any]) -> list[dict[str, Any]]:
             summary=f"{item.get('operation') or 'Contract'}: {item.get('message') or item.get('code')}",
             evidence=[{"type": "contract_diff", **{k: item.get(k) for k in
                                                    ("source_id", "code", "operation", "pointer", "severity")}}]))
+    return out
+
+
+def _inferred_contract(check_id: str, report: dict[str, Any]) -> list[dict[str, Any]]:
+    """Gap handling clauses 1-3 and F5: route-level changes when no contract file was compared."""
+    inferred = report.get("inferred_contract") or {}
+    if inferred.get("state") == "unavailable":
+        return [_finding(
+            check_id, "contract_missing", "contract_missing", severity="low", confidence="unknown", effect=ADVISORY,
+            origin=INFERRED,
+            summary=("No API contract to compare and none could be inferred: " + (inferred.get("reason") or "")
+                     + " Add an OpenAPI file to the project's contract sources to check API compatibility."),
+            evidence=[{"type": "gap", "gap": "contract_missing", "reason": inferred.get("reason")}])]
+    if inferred.get("state") != "done":
+        return []
+    out = []
+    for item in inferred.get("changes") or []:
+        severity = item.get("severity")
+        if severity not in ("breaking", "risky"):
+            continue
+        key = "|".join(["inferred", *(str(item.get(k) or "") for k in ("code", "operation", "pointer"))])
+        out.append(_finding(
+            check_id, "api_compatibility", key, severity="high" if severity == "breaking" else "medium",
+            confidence="probable", effect=NEEDS_ACCEPTANCE, origin=INFERRED,
+            summary=f"{item.get('operation') or 'Route'}: {item.get('message') or item.get('code')}"
+                    " (inferred from routes; no contract file)",
+            evidence=[{"type": "inferred_contract_diff", "inferred_by": inferred.get("inferred_by"),
+                       **{k: item.get(k) for k in ("code", "operation", "pointer", "severity")}}]))
     return out
 
 
@@ -170,7 +209,7 @@ def _boundaries(check_id: str, report: dict[str, Any]) -> list[dict[str, Any]]:
 def findings_from_report(report: dict[str, Any]) -> list[dict[str, Any]]:
     """Every finding a regression check report supports, most severe first, deduplicated by id."""
     check_id = str(report.get("check_id") or "")
-    found = [*_contracts(check_id, report), *_static_rules(check_id, report), *_boundaries(check_id, report),
+    found = [*_contracts(check_id, report), *_inferred_contract(check_id, report), *_static_rules(check_id, report), *_boundaries(check_id, report),
              *_routes(check_id, report),
              *_symbols(check_id, report), *_uncovered(check_id, report)]
     unique = list({f["finding_id"]: f for f in found}.values())
@@ -231,7 +270,16 @@ def checks_for(report: dict[str, Any], findings: list[dict[str, Any]]) -> list[d
     else:
         runtime = _check_row("runtime", PASSED)  # Sentry history is advisory: it informs, never fails
 
-    contracts = judged("contracts", "The API contract changed in a breaking or risky way.")
+    inferred = report.get("inferred_contract") or {}
+    if any(f["origin"] == INFERRED and f["effect"] != ADVISORY for f in findings if f["category"] == "api_compatibility") \
+            and not any(f["origin"] == CONFIRMED_SOURCE and f["effect"] != ADVISORY
+                        for f in findings if f["category"] == "api_compatibility"):
+        contracts = _check_row("contracts", FAILED, "Routes inferred from code changed in a breaking or risky way; "
+                                                    "the project has no contract file to compare.")
+    elif inferred.get("state") == "unavailable" and not _acts(findings, "contracts"):
+        contracts = _check_row("contracts", UNAVAILABLE, "No contract file to compare and no routes to infer one from.")
+    else:
+        contracts = judged("contracts", "The API contract changed in a breaking or risky way.")
     if "module_edges" not in report:
         boundaries = _check_row("boundaries", SKIPPED, "This check predates the module dependency diff.")
     elif report.get("module_edges") is None:

@@ -172,14 +172,25 @@ def static_evidence(project_id: str, base_revision_id: str, candidate_revision_i
 def contract_changes(project_id: str, base_revision_id: str, candidate_revision_id: str,
                      store: Any = None) -> list[dict[str, Any]]:
     """Clause 3: breaking-change items for each provider contract with a version on both revisions."""
+    return _contract_diff(project_id, base_revision_id, candidate_revision_id, store)[0]
+
+
+def _contract_diff(project_id: str, base_revision_id: str, candidate_revision_id: str,
+                   store: Any = None) -> tuple[list[dict[str, Any]], int]:
+    """Change items, and how many provider contracts had a valid version on both revisions.
+
+    The count tells "no contract to compare" (0) from "compared and unchanged", so the report can
+    fall back to a contract inferred from routes only when there was nothing to compare.
+    """
     from api_contracts.breaking import classify
 
     try:
         store = store or _contract_store()
         attachments = store.list_attachments(project_id=project_id)
     except Exception:  # noqa: BLE001 — contracts enrich the report; it stands without them
-        return []
+        return [], 0
     items: list[dict[str, Any]] = []
+    compared = 0
     for attachment in attachments:
         if attachment.get("role") != "provider":
             continue
@@ -188,6 +199,7 @@ def contract_changes(project_id: str, base_revision_id: str, candidate_revision_
         candidate = store.version_for_revision(source_id, candidate_revision_id)
         if not base or not candidate or base.get("state") != "valid" or candidate.get("state") != "valid":
             continue
+        compared += 1
         if base["version_id"] == candidate["version_id"]:
             continue
         old = store.get_version(base["version_id"], with_model=True).get("model")
@@ -195,7 +207,7 @@ def contract_changes(project_id: str, base_revision_id: str, candidate_revision_
         if not old or not new:
             continue
         items.extend({**item, "source_id": source_id} for item in classify(old, new))
-    return items
+    return items, compared
 
 
 def _load_revision(project_id: str, revision_id: str) -> Any:
@@ -362,6 +374,7 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
                upgrades: Callable[[str, Any, Any], list[dict[str, Any]]] = _package_upgrades,
                rule_scan: Callable[[str, Any, Any, str | None], dict[str, Any]] | None = None,
                structure: Callable[..., dict[str, Any]] | None = None,
+               routes: Callable[[Any], list[Any]] | None = None,
                ) -> dict[str, Any]:
     """Run the static part of a check and save the report."""
     store = store or RegressionStore()
@@ -372,8 +385,14 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
         base_row, candidate_row = resolve_pair(project_id, base_id, candidate_id, registry)
         report = new_report(check_id, project_id, base_id, candidate_id)
         static_evidence(project_id, base_id, candidate_id, report, impact=impact)
-        report["contract_changes"] = contract_changes(project_id, base_id, candidate_id, contracts)
+        report["contract_changes"], compared = _contract_diff(project_id, base_id, candidate_id, contracts)
         base, candidate = revisions(project_id, base_id), revisions(project_id, candidate_id)
+        if compared:
+            report["inferred_contract"] = {"state": "skipped", "reason": "A provider contract was compared."}
+        else:  # no contract file to compare: fall back to one inferred from routes (gap handling clauses 1-3)
+            from regression.inferred_contract import infer
+
+            report["inferred_contract"] = infer(base, candidate, **({"routes": routes} if routes else {}))
         try:
             collections, files, prefix = _unpack_evidence(evidence(project_id, candidate))
         except Exception as exc:  # noqa: BLE001 — coverage still runs; the gap is stated
