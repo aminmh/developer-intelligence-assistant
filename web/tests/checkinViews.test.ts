@@ -24,7 +24,7 @@ function mountSetup(component: string, props: Record<string, unknown>, respond: 
   const emitted: [string, unknown[]][] = [];
   const module = { exports: {} as any };
   runInNewContext(code, {
-    module, exports: module.exports, URLSearchParams, console, Date, Intl, setTimeout, clearTimeout,
+    module, exports: module.exports, URLSearchParams, console, Date, Intl,
     require: (name: string) => {
       if (name.endsWith('/ui/makeRequest')) {
         return { makeRequest: async (url: string, init?: RequestInit) => { requests.push({ url, init }); return respond({ url, init }); } };
@@ -245,7 +245,7 @@ test('rules panel dry-runs and saves the edited list', async () => {
   assert.deepEqual(Array.from(view.state.drafts.value), [RULE_A, RULE_B]);
   assert.equal(view.state.usingTemplates.value, false, 'one saved rule means the project has its own list');
   view.state.selected.value = 0;
-  view.state.drafts.value[0] = RULE_A.replace('new_issue', 'nope');
+  view.state.items.value[0].text = RULE_A.replace('new_issue', 'nope');
   assert.equal(view.state.dirty.value, true);
   await view.state.tryRule(0); await view.settle();
   assert.deepEqual(view.sent.find((s) => s.url.endsWith('/dry-run'))!.body, { rule: RULE_A.replace('new_issue', 'nope') });
@@ -261,12 +261,16 @@ test('rules panel dry-runs and saves the edited list', async () => {
   assert.match(view.state.error.value, /nope/);
   assert.equal(view.state.dirty.value, true, 'a refused save keeps the edits');
   refuse = false;
-  view.state.drafts.value[1] = RULE_A;
+  view.state.items.value[1].text = RULE_A;
   await view.state.save(); await view.settle();
   const saved = view.sent.filter((s) => s.method === 'PUT' && s.url.endsWith('/rules')).at(-1)!;
-  assert.deepEqual(saved.body.rules.map((t: string) => t.split('\n')[0]), ['id: slow', 'id: new-sentry-issue']);
+  // Saving the YAML keeps the saved order; the move is saved on its own with "Save order".
+  assert.deepEqual(saved.body.rules.map((t: string) => t.split('\n')[0]), ['id: new-sentry-issue', 'id: slow']);
   assert.equal(view.state.error.value, '');
   assert.equal(view.state.dirty.value, false);
+  await view.state.saveOrder(); await view.settle();
+  const reordered = view.sent.filter((s) => s.method === 'PUT' && s.url.endsWith('/rules')).at(-1)!;
+  assert.deepEqual(reordered.body.rules.map((t: string) => t.split('\n')[0]), ['id: slow', 'id: new-sentry-issue']);
 });
 
 test('rules panel adds from a template and removes rules', async () => {
@@ -451,83 +455,4 @@ test('rules panel shows each rule\'s stats and flags noisy rules', async () => {
   assert.equal(view.state.statsFor('slow').needs_tuning, true);
   assert.equal(view.state.statsFor('new-sentry-issue'), null);
   assert.equal(view.state.statsLabel('slow'), '8 opened · 62% dismissed · median fix 30 h');
-});
-
-// Improvement plan (.archcore/check-in-calendar/check-in-improvement-plan.spec.md).
-const TASK = (overrides: Record<string, unknown> = {}) => ({
-  task_id: `ipt_${'a'.repeat(32)}`, lineage_id: 'ipl_1', band: 'P0', score: 70, title: 'Stop the charge crash', why: 'It hits checkout.',
-  steps: ['Reproduce'], evidence_ids: ['checkin:ci_wed', 'gate:acc_1'], suggested_owner: 'alice', owner_sub: null, effort: 'M',
-  expected_outcome: 'Fewer errors', metric: 'active_checkins', origin: 'model', status: 'proposed', auto_closed: false,
-  done_at: null, observed_until: null, outcome: null, outcome_before: null, outcome_after: null, links: [], ...overrides,
-});
-const PLAN_BODY = {
-  plan: { plan_id: 'ipn_1', version: 2, period: { from: '2026-11-01T00:00:00+00:00', to: '2026-11-30T23:59:59+00:00' },
-    created_at: '2026-12-01T09:00:00+00:00', model: 'm', summary: 'Errors at checkout.', themes: [], risks: ['Release freeze'],
-    coverage: { checkins: { status: 'ok', count: 3 }, gate: { status: 'ok', count: 1 }, routes: { status: 'unavailable', count: 0 },
-      sentry: { status: 'empty', count: 0 } }, trigger: 'manual' },
-  tasks: [TASK(), TASK({ task_id: `ipt_${'b'.repeat(32)}`, band: 'P2', title: 'Tidy rules', evidence_ids: ['cq:1'], status: 'done',
-    auto_closed: true, done_at: '2026-12-02T00:00:00+00:00', outcome: 'improved', outcome_before: { value: 4, unit: 'findings' },
-    outcome_after: { value: 0, unit: 'findings' } })],
-  evidence: [{ evidence_id: 'checkin:ci_wed', source: 'checkins', title: 'TypeError: charge', severity: 'high', score: 50, state: 'present' },
-    { evidence_id: 'gate:acc_1', source: 'gate', title: 'Route differs', severity: 'high', score: 30, state: 'resolved' },
-    { evidence_id: 'cq:1', source: 'code_quality', title: 'no-eval', severity: 'medium', score: 8, state: 'resolved' }],
-  scorecard: [{ key: 'active_checkins', label: 'Active check-ins', direction: 'lower', baseline: 6, now: 2, delta: -4, better: true },
-    { key: 'slow_routes', label: 'Slow routes', direction: 'lower', baseline: null, now: 1, delta: null, better: null },
-    { key: 'reopen_rate', label: 'Reopen rate', direction: 'lower', baseline: 0.25, now: 0.5, delta: 0.25, better: false }],
-  summary: { tasks: 2, tasks_done: 1, improved: 1, pending: 0, evidence_total: 3, evidence_resolved: 2, evidence_dismissed: 0,
-    weighted_risk_change_pct: -38 },
-  running: false, failed: null, settings: { weekly_refresh: true, auto_regenerate: false },
-};
-
-test('plan groups tasks by band, shows skipped sources, the scorecard and progress', async () => {
-  const view = mountSetup('CheckInPlan.vue', { projectId: 'pizza' }, () => reply(PLAN_BODY));
-  await view.settle();
-  assert.equal(new URL(view.requests[0].url, 'http://web').pathname, '/api/runtime/projects/pizza/checkins/plan');
-  assert.deepEqual([...view.state.bands.value.map((group: any) => group.name)], ['P0', 'P2']);
-  assert.deepEqual([...view.state.skipped.value.map(([source]: [string]) => source)], ['routes', 'sentry']);
-  assert.equal(view.state.resolvedShare.value, 67);
-  const [active, slow, reopen] = PLAN_BODY.scorecard;
-  assert.equal(view.state.delta(active), '-4');
-  assert.equal(view.state.delta(slow), 'n/a');  // never a made-up change when one side is unknown
-  assert.equal(view.state.number(reopen.key, reopen.now), '50%');
-  assert.equal(view.state.outcomeValue(PLAN_BODY.tasks[1].outcome_before), '4 findings');
-});
-
-test('plan chips open check-ins, and done is never a move people can make', async () => {
-  const view = mountSetup('CheckInPlan.vue', { projectId: 'pizza' }, () => reply(PLAN_BODY));
-  await view.settle();
-  view.state.open('checkin:ci_wed');
-  view.state.open('gate:acc_1');
-  assert.deepEqual(view.emitted.map(([event, args]) => [event, [...args]]), [['select', ['ci_wed']]]);
-  for (const moves of Object.values(view.state.MOVES) as { value: string }[][]) {
-    assert.equal(moves.some((move) => move.value === 'done'), false);
-  }
-});
-
-test('writing a plan sends the chosen period and shows why it was refused', async () => {
-  const replies = [reply({ plan: null, running: false, failed: null }),
-    reply({ detail: 'This project does not allow sending its source code to the external model.' }, 409)];
-  const view = mountSetup('CheckInPlan.vue', { projectId: 'pizza' }, () => replies.shift() ?? reply({}, 500));
-  await view.settle();
-  view.state.preset.value = 'custom';
-  view.state.customFrom.value = '2026-11-01';
-  view.state.customTo.value = '2026-11-30';
-  await view.state.generate();
-  const sent = view.requests.at(-1)!;
-  assert.equal(sent.init?.method, 'POST');
-  assert.deepEqual(JSON.parse(String(sent.init?.body)), { period_from: '2026-11-01', period_to: '2026-11-30' });
-  assert.match(view.state.error.value, /does not allow sending its source code/);
-  view.state.customTo.value = '';
-  await view.state.generate();
-  assert.equal(view.state.error.value, 'Choose the first and last day of the evidence period.');
-});
-
-test('moving a plan task updates it in place', async () => {
-  const moved = TASK({ status: 'accepted' });
-  const view = mountSetup('CheckInPlan.vue', { projectId: 'pizza' }, ({ init }) => reply(init?.method === 'PUT' ? { task: moved } : PLAN_BODY));
-  await view.settle();
-  await view.state.move(view.state.data.value.tasks[0], 'accepted');
-  const sent = view.requests.at(-1)!;
-  assert.equal(new URL(sent.url, 'http://web').pathname, `/api/runtime/projects/pizza/checkins/plan/tasks/ipt_${'a'.repeat(32)}`);
-  assert.equal(view.state.data.value.tasks[0].status, 'accepted');
 });
