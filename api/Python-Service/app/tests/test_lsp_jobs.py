@@ -335,3 +335,17 @@ def test_stored_export_is_removed_with_the_last_revision_of_its_archive(export_d
     _remove_archive_caches(SHA)
     assert export_store.load_export(SHA) is None and export_store.previous_export("pizza") is None
     _remove_archive_caches(SHA)  # already gone is fine
+
+
+def test_changed_files_are_new_edited_or_removed_since_the_stored_export(tmp_path):
+    from lsp.export_store import changed_files, file_hashes
+
+    (tmp_path / "app").mkdir()
+    for name, text in {"Same.php": "<?php same", "Edited.php": "<?php new", "Added.php": "<?php added"}.items():
+        (tmp_path / "app" / name).write_text(text)
+    current = file_hashes(tmp_path, sorted((tmp_path / "app").iterdir()))
+    before = file_hashes(tmp_path, [tmp_path / "app/Same.php"])
+    before.update({"app/Edited.php": "0" * 64, "app/Gone.php": "1" * 64})
+    changed, removed = changed_files(before, current)
+    assert changed == {"app/Edited.php", "app/Added.php"} and removed == {"app/Gone.php"}
+    assert changed_files({}, current) == (set(current), set())

@@ -16,7 +16,7 @@ import os
 import re
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Set, Tuple
 
 EXPORT_VERSION = 1
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
@@ -101,3 +101,21 @@ def previous_export(project_id: Optional[str], archive_sha256: Optional[str] = N
         return None
     latest = load_export(pointer.get("archive_sha256") if isinstance(pointer, dict) else None)
     return latest if latest and latest.get("project_id") == project_id else None
+
+
+def file_hashes(root: Path, files: Any) -> Dict[str, str]:
+    """Content hash of each source file, by path relative to ``root`` (the reuse key of clause 37d)."""
+    root = Path(root)
+    found = {}
+    for path in files:
+        try:
+            found[Path(path).relative_to(root).as_posix()] = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        except (OSError, ValueError):
+            continue
+    return found
+
+
+def changed_files(before: Dict[str, str], current: Dict[str, str]) -> Tuple[Set[str], Set[str]]:
+    """Files new or edited since ``before``, and files it had that are gone."""
+    changed = {path for path, digest in current.items() if before.get(path) != digest}
+    return changed, set(before) - set(current)
