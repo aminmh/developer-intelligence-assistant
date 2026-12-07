@@ -125,6 +125,14 @@ def generate_code(source_id: str, version_id: str, body: dict, x_internal_secret
         source_id, version_id, body.get("target"), base_url=body.get("base_url"), search=body.get("search")))
 
 
+@router.get("/sources/{source_id}/versions/{version_id}/operation",
+            summary="One operation of a version, with the schemas it reaches")
+def read_operation(source_id: str, version_id: str, method: str = "", path: str = "",
+                   x_internal_secret: Secret = None) -> dict[str, Any]:
+    _authorize(x_internal_secret)
+    return {"operation": _guard(lambda: contract_service.operation_detail(source_id, version_id, method, path))}
+
+
 @router.get("/sources/{source_id}/revisions/{revision_id}", summary="The contract a back-end revision carried")
 def read_revision_version(source_id: str, revision_id: str, x_internal_secret: Secret = None) -> dict[str, Any]:
     _authorize(x_internal_secret)
@@ -262,6 +270,13 @@ def share_draft(project_id: str, source_id: str, body: dict, x_internal_secret: 
 def project_overview(project_id: str, x_internal_secret: Secret = None) -> dict[str, Any]:
     _authorize(x_internal_secret)
     return _guard(lambda: contract_service.project_overview(_project(project_id)))
+
+
+@router.get("/projects/{project_id}/consumers", summary="Where consuming front ends call one operation")
+def read_consumers(project_id: str, method: str = "", path: str = "", source_id: str | None = None,
+                   x_internal_secret: Secret = None) -> dict[str, Any]:
+    _authorize(x_internal_secret)
+    return _guard(lambda: contract_service.consumers_of(_project(project_id), method, path, source_id=source_id or None))
 
 
 @router.post("/projects/{project_id}/sources", summary="Create a contract source")

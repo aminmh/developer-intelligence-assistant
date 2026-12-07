@@ -19,6 +19,35 @@ sys.path.insert(0, str(Path(__file__).parent))
 import dia_mcp  # noqa: E402
 
 VER = "ver_" + "a" * 32
+CS1, CV1, CA1 = "cs_" + "1" * 32, "cv_" + "1" * 32, "ca_" + "1" * 32
+CS2, CV2 = "cs_" + "2" * 32, "cv_" + "2" * 32
+
+UI_MAP = {
+    "revision_id": "rev_web", "framework": "vue", "version": "^3.4.0", "app_root": "", "apps": [{"root": ""}, {"root": "admin"}],
+    "routes": [{"path": "/", "component": "Shell", "component_id": "c#Shell", "file": "src/Shell.vue", "lazy": False},
+               {"path": "/orders/:id", "component": "Detail", "component_id": "d#Detail", "file": "src/Detail.vue", "lazy": True}],
+    "components": [
+        {"id": "a#OrdersPage", "name": "OrdersPage", "kind": "vue", "file": "src/OrdersPage.vue", "line": 1,
+         "uses": ["b#OrderRow"], "stores": ["s#useOrders"], "http_calls": [], "via_imports": [0]},
+        {"id": "b#OrderRow", "name": "OrderRow", "kind": "vue", "file": "src/OrderRow.vue", "line": 1, "uses": [],
+         "stores": [], "http_calls": [1], "via_imports": []},
+        {"id": "c#Shell", "name": "Shell", "kind": "vue", "file": "src/Shell.vue", "line": 1, "uses": ["a#OrdersPage"],
+         "stores": [], "http_calls": [], "via_imports": []},
+        {"id": "d#Detail", "name": "Detail", "kind": "vue", "file": "src/Detail.vue", "line": 1, "uses": [], "stores": [],
+         "http_calls": [2], "via_imports": []},
+    ],
+    "stores": [{"id": "s#useOrders", "name": "useOrders", "kind": "pinia", "file": "src/stores/orders.ts", "line": 3}],
+    "http_calls": [{"method": "GET", "url": "/api/orders", "raw": "'/api/orders'", "file": "src/api.ts", "line": 4, "symbol": "list"},
+                   {"method": "DELETE", "url": "/api/orders/{id}", "raw": "x", "file": "src/OrderRow.vue", "line": 9, "symbol": "remove"},
+                   {"method": "GET", "url": None, "raw": "buildUrl(id)", "file": "src/Detail.vue", "line": 12, "symbol": "load"}],
+    "models": [], "notes": ["1 HTTP call(s) build their address at run time and have no path template."],
+}
+OPERATIONS = {CV1: [{"operation": "GET /orders", "method": "GET", "path": "/orders", "operation_id": "listOrders",
+                     "summary": "List orders", "tags": ["orders"], "deprecated": False},
+                    {"operation": "DELETE /orders/{id}", "method": "DELETE", "path": "/orders/{id}", "operation_id": None,
+                     "summary": "", "tags": ["orders"], "deprecated": True}],
+              CV2: [{"operation": "GET /health", "method": "GET", "path": "/health", "operation_id": None, "summary": "Health",
+                     "tags": [], "deprecated": False}]}
 
 
 class Stub:
@@ -47,7 +76,10 @@ class Stub:
                                       "query": {k: v[0] for k, v in parse_qs(url.query).items()},
                                       "body": json.loads(self.rfile.read(length)) if length else None})
                 remote = parse_qs(url.query).get("remote", [""])[0]
-                if url.path == "/api/ide/projects/match":
+                known = stub.knowledge(self.command, url.path, {k: v[0] for k, v in parse_qs(url.query).items()})
+                if known is not None:
+                    body, status = known
+                elif url.path == "/api/ide/projects/match":
                     body, status = {"projects": ["shop"] if "acme/shop" in remote else ["a", "b"]}, 200
                 elif not url.path.startswith("/api/ide/projects/shop/"):
                     body, status = {"detail": "Project access denied."}, 403
@@ -83,6 +115,48 @@ class Stub:
                 "scope": {"outside_intent": [{"fqn": "App\\X::y"}] * 30, "predicted_untouched": []},
                 "tests": {"state": "not_run", "to_run": [], "results": None}}
 
+    def knowledge(self, method, path, query):
+        """The read-only project-knowledge routes; None for any other path."""
+        shop = "/api/ide/projects/shop"
+        if path == f"{shop}/ui-map":
+            return UI_MAP, 200
+        if path == f"{shop}/contracts":
+            return {"attachments": [{"source_id": CS1, "role": "consumer", "attachment_id": CA1,
+                                     "source": {"name": "Shop API", "project_id": "backend"},
+                                     "resolved_version": {"version_id": CV1}}],
+                    "sources": [{"source_id": CS2, "name": "Status", "current_version": {"version_id": CV2}},
+                                {"source_id": "cs_" + "3" * 32, "name": "Empty", "current_version": None}]}, 200
+        for source, version in ((CS1, CV1), (CS2, CV2)):
+            base = f"/api/ide/contracts/sources/{source}/versions/{version}"
+            if path == base:
+                return {"version": {"title": "API", "api_version": "1", "base_paths": ["/api"], "operations": OPERATIONS[version]}}, 200
+            if path == f"{base}/operation":
+                key = f"{query.get('method', '').upper()} {query.get('path')}"
+                if any(op["operation"] == key for op in OPERATIONS[version]):
+                    return {"operation": {"operation": key, "contract": source, "parameters": [], "schemas": {"Order": {}}}}, 200
+                return {"detail": "No such operation."}, 404
+            if path == f"{base}/generate" and method == "POST":
+                return {"target": "vue", "base_url": "/api", "operations": 1, "notes": [],
+                        "files": [{"path": "models.ts", "content": "export interface Order {}\n"},
+                                  {"path": "client.ts", "content": "x" * 500}]}, 200
+        if path == f"{shop}/contracts/attachments/{CA1}/conformance":
+            return {"check": "consumer", "available": True, "revision_id": "rev_web", "version": {"version_id": CV1},
+                    "summary": {"errors": 25, "warnings": 0, "info": 0}, "coverage": {"requests_total": 3},
+                    "findings": [{"severity": "error", "code": "unknown_operation", "message": f"m{i}", "operation": None,
+                                  "location": {"file": "src/api.ts", "line": i}, "evidence": {"x": 1}} for i in range(25)],
+                    "notes": []}, 200
+        if path == f"{shop}/contracts/consumers":
+            return {"method": query.get("method"), "path": query.get("path"), "sources": [{"name": "Shop API"}],
+                    "consumers": [{"project_id": "web", "contract": "Shop API", "available": True, "operation": "GET /orders",
+                                   "calls": [{"file": "a.ts", "line": i, "request": "GET /api/orders"} for i in range(30)],
+                                   "calls_total": 30, "routes": ["/", "/orders"], "routes_from_direct_calls": ["/orders"],
+                                   "components": [{"name": "OrdersPage", "file": "a.vue"},
+                                                  {"name": "Profile", "file": "p.vue", "through_imports": True}]},
+                                  {"project_id": "mobile", "contract": "Shop API", "available": False,
+                                   "reason": "The project has no indexed revision yet.", "calls": [], "components": [], "routes": []}],
+                    "note": "Only consumer projects you can read are listed."}, 200
+        return None
+
     def close(self):
         self.server.shutdown()
 
@@ -105,7 +179,10 @@ class McpServerTest(unittest.TestCase):
         self.assertIsNone(dia_mcp.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}, lambda: self.client))
         names = [t["name"] for t in dia_mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
                                                    lambda: self.client)["result"]["tools"]]
-        self.assertEqual(names, ["validate_changes", "get_impact", "submit_test_results", "get_verification"])
+        self.assertEqual(names, ["validate_changes", "get_impact", "submit_test_results", "get_verification", "get_ui_map",
+                                 "get_component", "list_api_operations", "get_api_operation", "check_api_contract",
+                                 "get_api_consumers", "generate_api_client"])
+        self.assertIn("get_api_consumers", init["result"]["instructions"])
         unknown = dia_mcp.handle({"jsonrpc": "2.0", "id": 3, "method": "resources/list"}, lambda: self.client)
         self.assertEqual(unknown["error"]["code"], -32601)
 
@@ -160,6 +237,97 @@ class McpServerTest(unittest.TestCase):
         self.assertIn("<testcase", self.stub.requests[-1]["body"]["junit_xml"])
         missing = self.call("submit_test_results", {"project": "shop", "verification_id": VER, "junit_path": "/no/such.xml"})
         self.assertTrue(missing["isError"])
+
+    # --- project knowledge -------------------------------------------------------------------------------
+
+    def data(self, name, args):
+        result = self.call(name, {"project": "shop", **args})
+        self.assertFalse(result["isError"], result["content"][0]["text"])
+        return result["structuredContent"]
+
+    def error(self, name, args):
+        result = self.call(name, {"project": "shop", **args})
+        self.assertTrue(result["isError"])
+        return result["content"][0]["text"]
+
+    def test_ui_map_overview_and_search(self):
+        overview = self.data("get_ui_map", {})
+        self.assertEqual((overview["framework"], overview["revision_id"], overview["other_apps"]), ("vue", "rev_web", ["admin"]))
+        self.assertEqual(overview["totals"], {"routes": 2, "components": 4, "stores": 1, "requests": 3, "models": 0})
+        self.assertEqual(overview["routes"][1], {"path": "/orders/:id", "component": "Detail", "file": "src/Detail.vue", "lazy": True})
+        self.assertEqual(overview["components"][0], {"name": "OrdersPage", "file": "src/OrdersPage.vue"})
+        self.assertIn("build their address at run time", overview["notes"][0])
+        searched = self.data("get_ui_map", {"search": "ordersp", "revision": "rev_" + "9" * 32})
+        self.assertEqual(searched["components_matched"], 1)
+        page = searched["components"][0]
+        self.assertEqual(page["uses"], [{"name": "OrderRow", "file": "src/OrderRow.vue"}])
+        self.assertEqual(page["used_by"], [{"name": "Shell", "file": "src/Shell.vue"}])
+        self.assertEqual(page["stores"], [{"name": "useOrders", "kind": "pinia", "file": "src/stores/orders.ts"}])
+        self.assertEqual(page["requests"], [{"request": "GET /api/orders", "file": "src/api.ts", "line": 4, "symbol": "list",
+                                             "through_imports": True}])
+        self.assertEqual(self.stub.requests[-1]["query"], {"revision_id": "rev_" + "9" * 32})
+
+    def test_component_by_name_or_file(self):
+        detail = self.data("get_component", {"name": "detail"})["components"][0]
+        self.assertEqual(detail["rendered_at_routes"], ["/orders/:id"])
+        self.assertEqual(detail["requests"], [{"request": "GET (built at run time: buildUrl(id))", "file": "src/Detail.vue",
+                                               "line": 12, "symbol": "load"}])
+        self.assertEqual(self.data("get_component", {"name": "OrderRow.vue"})["components"][0]["name"], "OrderRow")
+        self.assertIn("Close: OrdersPage", self.error("get_component", {"name": "Orders"}))
+        self.assertIn("Name the component", self.error("get_component", {"name": " "}))
+
+    def test_operations_of_every_contract_with_a_valid_version(self):
+        listed = self.data("list_api_operations", {})["contracts"]
+        self.assertEqual([(c["contract"], c["role"], c["owner_project"]) for c in listed],
+                         [("Shop API", "consumer", "backend"), ("Status", "owner", "shop")])   # "Empty" has no version
+        self.assertEqual(listed[0]["operations"][1], {"operation": "DELETE /orders/{id}", "deprecated": True})
+        searched = self.data("list_api_operations", {"search": "listorders"})["contracts"]
+        self.assertEqual([len(c["operations"]) for c in searched], [1, 0])
+        self.assertEqual(len(self.data("list_api_operations", {"contract": "status"})["contracts"]), 1)
+        self.assertIn("no contract named 'nope'", self.error("list_api_operations", {"contract": "nope"}))
+
+    def test_one_operation_is_looked_up_across_contracts(self):
+        found = self.data("get_api_operation", {"method": "GET", "path": "/health"})
+        self.assertEqual((found["operation"], found["role"], found["schemas"]), ("GET /health", "owner", {"Order": {}}))
+        self.assertEqual(self.stub.requests[-1]["query"], {"method": "GET", "path": "/health"})
+        self.assertIn("No contract of this project defines GET /nothing",
+                      self.error("get_api_operation", {"method": "GET", "path": "/nothing"}))
+
+    def test_conformance_reads_attachments_only_and_caps_findings(self):
+        reports = self.data("check_api_contract", {})["reports"]
+        self.assertEqual(len(reports), 1)
+        self.assertEqual((reports[0]["contract"], reports[0]["check"], reports[0]["findings_total"]), ("Shop API", "consumer", 25))
+        self.assertEqual(len(reports[0]["findings"]), 20)
+        self.assertNotIn("evidence", reports[0]["findings"][0])
+        self.assertEqual(self.data("check_api_contract", {"contract": "Status"})["reports"], [])
+
+    def test_consumers_name_the_operation_and_optionally_the_contract(self):
+        answer = self.data("get_api_consumers", {"method": "GET", "path": "/orders", "contract": "Shop API"})
+        self.assertEqual(answer["operation"], "GET /orders")
+        consumer = answer["consumers"][0]
+        self.assertEqual((consumer["project_id"], consumer["calls_total"], len(consumer["calls"])), ("web", 30, 20))
+        self.assertEqual(consumer["components_calling"], [{"name": "OrdersPage", "file": "a.vue"}])
+        self.assertEqual(consumer["components_importing"], [{"name": "Profile", "file": "p.vue"}])
+        self.assertEqual((consumer["screens"], consumer["screens_through_imports"]), (["/orders"], ["/"]))
+        self.assertIn("may never make it", consumer["note"])
+        self.assertEqual(answer["consumers"][1], {"project_id": "mobile", "contract": "Shop API", "available": False,
+                                                  "reason": "The project has no indexed revision yet."})
+        self.assertEqual(self.stub.requests[-1]["query"], {"method": "GET", "path": "/orders", "source_id": CS1})
+        self.assertIn("method and path", self.error("get_api_consumers", {"method": "GET"}))
+
+    def test_generated_code_needs_one_contract_and_is_capped(self):
+        self.assertIn("several contracts", self.error("generate_api_client", {"target": "vue"}))
+        generated = self.data("generate_api_client", {"target": "vue", "contract": "Shop API", "search": "orders"})
+        self.assertEqual([f["path"] for f in generated["files"]], ["models.ts", "client.ts"])
+        self.assertEqual(self.stub.requests[-1]["body"], {"search": "orders", "target": "vue"})
+        original = dia_mcp.MAX_GENERATED_CHARS
+        dia_mcp.MAX_GENERATED_CHARS = 100
+        try:
+            capped = self.data("generate_api_client", {"target": "vue", "contract": "Shop API"})
+        finally:
+            dia_mcp.MAX_GENERATED_CHARS = original
+        self.assertEqual([f["path"] for f in capped["files"]], ["models.ts"])
+        self.assertIn("client.ts", capped["notes"][0])
 
     def test_stdio_loop_answers_requests_only(self):
         lines = "\n".join([json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}),

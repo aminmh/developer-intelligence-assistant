@@ -23,7 +23,7 @@ from typing import Any, Callable
 
 from api_contracts.fetch import FetchFailed, FetchRefused, fetch_contract, validate_url
 from api_contracts.model import MAX_DOCUMENT_BYTES, ContractInvalid, load_contract
-from api_contracts.store import REVISION_KINDS, ContractStore, default_store
+from api_contracts.store import REVISION_KINDS, ContractNotFound, ContractStore, default_store
 
 log = logging.getLogger(__name__)
 
@@ -412,6 +412,86 @@ class ContractService:
             raise ContractInputError(str(exc)) from exc
         return {"source_id": source_id, "version_id": version_id, "title": version["title"],
                 "api_version": version["api_version"], **result}
+
+    # ── lookups for coding agents (the MCP server in ide/mcp) ─────────────────────
+
+    def operation_detail(self, source_id: str, version_id: str, method: Any, path: Any) -> dict[str, Any]:
+        """One operation of a valid version, with the schemas it reaches. ``path`` may be concrete (/orders/42)."""
+        from api_contracts.conformance import operation_key, operation_with_schemas
+
+        version = self.store.get_version(version_id, with_model=True)
+        if version["source_id"] != source_id or version["state"] != "valid" or not version.get("model"):
+            raise ContractInputError("Choose a valid version of this contract.")
+        key = operation_key(version["model"], method, path)
+        if key is None:
+            raise ContractNotFound(f"This contract version defines no operation for {str(method).upper()} {path}.")
+        source = self.store.get_source(source_id)
+        return {"source_id": source_id, "contract": source["name"], "version_id": version_id,
+                "title": version["title"], "api_version": version["api_version"],
+                "base_paths": version["model"].get("base_paths") or [],
+                **operation_with_schemas(version["model"], key)}
+
+    def consumers_of(self, project_id: str, method: Any, path: Any, *, source_id: str | None = None,
+                     ui_map_loader: Any = None) -> dict[str, Any]:
+        """Where the front ends that consume this project's contracts call one operation.
+
+        The contracts are the ones the project owns or is attached to. Each consumer is matched against the
+        contract version it uses, in its newest indexed revision. The web server drops consumers the caller
+        cannot read.
+        """
+        from api_contracts.conformance import Reach, calls_of_operation, operation_key
+        from projects.frontend.service import UiMapUnavailable
+
+        if ui_map_loader is None:
+            from projects.frontend.service import ui_map_for_revision as ui_map_loader
+        if not isinstance(method, str) or not isinstance(path, str) or not path.strip():
+            raise ContractInputError("Name the operation's method and path.")
+        source_ids = list(dict.fromkeys(
+            [row["source_id"] for row in self.store.list_sources(project_id=project_id)]
+            + [row["source_id"] for row in self.store.list_attachments(project_id=project_id)]))
+        if source_id is not None:
+            if source_id not in source_ids:
+                raise ContractNotFound("This project neither owns nor uses that contract.")
+            source_ids = [source_id]
+        if not source_ids:
+            raise ContractInputError("This project has no API contract, so it has no consumers to look up.")
+        sources, consumers = [], []
+        for current in source_ids:
+            source = self.store.get_source(current)
+            sources.append({"source_id": current, "name": source["name"], "project_id": source["project_id"]})
+            # The operation is named as in the contract's newest version, so a concrete path such as
+            # /orders/export never falls onto a different operation (/orders/{id}) of an older pinned version.
+            newest = self.store.newest_valid_version(current, with_model=True)
+            canonical = operation_key(newest["model"], method, path) if newest else None
+            for attachment in self._consumers(current, following_only=False):
+                row: dict[str, Any] = {"project_id": attachment["project_id"], "attachment_id": attachment["attachment_id"],
+                                       "source_id": current, "contract": source["name"], "available": False,
+                                       "calls": [], "components": [], "routes": []}
+                consumers.append(row)
+                version = self.store.resolve(attachment, with_model=True)
+                if version is None:
+                    row["reason"] = "This consumer has no valid contract version yet."
+                    continue
+                row["version_id"] = version["version_id"]
+                if canonical is not None:
+                    key = canonical if canonical in version["model"]["operations"] else None
+                else:
+                    key = operation_key(version["model"], method, path)
+                if key is None:
+                    row["reason"] = "The contract version this consumer uses has no such operation."
+                    continue
+                row["operation"] = key
+                try:
+                    ui_map = ui_map_loader(attachment["project_id"], None)
+                except (UiMapUnavailable, ValueError) as exc:
+                    row["reason"] = str(exc)
+                    continue
+                calls = calls_of_operation(ui_map, version["model"], key)
+                row.update(available=True, revision_id=ui_map.get("revision_id"),
+                           framework=ui_map.get("meta_framework") or ui_map.get("framework"),
+                           calls_total=len(calls), **Reach(ui_map).of(calls[:50]))
+        return {"project_id": project_id, "method": method.strip().upper(), "path": path.strip(),
+                "sources": sources, "consumers": consumers}
 
     # ── conformance (@.archcore/frontend-assist/contract-conformance-findings.spec.md) ──
 

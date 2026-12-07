@@ -496,6 +496,97 @@ def runtime_report(observations: list[dict[str, Any]], model: dict[str, Any]) ->
 
 # ── change impact ────────────────────────────────────────────────────────────
 
+class Reach:
+    """For a set of requests in a UI map: the request sites, the components that make them, and the routes
+    that render those components (directly, or through the components that use them)."""
+
+    def __init__(self, ui_map: dict[str, Any]) -> None:
+        self.components = ui_map.get("components") or []
+        self.by_id = {component["id"]: component for component in self.components}
+        self.parents: dict[str, list[str]] = {}
+        for component in self.components:
+            for child in component.get("uses") or []:
+                self.parents.setdefault(child, []).append(component["id"])
+        self.routes_by_component: dict[str, list[str]] = {}
+        for route in ui_map.get("routes") or []:
+            if route.get("component_id"):
+                self.routes_by_component.setdefault(route["component_id"], []).append(route["path"])
+
+    def _routes(self, owners: list[str]) -> set[str]:
+        reached, pending = set(owners), list(owners)
+        while pending:
+            for parent in self.parents.get(pending.pop(), []):
+                if parent not in reached:
+                    reached.add(parent)
+                    pending.append(parent)
+        return {path for component_id in reached for path in self.routes_by_component.get(component_id, [])}
+
+    def of(self, calls: list[dict[str, Any]]) -> dict[str, Any]:
+        """``components`` marks with ``through_imports`` a component that makes none of the requests itself but
+        imports a module that does. Such a component may never trigger them (a shared API module imported
+        for another operation, or through a barrel file), so ``routes_from_direct_calls`` lists the routes
+        reached from the components that make a request in their own file."""
+        ids = {call["id"] for call in calls}
+        owners, direct = [], []
+        for component in self.components:
+            own = bool(ids & set(component.get("http_calls") or []))
+            if own or ids & set(component.get("via_imports") or []):
+                owners.append(component["id"])
+                if own:
+                    direct.append(component["id"])
+        return {
+            "calls": [{"file": call["file"], "line": call["line"], "symbol": call.get("symbol") or "",
+                       "request": f"{call['method']} {call['url']}"} for call in calls],
+            "components": [{"id": owner, "name": self.by_id[owner]["name"], "file": self.by_id[owner]["file"],
+                            **({} if owner in direct else {"through_imports": True})} for owner in owners],
+            "routes": sorted(self._routes(owners)),
+            "routes_from_direct_calls": sorted(self._routes(direct)),
+        }
+
+
+def calls_of_operation(ui_map: dict[str, Any], model: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    """The requests in a UI map that the contract maps to operation ``key`` (\"GET /orders/{id}\")."""
+    calls = ui_map.get("http_calls") or []
+    matched, _prefix = match_calls(ContractIndex(model), calls)
+    return [call for call in calls if (matched.get(call["id"]) or (None, None))[1] == key]
+
+
+def operation_key(model: dict[str, Any], method: Any, path: Any) -> str | None:
+    """The contract's key for ``method`` and ``path``. ``path`` may be the template or a concrete path
+    (\"/orders/42\"), with or without the contract's base path."""
+    if not isinstance(method, str) or not isinstance(path, str) or not path.strip():
+        return None
+    method, path = method.strip().upper(), path.strip()
+    key = f"{method} {path}"
+    if key in model["operations"]:
+        return key
+    index = ContractIndex(model)
+    template = index.match(path)
+    return index.paths[template].get(method) if template is not None else None
+
+
+def operation_with_schemas(model: dict[str, Any], key: str, max_schemas: int = 25) -> dict[str, Any]:
+    """One operation, with every schema it reaches (nearest first, at most ``max_schemas``)."""
+    operation = model["operations"][key]
+    order: list[str] = []
+    seen: set[str] = set()
+    found: set[str] = set()
+    _schema_refs(operation, found)
+    pending = sorted(found)
+    while pending and len(order) < max_schemas:
+        name = pending.pop(0)
+        if name in seen or name not in model["schemas"]:
+            continue
+        seen.add(name)
+        order.append(name)
+        nested: set[str] = set()
+        _schema_refs(model["schemas"][name], nested)
+        pending.extend(sorted(nested - seen))
+    reachable = _referenced_schemas(operation, model["schemas"])
+    return {"operation": key, **operation, "schemas": {name: model["schemas"][name] for name in order},
+            "schemas_left_out": sorted(reachable - set(order))}
+
+
 def impact_report(ui_map: dict[str, Any], old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
     """What changing the contract from ``old`` to ``new`` touches in a consumer project."""
     changes = diff_models(old, new)
@@ -524,39 +615,16 @@ def impact_report(ui_map: dict[str, Any], old: dict[str, Any], new: dict[str, An
         if key:
             calls_by_operation.setdefault(key, []).append(call)
 
-    components = ui_map.get("components") or []
-    by_id = {component["id"]: component for component in components}
-    parents: dict[str, list[str]] = {}
-    for component in components:
-        for child in component["uses"]:
-            parents.setdefault(child, []).append(component["id"])
-    routes_by_component: dict[str, list[str]] = {}
-    for route in ui_map.get("routes") or []:
-        if route.get("component_id"):
-            routes_by_component.setdefault(route["component_id"], []).append(route["path"])
-
+    reach = Reach(ui_map)
     affected_components: set[str] = set()
     affected_routes: set[str] = set()
     result = []
     for key, entry in sorted(entries.items()):
         sites = calls_by_operation.get(key, [])
-        ids = {call["id"] for call in sites}
-        owners = [c["id"] for c in components if ids & (set(c["http_calls"]) | set(c["via_imports"]))]
-        # Everything that renders an owner, up to the routes.
-        reached, pending = set(owners), list(owners)
-        while pending:
-            for parent in parents.get(pending.pop(), []):
-                if parent not in reached:
-                    reached.add(parent)
-                    pending.append(parent)
-        routes = sorted({path for component_id in reached for path in routes_by_component.get(component_id, [])})
-        affected_components |= set(owners)
-        affected_routes |= set(routes)
-        result.append({**entry,
-                       "calls": [{"file": call["file"], "line": call["line"], "symbol": call.get("symbol") or "",
-                                  "request": f"{call['method']} {call['url']}"} for call in sites],
-                       "components": [{"id": owner, "name": by_id[owner]["name"], "file": by_id[owner]["file"]} for owner in owners],
-                       "routes": routes})
+        found = reach.of(sites)
+        affected_components |= {component["id"] for component in found["components"]}
+        affected_routes |= set(found["routes"])
+        result.append({**entry, **found})
     result.sort(key=lambda entry: (not entry["calls"], {"removed": 0, "changed": 1, "schema": 2}[entry["change"]], entry["operation"]))
     return {
         "checker_version": CHECKER_VERSION,
