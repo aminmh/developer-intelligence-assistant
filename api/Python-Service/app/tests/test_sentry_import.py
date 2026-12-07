@@ -216,7 +216,7 @@ def test_summary_normalizes_messages():
 def test_summary_keeps_only_the_listed_fields_and_innermost_in_app_frames():
     summary = summarize(ISSUE, _event())
     assert set(summary) == {"issue_id", "exception_type", "normalized_message", "frames", "count", "first_seen",
-                            "last_seen", "permalink", "release", "release_commit", "environment", "substatus", "issue_type", "duration_ms"}
+                            "last_seen", "permalink", "release", "release_commit", "environment", "substatus", "issue_type", "duration_ms", "transaction"}
     assert summary["exception_type"] == "App\\Exceptions\\CardDeclined"
     assert [f["function"] for f in summary["frames"]] == ["App\\Services\\PaymentService::charge",
                                                           "App\\Http\\Controllers\\OrderController::store"]
@@ -524,3 +524,47 @@ def test_slow_query_issue_keeps_its_longest_offending_span(tmp_path):
     store.upsert("pizza", {**summary, "frames": []}, None, False)
     row = store.issues("pizza")[0]
     assert row["duration_ms"] == 1500 and row["issue_type"] == "performance_slow_db_query"
+
+
+def test_slow_query_issue_leads_to_the_handler_of_its_request(tmp_path):
+    from telemetry.sentry.errors import transaction_name
+    from telemetry.sentry.spans import HandlerIndex
+    from telemetry.sentry.store import SentryIssueStore
+    from telemetry.sentry.sync import handler_for_transaction
+
+    event = {**_event(), "occurrence": {"evidenceData": {"transactionName": "GET /api/orders/{id}?page=2"}}}
+    assert transaction_name(event) == "GET /api/orders/{id}"
+    assert transaction_name({**_event(), "tags": [{"key": "transaction", "value": "App\\Controller\\Orders::list"}]}) == "App\\Controller\\Orders::list"
+    assert transaction_name(_event()) is None
+    handlers = HandlerIndex([{"action": "App\\Controller\\OrderController::show", "method": "GET", "path": "/api/orders/{id}"},
+                             {"action": "App\\Controller\\OrderController::create", "method": "POST", "path": "/api/orders"}])
+    show = handler_for_transaction(handlers, "GET /api/orders/{id}")
+    assert show and show.endswith("OrderController::show")
+    assert handler_for_transaction(handlers, "/api/orders") == handler_for_transaction(handlers, "POST /api/orders")  # no method named
+    assert handler_for_transaction(handlers, "App\\Controller\\OrderController::show").endswith("OrderController::show")
+    assert handler_for_transaction(handlers, "app_orders") is None
+    assert handler_for_transaction(handlers, "GET /nothing") is None
+    store = SentryIssueStore(tmp_path / "s.sqlite")
+    summary = {**summarize(ISSUE, event), "handler_symbol_id": show}
+    store.upsert("pizza", {**summary, "frames": []}, None, False)
+    row = store.issues("pizza")[0]
+    assert row["request_name"] == "GET /api/orders/{id}" and row["handler_symbol_id"] == show
+
+
+def test_symfony_default_route_names_lead_to_their_handler():
+    from telemetry.sentry.spans import HandlerIndex
+    from telemetry.sentry.sync import handler_for_transaction
+
+    routes = [
+        {"method": "GET", "path": "/api/tenant/session-clients", "action": "SessionClientController::index",
+         "file": "src/Controller/Tenant/SessionClientController.php", "line": 40},
+        {"method": "GET", "path": "/api/client/session-clients", "action": "SessionClientController::index",
+         "file": "src/Controller/Client/SessionClientController.php", "line": 67},
+    ]
+    handlers = HandlerIndex(routes)
+    tenant = "App\\Controller\\Tenant\\SessionClientController::index"
+    assert handler_for_transaction(handlers, "GET app_tenant_session_client_index") == tenant
+    assert handler_for_transaction(handlers, "app_tenant_session_client_index") == tenant
+    assert handler_for_transaction(handlers, "app_client_session_client_index").startswith("App\\Controller\\Client\\")
+    assert handler_for_transaction(handlers, "app_unknown_route") is None
+    assert handler_for_transaction(handlers, "app:remove-temporary-session-clients") is None

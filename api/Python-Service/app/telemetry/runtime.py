@@ -1056,6 +1056,22 @@ def snapshot_definitions(project_id: str, commit_sha: str) -> list[dict]:
     return result
 
 
+def snapshot_symbol_definitions(project_id: str, commit_sha: str, symbol_ids: list[str]) -> list[dict]:
+    """The definitions of just ``symbol_ids`` in the immutable Symbol snapshot, by indexed lookup.
+
+    A request needing one handler should not read every definition of the revision (``snapshot_definitions``).
+    """
+    from inspection.service import InspectionService
+    from telemetry.snapshot import storage_id
+
+    collection = "sym_snapshot_" + storage_id(project_id, commit_sha, "")
+    service = InspectionService()
+    found: list[dict] = []
+    for symbol_id in symbol_ids[:20]:
+        found.extend(row for row in service.resolve_symbol(collection, symbol_id) if row.get("symbol_id") == symbol_id)
+    return found
+
+
 def _project_runtime(project_id: str, snapshot: dict, registry) -> dict:
     commit_sha = snapshot.get("commit_sha")
     revision_id = snapshot.get("revision_id")

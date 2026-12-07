@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Sentry as a runtime evidence source for one project: connection, sync status and imported issues.
 // Contract: .archcore/runtime-telemetry/sentry-runtime-evidence.spec.md
-import { AlertTriangle, Bug, Check, ExternalLink, ListFilter, RefreshCw, Trash2, X } from 'lucide-vue-next';
+import { AlertTriangle, Bug, Check, ChevronDown, ExternalLink, ListFilter, RefreshCw, Trash2, X } from 'lucide-vue-next';
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { makeRequest } from '../../ui/makeRequest';
 import { CATEGORIES, categoryLabel, categoryOf, formatDuration, type CategoryId } from './sentryCategories';
@@ -15,7 +15,9 @@ type Issue = {
   issue_id: string; exception_type: string; normalized_message: string; frames: Frame[]; symbol_id: string | null;
   count: number; last_seen: string | null; permalink: string | null; release: string | null; release_unmatched: boolean;
   environment: string | null; issue_type?: string | null; duration_ms?: number | null;
+  request_name?: string | null; handler_symbol_id?: string | null;
 };
+type Source = { symbol_id: string; file: string; line: number; source: string };
 type Run = { id: string; status: string; detail?: string | null; error?: string | null; error_code?: string | null;
   created_at: string; finished_at?: string | null; trigger: string };
 
@@ -137,6 +139,8 @@ const filterOpen = ref(false);
 const pickedCategories = ref<Set<CategoryId>>(new Set());
 const pickedRules = ref<Set<string>>(new Set());
 const PAGE = 50;
+// The section starts folded; its header still says whether Sentry is connected and when it last synced.
+const open = ref(false);
 const shownCount = ref(PAGE);
 
 const categoryCounts = computed(() => {
@@ -144,11 +148,15 @@ const categoryCounts = computed(() => {
   for (const issue of issues.value) counts.set(categoryOf(issue), (counts.get(categoryOf(issue)) ?? 0) + 1);
   return counts;
 });
+/** Slow queries and N+1 queries are performance issues: they have their own category filters, and the rule filters,
+ * which cover errors, never include them. */
+const isPerformance = (issue: Issue) => ['slow-query', 'n-plus-one'].includes(categoryOf(issue));
+const ruleOf = (issue: Issue) => (isPerformance(issue) ? null : ruleOfIssue.value[issue.issue_id] ?? NO_RULE);
 const ruleCounts = computed(() => {
   const counts = new Map<string, number>();
   for (const issue of issues.value) {
-    const key = ruleOfIssue.value[issue.issue_id] ?? NO_RULE;
-    counts.set(key, (counts.get(key) ?? 0) + 1);
+    const key = ruleOf(issue);
+    if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   return counts;
 });
@@ -158,9 +166,13 @@ const hasDurations = computed(() => issues.value.some((issue) => issue.duration_
 const activeFilters = computed(() => pickedCategories.value.size + pickedRules.value.size);
 
 const visibleIssues = computed(() => {
-  const list = issues.value.filter((issue) =>
-    (!pickedCategories.value.size || pickedCategories.value.has(categoryOf(issue)))
-    && (!pickedRules.value.size || pickedRules.value.has(ruleOfIssue.value[issue.issue_id] ?? NO_RULE)));
+  // Every chosen filter adds its issues: an issue shows when it matches any of them. No filter shows all.
+  const picked = pickedCategories.value.size + pickedRules.value.size;
+  const list = issues.value.filter((issue) => {
+    if (!picked) return true;
+    const rule = ruleOf(issue);
+    return pickedCategories.value.has(categoryOf(issue)) || (rule !== null && pickedRules.value.has(rule));
+  });
   const time = (issue: Issue) => (issue.last_seen ? Date.parse(issue.last_seen) : 0);
   // The slowest first; issues with no recorded duration follow, newest first.
   if (sortKey.value === 'slowest') return list.sort((a, b) => (b.duration_ms ?? -1) - (a.duration_ms ?? -1) || time(b) - time(a));
@@ -185,6 +197,18 @@ const toggle = (id: string) => {
   expanded.value = next;
 };
 
+// A slow query has no stack frames; its code is the handler of the request it ran in.
+const handlerOf = (issue: Issue) => (issue.symbol_id ? null : issue.handler_symbol_id ?? null);
+const sources = ref<Record<string, { loading?: boolean; error?: string; data?: Source }>>({});
+const showCode = async (issue: Issue) => {
+  const id = issue.issue_id;
+  if (sources.value[id]?.data) { const { [id]: _drop, ...rest } = sources.value; sources.value = rest; return; }
+  sources.value = { ...sources.value, [id]: { loading: true } };
+  const response = await makeRequest(`${base.value}/sentry/issues/${encodeURIComponent(id)}/source`).catch(() => null);
+  sources.value = { ...sources.value, [id]: response?.ok
+    ? { data: await response.json() as Source }
+    : { error: response ? await detailOf(response, 'The source is unavailable.') : 'The source is unavailable.' } };
+};
 const thrownAt = (issue: Issue) => issue.symbol_id
   || (issue.frames[0] ? `${issue.frames[0].path}:${issue.frames[0].line ?? '?'} (unresolved)` : 'no in-app frame');
 const when = (value?: string | null) => value ? new Date(value).toLocaleString() : '—';
@@ -203,12 +227,18 @@ onUnmounted(() => window.clearTimeout(pollTimer));
 <template>
   <section class="rt-card" aria-labelledby="rt-sentry-title">
     <div class="rt-sec-head">
-      <h2 id="rt-sentry-title" class="rt-sec-title"><Bug aria-hidden="true" />Sentry</h2>
+      <h2 id="rt-sentry-title" class="rt-sec-title">
+        <button type="button" class="sn-toggle" :aria-expanded="open" aria-controls="sn-body" @click="open = !open">
+          <ChevronDown class="sn-chevron" :data-open="open" aria-hidden="true" /><Bug aria-hidden="true" />Sentry
+        </button>
+      </h2>
       <span v-if="connection" class="rt-tag" :data-tone="tokenSaved ? 'ok' : 'warn'">
         <Check v-if="tokenSaved" aria-hidden="true" /><AlertTriangle v-else aria-hidden="true" />
         {{ connection.organization }}/{{ connection.sentry_project }}
       </span>
+      <span v-if="!open" class="rt-hint rt-m0 sn-peek">{{ connection ? `${issues.length.toLocaleString()} issues · ${runLabel}` : 'Not connected' }}</span>
     </div>
+    <div id="sn-body" class="sn-collapse" :data-open="open"><div class="sn-collapse-inner" :inert="!open">
     <p class="rt-hint sn-sub">Errors this project reports to Sentry, linked to code. Syncs every 10 minutes.</p>
 
     <p v-if="error" class="rt-note" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span>{{ error }}</span></p>
@@ -267,7 +297,7 @@ onUnmounted(() => window.clearTimeout(pollTimer));
             :aria-pressed="pickedCategories.has(category.id)" @click="toggleCategory(category.id)">{{ category.label }} <span>{{ categoryCounts.get(category.id) }}</span></button>
         </fieldset>
         <fieldset v-if="ruleOptions.length">
-          <legend>Check-in rule</legend>
+          <legend>Check-in rule (errors)</legend>
           <button v-for="rule in ruleOptions" :key="rule.id" type="button" class="sn-chip"
             :aria-pressed="pickedRules.has(rule.id)" @click="toggleRule(rule.id)">{{ rule.name }} <span>{{ ruleCounts.get(rule.id) ?? 0 }}</span></button>
         </fieldset>
@@ -276,30 +306,45 @@ onUnmounted(() => window.clearTimeout(pollTimer));
       <p v-if="!visibleIssues.length" class="rt-hint">No issues match these filters.</p>
       <div v-else class="sn-table-wrap">
         <table class="sn-table">
-          <thead><tr><th scope="col" class="sn-error">Error</th><th scope="col" class="sn-mid">Thrown at</th><th v-if="hasDurations" scope="col" class="sn-mid sn-num">Duration</th><th scope="col" class="sn-mid sn-num">Events</th><th scope="col" class="sn-mid">Last seen</th><th scope="col" class="sn-mid"><span class="sr-only">Sentry link</span></th></tr></thead>
+          <thead><tr><th scope="col" class="sn-error">Error</th><th scope="col" class="sn-mid sn-col-sym">Thrown at</th><th v-if="hasDurations" scope="col" class="sn-mid sn-num sn-col-dur">Duration</th><th scope="col" class="sn-mid sn-num sn-col-ev">Events</th><th scope="col" class="sn-mid sn-col-seen">Last seen</th><th scope="col" class="sn-mid sn-col-link"><span class="sr-only">Sentry link</span></th></tr></thead>
           <tbody>
-            <tr v-for="issue in pageIssues" :key="issue.issue_id">
+            <template v-for="issue in pageIssues" :key="issue.issue_id">
+            <tr :data-code-open="!!sources[issue.issue_id]?.data">
               <td class="sn-error">
-                <b class="rt-mono">{{ issue.exception_type }}</b>
                 <span class="rt-tag sn-cat">{{ categoryLabel(categoryOf(issue)) }}</span>
+                <b class="rt-mono">{{ issue.exception_type }}</b>
                 <p class="sn-msg" :data-open="expanded.has(issue.issue_id)">{{ expanded.has(issue.issue_id) ? issue.normalized_message : flat(issue.normalized_message) }}</p>
                 <div class="sn-row-actions">
                   <button v-if="isLong(issue)" type="button" class="rt-link sn-more" :aria-expanded="expanded.has(issue.issue_id)" @click="toggle(issue.issue_id)">{{ expanded.has(issue.issue_id) ? 'Show less' : 'Show more' }}</button>
-                  <span v-if="issue.release_unmatched" class="rt-tag" data-tone="warn" title="The release names no indexed revision; frames were matched against the latest one.">release not indexed</span>
+                  <button v-if="issue.symbol_id || issue.handler_symbol_id" type="button" class="rt-link sn-more" :aria-expanded="!!sources[issue.issue_id]?.data" :disabled="sources[issue.issue_id]?.loading" @click="showCode(issue)">{{ sources[issue.issue_id]?.loading ? 'Loading code…' : sources[issue.issue_id]?.data ? 'Hide code' : 'Show code' }}</button>
                 </div>
               </td>
-              <td class="rt-mono sn-sym sn-mid" :data-unresolved="!issue.symbol_id">{{ thrownAt(issue) }}</td>
+              <td class="rt-mono sn-sym sn-mid" :data-unresolved="!issue.symbol_id && !handlerOf(issue)">
+                <template v-if="handlerOf(issue)"><span class="sn-handler">Runs in {{ handlerOf(issue) }}</span></template>
+                <template v-else>{{ thrownAt(issue) }}</template>
+              </td>
               <td v-if="hasDurations" class="sn-mid sn-num">{{ issue.duration_ms != null ? formatDuration(issue.duration_ms) : '—' }}</td>
               <td class="sn-mid sn-num">{{ issue.count.toLocaleString() }}</td>
               <td class="sn-mid sn-when">{{ when(issue.last_seen) }}</td>
               <td class="sn-mid"><a v-if="issue.permalink" class="rt-link" :href="issue.permalink" target="_blank" rel="noopener noreferrer" :aria-label="`Open ${issue.exception_type} in Sentry`"><ExternalLink aria-hidden="true" /></a></td>
             </tr>
+            <tr v-if="sources[issue.issue_id]?.data || sources[issue.issue_id]?.error" class="sn-code-row">
+              <td :colspan="hasDurations ? 6 : 5">
+                <p v-if="sources[issue.issue_id]?.error" class="rt-hint" role="alert">{{ sources[issue.issue_id]?.error }}</p>
+                <div v-if="sources[issue.issue_id]?.data" class="sn-code">
+                  <p class="rt-mono sn-code-file">{{ sources[issue.issue_id]!.data!.file }}:{{ sources[issue.issue_id]!.data!.line }}<template v-if="handlerOf(issue)"> · request handler</template></p>
+                  <pre class="rt-mono">{{ sources[issue.issue_id]!.data!.source }}</pre>
+                </div>
+              </td>
+            </tr>
+            </template>
           </tbody>
         </table>
       </div>
       <button v-if="visibleIssues.length > shownCount" type="button" class="rt-btn rt-btn-sm sn-page" @click="shownCount += PAGE">Show {{ Math.min(PAGE, visibleIssues.length - shownCount) }} more ({{ visibleIssues.length - shownCount }} left)</button>
       </template>
     </template>
+    </div></div>
   </section>
 </template>
 
@@ -309,7 +354,7 @@ onUnmounted(() => window.clearTimeout(pollTimer));
 .sn-form input { min-width: 0; padding: .45rem .6rem; border: 1px solid var(--shell-line); border-radius: .5rem; background: transparent; color: inherit; font: inherit; font-weight: 400; }
 .sn-wide { grid-column: 1 / -1; }
 .sn-table-wrap { margin-top: .75rem; overflow-x: auto; }
-.sn-table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+.sn-table { width: 100%; min-width: 58rem; table-layout: fixed; border-collapse: collapse; font-size: .82rem; }
 .sn-table th { text-align: left; font-weight: 600; padding: .4rem .5rem; border-bottom: 1px solid var(--shell-line); }
 .sn-table td { vertical-align: top; padding: .5rem; border-bottom: 1px solid var(--shell-line); }
 .sn-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-top: .75rem; }
@@ -324,22 +369,44 @@ onUnmounted(() => window.clearTimeout(pollTimer));
 .sn-chip[aria-pressed="true"] { border-color: transparent; background: var(--shell-grad); color: #0b0f1e; font-weight: 600; }
 .sn-chip[aria-pressed="true"] span { opacity: .8; }
 .sn-clear { justify-self: start; display: inline-flex; align-items: center; gap: .25rem; padding: 0; background: none; border: 0; font: inherit; font-size: .78rem; cursor: pointer; }
-.sn-cat { margin-left: .4rem; }
+.sn-cat { display: block; width: fit-content; margin: 0 0 .35rem; }
 .sn-page { margin-top: .6rem; }
+.sn-toggle { display: inline-flex; align-items: center; gap: .5rem; padding: 0; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
+.sn-toggle:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: .3rem; }
+.sn-chevron { width: 1rem; height: 1rem; transform: rotate(-90deg); transition: transform 260ms cubic-bezier(.2, .8, .2, 1); }
+.sn-chevron[data-open="true"] { transform: rotate(0); }
+.sn-peek { margin-left: auto; }
+/* Folded by default: the body's row grows from 0 to its content height. */
+.sn-collapse { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 320ms cubic-bezier(.2, .8, .2, 1), opacity 200ms ease; }
+.sn-collapse[data-open="true"] { grid-template-rows: 1fr; opacity: 1; }
+.sn-collapse-inner { min-height: 0; overflow: hidden; }
+@media (prefers-reduced-motion: reduce) { .sn-collapse, .sn-chevron { transition: none; } }
 .sn-sub { margin: .15rem 0 0; }
 .sn-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; margin-top: .75rem; padding: .5rem .75rem; border: 1px solid var(--shell-line); border-radius: .75rem; }
 .sn-status { font-size: .8rem; opacity: .85; }
 .sn-actions { margin: 0; }
-.sn-table .sn-error { text-align: left; width: 40%; }
-.sn-table .sn-mid { text-align: center; vertical-align: middle; }
-.sn-table td { vertical-align: middle; }
+.sn-table .sn-error { text-align: left; }
+.sn-table .sn-col-sym { width: 17rem; }
+.sn-table .sn-col-dur { width: 5.5rem; }
+.sn-table .sn-col-ev { width: 5rem; }
+.sn-table .sn-col-seen { width: 11.5rem; }
+.sn-table .sn-col-link { width: 3rem; }
+.sn-table .sn-mid { text-align: center; }
+.sn-table td { vertical-align: top; }
 .sn-msg { margin: .2rem 0; overflow-wrap: anywhere; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .sn-msg[data-open="true"] { display: block; white-space: pre-wrap; max-height: 24rem; overflow: auto; }
 .sn-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .sn-more { padding: 0; background: none; border: 0; font: inherit; font-size: .78rem; cursor: pointer; }
 .sn-when { white-space: nowrap; }
-.sn-sym { overflow-wrap: anywhere; max-width: 18rem; font-size: .76rem; }
+.sn-sym { overflow-wrap: anywhere; font-size: .76rem; text-align: left; }
 .sn-sym[data-unresolved="true"] { opacity: .7; }
+.sn-handler { opacity: .85; }
+.sn-table tr[data-code-open="true"] td { border-bottom: 0; }
+.sn-table .sn-code-row td { padding-top: 0; }
+.sn-code { min-width: 0; }
+.sn-code-file { font-size: .74rem; opacity: .8; margin: 0 0 .25rem; }
+.sn-code pre { margin: 0; padding: .6rem .75rem; max-height: 30rem; overflow: auto; font-size: .74rem; line-height: 1.5;
+  border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: .5rem; }
 .sn-num { font-variant-numeric: tabular-nums; }
 .sn-table svg { width: 1rem; height: 1rem; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

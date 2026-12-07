@@ -30,7 +30,9 @@ def _frames(issue: dict[str, Any]) -> list[dict[str, Any]]:
 
 def gather_sources(project_id: str, issue: dict[str, Any], *, registry: Any,
                    definitions_loader: Callable[[str, str], list[dict[str, Any]]],
-                   archive_loader: Callable[[str], bytes]) -> tuple[dict[str, dict[str, Any]], bool]:
+                   archive_loader: Callable[[str], bytes],
+                   symbol_loader: Callable[[str, str, list[str]], list[dict[str, Any]]] | None = None,
+                   ) -> tuple[dict[str, dict[str, Any]], bool]:
     """Redacted source windows of the issue's frame symbols, keyed by symbol id, and whether source was available.
 
     Any failure leaves the analysis to the summary alone (spec F4).
@@ -45,10 +47,16 @@ def gather_sources(project_id: str, issue: dict[str, Any], *, registry: Any,
     try:
         row = registry.get_by_revision_id(project_id, revision_id)
         reference = runtime_reference(project_id, row) if row else None
-        if not row or not reference or not row.get("archive_key"):
+        # A revision row does not carry its archive key; the registry holds it per commit.
+        archive_key = (row or {}).get("archive_key") or (
+            registry.archive_key(project_id, row["commit_sha"]) if row and row.get("commit_sha") else None)
+        if not row or not reference or not archive_key:
             return {}, False
-        definitions = _definition_map(definitions_loader(project_id, reference))
-        sources = _source_context(archive_loader(row["archive_key"]), definitions, symbol_ids)
+        # Looking up the few symbols asked for is one indexed query each; listing every definition of the revision
+        # pages through the whole graph and takes seconds.
+        found = symbol_loader(project_id, reference, symbol_ids) if symbol_loader else None
+        definitions = _definition_map(found if found else definitions_loader(project_id, reference))
+        sources = _source_context(archive_loader(archive_key), definitions, symbol_ids)
     except Exception:  # noqa: BLE001 — F4: the summary alone still supports a hypothesis
         logger.warning("checkin_root_cause_source_unavailable project=%s revision=%s", project_id, revision_id, exc_info=True)
         return {}, False

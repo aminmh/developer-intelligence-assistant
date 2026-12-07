@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { parse, compileScript } from '@vue/compiler-sfc';
 import { transformSync } from 'esbuild';
-import { nextTick, reactive } from 'vue';
+import { nextTick, reactive, ref } from 'vue';
 import { runtimeSchemaNavigation, runtimeSchemaOperation, saveRuntimeSchema } from '../src/utils/runtimeSchema';
 import type { RuntimeSchemaSource } from '../src/types';
 
@@ -73,6 +73,7 @@ function loaderHarness(save: (...args: any[]) => Promise<any>, accepts = true, o
   const calls: string[] = [];
   const adopted: any[] = [];
   const helperCalls: any[] = [];
+  const toasts: string[] = [];
   const popup = { close: () => calls.push('close'), closed: false };
   let popupBlocked = false;
   const module = { exports: {} as any };
@@ -81,6 +82,11 @@ function loaderHarness(save: (...args: any[]) => Promise<any>, accepts = true, o
     window: { location: { search: '?project_id=pizza&environment=production' }, open: (url: string) => { assert.equal(url, 'about:blank'); calls.push('reserve'); return popupBlocked ? null : popup; } },
     require: (name: string) => {
       if (name === '../../ui/makeRequest') return { makeRequest: async () => { calls.push('sources'); return reply({ sources: options.sources || [source] }); } };
+      // Toasts are a browser-side notification store; record them so the tests do not need the real one.
+      if (name === '../../composables/useToasts') {
+        const record = (kind: string) => (text: string) => { calls.push(`toast:${kind}`); toasts.push(text); };
+        return { toast: { error: record('error'), info: record('info'), success: record('success') }, toastMessage: () => ref('') };
+      }
       if (name === '../../utils/runtimeSchema') return {
         saveRuntimeSchema: (...args: any[]) => { calls.push('extract'); return save(...args); },
         discoverRuntimeSchema: async (_request: unknown, scope: any) => {
@@ -96,7 +102,7 @@ function loaderHarness(save: (...args: any[]) => Promise<any>, accepts = true, o
   const props = reactive({ projectId: 'pizza', canLoad: () => true, acceptDraft: (...args: any[]) => { calls.push('adopt'); adopted.push(args); return accepts; } });
   const state = module.exports.default.setup(props, { expose: () => {} });
   const idle = async () => { for (let i = 0; i < 20 && state.busy.value; i++) await new Promise(resolve => setImmediate(resolve)); assert.equal(state.busy.value, ''); await nextTick(); };
-  return { state, props, calls, adopted, helperCalls, idle, blockPopup: () => { popupBlocked = true; } };
+  return { state, props, calls, adopted, helperCalls, toasts, idle, blockPopup: () => { popupBlocked = true; } };
 }
 
 test('discovery is manual and PostgreSQL database changes require new schema discovery', async () => {
@@ -140,7 +146,7 @@ test('no verified database directs the user to include its container in Runtime 
   await h.state.findContainers();
   assert.equal(h.state.databaseGroups.value.length, 0);
   assert.equal(h.state.unverifiedSources.value.length, 1);
-  assert.match(h.state.message.value, /database container must be included in Runtime setup/);
+  assert.match(h.toasts.at(-1) ?? '', /database container must be included in Runtime setup/);
 });
 
 test('discovery results are discarded if project selection changes during verification', async () => {
@@ -191,7 +197,7 @@ test('extraction or import failure preserves the current draft and enables retry
   const h = loaderHarness(async () => { if (++attempt === 1) throw new Error('Receipt expired; retry.'); return { id: 'saved' }; });
   await h.state.findContainers(); await nextTick(); await h.state.discover();
   h.state.loadSchema(); await h.idle();
-  assert.match(h.state.error.value, /Receipt expired/);
+  assert.match(h.toasts.at(-1) ?? '', /Receipt expired/);
   assert.deepEqual(h.adopted, []);
   assert.equal(h.state.savedDraft.value, null);
   h.state.loadSchema(); await h.idle();

@@ -108,12 +108,13 @@ def _issue(project_id: str, issue_id: str) -> dict[str, Any] | None:
 
 
 def _analysis_deps() -> dict[str, Any]:
-    from index.storage import get_storage
+    from index.storage import storage
     from telemetry.registry import default_registry
-    from telemetry.runtime import snapshot_definitions
+    from telemetry.runtime import snapshot_definitions, snapshot_symbol_definitions
 
     return {"registry": default_registry(), "definitions_loader": snapshot_definitions,
-            "archive_loader": get_storage().get_snapshot_archive}
+            "symbol_loader": snapshot_symbol_definitions,
+            "archive_loader": storage.get_snapshot_archive}
 
 
 def _labelled(analysis: dict[str, Any] | None) -> dict[str, Any] | None:

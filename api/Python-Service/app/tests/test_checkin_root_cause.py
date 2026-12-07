@@ -40,6 +40,10 @@ class Registry:
     def get_by_revision_id(self, project_id, revision_id):
         return self.row if revision_id == REVISION else None
 
+    def archive_key(self, project_id, commit_sha):
+        """The real registry keeps the archive key per commit; a revision row does not carry it."""
+        return ARCHIVE_KEY if self.row and commit_sha == self.row["commit_sha"] else None
+
 
 def _archive() -> bytes:
     buffer = BytesIO()
@@ -48,13 +52,14 @@ def _archive() -> bytes:
     return buffer.getvalue()
 
 
-ROW = {"revision_id": REVISION, "commit_sha": "a" * 40, "archive_key": "snapshots/pizza/a.zip"}
+ARCHIVE_KEY = "snapshots/pizza/a.zip"
+ROW = {"revision_id": REVISION, "commit_sha": "a" * 40}
 DEFINITIONS = [{"symbol_id": SYMBOL, "fqn": SYMBOL, "file": "app/Services/PaymentService.php", "line": 4, "end_line": 7}]
 
 
 def _sources(**overrides):
     options = {"registry": Registry(ROW), "definitions_loader": lambda _p, _ref: DEFINITIONS,
-               "archive_loader": lambda key: _archive() if key == ROW["archive_key"] else b""}
+               "archive_loader": lambda key: _archive() if key == ARCHIVE_KEY else b""}
     options.update(overrides)
     return gather_sources("pizza", ISSUE, **options)
 
@@ -126,3 +131,23 @@ def test_analyze_calls_only_the_remote_model_and_rejects_empty_answers():
     for content in ("not json", json.dumps({"root_cause": "", "suggested_fix": ""}), json.dumps([1])):
         with pytest.raises(RootCauseError):
             analyze(ISSUE, {}, model_call=lambda *_a, **_k: (content, "m", "remote"))
+
+
+def test_a_symbol_lookup_replaces_listing_every_definition():
+    def listing(_project, _ref):
+        raise AssertionError("listing every definition of the revision is the slow path")
+
+    looked_up = []
+
+    def lookup(_project, _ref, symbol_ids):
+        looked_up.append(symbol_ids)
+        return DEFINITIONS
+
+    sources, available = _sources(definitions_loader=listing, symbol_loader=lookup)
+    assert available is True and list(sources) == [SYMBOL]
+    assert looked_up == [[SYMBOL]]
+
+
+def test_the_full_listing_is_the_fallback_when_the_lookup_finds_nothing():
+    sources, available = _sources(symbol_loader=lambda *_args: [])
+    assert available is True and list(sources) == [SYMBOL]

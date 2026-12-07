@@ -52,6 +52,28 @@ def _path_key(path: Any) -> str:
     return re.sub(r"\{[^}/]+\}", "{}", text.lower())
 
 
+def _snake(text: str) -> str:
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", text).lower()
+
+
+def _default_route_name(route: dict[str, Any]) -> tuple[str, str] | None:
+    """(route name, handler symbol) for an attribute route of ``src/Controller/**/XController.php``.
+
+    Symfony names a route without an explicit name after its class and method: ``App\\Controller\\Tenant\\SessionClientController``
+    ``::index`` becomes ``app_tenant_session_client_index``. The class is the PSR-4 guess ``src/`` → ``App\\``.
+    """
+    file = str(route.get("file") or "")
+    action = re.split(r"::|@", str(route.get("action") or ""))
+    if not (file.startswith("src/") and file.endswith("Controller.php") and len(action) == 2 and action[1]):
+        return None
+    parts = file[len("src/"):-len(".php")].split("/")
+    class_name = "App\\" + "\\".join(parts)
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:\\[A-Za-z_][A-Za-z0-9_]*)*", class_name) or not re.fullmatch(r"\w+", action[1]):
+        return None
+    words = ["app", *(_snake(part) for part in parts[:-1] if part != "Controller"), _snake(parts[-1][:-len("Controller")]), _snake(action[1])]
+    return "_".join(words), f"{class_name}::{action[1]}"
+
+
 class HandlerIndex:
     """Static routes of one revision: (method, route) or a controller action → handler symbol."""
 
@@ -59,12 +81,20 @@ class HandlerIndex:
         from telemetry.symbols import normalize
 
         self._by_route: dict[tuple[str, str], str] = {}
+        self._by_name: dict[str, str] = {}
         for route in routes:
+            default = _default_route_name(route)
+            if default:
+                self._by_name.setdefault(default[0], default[1])
             try:
                 symbol = normalize({"kind": "controller", "controller": route.get("action")})
             except (ValueError, TypeError, AttributeError):
                 continue
             self._by_route.setdefault((str(route.get("method") or "ANY").upper(), _path_key(route.get("path"))), symbol)
+
+    def named(self, route_name: str) -> str | None:
+        """The handler of a route by the name Symfony gives it when the route sets none (``app_tenant_orders_index``)."""
+        return self._by_name.get(route_name.strip())
 
     def handler(self, method: str, route: str, transaction: str = "") -> str | None:
         """The handler symbol id; a transaction named after its controller action names it directly."""
