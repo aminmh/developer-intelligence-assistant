@@ -7,6 +7,8 @@ services:
       ANALYZER_WORKER_TLS_KEY_FILE: /run/analyzer-tls/worker.key
       ANALYZER_WORKER_API_CA_FILE: /run/analyzer-tls/api-ca.crt
       ANALYZER_ALLOWED_SONAR_HOSTS: sonarqube
+      # Index-time language servers sharing the references queue (about 390 MiB each; this service has 4 GiB).
+      LSP_INDEX_PHP_SERVERS: "3"
     ports:
       - "${ANALYZER_WORKER_BIND:-192.168.1.107}:${ANALYZER_WORKER_PORT:-9443}:9443"
     volumes:

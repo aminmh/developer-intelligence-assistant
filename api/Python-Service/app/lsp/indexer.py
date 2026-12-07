@@ -29,6 +29,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -53,6 +54,9 @@ class IndexLimits:
     # A `references` request that exceeds request_timeout is retried after all others with this longer
     # timeout, while run time remains (spec clause 37a); 0 or not above request_timeout turns retries off.
     retry_timeout: float = 0.0
+    # Language-server processes sharing the references queue (spec clause 37b). A setting per host: 1 in the
+    # API container (8 GB budget), more where memory allows, such as the analyzer worker.
+    servers: int = 1
     run_timeout: float = 900.0
     prepare_timeout: float = 300.0
     max_files: int = 5000
@@ -71,6 +75,7 @@ class IndexLimits:
         return cls(
             request_timeout=num("request_timeout", cls.request_timeout),
             retry_timeout=num("retry_timeout", cls.retry_timeout),
+            servers=max(1, int(num("servers", cls.servers))),
             run_timeout=num("run_timeout", cls.run_timeout),
             prepare_timeout=num("prepare_timeout", cls.prepare_timeout),
             max_files=int(num("max_files", cls.max_files)),
@@ -104,6 +109,7 @@ class _Run:
         "unscoped": 0, "name_mismatch": 0, "short_timeouts": 0, "retried": 0, "retry_recovered": 0,
     })
     retry: List["_Symbol"] = field(default_factory=list)
+    lock: Any = field(default_factory=threading.Lock)
     lines: Dict[str, List[str]] = field(default_factory=dict)
 
     def token(self, relpath: str, rng: Dict[str, Any]) -> str:
@@ -332,7 +338,19 @@ def index_workspace(
         symbols, scopes = _collect_symbols(client, adapter, files, run)
         definitions = _limit_definitions(symbols, run)
         run.stats["symbols_s"], mark = round(time.monotonic() - mark, 2), time.monotonic()
-        references = _collect_references(client, definitions, scopes, run)
+        extra = _start_extra_servers(limits.servers - 1, adapter, server_argv, language_id, settings, root_path,
+                                     limits, client_factory) if limits.servers > 1 else []
+        run.stats["servers"] = 1 + len(extra)
+        run.stats["extra_servers_s"], mark = round(time.monotonic() - mark, 2), time.monotonic()
+        try:
+            references = _collect_references([client, *(c for c, _ in extra)], definitions, scopes, run)
+        finally:
+            for other, other_home in extra:
+                try:
+                    other.shutdown()
+                except Exception:
+                    pass
+                shutil.rmtree(other_home, ignore_errors=True)
         run.stats["references_s"], mark = round(time.monotonic() - mark, 2), time.monotonic()
         relations = _collect_implementations(client, definitions, run)
         run.stats["implementations_s"] = round(time.monotonic() - mark, 2)
@@ -433,17 +451,46 @@ class _OpenFile:
             self._uri = None
 
 
-def _collect_references(client: Any, definitions: List[_Symbol], scopes: Dict[str, List[_Symbol]],
+def _collect_references(clients: List[Any], definitions: List[_Symbol], scopes: Dict[str, List[_Symbol]],
                         run: _Run) -> List[Dict[str, Any]]:
+    """References for every definition, over one or more servers sharing one queue (clauses 37a-37b)."""
     references: Dict[Tuple, Dict[str, Any]] = {}
-    opened = _OpenFile(client, run.root)
-    try:
-        _reference_loop(client, definitions, scopes, run, references, opened)
-        _retry_loop(client, scopes, run, references, opened)
-    finally:
-        opened.close()
+    _reference_loop(clients, definitions, scopes, run, references)
+    _retry_loop(clients, scopes, run, references)
     return sorted(references.values(), key=lambda r: (r["file"], r["line"], r["scope"], r["to_fqn"] or "",
                                                        r["to_member"] or ""))
+
+
+def _drain(clients: List[Any], targets: List[_Symbol], run: _Run, handle: Any) -> None:
+    """Give each target to the next free server; ``handle`` returning ``stop`` ends the queue for all.
+
+    Every server keeps its own open document; the shared run state is updated under ``run.lock``.
+    """
+    queue = iter(targets)
+    taking, stop = threading.Lock(), threading.Event()
+
+    def work(client: Any) -> None:
+        opened = _OpenFile(client, run.root)
+        try:
+            while not stop.is_set():
+                with taking:
+                    target = next(queue, None)
+                if target is None:
+                    return
+                if handle(client, opened, target) == "stop":
+                    stop.set()
+        finally:
+            opened.close()
+
+    if len(clients) == 1:
+        work(clients[0])
+        return
+    threads = [threading.Thread(target=work, args=(client,), daemon=True, name=f"lsp-references-{n}")
+               for n, client in enumerate(clients)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
 
 
 def _retries_on(run: _Run) -> bool:
@@ -455,87 +502,137 @@ def _timed_out(run: _Run, target: _Symbol) -> None:
     run.stats.setdefault("timed_out", []).append(target.fqn)
 
 
-def _reference_loop(client: Any, definitions: List[_Symbol], scopes: Dict[str, List[_Symbol]], run: _Run,
-                    references: Dict[Tuple, Dict[str, Any]], opened: "_OpenFile") -> None:
+def _reference_loop(clients: List[Any], definitions: List[_Symbol], scopes: Dict[str, List[_Symbol]], run: _Run,
+                    references: Dict[Tuple, Dict[str, Any]]) -> None:
     """First pass: every definition with the short timeout. A slow one waits for the retry pass (clause 37a)."""
-    for target in definitions:
+    def handle(client: Any, opened: "_OpenFile", target: _Symbol) -> Optional[str]:
         if target.name in run.limits.skip_reference_names:
-            run.stats["skipped_by_name"] += 1
-            continue
+            with run.lock:
+                run.stats["skipped_by_name"] += 1
+            return None
         if run.out_of_time():
             run.limit("run_timeout")
-            break
+            return "stop"
         if len(references) >= run.limits.max_references:
             run.limit("max_references")
-            break
+            return "stop"
         outcome = _query_references(client, target, scopes, run, references, opened, run.limits.request_timeout)
-        if outcome == "timeout":
-            if _retries_on(run):
-                run.stats["short_timeouts"] += 1
-                run.retry.append(target)
-            else:
-                _timed_out(run, target)
-        elif outcome == "full":
-            break
+        with run.lock:
+            if outcome == "timeout":
+                if _retries_on(run):
+                    run.stats["short_timeouts"] += 1
+                    run.retry.append(target)
+                else:
+                    _timed_out(run, target)
+        return "stop" if outcome == "full" else None
+
+    _drain(clients, definitions, run, handle)
 
 
-def _retry_loop(client: Any, scopes: Dict[str, List[_Symbol]], run: _Run,
-                references: Dict[Tuple, Dict[str, Any]], opened: "_OpenFile") -> None:
+def _retry_loop(clients: List[Any], scopes: Dict[str, List[_Symbol]], run: _Run,
+                references: Dict[Tuple, Dict[str, Any]]) -> None:
     """Second pass: the definitions that timed out, once more with the long timeout, while time remains.
 
     They are often base-class and interface members, whose many callers make them slow and valuable.
     """
-    for index, target in enumerate(run.retry):
+    attempted: set = set()
+
+    def handle(client: Any, opened: "_OpenFile", target: _Symbol) -> Optional[str]:
         if run.out_of_time() or len(references) >= run.limits.max_references:
             run.limit("run_timeout" if run.out_of_time() else "max_references")
-            for left in run.retry[index:]:
-                _timed_out(run, left)
-            return
-        run.stats["retried"] += 1
+            return "stop"
+        with run.lock:
+            attempted.add(id(target))
+            run.stats["retried"] += 1
         outcome = _query_references(client, target, scopes, run, references, opened, run.limits.retry_timeout)
-        if outcome == "timeout":
+        with run.lock:
+            if outcome == "timeout":
+                _timed_out(run, target)
+            elif outcome == "ok":
+                run.stats["retry_recovered"] += 1
+        return "stop" if outcome == "full" else None
+
+    _drain(clients, list(run.retry), run, handle)
+    for target in run.retry:  # never retried: the run ended first
+        if id(target) not in attempted:
             _timed_out(run, target)
-        elif outcome == "ok":
-            run.stats["retry_recovered"] += 1
 
 
 def _query_references(client: Any, target: _Symbol, scopes: Dict[str, List[_Symbol]], run: _Run,
                       references: Dict[Tuple, Dict[str, Any]], opened: "_OpenFile", timeout: float) -> str:
-    """One `references` request turned into call edges: ``ok``, ``timeout``, ``error`` or ``full``."""
-    run.stats["reference_requests"] += 1
+    """One `references` request turned into call edges: ``ok``, ``timeout``, ``error`` or ``full``.
+
+    The request runs outside the lock so servers work in parallel; turning locations into edges runs under it.
+    """
+    with run.lock:
+        run.stats["reference_requests"] += 1
     try:
         locations = client.references(opened.uri(target.file), target.line - 1, target.character, timeout=timeout)
     except LspTimeoutError:
         return "timeout"
     except LspConnectionError:
-        run.stats["request_errors"] += 1
+        with run.lock:
+            run.stats["request_errors"] += 1
         return "error"
-    for location in locations:
-        relpath = _relative(str(location.get("uri") or ""), run.root)
-        if relpath is None:
-            run.stats["outside_root"] += 1
-            continue
-        rng = location.get("range") or {}
-        line = _line(rng.get("start") or {})
-        if relpath == target.file and line == target.line:
-            continue  # the declaration itself
-        if not _names_target(run.token(relpath, rng), target):
-            run.stats["name_mismatch"] += 1
-            continue
-        scope = _enclosing(scopes.get(relpath, []), line)
-        if scope is None:
-            run.stats["unscoped"] += 1
-            continue
-        record = _reference(target, scope, relpath, line)
-        if record is None:
-            continue
-        key = (record["scope"], record["kind"], record["to_fqn"], record["to_member"], line)
-        if key not in references:
-            if len(references) >= run.limits.max_references:
-                run.limit("max_references")
-                return "full"
-            references[key] = record
+    with run.lock:
+        for location in locations:
+            relpath = _relative(str(location.get("uri") or ""), run.root)
+            if relpath is None:
+                run.stats["outside_root"] += 1
+                continue
+            rng = location.get("range") or {}
+            line = _line(rng.get("start") or {})
+            if relpath == target.file and line == target.line:
+                continue  # the declaration itself
+            if not _names_target(run.token(relpath, rng), target):
+                run.stats["name_mismatch"] += 1
+                continue
+            scope = _enclosing(scopes.get(relpath, []), line)
+            if scope is None:
+                run.stats["unscoped"] += 1
+                continue
+            record = _reference(target, scope, relpath, line)
+            if record is None:
+                continue
+            key = (record["scope"], record["kind"], record["to_fqn"], record["to_member"], line)
+            if key not in references:
+                if len(references) >= run.limits.max_references:
+                    run.limit("max_references")
+                    return "full"
+                references[key] = record
     return "ok"
+
+
+def _start_extra_servers(count: int, adapter: Any, server_argv: List[str], language_id: str, settings: Dict[str, Any],
+                         root_path: Path, limits: IndexLimits, client_factory: Any) -> List[Tuple[Any, str]]:
+    """Up to ``count`` more servers, each with its own home and prepare step; ones that fail are left out."""
+    started: List[Tuple[Any, str]] = []
+    lock = threading.Lock()
+
+    def one(n: int) -> None:
+        home = tempfile.mkdtemp(prefix=f"lsp-index-{language_id}-{n}-")
+        try:
+            env = isolated_env(home)
+            if _prepare(adapter, server_argv, settings, root_path, env, limits.prepare_timeout):
+                raise RuntimeError("prepare failed")
+            client = client_factory(
+                binary=server_argv[0], args=server_argv[1:], language_id=language_id,
+                timeout=max(limits.request_timeout, 5.0), root_uri=root_path.as_uri(),
+                initialization_options=settings, env=env, cwd=str(root_path),
+            )
+            client.start()
+        except Exception:  # noqa: BLE001 - an extra server is an optimisation; the run goes on without it
+            shutil.rmtree(home, ignore_errors=True)
+            return
+        with lock:
+            started.append((client, home))
+
+    threads = [threading.Thread(target=one, args=(n,), daemon=True) for n in range(1, count + 1)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    return started
 
 
 def _collect_implementations(client: Any, definitions: List[_Symbol], run: _Run) -> Dict[str, List[Dict[str, str]]]:

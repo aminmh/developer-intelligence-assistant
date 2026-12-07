@@ -84,7 +84,7 @@ class FakeServer:
     instances: list["FakeServer"] = []
 
     def __init__(self, root: Path, *, references=None, implementations=None, capabilities=None,
-                 fail_start=False, **kwargs):
+                 fail_start=False, fail_extra=False, delay=0.0, **kwargs):
         self.root = root
         self.kwargs = kwargs
         self.opened: list[str] = []
@@ -94,7 +94,8 @@ class FakeServer:
         self._implementations = implementations or {}
         self._capabilities = capabilities if capabilities is not None else {
             "documentSymbolProvider": True, "referencesProvider": True, "implementationProvider": True}
-        self.fail_start = fail_start
+        self.fail_start = fail_start or (fail_extra and len(FakeServer.instances) > 0)
+        self.delay = delay
         self.shut = False
         FakeServer.instances.append(self)
 
@@ -133,6 +134,9 @@ class FakeServer:
     def references(self, uri, line, character, timeout=None):
         assert uri in self.open_now, "references asked for a document that is not open"
         self.ref_calls.append((uri.rsplit("/", 1)[-1], line))
+        if self.delay:
+            import time
+            time.sleep(self.delay)
         found = self._references.get((uri.rsplit("/", 1)[-1], line))
         if callable(found):  # answers depending on the timeout it was given
             found = found(timeout)
@@ -436,3 +440,45 @@ def test_retry_is_off_without_a_longer_retry_timeout(tmp_path):
     refs[("GreetAction.php", 11)] = _slow([])
     result = _run(tmp_path, IndexLimits(request_timeout=3), references=refs)
     assert result["stats"]["retried"] == 0 and result["stats"]["request_timeouts"] == 1
+
+
+# --- parallel servers (speed-up plan T2; spec clause 37b) ---------------------------------------------
+
+def _edges(result):
+    return sorted((r["scope"], r["kind"], r["to_fqn"], r["to_member"], r["line"]) for r in result["references"])
+
+
+def test_parallel_servers_share_one_queue_and_find_the_same_edges(tmp_path):
+    _write_project(tmp_path)
+    one = _run(tmp_path, IndexLimits(servers=1), references=_default_refs(tmp_path), delay=0.05)
+    three = _run(tmp_path, IndexLimits(servers=3), references=_default_refs(tmp_path), delay=0.05)
+    assert _edges(three) == _edges(one) and three["status"] == "complete"
+    servers = FakeServer.instances
+    assert len(servers) == 3 and three["stats"]["servers"] == 3
+    asked = [call for server in servers for call in server.ref_calls]
+    assert len(asked) == len(set(asked)) == three["stats"]["reference_requests"], "each definition asked once"
+    assert sum(1 for server in servers if server.ref_calls) > 1, "the work is spread over the servers"
+    assert len({server.kwargs["env"]["HOME"] for server in servers}) == 3, "each server has its own home"
+    assert all(server.shut for server in servers)
+
+
+def test_parallel_servers_that_cannot_start_leave_the_others_working(tmp_path):
+    _write_project(tmp_path)
+    result = _run(tmp_path, IndexLimits(servers=3), references=_default_refs(tmp_path), fail_extra=True)
+    assert result["status"] == "complete" and result["stats"]["servers"] == 1
+    assert any(r["to_member"] == "execute" for r in result["references"])
+
+
+def test_parallel_servers_retry_slow_definitions_last(tmp_path):
+    _write_project(tmp_path)
+    refs = _default_refs(tmp_path)
+    action = (tmp_path / "app/Actions/GreetAction.php").as_uri()
+    refs[("GreetAction.php", 11)] = _slow([{"uri": action, "range": _rng(8, 22, 28)}])
+    result = _run(tmp_path, IndexLimits(servers=2, request_timeout=3, retry_timeout=15), references=refs)
+    assert result["status"] == "complete" and result["stats"]["retry_recovered"] == 1
+
+
+def test_parallel_server_count_comes_from_config():
+    assert IndexLimits.from_config({"servers": "3"}).servers == 3
+    assert IndexLimits.from_config({"servers": "0"}).servers == 1
+    assert IndexLimits.from_config({}).servers == 1
