@@ -101,8 +101,9 @@ def test_vue_map_links_routes_components_stores_and_requests(tmp_path):
     orders = by_name(ui_map["components"], "OrdersView")
     assert orders["stores"] == ["src/stores/orders.ts#useOrderStore"]
     assert orders["http_calls"] == []
-    # Requests reached through the store and API module it imports, with constants and templates resolved.
-    assert calls(ui_map, orders["via_imports"]) == ["DELETE /api/orders/{id}/cancel", "GET /api/orders", "POST /api/orders/"]
+    # Requests reached through the store and the API function its action calls, with constants and templates
+    # resolved; the module's other requests (create, cancel) are not this screen's.
+    assert calls(ui_map, orders["via_imports"]) == ["GET /api/orders"] and orders["via_imports_unresolved"] == []
     detail = by_name(ui_map["components"], "OrderDetail")
     assert calls(ui_map, detail["http_calls"]) == ["GET /api/orders/{id}"]
     request = ui_map["http_calls"][detail["http_calls"][0]]
@@ -214,6 +215,7 @@ import { InvoiceService } from './invoice.service';
 @Component({ selector: 'app-invoice-list', template: '<ul></ul>' })
 export class InvoiceListComponent {
   private readonly invoices = inject(InvoiceService);
+  readonly rows$ = this.invoices.list();
 }
 """,
     "src/app/invoices/invoice.service.ts": """
@@ -244,8 +246,7 @@ def test_angular_map_reads_decorators_templates_lazy_routes_and_services(tmp_pat
     assert home["uses"] == ["src/app/invoices/invoice-list.component.ts#InvoiceListComponent"]  # from the HTML template
     listing = by_name(ui_map["components"], "InvoiceListComponent")
     assert listing["stores"] == ["src/app/invoices/invoice.service.ts#InvoiceService"]
-    assert calls(ui_map, listing["via_imports"]) == [
-        "GET {apiUrl}/invoices", "POST /api/invoices/{id}/pay", "PUT /api/invoices/bulk"]
+    assert calls(ui_map, listing["via_imports"]) == ["GET {apiUrl}/invoices"]   # `list` only, not `pay` or `raw`
     assert ui_map["http_calls"][0]["symbol"] == "InvoiceService.list"
     assert by_name(ui_map["stores"], "InvoiceService")["kind"] == "service"
 
@@ -473,14 +474,19 @@ def test_requests_reached_through_a_barrel_are_limited_to_the_imported_names(tmp
         "src/shared/index.ts": "export * from './orders.service';\nexport * from './users.service';\n",
         "src/shared/orders.service.ts": "export class OrdersService { load() { return this.http.get('/api/orders'); } }\n",
         "src/shared/users.service.ts": "export class UsersService { load() { return this.http.get('/api/users'); } }\n",
-        "src/orders.component.ts": "import { OrdersService } from './shared';\n@Component({selector: 'app-orders', template: ''})\nexport class OrdersComponent {}\n",
-        "src/users.component.ts": "import { UsersService } from './shared';\n@Component({selector: 'app-users', template: ''})\nexport class UsersComponent {}\n",
+        "src/orders.component.ts": "import { OrdersService } from './shared';\n@Component({selector: 'app-orders', template: ''})\n"
+                                   "export class OrdersComponent { constructor(private s: OrdersService) {} ngOnInit() { this.s.load(); } }\n",
+        "src/users.component.ts": "import { UsersService } from './shared';\n@Component({selector: 'app-users', template: ''})\n"
+                                  "export class UsersComponent { constructor(private s: UsersService) {} ngOnInit() { this.s.load(); } }\n",
+        "src/idle.component.ts": "import { UsersService } from './shared';\n@Component({selector: 'app-idle', template: '', providers: [UsersService]})\n"
+                                 "export class IdleComponent { private unused?: UsersService; }\n",
     }
     ui_map = build_ui_map(write(tmp_path, files))
     urls = {c["name"]: sorted(ui_map["http_calls"][i]["url"] for i in c["via_imports"]) for c in ui_map["components"]}
 
     assert urls["OrdersComponent"] == ["/api/orders"]
     assert urls["UsersComponent"] == ["/api/users"]   # a barrel never pulls in every service behind it
+    assert urls["IdleComponent"] == []                 # providing a service or naming its type calls nothing
 
 
 GENERATED_ANGULAR = {
@@ -833,7 +839,7 @@ def test_ui_map_store_name_fallback_is_flagged(tmp_path):
 
 
 def test_ui_map_extractor_version_increased():
-    assert ui_map_module.EXTRACTOR_VERSION >= 10
+    assert ui_map_module.EXTRACTOR_VERSION >= 11
 
 
 def test_ui_map_relative_url_on_traced_client(tmp_path):
@@ -870,3 +876,181 @@ def test_ui_map_index_route_takes_parent_path(tmp_path):
     }))
     files = {(route["path"], route["file"]) for route in ui_map["routes"]}
     assert ("/editor", "src/pages/Editor.tsx") in files and ("/editor/:slug", "src/pages/Editor.tsx") in files
+
+
+def traced(ui_map: dict, name: str) -> tuple[list[str], list[str]]:
+    """(requests a component is traced to, requests it reaches only by importing) for one component."""
+    component = by_name(ui_map["components"], name)
+    unresolved = set(component["via_imports_unresolved"])
+    assert unresolved <= set(component["via_imports"])
+    return (calls(ui_map, [i for i in component["via_imports"] if i not in unresolved]), calls(ui_map, sorted(unresolved)))
+
+
+ANGULAR_SERVICES = {
+    "package.json": package(**{"@angular/core": "^17.0.0"}),
+    "src/app/core/api.client.ts": """
+import { Injectable } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+@Injectable({ providedIn: 'root' })
+export class ApiClient {
+  constructor(private http: HttpClient) {}
+  audit(event: string) { return this.http.post('/api/audit', { event }); }
+  ping() { return this.http.get('/api/ping'); }
+}
+""",
+    "src/app/orders/orders.service.ts": """
+import { Injectable, inject } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { ApiClient } from '../core/api.client';
+@Injectable({ providedIn: 'root' })
+export class OrdersService {
+  private readonly http = inject(HttpClient);
+  constructor(private api: ApiClient) {}
+  list() { return this.page(1); }
+  private page(n: number) { return this.http.get('/api/orders?page=' + n); }
+  get(id: number) { return this.http.get('/api/orders/' + id); }
+  remove(id: number) { this.api.audit('remove'); return this.http.delete('/api/orders/' + id); }
+}
+""",
+    "src/app/orders/archive.service.ts": """
+import { Injectable } from '@angular/core';
+import { OrdersService } from './orders.service';
+@Injectable({ providedIn: 'root' })
+export class ArchiveService extends OrdersService {
+  readonly title$ = new BehaviorSubject('Archive');
+  restore(id: number) { return this.http.post('/api/orders/' + id + '/restore', {}); }
+}
+""",
+    "src/app/orders/archive.component.ts": """
+import { Component } from '@angular/core';
+import { ArchiveService } from './archive.service';
+@Component({ selector: 'app-archive', template: '<h1>{{ archive.title$ | async }}</h1>' })
+export class ArchiveComponent {
+  constructor(public archive: ArchiveService) {}
+  load() { return this.archive.get(1); }
+}
+""",
+    "src/app/orders/orders.component.ts": """
+import { Component, inject } from '@angular/core';
+import { OrdersService } from './orders.service';
+@Component({ selector: 'app-orders', template: '<li *ngFor="let o of rows"><button (click)="orders.remove(o.id)">x</button></li>' })
+export class OrdersComponent {
+  readonly orders = inject(OrdersService);
+  rows = this.orders.list();
+}
+""",
+    "src/app/orders/order-peek.component.ts": """
+import { Component } from '@angular/core';
+import { OrdersService } from './orders.service';
+@Component({ selector: 'app-order-peek', template: '<p></p>' })
+export class OrderPeekComponent {
+  constructor(private readonly orders: OrdersService) {}
+  open(id: number) { this.orders.get(id).subscribe(); }
+}
+""",
+    "src/app/orders/order-box.component.ts": """
+import { Component } from '@angular/core';
+import { OrdersService } from './orders.service';
+@Component({ selector: 'app-order-box', template: '<p></p>' })
+export class OrderBoxComponent {
+  constructor(private readonly orders: OrdersService) {}
+  share() { return share(this.orders); }
+}
+""",
+}
+
+
+def test_injected_services_are_traced_to_the_methods_a_component_calls(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, ANGULAR_SERVICES))
+    # `list` through a private sibling method, `remove` from the template, and the service `remove` calls in turn.
+    assert traced(ui_map, "OrdersComponent") == (
+        ["DELETE /api/orders/{id}", "GET /api/orders", "POST /api/audit"], [])
+    assert traced(ui_map, "OrderPeekComponent") == (["GET /api/orders/{id}"], [])
+    # `get` is inherited from OrdersService; reading the `title$` property runs no method, so no `restore`.
+    assert traced(ui_map, "ArchiveComponent") == (["GET /api/orders/{id}"], [])
+    # A service passed on as a whole: which of its methods run is unknown, so all of them count, unresolved.
+    assert traced(ui_map, "OrderBoxComponent") == (
+        [], ["DELETE /api/orders/{id}", "GET /api/orders", "GET /api/orders/{id}", "GET /api/ping", "POST /api/audit"])
+
+
+REACT_HOOKS = {
+    "package.json": package(react="^18.2.0", axios="^1.0.0", **{"@tanstack/react-query": "^5.0.0"}),
+    "src/api/http.ts": "import axios from 'axios';\nexport const http = axios.create({ baseURL: '/api' });\n",
+    "src/api/index.ts": "export * from './orders';\nexport * from './users';\n",
+    "src/api/orders.ts": """
+import { http } from './http';
+export const ordersApi = {
+  list: () => http.get('/orders'),
+  remove(id: string) { return http.delete(`/orders/${id}`); },
+};
+""",
+    "src/api/users.ts": "import { http } from './http';\nexport const fetchUsers = () => http.get('/users');\n",
+    "src/api/legacy.ts": """
+import { http } from './http';
+export default { load: () => http.get('/legacy'), save: (body: unknown) => http.put('/legacy', body) };
+""",
+    "src/hooks/orders.ts": """
+import { useQuery, useMutation } from '@tanstack/react-query';
+import { ordersApi } from '../api';
+export function useOrders() { return useQuery({ queryKey: ['orders'], queryFn: () => ordersApi.list() }); }
+export const useRemoveOrder = () => useMutation({ mutationFn: (id: string) => ordersApi.remove(id) });
+""",
+    "src/pages/OrdersPage.tsx": """
+import { useOrders } from '../hooks/orders';
+import { UserBadge } from '../ui/UserBadge';
+import legacy from '../api/legacy';
+export default function OrdersPage() {
+  const { data } = useOrders();
+  legacy.load();
+  return <ul>{data}<UserBadge /></ul>;
+}
+""",
+    "src/ui/UserBadge.tsx": """
+import * as api from '../api/users';
+export function UserBadge() { api.fetchUsers(); return <span />; }
+""",
+}
+
+
+def test_hooks_barrels_and_namespaces_are_traced_to_the_function_called(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, REACT_HOOKS))
+    # The hook it calls, the object member that hook uses, through a barrel; not `useRemoveOrder`, and not the
+    # child component's requests. A default-exported object is followed as a whole module, unresolved.
+    assert traced(ui_map, "OrdersPage") == (["GET /orders"], ["GET /legacy", "PUT /legacy"])
+    assert traced(ui_map, "UserBadge") == (["GET /users"], [])   # `api.fetchUsers` through `import * as api`
+
+
+def test_a_base_class_method_runs_the_subclass_override(tmp_path):
+    files = {
+        "package.json": package(**{"@angular/core": "^17.0.0"}),
+        "src/messages/base.service.ts": """
+export abstract class MessagesBase {
+  initialize() { this.fetch(); }
+  close(id: number) { this.markSeen(id); }
+  protected abstract fetch(): void;
+  protected abstract markSeen(id: number): void;
+}
+""",
+        "src/messages/client-messages.service.ts": """
+import { Injectable } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { MessagesBase } from './base.service';
+@Injectable({ providedIn: 'root' })
+export class ClientMessages extends MessagesBase {
+  constructor(private http: HttpClient) { super(); }
+  protected override fetch() { this.http.get('/api/client/messages').subscribe(); }
+  protected override markSeen(id: number) { this.http.post('/api/client/messages/seen/' + id, {}).subscribe(); }
+}
+""",
+        "src/shell.component.ts": """
+import { Component } from '@angular/core';
+import { ClientMessages } from './messages/client-messages.service';
+@Component({ selector: 'app-shell', template: '<main></main>' })
+export class ShellComponent {
+  constructor(private readonly messages: ClientMessages) {}
+  ngOnInit() { this.messages.initialize(); }
+}
+""",
+    }
+    ui_map = build_ui_map(write(tmp_path, files))
+    assert traced(ui_map, "ShellComponent") == (["GET /api/client/messages"], [])   # not `markSeen`: `close` is not called

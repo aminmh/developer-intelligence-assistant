@@ -345,5 +345,13 @@ class McpServerTest(unittest.TestCase):
         self.assertEqual(json.loads(done.stdout)["result"]["tools"][0]["name"], "validate_changes")
 
 
+
+class ComponentDetailTest(unittest.TestCase):
+    def test_traced_imports_are_calls_and_untraced_ones_are_marked(self):
+        component = {**UI_MAP["components"][0], "via_imports": [0, 1], "via_imports_unresolved": [1]}
+        requests = dia_mcp.component_detail(UI_MAP, component)["requests"]
+        self.assertEqual([(row["request"].split(" ")[0], row.get("through_imports", False)) for row in requests],
+                         [("GET", False), (UI_MAP["http_calls"][1]["method"], True)])
+
 if __name__ == "__main__":
     unittest.main()

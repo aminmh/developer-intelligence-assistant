@@ -26,7 +26,7 @@ from projects.frontend.parsing import (
     parse_file, string_value, text, unwrap, url_parts, walk,
 )
 
-EXTRACTOR_VERSION = 10
+EXTRACTOR_VERSION = 11
 MAX_FILES = 5000
 MAX_FILE_BYTES = 1_000_000
 MAX_ITEMS = 5000
@@ -145,6 +145,27 @@ class _File:
         self.module_values: dict[str, tuple[Any, Parsed]] = {}
         # class field or constructor parameter property -> the import it was injected or typed from
         self.field_origins: dict[str, tuple[str, str]] = {}
+        # top-level declaration -> what it references; see :class:`_Unit`
+        self.units: dict[str, _Unit] = {}
+        self.module_refs: set[tuple[str, str | None]] = set()   # statements outside any declaration
+        self.default_export: str | None = None                  # `export default Name`
+
+
+class _Unit:
+    """One top-level declaration and the names it references, so a request can be traced to the code that
+    reaches it. A reference is ``(root, member)``: ``("listOrders", None)`` for a bare name,
+    ``("ordersApi", "list")`` for a member, ``("this", "load")`` for a sibling method, and
+    ``("this.orders", "get")`` for a member of an injected field. ``members`` holds the methods of a class
+    or object literal, each with its own references; ``None`` when the declaration has no members.
+    ``fields`` are a class's properties (reading one runs no method), ``bases`` the classes it extends."""
+
+    __slots__ = ("refs", "members", "fields", "bases")
+
+    def __init__(self) -> None:
+        self.refs: set[tuple[str, str | None]] = set()
+        self.members: dict[str, set[tuple[str, str | None]]] | None = None
+        self.fields: set[str] = set()
+        self.bases: list[str] = []
 
 
 MAX_HOPS = 6  # steps through aliases, imports, and barrels before a value counts as unknown
@@ -476,6 +497,132 @@ def _injected_fields(parsed: Parsed, facts: _File) -> None:
                 binding = facts.bindings.get(text(type_name, parsed.source))
                 if binding is not None:
                     facts.field_origins[text(pattern, parsed.source)] = binding
+
+
+_DECLARED_NAME = {"variable_declarator", "function_declaration", "generator_function_declaration", "class_declaration",
+                  "abstract_class_declaration", "method_definition", "required_parameter", "optional_parameter",
+                  "import_specifier", "namespace_import", "import_clause", "public_field_definition"}
+
+
+def _refs(node: Any, source: bytes) -> set[tuple[str, str | None]]:
+    """What the code under ``node`` references: bare names and ``object.member`` pairs (see :class:`_Unit`).
+    ``inject(X)`` is not a use of ``X``: the field it fills is followed instead."""
+    found: set[tuple[str, str | None]] = set()
+    if node is None:
+        return found
+    for item in walk(node):
+        kind = item.type
+        if kind == "member_expression":
+            target, member = field(item, "object"), field(item, "property")
+            if target is None or member is None:
+                continue
+            name = text(member, source)
+            if target.type == "this":
+                parent = item.parent
+                if parent is not None and parent.type == "member_expression" and field(parent, "object") is not None \
+                        and field(parent, "object").id == item.id:
+                    continue                                     # `this.orders.get`: recorded as ("this.orders", "get")
+                found.add(("this", name))
+                found.add((f"this.{name}", None))                # the field itself, used as a whole
+            elif target.type == "identifier":
+                found.add((text(target, source), name))
+            elif target.type == "member_expression" and field(target, "object") is not None \
+                    and field(target, "object").type == "this" and field(target, "property") is not None:
+                found.add((f"this.{text(field(target, 'property'), source)}", name))
+        elif kind in ("identifier", "shorthand_property_identifier"):
+            parent = item.parent
+            if parent is None:
+                continue
+            if parent.type == "member_expression" and field(parent, "object") is not None \
+                    and field(parent, "object").id == item.id:
+                continue
+            if parent.type in _DECLARED_NAME and (field(parent, "name") is not None and field(parent, "name").id == item.id
+                                                  or parent.type in ("required_parameter", "optional_parameter")):
+                continue
+            if parent.type == "arguments" and parent.parent is not None and parent.parent.type == "call_expression" \
+                    and text(field(parent.parent, "function"), source) == "inject":
+                continue
+            found.add((text(item, source), None))
+    return found
+
+
+def _object_members(value: Any, source: bytes) -> dict[str, set[tuple[str, str | None]]] | None:
+    """``{ list() {...}, get: (id) => ..., remove }``: each member with what it references."""
+    value = unwrap(value)
+    if value is None or value.type != "object":
+        return None
+    members: dict[str, set[tuple[str, str | None]]] = {}
+    for item in value.named_children:
+        if item.type == "pair" and field(item, "key") is not None:
+            members[text(field(item, "key"), source).strip("'\"")] = _refs(field(item, "value"), source)
+        elif item.type == "method_definition" and field(item, "name") is not None:
+            members[text(field(item, "name"), source)] = _refs(item, source)
+        elif item.type == "shorthand_property_identifier":
+            members[text(item, source)] = {(text(item, source), None)}
+    return members
+
+
+def _units(parsed: Parsed, facts: _File) -> None:
+    """Record each top-level declaration of one block as a :class:`_Unit`."""
+    source = parsed.source
+    for node in parsed.root.named_children:
+        if node.type == "import_statement":
+            continue
+        declaration = node
+        if node.type == "export_statement":
+            declaration = field(node, "declaration")
+            is_default = any(child.type == "default" for child in node.children)
+            if declaration is None:
+                value = field(node, "value")
+                if is_default and value is not None and value.type == "identifier":
+                    facts.default_export = text(value, source)
+                elif value is not None:
+                    facts.module_refs |= _refs(value, source)
+                continue
+            if is_default and field(declaration, "name") is not None:
+                facts.default_export = text(field(declaration, "name"), source)
+        kind = declaration.type
+        if kind in ("function_declaration", "generator_function_declaration") and field(declaration, "name") is not None:
+            unit = facts.units.setdefault(text(field(declaration, "name"), source), _Unit())
+            unit.refs |= _refs(declaration, source)
+        elif kind in ("class_declaration", "abstract_class_declaration") and field(declaration, "name") is not None:
+            unit = facts.units.setdefault(text(field(declaration, "name"), source), _Unit())
+            unit.members = unit.members or {}
+            # Decorators are metadata: `providers: [X]` or `imports: [M]` calls nothing of X or M.
+            for heritage in (c for c in declaration.named_children if c.type == "class_heritage"):
+                for clause in (c for c in heritage.named_children if c.type == "extends_clause"):
+                    unit.bases += [text(v, source) for v in clause.named_children if v.type == "identifier"]
+            for member in (field(declaration, "body").named_children if field(declaration, "body") is not None else ()):
+                name = field(member, "name")
+                if member.type == "method_definition" and name is not None and text(name, source) != "constructor":
+                    unit.members[text(name, source)] = _refs(member, source)
+                    continue
+                if member.type == "public_field_definition" and name is not None:
+                    unit.fields.add(text(name, source))
+                elif member.type == "method_definition":         # constructor parameter properties are fields too
+                    for parameter in walk(member):
+                        if parameter.type in ("required_parameter", "optional_parameter") and any(
+                                c.type in ("accessibility_modifier", "readonly") for c in parameter.children):
+                            pattern = field(parameter, "pattern")
+                            if pattern is not None and pattern.type == "identifier":
+                                unit.fields.add(text(pattern, source))
+                unit.refs |= _refs(member, source)               # field initializers and the constructor always run
+        elif kind in ("lexical_declaration", "variable_declaration"):
+            for declarator in declaration.named_children:
+                if declarator.type != "variable_declarator":
+                    continue
+                name, value = field(declarator, "name"), field(declarator, "value")
+                if name is None or name.type != "identifier":
+                    facts.module_refs |= _refs(value, source)    # `const { a } = useThing()`
+                    continue
+                unit = facts.units.setdefault(text(name, source), _Unit())
+                members = _object_members(value, source)
+                if members is not None:
+                    unit.members = {**(unit.members or {}), **members}
+                else:
+                    unit.refs |= _refs(value, source)
+        else:
+            facts.module_refs |= _refs(declaration, source)
 
 
 def _store_call(target: str, name: str, facts: _File, uses_zustand: bool) -> tuple[str | None, str | None]:
@@ -810,6 +957,7 @@ def _scan(parsed: Parsed, facts: _File, framework: str, imports_collected: bool 
         _collect_imports(parsed, facts)
     _class_fields(parsed, facts)
     _injected_fields(parsed, facts)
+    _units(parsed, facts)
     seen_arrays: set[int] = set()
     uses_zustand = any("zustand" in specifier for specifier in facts.imports)
     for node in walk(parsed.root):
@@ -1100,6 +1248,216 @@ def _resolve_redirects(routes: list[dict[str, Any]]) -> None:
             target = target_of(nxt)
 
 
+_TEMPLATE_MEMBER = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*\??\.\s*([A-Za-z_$][\w$]*)")
+_TEMPLATE_NAME = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)(?![\w$])(?!\s*\??\.)")
+_MAX_REACH_STEPS = 5000
+
+
+class _CallReach:
+    """The requests a component reaches through the modules it imports.
+
+    It follows what the component's code references (functions, object members, class methods, members of
+    injected services) through imports, barrels, and sibling declarations to the declarations that make
+    requests. Where the code does not show which declaration is used (a default-exported object, an inherited
+    method, an injected service used as a whole, a module no declaration of which is named), it falls back to
+    every request of that module and of the modules it imports; those requests are *unresolved*.
+    """
+
+    def __init__(self, facts: dict[str, _File], resolver: "_Resolver", imports: dict[str, list[str]],
+                 imported_files: Any, defining_files: Any, http_calls: list[dict[str, Any]],
+                 component_units: set[tuple[str, str]], component_files: set[str]) -> None:
+        self.facts, self.resolver, self.imports = facts, resolver, imports
+        self.imported_files, self.defining_files = imported_files, defining_files
+        self.component_units, self.component_files = component_units, component_files
+        # file -> owner -> [(request id, member or None)]; owner "" holds module-level requests
+        self.calls: dict[str, dict[str, list[tuple[int, str | None]]]] = {}
+        for call in http_calls:
+            entry = facts.get(call["file"])
+            parts = (call.get("symbol") or "").split(".")
+            owner = parts[0] if entry is not None and parts[0] in entry.units else ""
+            member = parts[1] if owner and len(parts) > 1 else None
+            self.calls.setdefault(call["file"], {}).setdefault(owner, []).append((call["id"], member))
+        self._files_cache: dict[str, set[int]] = {}
+
+    def of(self, component: dict[str, Any], markup: str) -> tuple[set[int], set[int]]:
+        """(resolved, unresolved) request ids reached from ``component``; ``markup`` is its template."""
+        path, name = component["file"], component["name"]
+        entry = self.facts[path]
+        self.resolved: set[int] = set()
+        self.unresolved: set[int] = set()
+        self.seen: set[tuple[str, str, str | None, tuple[str, str]]] = set()
+        self.steps = 0
+        # (file, unit, receiver, root, member): ``receiver`` is the class `this` is, which may extend ``unit``
+        work: list[tuple[str, str, tuple[str, str] | None, str, str | None]] = []
+        if component["kind"] != "vue" and name in entry.units:
+            self.seen.add((path, name, None, (path, name)))
+            work.extend(self._unit_refs(path, name, None, (path, name)))
+        else:                                                   # a Vue SFC: its whole script runs for the component
+            for owner in entry.units:
+                self.seen.add((path, owner, None, (path, owner)))
+                work.extend(self._unit_refs(path, owner, None, (path, owner)))
+        receiver = (path, name) if name in entry.units else None
+        work.extend((path, name, receiver, root, member) for root, member in entry.module_refs)
+        work.extend((path, name, receiver, root, member) for root, member in self._template_refs(entry, markup))
+        # An import or injected service no code names makes no request for the component: it is a type, or unused.
+        while work and self.steps < _MAX_REACH_STEPS:
+            self.steps += 1
+            work.extend(self._follow(*work.pop()))
+        return self.resolved, self.unresolved
+
+    def _template_refs(self, entry: _File, markup: str) -> set[tuple[str, str | None]]:
+        if not markup:
+            return set()
+        known = set(entry.bindings) | set(entry.units)
+        found: set[tuple[str, str | None]] = set()
+        for root, member in _TEMPLATE_MEMBER.findall(markup):
+            if root in entry.field_origins:
+                found.add((f"this.{root}", member))
+            elif root in known:
+                found.add((root, member))
+        for root in _TEMPLATE_NAME.findall(markup):
+            if root in entry.field_origins:
+                found.add((f"this.{root}", None))
+            elif root in known:
+                found.add((root, None))
+        return found
+
+    def _unit_refs(self, file: str, owner: str, member: str | None, receiver: tuple[str, str]) -> list[Any]:
+        """Visit one declaration (or one member of it): record its requests, return its references."""
+        unit = self.facts[file].units[owner]
+        refs = set(unit.refs)
+        calls = self.calls.get(file, {})
+        for request, call_member in calls.get(owner, []):
+            if member is None or call_member is None or call_member == member:
+                self.resolved.add(request)
+        if unit.members is not None:
+            for name, member_refs in unit.members.items():
+                if member is None or name == member:
+                    refs |= member_refs
+        for request, _member in calls.get("", []):
+            self.resolved.add(request)                          # module-level code runs when the module loads
+        return [(file, owner, receiver, root, ref_member) for root, ref_member in refs]
+
+    def _visit(self, file: str, owner: str, member: str | None, receiver: tuple[str, str] | None = None) -> list[Any]:
+        entry = self.facts.get(file)
+        if entry is None or file in self.component_files and (file, owner) in self.component_units:
+            return []                                           # a child component's requests are its own
+        if owner not in entry.units:
+            self._whole(file)
+            return []
+        receiver = receiver or (file, owner)
+        unit = entry.units[owner]
+        if member is not None and (unit.members is None or member not in unit.members):
+            if member in unit.fields:
+                member = ""                                     # a property: only the initializers run
+            elif unit.bases:                                    # inherited: look in the class it extends
+                return [(file, owner, receiver, f"extends:{base}", member) for base in unit.bases]
+            elif unit.members is not None:                      # declared nowhere the map can see
+                self._whole(file)
+                return []
+            else:
+                member = None                                   # `useStore().x`, `api.x` on a plain value
+        if (file, owner, member, receiver) in self.seen or (file, owner, None, receiver) in self.seen:
+            return []
+        self.seen.add((file, owner, member, receiver))
+        return self._unit_refs(file, owner, member, receiver)
+
+    def _this(self, receiver: tuple[str, str] | None, member: str | None) -> list[Any]:
+        """`this.member()`: the receiver's own method, else the nearest class it extends that declares it, so an
+        override in a subclass wins over the base method that calls it."""
+        if receiver is None or not member:
+            return []
+        file, owner = receiver
+        unit = self.facts[file].units.get(owner)
+        if unit is None or member in unit.fields:
+            return []
+        if unit.members is not None and member in unit.members:
+            return self._visit(file, owner, member, receiver)
+        return [(file, owner, receiver, f"extends:{base}", member) for base in unit.bases]
+
+    def _follow(self, file: str, unit: str, receiver: tuple[str, str] | None, root: str, member: str | None) -> list[Any]:
+        entry = self.facts[file]
+        if root == "this":
+            return self._this(receiver, member)
+        inherited = root.startswith("extends:")
+        if inherited:                                           # looking up a member in a base class
+            root = root[len("extends:"):]
+            if receiver is not None and (file, root) != receiver and root in entry.units:
+                return self._inherited(file, root, member, receiver)
+        through = receiver if inherited else None
+        if root.startswith("this."):
+            binding = entry.field_origins.get(root[5:])
+            if binding is None:
+                return []
+            target = self.resolver.resolve(binding[0], file)
+            if target is None:
+                return []                                       # a package: HttpClient, Store, Router
+            if member is None:
+                self._whole(target, binding[1])
+                return []
+            return self._imported(target, binding[1], member)
+        binding = entry.bindings.get(root)
+        if binding is not None:
+            target = self.resolver.resolve(binding[0], file)
+            if target is None:
+                return []
+            if binding[1] == "*":
+                if member is None:
+                    self._whole(target)
+                    return []
+                return self._imported(target, member, None)
+            if binding[1] == "default":
+                named = self.facts[target].default_export if target in self.facts else None
+                if named is None:
+                    self._whole(target)
+                    return []
+                return self._imported(target, named, member, through)
+            return self._imported(target, binding[1], member, through)
+        if root in entry.units and root != unit:
+            return self._visit(file, root, member)
+        return []
+
+    def _inherited(self, file: str, owner: str, member: str | None, receiver: tuple[str, str]) -> list[Any]:
+        """``member`` of the base class ``owner``, called on an instance of ``receiver``."""
+        unit = self.facts[file].units.get(owner)
+        if unit is None or member is None:
+            return []
+        return self._visit(file, owner, member, receiver)
+
+    def _imported(self, target: str, name: str, member: str | None, receiver: tuple[str, str] | None = None) -> list[Any]:
+        files = self.defining_files(target, name)
+        if not files:
+            self._whole(target)
+            return []
+        work: list[Any] = []
+        for file in files:
+            work.extend(self._visit(file, name, member, receiver))
+        return work
+
+    def _whole(self, file: str, name: str | None = None) -> None:
+        """Every request of ``file`` (or of the file declaring ``name`` behind a barrel) and of what it imports."""
+        for target in (self.defining_files(file, name) or [file]) if name else [file]:
+            if target in self.component_files:
+                continue                                        # a child component's requests are its own
+            if target not in self._files_cache:
+                reached: set[int] = set()
+                frontier, visited = [target], {target}
+                reached.update(request for owner in self.calls.get(target, {}).values() for request, _m in owner)
+                for _depth in range(_REACH_DEPTH):
+                    following = []
+                    for current in frontier:
+                        for edge in self.imports.get(current, []):
+                            for found in self.imported_files(current, edge):
+                                if found in visited or found in self.component_files:
+                                    continue
+                                visited.add(found)
+                                following.append(found)
+                                reached.update(request for owner in self.calls.get(found, {}).values() for request, _m in owner)
+                    frontier = following
+                self._files_cache[target] = reached
+            self.unresolved |= self._files_cache[target]
+
+
 def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[str, Any]:
     """The UI map of one front-end application under ``root``.
 
@@ -1246,6 +1604,9 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
                 if file not in found:
                     found.append(file)
         return found
+
+    reach = _CallReach(facts, resolver, imports, imported_files, defining_files, http_calls,
+                       {(c["file"], c["name"]) for c in components}, component_files)
     for component in components:
         path = component["file"]
         entry = facts[path]
@@ -1266,20 +1627,13 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
                                or store["name"] in entry.identifiers]
         component["stores"] += [store["id"] for store in stores_by_file.get(path, []) if store["id"] not in component["stores"]]
         component["http_calls"] = list(calls_by_file.get(path, []))
-        # Requests made by the services, stores, and API modules this component imports (not by child components).
-        reached, frontier, visited = [], [path], {path}
-        for _depth in range(_REACH_DEPTH):
-            following = []
-            for current in frontier:
-                for edge in imports.get(current, []):
-                    for target in imported_files(current, edge):
-                        if target in visited or target in component_files:
-                            continue
-                        visited.add(target)
-                        following.append(target)
-                        reached.extend(calls_by_file.get(target, []))
-            frontier = following
-        component["via_imports"] = sorted(set(reached))
+        # Requests made by the services, stores, and API modules this component imports (not by child components):
+        # traced to the functions and methods it uses where the code shows them, else every request of the module.
+        markup = entry.template if component["kind"] == "vue" else markup if component["kind"] == "angular" else ""
+        resolved, unresolved = reach.of(component, markup)
+        own = set(component["http_calls"])
+        component["via_imports"] = sorted((resolved | unresolved) - own)
+        component["via_imports_unresolved"] = sorted(unresolved - resolved - own)
         for key in ("tags", "identifiers", "inline_template", "template_url"):
             component.pop(key, None)
 

@@ -225,7 +225,7 @@ Claude Code, Codex and other MCP clients can ask Developer Assistant about the p
 
 - **Front end:** `get_ui_map` lists routes and the component each renders; with a search, each matching component comes with what it uses, what uses it, its stores and its HTTP requests. `get_component` gives one component in full.
 - **API contracts:** `list_api_operations` and `get_api_operation` read the contracts a project owns or uses, with every schema an operation references. `check_api_contract` compares the project's code with them. `generate_api_client` returns typed models, an Angular service, React hooks, Vue composables or mocks.
-- **Before changing an endpoint:** `get_api_consumers` lists the front ends that call it, from which files and on which screens. Components that only import the module making the request are listed apart, since they may never make it.
+- **Before changing an endpoint:** `get_api_consumers` lists the front ends that call it, from which files and on which screens. A component counts when it calls the function or service method that makes the request; one that imports the module but cannot be traced to the method is listed apart, since it may never make it.
 - **Verifying a change:** `get_impact` before the change; `validate_changes`, `submit_test_results` and `get_verification` after it. Starting a verification needs an operator's personal token; the other tools only read, so a teammate token works too.
 
 Setup for Claude Code and Codex: [`ide/mcp/README.md`](ide/mcp/README.md).
