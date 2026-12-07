@@ -207,8 +207,50 @@ test('a verified successful GitHub deployment records the release baseline', asy
       return undefined;
     } }, response);
     assert.equal(response.statusCode, 202);
-    assert.deepEqual(calls, [{ url: 'http://python-api/release/deploy-events',
+    // The source lookup that picks the verifying secret comes first (git-source-handshake clause 6).
+    assert.equal(calls[0].url, 'http://python-api/telemetry/git/webhook-target?repository=Owner%2FRepo');
+    assert.deepEqual(calls.slice(1), [{ url: 'http://python-api/release/deploy-events',
       body: { repository: 'Owner/Repo', environment: 'production', commit_sha: sha } }]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalSecret === undefined) delete process.env.CODE_QUALITY_GITHUB_WEBHOOK_SECRET;
+    else process.env.CODE_QUALITY_GITHUB_WEBHOOK_SECRET = originalSecret;
+  }
+});
+
+test('GitHub webhook verifies with the source secret, records the delivery and answers pings', async () => {
+  const { handlers, response } = routeHarness();
+  const originalFetch = globalThis.fetch;
+  const originalSecret = process.env.CODE_QUALITY_GITHUB_WEBHOOK_SECRET;
+  const envSecret = 's'.repeat(40);
+  const sourceSecret = 'q'.repeat(43);
+  process.env.CODE_QUALITY_GITHUB_WEBHOOK_SECRET = envSecret;
+  const raw = Buffer.from(JSON.stringify({ zen: 'Keep it simple.', hook_id: 7, repository: { full_name: 'Owner/Repo' } }));
+  const sign = (secret: string) => `sha256=${createHmac('sha256', secret).update(raw).digest('hex')}`;
+  const verified: unknown[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('/telemetry/git/webhook-target?')) return new Response(JSON.stringify({
+      project_id: 'pizza', user_id: 'alice', repository: 'owner/repo', branch: 'main', provider: 'github',
+      credential_id: '12345678-1234-5678-1234-567812345678', secret: sourceSecret,
+    }));
+    if (url.endsWith('/telemetry/git/webhook-verified')) { verified.push(JSON.parse(String(init?.body))); return new Response(null, { status: 204 }); }
+    throw new Error(`Unexpected request: ${url}`);
+  }) as typeof fetch;
+  const send = async (signature: string) => {
+    response.statusCode = 200;
+    await handlers.get('POST /api/code-quality/github/webhook')!({ body: {}, rawBody: raw, header: (name: string) => {
+      if (name.toLowerCase() === 'x-hub-signature-256') return signature;
+      if (name.toLowerCase() === 'x-github-event') return 'ping';
+      return undefined;
+    } }, response);
+    return response.statusCode;
+  };
+  try {
+    assert.equal(await send(sign(sourceSecret)), 202);
+    assert.deepEqual(verified, [{ repository: 'owner/repo' }]);
+    assert.equal(await send(sign(envSecret)), 401, 'a source with its own secret does not accept the server-wide one');
+    assert.equal(verified.length, 1);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalSecret === undefined) delete process.env.CODE_QUALITY_GITHUB_WEBHOOK_SECRET;

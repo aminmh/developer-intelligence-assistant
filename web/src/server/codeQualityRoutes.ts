@@ -259,10 +259,26 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
   }
 
   app.post('/api/code-quality/github/webhook', async (req, res) => {
-    const secret = process.env.CODE_QUALITY_GITHUB_WEBHOOK_SECRET || '';
+    const envSecret = process.env.CODE_QUALITY_GITHUB_WEBHOOK_SECRET || '';
     const rawBody = (req as any).rawBody as Buffer | undefined;
     if (!Buffer.isBuffer(rawBody) || rawBody.length > 1_000_000) return res.status(413).json({ detail: 'GitHub webhook payload exceeds the configured limit.' });
-    if (secret.length < 32) return res.status(503).json({ detail: 'GitHub webhook verification is not configured.' });
+    // The source the payload names decides which secret verifies the signature (git-source-handshake clauses 6-7):
+    // its own secret when it has one, else the server-wide one. The payload is read only to find the source.
+    let named: unknown;
+    try { named = JSON.parse(rawBody.toString('utf8'))?.repository?.full_name; } catch { named = undefined; }
+    let source: any = null;
+    if (typeof named === 'string' && named && named.length <= 200) {
+      try {
+        const found = await forward(`/telemetry/git/webhook-target?repository=${encodeURIComponent(named)}`, null);
+        source = found.ok ? await found.json().catch(() => null) : null;
+      } catch { source = null; }
+    }
+    const secret = typeof source?.secret === 'string' && source.secret ? source.secret : envSecret;
+    if (secret.length < 32) {
+      return source ? res.status(503).json({ detail: 'GitHub webhook verification is not configured.' })
+        : res.status(envSecret ? 401 : 503).json({ detail: envSecret ? 'GitHub webhook verification failed.'
+          : 'GitHub webhook verification is not configured.' });
+    }
     const signature = req.header('x-hub-signature-256') || '';
     const expected = `sha256=${createHmac('sha256', secret).update(rawBody).digest('hex')}`;
     const signatureBytes = Buffer.from(signature);
@@ -270,6 +286,12 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     if (signatureBytes.length !== expectedBytes.length || !timingSafeEqual(signatureBytes, expectedBytes)) {
       return res.status(401).json({ detail: 'GitHub webhook verification failed.' });
     }
+    if (typeof source?.repository === 'string') {
+      // A verified delivery proves the handshake's last step (clause 8); recording it never blocks the event.
+      await forward('/telemetry/git/webhook-verified', null, { method: 'POST', body: JSON.stringify({ repository: source.repository }) })
+        .catch(() => undefined);
+    }
+    if (req.header('x-github-event') === 'ping') return res.status(202).json({ accepted: true });
     if (req.header('x-github-event') === 'deployment_status') {
       // A successful deploy records the environment's release baseline (release-gate-automation spec clause 5).
       let event;
