@@ -71,10 +71,16 @@ export function gatePath(projectId: string, request: { candidate: string; enviro
 export type BranchRow = { name: string; commit: string | null; indexed_commit: string | null; indexed: boolean; is_default: boolean };
 export type BranchList = { branches: BranchRow[]; source: 'remote' | 'indexed_only'; truncated: boolean; reason: string };
 
-/** One dropdown option: the branch name as value, its commit and indexed state as label (clauses 10-11). */
-export function branchOption(row: BranchRow): { value: string; label: string } {
+/**
+ * One dropdown option: the branch name as value, its commit and indexed state as label (clauses 10-11). A row
+ * without a remote commit is gone from the remote only when the remote was listed; in an indexed-only list there
+ * was no remote to ask, so it is simply indexed.
+ */
+export function branchOption(row: BranchRow, source: BranchList['source'] = 'remote'): { value: string; label: string } {
   const commit = (row.commit ?? row.indexed_commit ?? '').slice(0, 12);
-  const state = row.commit === null ? 'indexed (not on the remote)' : row.indexed ? 'indexed' : 'will be indexed';
+  const state = row.commit === null
+    ? (source === 'indexed_only' ? 'indexed' : 'indexed (not on the remote)')
+    : row.indexed ? 'indexed' : 'will be indexed';
   return { value: row.name, label: [row.name, commit, ...(row.is_default ? ['default'] : []), state].filter(Boolean).join(' · ') };
 }
 

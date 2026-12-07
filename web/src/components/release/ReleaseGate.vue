@@ -27,7 +27,7 @@ const drafts = reactive<Record<string, { reason: string; days: number; open: boo
 const recordCommit = ref('');
 // Branch choices for both sides (@.archcore/release/release-gate-branch-input.spec.md clauses 8-12).
 const branches = ref<BranchList | null>(null);
-const branchOptions = computed(() => (branches.value?.branches ?? []).map(branchOption));
+const branchOptions = computed(() => (branches.value?.branches ?? []).map((row) => branchOption(row, branches.value!.source)));
 async function loadBranches() {
   branches.value = null;
   if (!props.projectId) return;
