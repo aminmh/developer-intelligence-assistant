@@ -123,3 +123,13 @@ test('branch dropdowns choose each side', async () => {
   assert.match(view({ outcome: 'incomplete', reason: 'branch_indexing' }).detail, /indexing/i);
   assert.match(view({ outcome: 'incomplete', reason: 'branch_unknown' }).detail, /branch/i);
 });
+
+test('a branch from an indexed-only list reads as indexed, not as missing from the remote', async () => {
+  const { branchOption } = await import('../src/utils/releaseGate');
+  const row = { name: 'develop', commit: null, indexed_commit: 'd'.repeat(40), indexed: true, is_default: false };
+  // Without a Git source (or token, or reachable remote) there is no remote to compare with.
+  assert.equal(branchOption(row, 'indexed_only').label, 'develop · dddddddddddd · indexed');
+  // With the remote listed, a branch only the index knows is gone from the remote.
+  assert.equal(branchOption(row, 'remote').label, 'develop · dddddddddddd · indexed (not on the remote)');
+  assert.equal(branchOption(row).label, 'develop · dddddddddddd · indexed (not on the remote)');
+});
