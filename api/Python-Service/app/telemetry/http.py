@@ -187,6 +187,9 @@ async def gate_branch_head(project_id: str, request: Request) -> dict:
         return {"branch": branch, "head": head, "state": "indexed", "reason": ""}
     if state not in (None, "awaiting_source", "failed"):
         return {"branch": branch, "head": head, "state": "indexing", "reason": ""}
+    if payload.get("fetch") is False:
+        # The panel asks the user first when its picker is on an older revision (branch-input clause 14).
+        return {"branch": branch, "head": head, "state": "not_indexed", "reason": ""}
     key = (project_id, head)
     if key not in _BRANCH_FETCHES:
         _BRANCH_FETCHES.add(key)

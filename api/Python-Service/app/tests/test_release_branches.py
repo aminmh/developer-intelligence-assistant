@@ -252,3 +252,57 @@ def test_indexed_branches_route_reads_with_project_access(branch_client):
     assert listed.status_code == 200
     assert [row["name"] for row in listed.json()["branches"]] == ["feature/x", "main"]
     assert client.get("/projects/pizza/release-branches").status_code == 401
+
+
+# --- fetch modes (Phase 2, T7) -------------------------------------------------------------------------
+
+def test_fetch_mode_ask_answers_branch_not_indexed(head_client):
+    """Clause 14: a head the read did not fetch is `branch_not_indexed`, distinct from one being indexed (clause 19)."""
+    (client, _, started), registry = head_client
+    gate = _gate(client, candidate_branch="feature/x", candidate_head=E).json()
+    assert (gate["outcome"], gate["reason"]) == ("incomplete", "branch_not_indexed")
+    assert gate["candidate"] == {"commit_sha": E, "revision_id": None, "branch": "feature/x"} and started == []
+    fetching = _gate(client, candidate_branch="feature/x", candidate_head=E, fetching="candidate").json()
+    assert fetching["reason"] == "branch_indexing", "a head the web server just started fetching is indexing"
+    registry.states = {E: "queued"}
+    assert _gate(client, candidate_branch="feature/x", candidate_head=E).json()["reason"] == "branch_indexing"
+
+
+def test_fetch_mode_names_a_missing_git_source(head_client):
+    """F1 and clause 18: an unknown branch says whether a Git source exists to fetch it from."""
+    (client, _, _), _ = head_client
+    gate = _gate(client, candidate_branch="release/9", git_source="none").json()
+    assert (gate["reason"], gate["git_source"]) == ("branch_unknown", False)
+    assert "no Git source" in gate["message"]
+    with_source = _gate(client, candidate_branch="release/9").json()
+    assert with_source["reason"] == "branch_unknown" and "git_source" not in with_source
+
+
+def test_fetch_mode_head_route_reports_without_fetching(tmp_path, monkeypatch):
+    """Clause 14 at the head route: `fetch: false` reports `not_indexed` and starts nothing."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from telemetry import git_source, http as telemetry_http
+    from telemetry.registry import SnapshotRegistry
+
+    monkeypatch.setenv("RAG_CALLBACK_SECRET", "s" * 40)
+    registry = SnapshotRegistry(tmp_path)
+    registry.save_git_source("owner-1", "pizza", "acme/shop", "main", "cred-1")
+    fetched = []
+
+    class Service(git_source.GitSourceService):
+        def fetch_branch(self, *args):
+            fetched.append(args)
+
+    inspector = lambda repository, token=None: {"branches": [{"name": "feature/x", "commit": E}]}
+    monkeypatch.setattr(git_source, "GitSourceService", lambda *a, **k: Service(registry, sources=object(), inspector=inspector))
+    monkeypatch.setattr(telemetry_http, "_start_branch_fetch", lambda work: work())
+    app = FastAPI()
+    app.include_router(telemetry_http.git_router)
+    client = TestClient(app)
+    headers = {"x-internal-secret": "s" * 40, "x-user-id": "owner-1"}
+    asked = client.post("/telemetry/git/projects/pizza/branch-head", headers=headers, json={"branch": "feature/x", "fetch": False})
+    assert asked.json() == {"branch": "feature/x", "head": E, "state": "not_indexed", "reason": ""} and fetched == []
+    client.post("/telemetry/git/projects/pizza/branch-head", headers=headers, json={"branch": "feature/x"})
+    assert len(fetched) == 1, "fetching stays the default"
