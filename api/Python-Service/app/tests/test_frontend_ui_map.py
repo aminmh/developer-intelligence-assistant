@@ -839,7 +839,7 @@ def test_ui_map_store_name_fallback_is_flagged(tmp_path):
 
 
 def test_ui_map_extractor_version_increased():
-    assert ui_map_module.EXTRACTOR_VERSION >= 11
+    assert ui_map_module.EXTRACTOR_VERSION >= 12
 
 
 def test_ui_map_relative_url_on_traced_client(tmp_path):
@@ -1054,3 +1054,109 @@ export class ShellComponent {
     }
     ui_map = build_ui_map(write(tmp_path, files))
     assert traced(ui_map, "ShellComponent") == (["GET /api/client/messages"], [])   # not `markSeen`: `close` is not called
+
+
+def route_requests(ui_map: dict, path: str) -> tuple[list[str], list[str], list[str]]:
+    """(hooks, traced requests, untraced requests) of one route."""
+    route = next(route for route in ui_map["routes"] if route["path"] == path)
+    unresolved = set(route.get("http_calls_unresolved") or [])
+    return (route.get("hooks") or [], calls(ui_map, [i for i in route.get("http_calls") or [] if i not in unresolved]),
+            calls(ui_map, sorted(unresolved)))
+
+
+ANGULAR_ROUTE_HOOKS = {
+    "package.json": package(**{"@angular/core": "^17.0.0", "@angular/router": "^17.0.0"}),
+    "src/app/auth.service.ts": """
+import { Injectable, inject } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+@Injectable({ providedIn: 'root' })
+export class AuthService {
+  private http = inject(HttpClient);
+  me() { return this.http.get('/api/auth/user'); }
+  isAdmin() { return this.http.get('/api/auth/admin'); }
+  logout() { return this.http.post('/api/auth/logout', {}); }
+}
+""",
+    "src/app/user.resolver.ts": """
+import { Injectable } from '@angular/core';
+import { AuthService } from './auth.service';
+@Injectable({ providedIn: 'root' })
+export class UserResolver {
+  constructor(private auth: AuthService) {}
+  resolve() { return this.auth.me(); }
+}
+""",
+    "src/app/app.routes.ts": """
+import { Routes } from '@angular/router';
+import { inject } from '@angular/core';
+import { AuthService } from './auth.service';
+import { UserResolver } from './user.resolver';
+import { HomeComponent } from './home.component';
+export const routes: Routes = [
+  { path: '', component: HomeComponent, resolve: { user: UserResolver } },
+  { path: 'admin', canActivate: [() => inject(AuthService).isAdmin()],
+    loadChildren: () => import('./admin/admin.routes').then(m => m.ADMIN_ROUTES) },
+];
+""",
+    "src/app/home.component.ts": """
+import { Component } from '@angular/core';
+@Component({ selector: 'app-home', template: '<p></p>' })
+export class HomeComponent {}
+""",
+    "src/app/admin/admin.routes.ts": """
+import { Routes } from '@angular/router';
+import { UsersComponent } from './users.component';
+export const ADMIN_ROUTES: Routes = [{ path: 'users', component: UsersComponent }];
+""",
+    "src/app/admin/users.component.ts": """
+import { Component } from '@angular/core';
+@Component({ selector: 'app-users', template: '<p></p>' })
+export class UsersComponent {}
+""",
+}
+
+
+def test_resolvers_and_guards_make_requests_for_their_routes(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, ANGULAR_ROUTE_HOOKS))
+    assert route_requests(ui_map, "/") == (["resolve"], ["GET /api/auth/user"], [])
+    # The guard of the route that lazily loads the admin module runs for its routes too; `logout` runs for none.
+    assert route_requests(ui_map, "/admin/users") == (["canActivate"], ["GET /api/auth/admin"], [])
+    assert all("logout" not in call for route in ui_map["routes"] for call in route_requests(ui_map, route["path"])[1])
+
+    from api_contracts.conformance import Reach
+    found = Reach(ui_map).of([call for call in ui_map["http_calls"] if call["url"] == "/api/auth/admin"])
+    assert found["components"] == [] and found["routes_from_direct_calls"] == ["/admin/users"]
+    assert found["route_hooks"] == [{"path": "/admin/users", "hooks": ["canActivate"]}]
+
+
+def test_react_router_loaders_and_vue_route_guards(tmp_path):
+    react = build_ui_map(write(tmp_path / "react", {
+        "package.json": package(react="^18.2.0", axios="^1.0.0", **{"react-router-dom": "^6.22.0"}),
+        "src/api.ts": "import axios from 'axios';\nexport const getOrders = () => axios.get('/api/orders');\n"
+                      "export const getUsers = () => axios.get('/api/users');\n",
+        "src/routes.tsx": """
+import { createBrowserRouter, Route } from 'react-router-dom';
+import { getOrders, getUsers } from './api';
+import Orders from './Orders';
+import Users from './Users';
+export const router = createBrowserRouter([{ path: '/orders', element: <Orders />, loader: () => getOrders() }]);
+export const legacy = <Route path="/users" element={<Users />} loader={getUsers} />;
+""",
+        "src/Orders.tsx": "export default function Orders() { return <ul />; }\n",
+        "src/Users.tsx": "export default function Users() { return <ul />; }\n",
+    }))
+    assert route_requests(react, "/orders") == (["loader"], ["GET /api/orders"], [])
+    assert route_requests(react, "/users") == (["loader"], ["GET /api/users"], [])
+
+    vue = build_ui_map(write(tmp_path / "vue", {
+        "package.json": package(vue="^3.4.0", **{"vue-router": "^4.0.0"}),
+        "src/session.ts": "export async function checkSession() { return fetch('/api/session'); }\n",
+        "src/router.ts": """
+import { createRouter } from 'vue-router';
+import { checkSession } from './session';
+import Account from './Account.vue';
+export const router = createRouter({ routes: [{ path: '/account', component: Account, beforeEnter: () => checkSession() }] });
+""",
+        "src/Account.vue": "<template><div /></template>\n",
+    }))
+    assert route_requests(vue, "/account") == (["beforeEnter"], ["GET /api/session"], [])

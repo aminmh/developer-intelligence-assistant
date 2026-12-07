@@ -4,6 +4,10 @@ export interface UiRoute {
   path: string; component: string | null; component_id: string | null; file: string | null;
   source_file: string; line: number; kind: 'config' | 'file'; lazy: boolean; redirect: string | null;
   redirect_to?: string | null; redirect_component_id?: string | null; redirect_shadowed?: boolean;
+  /** Resolvers, guards, and data functions of the route (`resolve`, `canActivate`, `loader`, `beforeEnter`...). */
+  hooks?: string[];
+  /** Requests those hooks make for the route's screen; the unresolved ones could not be traced to the function called. */
+  http_calls?: number[]; http_calls_unresolved?: number[];
 }
 export interface UiComponent {
   id: string; name: string; kind: string; file: string; line: number; selector?: string | null;

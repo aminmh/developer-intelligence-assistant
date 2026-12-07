@@ -183,8 +183,18 @@ def shape_ui_map(ui_map: dict[str, Any], search: str = "") -> dict[str, Any]:
     needle = search.strip().casefold()
     if not ui_map.get("framework"):
         return {"framework": None, "notes": ui_map.get("notes") or ["No Angular, React or Vue application was found."]}
-    routes = [{key: route.get(key) for key in ("path", "component", "file", "lazy", "redirect") if route.get(key) not in (None, False)}
-              for route in ui_map.get("routes") or [] if _matches(needle, route.get("path"), route.get("component"), route.get("file"))]
+    calls = ui_map.get("http_calls") or []
+
+    def route_row(route: dict[str, Any]) -> dict[str, Any]:
+        row = {key: route.get(key) for key in ("path", "component", "file", "lazy", "redirect", "hooks") if route.get(key) not in (None, False, [])}
+        untraced = set(route.get("http_calls_unresolved") or [])
+        requests = [_request_row(calls[i], i in untraced) for i in route.get("http_calls") or [] if 0 <= i < len(calls)]
+        if requests:                                    # made by the route's resolvers, guards, or data functions
+            row["route_requests"] = requests[:MAX_CALLS]
+        return row
+
+    routes = [route_row(route) for route in ui_map.get("routes") or []
+              if _matches(needle, route.get("path"), route.get("component"), route.get("file"))]
     components = [item for item in ui_map.get("components") or []
                   if _matches(needle, item.get("name"), item.get("file"), item.get("selector"))]
     shaped: dict[str, Any] = {
@@ -346,6 +356,9 @@ def _knowledge(name: str, args: dict[str, Any], client: Client, project: str) ->
                 calling = [{"name": c.get("name"), "file": c.get("file")} for c in components if not c.get("through_imports")]
                 importing = [{"name": c.get("name"), "file": c.get("file")} for c in components if c.get("through_imports")]
                 direct = row.get("routes_from_direct_calls") or []
+                if row.get("route_hooks"):
+                    shaped["screens_from_route_hooks"] = [{key: hook[key] for key in ("path", "hooks", "through_imports") if key in hook}
+                                                          for hook in row["route_hooks"]][:MAX_ROUTES]
                 shaped |= {"calls": (row.get("calls") or [])[:MAX_CALLS],
                            "components_calling": calling, "screens": direct,
                            "components_importing": importing[:MAX_MATCHES],

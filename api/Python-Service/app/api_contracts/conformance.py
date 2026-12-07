@@ -508,9 +508,13 @@ class Reach:
             for child in component.get("uses") or []:
                 self.parents.setdefault(child, []).append(component["id"])
         self.routes_by_component: dict[str, list[str]] = {}
+        # Routes whose resolvers, guards, or data functions make requests themselves (UI map version 12).
+        self.route_hooks: list[tuple[dict[str, Any], set[int], set[int]]] = []
         for route in ui_map.get("routes") or []:
             if route.get("component_id"):
                 self.routes_by_component.setdefault(route["component_id"], []).append(route["path"])
+            if route.get("http_calls"):
+                self.route_hooks.append((route, set(route["http_calls"]), set(route.get("http_calls_unresolved") or [])))
 
     def _routes(self, owners: list[str]) -> set[str]:
         reached, pending = set(owners), list(owners)
@@ -527,7 +531,8 @@ class Reach:
         Such a component may never trigger it, so ``routes_from_direct_calls`` lists the routes reached from
         the components that make the request in their own file or call the function that makes it.
         A map built before requests were traced has no ``via_imports_unresolved``: all its imports count as
-        untraced."""
+        untraced. A route whose resolver, guard, or data function makes the request is reached too, listed in
+        ``route_hooks``; it counts as direct unless the request could not be traced."""
         ids = {call["id"] for call in calls}
         owners, direct = [], []
         for component in self.components:
@@ -538,13 +543,23 @@ class Reach:
                 owners.append(component["id"])
                 if own:
                     direct.append(component["id"])
+        hooked, hooked_direct, route_hooks = set(), set(), []
+        for route, route_calls, untraced_calls in self.route_hooks:
+            if ids & route_calls:
+                traced = bool(ids & (route_calls - untraced_calls))
+                hooked.add(route["path"])
+                if traced:
+                    hooked_direct.add(route["path"])
+                route_hooks.append({"path": route["path"], "hooks": route.get("hooks") or [],
+                                    **({} if traced else {"through_imports": True})})
         return {
             "calls": [{"file": call["file"], "line": call["line"], "symbol": call.get("symbol") or "",
                        "request": f"{call['method']} {call['url']}"} for call in calls],
             "components": [{"id": owner, "name": self.by_id[owner]["name"], "file": self.by_id[owner]["file"],
                             **({} if owner in direct else {"through_imports": True})} for owner in owners],
-            "routes": sorted(self._routes(owners)),
-            "routes_from_direct_calls": sorted(self._routes(direct)),
+            "routes": sorted(self._routes(owners) | hooked),
+            "routes_from_direct_calls": sorted(self._routes(direct) | hooked_direct),
+            "route_hooks": route_hooks,
         }
 
 

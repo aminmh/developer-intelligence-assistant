@@ -26,7 +26,7 @@ from projects.frontend.parsing import (
     parse_file, string_value, text, unwrap, url_parts, walk,
 )
 
-EXTRACTOR_VERSION = 11
+EXTRACTOR_VERSION = 12
 MAX_FILES = 5000
 MAX_FILE_BYTES = 1_000_000
 MAX_ITEMS = 5000
@@ -61,6 +61,10 @@ _STORE_FACTORIES = {
 # `tags`, `articles/{slug}`, `articles?{qs}`: a relative endpoint, not a URL with a scheme or a placeholder-only value.
 _RELATIVE_ENDPOINT = re.compile(r"^[A-Za-z0-9_\-][A-Za-z0-9_\-./{}]*(\?.*)?$")
 _STORE_CLASSES = {("@tanstack/react-query", "QueryClient"): "query-client", ("@tanstack/vue-query", "QueryClient"): "query-client"}
+# Route keys whose functions or classes run when the route is entered or left: Angular resolvers and guards,
+# React Router data functions, Vue Router per-route guards.
+_ROUTE_HOOKS = ("resolve", "canActivate", "canActivateChild", "canMatch", "canLoad", "canDeactivate", "loader", "action",
+                "beforeEnter")
 _TEMPLATE_TAG = re.compile(r"<([A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*)[\s/>]")
 _FRAMEWORK_PACKAGES = (("angular", "@angular/core"), ("vue", "nuxt"), ("vue", "vue"), ("react", "next"), ("react", "react"))
 
@@ -526,6 +530,10 @@ def _refs(node: Any, source: bytes) -> set[tuple[str, str | None]]:
                 found.add((f"this.{name}", None))                # the field itself, used as a whole
             elif target.type == "identifier":
                 found.add((text(target, source), name))
+            elif target.type == "call_expression" and text(field(target, "function"), source) == "inject":
+                arguments = call_arguments(target)                   # `inject(AuthService).isLoggedIn()`
+                if arguments and arguments[0].type == "identifier":
+                    found.add((text(arguments[0], source), name))
             elif target.type == "member_expression" and field(target, "object") is not None \
                     and field(target, "object").type == "this" and field(target, "property") is not None:
                 found.add((f"this.{text(field(target, 'property'), source)}", name))
@@ -841,10 +849,17 @@ def _route_component(value: Any, parsed: Parsed) -> dict[str, Any]:
     return result
 
 
+def _route_hooks(pairs: dict[str, Any], source: bytes, file: str) -> list[tuple[str, str, frozenset]]:
+    """``(kind, file, references)`` for each resolver, guard, or data function a route object names."""
+    return [(key, file, frozenset(_refs(pairs[key], source))) for key in _ROUTE_HOOKS if pairs.get(key) is not None]
+
+
 def _route_objects(array: Any, parsed: Parsed, prefix: str, seen: set[int], facts: "_File",
-                   depth: int = 0, list_file: "_File | None" = None) -> list[dict[str, Any]]:
+                   depth: int = 0, list_file: "_File | None" = None,
+                   inherited: tuple = ()) -> list[dict[str, Any]]:
     """Routes of one route array; elements and `children` may be route objects declared in other files.
-    ``list_file`` is the file whose route list this is; a route declared elsewhere records its own file."""
+    ``list_file`` is the file whose route list this is; a route declared elsewhere records its own file.
+    ``inherited`` are the resolvers and guards of the parent routes, which run for every child too."""
     routes: list[dict[str, Any]] = []
     seen.add(array.id)
     list_file = list_file or facts
@@ -867,6 +882,7 @@ def _route_objects(array: Any, parsed: Parsed, prefix: str, seen: set[int], fact
                  **_route_component(target, where)}
         if owner is not list_file:
             route["defined_in"] = owner.path              # modules in this route resolve from the file that declares it
+        route["hooks"] = (*inherited, *_route_hooks(pairs, where.source, owner.path))
         if "loadChildren" in pairs:
             route["children_module"] = _import_specifier(pairs["loadChildren"], where.source)
             route["lazy"] = True
@@ -874,7 +890,8 @@ def _route_objects(array: Any, parsed: Parsed, prefix: str, seen: set[int], fact
             routes.append(route)
         children, child_where, child_owner = _value_of(pairs.get("children"), where, owner)
         if children is not None and children.type == "array":
-            routes.extend(_route_objects(children, child_where, full, seen, child_owner, depth + 1, list_file))
+            routes.extend(_route_objects(children, child_where, full, seen, child_owner, depth + 1, list_file,
+                                         route["hooks"]))
     return routes
 
 
@@ -907,9 +924,11 @@ def _jsx_attributes(element: Any, parsed: Parsed) -> dict[str, Any]:
     return attributes
 
 
-def _jsx_routes(node: Any, parsed: Parsed, prefix: str, routes: list[dict[str, Any]]) -> None:
+def _jsx_routes(node: Any, parsed: Parsed, prefix: str, routes: list[dict[str, Any]], file: str = "",
+                inherited: tuple = ()) -> None:
     """``<Route path="..." element={<X/>}>`` trees (React Router), with nested paths joined."""
     for child in node.named_children:
+        hooks = inherited
         opening = child if child.type == "jsx_self_closing_element" else (
             field(child, "open_tag") or next((c for c in child.named_children if c.type == "jsx_opening_element"), None)
         ) if child.type == "jsx_element" else None
@@ -919,10 +938,14 @@ def _jsx_routes(node: Any, parsed: Parsed, prefix: str, routes: list[dict[str, A
             path = string_value(attributes.get("path"), parsed.source) if attributes.get("path") is not None else None
             target = attributes.get("element") or attributes.get("component") or attributes.get("Component")
             next_prefix = _join_route(prefix, path or "")
+            values = {key: unwrap(value) for key, value in attributes.items() if value is not None}
+            values = {key: next((c for c in value.named_children), value) if value.type == "jsx_expression" else value
+                      for key, value in values.items()}
+            hooks = (*inherited, *_route_hooks(values, parsed.source, file))
             if path is not None or target is not None:
                 routes.append({"path": next_prefix, "line": parsed.line(opening), "kind": "config",
-                               "children_module": None, "redirect": None, **_route_component(target, parsed)})
-        _jsx_routes(child, parsed, next_prefix, routes)
+                               "children_module": None, "redirect": None, "hooks": hooks, **_route_component(target, parsed)})
+        _jsx_routes(child, parsed, next_prefix, routes, file, hooks)
 
 
 def _decorator_class(decorator: Any) -> Any:
@@ -1022,7 +1045,7 @@ def _scan(parsed: Parsed, facts: _File, framework: str, imports_collected: bool 
                                      "origin": "import" if injectable == ("@angular/core", "Injectable") else "name"})
     if framework == "react":
         routes: list[dict[str, Any]] = []
-        _jsx_routes(parsed.root, parsed, "", routes)
+        _jsx_routes(parsed.root, parsed, "", routes, facts.path)
         if routes:
             facts.route_lists.append((routes[0]["line"], routes))
         for node in parsed.root.named_children:
@@ -1300,6 +1323,19 @@ class _CallReach:
         work.extend((path, name, receiver, root, member) for root, member in entry.module_refs)
         work.extend((path, name, receiver, root, member) for root, member in self._template_refs(entry, markup))
         # An import or injected service no code names makes no request for the component: it is a type, or unused.
+        while work and self.steps < _MAX_REACH_STEPS:
+            self.steps += 1
+            work.extend(self._follow(*work.pop()))
+        return self.resolved, self.unresolved
+
+    def of_refs(self, file: str, refs: frozenset) -> tuple[set[int], set[int]]:
+        """(resolved, unresolved) request ids reached from references made in ``file``: a route's resolver,
+        guard, or data function, such as ``UserResolver`` or ``() => inject(Auth).check()``."""
+        self.resolved, self.unresolved = set(), set()
+        self.seen, self.steps = set(), 0
+        if file not in self.facts:
+            return self.resolved, self.unresolved
+        work: list[Any] = [(file, "", None, root, member) for root, member in refs]
         while work and self.steps < _MAX_REACH_STEPS:
             self.steps += 1
             work.extend(self._follow(*work.pop()))
@@ -1666,7 +1702,8 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
 
     # Every path prefix each route file is mounted under. A lazily loaded module's routes are relative to the
     # route that loads it, and that route may itself sit under another lazy module.
-    mounted: dict[str, set[str]] = {}
+    # Each prefix also carries the resolvers and guards of the routes above it, which run for the module's routes.
+    mounted: dict[str, dict[str, tuple]] = {}
     lazy_targets: set[str] = set()
     for path, _prefix, route_list in pending:
         for route in route_list:
@@ -1674,22 +1711,23 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
                 target = resolver.resolve(route["children_module"], path)
                 if target:
                     lazy_targets.update(routing_files(target))
-    work = [(path, "") for path in route_files if path not in lazy_targets]
+    work = [(path, "", ()) for path in route_files if path not in lazy_targets]
     visited: set[tuple[str, str]] = set()
     while work and len(visited) < 5000:
-        path, prefix = work.pop()
+        path, prefix, hooks = work.pop()
         if (path, prefix) in visited:
             continue
         visited.add((path, prefix))
-        mounted.setdefault(path, set()).add(prefix)
+        mounted.setdefault(path, {}).setdefault(prefix, hooks)
         for _p, _pf, route_list in (item for item in pending if item[0] == path):
             for route in route_list:
                 if route.get("children_module"):
                     target = resolver.resolve(route["children_module"], path)
                     for child_file in (routing_files(target) if target else []):
-                        work.append((child_file, _join_route(prefix, route["path"].lstrip("/")) if prefix else route["path"]))
+                        work.append((child_file, _join_route(prefix, route["path"].lstrip("/")) if prefix else route["path"],
+                                     (*hooks, *route.get("hooks", ()))))
     for path in route_files:
-        mounted.setdefault(path, {""})
+        mounted.setdefault(path, {"": ()})
 
     for path, _prefix, route_list in pending:
         for prefix in sorted(mounted[path]):
@@ -1714,6 +1752,7 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
                     "source_file": path, "line": route["line"], "kind": route["kind"], "lazy": bool(route.get("lazy")),
                     "redirect": route.get("redirect"), "segment": route.get("segment") or "",
                     "group": f"{path}:{route['group']}" if route.get("group") is not None else None,
+                    "_hooks": (*mounted[path][prefix], *route.get("hooks", ())),
                 })
     if app.get("meta_framework"):
         for route in _file_routes(paths, app):
@@ -1723,6 +1762,21 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
                            "component_id": page[0]["id"] if page else None})
     routes.sort(key=lambda route: (route["path"], route["source_file"], route["line"]))
     _resolve_redirects(routes)
+    # Requests the route's resolvers, guards, and data functions make before (or when leaving) its screen.
+    traced_hooks: dict[tuple[str, frozenset], tuple[set[int], set[int]]] = {}
+    for route in routes:
+        hooks = route.pop("_hooks", ())
+        if not hooks:
+            continue
+        resolved, unresolved = set(), set()
+        for _kind, file, refs in hooks:
+            if (file, refs) not in traced_hooks:
+                traced_hooks[(file, refs)] = reach.of_refs(file, refs)
+            resolved |= traced_hooks[(file, refs)][0]
+            unresolved |= traced_hooks[(file, refs)][1]
+        route["hooks"] = sorted({kind for kind, _file, _refs in hooks})
+        route["http_calls"] = sorted(resolved | unresolved)
+        route["http_calls_unresolved"] = sorted(unresolved - resolved)
 
     if app.get("inertia") and not routes:
         notes.append("This application uses Inertia: the back end chooses which page to render, "
