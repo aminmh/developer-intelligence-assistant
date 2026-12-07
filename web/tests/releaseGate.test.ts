@@ -133,3 +133,32 @@ test('a branch from an indexed-only list reads as indexed, not as missing from t
   assert.equal(branchOption(row, 'remote').label, 'develop · dddddddddddd · indexed (not on the remote)');
   assert.equal(branchOption(row).label, 'develop · dddddddddddd · indexed (not on the remote)');
 });
+
+test('asks or fetches by picker state', async () => {
+  const { fetchModeFor, gatePath: path, branchesToFetch, needsGitSource, replacementReady, outcomeView: view } = await import('../src/utils/releaseGate');
+  // Clause 13: on the latest revision the read fetches; on an older one it asks first.
+  assert.equal(fetchModeFor('latest'), 'auto');
+  assert.equal(fetchModeFor('rev_' + '1'.repeat(32)), 'ask');
+  assert.equal(path('shop', { candidate: 'release/5.6.1', environment: 'production', baseline: 'main' }, 'ask'),
+    '/api/release/projects/shop/gate?candidate_branch=release%2F5.6.1&environment=production&baseline_branch=main&fetch_branches=ask');
+  assert.ok(!path('shop', { candidate: 'release/5.6.1', environment: 'production' }, 'auto').includes('fetch_branches'));
+
+  // Clause 16: the branches to fetch are the sides named by branch, never by commit.
+  assert.deepEqual(branchesToFetch({ candidate: 'release/5.6.1', baseline: 'main' }), ['release/5.6.1', 'main']);
+  assert.deepEqual(branchesToFetch({ candidate: SHA, baseline: 'main' }), ['main']);
+  assert.deepEqual(branchesToFetch({ candidate: 'main', baseline: '' }), ['main']);
+
+  // Clause 18: an unknown branch with no Git source offers to connect one.
+  assert.equal(needsGitSource({ outcome: 'incomplete', reason: 'branch_unknown', git_source: false }), true);
+  assert.equal(needsGitSource({ outcome: 'incomplete', reason: 'branch_unknown' }), false);
+
+  // Clause 17: the picked revision is removed only once the new candidate is indexed and compared.
+  const ready = { outcome: 'conditional', reason: 'awaiting_acceptance', candidate: { commit_sha: SHA, revision_id: 'rev_new' } } as any;
+  assert.equal(replacementReady(ready), true);
+  assert.equal(replacementReady({ ...ready, outcome: 'incomplete', reason: 'branch_indexing' }), false);
+  assert.equal(replacementReady({ ...ready, outcome: 'incomplete', reason: 'check_running' }), true, 'indexed is enough; the check may run');
+  assert.equal(replacementReady({ ...ready, candidate: { commit_sha: SHA, revision_id: null } }), false);
+
+  assert.match(view({ outcome: 'incomplete', reason: 'branch_not_indexed' }).detail, /not indexed/i);
+  assert.doesNotMatch(view({ outcome: 'incomplete', reason: 'branch_unknown' }).detail, /repository does not have/);
+});

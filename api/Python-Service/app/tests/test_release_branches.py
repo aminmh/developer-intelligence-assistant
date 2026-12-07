@@ -306,3 +306,29 @@ def test_fetch_mode_head_route_reports_without_fetching(tmp_path, monkeypatch):
     assert asked.json() == {"branch": "feature/x", "head": E, "state": "not_indexed", "reason": ""} and fetched == []
     client.post("/telemetry/git/projects/pizza/branch-head", headers=headers, json={"branch": "feature/x"})
     assert len(fetched) == 1, "fetching stays the default"
+
+
+def test_fetch_mode_ask_reports_a_fetch_in_flight(tmp_path, monkeypatch):
+    """Clause 19: after the user chose to fetch, an ask-mode read sees the fetch in flight, not a new question."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from telemetry import git_source, http as telemetry_http
+    from telemetry.registry import SnapshotRegistry
+
+    monkeypatch.setenv("RAG_CALLBACK_SECRET", "s" * 40)
+    registry = SnapshotRegistry(tmp_path)
+    registry.save_git_source("owner-1", "pizza", "acme/shop", "main", "cred-1")
+    inspector = lambda repository, token=None: {"branches": [{"name": "feature/x", "commit": E}]}
+    service = git_source.GitSourceService.__new__(git_source.GitSourceService)
+    service.registry, service.inspector = registry, inspector
+    monkeypatch.setattr(git_source, "GitSourceService", lambda *a, **k: service)
+    monkeypatch.setattr(telemetry_http, "_start_branch_fetch", lambda work: None)  # the fetch stays in flight
+    monkeypatch.setattr(telemetry_http, "_BRANCH_FETCHES", set())
+    app = FastAPI()
+    app.include_router(telemetry_http.git_router)
+    client = TestClient(app)
+    headers = {"x-internal-secret": "s" * 40, "x-user-id": "owner-1"}
+    assert client.post("/telemetry/git/projects/pizza/branch-head", headers=headers, json={"branch": "feature/x"}).json()["state"] == "fetching"
+    asked = client.post("/telemetry/git/projects/pizza/branch-head", headers=headers, json={"branch": "feature/x", "fetch": False})
+    assert asked.json()["state"] == "fetching"

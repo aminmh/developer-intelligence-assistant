@@ -187,22 +187,23 @@ async def gate_branch_head(project_id: str, request: Request) -> dict:
         return {"branch": branch, "head": head, "state": "indexed", "reason": ""}
     if state not in (None, "awaiting_source", "failed"):
         return {"branch": branch, "head": head, "state": "indexing", "reason": ""}
+    key = (project_id, head)
+    if key in _BRANCH_FETCHES:  # already being fetched: indexing, never a new question (clause 19)
+        return {"branch": branch, "head": head, "state": "fetching", "reason": ""}
     if payload.get("fetch") is False:
         # The panel asks the user first when its picker is on an older revision (branch-input clause 14).
         return {"branch": branch, "head": head, "state": "not_indexed", "reason": ""}
-    key = (project_id, head)
-    if key not in _BRANCH_FETCHES:
-        _BRANCH_FETCHES.add(key)
+    _BRANCH_FETCHES.add(key)
 
-        def work() -> None:
-            try:
-                service.fetch_branch(user_id, project_id, branch, token)
-            except Exception:  # noqa: BLE001 — the next gate read sees the head still unindexed and retries
-                pass
-            finally:
-                _BRANCH_FETCHES.discard(key)
+    def work() -> None:
+        try:
+            service.fetch_branch(user_id, project_id, branch, token)
+        except Exception:  # noqa: BLE001 — the next gate read sees the head still unindexed and retries
+            pass
+        finally:
+            _BRANCH_FETCHES.discard(key)
 
-        _start_branch_fetch(work)
+    _start_branch_fetch(work)
     return {"branch": branch, "head": head, "state": "fetching", "reason": ""}
 
 

@@ -8,9 +8,10 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { makeRequest } from '../../ui/makeRequest';
+import { useProjectScope } from '../../composables/useProjectScope';
 import {
-  acceptanceBody, branchOption, draftedRuleBody, fallbackBaseline, gateLinkFrom, gatePath, groupFindings, inferredBy, outcomeView,
-  shouldPoll, withSuggestion,
+  acceptanceBody, branchOption, branchesToFetch, draftedRuleBody, fallbackBaseline, fetchModeFor, gateLinkFrom, gatePath, groupFindings,
+  inferredBy, needsGitSource, outcomeView, replacementReady, shouldPoll, withSuggestion,
   type BoundaryRule, type BoundarySuggestion, type BranchList, type DraftedRule, type Gate, type GateFinding,
 } from '../../utils/releaseGate';
 
@@ -28,6 +29,15 @@ const recordCommit = ref('');
 // Branch choices for both sides (@.archcore/release/release-gate-branch-input.spec.md clauses 8-12).
 const branches = ref<BranchList | null>(null);
 const branchOptions = computed(() => (branches.value?.branches ?? []).map((row) => branchOption(row, branches.value!.source)));
+// Unindexed branches (clauses 13-18): fetched without asking when the picker is on latest; on an older revision the
+// panel asks whether to add a new revision or replace the picked one. A replacement removes the picked revision only
+// after the new candidate is indexed, through the revision removal route (project administrators).
+const scope = useProjectScope();
+const fetchMode = computed(() => fetchModeFor(scope.revision.value));
+const pickedRevision = computed(() => (scope.revision.value === 'latest' ? null : scope.resolvedRevision.value));
+const pendingReplace = ref<{ projectId: string; revisionId: string; label: string } | null>(null);
+const askToFetch = computed(() => gate.value?.reason === 'branch_not_indexed' && !pendingReplace.value);
+const gitSourceLink = computed(() => `/?tab=files&panel=git-source&project=${encodeURIComponent(props.projectId)}`);
 async function loadBranches() {
   branches.value = null;
   if (!props.projectId) return;
@@ -112,7 +122,7 @@ async function read(quiet = false) {
   if (timer) { clearTimeout(timer); timer = null; }
   let path: string;
   try {
-    path = gatePath(props.projectId, { candidate: candidate.value, environment: environment.value, baseline: baseline.value });
+    path = gatePath(props.projectId, { candidate: candidate.value, environment: environment.value, baseline: baseline.value }, fetchMode.value);
   } catch (exc: any) { error.value = exc.message; return; }
   if (!quiet) { busy.value = true; error.value = ''; notice.value = ''; }
   try {
@@ -127,12 +137,64 @@ async function read(quiet = false) {
       return await read(true);
     }
     remember();
+    if (pendingReplace.value && gate.value && replacementReady(gate.value)) await finishReplace();
     if (gate.value && shouldPoll(gate.value)) timer = setTimeout(() => void read(true), 5000);
   } catch {
     error.value = 'The release gate is unavailable.';
   } finally {
     busy.value = false;
   }
+}
+
+/** Clause 16: index the named branches' heads; every existing revision stays unless a replacement removes one. */
+async function fetchNamedBranches(): Promise<boolean> {
+  const names = branchesToFetch({ candidate: candidate.value, baseline: baseline.value });
+  if (!names.length) return false;
+  const response = await makeRequest(`/api/release/projects/${encodeURIComponent(props.projectId)}/branches/fetch`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ branches: names }),
+  });
+  if (!response.ok) { error.value = await detail(response, 'The branches could not be fetched.'); return false; }
+  return true;
+}
+
+async function chooseNewRevision() {
+  busy.value = true; error.value = ''; notice.value = '';
+  try {
+    if (!await fetchNamedBranches()) return;
+    notice.value = 'Fetching the branch as a new revision. The gate refreshes when it is indexed.';
+  } finally { busy.value = false; }
+  await read(true);
+}
+
+async function chooseReplace() {
+  const picked = pickedRevision.value;
+  if (!picked?.revision_id) return;
+  const label = (picked.commit_sha || picked.revision_id).slice(0, 12);
+  if (!window.confirm(`Replace revision ${label}? The branch is fetched as a new revision; once it is indexed, revision ${label} `
+    + 'is removed with its index data, regression checks and acceptances. This cannot be undone.')) return;
+  busy.value = true; error.value = ''; notice.value = '';
+  try {
+    if (!await fetchNamedBranches()) return;
+    pendingReplace.value = { projectId: props.projectId, revisionId: picked.revision_id, label };
+    notice.value = `Fetching the branch. Revision ${label} is removed once the new revision is indexed.`;
+  } finally { busy.value = false; }
+  await read(true);
+}
+
+/** Clause 17 and F5: remove the picked revision now that its replacement is indexed, then follow latest. */
+async function finishReplace() {
+  const target = pendingReplace.value;
+  if (!target) return;
+  pendingReplace.value = null;
+  const response = await makeRequest(`/api/code-quality/projects/${encodeURIComponent(target.projectId)}/revisions/${encodeURIComponent(target.revisionId)}`,
+    { method: 'DELETE' });
+  if (!response.ok) {
+    error.value = `The new revision is ready, but revision ${target.label} was not removed: ${await detail(response, 'removal failed.')}`;
+    return;
+  }
+  scope.select(target.projectId, 'latest');
+  await scope.load();
+  notice.value = `Revision ${target.label} was replaced by the new revision of the branch.`;
 }
 
 async function accept(finding: GateFinding) {
@@ -246,6 +308,19 @@ async function recordBaseline() {
         </div>
         <p class="mt-1 text-sm">{{ view.detail }}</p>
         <p v-if="gate.message && gate.outcome === 'incomplete'" class="mt-1 text-xs opacity-80">{{ gate.message }}</p>
+        <div v-if="askToFetch" class="mt-3 rounded-lg border border-amber-400/40 bg-slate-950/40 p-3 text-sm text-slate-200" role="group" aria-label="Fetch the branch">
+          <p>Do you need a new revision or replace it with the updated version from the Git source?</p>
+          <p v-if="pickedRevision" class="mt-1 text-xs text-slate-400">The picker is on revision {{ (pickedRevision.commit_sha || pickedRevision.revision_id).slice(0, 12) }}, not the latest.</p>
+          <div class="mt-2 flex flex-wrap gap-2">
+            <button type="button" class="min-h-9 rounded-lg bg-indigo-500 px-3 text-xs font-medium text-white disabled:opacity-50" :disabled="busy" @click="chooseNewRevision">New revision</button>
+            <button v-if="pickedRevision?.revision_id" type="button" class="min-h-9 rounded-lg border border-rose-400/50 px-3 text-xs text-rose-200 disabled:opacity-50" :disabled="busy" @click="chooseReplace">Replace this revision</button>
+            <button type="button" class="min-h-9 rounded-lg border border-slate-700 px-3 text-xs" :disabled="busy" @click="gate = null">Cancel</button>
+          </div>
+        </div>
+        <p v-if="needsGitSource(gate)" class="mt-2 text-sm">
+          <a :href="gitSourceLink" class="font-medium underline">Connect a Git source</a> to fetch this branch, then read the gate again.
+        </p>
+        <p v-if="pendingReplace" class="mt-1 text-xs opacity-80">Revision {{ pendingReplace.label }} is removed once the new revision is indexed.</p>
         <p v-if="gate.remote_note" class="mt-1 text-xs opacity-80">The repository could not be read, so the newest indexed commit was used: {{ gate.remote_note }}</p>
         <p v-if="gate.deployed_commits?.length" class="mt-1 font-mono text-xs opacity-80">Running: {{ gate.deployed_commits.map(short).join(', ') }}</p>
       </div>
