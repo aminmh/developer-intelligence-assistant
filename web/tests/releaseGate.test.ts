@@ -13,9 +13,10 @@ test('the gate request names exact commits and an environment', () => {
     `/api/release/projects/shop/gate?candidate=${SHA}&environment=production`);
   assert.equal(gatePath('shop', { candidate: ` ${SHA} `, environment: 'staging', baseline: 'a'.repeat(40) }),
     `/api/release/projects/shop/gate?candidate=${SHA}&environment=staging&baseline=${'a'.repeat(40)}`);
-  for (const bad of [{ candidate: 'main', environment: 'production' }, { candidate: SHA, environment: 'prod env' },
-    { candidate: SHA, environment: 'production', baseline: 'HEAD' }, { candidate: SHA.toUpperCase(), environment: 'production' }]) {
-    assert.throws(() => gatePath('shop', bad), /commit|environment/i);
+  // Branch names are accepted now (release-gate-branch-input); anything that is neither a SHA nor a branch is refused.
+  for (const bad of [{ candidate: '', environment: 'production' }, { candidate: SHA, environment: 'prod env' },
+    { candidate: SHA, environment: 'production', baseline: 'a..b' }, { candidate: 'feature x', environment: 'production' }]) {
+    assert.throws(() => gatePath('shop', bad), /commit|environment|branch/i);
   }
 });
 
@@ -95,4 +96,30 @@ test('inferred findings are marked, drafted rules save as project packs, suggest
   assert.deepEqual(next.map((rule) => rule.rule_id), ['no-repo', 'keep-ctl']);
   assert.ok(next.every((rule) => !('basis' in rule) && !('version' in rule)), 'only the documented rule fields travel');
   assert.equal(withSuggestion(next, suggestion).length, 2, 'saving twice adds nothing');
+});
+
+test('branch dropdowns choose each side', async () => {
+  const { branchOption, fallbackBaseline, gatePath: path, outcomeView: view } = await import('../src/utils/releaseGate');
+  // A full SHA stays a commit; anything else that is a valid branch name is sent as a branch.
+  assert.equal(path('shop', { candidate: 'feature/x', environment: 'production', baseline: 'main' }),
+    '/api/release/projects/shop/gate?candidate_branch=feature%2Fx&environment=production&baseline_branch=main');
+  assert.equal(path('shop', { candidate: SHA, environment: 'production', baseline: 'main' }),
+    `/api/release/projects/shop/gate?candidate=${SHA}&environment=production&baseline_branch=main`);
+  assert.throws(() => path('shop', { candidate: 'a..b', environment: 'production' }), /branch/i);
+
+  const indexed = { name: 'main', commit: 'a'.repeat(40), indexed_commit: 'a'.repeat(40), indexed: true, is_default: true };
+  const pending = { name: 'feature/x', commit: 'e'.repeat(40), indexed_commit: 'b'.repeat(40), indexed: false, is_default: false };
+  const gone = { name: 'old', commit: null, indexed_commit: 'c'.repeat(40), indexed: true, is_default: false };
+  assert.deepEqual(branchOption(indexed), { value: 'main', label: 'main · aaaaaaaaaaaa · default · indexed' });
+  assert.deepEqual(branchOption(pending), { value: 'feature/x', label: 'feature/x · eeeeeeeeeeee · will be indexed' });
+  assert.deepEqual(branchOption(gone), { value: 'old', label: 'old · cccccccccccc · indexed (not on the remote)' });
+
+  // With nothing deployed or recorded, the default branch becomes the baseline.
+  const list = { source: 'remote' as const, truncated: false, reason: '', branches: [pending, indexed] };
+  assert.equal(fallbackBaseline({ outcome: 'incomplete', reason: 'baseline_unknown' }, list), 'main');
+  assert.equal(fallbackBaseline({ outcome: 'incomplete', reason: 'baseline_ambiguous' }, list), null);
+  assert.equal(fallbackBaseline({ outcome: 'incomplete', reason: 'baseline_unknown' }, { ...list, branches: [pending] }), null);
+
+  assert.match(view({ outcome: 'incomplete', reason: 'branch_indexing' }).detail, /indexing/i);
+  assert.match(view({ outcome: 'incomplete', reason: 'branch_unknown' }).detail, /branch/i);
 });

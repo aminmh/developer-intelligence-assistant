@@ -956,6 +956,21 @@
       "source": "code-quality/connect-git-sources-with-a-handshake.plan.md",
       "target": "code-quality/git-webhook-secrets-are-per-source-and-set-up-by-a-handshake.adr.md",
       "type": "depends_on"
+    },
+    {
+      "source": "release/release-gate-branch-input.spec.md",
+      "target": "release/release-readiness-gate.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "release/release-gate-branch-input.scenario.md",
+      "target": "release/release-gate-branch-input.spec.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "release/read-the-release-gate-by-branch.plan.md",
+      "target": "release/release-gate-branch-input.spec.md",
+      "type": "implements"
     }
   ]
 }

@@ -150,6 +150,59 @@ def git_sources(request: Request) -> dict:
                         for row in get_registry().list_git_sources()]}
 
 
+_BRANCH_FETCHES: set[tuple[str, str]] = set()
+
+
+def _start_branch_fetch(work) -> None:
+    """Run an on-demand branch fetch off the request thread; failures leave the branch unindexed."""
+    import threading
+
+    threading.Thread(target=work, daemon=True, name="gate-branch-fetch").start()
+
+
+@git_router.post("/projects/{project_id}/branch-head")
+async def gate_branch_head(project_id: str, request: Request) -> dict:
+    """A branch's remote head and whether it is indexed; an unindexed head is fetched once in the background
+    (@.archcore/release/release-gate-branch-input.spec.md clauses 4-5, F1-F2). ``x-user-id`` names the source owner."""
+    from telemetry.git_source import GitSourceService, GitSyncError, validate_branch
+    user_id = _git_user(request)
+    payload = await _read_git_source_json(request)
+    token = payload.get("token") if isinstance(payload.get("token"), str) and payload.get("token") else None
+    try:
+        branch = validate_branch(payload.get("branch"))
+        validate_project_id(project_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    service = GitSourceService()
+    try:
+        head = await run_in_threadpool(service.branch_head, user_id, project_id, branch, token)
+    except GitSyncError as exc:
+        if exc.code == "git_source_missing":
+            raise HTTPException(404, str(exc)) from exc
+        return {"branch": branch, "head": None, "state": "unreachable", "reason": str(exc)[:240]}
+    if head is None:
+        return {"branch": branch, "head": None, "state": "missing", "reason": ""}
+    state = get_registry().get(project_id, head).get("state")
+    if state == "ready":
+        return {"branch": branch, "head": head, "state": "indexed", "reason": ""}
+    if state not in (None, "awaiting_source", "failed"):
+        return {"branch": branch, "head": head, "state": "indexing", "reason": ""}
+    key = (project_id, head)
+    if key not in _BRANCH_FETCHES:
+        _BRANCH_FETCHES.add(key)
+
+        def work() -> None:
+            try:
+                service.fetch_branch(user_id, project_id, branch, token)
+            except Exception:  # noqa: BLE001 — the next gate read sees the head still unindexed and retries
+                pass
+            finally:
+                _BRANCH_FETCHES.discard(key)
+
+        _start_branch_fetch(work)
+    return {"branch": branch, "head": head, "state": "fetching", "reason": ""}
+
+
 @git_router.get("/webhook-target")
 def git_webhook_target(repository: str, request: Request) -> dict:
     authorize_internal(request)
