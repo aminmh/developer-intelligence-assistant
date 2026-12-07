@@ -143,6 +143,19 @@ Built on 2026-11-30, after the user asked about projects with no committed OpenA
 49. Tell providers when their contract falls behind their code, and have the AI propose the matching OpenAPI fragment. — `propose_contract_patch`, @ide/vscode/src/extension.ts
 50. Add freshness notes for call sites and generated clients. — `call_sites_from`, the client manifest in @ide/vscode/src/model.ts
 
+### Phase 10: Project knowledge for coding agents (MCP)
+
+Built on 2026-12-07. The user compared the product with a ChatGPT answer listing ten front-end assistant capabilities. Exposing what the app already knows to coding agents was the cheapest gap with the most effect, and the user chose to close it first. Decision amended: @.archcore/regression/coding-agents-verify-changes-through-mcp-over-ide-tokens.adr.md.
+
+Verified by tests (Python in Docker, web routes, and the MCP server), and by driving the real MCP server over stdio against the running app with a temporary local IDE token, revoked afterwards. On skiplanner-web, `check_api_contract` matched 385 of 426 requests to 363 of 383 operations.
+
+**Limit found during that run.** `get_api_consumers` for `GET /api/landlord/admins/` found one request site in the generated `LandlordAdminService`. Of the components that reach it, 22 do so only through imports, together with 53 screens. Reach is file-level, through barrel files: a component that imports a generated service for any of its operations counts. The tool now lists those components apart, as `components_importing`. Method-level resolution is still open. The impact report (task 19) has the same limit.
+
+51. Add operation lookup with its schemas, and the consumers of one operation, to the contract service. — @api/Python-Service/app/api_contracts/conformance.py (`Reach`, `operation_key`, `operation_with_schemas`, `calls_of_operation`), @api/Python-Service/app/api_contracts/service.py (`operation_detail`, `consumers_of`), @api/Python-Service/app/routers/api_contracts.py
+52. Add read-only `/api/ide` routes: UI map, version, operation, conformance, consumers. Drop consumers the caller cannot read. — @web/src/server/ideRoutes.ts
+53. Add `get_ui_map`, `get_component`, `list_api_operations`, `get_api_operation`, `check_api_contract`, `get_api_consumers` and `generate_api_client` to the MCP server. — @ide/mcp/dia_mcp.py
+54. Tests. — @api/Python-Service/app/tests/test_contract_agent_lookups.py, @web/tests/ideRoutes.test.ts, @ide/mcp/test_dia_mcp.py
+
 ## Acceptance Criteria
 
 - Phase 1: one contract arrives by each of the three sources; a second back-end sync with a changed contract file yields a second version; a front-end project attached as consumer resolves to it. Tests cover refused addresses and failed validation.

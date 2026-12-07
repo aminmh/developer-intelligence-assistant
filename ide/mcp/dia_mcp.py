@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
-"""Developer Assistant MCP server: lets a coding agent ask DIA to verify its change.
+"""Developer Assistant MCP server: lets a coding agent ask DIA about the project and verify its change.
 
 Contract: .archcore/regression/agent-change-verification.spec.md (clauses 20-21).
 Decision: .archcore/regression/coding-agents-verify-changes-through-mcp-over-ide-tokens.adr.md.
+
+Two kinds of tools:
+  - project knowledge, read-only: the front end's UI map and components, the API contracts a project owns or
+    uses, how its code agrees with them, which front ends call an operation, and typed client code;
+  - change verification: impact before a change, an independent verdict after it, and test results.
 
 The agent runs this file locally over stdio (Python 3.9+, standard library only). Every tool calls
 the Developer Assistant IDE API with the user's IDE token; this server holds no project data.
@@ -24,13 +29,19 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable
 
-SERVER = {"name": "developer-assistant", "version": "0.1.0"}
+SERVER = {"name": "developer-assistant", "version": "0.2.0"}
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 MAX_FINDINGS = 20
 MAX_LISTED = 20
 MAX_WAIT_SECONDS = 600
 MAX_JUNIT_BYTES = 5 * 1024 * 1024
 POLL_SECONDS = 5
+MAX_ROUTES = 100
+MAX_COMPONENTS = 150
+MAX_MATCHES = 30
+MAX_OPERATIONS = 200
+MAX_CALLS = 20
+MAX_GENERATED_CHARS = 400_000
 
 
 class ToolError(Exception):
@@ -121,6 +132,257 @@ def summarize(verification: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# --- project knowledge (read-only) ------------------------------------------------------------------
+
+def _query(**values: Any) -> str:
+    kept = {key: str(value) for key, value in values.items() if value not in (None, "")}
+    return ("?" + urllib.parse.urlencode(kept)) if kept else ""
+
+
+def _matches(needle: str, *fields: Any) -> bool:
+    return not needle or any(needle in str(field or "").casefold() for field in fields)
+
+
+def _request_row(call: dict[str, Any], through_imports: bool) -> dict[str, Any]:
+    row = {"request": f"{call.get('method')} {call.get('url') or '(built at run time: ' + str(call.get('raw') or '')[:80] + ')'}",
+           "file": call.get("file"), "line": call.get("line"), "symbol": call.get("symbol") or None}
+    if through_imports:
+        row["through_imports"] = True
+    return {key: value for key, value in row.items() if value is not None}
+
+
+def component_detail(ui_map: dict[str, Any], component: dict[str, Any]) -> dict[str, Any]:
+    """Everything the UI map knows about one component: where it renders, what it uses, who uses it, what it calls."""
+    by_id = {item["id"]: item for item in ui_map.get("components") or []}
+    stores = {item["id"]: item for item in ui_map.get("stores") or []}
+    calls = ui_map.get("http_calls") or []
+    short = lambda item: {"name": item["name"], "file": item["file"]}  # noqa: E731
+    seen: set[int] = set()
+    requests = []
+    for ids, through in ((component.get("http_calls") or [], False), (component.get("via_imports") or [], True)):
+        for index in ids:
+            if index not in seen and 0 <= index < len(calls):
+                seen.add(index)
+                requests.append(_request_row(calls[index], through))
+    return {
+        "name": component["name"], "kind": component.get("kind"), "file": component["file"], "line": component.get("line"),
+        **({"selector": component["selector"]} if component.get("selector") else {}),
+        "rendered_at_routes": [route["path"] for route in ui_map.get("routes") or [] if route.get("component_id") == component["id"]],
+        "uses": [short(by_id[item]) for item in component.get("uses") or [] if item in by_id],
+        "used_by": [short(item) for item in by_id.values() if component["id"] in (item.get("uses") or [])],
+        "stores": [{"name": stores[item]["name"], "kind": stores[item].get("kind"), "file": stores[item]["file"]}
+                   for item in component.get("stores") or [] if item in stores],
+        "requests": requests,
+    }
+
+
+def shape_ui_map(ui_map: dict[str, Any], search: str = "") -> dict[str, Any]:
+    needle = search.strip().casefold()
+    if not ui_map.get("framework"):
+        return {"framework": None, "notes": ui_map.get("notes") or ["No Angular, React or Vue application was found."]}
+    routes = [{key: route.get(key) for key in ("path", "component", "file", "lazy", "redirect") if route.get(key) not in (None, False)}
+              for route in ui_map.get("routes") or [] if _matches(needle, route.get("path"), route.get("component"), route.get("file"))]
+    components = [item for item in ui_map.get("components") or []
+                  if _matches(needle, item.get("name"), item.get("file"), item.get("selector"))]
+    shaped: dict[str, Any] = {
+        "revision_id": ui_map.get("revision_id"),
+        "framework": ui_map.get("meta_framework") or ui_map.get("framework"), "version": ui_map.get("version"),
+        "app_root": ui_map.get("app_root") or None,
+        "other_apps": [app.get("root") for app in ui_map.get("apps") or [] if app.get("root") != ui_map.get("app_root")],
+        "totals": {"routes": len(ui_map.get("routes") or []), "components": len(ui_map.get("components") or []),
+                   "stores": len(ui_map.get("stores") or []), "requests": len(ui_map.get("http_calls") or []),
+                   "models": len(ui_map.get("models") or [])},
+        "routes": routes[:MAX_ROUTES], "routes_matched": len(routes),
+    }
+    if needle:
+        shaped["components"] = [component_detail(ui_map, item) for item in components[:MAX_MATCHES]]
+    else:
+        shaped["components"] = [{"name": item["name"], "file": item["file"]} for item in components[:MAX_COMPONENTS]]
+    shaped["components_matched"] = len(components)
+    shaped["notes"] = list(ui_map.get("notes") or [])
+    if len(routes) > MAX_ROUTES or len(components) > (MAX_MATCHES if needle else MAX_COMPONENTS):
+        shaped["notes"].append("Some routes or components were left out; pass a narrower 'search'.")
+    return shaped
+
+
+def _contracts(client: Client, project: str) -> list[dict[str, Any]]:
+    """The contracts a project owns or is attached to, each with the version it reads now."""
+    overview = client.request("GET", f"/api/ide/projects/{_segment(project)}/contracts")
+    rows: list[dict[str, Any]] = []
+    for item in overview.get("attachments") or []:
+        source, version = item.get("source") or {}, item.get("resolved_version") or {}
+        rows.append({"source_id": item.get("source_id"), "name": source.get("name"), "owner_project": source.get("project_id"),
+                     "role": item.get("role"), "attachment_id": item.get("attachment_id"), "version_id": version.get("version_id")})
+    attached = {row["source_id"] for row in rows}
+    for item in overview.get("sources") or []:
+        if item.get("source_id") not in attached:
+            rows.append({"source_id": item.get("source_id"), "name": item.get("name"), "owner_project": project,
+                         "role": "owner", "attachment_id": None,
+                         "version_id": (item.get("current_version") or {}).get("version_id")})
+    return rows
+
+
+def _pick(rows: list[dict[str, Any]], contract: Any) -> list[dict[str, Any]]:
+    if not contract:
+        return rows
+    wanted = str(contract).strip().casefold()
+    picked = [row for row in rows if wanted in (str(row.get("name") or "").casefold(), str(row.get("source_id")).casefold())]
+    if not picked:
+        names = ", ".join(sorted(str(row.get("name")) for row in rows)) or "none"
+        raise ToolError(f"This project has no contract named '{contract}'. Its contracts: {names}.")
+    return picked
+
+
+def _versions(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One row per (contract, version), skipping contracts with no valid version."""
+    seen, unique = set(), []
+    for row in rows:
+        key = (row["source_id"], row.get("version_id"))
+        if row.get("version_id") and key not in seen:
+            seen.add(key)
+            unique.append(row)
+    return unique
+
+
+def _knowledge(name: str, args: dict[str, Any], client: Client, project: str) -> dict[str, Any] | None:
+    """The read-only project-knowledge tools; None when ``name`` is not one of them."""
+    base_path = f"/api/ide/projects/{_segment(project)}"
+    if name in ("get_ui_map", "get_component"):
+        ui_map = client.request("GET", f"{base_path}/ui-map" + _query(revision_id=args.get("revision")), timeout=120)
+        if name == "get_ui_map":
+            return {"project": project, **shape_ui_map(ui_map, str(args.get("search") or ""))}
+        wanted = str(args.get("name") or "").strip()
+        if not wanted:
+            raise ToolError("Name the component (its name, or its file path).")
+        folded = wanted.casefold()
+        components = ui_map.get("components") or []
+        found = [item for item in components if folded in (item["name"].casefold(), item["file"].casefold())] \
+            or [item for item in components if item["file"].casefold().endswith(folded)]
+        if not found:
+            close = [item["name"] for item in components if folded in item["name"].casefold()][:10]
+            raise ToolError(f"No component named '{wanted}' in the UI map." + (f" Close: {', '.join(close)}." if close else
+                                                                               " Call get_ui_map with a search to find it."))
+        return {"project": project, "revision_id": ui_map.get("revision_id"),
+                "components": [component_detail(ui_map, item) for item in found[:5]]}
+
+    if name == "list_api_operations":
+        rows = _versions(_pick(_contracts(client, project), args.get("contract")))
+        needle = str(args.get("search") or "").strip().casefold()
+        contracts, shown = [], 0
+        for row in rows:
+            version = client.request("GET", f"/api/ide/contracts/sources/{_segment(row['source_id'])}/versions/"
+                                            f"{_segment(row['version_id'])}").get("version") or {}
+            operations = [op for op in version.get("operations") or []
+                          if _matches(needle, op.get("operation"), op.get("operation_id"), op.get("summary"), " ".join(op.get("tags") or []))]
+            kept = operations[:max(0, MAX_OPERATIONS - shown)]
+            shown += len(kept)
+            contracts.append({"contract": row["name"], "role": row["role"], "owner_project": row["owner_project"],
+                              "version_id": row["version_id"], "title": version.get("title"), "api_version": version.get("api_version"),
+                              "base_paths": version.get("base_paths") or [], "operations_matched": len(operations),
+                              "operations": [{key: op[key] for key in ("operation", "operation_id", "summary", "deprecated")
+                                              if op.get(key) not in (None, "", False)} for op in kept]})
+        if not contracts:
+            return {"project": project, "contracts": [], "note": "This project owns or uses no API contract with a valid version."}
+        return {"project": project, "contracts": contracts,
+                **({"note": "Some operations were left out; pass a narrower 'search'."}
+                   if sum(item["operations_matched"] for item in contracts) > shown else {})}
+
+    if name == "get_api_operation":
+        method, path = str(args.get("method") or ""), str(args.get("path") or "")
+        if not method or not path:
+            raise ToolError("Name the operation's method and path, such as GET and /orders/{id}.")
+        rows = _versions(_pick(_contracts(client, project), args.get("contract")))
+        for row in rows:
+            try:
+                detail = client.request("GET", f"/api/ide/contracts/sources/{_segment(row['source_id'])}/versions/"
+                                               f"{_segment(row['version_id'])}/operation" + _query(method=method, path=path))
+            except ToolError as exc:
+                if " 404:" in str(exc):
+                    continue
+                raise
+            return {"project": project, "role": row["role"], **(detail.get("operation") or {})}
+        names = ", ".join(str(row["name"]) for row in rows) or "none with a valid version"
+        raise ToolError(f"No contract of this project defines {method.upper()} {path} (contracts: {names}). "
+                        "Call list_api_operations to see what they define.")
+
+    if name == "check_api_contract":
+        rows = [row for row in _pick(_contracts(client, project), args.get("contract")) if row.get("attachment_id")]
+        if not rows:
+            return {"project": project, "reports": [],
+                    "note": "No contract is attached to this project as consumer or provider, so there is nothing to check."}
+        reports = []
+        for row in rows:
+            report = client.request("GET", f"{base_path}/contracts/attachments/{_segment(row['attachment_id'])}/conformance"
+                                           + _query(revision_id=args.get("revision")), timeout=120)
+            findings = report.get("findings") or []
+            reports.append({"contract": row["name"], "role": row["role"], "check": report.get("check"),
+                            "available": report.get("available"), "revision_id": report.get("revision_id"),
+                            "version_id": (report.get("version") or {}).get("version_id"),
+                            "summary": report.get("summary"), "coverage": report.get("coverage"),
+                            "findings": [{key: item.get(key) for key in ("severity", "code", "message", "operation", "location")
+                                          if item.get(key) not in (None, "", {})} for item in findings[:MAX_FINDINGS]],
+                            "findings_total": len(findings), "notes": report.get("notes") or []})
+        return {"project": project, "reports": reports}
+
+    if name == "get_api_consumers":
+        method, path = str(args.get("method") or ""), str(args.get("path") or "")
+        if not method or not path:
+            raise ToolError("Name the operation's method and path, such as GET and /orders/{id}.")
+        source_id = None
+        if args.get("contract"):
+            picked = _pick(_contracts(client, project), args.get("contract"))
+            source_id = picked[0]["source_id"]
+        answer = client.request("GET", f"{base_path}/contracts/consumers" + _query(method=method, path=path, source_id=source_id),
+                                timeout=120)
+        consumers = []
+        for row in answer.get("consumers") or []:
+            shaped = {key: row.get(key) for key in ("project_id", "contract", "available", "reason", "operation",
+                                                    "framework", "revision_id", "calls_total") if row.get(key) not in (None, "")}
+            if row.get("available"):
+                components = row.get("components") or []
+                calling = [{"name": c.get("name"), "file": c.get("file")} for c in components if not c.get("through_imports")]
+                importing = [{"name": c.get("name"), "file": c.get("file")} for c in components if c.get("through_imports")]
+                direct = row.get("routes_from_direct_calls") or []
+                shaped |= {"calls": (row.get("calls") or [])[:MAX_CALLS],
+                           "components_calling": calling, "screens": direct,
+                           "components_importing": importing[:MAX_MATCHES],
+                           "screens_through_imports": [r for r in row.get("routes") or [] if r not in direct][:MAX_ROUTES]}
+                if importing:
+                    shaped["note"] = ("components_importing only import a module that makes the request; they may never make "
+                                      "it. Check their code before treating them or their screens as affected.")
+            consumers.append(shaped)
+        return {"project": project, "operation": f"{answer.get('method')} {answer.get('path')}",
+                "contracts": [item.get("name") for item in answer.get("sources") or []], "consumers": consumers,
+                "note": answer.get("note") or "Only consumer projects you can read are listed."}
+
+    if name == "generate_api_client":
+        target = args.get("target")
+        rows = _versions(_pick(_contracts(client, project), args.get("contract")))
+        if not rows:
+            raise ToolError("This project owns or uses no API contract with a valid version.")
+        if len({row["source_id"] for row in rows}) > 1:
+            raise ToolError("This project has several contracts; name one with 'contract': "
+                            + ", ".join(sorted({str(row["name"]) for row in rows})) + ".")
+        row = rows[0]
+        body = {key: args[key] for key in ("search", "base_url") if args.get(key)} | {"target": target}
+        result = client.request("POST", f"/api/ide/contracts/sources/{_segment(row['source_id'])}/versions/"
+                                        f"{_segment(row['version_id'])}/generate", body)
+        files, used, left_out = [], 0, []
+        for item in result.get("files") or []:
+            content = str(item.get("content") or "")
+            if used + len(content) > MAX_GENERATED_CHARS:
+                left_out.append(item.get("path"))
+                continue
+            used += len(content)
+            files.append({"path": item.get("path"), "content": content})
+        notes = list(result.get("notes") or [])
+        if left_out:
+            notes.append(f"Left out because the output is too large: {', '.join(map(str, left_out))}. Pass 'search' to generate fewer operations.")
+        return {"project": project, "contract": row["name"], "version_id": row["version_id"], "target": result.get("target"),
+                "base_url": result.get("base_url"), "operations": result.get("operations"), "files": files, "notes": notes}
+    return None
+
+
 # --- tools ------------------------------------------------------------------------------------------
 
 INTENT_SCHEMA = {
@@ -136,6 +398,61 @@ INTENT_SCHEMA = {
     },
 }
 PROJECT = {"type": "string", "description": "Developer Assistant project id; default: DIA_PROJECT or the git remote's match."}
+
+SEARCH = {"type": "string", "maxLength": 100, "description": "Optional text to filter by (path, name, file, tag, summary)."}
+CONTRACT = {"type": "string", "maxLength": 120, "description": "Optional contract name, when the project has several."}
+REVISION = {"type": "string", "description": "Optional revision id; default: the project's newest indexed revision."}
+METHOD = {"type": "string", "enum": ["GET", "PUT", "POST", "DELETE", "OPTIONS", "HEAD", "PATCH", "TRACE"]}
+OPERATION_PATH = {"type": "string", "minLength": 1, "maxLength": 500,
+                  "description": "The path template (/orders/{id}) or a concrete path (/orders/42)."}
+
+KNOWLEDGE_TOOLS: list[dict[str, Any]] = [
+    {"name": "get_ui_map",
+     "description": ("For an Angular, React or Vue project: its routes and the component each renders, and its "
+                     "components. With 'search' (a route, component or file), each matching component comes with what it "
+                     "uses, what uses it, its stores and the HTTP requests it makes. Call it before changing front-end code "
+                     "to find where a screen is built, instead of searching files."),
+     "inputSchema": {"type": "object", "additionalProperties": False,
+                     "properties": {"project": PROJECT, "search": SEARCH, "revision": REVISION}}},
+    {"name": "get_component",
+     "description": ("One front-end component by name or file: the routes that render it, the components it uses and that "
+                     "use it, its stores, and the requests it makes directly or through the modules it imports. Use it to "
+                     "see what may break before changing a component."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["name"], "properties": {
+         "project": PROJECT, "name": {"type": "string", "minLength": 1, "maxLength": 300}, "revision": REVISION}}},
+    {"name": "list_api_operations",
+     "description": ("The HTTP operations of the API contracts (OpenAPI or Swagger) this project owns or uses, with "
+                     "summaries. Call it to find the endpoint that serves a need before writing or changing an API call."),
+     "inputSchema": {"type": "object", "additionalProperties": False,
+                     "properties": {"project": PROJECT, "search": SEARCH, "contract": CONTRACT}}},
+    {"name": "get_api_operation",
+     "description": ("One operation of this project's API contract: parameters, request body, responses and every schema "
+                     "they reference. Use it as the source of truth for request and response shapes."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["method", "path"], "properties": {
+         "project": PROJECT, "method": METHOD, "path": OPERATION_PATH, "contract": CONTRACT}}},
+    {"name": "check_api_contract",
+     "description": ("Compare this project's code with its API contracts. A front end that consumes a contract: requests "
+                     "that match no operation, wrong methods, unknown or missing parameters and body fields, and models "
+                     "that disagree with schemas. A back end that provides one: routes missing from the contract and "
+                     "operations no route serves. Each finding has a file and line."),
+     "inputSchema": {"type": "object", "additionalProperties": False,
+                     "properties": {"project": PROJECT, "contract": CONTRACT, "revision": REVISION}}},
+    {"name": "get_api_consumers",
+     "description": ("Before changing or removing an API endpoint: which front ends call it, from which files and "
+                     "components, and on which screens. Covers every front end attached to this project's contracts that "
+                     "you can read, each matched against the contract version it uses."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["method", "path"], "properties": {
+         "project": PROJECT, "method": METHOD, "path": OPERATION_PATH, "contract": CONTRACT}}},
+    {"name": "generate_api_client",
+     "description": ("Generate TypeScript code from this project's API contract: 'models' (types), 'angular' (an "
+                     "HttpClient service), 'react' (typed fetch functions and hooks), 'vue' (typed fetch functions and "
+                     "composables) or 'mocks' (example responses and Mock Service Worker handlers). The code comes from "
+                     "the contract, so prefer it to writing client code by hand. Pass 'search' for part of a large contract."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["target"], "properties": {
+         "project": PROJECT, "target": {"type": "string", "enum": ["models", "angular", "react", "vue", "mocks"]},
+         "search": SEARCH, "contract": CONTRACT,
+         "base_url": {"type": "string", "maxLength": 300, "description": "Optional base address; default: from the contract."}}}},
+]
 
 TOOLS: list[dict[str, Any]] = [
     {"name": "validate_changes",
@@ -176,7 +493,7 @@ TOOLS: list[dict[str, Any]] = [
      "description": "Read a verification's current verdict, for example after validate_changes returned 'incomplete' while running.",
      "inputSchema": {"type": "object", "additionalProperties": False, "required": ["verification_id"], "properties": {
          "project": PROJECT, "verification_id": {"type": "string"}}}},
-]
+] + KNOWLEDGE_TOOLS
 
 
 def _segment(value: str) -> str:
@@ -197,6 +514,9 @@ def _wait(client: Client, project: str, verification: dict[str, Any], seconds: i
 def call_tool(name: str, args: dict[str, Any], client: Client, *, remote: Callable[[], str | None] = _git_remote,
               sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
     project = resolve_project(client, args.get("project"), remote)
+    known = _knowledge(name, args, client, project)
+    if known is not None:
+        return known
     base_path = f"/api/ide/projects/{_segment(project)}"
     if name == "validate_changes":
         body = {key: args[key] for key in ("candidate", "base_revision_id", "intent") if args.get(key) is not None}
@@ -249,8 +569,11 @@ def handle(message: dict[str, Any], client_factory: Callable[[], Client], **tool
         asked = (message.get("params") or {}).get("protocolVersion")
         version = asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]
         result: Any = {"protocolVersion": version, "capabilities": {"tools": {}}, "serverInfo": SERVER,
-                       "instructions": ("Call validate_changes before telling the user a change is finished. "
-                                        "Only DIA's verdict counts as independent verification.")}
+                       "instructions": ("Before changing front-end code, call get_ui_map or get_component to see where a "
+                                        "screen is built and what depends on it. Before writing or changing an API call, "
+                                        "read the operation with get_api_operation; before changing or removing an "
+                                        "endpoint, call get_api_consumers. Call validate_changes before telling the user a "
+                                        "change is finished: only DIA's verdict counts as independent verification.")}
     elif method == "ping":
         result = {}
     elif method == "tools/list":

@@ -1,13 +1,17 @@
 # Developer Assistant MCP server
 
-Lets a coding agent (Claude Code, Codex, or any MCP client) ask Developer Assistant to **independently verify** its change before it reports the work as done. Developer Assistant compares the change with its base commit, checks it against the agent's declared intent, and answers `pass`, `attention`, `block` or `incomplete`, with the evidence behind it.
+Lets a coding agent (Claude Code, Codex, or any MCP client) work with what Developer Assistant knows about the project:
+
+- **Project knowledge, before a change.** The front end's routes, components, stores and HTTP requests; the API contracts the project owns or uses, with their schemas; how the code agrees with them; which front ends call an endpoint; and typed client code generated from a contract.
+- **Independent verification, after a change.** Developer Assistant compares the change with its base commit, checks it against the agent's declared intent, and answers `pass`, `attention`, `block` or `incomplete`, with the evidence behind it.
 
 The server is one Python file with no dependencies (Python 3.9+). It runs on your machine over stdio and calls the Developer Assistant IDE API with your IDE token. It stores nothing.
 
 ## Before you start
 
-1. **A personal IDE token.** Create one in Developer Assistant under **Settings → IDE tokens**. To start verifications you need operator access to the project.
-2. **Working-tree sync** for the folder the agent edits. Start it in the desktop helper, so uncommitted changes reach Developer Assistant. Without it, verify a pushed commit instead (`candidate` = its SHA).
+1. **An IDE token.** Create a personal one in Developer Assistant under **Settings → IDE tokens**. Reading tools need read access to the project, so a teammate token works for them too. Starting a verification or uploading test results needs a personal token and operator access.
+2. **An indexed project.** The UI map, contract checks and consumers come from the newest indexed revision.
+3. **For verification: working-tree sync** for the folder the agent edits. Start it in the desktop helper, so uncommitted changes reach Developer Assistant. Without it, verify a pushed commit instead (`candidate` = its SHA).
 
 ## Claude Code
 
@@ -31,6 +35,22 @@ env = { DIA_URL = "https://dia.example.com", DIA_TOKEN = "ide_…" }
 `DIA_PROJECT` is optional. Without it, the project is matched from the folder's `origin` git remote.
 
 ## Tools
+
+Every tool takes an optional `project`; without it, the project is matched from the folder's git remote.
+
+### Project knowledge (read-only)
+
+| Tool | What it does |
+|---|---|
+| `get_ui_map` | Routes of an Angular, React or Vue project and the component each renders, with totals. With `search` (a route, component or file), each matching component comes with what it uses, what uses it, its stores and its requests. |
+| `get_component` | One component by name or file: the routes that render it, the components it uses and that use it, its stores, and its requests, marked `through_imports` when an imported module makes them. |
+| `list_api_operations` | The operations of every contract the project owns or uses, with summaries. Filter with `search`, choose a contract with `contract`. |
+| `get_api_operation` | One operation (`method`, `path`), with its parameters, request body, responses and every schema they reference. `path` may be the template or a concrete path. |
+| `check_api_contract` | Compares the project's code with each attached contract: requests, parameters, body fields and models for a consumer; routes for a provider. At most 20 findings per contract, most severe first. |
+| `get_api_consumers` | For an operation of this project's contracts: each front end that calls it, the request sites, the components that make the call (`components_calling`) and their screens. Components that only import the module making the request are listed apart (`components_importing`), since they may never make it. Only projects you can read are listed. |
+| `generate_api_client` | Typed code from the contract: `models`, `angular`, `react`, `vue` or `mocks`. Pass `search` for part of a large contract, and `contract` when the project has several. |
+
+### Change verification
 
 | Tool | What it does |
 |---|---|

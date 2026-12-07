@@ -9,7 +9,8 @@
  * - `/api/ide/*` has no browser session. It authenticates with a personal IDE token
  *   (`Authorization: Bearer ide_…`) and acts as the token's owner, re-checking project access on
  *   every request, so removing a membership stops the IDE at once.
- * - An IDE token reads (events, impact, generated code, impact predictions, verifications) and acknowledges
+ * - An IDE token reads (events, impact, generated code, impact predictions, verifications, the UI map, contract
+ *   operations, conformance and consumers) and acknowledges
  *   events for its owner. A personal token of a project operator may also preview an uncommitted contract
  *   edit and share it as a draft alert, and start an agent change verification and upload its JUnit test
  *   results; it never changes a contract. Teammate tokens do neither.
@@ -50,6 +51,11 @@ const SOURCE_ID = /^cs_[0-9a-f]{32}$/;
 const VERSION_ID = /^cv_[0-9a-f]{32}$/;
 const TOKEN_ID = /^[0-9a-f]{24}$/;
 const VERIFICATION_ID = /^ver_[0-9a-f]{32}$/;
+const ATTACHMENT_ID = /^ca_[0-9a-f]{32}$/;
+const APP_ROOT = /^[A-Za-z0-9_.@-]+(\/[A-Za-z0-9_.@-]+){0,3}$/;
+const HTTP_METHOD = /^(?:get|put|post|delete|options|head|patch|trace)$/i;
+/** An operation path an agent names: a template (/orders/{id}) or a concrete path, with or without host. */
+const OPERATION_PATH = /^(?:https?:\/\/[^\s]+|\/[^\s]*)$/;
 const REVISION_ID = /^rev_[0-9a-f]{32}$/;
 /** A verification candidate: a revision id, the newest synced working tree, or a commit SHA. */
 const CANDIDATE = /^(?:rev_[0-9a-f]{32}|working_tree|[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -221,16 +227,101 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     return res.status(response.status).json(data);
   }));
 
-  // Regenerate typed client code from a contract version the user can see through one of their projects.
-  app.post('/api/ide/contracts/sources/:sourceId/versions/:versionId/generate', guard('Code could not be generated.', async (req, res) => {
+  /** A contract version the user can see through a project that owns or uses it; answers 400/404 otherwise. */
+  const visibleVersion = async (req: Request, res: Response) => {
     const { sourceId, versionId } = req.params;
-    if (!SOURCE_ID.test(sourceId || '') || !VERSION_ID.test(versionId || '')) return res.status(400).json({ detail: 'Invalid contract version.' });
+    if (!SOURCE_ID.test(sourceId || '') || !VERSION_ID.test(versionId || '')) {
+      res.status(400).json({ detail: 'Invalid contract version.' });
+      return null;
+    }
     const found = await python(`/contracts/sources/${sourceId}`);
     const source = found.data.source;
     const projects = found.response.ok ? [source.project_id, ...(source.attachments || []).map((row: any) => row.project_id)] : [];
     if (!projects.some((projectId: string) => deps.canAccessProject(userOf(res), projectId))) {
-      return res.status(404).json({ detail: 'No such contract.' });
+      res.status(404).json({ detail: 'No such contract.' });
+      return null;
     }
+    return { sourceId, versionId };
+  };
+
+  // --- project knowledge for coding agents (the MCP server in ide/mcp) ---------------------------------
+  // All reads: any reader of the project may call them, teammate tokens included.
+
+  // The UI map of a front-end project's revision: routes, components, stores, requests and models.
+  app.get('/api/ide/projects/:projectId/ui-map', guard('The UI map is unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const revision = typeof req.query.revision_id === 'string' ? req.query.revision_id : '';
+    const appRoot = typeof req.query.app === 'string' ? req.query.app : '';
+    if (revision && !REVISION_ID.test(revision)) return res.status(400).json({ detail: 'Invalid revision.' });
+    if (appRoot && (!APP_ROOT.test(appRoot) || appRoot.split('/').includes('..'))) {
+      return res.status(400).json({ detail: 'Invalid application folder.' });
+    }
+    const query = new URLSearchParams({ ...(revision ? { revision_id: revision } : {}), ...(appRoot ? { app: appRoot } : {}) });
+    const { response, data } = await python(`/frontend/projects/${encodeURIComponent(projectId)}/ui-map?${query}`, {}, 90_000);
+    return res.status(response.status).json(data);
+  }));
+
+  // How a project's code agrees with a contract it consumes (requests and models) or provides (routes).
+  app.get('/api/ide/projects/:projectId/contracts/attachments/:attachmentId/conformance', guard('The contract check is unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    if (!ATTACHMENT_ID.test(req.params.attachmentId || '')) return res.status(400).json({ detail: 'Invalid contract attachment.' });
+    const revision = typeof req.query.revision_id === 'string' ? req.query.revision_id : '';
+    if (revision && !REVISION_ID.test(revision)) return res.status(400).json({ detail: 'Invalid revision.' });
+    const query = revision ? `?revision_id=${revision}` : '';
+    const { response, data } = await python(
+      `/contracts/projects/${encodeURIComponent(projectId)}/attachments/${req.params.attachmentId}/conformance${query}`, {}, 90_000);
+    return res.status(response.status).json(data);
+  }));
+
+  // Where the front ends that consume this project's contracts call one operation. Consumers in projects the
+  // caller cannot read are left out, so the answer never shows another team's code.
+  app.get('/api/ide/projects/:projectId/contracts/consumers', guard('Contract consumers are unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const method = typeof req.query.method === 'string' ? req.query.method : '';
+    const operationPath = typeof req.query.path === 'string' ? req.query.path : '';
+    const sourceId = typeof req.query.source_id === 'string' ? req.query.source_id : '';
+    if (!HTTP_METHOD.test(method) || !OPERATION_PATH.test(operationPath) || operationPath.length > 500
+        || (sourceId && !SOURCE_ID.test(sourceId))) {
+      return res.status(400).json({ detail: 'Name an HTTP method and an operation path such as /orders/{id}.' });
+    }
+    const query = new URLSearchParams({ method, path: operationPath, ...(sourceId ? { source_id: sourceId } : {}) });
+    const { response, data } = await python(`/contracts/projects/${encodeURIComponent(projectId)}/consumers?${query}`, {}, 90_000);
+    if (!response.ok) return res.status(response.status).json(data);
+    const user = userOf(res);
+    const consumers = (data.consumers || []).filter((row: any) => deps.canAccessProject(user, String(row.project_id)));
+    return res.json({ ...data, consumers, note: 'Only consumer projects you can read are listed.' });
+  }));
+
+  // One contract version: its operations (method, path, summary) and schema names.
+  app.get('/api/ide/contracts/sources/:sourceId/versions/:versionId', guard('The contract is unavailable.', async (req, res) => {
+    const visible = await visibleVersion(req, res);
+    if (!visible) return;
+    const { response, data } = await python(`/contracts/sources/${visible.sourceId}/versions/${visible.versionId}`);
+    return res.status(response.status).json(data);
+  }));
+
+  // One operation of a contract version, with the schemas it reaches.
+  app.get('/api/ide/contracts/sources/:sourceId/versions/:versionId/operation', guard('The operation is unavailable.', async (req, res) => {
+    const method = typeof req.query.method === 'string' ? req.query.method : '';
+    const operationPath = typeof req.query.path === 'string' ? req.query.path : '';
+    if (!HTTP_METHOD.test(method) || !OPERATION_PATH.test(operationPath) || operationPath.length > 500) {
+      return res.status(400).json({ detail: 'Name an HTTP method and an operation path such as /orders/{id}.' });
+    }
+    const visible = await visibleVersion(req, res);
+    if (!visible) return;
+    const query = new URLSearchParams({ method, path: operationPath });
+    const { response, data } = await python(`/contracts/sources/${visible.sourceId}/versions/${visible.versionId}/operation?${query}`);
+    return res.status(response.status).json(data);
+  }));
+
+  // Regenerate typed client code from a contract version the user can see through one of their projects.
+  app.post('/api/ide/contracts/sources/:sourceId/versions/:versionId/generate', guard('Code could not be generated.', async (req, res) => {
+    const visible = await visibleVersion(req, res);
+    if (!visible) return;
+    const { sourceId, versionId } = visible;
     const { target, base_url, search } = req.body || {};
     const { response, data } = await python(`/contracts/sources/${sourceId}/versions/${versionId}/generate`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ target, base_url, search }),

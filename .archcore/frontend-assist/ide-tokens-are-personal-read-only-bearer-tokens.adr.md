@@ -17,6 +17,7 @@ The VS Code extension must read contract change events outside a browser session
 - `/api/ide/*` is registered before session authentication and accepts only `Authorization: Bearer ide_…`. A token acts as its owner and re-checks project access on every request, so removing a membership stops the IDE at once.
 - A token can do the following:
   - read events, impact and generated code;
+  - read the UI map, contract versions and operations, conformance reports, and where consumers call an operation (added 2026-12-07 for the MCP server's project knowledge tools);
   - acknowledge events for its owner;
   - preview and share contract drafts, as described below;
   - start an agent change verification and upload its test results, when its owner operates the project (added 2026-12-05, @.archcore/regression/coding-agents-verify-changes-through-mcp-over-ide-tokens.adr.md).

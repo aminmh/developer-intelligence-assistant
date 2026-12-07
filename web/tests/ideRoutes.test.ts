@@ -483,3 +483,81 @@ test('a project reader predicts impact; only an operator uploads test results', 
     assert.deepEqual(calls, [`POST http://python-api/projects/backend/verifications/${VERIFICATION}/test-results`]);
   });
 });
+
+// --- project knowledge for coding agents -------------------------------------------------------------
+
+const ATTACHMENT = 'ca_' + 'e'.repeat(32);
+const REVISION = 'rev_' + 'f'.repeat(32);
+
+test('a project reader reads the UI map, with its query checked, and a teammate token may too', async () => {
+  const route = 'GET /api/ide/projects/:projectId/ui-map';
+  await withPython(() => ({ framework: 'vue', routes: [] }), async (calls) => {
+    const reader = setup(['web']);
+    assert.equal((await reader.call(route, { params: { projectId: 'other' } })).statusCode, 403);
+    assert.equal((await reader.call(route, { params: { projectId: 'web' }, query: { revision_id: 'latest' } })).statusCode, 400);
+    assert.equal((await reader.call(route, { params: { projectId: 'web' }, query: { app: '../etc' } })).statusCode, 400);
+    assert.equal(calls.length, 0);
+    const ok = await reader.call(route, { params: { projectId: 'web' }, query: { revision_id: REVISION, app: 'apps/admin' } });
+    assert.equal(ok.statusCode, 200);
+    assert.equal(ok.body.framework, 'vue');
+    assert.equal(calls[0], `GET http://python-api/frontend/projects/web/ui-map?revision_id=${REVISION}&app=apps%2Fadmin`);
+    const teammate = setup(['web'], { tokenUser: { sub: 'ide-teammate:x', projects: ['web'], issued_by: { sub: 'alice' } } });
+    assert.equal((await teammate.call(route, { params: { projectId: 'web' } })).statusCode, 200);
+  });
+  const ci = setup(['web'], { tokenUser: CI_USER });
+  assert.equal((await ci.call(route, { method: 'GET', path: '/projects/web/ui-map', params: { projectId: 'web' } })).statusCode, 403);
+});
+
+test('conformance is read per attachment of an accessible project', async () => {
+  const route = 'GET /api/ide/projects/:projectId/contracts/attachments/:attachmentId/conformance';
+  await withPython(() => ({ check: 'consumer', findings: [] }), async (calls) => {
+    const reader = setup(['web']);
+    assert.equal((await reader.call(route, { params: { projectId: 'web', attachmentId: 'ca_x' } })).statusCode, 400);
+    assert.equal((await reader.call(route, { params: { projectId: 'other', attachmentId: ATTACHMENT } })).statusCode, 403);
+    assert.equal(calls.length, 0);
+    assert.equal((await reader.call(route, { params: { projectId: 'web', attachmentId: ATTACHMENT } })).statusCode, 200);
+    assert.equal(calls[0], `GET http://python-api/contracts/projects/web/attachments/${ATTACHMENT}/conformance`);
+  });
+});
+
+test('consumers of an operation leave out projects the caller cannot read', async () => {
+  const route = 'GET /api/ide/projects/:projectId/contracts/consumers';
+  const answer = { sources: [{ source_id: SOURCE }], consumers: [
+    { project_id: 'web', components: [{ name: 'OrderRow' }] }, { project_id: 'secret-admin', components: [{ name: 'X' }] }] };
+  await withPython(() => answer, async (calls) => {
+    const reader = setup(['backend', 'web']);
+    for (const query of [{ method: 'FETCH', path: '/orders' }, { method: 'GET', path: 'orders' }, { method: 'GET' },
+      { method: 'GET', path: '/orders', source_id: 'cs_x' }]) {
+      assert.equal((await reader.call(route, { params: { projectId: 'backend' }, query })).statusCode, 400);
+    }
+    assert.equal(calls.length, 0);
+    const ok = await reader.call(route, { params: { projectId: 'backend' }, query: { method: 'get', path: '/orders/{id}' } });
+    assert.equal(ok.statusCode, 200);
+    assert.deepEqual(ok.body.consumers.map((row: any) => row.project_id), ['web']);
+    assert.ok(!JSON.stringify(ok.body).includes('secret-admin'));
+    assert.equal(calls[0], 'GET http://python-api/contracts/projects/backend/consumers?method=get&path=%2Forders%2F%7Bid%7D');
+  });
+});
+
+test('contract versions and operations are read only through a project that owns or uses the contract', async () => {
+  const versionRoute = 'GET /api/ide/contracts/sources/:sourceId/versions/:versionId';
+  const operationRoute = 'GET /api/ide/contracts/sources/:sourceId/versions/:versionId/operation';
+  const source = (attachments: string[]) => (url: string) => (url.endsWith(`/sources/${SOURCE}`)
+    ? { source: { project_id: 'backend', attachments: attachments.map((project_id) => ({ project_id })) } }
+    : { version: { operations: [] }, operation: { operation: 'GET /orders' } });
+  await withPython(source(['other']), async (calls) => {
+    const reader = setup(['web']);
+    assert.equal((await reader.call(versionRoute, { params: { sourceId: SOURCE, versionId: VERSION } })).statusCode, 404);
+    assert.equal((await reader.call(operationRoute, { params: { sourceId: SOURCE, versionId: VERSION }, query: { method: 'GET', path: '/orders' } })).statusCode, 404);
+    assert.equal(calls.length, 2);                                     // only the visibility lookups
+  });
+  await withPython(source(['web']), async (calls) => {
+    const reader = setup(['web']);
+    assert.equal((await reader.call(versionRoute, { params: { sourceId: 'cs_x', versionId: VERSION } })).statusCode, 400);
+    assert.equal((await reader.call(operationRoute, { params: { sourceId: SOURCE, versionId: VERSION }, query: { method: 'GET' } })).statusCode, 400);
+    assert.equal((await reader.call(versionRoute, { params: { sourceId: SOURCE, versionId: VERSION } })).statusCode, 200);
+    const operation = await reader.call(operationRoute, { params: { sourceId: SOURCE, versionId: VERSION }, query: { method: 'GET', path: '/orders/7' } });
+    assert.equal(operation.statusCode, 200);
+    assert.equal(calls.at(-1), `GET http://python-api/contracts/sources/${SOURCE}/versions/${VERSION}/operation?method=GET&path=%2Forders%2F7`);
+  });
+});
