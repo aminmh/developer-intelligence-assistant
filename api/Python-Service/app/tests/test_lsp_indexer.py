@@ -84,7 +84,7 @@ class FakeServer:
     instances: list["FakeServer"] = []
 
     def __init__(self, root: Path, *, references=None, implementations=None, capabilities=None,
-                 fail_start=False, fail_extra=False, delay=0.0, **kwargs):
+                 fail_start=False, fail_extra=False, delay=0.0, tick=None, **kwargs):
         self.root = root
         self.kwargs = kwargs
         self.opened: list[str] = []
@@ -96,6 +96,7 @@ class FakeServer:
             "documentSymbolProvider": True, "referencesProvider": True, "implementationProvider": True}
         self.fail_start = fail_start or (fail_extra and len(FakeServer.instances) > 0)
         self.delay = delay
+        self.tick = tick  # called with (key, timeout) on every references request, to drive a fake clock
         self.shut = False
         FakeServer.instances.append(self)
 
@@ -137,6 +138,8 @@ class FakeServer:
         if self.delay:
             import time
             time.sleep(self.delay)
+        if self.tick:
+            self.tick((uri.rsplit("/", 1)[-1], line), timeout)
         found = self._references.get((uri.rsplit("/", 1)[-1], line))
         if callable(found):  # answers depending on the timeout it was given
             found = found(timeout)
@@ -424,14 +427,86 @@ def test_retry_needs_run_time_left(tmp_path, monkeypatch):
     original = indexer._reference_loop
 
     def loop(*args, **kwargs):
-        original(*args, **kwargs)
+        left = original(*args, **kwargs)
         state["first_pass_done"] = True
+        return left
 
     monkeypatch.setattr(indexer._Run, "out_of_time", out_of_time)
     monkeypatch.setattr(indexer, "_reference_loop", loop)
     result = _run(tmp_path, IndexLimits(request_timeout=3, retry_timeout=15), references=refs)
     assert result["stats"]["retried"] == 0 and result["stats"]["request_timeouts"] == 1
     assert "run_timeout" in result["limits_reached"]
+
+
+def _fake_clock(monkeypatch, cost):
+    """Replace the indexer's clock; ``cost(key, timeout)`` is the seconds one references request takes."""
+    import types
+
+    import lsp.indexer as indexer
+
+    now = {"t": 1000.0}
+    monkeypatch.setattr(indexer, "time", types.SimpleNamespace(monotonic=lambda: now["t"]))
+
+    def tick(key, timeout):
+        now["t"] += cost(key, timeout)
+    return tick
+
+
+def _slow_format_clock(monkeypatch):
+    # GreetAction::format (asked third) needs 15 s; every other request takes 30 s of a 100 s run.
+    def cost(key, timeout):
+        return min(timeout, 15) if key == ("GreetAction.php", 11) else 30
+    return _fake_clock(monkeypatch, cost)
+
+
+def test_retry_time_is_reserved_before_the_run_ends(tmp_path, monkeypatch):
+    """The first pass stops early so the slow definition gets its long try (clause 37a)."""
+    _write_project(tmp_path)
+    refs = _default_refs(tmp_path)
+    action = (tmp_path / "app/Actions/GreetAction.php").as_uri()
+    refs[("GreetAction.php", 11)] = _slow([{"uri": action, "range": _rng(8, 22, 28)}])
+    tick = _slow_format_clock(monkeypatch)
+    limits = IndexLimits(request_timeout=3, retry_timeout=15, retry_share=0.25, run_timeout=100)
+    result = _run(tmp_path, limits, references=refs, tick=tick)
+    stats = result["stats"]
+    assert (stats["retried"], stats["retry_recovered"]) == (1, 1), stats
+    assert any(r["to_member"] == "format" for r in result["references"]), "the slow edge is recovered"
+    assert result["status"] == "partial" and "run_timeout" in result["limits_reached"]
+    assert FakeServer.instances[0].ref_calls[-1] == ("GreetAction.php", 11)
+
+
+def test_no_reserve_lets_the_first_pass_use_the_whole_run(tmp_path, monkeypatch):
+    _write_project(tmp_path)
+    refs = _default_refs(tmp_path)
+    refs[("GreetAction.php", 11)] = _slow([])
+    tick = _slow_format_clock(monkeypatch)
+    limits = IndexLimits(request_timeout=3, retry_timeout=15, retry_share=0, run_timeout=100)
+    result = _run(tmp_path, limits, references=refs, tick=tick)
+    assert result["stats"]["retried"] == 0 and result["stats"]["request_timeouts"] == 1
+
+
+def test_first_pass_resumes_after_retries_when_time_is_left(tmp_path, monkeypatch):
+    """A reserve the retries did not use goes back to the definitions not asked yet."""
+    _write_project(tmp_path)
+    refs = _default_refs(tmp_path)
+    action = (tmp_path / "app/Actions/GreetAction.php").as_uri()
+    refs[("GreetAction.php", 11)] = _slow([{"uri": action, "range": _rng(8, 22, 28)}])
+
+    def cost(key, timeout):  # the slow one answers in 4 s, so its retry leaves most of the reserve
+        return min(timeout, 4) if key == ("GreetAction.php", 11) else 30
+    tick = _fake_clock(monkeypatch, cost)
+    limits = IndexLimits(request_timeout=3, retry_timeout=15, retry_share=0.25, run_timeout=100)
+    result = _run(tmp_path, limits, references=refs, tick=tick)
+    calls = FakeServer.instances[0].ref_calls
+    # 30, 60, 63 (format, short), 93 (stop: reserve), 97 (format, retried), 127 (next definition).
+    assert calls[4] == ("GreetAction.php", 11) and len(calls) == 6, calls
+    assert result["stats"]["retry_recovered"] == 1
+
+
+def test_retry_share_comes_from_config():
+    assert IndexLimits.from_config({"retry_share": "0.3"}).retry_share == 0.3
+    assert IndexLimits.from_config({"retry_share": "2"}).retry_share == 0.9
+    assert IndexLimits.from_config({"retry_share": "-1"}).retry_share == 0.0
 
 
 def test_retry_is_off_without_a_longer_retry_timeout(tmp_path):

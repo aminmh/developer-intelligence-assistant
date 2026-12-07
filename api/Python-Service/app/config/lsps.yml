@@ -31,6 +31,10 @@ php:
     # 24 of 2,019 requests used the full 15 s, 41% of the run). Implementation requests use retry_timeout.
     request_timeout: 3
     retry_timeout: 15
+    # Share of the run kept for those retries while any wait (capped at what they need). The first pass
+    # stops there, the retries run, and unused time goes back to the first pass (skiplanner, 2026-12-07:
+    # without it no retry started and 110-420 slow definitions were lost).
+    retry_share: 0.25
     # Language-server processes sharing the references queue (about 390 MiB each). 1 keeps python_api within
     # the 8 GB laptop budget; the analyzer worker sets 3. Raise it only with the container's memory.
     servers: ${LSP_INDEX_PHP_SERVERS:-1}

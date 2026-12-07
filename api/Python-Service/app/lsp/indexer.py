@@ -54,6 +54,10 @@ class IndexLimits:
     # A `references` request that exceeds request_timeout is retried after all others with this longer
     # timeout, while run time remains (spec clause 37a); 0 or not above request_timeout turns retries off.
     retry_timeout: float = 0.0
+    # Share of the references time held back for those retries while any are waiting, at most what they
+    # need (one retry_timeout per waiting definition per server). Without it the first pass of a large
+    # project uses the whole run and no retry ever starts (skiplanner, 2026-12-07: 110-420 lost).
+    retry_share: float = 0.25
     # Language-server processes sharing the references queue (spec clause 37b). A setting per host: 1 in the
     # API container (8 GB budget), more where memory allows, such as the analyzer worker.
     servers: int = 1
@@ -75,6 +79,7 @@ class IndexLimits:
         return cls(
             request_timeout=num("request_timeout", cls.request_timeout),
             retry_timeout=num("retry_timeout", cls.retry_timeout),
+            retry_share=min(0.9, max(0.0, num("retry_share", cls.retry_share))),
             servers=max(1, int(num("servers", cls.servers))),
             run_timeout=num("run_timeout", cls.run_timeout),
             prepare_timeout=num("prepare_timeout", cls.prepare_timeout),
@@ -110,6 +115,8 @@ class _Run:
     })
     retry: List["_Symbol"] = field(default_factory=list)
     lock: Any = field(default_factory=threading.Lock)
+    window: float = 0.0  # seconds left when reference collection started
+    servers: int = 1
     lines: Dict[str, List[str]] = field(default_factory=dict)
 
     def token(self, relpath: str, rng: Dict[str, Any]) -> str:
@@ -125,6 +132,16 @@ class _Run:
 
     def out_of_time(self) -> bool:
         return time.monotonic() >= self.deadline
+
+    def retry_reserve(self) -> float:
+        """Seconds before the deadline kept for the waiting retries."""
+        if not self.retry:
+            return 0.0
+        rounds = -(-len(self.retry) // max(1, self.servers))
+        return min(self.limits.retry_share * self.window, rounds * self.limits.retry_timeout)
+
+    def first_pass_over(self) -> bool:
+        return time.monotonic() >= self.deadline - self.retry_reserve()
 
     def limit(self, reason: str) -> None:
         if reason not in self.reasons:
@@ -455,19 +472,28 @@ def _collect_references(clients: List[Any], definitions: List[_Symbol], scopes: 
                         run: _Run) -> List[Dict[str, Any]]:
     """References for every definition, over one or more servers sharing one queue (clauses 37a-37b)."""
     references: Dict[Tuple, Dict[str, Any]] = {}
-    _reference_loop(clients, definitions, scopes, run, references)
-    _retry_loop(clients, scopes, run, references)
+    run.window, run.servers = max(0.0, run.deadline - time.monotonic()), len(clients)
+    pending = list(definitions)
+    while True:
+        # The first pass stops where the retry reserve begins; the retries run; a reserve they did not use
+        # goes back to the definitions not asked yet.
+        pending = _reference_loop(clients, pending, scopes, run, references)
+        _retry_loop(clients, scopes, run, references)
+        if not pending or run.out_of_time() or len(references) >= run.limits.max_references:
+            break
     return sorted(references.values(), key=lambda r: (r["file"], r["line"], r["scope"], r["to_fqn"] or "",
                                                        r["to_member"] or ""))
 
 
-def _drain(clients: List[Any], targets: List[_Symbol], run: _Run, handle: Any) -> None:
+def _drain(clients: List[Any], targets: List[_Symbol], run: _Run, handle: Any) -> List[_Symbol]:
     """Give each target to the next free server; ``handle`` returning ``stop`` ends the queue for all.
 
+    ``defer`` also ends it, and keeps that target for later. Returns the targets not handled, in order.
     Every server keeps its own open document; the shared run state is updated under ``run.lock``.
     """
     queue = iter(targets)
     taking, stop = threading.Lock(), threading.Event()
+    deferred: List[_Symbol] = []
 
     def work(client: Any) -> None:
         opened = _OpenFile(client, run.root)
@@ -477,20 +503,26 @@ def _drain(clients: List[Any], targets: List[_Symbol], run: _Run, handle: Any) -
                     target = next(queue, None)
                 if target is None:
                     return
-                if handle(client, opened, target) == "stop":
+                outcome = handle(client, opened, target)
+                if outcome == "defer":
+                    with taking:
+                        deferred.append(target)
+                if outcome in ("stop", "defer"):
                     stop.set()
         finally:
             opened.close()
 
     if len(clients) == 1:
         work(clients[0])
-        return
+        return deferred + list(queue)
     threads = [threading.Thread(target=work, args=(client,), daemon=True, name=f"lsp-references-{n}")
                for n, client in enumerate(clients)]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
+    order = {id(target): n for n, target in enumerate(targets)}
+    return sorted(deferred, key=lambda target: order[id(target)]) + list(queue)
 
 
 def _retries_on(run: _Run) -> bool:
@@ -503,8 +535,11 @@ def _timed_out(run: _Run, target: _Symbol) -> None:
 
 
 def _reference_loop(clients: List[Any], definitions: List[_Symbol], scopes: Dict[str, List[_Symbol]], run: _Run,
-                    references: Dict[Tuple, Dict[str, Any]]) -> None:
-    """First pass: every definition with the short timeout. A slow one waits for the retry pass (clause 37a)."""
+                    references: Dict[Tuple, Dict[str, Any]]) -> List[_Symbol]:
+    """First pass: every definition with the short timeout. A slow one waits for the retry pass (clause 37a).
+
+    Stops where the time reserved for waiting retries begins; returns the definitions not asked yet.
+    """
     def handle(client: Any, opened: "_OpenFile", target: _Symbol) -> Optional[str]:
         if target.name in run.limits.skip_reference_names:
             with run.lock:
@@ -512,10 +547,14 @@ def _reference_loop(clients: List[Any], definitions: List[_Symbol], scopes: Dict
             return None
         if run.out_of_time():
             run.limit("run_timeout")
-            return "stop"
+            return "defer"
         if len(references) >= run.limits.max_references:
             run.limit("max_references")
             return "stop"
+        with run.lock:
+            reserved = run.first_pass_over()
+        if reserved:
+            return "defer"
         outcome = _query_references(client, target, scopes, run, references, opened, run.limits.request_timeout)
         with run.lock:
             if outcome == "timeout":
@@ -526,7 +565,7 @@ def _reference_loop(clients: List[Any], definitions: List[_Symbol], scopes: Dict
                     _timed_out(run, target)
         return "stop" if outcome == "full" else None
 
-    _drain(clients, definitions, run, handle)
+    return _drain(clients, definitions, run, handle)
 
 
 def _retry_loop(clients: List[Any], scopes: Dict[str, List[_Symbol]], run: _Run,
@@ -552,8 +591,9 @@ def _retry_loop(clients: List[Any], scopes: Dict[str, List[_Symbol]], run: _Run,
                 run.stats["retry_recovered"] += 1
         return "stop" if outcome == "full" else None
 
-    _drain(clients, list(run.retry), run, handle)
-    for target in run.retry:  # never retried: the run ended first
+    waiting, run.retry = list(run.retry), []
+    _drain(clients, waiting, run, handle)
+    for target in waiting:  # never retried: the run ended first
         if id(target) not in attempted:
             _timed_out(run, target)
 
