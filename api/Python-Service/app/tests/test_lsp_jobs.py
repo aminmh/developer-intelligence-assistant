@@ -325,3 +325,13 @@ def test_stored_export_is_read_back_only_in_its_version(export_dir):
     (export_dir / f"{SHA}.json").write_text('{"version": 0, "project_id": "pizza"}')
     assert export_store.load_export(SHA) is None
     assert export_store.load_export("../etc/passwd") is None
+
+
+def test_stored_export_is_removed_with_the_last_revision_of_its_archive(export_dir):
+    from code_quality.revision_deletion import _remove_archive_caches
+    from lsp import export_store
+
+    assert export_store.store_export(SHA, IDENTITY, {"reuse": {"php": REUSE}})
+    _remove_archive_caches(SHA)
+    assert export_store.load_export(SHA) is None and export_store.previous_export("pizza") is None
+    _remove_archive_caches(SHA)  # already gone is fine

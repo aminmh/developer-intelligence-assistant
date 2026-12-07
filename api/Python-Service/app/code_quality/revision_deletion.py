@@ -150,14 +150,15 @@ def _delete_graph_in_batches(store, collections: list[str], project_id: str, rev
 
 
 def _remove_archive_caches(archive_sha256: str) -> None:
-    """The repo map and code-tools extraction are keyed by archive checksum, so they go
+    """The repo map, code-tools extraction and stored LSP export are keyed by archive checksum, so they go
     only when no revision (of any project) still has the same source bytes."""
     import logging
 
     from agent_tools.repo_map import remove_repo_map
     from agent_tools.source import drop_cached_revision
+    from lsp.export_store import remove_export
 
-    for cleanup in (remove_repo_map, drop_cached_revision):
+    for cleanup in (remove_repo_map, drop_cached_revision, remove_export):
         try:
             cleanup(archive_sha256)
         except OSError as exc:  # derived data; a leftover costs disk, not correctness
