@@ -63,40 +63,43 @@ Baseline (2026-12-07, `release.1.2.1` 512afe3):
 
 Expanded 2026-12-07 from `feature/git-source-handshake` at 0a0eccd.
 
-6. [ ] T6 Store the webhook address setting and validate it as an absolute URL
+6. [x] T6 Store the webhook address setting and validate it as an absolute URL
 
    - files: @api/Python-Service/app/telemetry/registry.py @api/Python-Service/app/telemetry/http.py @web/src/server/codeQualityRoutes.ts @api/Python-Service/app/tests/test_git_webhook_secrets.py
    - covers: git-source-handshake#16
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_git_webhook_secrets.py -k address` passes
-   - proof: —
+   - note: changing it is allowed to global administrators only, since it moves every project's webhooks
+   - proof: `pytest tests/test_git_webhook_secrets.py -k address` @ cf04b94
 
-7. [ ] T7 Check repository access and status-write scope with the saved Git source token
+7. [x] T7 Check repository access and status-write scope with the saved Git source token
 
    - files: @web/src/server/gitHandshake.ts @web/src/server/codeQualityRoutes.ts @web/tests/gitHandshake.test.ts
    - covers: git-source-handshake#9-10, git-source-handshake#F2
    - done when: `npx tsx --test tests/gitHandshake.test.ts` passes "checks repository and status scope"
-   - proof: —
+   - proof: `npx tsx --test tests/gitHandshake.test.ts` @ 0f06863
 
-8. [ ] T8 Register or update one webhook per source through the provider API
+8. [x] T8 Register or update one webhook per source through the provider API
 
    - files: @web/src/server/gitHandshake.ts @api/Python-Service/app/telemetry/http.py @web/tests/gitHandshake.test.ts
    - covers: git-source-handshake#11-13, git-source-handshake#F3
    - done when: `npx tsx --test tests/gitHandshake.test.ts` passes "registers one webhook per source"
-   - proof: —
+   - note: GitLab keeps only a hash, so registration makes a fresh secret, and stores it only after the provider accepts the hook
+   - proof: `npx tsx --test tests/gitHandshake.test.ts` @ 90e4ff4
 
-9. [ ] T9 Request a provider test delivery and report whether it arrived in time
+9. [x] T9 Request a provider test delivery and report whether it arrived in time
 
    - files: @web/src/server/gitHandshake.ts @web/tests/gitHandshake.test.ts
    - covers: git-source-handshake#14, git-source-handshake#F4
    - done when: `npx tsx --test tests/gitHandshake.test.ts` passes "waits for the test delivery"
-   - proof: —
+   - proof: `npx tsx --test tests/gitHandshake.test.ts` @ e9ea6cc
 
-10. [ ] T10 Show each handshake step with its state, reason and fix in the Git source tab
+10. [x] T10 Show each handshake step with its state, reason and fix in the Git source tab
 
    - files: @web/src/utils/gitHandshake.ts @web/src/components/code-quality/GitSourceSetup.vue @web/tests/gitHandshakeView.test.ts
    - covers: git-source-handshake#15
    - done when: `npx tsx --test tests/gitHandshakeView.test.ts` passes
-   - proof: —
+   - note: `npm run lint`, `vue-tsc` and `npx vite build` pass; not checked in a browser yet
+   - proof: `npx tsx --test tests/gitHandshakeView.test.ts` @ fa16c1d
 
 ## Waiting on
 
