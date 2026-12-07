@@ -522,15 +522,19 @@ class Reach:
         return {path for component_id in reached for path in self.routes_by_component.get(component_id, [])}
 
     def of(self, calls: list[dict[str, Any]]) -> dict[str, Any]:
-        """``components`` marks with ``through_imports`` a component that makes none of the requests itself but
-        imports a module that does. Such a component may never trigger them (a shared API module imported
-        for another operation, or through a barrel file), so ``routes_from_direct_calls`` lists the routes
-        reached from the components that make a request in their own file."""
+        """``components`` marks with ``through_imports`` a component that reaches a request only by importing
+        a module whose code the map could not trace to the function it calls (``via_imports_unresolved``).
+        Such a component may never trigger it, so ``routes_from_direct_calls`` lists the routes reached from
+        the components that make the request in their own file or call the function that makes it.
+        A map built before requests were traced has no ``via_imports_unresolved``: all its imports count as
+        untraced."""
         ids = {call["id"] for call in calls}
         owners, direct = [], []
         for component in self.components:
-            own = bool(ids & set(component.get("http_calls") or []))
-            if own or ids & set(component.get("via_imports") or []):
+            via = set(component.get("via_imports") or [])
+            untraced = set(component["via_imports_unresolved"]) if "via_imports_unresolved" in component else via
+            own = bool(ids & (set(component.get("http_calls") or []) | (via - untraced)))
+            if own or ids & via:
                 owners.append(component["id"])
                 if own:
                     direct.append(component["id"])

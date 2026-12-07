@@ -159,7 +159,10 @@ def component_detail(ui_map: dict[str, Any], component: dict[str, Any]) -> dict[
     short = lambda item: {"name": item["name"], "file": item["file"]}  # noqa: E731
     seen: set[int] = set()
     requests = []
-    for ids, through in ((component.get("http_calls") or [], False), (component.get("via_imports") or [], True)):
+    via = component.get("via_imports") or []
+    untraced = set(component["via_imports_unresolved"]) if "via_imports_unresolved" in component else set(via)
+    for ids, through in ((component.get("http_calls") or [], False), ([i for i in via if i not in untraced], False),
+                         (via, True)):
         for index in ids:
             if index not in seen and 0 <= index < len(calls):
                 seen.add(index)
@@ -348,8 +351,10 @@ def _knowledge(name: str, args: dict[str, Any], client: Client, project: str) ->
                            "components_importing": importing[:MAX_MATCHES],
                            "screens_through_imports": [r for r in row.get("routes") or [] if r not in direct][:MAX_ROUTES]}
                 if importing:
-                    shaped["note"] = ("components_importing only import a module that makes the request; they may never make "
-                                      "it. Check their code before treating them or their screens as affected.")
+                    shaped["note"] = ("components_calling make the request or call the function or method that makes it. "
+                                      "components_importing import a module that makes it, but the map could not trace which "
+                                      "of its functions they call; they may never make it. Check their code before treating "
+                                      "them or their screens as affected.")
             consumers.append(shaped)
         return {"project": project, "operation": f"{answer.get('method')} {answer.get('path')}",
                 "contracts": [item.get("name") for item in answer.get("sources") or []], "consumers": consumers,

@@ -8,6 +8,8 @@ export interface UiRoute {
 export interface UiComponent {
   id: string; name: string; kind: string; file: string; line: number; selector?: string | null;
   uses: string[]; stores: string[]; http_calls: number[]; via_imports: number[];
+  /** Requests in via_imports reached only by importing a module the map could not trace to the function called. */
+  via_imports_unresolved?: number[];
 }
 export interface UiStore { id: string; name: string; kind: string; file: string; line: number }
 export interface UiHttpCall {

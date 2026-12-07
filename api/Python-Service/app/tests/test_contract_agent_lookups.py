@@ -97,6 +97,22 @@ def test_reach_follows_requests_to_components_and_up_to_their_routes():
     assert Reach(UI_MAP).of([]) == {"calls": [], "components": [], "routes": [], "routes_from_direct_calls": []}
 
 
+def test_reach_counts_a_traced_import_as_a_call_and_an_untraced_one_apart():
+    model = model_of(document())
+    ui_map = {**UI_MAP, "components": [
+        *UI_MAP["components"],
+        {"id": "e#Summary", "name": "Summary", "file": "src/Summary.vue", "uses": [], "http_calls": [],
+         "via_imports": [0], "via_imports_unresolved": []},                           # calls the function making it
+        {"id": "f#Legacy", "name": "Legacy", "file": "src/Legacy.vue", "uses": [], "http_calls": [],
+         "via_imports": [0], "via_imports_unresolved": [0]},                          # imports, not traced
+    ], "routes": [*UI_MAP["routes"], {"path": "/summary", "component_id": "e#Summary"},
+                  {"path": "/legacy", "component_id": "f#Legacy"}]}
+    listing = Reach(ui_map).of(calls_of_operation(ui_map, model, "GET /orders"))
+    flags = {c["name"]: c.get("through_imports", False) for c in listing["components"]}
+    assert flags == {"OrdersPage": True, "Summary": False, "Legacy": True}         # OrdersPage: a map built before tracing
+    assert listing["routes_from_direct_calls"] == ["/summary"] and listing["routes"] == ["/", "/legacy", "/summary"]
+
+
 @pytest.fixture
 def service(tmp_path):
     return ContractService(ContractStore(tmp_path / "contracts"))
