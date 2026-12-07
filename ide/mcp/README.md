@@ -42,12 +42,12 @@ Every tool takes an optional `project`; without it, the project is matched from 
 
 | Tool | What it does |
 |---|---|
-| `get_ui_map` | Routes of an Angular, React or Vue project and the component each renders, with totals. With `search` (a route, component or file), each matching component comes with what it uses, what uses it, its stores and its requests. |
+| `get_ui_map` | Routes of an Angular, React or Vue project and the component each renders, with totals. A route with resolvers, guards or data functions (`resolve`, `canActivate`, `loader`, `beforeEnter`…) lists them under `hooks`, and the requests they make under `route_requests`. With `search` (a route, component or file), each matching component comes with what it uses, what uses it, its stores and its requests. |
 | `get_component` | One component by name or file: the routes that render it, the components it uses and that use it, its stores, and its requests, marked `through_imports` when an imported module makes them. |
 | `list_api_operations` | The operations of every contract the project owns or uses, with summaries. Filter with `search`, choose a contract with `contract`. |
 | `get_api_operation` | One operation (`method`, `path`), with its parameters, request body, responses and every schema they reference. `path` may be the template or a concrete path. |
 | `check_api_contract` | Compares the project's code with each attached contract: requests, parameters, body fields and models for a consumer; routes for a provider. At most 20 findings per contract, most severe first. |
-| `get_api_consumers` | For an operation of this project's contracts: each front end that calls it, the request sites, the components that make the call or call the function or service method that makes it (`components_calling`), and their screens. Components that import the module making the request, where the map cannot trace which of its functions they call, are listed apart (`components_importing`), since they may never make it. Only projects you can read are listed. |
+| `get_api_consumers` | For an operation of this project's contracts: each front end that calls it, the request sites, the components that make the call or call the function or service method that makes it (`components_calling`), and their screens. Components that import the module making the request, where the map cannot trace which of its functions they call, are listed apart (`components_importing`), since they may never make it. Screens whose resolver, guard or data function makes the request are listed under `screens_from_route_hooks`, and are part of `screens`. Only projects you can read are listed. |
 | `generate_api_client` | Typed code from the contract: `models`, `angular`, `react`, `vue` or `mocks`. Pass `search` for part of a large contract, and `contract` when the project has several. |
 
 ### Change verification

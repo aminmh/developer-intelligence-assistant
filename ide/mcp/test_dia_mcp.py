@@ -346,6 +346,17 @@ class McpServerTest(unittest.TestCase):
 
 
 
+class RouteRequestsTest(unittest.TestCase):
+    def test_routes_list_what_their_resolvers_and_guards_request(self):
+        ui_map = {**UI_MAP, "routes": [{**UI_MAP["routes"][1], "hooks": ["canActivate", "resolve"],
+                                        "http_calls": [0, 1], "http_calls_unresolved": [1]}]}
+        route = dia_mcp.shape_ui_map(ui_map)["routes"][0]
+        self.assertEqual(route["hooks"], ["canActivate", "resolve"])
+        self.assertEqual([(row["request"], row.get("through_imports", False)) for row in route["route_requests"]],
+                         [("GET /api/orders", False), ("DELETE /api/orders/{id}", True)])
+        self.assertNotIn("route_requests", dia_mcp.shape_ui_map(UI_MAP)["routes"][0])   # a map before version 12
+
+
 class ComponentDetailTest(unittest.TestCase):
     def test_traced_imports_are_calls_and_untraced_ones_are_marked(self):
         component = {**UI_MAP["components"][0], "via_imports": [0, 1], "via_imports_unresolved": [1]}

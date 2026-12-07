@@ -94,7 +94,8 @@ def test_reach_follows_requests_to_components_and_up_to_their_routes():
                                       "through_imports": True}]
     assert listing["routes"] == ["/"] and listing["routes_from_direct_calls"] == []
     assert found["calls"][0] == {"file": "src/api.ts", "line": 11, "symbol": "fn1", "request": "GET /api/orders/{id}"}
-    assert Reach(UI_MAP).of([]) == {"calls": [], "components": [], "routes": [], "routes_from_direct_calls": []}
+    assert Reach(UI_MAP).of([]) == {"calls": [], "components": [], "routes": [], "routes_from_direct_calls": [],
+                                    "route_hooks": []}
 
 
 def test_reach_counts_a_traced_import_as_a_call_and_an_untraced_one_apart():
