@@ -48,3 +48,17 @@ def newest_on_branch(registry: Any, project_id: str, branch: str, *, required: b
     newest = max(rows, key=lambda row: (_committed(row), str(row.get("created_at") or "")))
     return {"branch": branch, "commit_sha": newest["commit_sha"], "revision_id": newest["revision_id"],
             "committed_at": (newest.get("commit") or {}).get("committed_at")}
+
+
+def indexed_branches(registry: Any, project_id: str) -> list[dict[str, Any]]:
+    """Clause 9's indexed half: each branch with a ready commit revision, at its newest commit, by name."""
+    newest: dict[str, dict[str, Any]] = {}
+    for row in registry.project_revisions(project_id):
+        branch = (row.get("commit") or {}).get("branch")
+        if row.get("state") != "ready" or row.get("source_kind", "git") != "git" or not isinstance(branch, str) or not branch:
+            continue
+        current = newest.get(branch)
+        if current is None or (_committed(row), str(row.get("created_at") or "")) > (_committed(current), str(current.get("created_at") or "")):
+            newest[branch] = row
+    return [{"name": name, "indexed_commit": row["commit_sha"], "committed_at": (row.get("commit") or {}).get("committed_at")}
+            for name, row in sorted(newest.items())]

@@ -199,6 +199,19 @@ async def get_release_gate(project_id: str, request: Request, environment: str, 
         raise HTTPException(422, str(exc)) from exc
 
 
+@router.get("/projects/{project_id}/release-branches",
+            summary="Branches with an indexed commit, for the gate's branch choices")
+async def get_release_branches(project_id: str, request: Request) -> dict[str, Any]:
+    """Release-gate-branch-input clause 9, indexed half; the web server merges in the remote's branches."""
+    from release.branches import indexed_branches
+
+    _authorize(request, project_id)
+    try:
+        return {"branches": await run_in_threadpool(indexed_branches, _registry(), project_id)}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 # --- recorded baselines and acceptances (clauses 16, 20) ---------------------------------------------
 # The web server lets only operators and admins in a browser session reach these (F6).
 

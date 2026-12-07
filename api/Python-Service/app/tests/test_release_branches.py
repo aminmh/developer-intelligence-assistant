@@ -230,3 +230,25 @@ def test_gate_by_branch_status_stays_on_commits(branch_client, tmp_path):
                *(finding.get("link", "") or SHA_CANDIDATE for finding in gate.get("findings") or [])])
     with pytest.raises(ValueError):
         releases.queue_status("pizza", "production", "feature/x")  # the queue itself only takes commits
+
+
+# --- the branch list (T5) ------------------------------------------------------------------------------
+
+def test_indexed_branches_list_each_branch_newest_commit():
+    """Clause 9's indexed half: every branch with a ready commit revision, at its newest commit."""
+    from release.branches import indexed_branches
+
+    registry = Registry([_row(A, "main", "2026-12-01T10:00:00Z"), _row(B, "main", "2026-12-02T10:00:00Z"),
+                         _row(C, "feature/x", "2026-12-03T10:00:00Z"), _row(D, "old", "2026-12-03T10:00:00Z", state="failed"),
+                         _row("wt_" + "e" * 64, "wip", "2026-12-04T10:00:00Z", kind="working_tree")])
+    assert indexed_branches(registry, "shop") == [
+        {"name": "feature/x", "indexed_commit": C, "committed_at": "2026-12-03T10:00:00Z"},
+        {"name": "main", "indexed_commit": B, "committed_at": "2026-12-02T10:00:00Z"}]
+
+
+def test_indexed_branches_route_reads_with_project_access(branch_client):
+    client, _, _ = branch_client
+    listed = client.get("/projects/pizza/release-branches", headers=HEADERS)
+    assert listed.status_code == 200
+    assert [row["name"] for row in listed.json()["branches"]] == ["feature/x", "main"]
+    assert client.get("/projects/pizza/release-branches").status_code == 401

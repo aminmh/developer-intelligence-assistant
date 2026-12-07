@@ -159,3 +159,46 @@ test('reads each named branch head with the Git source token before the gate is 
     assert.equal(calls.length, 0, 'a commit-only read asks nothing');
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test('lists remote and indexed branches, marking which heads are indexed', async () => {
+  const { listBranches } = await import('../src/server/releaseGateRoutes');
+  const originalFetch = globalThis.fetch;
+  const A = 'a'.repeat(40), B = 'b'.repeat(40), C = 'c'.repeat(40);
+  let remoteOk = true;
+  const inspected: any[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    const url = String(input);
+    if (url.endsWith('/projects/shop/release-branches')) return new Response(JSON.stringify({ branches: [
+      { name: 'main', indexed_commit: A, committed_at: '2026-12-01T10:00:00Z' },
+      { name: 'feature/x', indexed_commit: B, committed_at: '2026-12-02T10:00:00Z' },
+      { name: 'hotfix', indexed_commit: C, committed_at: '2026-12-03T10:00:00Z' }] }));
+    if (url.endsWith('/telemetry/git/sources')) return new Response(JSON.stringify({ sources: [
+      { project_id: 'shop', user_id: 'owner-1', credential_id: 'cred-1', repository: 'acme/shop', branch: 'main' }] }));
+    if (url.endsWith('/telemetry/git/inspect')) {
+      inspected.push({ body: JSON.parse(String(init.body)), user: (init.headers as any)['X-User-Id'] });
+      if (!remoteOk) return new Response(JSON.stringify({ detail: 'GitHub rejected the request.' }), { status: 422 });
+      return new Response(JSON.stringify({ default_branch: 'main', truncated: false, branches: [
+        { name: 'main', commit: A, is_default: true }, { name: 'feature/x', commit: 'e'.repeat(40), is_default: false },
+        { name: 'new', commit: 'f'.repeat(40), is_default: false }] }));
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  }) as typeof fetch;
+  const deps = { apiUrl: 'http://python-api', internalSecret: 'secret', gitToken: async () => 'git-token' };
+  try {
+    const listed = await listBranches(deps, 'shop', 'alice');
+    assert.equal(listed.source, 'remote');
+    assert.deepEqual(listed.branches.map((row) => [row.name, row.indexed, row.is_default]),
+      [['main', true, true], ['feature/x', false, false], ['new', false, false], ['hotfix', true, false]]);
+    assert.equal(listed.branches[1].commit, 'e'.repeat(40));
+    assert.equal(listed.branches[1].indexed_commit, B, 'an older indexed commit is kept beside the newer head');
+    assert.equal(listed.branches[3].commit, null, 'a branch gone from the remote keeps its indexed commit');
+    assert.deepEqual(inspected, [{ body: { repository: 'acme/shop', token: 'git-token' }, user: 'owner-1' }]);
+
+    remoteOk = false;
+    const fallback = await listBranches(deps, 'shop', 'alice');
+    assert.equal(fallback.source, 'indexed_only');
+    assert.match(fallback.reason, /rejected/);
+    assert.deepEqual(fallback.branches.map((row) => row.name), ['feature/x', 'hotfix', 'main']);
+    assert.ok(fallback.branches.every((row) => row.indexed));
+  } finally { globalThis.fetch = originalFetch; }
+});

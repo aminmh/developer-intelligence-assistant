@@ -77,6 +77,56 @@ export async function withBranchHeads(deps: { apiUrl: string; internalSecret: st
   } catch { return query; }
 }
 
+export type BranchRow = { name: string; commit: string | null; indexed_commit: string | null; indexed: boolean; is_default: boolean };
+export type BranchList = { branches: BranchRow[]; source: 'remote' | 'indexed_only'; truncated: boolean; reason: string };
+
+/**
+ * Release-gate-branch-input clauses 9-10 and F4: the remote's branches (listed with the project's Git token, default
+ * first) merged with every branch that has an indexed commit. A branch is indexed when its remote head is its newest
+ * indexed commit. Without a token, a helper or a reachable remote, only indexed branches are listed, with the reason.
+ */
+export async function listBranches(deps: { apiUrl: string; internalSecret: string; gitToken?: GitTokenReader },
+  projectId: string, userId: string): Promise<BranchList> {
+  const headers = { 'X-Internal-Secret': deps.internalSecret };
+  const indexedResponse = await fetch(`${deps.apiUrl}/projects/${encodeURIComponent(projectId)}/release-branches`,
+    { headers: { ...headers, 'X-User-Id': userId }, signal: AbortSignal.timeout(10_000) });
+  const indexed: Array<{ name: string; indexed_commit: string }> = indexedResponse.ok
+    ? ((await indexedResponse.json().catch(() => ({}))) as any).branches ?? [] : [];
+  const byName = new Map(indexed.map((row) => [row.name, row.indexed_commit]));
+  const indexedOnly = (reason: string): BranchList => ({ source: 'indexed_only', truncated: false, reason,
+    branches: [...indexed].sort((a, b) => a.name.localeCompare(b.name))
+      .map((row) => ({ name: row.name, commit: null, indexed_commit: row.indexed_commit, indexed: true, is_default: false })) });
+  let remote: any = null;
+  try {
+    const listed = await fetch(`${deps.apiUrl}/telemetry/git/sources`, { headers, signal: AbortSignal.timeout(10_000) });
+    const source = (listed.ok ? ((await listed.json().catch(() => ({}))) as any).sources ?? [] : [])
+      .find((item: any) => item?.project_id === projectId);
+    if (!source) return indexedOnly('The project has no Git source, so only indexed branches are listed.');
+    const token = deps.gitToken ? await deps.gitToken(projectId, source.credential_id).catch(() => null) : null;
+    const response = await fetch(`${deps.apiUrl}/telemetry/git/inspect`, {
+      method: 'POST', signal: AbortSignal.timeout(20_000),
+      headers: { ...headers, 'X-User-Id': source.user_id, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ repository: source.remote_url || source.repository, ...(token ? { token } : {}) }),
+    });
+    remote = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      return indexedOnly(`The repository's branches could not be listed: ${String(remote?.detail || response.status).slice(0, 200)}`);
+    }
+  } catch {
+    return indexedOnly('The repository could not be reached, so only indexed branches are listed.');
+  }
+  const rows: BranchRow[] = (remote.branches ?? []).map((item: any) => {
+    const indexedCommit = byName.get(item.name) ?? null;
+    return { name: item.name, commit: item.commit, indexed_commit: indexedCommit, indexed: indexedCommit === item.commit,
+      is_default: item.is_default === true };
+  });
+  const seen = new Set(rows.map((row) => row.name));
+  for (const row of indexed) {
+    if (!seen.has(row.name)) rows.push({ name: row.name, commit: null, indexed_commit: row.indexed_commit, indexed: true, is_default: false });
+  }
+  return { branches: rows, source: 'remote', truncated: remote.truncated === true, reason: '' };
+}
+
 export interface ReleaseGateDependencies {
   apiUrl: string;
   internalSecret: string;
@@ -119,6 +169,12 @@ export function registerReleaseGateRoutes(app: Express, deps: ReleaseGateDepende
     }
   };
   const text = (value: unknown) => (typeof value === 'string' ? value : '');
+
+  app.get('/api/release/projects/:projectId/branches', async (req, res) => {
+    const user = access(req, res, false); if (!user) return;
+    try { return res.json(await listBranches(deps, req.params.projectId, user.sub)); }
+    catch { return res.status(502).json({ detail: 'The branch list is unavailable.' }); }
+  });
 
   app.get('/api/release/projects/:projectId/gate', async (req, res) => {
     const user = access(req, res, false); if (!user) return;
