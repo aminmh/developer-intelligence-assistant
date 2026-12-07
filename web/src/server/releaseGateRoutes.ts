@@ -42,39 +42,70 @@ export function gateQuery(read: (name: string) => string): URLSearchParams | str
 /** The project's Git token for one request, read through the desktop helper; null when none is saved or reachable. */
 export type GitTokenReader = (projectId: string, credentialId: string) => Promise<string | null>;
 
+type HeadDeps = { apiUrl: string; internalSecret: string; gitToken?: GitTokenReader };
+type HeadAnswer = { branch: string; head: string | null; state: string; reason: string };
+
+/** The project's Git source (any owner) and its token for this request, or null when it has none. */
+async function sourceAndToken(deps: HeadDeps, projectId: string) {
+  const listed = await fetch(`${deps.apiUrl}/telemetry/git/sources`,
+    { headers: { 'X-Internal-Secret': deps.internalSecret }, signal: AbortSignal.timeout(10_000) });
+  const sources = listed.ok ? ((await listed.json().catch(() => ({}))) as any).sources ?? [] : [];
+  const source = sources.find((item: any) => item?.project_id === projectId);
+  if (!source) return null;
+  const token = deps.gitToken ? await deps.gitToken(projectId, source.credential_id).catch(() => null) : null;
+  return { source, token };
+}
+
+async function branchHead(deps: HeadDeps, projectId: string, context: { source: any; token: string | null },
+  branch: string, fetchHead: boolean): Promise<HeadAnswer | null> {
+  const response = await fetch(`${deps.apiUrl}/telemetry/git/projects/${encodeURIComponent(projectId)}/branch-head`, {
+    method: 'POST', signal: AbortSignal.timeout(20_000),
+    headers: { 'X-Internal-Secret': deps.internalSecret, 'X-User-Id': context.source.user_id, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ branch, ...(context.token ? { token: context.token } : {}), ...(fetchHead ? {} : { fetch: false }) }),
+  });
+  return response.ok ? await response.json().catch(() => null) as HeadAnswer | null : null;
+}
+
 /**
- * Release-gate-branch-input clauses 4-5 and F2: for each branch a gate read names, ask the API for the branch's
- * remote head with the project's Git source token (the API fetches an unindexed head in the background), and pass
- * the head on so the gate compares it, or the reason the remote could not be read. Projects without a Git source,
- * and reads that name only commits, are passed through unchanged.
+ * Release-gate-branch-input clauses 4-5, 13-14, 19 and F2: for each branch a gate read names, ask the API for its
+ * remote head with the project's Git source token, and pass the head on so the gate compares it. In mode `auto`
+ * an unindexed head is fetched (and named in `fetching`, so the gate says indexing); in mode `ask` nothing is
+ * fetched and the gate answers `branch_not_indexed`. An unreachable remote passes `remote_note`; a project without
+ * a Git source passes `git_source=none`. Reads that name only commits are passed through unchanged.
  */
-export async function withBranchHeads(deps: { apiUrl: string; internalSecret: string; gitToken?: GitTokenReader },
-  projectId: string, query: URLSearchParams): Promise<URLSearchParams> {
+export async function withBranchHeads(deps: HeadDeps, projectId: string, query: URLSearchParams,
+  mode: 'auto' | 'ask' = 'auto'): Promise<URLSearchParams> {
   const sides = (['candidate', 'baseline'] as const).filter((side) => query.get(`${side}_branch`));
   if (!sides.length) return query;
-  const headers = { 'X-Internal-Secret': deps.internalSecret };
   try {
-    const listed = await fetch(`${deps.apiUrl}/telemetry/git/sources`, { headers, signal: AbortSignal.timeout(10_000) });
-    const sources = listed.ok ? ((await listed.json().catch(() => ({}))) as any).sources ?? [] : [];
-    const source = sources.find((item: any) => item?.project_id === projectId);
-    if (!source) return query;
-    const token = deps.gitToken ? await deps.gitToken(projectId, source.credential_id).catch(() => null) : null;
+    const context = await sourceAndToken(deps, projectId);
     const result = new URLSearchParams(query);
+    if (!context) { result.set('git_source', 'none'); return result; }
+    const fetching: string[] = [];
     for (const side of sides) {
-      const response = await fetch(`${deps.apiUrl}/telemetry/git/projects/${encodeURIComponent(projectId)}/branch-head`, {
-        method: 'POST', signal: AbortSignal.timeout(20_000),
-        headers: { ...headers, 'X-User-Id': source.user_id, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ branch: query.get(`${side}_branch`), ...(token ? { token } : {}) }),
-      });
-      const head = response.ok ? await response.json().catch(() => null) as any : null;
-      if (head && ['indexed', 'indexing', 'fetching'].includes(head.state) && typeof head.head === 'string') {
+      const head = await branchHead(deps, projectId, context, query.get(`${side}_branch`)!, mode === 'auto');
+      if (head && ['indexed', 'indexing', 'fetching', 'not_indexed'].includes(head.state) && typeof head.head === 'string') {
         result.set(`${side}_head`, head.head);
+        if (head.state === 'fetching') fetching.push(side);
       } else if (head?.state === 'unreachable') {
         result.set('remote_note', String(head.reason || 'The remote could not be read.').slice(0, 240));
       }
     }
+    if (fetching.length) result.set('fetching', fetching.join(','));
     return result;
   } catch { return query; }
+}
+
+/** Clause 16: fetch and index the named branch heads after the user chose a new revision or a replacement. */
+export async function fetchBranches(deps: HeadDeps, projectId: string, branches: string[]): Promise<HeadAnswer[]> {
+  const context = await sourceAndToken(deps, projectId);
+  if (!context) throw new Error('The project has no Git source to fetch branches from.');
+  const answers: HeadAnswer[] = [];
+  for (const branch of branches) {
+    const head = await branchHead(deps, projectId, context, branch, true);
+    answers.push(head ?? { branch, head: null, state: 'unreachable', reason: 'The branch could not be fetched.' });
+  }
+  return answers;
 }
 
 export type BranchRow = { name: string; commit: string | null; indexed_commit: string | null; indexed: boolean; is_default: boolean };
@@ -176,11 +207,24 @@ export function registerReleaseGateRoutes(app: Express, deps: ReleaseGateDepende
     catch { return res.status(502).json({ detail: 'The branch list is unavailable.' }); }
   });
 
+  // Fetching a branch head adds revisions, so it is an operator action (clause 16).
+  app.post('/api/release/projects/:projectId/branches/fetch', async (req, res) => {
+    const user = access(req, res, true); if (!user) return;
+    const branches = Array.isArray(req.body?.branches) ? req.body.branches.filter((item: unknown) => typeof item === 'string') : [];
+    if (!branches.length || branches.length > 2 || !branches.every(isBranchName)) {
+      return res.status(400).json({ detail: 'Name one or two valid branches to fetch.' });
+    }
+    try { return res.json({ results: await fetchBranches(deps, req.params.projectId, branches) }); }
+    catch (cause: any) { return res.status(422).json({ detail: cause?.message || 'The branches could not be fetched.' }); }
+  });
+
   app.get('/api/release/projects/:projectId/gate', async (req, res) => {
     const user = access(req, res, false); if (!user) return;
     const parsed = gateQuery((name) => text(req.query[name]));
     if (typeof parsed === 'string') return res.status(400).json({ detail: parsed });
-    const query = await withBranchHeads(deps, req.params.projectId, parsed);
+    // The panel asks before fetching when its revision picker is on an older revision (clauses 13-14).
+    const mode = text(req.query.fetch_branches) === 'ask' ? 'ask' : 'auto';
+    const query = await withBranchHeads(deps, req.params.projectId, parsed, mode);
     const canStart: Record<string, string> = deps.canOperateProject(user, req.params.projectId) ? { 'X-Release-Can-Start': 'true' } : {};
     return forward(res, user, `${projectPath(req.params.projectId)}/release-gate?${query}`,
       'The release gate is unavailable.', {}, canStart);

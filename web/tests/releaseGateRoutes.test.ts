@@ -202,3 +202,44 @@ test('lists remote and indexed branches, marking which heads are indexed', async
     assert.ok(fallback.branches.every((row) => row.indexed));
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test('fetches only when the read may: ask mode reports heads, auto mode fetches, no source is named', async () => {
+  const { withBranchHeads, fetchBranches } = await import('../src/server/releaseGateRoutes');
+  const originalFetch = globalThis.fetch;
+  const asked: any[] = [];
+  let sources: any[] = [{ project_id: 'shop', user_id: 'owner-1', credential_id: 'cred-1', repository: 'acme/shop', branch: 'main' }];
+  globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    const url = String(input);
+    if (url.endsWith('/telemetry/git/sources')) return new Response(JSON.stringify({ sources }));
+    if (url.endsWith('/branch-head')) {
+      const body = JSON.parse(String(init.body));
+      asked.push(body);
+      const state = body.fetch === false ? 'not_indexed' : 'fetching';
+      return new Response(JSON.stringify({ branch: body.branch, head: 'e'.repeat(40), state, reason: '' }));
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  }) as typeof fetch;
+  const deps = { apiUrl: 'http://python-api', internalSecret: 'secret', gitToken: async () => 'git-token' };
+  const query = () => new URLSearchParams({ candidate_branch: 'release/5.6.1', environment: 'production', baseline_branch: 'main' });
+  try {
+    const ask = await withBranchHeads(deps, 'shop', query(), 'ask');
+    assert.ok(asked.every((body) => body.fetch === false), 'ask mode fetches nothing');
+    assert.equal(ask.get('candidate_head'), 'e'.repeat(40));
+    assert.equal(ask.get('fetching'), null);
+
+    asked.length = 0;
+    const auto = await withBranchHeads(deps, 'shop', query(), 'auto');
+    assert.ok(asked.every((body) => body.fetch !== false));
+    assert.equal(auto.get('fetching'), 'candidate,baseline', 'heads being fetched are named so the gate says indexing');
+
+    asked.length = 0;
+    const fetched = await fetchBranches(deps, 'shop', ['release/5.6.1', 'main']);
+    assert.deepEqual(fetched.map((row) => [row.branch, row.state]), [['release/5.6.1', 'fetching'], ['main', 'fetching']]);
+    assert.deepEqual(asked.map((body) => body.branch), ['release/5.6.1', 'main']);
+
+    sources = [];
+    const none = await withBranchHeads(deps, 'shop', query(), 'auto');
+    assert.equal(none.get('git_source'), 'none');
+    await assert.rejects(fetchBranches(deps, 'shop', ['main']), /Git source/);
+  } finally { globalThis.fetch = originalFetch; }
+});
