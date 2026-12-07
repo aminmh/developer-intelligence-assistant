@@ -92,6 +92,7 @@ in the files you changed.</code></pre>
 <tr><td><code>screens_through_imports</code></td><td>Routes reached only through importing components.</td></tr>
 </tbody></table></div>
 <p>Importing a module is not enough to count. A component that names a service only as a type, lists it under <code>providers</code>, or never uses the import is not a consumer. When a base class calls a method that a subclass overrides, the subclass's version is the one followed.</p>
+<p><strong>New after Release 1.2.2 (<a href="https://github.com/aminmh/developer-intelligence-assistant/pull/69">pull request #69</a>, not merged yet).</strong> A screen also counts when its route's resolver, guard or data function makes the request: <code>resolve</code>, <code>canActivate</code>, <code>canActivateChild</code>, <code>canMatch</code>, <code>canLoad</code> and <code>canDeactivate</code> in Angular, <code>loader</code> and <code>action</code> in React Router, and <code>beforeEnter</code> in Vue Router. Child routes inherit their parents' guards, also through a lazily loaded module. <code>get_api_consumers</code> lists these screens under <code>screens_from_route_hooks</code> and includes them in <code>screens</code>; <code>get_ui_map</code> shows each route's <code>hooks</code> and the <code>route_requests</code> they make.</p>
 <p>A front end listed with no request sites uses the contract but never calls this operation. A front end marked unavailable has no indexed revision, or its pinned contract version has no such operation; the reason says which. Front ends you cannot read are left out, and the answer says so; a teammate token sees only the front ends it lists.</p>
 
 <h2 id="verify">Verify the change</h2>
@@ -110,9 +111,9 @@ in the files you changed.</code></pre>
 <h2 id="limits">Limits</h2>
 <ul>
 <li>Components whose call cannot be traced to the function that makes the request are listed apart, under <code>components_importing</code>, not left out.</li>
-<li>Requests made by route resolvers and guards are not linked to screens; only components are.</li>
+<li>Until <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/69">pull request #69</a> is merged, requests made by route resolvers, guards and data functions are not linked to screens; only components are.</li>
 <li>The UI map is static analysis. Routes and requests built at run time, or behind imports the index cannot resolve, are missing.</li>
 <li>Contract checks compare routes, parameters, fields and models; they do not run the API.</li>
 <li>The tools read; they never change a contract, a project or the index.</li>
 </ul>
-<h2>Source</h2><p>These steps follow <code>ide/mcp/README.md</code> and the coding-agent decision in the repository's <code>.archcore/regression/</code> folder on the branch <code>release.1.2.2</code>, and the front-end assistance plan in <code>.archcore/frontend-assist/</code>.</p></main><footer><p>Documentation scope: <strong>Release 1.2.2</strong> (PRs #63 and #66).</p><p><a href="index.html">Back to the user guide</a></p></footer></body></html>
+<h2>Source</h2><p>These steps follow <code>ide/mcp/README.md</code> and the coding-agent decision in the repository's <code>.archcore/regression/</code> folder on the branch <code>release.1.2.2</code>, and the front-end assistance plan in <code>.archcore/frontend-assist/</code>.</p></main><footer><p>Documentation scope: <strong>Release 1.2.2</strong> (PRs #63 and #66); route guards and resolvers after PR #69, not merged yet.</p><p><a href="index.html">Back to the user guide</a></p></footer></body></html>
