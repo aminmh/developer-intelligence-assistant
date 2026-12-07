@@ -160,11 +160,12 @@ class NoPrepare(Adapter):
         return None
 
 
-def _run(root: Path, limits=None, adapter=None, **server):
+def _run(root: Path, limits=None, adapter=None, previous=None, **server):
     FakeServer.instances.clear()
     factory = lambda **kw: FakeServer(root, **server, **kw)  # noqa: E731
+    extra = {"previous": previous} if previous is not None else {}
     return index_workspace(str(root), adapter or NoPrepare(), ["php", "phpactor", "language-server"], "php",
-                           limits or IndexLimits(), client_factory=factory)
+                           limits or IndexLimits(), client_factory=factory, **extra)
 
 
 def _default_refs(root: Path):
@@ -557,3 +558,75 @@ def test_parallel_server_count_comes_from_config():
     assert IndexLimits.from_config({"servers": "3"}).servers == 3
     assert IndexLimits.from_config({"servers": "0"}).servers == 1
     assert IndexLimits.from_config({}).servers == 1
+
+
+# --- reuse across revisions (speed-up plan T6-T8; spec clauses 37d-37g) -------------------------------
+
+FORMAT = "method App\\Actions\\GreetAction::format"
+
+
+def _asked(result=None):
+    return FakeServer.instances[0].ref_calls
+
+
+def test_reuse_queries_only_changed_files_and_definitions_named_in_them(tmp_path):
+    _write_project(tmp_path)
+    full = _run(tmp_path, references=_default_refs(tmp_path))
+    assert FORMAT in full["reuse"]["queried"] and len(full["reuse"]["references"]) == len(full["references"])
+    controller = tmp_path / "app/Http/GreetController.php"
+    controller.write_text(CONTROLLER + "// edited\n")
+    again = _run(tmp_path, references=_default_refs(tmp_path), previous=full["reuse"])
+    # The controller changed: its definitions, and the ones it spells (GreetAction, execute, Responds).
+    # format is named only in GreetAction.php, which did not change: reused with its edge from execute.
+    assert ("GreetAction.php", 11) not in _asked() and ("GreetController.php", 10) in _asked()
+    assert _edges(again) == _edges(full) and again["status"] == "complete"
+    assert again["stats"]["reused_definitions"] == 1 and again["stats"]["changed_files"] == 1
+    assert again["reuse"]["files"]["app/Http/GreetController.php"] != full["reuse"]["files"][
+        "app/Http/GreetController.php"]
+
+
+def test_reuse_drops_edges_from_changed_files_that_the_new_answer_lacks(tmp_path):
+    _write_project(tmp_path)
+    full = _run(tmp_path, references=_default_refs(tmp_path))
+    (tmp_path / "app/Http/GreetController.php").write_text(CONTROLLER + "// edited\n")
+    refs = _default_refs(tmp_path)
+    refs[("GreetAction.php", 6)] = []  # execute is no longer called from the controller
+    again = _run(tmp_path, references=refs, previous=full["reuse"])
+    assert not any(r["to_member"] == "execute" for r in again["references"])
+    assert any(r["to_member"] == "format" for r in again["references"]), "the unchanged edge is kept"
+
+
+def test_reuse_keeps_edges_of_a_definition_whose_new_query_failed(tmp_path):
+    _write_project(tmp_path)
+    full = _run(tmp_path, references=_default_refs(tmp_path))
+    (tmp_path / "app/Actions/GreetAction.php").write_text(ACTION + "// edited\n")
+    refs = _default_refs(tmp_path)
+    refs[("GreetAction.php", 6)] = LspTimeoutError("slow")
+    again = _run(tmp_path, references=refs, previous=full["reuse"])
+    kept = [r for r in again["references"] if r["to_member"] == "execute"]
+    assert kept and all(r["file"] == "app/Http/GreetController.php" for r in kept), "unchanged callers are kept"
+    assert again["status"] == "partial"
+    assert "method App\\Actions\\GreetAction::execute" not in again["reuse"]["queried"], "asked again next time"
+
+
+def test_backlog_definitions_no_earlier_run_queried_are_asked_next(tmp_path):
+    _write_project(tmp_path)
+    full = _run(tmp_path, references=_default_refs(tmp_path))
+    earlier = {**full["reuse"], "queried": [k for k in full["reuse"]["queried"] if k != FORMAT],
+               "references": [r for r in full["reuse"]["references"] if r["target"] != FORMAT]}
+    again = _run(tmp_path, references=_default_refs(tmp_path), previous=earlier)
+    assert _asked() == [("GreetAction.php", 11)], "nothing changed: only the backlog is asked"
+    assert _edges(again) == _edges(full) and again["status"] == "complete"
+
+
+def test_coverage_complete_needs_every_definition_queried_or_reused(tmp_path):
+    _write_project(tmp_path)
+    full = _run(tmp_path, references=_default_refs(tmp_path))
+    earlier = {**full["reuse"], "queried": [k for k in full["reuse"]["queried"] if k != FORMAT]}
+    slow = _default_refs(tmp_path)
+    slow[("GreetAction.php", 11)] = LspTimeoutError("slow")
+    out_of_time = _run(tmp_path, references=slow, previous=earlier)
+    assert out_of_time["status"] == "partial" and FORMAT not in out_of_time["reuse"]["queried"]
+    assert len(out_of_time["reuse"]["queried"]) == len(earlier["queried"]), "reused definitions stay covered"
+    done = _run(tmp_path, references=_default_refs(tmp_path), previous=out_of_time["reuse"])
+    assert done["status"] == "complete" and _asked() == [("GreetAction.php", 11)]

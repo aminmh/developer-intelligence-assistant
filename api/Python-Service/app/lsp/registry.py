@@ -142,8 +142,10 @@ class LspRegistry:
         found = bool(binary) and (os.path.isfile(binary) or shutil.which(binary) is not None)
         return found and (interpreter is None or shutil.which(interpreter) is not None)
 
-    def index_workspace(self, lang: str, root: str) -> Dict[str, Any]:
+    def index_workspace(self, lang: str, root: str, previous: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Index one extracted revision for one language (origin `lsp`). Never raises.
+
+        ``previous`` is the language's state from a stored export, reused for unchanged files.
 
         Each run starts its own server process with isolated HOME/XDG directories;
         the long-lived validation client is not reused.
@@ -166,6 +168,7 @@ class LspRegistry:
         return index_workspace(
             root, adapter, argv, resolve_env(lsp.get("language_id")) or lang,
             IndexLimits.from_config({k: resolve_env(v) for k, v in self.index_config(lang).items()}),
+            previous=previous,
         )
 
     def validate(self, lang: str, code: str, filename: Optional[str] = None) -> Dict[str, Any]:

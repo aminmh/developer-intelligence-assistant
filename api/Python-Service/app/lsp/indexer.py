@@ -26,6 +26,7 @@ Never raises: failures come back as ``status: unavailable`` with a reason.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -33,7 +34,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from lsp.client import LspClient, LspConnectionError, LspTimeoutError
 
@@ -115,6 +116,7 @@ class _Run:
     })
     retry: List["_Symbol"] = field(default_factory=list)
     lock: Any = field(default_factory=threading.Lock)
+    queried: Set[str] = field(default_factory=set)  # definition keys answered (or skipped by name) this run
     window: float = 0.0  # seconds left when reference collection started
     servers: int = 1
     lines: Dict[str, List[str]] = field(default_factory=dict)
@@ -298,12 +300,16 @@ def index_workspace(
     language_id: str,
     limits: Optional[IndexLimits] = None,
     client_factory: Any = LspClient,
+    previous: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Index one extracted revision with a language server. Never raises.
 
-    ``server_argv`` is the full server command (interpreter, binary, args).
+    ``server_argv`` is the full server command (interpreter, binary, args). ``previous`` is
+    an earlier run's ``reuse`` state: its answers for unchanged files are kept, and only the
+    changed set and the definitions no run asked yet are queried (clauses 37d-37g).
     Returns ``{name, origin, language, status, reason?, definitions, references,
-    truncated, stats, limits_reached}`` where status is complete, partial or unavailable.
+    truncated, stats, limits_reached, reuse}`` where status is complete, partial or unavailable;
+    ``reuse`` is the state the next run builds on (``lsp.export_store``).
     """
     limits = limits or IndexLimits()
     root_path = Path(root).resolve()
@@ -354,13 +360,14 @@ def index_workspace(
         mark = time.monotonic()
         symbols, scopes = _collect_symbols(client, adapter, files, run)
         definitions = _limit_definitions(symbols, run)
+        order, reuse = _plan_reuse(definitions, previous, files, root_path, run)
         run.stats["symbols_s"], mark = round(time.monotonic() - mark, 2), time.monotonic()
         extra = _start_extra_servers(limits.servers - 1, adapter, server_argv, language_id, settings, root_path,
                                      limits, client_factory) if limits.servers > 1 else []
         run.stats["servers"] = 1 + len(extra)
         run.stats["extra_servers_s"], mark = round(time.monotonic() - mark, 2), time.monotonic()
         try:
-            references = _collect_references([client, *(c for c, _ in extra)], definitions, scopes, run)
+            references = _collect_references([client, *(c for c, _ in extra)], order, scopes, run)
         finally:
             for other, other_home in extra:
                 try:
@@ -368,6 +375,7 @@ def index_workspace(
                 except Exception:
                     pass
                 shutil.rmtree(other_home, ignore_errors=True)
+        references = _keep_reused(references, reuse, definitions, run)
         run.stats["references_s"], mark = round(time.monotonic() - mark, 2), time.monotonic()
         relations = _collect_implementations(client, definitions, run)
         run.stats["implementations_s"] = round(time.monotonic() - mark, 2)
@@ -379,7 +387,13 @@ def index_workspace(
                 record["relations"] = relations[symbol.fqn]
             records.append(record)
         result["definitions"] = records
-        result["references"] = references
+        result["references"] = [{k: v for k, v in r.items() if k != "_target"} for r in references]
+        covered = (run.queried | reuse.reused) & {_key(symbol) for symbol in definitions}
+        if len(covered) < len(definitions):
+            run.limit("not_queried")  # clause 37g: complete only when every definition is queried or reused
+        result["reuse"] = {"files": reuse.files, "queried": sorted(covered),
+                           "references": [{**{k: v for k, v in r.items() if k != "_target"}, "target": r["_target"]}
+                                          for r in references if r.get("_target")]}
         run.stats["definitions"] = len(records)
         run.stats["references"] = len(references)
         run.stats["prepare_s"] = round(prepared - started, 2)
@@ -431,6 +445,89 @@ def _collect_symbols(client: Any, adapter: Any, files: List[Path], run: _Run):
         scopes[relpath] = [s for s in found if s.kind in _SCOPE_KINDS]
         run.stats["files"] += 1
     return symbols, scopes
+
+
+def _key(symbol: _Symbol) -> str:
+    return f"{symbol.kind} {symbol.fqn}"
+
+
+def _spelled(symbol: _Symbol) -> str:
+    """How a use site spells the symbol (a constructor by its class's short name)."""
+    if symbol.kind == "method" and symbol.name == "__construct":
+        return (symbol.owner or "").rsplit("\\", 1)[-1]
+    return symbol.name.lstrip("$").rsplit("\\", 1)[-1]
+
+
+_IDENTIFIER = re.compile(r"[A-Za-z_\x80-\uffff][A-Za-z0-9_\x80-\uffff]*")
+
+
+@dataclass
+class _Reuse:
+    files: Dict[str, str]                     # content hash per source file this run
+    changed: Set[str]                         # new or edited since the previous run
+    reused: Set[str]                          # definition keys answered by the previous run, not asked again
+    references: List[Dict[str, Any]]          # the previous run's references, each with its target key
+
+
+def _plan_reuse(definitions: List[_Symbol], previous: Optional[Dict[str, Any]], files: List[Path], root: Path,
+                run: _Run) -> Tuple[List[_Symbol], _Reuse]:
+    """The definitions to ask, in order, and what the previous run answers (clauses 37d-37f).
+
+    Asked first: definitions in changed files, and every definition whose name a changed file
+    spells (a new caller may use it). Then the backlog no run has asked. The rest is reused.
+    """
+    from lsp.export_store import changed_files, file_hashes
+
+    current = file_hashes(root, files)
+    earlier_files = (previous or {}).get("files")
+    if not isinstance(earlier_files, dict):
+        return definitions, _Reuse(current, set(current), set(), [])
+    changed, removed = changed_files(earlier_files, current)
+    spelled: Set[str] = set()
+    for relpath in changed:
+        try:
+            spelled.update(_IDENTIFIER.findall((root / relpath).read_text(encoding="utf-8", errors="replace")))
+        except OSError:
+            continue
+    first = [d for d in definitions if d.file in changed or _spelled(d) in spelled]
+    first_keys = {_key(d) for d in first}
+    answered = set(previous.get("queried") or [])
+    reused = {_key(d) for d in definitions if _key(d) not in first_keys and _key(d) in answered}
+    backlog = [d for d in definitions if _key(d) not in first_keys and _key(d) not in reused]
+    run.stats.update(changed_files=len(changed), removed_files=len(removed), reused_definitions=len(reused),
+                     changed_set=len(first), backlog=len(backlog))
+    references = [r for r in previous.get("references") or [] if isinstance(r, dict) and r.get("target")]
+    return first + backlog, _Reuse(current, changed, reused, references)
+
+
+def _keep_reused(fresh: List[Dict[str, Any]], reuse: _Reuse, definitions: List[_Symbol],
+                 run: _Run) -> List[Dict[str, Any]]:
+    """Add the previous run's references that still hold (clause 37d).
+
+    One holds when its source file is unchanged, its target is still defined, and this run
+    did not answer for that target (a fresh answer replaces the old one; a failed one keeps it).
+    """
+    defined = {_key(d) for d in definitions}
+    seen = {(r["scope"], r["kind"], r["to_fqn"], r["to_member"], r["line"]) for r in fresh}
+    kept = []
+    for record in reuse.references:
+        target, source = record["target"], record.get("file")
+        if source not in reuse.files or source in reuse.changed or target not in defined or target in run.queried:
+            continue
+        key = (record.get("scope"), record.get("kind"), record.get("to_fqn"), record.get("to_member"),
+               record.get("line"))
+        if key in seen:
+            continue
+        if len(fresh) + len(kept) >= run.limits.max_references:
+            run.limit("max_references")
+            break
+        seen.add(key)
+        kept.append({**{k: v for k, v in record.items() if k != "target"}, "_target": target})
+    run.stats["reused_references"] = len(kept)
+    if not kept:
+        return fresh
+    return sorted([*fresh, *kept], key=lambda r: (r["file"], r["line"], r["scope"], r["to_fqn"] or "",
+                                                  r["to_member"] or ""))
 
 
 def _limit_definitions(symbols: List[_Symbol], run: _Run) -> List[_Symbol]:
@@ -544,6 +641,7 @@ def _reference_loop(clients: List[Any], definitions: List[_Symbol], scopes: Dict
         if target.name in run.limits.skip_reference_names:
             with run.lock:
                 run.stats["skipped_by_name"] += 1
+                run.queried.add(_key(target))
             return None
         if run.out_of_time():
             run.limit("run_timeout")
@@ -634,12 +732,14 @@ def _query_references(client: Any, target: _Symbol, scopes: Dict[str, List[_Symb
             record = _reference(target, scope, relpath, line)
             if record is None:
                 continue
+            record["_target"] = _key(target)
             key = (record["scope"], record["kind"], record["to_fqn"], record["to_member"], line)
             if key not in references:
                 if len(references) >= run.limits.max_references:
                     run.limit("max_references")
                     return "full"
                 references[key] = record
+        run.queried.add(_key(target))
     return "ok"
 
 
