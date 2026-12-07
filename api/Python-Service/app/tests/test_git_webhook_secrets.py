@@ -185,3 +185,14 @@ def test_webhook_address_routes_store_and_clear_the_setting(client, registry):
     assert client.put("/telemetry/git/webhook-address", headers=USER, json={"url": "dia.example.com"}).status_code == 422
     cleared = client.put("/telemetry/git/webhook-address", headers=USER, json={"url": None})
     assert cleared.status_code == 200 and cleared.json()["url"] is None
+
+
+def test_registered_secret_routes_store_the_supplied_secret_and_hook(client, registry):
+    """Clause 12: after the provider accepts a webhook, the web server stores its secret and hook id."""
+    secret = "r" * 43
+    stored = client.put("/telemetry/git/projects/shop/webhook-secret", headers=USER, json={"secret": secret, "hook_id": "17"})
+    assert stored.status_code == 200 and "secret" not in stored.json()
+    row = registry.get_git_source("user-1", "shop")
+    assert row["webhook_secret_sha256"] == hashlib.sha256(secret.encode()).hexdigest() and row["webhook_hook_id"] == "17"
+    assert client.put("/telemetry/git/projects/shop/webhook-secret", headers=USER, json={"secret": "short"}).status_code == 422
+    assert client.put("/telemetry/git/projects/shop/webhook-secret", headers=INTERNAL, json={"secret": secret}).status_code == 401

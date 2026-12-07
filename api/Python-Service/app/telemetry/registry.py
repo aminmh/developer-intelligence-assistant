@@ -528,13 +528,14 @@ class SnapshotRegistry:
         return dict(row) if row else None
 
     def set_webhook_secret(self, user_id: str, project_id: str, *, secret_sha256: str | None,
-                           secret_enc: str | None) -> bool:
-        """Replace one source's webhook secret; False when the source does not exist."""
+                           secret_enc: str | None, hook_id: str | None = None) -> bool:
+        """Replace one source's webhook secret (and its provider hook id, when given); False when no such source."""
         validate_project_id(project_id)
         with self._connect() as db:
             changed = db.execute("""UPDATE git_sources SET webhook_secret_sha256=?, webhook_secret_enc=?,
-                webhook_secret_set_at=CURRENT_TIMESTAMP, webhook_verified_at=NULL WHERE user_id=? AND project_id=?""",
-                (secret_sha256, secret_enc, user_id, project_id)).rowcount
+                webhook_secret_set_at=CURRENT_TIMESTAMP, webhook_verified_at=NULL,
+                webhook_hook_id=COALESCE(?, webhook_hook_id) WHERE user_id=? AND project_id=?""",
+                (secret_sha256, secret_enc, hook_id, user_id, project_id)).rowcount
         return bool(changed)
 
     def mark_webhook_verified(self, repository: str) -> None:

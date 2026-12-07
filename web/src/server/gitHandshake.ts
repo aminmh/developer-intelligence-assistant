@@ -114,3 +114,38 @@ export async function checkAccess(target: ProviderTarget, token: string, fetchFn
       : step('status_scope', 'failed', `The token's scopes are ${scopes.join(', ') || 'none'}; posting statuses needs repo:status.`,
         'Create a token with the repo:status scope and save it.')] };
 }
+
+export const WEBHOOK_EVENTS: Record<Provider, string[]> = {
+  gitlab: ['Push events', 'Deployment events'], github: ['push', 'deployment_status'] };
+
+const hooksUrl = (target: ProviderTarget) => `${repositoryUrl(target)}/hooks`;
+
+/** The provider's webhook for `webhookUrl` on this repository, or null (one webhook per source). */
+export async function findHook(target: ProviderTarget, token: string, webhookUrl: string, fetchFn: Fetch): Promise<{ id: string } | null> {
+  const { response, data } = await call(fetchFn, target, token, `${hooksUrl(target)}?per_page=100`);
+  if (!response.ok || !Array.isArray(data)) return null;
+  const hook = data.find((item: any) => (target.provider === 'gitlab' ? item?.url : item?.config?.url) === webhookUrl);
+  return hook && hook.id !== undefined ? { id: String(hook.id) } : null;
+}
+
+/**
+ * Clauses 11-12 and F3: create the source's webhook, or update the one already pointing at `webhookUrl`, with the
+ * secret, the address and the push and deployment events. A refusal comes back with the provider's reason.
+ */
+export async function registerHook(target: ProviderTarget, token: string, webhookUrl: string, secret: string, fetchFn: Fetch):
+  Promise<{ ok: true; id: string } | { ok: false; reason: string }> {
+  const existing = await findHook(target, token, webhookUrl, fetchFn);
+  const body = target.provider === 'gitlab'
+    ? { url: webhookUrl, token: secret, push_events: true, deployment_events: true, enable_ssl_verification: webhookUrl.startsWith('https://') }
+    : { ...(existing ? {} : { name: 'web' }), active: true, events: WEBHOOK_EVENTS.github,
+      config: { url: webhookUrl, content_type: 'json', secret, insecure_ssl: '0' } };
+  const url = existing ? `${hooksUrl(target)}/${encodeURIComponent(existing.id)}` : hooksUrl(target);
+  const method = existing ? (target.provider === 'gitlab' ? 'PUT' : 'PATCH') : 'POST';
+  try {
+    const { response, data } = await call(fetchFn, target, token, url, { method, body: JSON.stringify(body) });
+    if (!response.ok) return { ok: false, reason: `${NAME[target.provider]} refused the webhook: ${providerMessage(data, response.status)}` };
+    return { ok: true, id: String(data?.id ?? existing?.id ?? '') };
+  } catch {
+    return { ok: false, reason: `${NAME[target.provider]} could not be reached to register the webhook.` };
+  }
+}

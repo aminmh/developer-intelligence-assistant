@@ -129,3 +129,114 @@ test('checks repository and status scope: without a saved token the handshake st
     assert.ok(!h.calls.some((call) => call.url.includes('gitlab.example.com')), 'no provider call without a token');
   } finally { h.restore(); }
 });
+
+// --- registration (T8) --------------------------------------------------------------------------------
+
+const GL_PROJECT = 'https://gitlab.example.com/api/v4/projects/team%2Fshop';
+const HOOK_URL = 'https://dia.example.com/api/git/gitlab/webhook';
+
+function gitlabApi(options: { hooks?: any[]; refuse?: boolean; level?: number } = {}) {
+  const hooks = options.hooks ?? [];
+  return (url: string, init: RequestInit): Response | undefined => {
+    const method = init.method || 'GET';
+    if (url.endsWith('/telemetry/git/projects/shop')) return json({ source: SOURCE });
+    if (url.endsWith('/telemetry/git/webhook-address')) return json({ url: 'https://dia.example.com' });
+    if (url.endsWith('/telemetry/git/projects/shop/webhook-secret') && method === 'PUT') return json({ set_at: '2026-12-07 12:00:00' });
+    if (url.endsWith('/code-quality-github')) return json({ saved: true });
+    if (url.endsWith('/code-quality-github-use')) return json({ token: 'glpat-token' });
+    if (url === GL_PROJECT) return json({ permissions: { project_access: { access_level: options.level ?? 40 } } });
+    if (url === 'https://gitlab.example.com/api/v4/personal_access_tokens/self') return json({ scopes: ['api'] });
+    if (url.startsWith(`${GL_PROJECT}/hooks`) && method === 'GET') return json(hooks);
+    if (url === `${GL_PROJECT}/hooks` && method === 'POST') {
+      if (options.refuse) return json({ message: '403 Forbidden' }, 403);
+      hooks.push({ id: 31, url: HOOK_URL });
+      return json({ id: 31, url: HOOK_URL }, 201);
+    }
+    if (url.startsWith(`${GL_PROJECT}/hooks/`) && method === 'PUT') return json({ id: 7, url: HOOK_URL });
+    if (url.includes('/test/push_events')) return json({ message: '201 Created' }, 201);
+    return undefined;
+  };
+}
+const REGISTER = 'POST /api/code-quality/projects/:projectId/git-source/handshake/register';
+
+test('registers one webhook per source: a new GitLab hook carries the secret, events and address', async () => {
+  const h = routeHarness(gitlabApi());
+  try {
+    const result = await h.run(REGISTER, { params: { projectId: 'shop' } });
+    assert.equal(result.statusCode, 200, JSON.stringify(result.body));
+    const created = h.calls.find((call) => call.method === 'POST' && call.url === `${GL_PROJECT}/hooks`)!;
+    assert.equal(created.body.url, HOOK_URL);
+    assert.equal(created.body.push_events, true);
+    assert.equal(created.body.deployment_events, true);
+    assert.equal(created.body.enable_ssl_verification, true);
+    const stored = h.calls.find((call) => call.method === 'PUT' && call.url.endsWith('/webhook-secret'))!;
+    assert.equal(stored.body.secret, created.body.token, 'the app keeps exactly the secret GitLab received');
+    assert.equal(stored.body.hook_id, '31');
+    assert.ok(created.body.token.length >= 32);
+    assert.ok(!JSON.stringify(result.body).includes(created.body.token), 'the answer never carries the secret');
+    assert.equal(result.body.steps.find((item: any) => item.name === 'webhook').state, 'passed');
+  } finally { h.restore(); }
+});
+
+test('registers one webhook per source: an existing hook for the address is updated, not duplicated', async () => {
+  const h = routeHarness(gitlabApi({ hooks: [{ id: 7, url: HOOK_URL }, { id: 8, url: 'https://elsewhere.example/hook' }] }));
+  try {
+    const result = await h.run(REGISTER, { params: { projectId: 'shop' } });
+    assert.equal(result.statusCode, 200);
+    assert.ok(h.calls.some((call) => call.method === 'PUT' && call.url === `${GL_PROJECT}/hooks/7`));
+    assert.ok(!h.calls.some((call) => call.method === 'POST' && call.url === `${GL_PROJECT}/hooks`));
+  } finally { h.restore(); }
+});
+
+test('registers one webhook per source: a refused registration leaves the source unchanged', async () => {
+  const h = routeHarness(gitlabApi({ refuse: true }));
+  try {
+    const result = await h.run(REGISTER, { params: { projectId: 'shop' } });
+    assert.equal(result.statusCode, 502);
+    assert.match(result.body.detail, /403 Forbidden/);
+    assert.ok(!h.calls.some((call) => call.url.endsWith('/webhook-secret')), 'no secret is stored when the provider refuses');
+  } finally { h.restore(); }
+});
+
+test('registers one webhook per source: a token that cannot manage webhooks gets the manual settings', async () => {
+  const h = routeHarness(gitlabApi({ level: 30 }));
+  try {
+    const result = await h.run(REGISTER, { params: { projectId: 'shop' } });
+    assert.equal(result.statusCode, 422);
+    assert.deepEqual(result.body.manual, { webhook_url: HOOK_URL, events: ['Push events', 'Deployment events'] });
+    const read = await h.run('GET /api/code-quality/projects/:projectId/git-source/handshake', { params: { projectId: 'shop' } });
+    const webhook = read.body.steps.find((item: any) => item.name === 'webhook');
+    assert.equal(webhook.state, 'failed');
+    assert.match(webhook.fix, /by hand/);
+    assert.ok(read.body.manual);
+    assert.ok(!h.calls.some((call) => call.method !== 'GET' && call.url.includes('gitlab.example.com')));
+  } finally { h.restore(); }
+});
+
+test('registers one webhook per source: GitHub hooks use JSON delivery and the push and deployment_status events', async () => {
+  const github = { ...SOURCE, repository: 'acme/shop', remote_url: null };
+  const h = routeHarness((url, init) => {
+    const method = init.method || 'GET';
+    if (url.endsWith('/telemetry/git/projects/shop')) return json({ source: github });
+    if (url.endsWith('/telemetry/git/webhook-address')) return json({ url: 'https://dia.example.com' });
+    if (url.endsWith('/telemetry/git/projects/shop/webhook-secret')) return json({ set_at: 'now' });
+    if (url.endsWith('/code-quality-github')) return json({ saved: true });
+    if (url.endsWith('/code-quality-github-use')) return json({ token: 'ghp-token' });
+    if (url === 'https://api.github.com/repos/acme/shop') {
+      return new Response(JSON.stringify({ permissions: { admin: true } }), { headers: { 'x-oauth-scopes': 'repo' } });
+    }
+    if (url.startsWith('https://api.github.com/repos/acme/shop/hooks') && method === 'GET') return json([]);
+    if (url === 'https://api.github.com/repos/acme/shop/hooks' && method === 'POST') return json({ id: 99 }, 201);
+    if (url.endsWith('/pings')) return new Response(null, { status: 204 });
+    return undefined;
+  });
+  try {
+    const result = await h.run(REGISTER, { params: { projectId: 'shop' } });
+    assert.equal(result.statusCode, 200, JSON.stringify(result.body));
+    const created = h.calls.find((call) => call.method === 'POST' && call.url === 'https://api.github.com/repos/acme/shop/hooks')!;
+    assert.deepEqual(created.body.events, ['push', 'deployment_status']);
+    assert.equal(created.body.config.url, 'https://dia.example.com/api/code-quality/github/webhook');
+    assert.equal(created.body.config.content_type, 'json');
+    assert.equal(h.calls.find((call) => call.url.endsWith('/webhook-secret'))!.body.secret, created.body.config.secret);
+  } finally { h.restore(); }
+});

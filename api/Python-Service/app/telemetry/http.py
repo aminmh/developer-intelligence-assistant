@@ -187,6 +187,25 @@ def generate_webhook_secret(project_id: str, request: Request) -> dict:
     return {"secret": secret, "provider": provider_for(source), "set_at": source["webhook_secret_set_at"]}
 
 
+@git_router.put("/projects/{project_id}/webhook-secret")
+async def store_webhook_secret(project_id: str, request: Request) -> dict:
+    """Keep the secret the web server just registered with the provider, and the hook id (clause 12)."""
+    from telemetry.webhook_secrets import WebhookSecretUnavailable, store_secret
+    user_id = _git_user(request)
+    payload = await _read_git_source_json(request)
+    hook_id = payload.get("hook_id")
+    try:
+        store_secret(get_registry(), user_id, project_id, payload.get("secret"),
+                     str(hook_id)[:64] if isinstance(hook_id, (str, int)) else None)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except WebhookSecretUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    return {"set_at": get_registry().get_git_source(user_id, project_id)["webhook_secret_set_at"]}
+
+
 @git_router.get("/webhook-address")
 def get_webhook_address(request: Request) -> dict:
     """The address providers call, when an administrator saved one (git-source-handshake clause 16)."""

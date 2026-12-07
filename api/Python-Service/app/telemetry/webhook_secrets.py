@@ -10,6 +10,7 @@ in the registry's data directory (mode 0600). Decision:
 from __future__ import annotations
 
 import base64
+import re
 import hashlib
 import os
 import secrets
@@ -68,12 +69,24 @@ def _decrypt(key: bytes, token: str) -> str | None:
         return None
 
 
+SECRET = re.compile(r"[A-Za-z0-9_-]{32,200}")
+
+
 def generate_secret(registry: Any, user_id: str, project_id: str) -> str:
     """A new secret for one source, replacing the previous one; the caller shows it once (clauses 1-4)."""
+    secret = secrets.token_urlsafe(32)
+    store_secret(registry, user_id, project_id, secret)
+    return secret
+
+
+def store_secret(registry: Any, user_id: str, project_id: str, secret: str, hook_id: str | None = None) -> None:
+    """Keep ``secret`` for the source the way its provider needs (clauses 1-2), with the provider's hook id when the
+    handshake registered it (clause 12)."""
+    if not isinstance(secret, str) or not SECRET.fullmatch(secret):
+        raise ValueError("A webhook secret is 32-200 URL-safe characters.")
     source = registry.get_git_source(user_id, project_id)
     if source is None:
         raise LookupError("No Git source is configured for this project.")
-    secret = secrets.token_urlsafe(32)
     if provider_for(source) == "gitlab":
         stored = {"secret_sha256": hashlib.sha256(secret.encode()).hexdigest(), "secret_enc": None}
     else:
@@ -82,9 +95,8 @@ def generate_secret(registry: Any, user_id: str, project_id: str) -> str:
             raise WebhookSecretUnavailable("No app key is available to encrypt a GitHub webhook secret. "
                                            "Set APP_SECRETS_KEY or make the API data directory writable.")
         stored = {"secret_sha256": None, "secret_enc": _encrypt(key, secret)}
-    if not registry.set_webhook_secret(user_id, project_id, **stored):
+    if not registry.set_webhook_secret(user_id, project_id, **stored, hook_id=hook_id):
         raise LookupError("No Git source is configured for this project.")
-    return secret
 
 
 def verification_material(source: dict[str, Any] | None, root: Path | None = None) -> dict[str, str] | None:
