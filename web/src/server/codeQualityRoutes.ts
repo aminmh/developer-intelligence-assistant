@@ -157,6 +157,34 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
   const WEBHOOK_PATHS: Record<string, string> = { gitlab: '/api/git/gitlab/webhook', github: '/api/code-quality/github/webhook' };
   const WEBHOOK_EVENTS: Record<string, string[]> = {
     gitlab: ['Push events', 'Deployment events'], github: ['push', 'deployment_status'] };
+  // The address GitLab and GitHub call (git-source-handshake clause 16): the administrator's saved address, else
+  // GIT_WEBHOOK_PUBLIC_URL, else the web origin. Changing it moves every project's webhooks, so only global admins may.
+  const webhookAddress = async (): Promise<{ url: string; source: 'setting' | 'environment' | 'origin' }> => {
+    try {
+      const saved = await forward('/telemetry/git/webhook-address', null);
+      const data = saved.ok ? await saved.json().catch(() => ({})) as any : {};
+      if (typeof data.url === 'string' && data.url) return { url: data.url, source: 'setting' };
+    } catch { /* fall back to the configured default */ }
+    if (process.env.GIT_WEBHOOK_PUBLIC_URL) return { url: process.env.GIT_WEBHOOK_PUBLIC_URL.replace(/\/+$/, ''), source: 'environment' };
+    return { url: dependencies.webOrigin.replace(/\/+$/, ''), source: 'origin' };
+  };
+  app.get('/api/code-quality/git-webhook-address', async (req, res) => {
+    const user = authenticated(res); if (!user) return;
+    try { return res.json(await webhookAddress()); }
+    catch { return res.status(502).json({ detail: 'The webhook address is unavailable.' }); }
+  });
+  app.put('/api/code-quality/git-webhook-address', async (req, res) => {
+    const user = authenticated(res); if (!user) return;
+    if (!dependencies.isGlobalAdmin(user)) return res.status(403).json({ detail: 'Only a global administrator can change the webhook address.' });
+    const url = req.body?.url === null || req.body?.url === '' ? null : req.body?.url;
+    try {
+      const upstream = await forward('/telemetry/git/webhook-address', user, { method: 'PUT', body: JSON.stringify({ url }) });
+      const result = await upstream.json().catch(() => ({})) as any;
+      if (!upstream.ok) return res.status(upstream.status).json({ detail: result.detail || 'The webhook address could not be saved.' });
+      return res.json(await webhookAddress());
+    } catch { return res.status(502).json({ detail: 'The webhook address could not be saved.' }); }
+  });
+
   app.post('/api/code-quality/projects/:projectId/git-source/webhook-secret', async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
@@ -168,7 +196,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
       const result = await upstream.json().catch(() => ({})) as any;
       res.setHeader('Cache-Control', 'no-store');
       if (!upstream.ok) return res.status(upstream.status).json({ detail: result.detail || 'The webhook secret could not be set.' });
-      const base = (process.env.GIT_WEBHOOK_PUBLIC_URL || dependencies.webOrigin).replace(/\/+$/, '');
+      const base = (await webhookAddress()).url;
       const provider = result.provider === 'github' ? 'github' : 'gitlab';
       return res.status(200).json({ secret: result.secret, provider, set_at: result.set_at,
         webhook_url: `${base}${WEBHOOK_PATHS[provider]}`, events: WEBHOOK_EVENTS[provider] });

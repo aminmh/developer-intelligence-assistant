@@ -187,6 +187,26 @@ def generate_webhook_secret(project_id: str, request: Request) -> dict:
     return {"secret": secret, "provider": provider_for(source), "set_at": source["webhook_secret_set_at"]}
 
 
+@git_router.get("/webhook-address")
+def get_webhook_address(request: Request) -> dict:
+    """The address providers call, when an administrator saved one (git-source-handshake clause 16)."""
+    authorize_internal(request)
+    from telemetry.webhook_secrets import webhook_address
+    return webhook_address(get_registry())
+
+
+@git_router.put("/webhook-address")
+async def put_webhook_address(request: Request) -> dict:
+    """Save or clear the address; the web server allows this to global administrators only."""
+    from telemetry.webhook_secrets import save_webhook_address
+    user_id = _git_user(request)
+    payload = await _read_git_source_json(request)
+    try:
+        return save_webhook_address(get_registry(), payload.get("url"), user_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @git_router.post("/webhook-verified", status_code=204, response_class=Response)
 async def webhook_verified(request: Request) -> Response:
     """The web server verified a webhook for this repository (clause 8)."""

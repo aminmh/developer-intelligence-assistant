@@ -14,6 +14,7 @@ import hashlib
 import os
 import secrets
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Any
 
 KEY_FILE = "app-secrets.key"
@@ -101,3 +102,34 @@ def verification_material(source: dict[str, Any] | None, root: Path | None = Non
         secret = _decrypt(key, source["webhook_secret_enc"]) if key else None
         return {"provider": "github", "secret": secret} if secret else None
     return None
+
+
+ADDRESS_SETTING = "git_webhook_address"
+
+
+def validate_address(value: object) -> str:
+    """The address GitLab or GitHub calls (clause 16): an absolute HTTP(S) URL with no credentials,
+    query or fragment, returned without a trailing slash."""
+    invalid = ValueError("Enter the webhook address as an absolute URL such as https://dia.example.com.")
+    if not isinstance(value, str) or not value.strip() or len(value) > 500:
+        raise invalid
+    text = value.strip()
+    parts = urlsplit(text)
+    if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username or parts.password \
+            or parts.query or parts.fragment or any(c.isspace() for c in text):
+        raise invalid
+    return text.rstrip("/")
+
+
+def webhook_address(registry: Any) -> dict[str, Any]:
+    """The saved address, or ``url: None`` when the web server should use its configured default."""
+    stored = registry.get_runtime_setting(ADDRESS_SETTING)
+    value = stored.get("value") if stored else None
+    url = value.get("url") if isinstance(value, dict) else None
+    return {"url": url if isinstance(url, str) else None, "updated_at": stored.get("updated_at") if stored else None}
+
+
+def save_webhook_address(registry: Any, value: object, updated_by: str) -> dict[str, Any]:
+    url = None if value is None else validate_address(value)
+    registry.set_runtime_setting(ADDRESS_SETTING, {"url": url, "updated_by": updated_by[:512]})
+    return webhook_address(registry)

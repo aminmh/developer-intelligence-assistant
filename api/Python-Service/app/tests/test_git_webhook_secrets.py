@@ -159,3 +159,29 @@ def test_webhook_target_routes_find_gitlab_sources_by_web_url(client, registry):
     missing = client.get("/telemetry/git/webhook-target?repository=https%3A%2F%2Fgitlab.example.com%2Fteam%2Fother",
                          headers=INTERNAL)
     assert missing.status_code == 404
+
+
+# --- webhook address setting (T6) ----------------------------------------------------------------------
+
+def test_webhook_address_accepts_only_absolute_urls_without_credentials():
+    """Clause 16: an absolute HTTP or HTTPS URL, normalized without a trailing slash."""
+    from telemetry.webhook_secrets import validate_address
+
+    assert validate_address("https://dia.example.com/") == "https://dia.example.com"
+    assert validate_address("http://localhost:3000") == "http://localhost:3000"
+    assert validate_address("https://gw.example.com/dia") == "https://gw.example.com/dia"
+    for bad in ["dia.example.com", "ftp://dia.example.com", "https://user:pw@dia.example.com", "https://dia.example.com/?a=1",
+                "https://dia.example.com/#x", "", "javascript:alert(1)", "https://" + "a" * 600 + ".com"]:
+        with pytest.raises(ValueError):
+            validate_address(bad)
+
+
+def test_webhook_address_routes_store_and_clear_the_setting(client, registry):
+    assert client.get("/telemetry/git/webhook-address").status_code == 401
+    assert client.get("/telemetry/git/webhook-address", headers=INTERNAL).json()["url"] is None
+    saved = client.put("/telemetry/git/webhook-address", headers=USER, json={"url": "https://dia.example.com/"})
+    assert saved.status_code == 200 and saved.json()["url"] == "https://dia.example.com"
+    assert client.get("/telemetry/git/webhook-address", headers=INTERNAL).json()["url"] == "https://dia.example.com"
+    assert client.put("/telemetry/git/webhook-address", headers=USER, json={"url": "dia.example.com"}).status_code == 422
+    cleared = client.put("/telemetry/git/webhook-address", headers=USER, json={"url": None})
+    assert cleared.status_code == 200 and cleared.json()["url"] is None
