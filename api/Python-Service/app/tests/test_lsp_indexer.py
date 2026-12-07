@@ -134,6 +134,8 @@ class FakeServer:
         assert uri in self.open_now, "references asked for a document that is not open"
         self.ref_calls.append((uri.rsplit("/", 1)[-1], line))
         found = self._references.get((uri.rsplit("/", 1)[-1], line))
+        if callable(found):  # answers depending on the timeout it was given
+            found = found(timeout)
         if isinstance(found, Exception):
             raise found
         return found or []
@@ -365,3 +367,72 @@ def test_property_uses_become_property_fetch_edges_that_link_to_property_nodes()
     prop = next(n for n in graph.nodes if n["properties"].get("kind") == "property")
     assert graph.rows[0]["target_id"] == prop["id"]
     assert prop["id"] != storage_id("other", snapshot.reference, "App\\Cart::$items")
+
+
+# --- short timeout, retried last (speed-up plan T1; spec clause 37a) ----------------------------------
+
+def _slow(answer, needs=10.0):
+    """A lookup that only answers when given at least `needs` seconds."""
+    def respond(timeout):
+        if timeout is None or timeout < needs:
+            return LspTimeoutError("slow")
+        return answer
+    return respond
+
+
+def test_retry_slow_definitions_last_with_the_long_timeout(tmp_path):
+    _write_project(tmp_path)
+    refs = _default_refs(tmp_path)
+    action = (tmp_path / "app/Actions/GreetAction.php").as_uri()
+    refs[("GreetAction.php", 11)] = _slow([{"uri": action, "range": _rng(8, 22, 28)}])
+    result = _run(tmp_path, IndexLimits(request_timeout=3, retry_timeout=15), references=refs)
+    assert result["status"] == "complete", result["limits_reached"]
+    assert any(r["to_member"] == "format" for r in result["references"]), "the slow edge is recovered"
+    stats = result["stats"]
+    assert (stats["short_timeouts"], stats["retried"], stats["retry_recovered"], stats["request_timeouts"]) == (1, 1, 1, 0)
+    calls = FakeServer.instances[0].ref_calls
+    assert calls[-1] == ("GreetAction.php", 11) and calls.count(("GreetAction.php", 11)) == 2, "retried after all others"
+
+
+def test_retry_that_fails_again_marks_coverage_partial(tmp_path):
+    _write_project(tmp_path)
+    refs = _default_refs(tmp_path)
+    refs[("GreetAction.php", 11)] = _slow([], needs=60)
+    result = _run(tmp_path, IndexLimits(request_timeout=3, retry_timeout=15), references=refs)
+    assert result["status"] == "partial" and "request_timeout" in result["limits_reached"]
+    assert (result["stats"]["retried"], result["stats"]["request_timeouts"]) == (1, 1)
+    assert any(r["to_member"] == "execute" for r in result["references"])
+
+
+def test_retry_needs_run_time_left(tmp_path, monkeypatch):
+    """No retry starts after the run deadline; the slow definition stays a timeout."""
+    import lsp.indexer as indexer
+
+    _write_project(tmp_path)
+    refs = _default_refs(tmp_path)
+    refs[("GreetAction.php", 11)] = _slow([])
+    real = indexer._Run.out_of_time
+    state = {"first_pass_done": False}
+
+    def out_of_time(self):
+        return state["first_pass_done"] or real(self)
+
+    original = indexer._reference_loop
+
+    def loop(*args, **kwargs):
+        original(*args, **kwargs)
+        state["first_pass_done"] = True
+
+    monkeypatch.setattr(indexer._Run, "out_of_time", out_of_time)
+    monkeypatch.setattr(indexer, "_reference_loop", loop)
+    result = _run(tmp_path, IndexLimits(request_timeout=3, retry_timeout=15), references=refs)
+    assert result["stats"]["retried"] == 0 and result["stats"]["request_timeouts"] == 1
+    assert "run_timeout" in result["limits_reached"]
+
+
+def test_retry_is_off_without_a_longer_retry_timeout(tmp_path):
+    _write_project(tmp_path)
+    refs = _default_refs(tmp_path)
+    refs[("GreetAction.php", 11)] = _slow([])
+    result = _run(tmp_path, IndexLimits(request_timeout=3), references=refs)
+    assert result["stats"]["retried"] == 0 and result["stats"]["request_timeouts"] == 1

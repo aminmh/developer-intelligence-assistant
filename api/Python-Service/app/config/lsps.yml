@@ -24,10 +24,13 @@ php:
   index:
     enabled: ${LSP_INDEX_PHP:-true}
     prepare_timeout: 300       # seconds for the adapter's prepare step (phpactor index:build)
-    # Seconds per references/implementation request. The most-used methods are the
-    # slowest (pizza-builder: ApiResponse::successResponse > 5 s), and they carry
-    # the most valuable edges, so this stays generous; run_timeout bounds the run.
-    request_timeout: 15
+    # Seconds per references request: a short first try for every definition, then the slow ones once
+    # more with retry_timeout after all others, while run time remains. The most-used methods are the
+    # slowest (pizza-builder: ApiResponse::successResponse > 5 s) and carry the most valuable edges, so
+    # they get the long timeout last instead of holding up the rest (skiplanner, 2026-12-07: p95 1.06 s;
+    # 24 of 2,019 requests used the full 15 s, 41% of the run). Implementation requests use retry_timeout.
+    request_timeout: 3
+    retry_timeout: 15
     run_timeout: 900           # seconds for the whole run
     max_files: 5000
     max_definitions: 20000

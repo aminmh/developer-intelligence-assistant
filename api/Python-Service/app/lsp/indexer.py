@@ -50,6 +50,9 @@ _DEFAULT_SKIP_DIRS = frozenset({"vendor", "node_modules", ".git", ".svn", ".hg",
 @dataclass(frozen=True)
 class IndexLimits:
     request_timeout: float = 1.0
+    # A `references` request that exceeds request_timeout is retried after all others with this longer
+    # timeout, while run time remains (spec clause 37a); 0 or not above request_timeout turns retries off.
+    retry_timeout: float = 0.0
     run_timeout: float = 900.0
     prepare_timeout: float = 300.0
     max_files: int = 5000
@@ -67,6 +70,7 @@ class IndexLimits:
 
         return cls(
             request_timeout=num("request_timeout", cls.request_timeout),
+            retry_timeout=num("retry_timeout", cls.retry_timeout),
             run_timeout=num("run_timeout", cls.run_timeout),
             prepare_timeout=num("prepare_timeout", cls.prepare_timeout),
             max_files=int(num("max_files", cls.max_files)),
@@ -97,8 +101,9 @@ class _Run:
     stats: Dict[str, Any] = field(default_factory=lambda: {
         "files": 0, "definitions": 0, "reference_requests": 0, "implementation_requests": 0,
         "request_timeouts": 0, "request_errors": 0, "skipped_by_name": 0, "outside_root": 0,
-        "unscoped": 0, "name_mismatch": 0,
+        "unscoped": 0, "name_mismatch": 0, "short_timeouts": 0, "retried": 0, "retry_recovered": 0,
     })
+    retry: List["_Symbol"] = field(default_factory=list)
     lines: Dict[str, List[str]] = field(default_factory=dict)
 
     def token(self, relpath: str, rng: Dict[str, Any]) -> str:
@@ -434,14 +439,25 @@ def _collect_references(client: Any, definitions: List[_Symbol], scopes: Dict[st
     opened = _OpenFile(client, run.root)
     try:
         _reference_loop(client, definitions, scopes, run, references, opened)
+        _retry_loop(client, scopes, run, references, opened)
     finally:
         opened.close()
     return sorted(references.values(), key=lambda r: (r["file"], r["line"], r["scope"], r["to_fqn"] or "",
                                                        r["to_member"] or ""))
 
 
+def _retries_on(run: _Run) -> bool:
+    return run.limits.retry_timeout > run.limits.request_timeout
+
+
+def _timed_out(run: _Run, target: _Symbol) -> None:
+    run.stats["request_timeouts"] += 1
+    run.stats.setdefault("timed_out", []).append(target.fqn)
+
+
 def _reference_loop(client: Any, definitions: List[_Symbol], scopes: Dict[str, List[_Symbol]], run: _Run,
                     references: Dict[Tuple, Dict[str, Any]], opened: "_OpenFile") -> None:
+    """First pass: every definition with the short timeout. A slow one waits for the retry pass (clause 37a)."""
     for target in definitions:
         if target.name in run.limits.skip_reference_names:
             run.stats["skipped_by_name"] += 1
@@ -452,42 +468,74 @@ def _reference_loop(client: Any, definitions: List[_Symbol], scopes: Dict[str, L
         if len(references) >= run.limits.max_references:
             run.limit("max_references")
             break
-        run.stats["reference_requests"] += 1
-        try:
-            locations = client.references(opened.uri(target.file), target.line - 1, target.character,
-                                          timeout=run.limits.request_timeout)
-        except LspTimeoutError:
-            run.stats["request_timeouts"] += 1
-            run.stats.setdefault("timed_out", []).append(target.fqn)
+        outcome = _query_references(client, target, scopes, run, references, opened, run.limits.request_timeout)
+        if outcome == "timeout":
+            if _retries_on(run):
+                run.stats["short_timeouts"] += 1
+                run.retry.append(target)
+            else:
+                _timed_out(run, target)
+        elif outcome == "full":
+            break
+
+
+def _retry_loop(client: Any, scopes: Dict[str, List[_Symbol]], run: _Run,
+                references: Dict[Tuple, Dict[str, Any]], opened: "_OpenFile") -> None:
+    """Second pass: the definitions that timed out, once more with the long timeout, while time remains.
+
+    They are often base-class and interface members, whose many callers make them slow and valuable.
+    """
+    for index, target in enumerate(run.retry):
+        if run.out_of_time() or len(references) >= run.limits.max_references:
+            run.limit("run_timeout" if run.out_of_time() else "max_references")
+            for left in run.retry[index:]:
+                _timed_out(run, left)
+            return
+        run.stats["retried"] += 1
+        outcome = _query_references(client, target, scopes, run, references, opened, run.limits.retry_timeout)
+        if outcome == "timeout":
+            _timed_out(run, target)
+        elif outcome == "ok":
+            run.stats["retry_recovered"] += 1
+
+
+def _query_references(client: Any, target: _Symbol, scopes: Dict[str, List[_Symbol]], run: _Run,
+                      references: Dict[Tuple, Dict[str, Any]], opened: "_OpenFile", timeout: float) -> str:
+    """One `references` request turned into call edges: ``ok``, ``timeout``, ``error`` or ``full``."""
+    run.stats["reference_requests"] += 1
+    try:
+        locations = client.references(opened.uri(target.file), target.line - 1, target.character, timeout=timeout)
+    except LspTimeoutError:
+        return "timeout"
+    except LspConnectionError:
+        run.stats["request_errors"] += 1
+        return "error"
+    for location in locations:
+        relpath = _relative(str(location.get("uri") or ""), run.root)
+        if relpath is None:
+            run.stats["outside_root"] += 1
             continue
-        except LspConnectionError:
-            run.stats["request_errors"] += 1
+        rng = location.get("range") or {}
+        line = _line(rng.get("start") or {})
+        if relpath == target.file and line == target.line:
+            continue  # the declaration itself
+        if not _names_target(run.token(relpath, rng), target):
+            run.stats["name_mismatch"] += 1
             continue
-        for location in locations:
-            relpath = _relative(str(location.get("uri") or ""), run.root)
-            if relpath is None:
-                run.stats["outside_root"] += 1
-                continue
-            rng = location.get("range") or {}
-            line = _line(rng.get("start") or {})
-            if relpath == target.file and line == target.line:
-                continue  # the declaration itself
-            if not _names_target(run.token(relpath, rng), target):
-                run.stats["name_mismatch"] += 1
-                continue
-            scope = _enclosing(scopes.get(relpath, []), line)
-            if scope is None:
-                run.stats["unscoped"] += 1
-                continue
-            record = _reference(target, scope, relpath, line)
-            if record is None:
-                continue
-            key = (record["scope"], record["kind"], record["to_fqn"], record["to_member"], line)
-            if key not in references:
-                if len(references) >= run.limits.max_references:
-                    run.limit("max_references")
-                    break
-                references[key] = record
+        scope = _enclosing(scopes.get(relpath, []), line)
+        if scope is None:
+            run.stats["unscoped"] += 1
+            continue
+        record = _reference(target, scope, relpath, line)
+        if record is None:
+            continue
+        key = (record["scope"], record["kind"], record["to_fqn"], record["to_member"], line)
+        if key not in references:
+            if len(references) >= run.limits.max_references:
+                run.limit("max_references")
+                return "full"
+            references[key] = record
+    return "ok"
 
 
 def _collect_implementations(client: Any, definitions: List[_Symbol], run: _Run) -> Dict[str, List[Dict[str, str]]]:
@@ -514,8 +562,9 @@ def _implementation_loop(client: Any, definitions: List[_Symbol], run: _Run, by_
             break
         run.stats["implementation_requests"] += 1
         try:
-            locations = client.implementations(opened.uri(target.file), target.line - 1,
-                                               target.character, timeout=run.limits.request_timeout)
+            # Few and often slow (interfaces with many implementors): the long timeout, as before clause 37a.
+            locations = client.implementations(opened.uri(target.file), target.line - 1, target.character,
+                                               timeout=max(run.limits.request_timeout, run.limits.retry_timeout))
         except LspTimeoutError:
             run.stats["request_timeouts"] += 1
             continue
