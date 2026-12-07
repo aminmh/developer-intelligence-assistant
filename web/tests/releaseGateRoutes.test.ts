@@ -96,3 +96,27 @@ test('ide token reads gate but cannot accept', async () => {
     assert.equal(received.length, 0);
   });
 });
+
+test('accepts a branch or a commit, not both', async () => {
+  await withServers('alice', async (web, received) => {
+    const gate = (query: string) => fetch(`${web}/api/release/projects/shop/gate?environment=production&${query}`);
+    let res = await gate('candidate_branch=feature%2Fx&baseline_branch=main');
+    assert.equal(res.status, 200);
+    const forwarded = new URL(received.at(-1).url, 'http://python');
+    assert.equal(forwarded.searchParams.get('candidate_branch'), 'feature/x');
+    assert.equal(forwarded.searchParams.get('baseline_branch'), 'main');
+    assert.equal(forwarded.searchParams.get('candidate'), null);
+
+    res = await gate(`candidate=${SHA}&baseline_branch=main`);
+    assert.equal(res.status, 200, 'a commit on one side and a branch on the other is fine');
+
+    const before = received.length;
+    for (const bad of [`candidate=${SHA}&candidate_branch=main`, `candidate_branch=main&baseline=${'a'.repeat(40)}&baseline_branch=main`,
+      'candidate_branch=a..b', 'candidate_branch=-x', 'baseline_branch=main', '']) {
+      res = await gate(bad);
+      assert.equal(res.status, 400, bad);
+      assert.match((await res.json()).detail, /branch|commit/i);
+    }
+    assert.equal(received.length, before, 'refused requests never reach the API');
+  });
+});

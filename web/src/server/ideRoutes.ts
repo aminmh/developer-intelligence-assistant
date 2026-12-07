@@ -19,7 +19,7 @@
  * - `/api/ide-tokens` lets a signed-in user create, list, and revoke their own tokens.
  */
 import type { Express, NextFunction, Request, Response } from 'express';
-import { COMMIT_SHA, ENVIRONMENT } from './releaseGateRoutes';
+import { COMMIT_SHA, ENVIRONMENT, gateQuery } from './releaseGateRoutes';
 
 type User = { sub: string; email?: string; name?: string; projects?: string[]; issued_by?: User; ci?: boolean };
 type TokenRow = { token_id: string; name: string; created_at: string; expires_at: string; last_used_at: string | null;
@@ -183,12 +183,9 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     const projectId = project(req, res);
     if (!projectId) return;
     const text = (name: string) => (typeof req.query[name] === 'string' ? req.query[name] as string : '');
-    const candidate = text('candidate'), environment = text('environment'), baseline = text('baseline');
-    if (!COMMIT_SHA.test(candidate) || !ENVIRONMENT.test(environment) || (baseline && !COMMIT_SHA.test(baseline))) {
-      return res.status(400).json({ detail: 'Name a full candidate commit SHA, an environment and, optionally, a baseline commit SHA.' });
-    }
+    const query = gateQuery(text);
+    if (typeof query === 'string') return res.status(400).json({ detail: query });
     const user = userOf(res);
-    const query = new URLSearchParams({ candidate, environment, ...(baseline ? { baseline } : {}) });
     const headers: Record<string, string> = { 'X-User-Id': user.sub };
     // An operator's personal token, or a CI token while its issuer still operates the project.
     const starter = user.ci ? user.issued_by : user.issued_by ? undefined : user;

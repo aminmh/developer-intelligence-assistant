@@ -65,3 +65,55 @@ def test_resolve_validates_branch_names():
     for bad in ["", "-x", "a..b", "a b", "x/", ".hidden", "x.lock", "a" * 300]:
         with pytest.raises(ValueError):
             validate_branch_name(bad)
+
+
+# --- the gate read by branch (T2) ----------------------------------------------------------------------
+
+from tests.test_release_gate import HEADERS, REV, SHA_BASE, SHA_CANDIDATE, GateRegistry, gate_client  # noqa: E402,F401
+
+
+class BranchRegistry(GateRegistry):
+    def project_revisions(self, project_id):
+        return [_row(SHA_BASE, "main", "2026-12-01T10:00:00Z") | {"revision_id": REV[SHA_BASE]},
+                _row(SHA_CANDIDATE, "feature/x", "2026-12-02T10:00:00Z") | {"revision_id": REV[SHA_CANDIDATE]}]
+
+
+@pytest.fixture
+def branch_client(gate_client, monkeypatch):
+    from release import http
+
+    monkeypatch.setattr(http, "_registry", lambda: BranchRegistry())
+    return gate_client
+
+
+def _gate(client, **params):
+    return client.get("/projects/pizza/release-gate", params={"environment": "production", **params},
+                      headers={**HEADERS, "x-release-can-start": "true"})
+
+
+def test_gate_by_branch_resolves_both_sides_and_names_them(branch_client):
+    """Clauses 1-2, 6: each branch resolves to its newest ready commit; the answer names branch and commit."""
+    client, _, started = branch_client
+    gate = _gate(client, candidate_branch="feature/x", baseline_branch="main").json()
+    assert gate["candidate"] == {"commit_sha": SHA_CANDIDATE, "revision_id": REV[SHA_CANDIDATE], "branch": "feature/x"}
+    assert gate["baseline"]["commit_sha"] == SHA_BASE and gate["baseline"]["branch"] == "main"
+    assert gate["baseline"]["source"] == "branch"
+    assert started == [("pizza", REV[SHA_BASE], REV[SHA_CANDIDATE], "u1")]
+    assert SHA_CANDIDATE in gate["links"]["panel"] and "feature" not in gate["links"]["panel"], "links carry the commit"
+
+
+def test_gate_by_branch_refuses_mixed_or_invalid_input(branch_client):
+    """Clause 3 and F3 at the API: a side never names both, and a branch name must be valid."""
+    client, _, _ = branch_client
+    assert _gate(client, candidate=SHA_CANDIDATE, candidate_branch="feature/x").status_code == 422
+    assert _gate(client, candidate_branch="feature/x", baseline=SHA_BASE, baseline_branch="main").status_code == 422
+    assert _gate(client, candidate_branch="a..b").status_code == 422
+    assert _gate(client).status_code == 422
+
+
+def test_gate_by_branch_with_nothing_recorded_is_incomplete(branch_client):
+    """F1 (before on-demand fetching): a branch with no ready revision is `branch_unknown`, never a pass."""
+    client, _, started = branch_client
+    gate = _gate(client, candidate_branch="release/9").json()
+    assert (gate["outcome"], gate["reason"]) == ("incomplete", "branch_unknown")
+    assert gate["candidate"] == {"commit_sha": None, "revision_id": None, "branch": "release/9"} and started == []

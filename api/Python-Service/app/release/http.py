@@ -76,17 +76,54 @@ def gate_link(project_id: str, candidate: str, environment: str, finding_id: str
     return "/?" + urlencode(query)
 
 
-def read_gate(project_id: str, candidate: str, environment: str, *, baseline: str | None = None,
+def read_gate(project_id: str, candidate: str | None, environment: str, *, baseline: str | None = None,
+              candidate_branch: str | None = None, baseline_branch: str | None = None,
               user_id: str, can_start: bool) -> dict[str, Any]:
-    """The gate with links: one to the panel, and one per finding that needs acceptance."""
+    """The gate with links: one to the panel, and one per finding that needs acceptance.
+
+    Either side may name a branch instead of a commit (@.archcore/release/release-gate-branch-input.spec.md): it is
+    resolved to one commit for this read, and the answer names both. Links and statuses carry the commit.
+    """
+    from release.branches import newest_on_branch
     from release.gate import NEEDS_ACCEPTANCE
 
+    if candidate and candidate_branch:
+        raise ValueError("Name the candidate as a commit or a branch, not both.")
+    if baseline and baseline_branch:
+        raise ValueError("Name the baseline as a commit or a branch, not both.")
+    if not candidate and not candidate_branch:
+        raise ValueError("Name a candidate commit or branch.")
+    validate_environment(environment)
+    registry = _registry() if candidate_branch or baseline_branch else None
+    if candidate_branch:
+        resolved = newest_on_branch(registry, project_id, candidate_branch, required=False)
+        if resolved is None:
+            return _branch_unknown(project_id, environment, "candidate", candidate_branch)
+        candidate = resolved["commit_sha"]
+    if baseline_branch:
+        resolved = newest_on_branch(registry, project_id, baseline_branch, required=False)
+        if resolved is None:
+            return _branch_unknown(project_id, environment, "baseline", baseline_branch)
+        baseline = resolved["commit_sha"]
     gate = _read_gate(project_id, candidate, environment, baseline=baseline, user_id=user_id, can_start=can_start)
+    if candidate_branch and gate.get("candidate"):
+        gate["candidate"]["branch"] = candidate_branch
+    if baseline_branch and gate.get("baseline"):
+        gate["baseline"].update(branch=baseline_branch, source="branch")
     gate["links"] = {"panel": gate_link(project_id, candidate, environment)}
     for finding in gate.get("findings") or []:
         if finding.get("effect") == NEEDS_ACCEPTANCE and finding.get("finding_id"):
             finding["link"] = gate_link(project_id, candidate, environment, finding["finding_id"])
     return gate
+
+
+def _branch_unknown(project_id: str, environment: str, side: str, branch: str) -> dict[str, Any]:
+    """F1: no indexed commit is recorded on a named branch; never a pass."""
+    unresolved = {"commit_sha": None, "revision_id": None, "branch": branch}
+    return {**_incomplete("branch_unknown", f"No indexed commit is recorded on branch {branch}."),
+            "project_id": project_id, "environment": environment,
+            "candidate": unresolved if side == "candidate" else None,
+            "baseline": {**unresolved, "source": "branch"} if side == "baseline" else None, "links": {}}
 
 
 def _read_gate(project_id: str, candidate: str, environment: str, *, baseline: str | None = None,
@@ -127,12 +164,14 @@ def _read_gate(project_id: str, candidate: str, environment: str, *, baseline: s
 
 @router.get("/projects/{project_id}/release-gate",
             summary="Release readiness of a candidate commit against what runs in an environment")
-async def get_release_gate(project_id: str, request: Request, candidate: str, environment: str,
-                           baseline: str | None = None) -> dict[str, Any]:
+async def get_release_gate(project_id: str, request: Request, environment: str, candidate: str | None = None,
+                           baseline: str | None = None, candidate_branch: str | None = None,
+                           baseline_branch: str | None = None) -> dict[str, Any]:
     user_id = _authorize(request, project_id)
     can_start = request.headers.get("x-release-can-start", "").lower() == "true"
     try:
         return await run_in_threadpool(read_gate, project_id, candidate, environment, baseline=baseline,
+                                       candidate_branch=candidate_branch, baseline_branch=baseline_branch,
                                        user_id=user_id, can_start=can_start)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc

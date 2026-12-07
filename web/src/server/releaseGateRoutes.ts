@@ -15,6 +15,29 @@ type User = { sub: string } | null | undefined;
 /** A full Git commit SHA (SHA-1 or SHA-256) and an environment name, as the Python service validates them. */
 export const COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 export const ENVIRONMENT = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+// A Git branch name as the Git source accepts it; the API applies the full rule (release-gate-branch-input F3).
+const BRANCH = /^(?![-.])(?!.*\.\.)(?!.*\/\/)(?!.*@\{)(?!.*\.lock(?:\/|$))(?!.*\/\.)[A-Za-z0-9._\/-]{1,255}(?<![./])$/;
+export const isBranchName = (value: string) => BRANCH.test(value);
+
+/**
+ * The gate query for the API (release-gate-branch-input clauses 1-3, F3): an environment, a candidate commit or
+ * branch, and optionally a baseline commit or branch. A side never names both. Returns the reason when refused.
+ */
+export function gateQuery(read: (name: string) => string): URLSearchParams | string {
+  const environment = read('environment');
+  const candidate = read('candidate'), candidateBranch = read('candidate_branch');
+  const baseline = read('baseline'), baselineBranch = read('baseline_branch');
+  if (!ENVIRONMENT.test(environment)) return 'Name an environment such as production.';
+  if (candidate && candidateBranch) return 'Name the candidate as a commit or a branch, not both.';
+  if (baseline && baselineBranch) return 'Name the baseline as a commit or a branch, not both.';
+  if (!candidate && !candidateBranch) return 'Name a full candidate commit SHA or a candidate branch.';
+  if (candidate && !COMMIT_SHA.test(candidate)) return 'The candidate commit must be a full commit SHA.';
+  if (baseline && !COMMIT_SHA.test(baseline)) return 'The baseline commit must be a full commit SHA.';
+  if (candidateBranch && !isBranchName(candidateBranch)) return 'The candidate branch is not a valid Git branch name.';
+  if (baselineBranch && !isBranchName(baselineBranch)) return 'The baseline branch is not a valid Git branch name.';
+  return new URLSearchParams({ ...(candidate ? { candidate } : { candidate_branch: candidateBranch }), environment,
+    ...(baseline ? { baseline } : {}), ...(baselineBranch ? { baseline_branch: baselineBranch } : {}) });
+}
 
 export interface ReleaseGateDependencies {
   apiUrl: string;
@@ -60,11 +83,8 @@ export function registerReleaseGateRoutes(app: Express, deps: ReleaseGateDepende
 
   app.get('/api/release/projects/:projectId/gate', async (req, res) => {
     const user = access(req, res, false); if (!user) return;
-    const candidate = text(req.query.candidate), environment = text(req.query.environment), baseline = text(req.query.baseline);
-    if (!COMMIT_SHA.test(candidate) || !ENVIRONMENT.test(environment) || (baseline && !COMMIT_SHA.test(baseline))) {
-      return res.status(400).json({ detail: 'Name a full candidate commit SHA, an environment and, optionally, a baseline commit SHA.' });
-    }
-    const query = new URLSearchParams({ candidate, environment, ...(baseline ? { baseline } : {}) });
+    const query = gateQuery((name) => text(req.query[name]));
+    if (typeof query === 'string') return res.status(400).json({ detail: query });
     const canStart: Record<string, string> = deps.canOperateProject(user, req.params.projectId) ? { 'X-Release-Can-Start': 'true' } : {};
     return forward(res, user, `${projectPath(req.params.projectId)}/release-gate?${query}`,
       'The release gate is unavailable.', {}, canStart);
