@@ -43,19 +43,26 @@ def language_extensions(registry: Any = None) -> Dict[str, List[str]]:
     return found
 
 
-def index_directory(root: str, languages: Optional[List[str]] = None, registry: Any = None) -> Dict[str, Any]:
+def index_directory(root: str, languages: Optional[List[str]] = None, registry: Any = None,
+                    previous: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Index an extracted tree for every index-enabled language. Never raises.
 
+    ``previous`` is a stored export (``lsp.export_store``) whose per-language state the
+    driver reuses for unchanged files (clauses 37d-37f).
     Returns ``{name, origin, status, languages: {lang: {status, reason?, ...}},
-    definitions, references, truncated}``; status is complete, partial or unavailable.
+    definitions, references, truncated, reuse: {lang: state}}``; status is complete, partial or unavailable.
     """
     reg = _registry(registry)
     wanted = languages if languages is not None else reg.index_languages()
     result: Dict[str, Any] = {"name": "lsp", "origin": ORIGIN, "languages": {}, "definitions": [],
-                              "references": [], "truncated": False}
+                              "references": [], "truncated": False, "reuse": {}}
+    earlier = (previous or {}).get("languages") or {}
     for language in wanted:
         try:
-            out = reg.index_workspace(language, root)
+            if isinstance(earlier.get(language), dict):
+                out = reg.index_workspace(language, root, previous=earlier[language])
+            else:
+                out = reg.index_workspace(language, root)
         except Exception as exc:  # noqa: BLE001 - index_workspace should not raise; stay safe
             out = {"status": "unavailable", "reason": f"LSP indexing failed: {exc}"[:300],
                    "definitions": [], "references": []}
@@ -70,6 +77,8 @@ def index_directory(root: str, languages: Optional[List[str]] = None, registry: 
         result["definitions"] += out.get("definitions") or []
         result["references"] += out.get("references") or []
         result["truncated"] = result["truncated"] or bool(out.get("truncated"))
+        if isinstance(out.get("reuse"), dict):
+            result["reuse"][language] = out["reuse"]
     result["status"] = overall_status(result["languages"])
     return result
 
@@ -178,6 +187,32 @@ def _on_worker(zip_data: bytes, extensions: Dict[str, List[str]], identity: Dict
         return None
 
 
+def _previous(identity: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The stored export this run builds on, if any (clause 37d)."""
+    if not identity:
+        return None
+    from lsp.export_store import previous_export
+
+    try:
+        return previous_export(identity.get("project_id"), identity.get("source_archive_sha256"))
+    except Exception:  # noqa: BLE001 - a missing or unreadable store costs a full run
+        return None
+
+
+def _store(identity: Optional[Dict[str, Any]], export: Dict[str, Any]) -> None:
+    """Keep the run's reuse state for the next revision (clause 37c). Best-effort."""
+    import logging
+
+    if not identity or export.get("status") == "unavailable":
+        return
+    from lsp.export_store import store_export
+
+    try:
+        store_export(identity.get("source_archive_sha256"), identity, export)
+    except Exception as exc:  # noqa: BLE001 - the next run is a full one
+        logging.getLogger(__name__).warning("LSP export not stored: %s", exc)
+
+
 def enrich_export(index: Dict[str, Any], workdir: str, zip_data: Optional[bytes] = None,
                   identity: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Add language-server definitions and references to a symbol export. Best-effort, never raises.
@@ -208,8 +243,10 @@ def enrich_export(index: Dict[str, Any], workdir: str, zip_data: Optional[bytes]
             wanted = [lang for lang, suffixes in extensions.items() if present.intersection(suffixes)]
             if not wanted:
                 return index
-            export = index_directory(workdir, wanted)
+            previous = _previous(identity)
+            export = index_directory(workdir, wanted, previous=previous) if previous else index_directory(workdir, wanted)
             export["where"] = "api"
+            _store(identity, export)
     except Exception as exc:  # noqa: BLE001 - precise references are an enhancement
         log.warning("LSP indexing skipped for %s: %s", (identity or {}).get("project_id"), exc)
         return index

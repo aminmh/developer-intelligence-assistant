@@ -187,7 +187,8 @@ def index_source(workspace: str, snapshot: Snapshot, force_reindex: bool = False
         with _heartbeat(report, "Language servers (the slowest step)", 12, 58):
             exported = enrich_export(exported, workspace, identity={
                 "project_id": snapshot.project_id, "commit_sha": snapshot.commit_sha,
-                "revision_id": registered.revision_id} if registered.revision_id else None)
+                "revision_id": registered.revision_id,
+                "source_archive_sha256": snapshot.source_archive_sha256} if registered.revision_id else None)
     report("Writing the graph", 62)
     IndexingService._store_repo_map(snapshot.source_archive_sha256, chunks)
     IndexingService._store_language_facts(snapshot.source_archive_sha256, workspace)

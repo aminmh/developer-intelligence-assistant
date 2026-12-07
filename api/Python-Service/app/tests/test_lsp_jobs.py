@@ -273,3 +273,55 @@ def test_identity_without_revision_skips_the_worker(lsp_env, workdir):
     state["api"] = LSP_OK
     jobs.enrich_export(PARSER, workdir, identity={"project_id": "pizza"})
     assert calls == {"worker": 0, "api": 1}
+
+
+# --- stored exports (speed-up plan T3-T5; spec clauses 37c-37d) ------------------------------------------
+
+SHA = "a" * 64
+REUSE = {"files": {"app/A.php": "f" * 64}, "queried": ["class A"],
+         "references": [{"scope": "A::f", "kind": "method_call", "to_fqn": "A", "to_member": "g", "file": "app/A.php",
+                         "line": 3, "origin": "lsp", "target": "method A::g"}]}
+
+
+@pytest.fixture
+def export_dir(tmp_path, monkeypatch):
+    directory = tmp_path / "lsp_exports"
+    monkeypatch.setenv("LSP_EXPORT_DIR", str(directory))
+    return directory
+
+
+def test_index_directory_carries_each_language_reuse_state(export_dir):
+    registry = FakeRegistry({"status": "complete", "definitions": [], "references": [], "reuse": REUSE})
+    out = jobs.index_directory("/nowhere", ["php"], registry)
+    assert out["reuse"] == {"php": REUSE}
+
+
+def test_api_run_is_stored_by_archive_checksum(lsp_env, workdir, export_dir):
+    from lsp import export_store
+
+    calls, state = lsp_env
+    state["target"] = None
+    state["api"] = {**LSP_OK, "languages": {"php": {"status": "partial"}}, "reuse": {"php": REUSE}}
+    _with_lsp(workdir, identity={**IDENTITY, "source_archive_sha256": SHA})
+    stored = export_store.load_export(SHA)
+    assert stored["project_id"] == "pizza" and stored["revision_id"] == IDENTITY["revision_id"]
+    assert stored["languages"]["php"] == {"status": "partial", **REUSE}
+    assert export_store.previous_export("pizza")["languages"]["php"]["queried"] == ["class A"]
+    assert export_store.previous_export("other") is None
+
+
+def test_run_without_archive_checksum_is_not_stored(lsp_env, workdir, export_dir):
+    calls, state = lsp_env
+    state["target"] = None
+    state["api"] = {**LSP_OK, "reuse": {"php": REUSE}}
+    _with_lsp(workdir)
+    assert not export_dir.exists() or not list(export_dir.iterdir())
+
+
+def test_stored_export_is_read_back_only_in_its_version(export_dir):
+    from lsp import export_store
+
+    export_dir.mkdir()
+    (export_dir / f"{SHA}.json").write_text('{"version": 0, "project_id": "pizza"}')
+    assert export_store.load_export(SHA) is None
+    assert export_store.load_export("../etc/passwd") is None
