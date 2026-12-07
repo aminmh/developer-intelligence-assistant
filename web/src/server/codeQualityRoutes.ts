@@ -1,8 +1,10 @@
 import type { Express, Response } from 'express';
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { RAGService } from './rag';
 import { deployEventFromGitHub, forwardDeployEvent } from './releaseStatusPublisher';
 import { CHECKIN_WEBHOOK_EVENTS, mapWebhookEvent } from './githubCheckins';
+import { checkAccess, findHook, providerTarget, registerHook, registryNow, requestTestDelivery, step, waitForDelivery, WEBHOOK_EVENTS,
+  type Step } from './gitHandshake';
 
 type AuthUser = { sub: string; email?: string; name?: string } | null;
 
@@ -21,6 +23,9 @@ type RouteDependencies = {
   ruleSyncIntervalMs?: number;
   /** How often to fetch every connected Git branch, catching missed webhooks; 0 disables it. */
   gitReconcileIntervalMs?: number;
+  /** How long the handshake waits for a test delivery (default 30 s), and how often it looks. */
+  handshakeDeliveryTimeoutMs?: number;
+  handshakePollMs?: number;
 };
 
 /** Signed requests to the desktop OS credential helper (Bearer tokens of saved benchmark targets). */
@@ -151,6 +156,180 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'Git source settings could not be saved.' }); }
   });
 
+  // A new webhook secret for the project's Git source, shown this once with the address and events to enter at the
+  // provider (git-source-handshake clauses 1-4). Replacing a secret breaks the provider's webhook until it is
+  // updated, so it is an operator action; the answer is never cached.
+  const WEBHOOK_PATHS: Record<string, string> = { gitlab: '/api/git/gitlab/webhook', github: '/api/code-quality/github/webhook' };
+  // The address GitLab and GitHub call (git-source-handshake clause 16): the administrator's saved address, else
+  // GIT_WEBHOOK_PUBLIC_URL, else the web origin. Changing it moves every project's webhooks, so only global admins may.
+  const webhookAddress = async (): Promise<{ url: string; source: 'setting' | 'environment' | 'origin' }> => {
+    try {
+      const saved = await forward('/telemetry/git/webhook-address', null);
+      const data = saved.ok ? await saved.json().catch(() => ({})) as any : {};
+      if (typeof data.url === 'string' && data.url) return { url: data.url, source: 'setting' };
+    } catch { /* fall back to the configured default */ }
+    if (process.env.GIT_WEBHOOK_PUBLIC_URL) return { url: process.env.GIT_WEBHOOK_PUBLIC_URL.replace(/\/+$/, ''), source: 'environment' };
+    return { url: dependencies.webOrigin.replace(/\/+$/, ''), source: 'origin' };
+  };
+  app.get('/api/code-quality/git-webhook-address', async (req, res) => {
+    const user = authenticated(res); if (!user) return;
+    try { return res.json(await webhookAddress()); }
+    catch { return res.status(502).json({ detail: 'The webhook address is unavailable.' }); }
+  });
+  app.put('/api/code-quality/git-webhook-address', async (req, res) => {
+    const user = authenticated(res); if (!user) return;
+    if (!dependencies.isGlobalAdmin(user)) return res.status(403).json({ detail: 'Only a global administrator can change the webhook address.' });
+    const url = req.body?.url === null || req.body?.url === '' ? null : req.body?.url;
+    try {
+      const upstream = await forward('/telemetry/git/webhook-address', user, { method: 'PUT', body: JSON.stringify({ url }) });
+      const result = await upstream.json().catch(() => ({})) as any;
+      if (!upstream.ok) return res.status(upstream.status).json({ detail: result.detail || 'The webhook address could not be saved.' });
+      return res.json(await webhookAddress());
+    } catch { return res.status(502).json({ detail: 'The webhook address could not be saved.' }); }
+  });
+
+  app.post('/api/code-quality/projects/:projectId/git-source/webhook-secret', async (req, res) => {
+    try {
+      const user = allowed(res, req.params.projectId); if (!user) return;
+      if (dependencies.canOperateProject && !dependencies.canOperateProject(user, req.params.projectId)) {
+        return res.status(403).json({ detail: 'Operator access is required to set the webhook secret.' });
+      }
+      const upstream = await forward(`/telemetry/git/projects/${encodeURIComponent(req.params.projectId)}/webhook-secret`, user,
+        { method: 'POST' });
+      const result = await upstream.json().catch(() => ({})) as any;
+      res.setHeader('Cache-Control', 'no-store');
+      if (!upstream.ok) return res.status(upstream.status).json({ detail: result.detail || 'The webhook secret could not be set.' });
+      const base = (await webhookAddress()).url;
+      const provider = result.provider === 'github' ? 'github' : 'gitlab';
+      return res.status(200).json({ secret: result.secret, provider, set_at: result.set_at,
+        webhook_url: `${base}${WEBHOOK_PATHS[provider]}`, events: WEBHOOK_EVENTS[provider as 'gitlab' | 'github'] });
+    } catch { return res.status(502).json({ detail: 'The webhook secret could not be set.' }); }
+  });
+
+  // ----- Git source handshake (@.archcore/code-quality/git-source-handshake.spec.md, clauses 9-15) -----
+  // The saved token for one request, read through the desktop helper as sync reads it; null when none is saved or the
+  // helper is not running (F2). The handshake never stores it.
+  const savedGitToken = async (projectId: string, credentialId: string): Promise<string | null> => {
+    try {
+      const status = await callGitCredentialHelper(projectId, credentialId, 'code-quality-github-manage', 'POST', { action: 'status' });
+      if (!status.response.ok || status.data.saved !== true) return null;
+      const credential = await callGitCredentialHelper(projectId, credentialId, 'code-quality-github-fetch', 'POST', {});
+      return credential.response.ok && typeof credential.data.token === 'string' ? credential.data.token : null;
+    } catch { return null; }
+  };
+  type HandshakeResult = { provider: string; webhook_url: string; can_manage_webhooks: boolean; steps: Step[];
+    manual?: { webhook_url: string; events: string[] } };
+  type HandshakeContext = { source: any; target: NonNullable<ReturnType<typeof providerTarget>>; token: string | null; webhookUrl: string };
+  const handshakeContext = async (projectId: string, user: AuthUser): Promise<HandshakeContext | { error: number; detail: string }> => {
+    const sourceResponse = await forward(`/telemetry/git/projects/${encodeURIComponent(projectId)}`, user);
+    const source = (await sourceResponse.json().catch(() => ({})) as any).source;
+    if (!sourceResponse.ok || !source) return { error: 404, detail: 'Save a Git source for this project first.' };
+    const target = providerTarget(source);
+    if (!target) return { error: 422, detail: 'The handshake supports GitLab and GitHub repositories only.' };
+    return { source, target, token: await savedGitToken(projectId, source.credential_id),
+      webhookUrl: `${(await webhookAddress()).url}${WEBHOOK_PATHS[target.provider]}` };
+  };
+  const runHandshake = async (projectId: string, user: AuthUser, deliver = false): Promise<HandshakeResult | { error: number; detail: string }> => {
+    const context = await handshakeContext(projectId, user);
+    if ('error' in context) return context;
+    const { source, target, token, webhookUrl } = context;
+    const base = { provider: target.provider, webhook_url: webhookUrl, can_manage_webhooks: false };
+    if (!token) {
+      return { ...base, steps: [step('repository', 'failed', 'No token is saved for this source, or the desktop helper is not running.',
+        'Start the desktop helper and save a token in the Access token field.'),
+      step('status_scope', 'skipped'), step('webhook', 'skipped'), step('delivery', 'skipped')] };
+    }
+    const access = await checkAccess(target, token, fetch);
+    if (access.steps[0].state !== 'passed') {
+      return { ...base, steps: [...access.steps, step('webhook', 'skipped'), step('delivery', 'skipped')] };
+    }
+    const manual = { webhook_url: webhookUrl, events: WEBHOOK_EVENTS[target.provider] };
+    let webhook: Step;
+    let hook: { id: string } | null = null;
+    if (access.canManageHooks) {
+      hook = await findHook(target, token, webhookUrl, fetch).catch(() => null);
+      webhook = hook ? step('webhook', 'passed', `A webhook for ${webhookUrl} exists.`)
+        : step('webhook', 'failed', `No webhook points at ${webhookUrl}.`, 'Register the webhook from this tab.');
+    } else if (source.webhook_verified_at) {
+      webhook = step('webhook', 'passed', 'A verified delivery arrived, so a webhook with the right secret exists.');
+    } else {
+      // Clause 13: the app may not add or even list webhooks with this token, so the operator adds it by hand.
+      webhook = step('webhook', 'failed', 'The saved token cannot manage webhooks, so the app cannot add or see one.',
+        'Add the webhook by hand with the address and events shown, and the secret from Generate secret.');
+    }
+    return { ...base, can_manage_webhooks: access.canManageHooks, ...(access.canManageHooks ? {} : { manual }),
+      steps: [...access.steps, webhook, await deliveryStep(projectId, user, context, hook, token, deliver)] };
+  };
+  // Clause 14 and F4: on request, have the provider send a test event and wait for the webhook route to record it;
+  // otherwise report the last verified delivery.
+  const deliveryStep = async (projectId: string, user: AuthUser, context: HandshakeContext, hook: { id: string } | null,
+    token: string, deliver: boolean): Promise<Step> => {
+    const last = context.source.webhook_verified_at as string | null;
+    if (!deliver || !hook) {
+      if (last) return step('delivery', 'passed', `Last verified delivery: ${last} UTC.`);
+      return step('delivery', 'unknown', 'No verified delivery yet.',
+        hook ? 'Run the handshake to send a test delivery.' : 'Push to the branch once the webhook exists; the delivery is recorded here.');
+    }
+    const since = registryNow();
+    const requested = await requestTestDelivery(context.target, token, hook.id, fetch);
+    if (requested.ok === false) return step('delivery', 'failed', requested.reason, 'Check the webhook in the provider settings.');
+    const readVerifiedAt = async () => {
+      const response = await forward(`/telemetry/git/projects/${encodeURIComponent(projectId)}`, user);
+      return ((await response.json().catch(() => ({})) as any).source?.webhook_verified_at as string | null) ?? null;
+    };
+    const timeout = dependencies.handshakeDeliveryTimeoutMs ?? 30_000;
+    const arrived = await waitForDelivery(readVerifiedAt, since, timeout, dependencies.handshakePollMs ?? 1_000);
+    return arrived ? step('delivery', 'passed', `The test delivery arrived and was verified at ${arrived} UTC.`)
+      : step('delivery', 'failed', `No verified delivery arrived within ${Math.round(timeout / 1000)} seconds at ${context.webhookUrl}.`,
+        'Make sure the provider can reach that address, or change the webhook address; then run the handshake again.');
+  };
+  app.post('/api/code-quality/projects/:projectId/git-source/handshake', async (req, res) => {
+    try {
+      const user = allowed(res, req.params.projectId); if (!user) return;
+      if (dependencies.canOperateProject && !dependencies.canOperateProject(user, req.params.projectId)) {
+        return res.status(403).json({ detail: 'Operator access is required to send a test delivery.' });
+      }
+      const result = await runHandshake(req.params.projectId, user, true);
+      return 'error' in result ? res.status(result.error).json({ detail: result.detail }) : res.json(result);
+    } catch { return res.status(502).json({ detail: 'The handshake could not run.' }); }
+  });
+  // Clauses 11-12, F3: register or update the source's webhook with a fresh secret. The secret is kept only after the
+  // provider accepted it, so a refusal leaves the source exactly as it was; it is never sent to the browser.
+  app.post('/api/code-quality/projects/:projectId/git-source/handshake/register', async (req, res) => {
+    try {
+      const user = allowed(res, req.params.projectId); if (!user) return;
+      if (dependencies.canOperateProject && !dependencies.canOperateProject(user, req.params.projectId)) {
+        return res.status(403).json({ detail: 'Operator access is required to register the webhook.' });
+      }
+      const context = await handshakeContext(req.params.projectId, user);
+      if ('error' in context) return res.status(context.error).json({ detail: context.detail });
+      const { target, token, webhookUrl } = context;
+      if (!token) return res.status(422).json({ detail: 'No token is saved for this source, or the desktop helper is not running.' });
+      const access = await checkAccess(target, token, fetch);
+      if (!access.canManageHooks) {
+        return res.status(422).json({ detail: 'The saved token cannot manage webhooks. Add the webhook by hand.',
+          manual: { webhook_url: webhookUrl, events: WEBHOOK_EVENTS[target.provider] } });
+      }
+      const secret = randomBytes(32).toString('base64url');
+      const registered = await registerHook(target, token, webhookUrl, secret, fetch);
+      if (registered.ok === false) return res.status(502).json({ detail: registered.reason });
+      const stored = await forward(`/telemetry/git/projects/${encodeURIComponent(req.params.projectId)}/webhook-secret`, user,
+        { method: 'PUT', body: JSON.stringify({ secret, hook_id: registered.id }) });
+      if (!stored.ok) {
+        return res.status(502).json({ detail: 'The webhook was registered, but its secret could not be saved. Register it again.' });
+      }
+      const result = await runHandshake(req.params.projectId, user, true);
+      return 'error' in result ? res.status(result.error).json({ detail: result.detail }) : res.json(result);
+    } catch { return res.status(502).json({ detail: 'The webhook could not be registered.' }); }
+  });
+  app.get('/api/code-quality/projects/:projectId/git-source/handshake', async (req, res) => {
+    try {
+      const user = allowed(res, req.params.projectId); if (!user) return;
+      const result = await runHandshake(req.params.projectId, user);
+      return 'error' in result ? res.status(result.error).json({ detail: result.detail }) : res.json(result);
+    } catch { return res.status(502).json({ detail: 'The handshake could not run.' }); }
+  });
+
   // List a repository's branches (HTTPS or SSH URL) before saving it. A token typed here is used once for the
   // request and never stored; the saved credential is not reused, so it cannot be sent to a host the user just typed.
   app.post('/api/code-quality/projects/:projectId/git-source/inspect', async (req, res) => {
@@ -259,10 +438,26 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
   }
 
   app.post('/api/code-quality/github/webhook', async (req, res) => {
-    const secret = process.env.CODE_QUALITY_GITHUB_WEBHOOK_SECRET || '';
+    const envSecret = process.env.CODE_QUALITY_GITHUB_WEBHOOK_SECRET || '';
     const rawBody = (req as any).rawBody as Buffer | undefined;
     if (!Buffer.isBuffer(rawBody) || rawBody.length > 1_000_000) return res.status(413).json({ detail: 'GitHub webhook payload exceeds the configured limit.' });
-    if (secret.length < 32) return res.status(503).json({ detail: 'GitHub webhook verification is not configured.' });
+    // The source the payload names decides which secret verifies the signature (git-source-handshake clauses 6-7):
+    // its own secret when it has one, else the server-wide one. The payload is read only to find the source.
+    let named: unknown;
+    try { named = JSON.parse(rawBody.toString('utf8'))?.repository?.full_name; } catch { named = undefined; }
+    let source: any = null;
+    if (typeof named === 'string' && named && named.length <= 200) {
+      try {
+        const found = await forward(`/telemetry/git/webhook-target?repository=${encodeURIComponent(named)}`, null);
+        source = found.ok ? await found.json().catch(() => null) : null;
+      } catch { source = null; }
+    }
+    const secret = typeof source?.secret === 'string' && source.secret ? source.secret : envSecret;
+    if (secret.length < 32) {
+      return source ? res.status(503).json({ detail: 'GitHub webhook verification is not configured.' })
+        : res.status(envSecret ? 401 : 503).json({ detail: envSecret ? 'GitHub webhook verification failed.'
+          : 'GitHub webhook verification is not configured.' });
+    }
     const signature = req.header('x-hub-signature-256') || '';
     const expected = `sha256=${createHmac('sha256', secret).update(rawBody).digest('hex')}`;
     const signatureBytes = Buffer.from(signature);
@@ -270,6 +465,12 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     if (signatureBytes.length !== expectedBytes.length || !timingSafeEqual(signatureBytes, expectedBytes)) {
       return res.status(401).json({ detail: 'GitHub webhook verification failed.' });
     }
+    if (typeof source?.repository === 'string') {
+      // A verified delivery proves the handshake's last step (clause 8); recording it never blocks the event.
+      await forward('/telemetry/git/webhook-verified', null, { method: 'POST', body: JSON.stringify({ repository: source.repository }) })
+        .catch(() => undefined);
+    }
+    if (req.header('x-github-event') === 'ping') return res.status(202).json({ accepted: true });
     if (req.header('x-github-event') === 'deployment_status') {
       // A successful deploy records the environment's release baseline (release-gate-automation spec clause 5).
       let event;

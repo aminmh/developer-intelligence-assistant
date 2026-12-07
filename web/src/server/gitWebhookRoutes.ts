@@ -1,5 +1,5 @@
 import type { Express } from 'express';
-import { timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { deployEventFromGitLab, forwardDeployEvent } from './releaseStatusPublisher';
 
 /**
@@ -31,18 +31,52 @@ function sameSecret(given: string, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+type WebhookTarget = GitTarget & { repository?: string; secret_sha256?: string };
+
+/** The configured source for a repository URL, or null when none uses it (or the lookup failed). */
+async function lookupTarget(deps: GitWebhookDependencies, repository: unknown): Promise<WebhookTarget | null> {
+  if (typeof repository !== 'string' || !repository || repository.length > 500) return null;
+  try {
+    const response = await fetch(`${deps.apiUrl}/telemetry/git/webhook-target?repository=${encodeURIComponent(repository)}`,
+      { headers: { 'X-Internal-Secret': deps.internalSecret } });
+    if (!response.ok) return null;
+    return await response.json() as WebhookTarget;
+  } catch { return null; }
+}
+
+const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+
 export function registerGitLabWebhook(app: Express, deps: GitWebhookDependencies) {
   const secretOf = deps.secret ?? (() => process.env.GIT_GITLAB_WEBHOOK_SECRET || '');
   app.post(GITLAB_WEBHOOK_PATH, async (req, res) => {
-    const secret = secretOf();
-    if (secret.length < 32) return res.status(503).json({ detail: 'GitLab webhook verification is not configured.' });
     if (Number(req.header('content-length') || 0) > MAX_PAYLOAD_BYTES) {
       return res.status(413).json({ detail: 'GitLab webhook payload exceeds the configured limit.' });
     }
-    if (!sameSecret(req.header('x-gitlab-token') || '', secret)) {
-      return res.status(401).json({ detail: 'GitLab webhook verification failed.' });
-    }
     const payload = (req.body && typeof req.body === 'object') ? req.body as any : {};
+    const given = req.header('x-gitlab-token') || '';
+    // The source's own secret first (git-source-handshake clauses 5 and 7): the payload only says which source to
+    // check, and an unknown repository is refused exactly like a wrong secret (F1).
+    const target = await lookupTarget(deps, payload.project?.web_url);
+    const envSecret = secretOf();
+    let verified: boolean;
+    if (target?.secret_sha256) {
+      verified = sameSecret(sha256(given), target.secret_sha256);
+    } else if (envSecret.length >= 32) {
+      verified = sameSecret(given, envSecret);
+    } else if (target || !payload.project?.web_url) {
+      // Nothing to verify with: neither the source nor the server has a secret (spec clause 25 of contract changes).
+      return res.status(503).json({ detail: 'GitLab webhook verification is not configured.' });
+    } else {
+      verified = false;
+    }
+    if (!verified) return res.status(401).json({ detail: 'GitLab webhook verification failed.' });
+    if (target?.repository) {
+      // A verified delivery proves the handshake's last step (clause 8); recording it never blocks the event.
+      await fetch(`${deps.apiUrl}/telemetry/git/webhook-verified`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': deps.internalSecret },
+        body: JSON.stringify({ repository: target.repository }), signal: AbortSignal.timeout(2000),
+      }).catch(() => undefined);
+    }
     if (req.header('x-gitlab-event') === 'Deployment Hook') {
       // A successful deploy records the environment's release baseline (release-gate-automation spec clause 6).
       const event = deployEventFromGitLab(payload);
@@ -54,20 +88,17 @@ export function registerGitLabWebhook(app: Express, deps: GitWebhookDependencies
       } catch { return res.status(503).json({ detail: 'The release baseline could not be recorded.' }); }
     }
     if (req.header('x-gitlab-event') !== 'Push Hook') return res.status(202).json({ accepted: true, ignored: true });
-    const repository = payload.project?.web_url;
     const ref = payload.ref;
     const deleted = /^0+$/.test(String(payload.after || ''));
-    if (typeof repository !== 'string' || typeof ref !== 'string' || deleted) {
+    if (!target || typeof ref !== 'string' || deleted || ref !== `refs/heads/${target.branch}`) {
       return res.status(202).json({ accepted: true, ignored: true });
     }
     try {
-      const targetResponse = await fetch(
-        `${deps.apiUrl}/telemetry/git/webhook-target?repository=${encodeURIComponent(repository)}`,
-        { headers: { 'X-Internal-Secret': deps.internalSecret } });
-      const target = await targetResponse.json().catch(() => ({})) as GitTarget;
-      if (!targetResponse.ok || ref !== `refs/heads/${target.branch}`) return res.status(202).json({ accepted: true, ignored: true });
       const pushedBy = typeof payload.user_name === 'string' ? payload.user_name.slice(0, 200) : undefined;
-      if (!await deps.syncGitTarget(target, pushedBy)) return res.status(503).json({ detail: 'Verified webhook synchronization failed.' });
+      const { project_id, user_id, credential_id, branch } = target;
+      if (!await deps.syncGitTarget({ project_id, user_id, credential_id, branch }, pushedBy)) {
+        return res.status(503).json({ detail: 'Verified webhook synchronization failed.' });
+      }
       return res.status(202).json({ accepted: true });
     } catch { return res.status(503).json({ detail: 'Verified webhook synchronization failed.' }); }
   });

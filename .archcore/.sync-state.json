@@ -926,6 +926,36 @@
       "source": "check-in-calendar/check-in-improvement-plan.plan.md",
       "target": "check-in-calendar/check-in-improvement-plan.spec.md",
       "type": "implements"
+    },
+    {
+      "source": "code-quality/git-source-handshake.spec.md",
+      "target": "code-quality/git-webhook-secrets-are-per-source-and-set-up-by-a-handshake.adr.md",
+      "type": "implements"
+    },
+    {
+      "source": "code-quality/git-source-handshake.scenario.md",
+      "target": "code-quality/git-source-handshake.spec.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "code-quality/connect-git-sources-with-a-handshake.plan.md",
+      "target": "code-quality/git-source-handshake.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "code-quality/git-webhook-secrets-are-per-source-and-set-up-by-a-handshake.adr.md",
+      "target": "release/dia-posts-gate-statuses-with-the-git-source-token.adr.md",
+      "type": "extends"
+    },
+    {
+      "source": "code-quality/git-webhook-secrets-are-per-source-and-set-up-by-a-handshake.adr.md",
+      "target": "frontend-assist/only-the-ide-api-is-exposed-through-a-gateway.adr.md",
+      "type": "extends"
+    },
+    {
+      "source": "code-quality/connect-git-sources-with-a-handshake.plan.md",
+      "target": "code-quality/git-webhook-secrets-are-per-source-and-set-up-by-a-handshake.adr.md",
+      "type": "depends_on"
     }
   ]
 }

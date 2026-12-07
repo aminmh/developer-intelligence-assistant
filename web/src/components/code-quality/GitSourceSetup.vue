@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { GitBranch, LoaderCircle, RefreshCw, Save, ShieldCheck, Unplug, KeyRound, Download, Cpu, CircleAlert, Search } from 'lucide-vue-next';
+import { GitBranch, LoaderCircle, RefreshCw, Save, ShieldCheck, Unplug, KeyRound, Download, Cpu, CircleAlert, Search, Webhook, Copy } from 'lucide-vue-next';
 import { makeRequest } from '../../ui/makeRequest';
+import { handshakeSummary, offerRegistration, STEP_LABEL, stepTone, type HandshakeView } from '../../utils/gitHandshake';
 import { toastMessage } from '../../composables/useToasts';
 
-type Source = { project_id: string; repository: string; remote_url?: string | null; branch: string; status: string; last_commit_sha?: string | null; last_revision_id?: string | null; error_code?: string | null; credential_id: string };
+type Source = { project_id: string; repository: string; remote_url?: string | null; branch: string; status: string; last_commit_sha?: string | null; last_revision_id?: string | null; error_code?: string | null; credential_id: string;
+  webhook_secret_set_at?: string | null; webhook_verified_at?: string | null };
+// A secret generated in this tab, shown once (git-source-handshake clauses 1-4); a reload shows only that one is set.
+type WebhookSetup = { secret: string; provider: 'gitlab' | 'github'; set_at: string; webhook_url: string; events: string[] };
 type BranchInfo = { name: string; commit: string; is_default: boolean };
 type RemoteSummary = { repository: string; host: string; name: string; transport: 'https' | 'ssh'; url: string; default_branch: string | null;
   branch_count: number; tag_count: number; head_commit: string | null; branches: BranchInfo[]; truncated: boolean };
@@ -24,6 +28,15 @@ const isSsh = computed(() => /^(ssh:\/\/|[\w.-]+@[\w.-]+:(?!\/\/))/.test(reposit
 const inspectionCurrent = computed(() => summary.value !== null && inspectedUrl.value === repository.value.trim());
 const selectedCommit = computed(() => summary.value?.branches.find((item) => item.name === branch.value)?.commit || '');
 const busy = ref(false);
+const webhook = ref<WebhookSetup | null>(null);
+// The handshake (git-source-handshake clauses 9-15) and the address providers call (clause 16).
+const handshake = ref<HandshakeView | null>(null);
+const handshakeBusy = ref(false);
+const address = ref<{ url: string; source: 'setting' | 'environment' | 'origin' } | null>(null);
+const addressDraft = ref('');
+const editingAddress = ref(false);
+const ADDRESS_SOURCE = { setting: 'saved by an administrator', environment: 'from GIT_WEBHOOK_PUBLIC_URL', origin: 'the app address' };
+const summaryLine = computed(() => (handshake.value ? handshakeSummary(handshake.value) : null));
 const message = toastMessage('success');
 const error = toastMessage('error');
 const emit = defineEmits<{ revisionReady: [projectId: string, revisionId: string] }>();
@@ -45,6 +58,8 @@ const loadSource = async () => {
     const credential = await request(`${sourceUrl()}/credential`);
     credentialSaved.value = credential.saved === true;
     if (source.value.status === 'ready' && source.value.last_revision_id) emit('revisionReady', source.value.project_id, source.value.last_revision_id);
+    void loadAddress();
+    void checkHandshake(true);
   } else {
     credentialSaved.value = false;
   }
@@ -55,6 +70,8 @@ watch(() => props.defaultProjectId, async (value) => {
   if (next === projectId.value) return;
   projectId.value = next;
   source.value = null;
+  webhook.value = null;
+  handshake.value = null;
   repository.value = '';
   branch.value = 'main';
   token.value = '';
@@ -83,7 +100,7 @@ const fetchRepository = async () => {
 // Typing another project ID drops the previous project's source and loads the new one's, if it has any.
 const projectChanged = async () => {
   projectId.value = projectId.value.trim();
-  source.value = null; credentialSaved.value = false; message.value = ''; error.value = '';
+  source.value = null; webhook.value = null; handshake.value = null; credentialSaved.value = false; message.value = ''; error.value = '';
   if (projectId.value) await loadSource().catch((cause: any) => { error.value = cause?.message || 'Git source operation failed.'; });
 };
 const saveSource = async () => {
@@ -116,6 +133,64 @@ const removeToken = async () => {
     credentialSaved.value = false; message.value = 'Saved GitHub token removed.';
   } catch (cause: any) { error.value = cause?.message || 'GitHub token could not be removed.'; }
   finally { busy.value = false; }
+};
+const generateWebhookSecret = async () => {
+  if (!source.value) return;
+  if (source.value.webhook_secret_set_at && !window.confirm(
+    'Replace the webhook secret? The provider\'s webhook stops verifying until you enter the new secret there.')) return;
+  busy.value = true; error.value = ''; message.value = '';
+  try {
+    webhook.value = await request(`${sourceUrl()}/webhook-secret`, { method: 'POST' });
+    source.value = { ...source.value, webhook_secret_set_at: webhook.value!.set_at, webhook_verified_at: null };
+    message.value = 'Webhook secret set. Copy it now: it is not shown again.';
+  } catch (cause: any) { error.value = cause?.message || 'The webhook secret could not be set.'; }
+  finally { busy.value = false; }
+};
+const loadAddress = async () => {
+  try { address.value = await request('/api/code-quality/git-webhook-address'); } catch { address.value = null; }
+};
+const saveAddress = async () => {
+  busy.value = true; error.value = ''; message.value = '';
+  try {
+    address.value = await request('/api/code-quality/git-webhook-address', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: addressDraft.value.trim() || null }) });
+    editingAddress.value = false;
+    message.value = 'Webhook address saved. Register or update each webhook so providers use it.';
+  } catch (cause: any) { error.value = cause?.message || 'The webhook address could not be saved.'; }
+  finally { busy.value = false; }
+};
+// Reading never sends anything; running asks the provider for a test delivery and waits for it (up to 30 s).
+const handshakeUrl = () => `${sourceUrl()}/handshake`;
+const checkHandshake = async (quiet = false) => {
+  if (!source.value) return;
+  handshakeBusy.value = true; if (!quiet) { error.value = ''; message.value = ''; }
+  try { handshake.value = await request(handshakeUrl()); }
+  catch (cause: any) { if (!quiet) error.value = cause?.message || 'The handshake could not run.'; }
+  finally { handshakeBusy.value = false; }
+};
+const runHandshake = async () => {
+  handshakeBusy.value = true; error.value = ''; message.value = '';
+  try {
+    handshake.value = await request(handshakeUrl(), { method: 'POST' });
+    await loadSource();
+  } catch (cause: any) { error.value = cause?.message || 'The handshake could not run.'; }
+  finally { handshakeBusy.value = false; }
+};
+const registerWebhook = async () => {
+  if (!handshake.value || !window.confirm(`Add or update the webhook in ${handshake.value.provider === 'gitlab' ? 'GitLab' : 'GitHub'} `
+    + `for ${handshake.value.webhook_url}? This changes the repository's settings and replaces this source's webhook secret.`)) return;
+  handshakeBusy.value = true; error.value = ''; message.value = '';
+  try {
+    handshake.value = await request(`${handshakeUrl()}/register`, { method: 'POST' });
+    webhook.value = null;
+    message.value = 'Webhook registered with a new secret.';
+    await loadSource();
+  } catch (cause: any) { error.value = cause?.message || 'The webhook could not be registered.'; }
+  finally { handshakeBusy.value = false; }
+};
+const copy = async (text: string, what: string) => {
+  try { await navigator.clipboard.writeText(text); message.value = `${what} copied.`; }
+  catch { error.value = `Copy failed; select the ${what.toLowerCase()} and copy it by hand.`; }
 };
 const synchronize = async () => {
   if (!source.value) return;
@@ -191,6 +266,49 @@ const synchronize = async () => {
         <p class="kb-lead">Fetch a repository URL, pick a branch and save it to start. You can then fetch its latest commit whenever you like.</p>
       </template>
 
+      <div v-if="source" class="git-webhook" aria-labelledby="git-webhook-heading">
+        <h3 id="git-webhook-heading" class="kb-panel-title kb-panel-title-sm"><Webhook aria-hidden="true" />Webhook</h3>
+        <p class="kb-project-meta">
+          <template v-if="source.webhook_secret_set_at">Secret set {{ source.webhook_secret_set_at }}</template>
+          <template v-else>No secret for this source yet; the server-wide secret applies, if one is configured.</template>
+          <template v-if="source.webhook_verified_at"> · last verified delivery {{ source.webhook_verified_at }}</template>
+        </p>
+        <template v-if="webhook">
+          <p class="kb-rev-note" data-tone="warn"><CircleAlert aria-hidden="true" />Copy the secret now. It is not shown again.</p>
+          <label class="kb-field">URL
+            <span class="kb-inline"><input :value="webhook.webhook_url" readonly class="kb-input" /><button type="button" class="kb-btn" @click="copy(webhook.webhook_url, 'URL')"><Copy aria-hidden="true" />Copy</button></span>
+          </label>
+          <label class="kb-field">Secret token
+            <span class="kb-inline"><input :value="webhook.secret" readonly class="kb-input git-secret" spellcheck="false" /><button type="button" class="kb-btn" @click="copy(webhook.secret, 'Secret')"><Copy aria-hidden="true" />Copy</button></span>
+          </label>
+          <p class="kb-note">Turn on: {{ webhook.events.join(', ') }}<template v-if="webhook.provider === 'github'">, with content type <code>application/json</code></template>.</p>
+        </template>
+        <button type="button" :disabled="busy" class="kb-btn kb-btn-wide" @click="generateWebhookSecret"><KeyRound aria-hidden="true" />{{ source.webhook_secret_set_at ? 'Regenerate secret' : 'Generate secret' }}</button>
+
+        <h4 class="git-subtitle">Handshake</h4>
+        <p v-if="address" class="kb-project-meta">Providers call <code>{{ address.url }}</code> ({{ ADDRESS_SOURCE[address.source] }}).
+          <button v-if="!editingAddress" type="button" class="git-link" @click="editingAddress = true; addressDraft = address.source === 'setting' ? address.url : ''">Change</button></p>
+        <form v-if="editingAddress" class="kb-inline git-address" @submit.prevent="saveAddress">
+          <input v-model="addressDraft" class="kb-input" placeholder="https://dia.example.com (empty restores the default)" spellcheck="false" />
+          <button type="submit" :disabled="busy" class="kb-btn"><Save aria-hidden="true" />Save</button>
+          <button type="button" class="kb-btn" @click="editingAddress = false">Cancel</button>
+        </form>
+        <p v-if="summaryLine" class="kb-rev-note" :data-tone="summaryLine.done ? 'ok' : 'warn'"><ShieldCheck v-if="summaryLine.done" aria-hidden="true" /><CircleAlert v-else aria-hidden="true" />{{ summaryLine.text }}</p>
+        <ol v-if="handshake" class="git-steps">
+          <li v-for="item in handshake.steps" :key="item.name">
+            <span class="kb-tag" :data-tone="stepTone(item.state)">{{ item.state }}</span>
+            <span class="min-w-0"><b>{{ STEP_LABEL[item.name] }}</b><template v-if="item.reason"> · {{ item.reason }}</template>
+              <span v-if="item.fix" class="git-fix">Fix: {{ item.fix }}</span></span>
+          </li>
+        </ol>
+        <p v-if="handshake?.manual" class="kb-note">Add it by hand: URL <code>{{ handshake.manual.webhook_url }}</code>, events {{ handshake.manual.events.join(', ') }}, and the secret from Generate secret.</p>
+        <div class="kb-btns">
+          <button type="button" :disabled="handshakeBusy" class="kb-btn" @click="checkHandshake()"><RefreshCw aria-hidden="true" />Check</button>
+          <button type="button" :disabled="handshakeBusy" class="kb-btn" @click="runHandshake"><LoaderCircle v-if="handshakeBusy" class="kb-spin" aria-hidden="true" /><Webhook v-else aria-hidden="true" />Send test delivery</button>
+          <button v-if="handshake && offerRegistration(handshake)" type="button" :disabled="handshakeBusy" class="kb-btn" data-variant="primary" @click="registerWebhook"><Webhook aria-hidden="true" />Register webhook</button>
+        </div>
+      </div>
+
       <div class="kb-steps">
         <div class="kb-step"><b><Download aria-hidden="true" />1 · Fetch</b>The branch head becomes a new revision.</div>
         <div class="kb-step"><b><Cpu aria-hidden="true" />2 · Index</b>It's queued for indexing automatically.</div>
@@ -208,5 +326,13 @@ const synchronize = async () => {
 .kb-hint svg { width: 0.875rem; height: 0.875rem; flex: none; }
 .kb-status { margin: 0.25rem 0 1rem; }
 .git-branch { margin-bottom: 1rem; }
+.git-webhook { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--shell-line); }
+.git-subtitle { margin: 1.25rem 0 0.5rem; font-size: 0.8125rem; font-weight: 600; color: var(--shell-text-1); }
+.git-link { margin-left: 0.25rem; color: var(--accent-primary); text-decoration: underline; }
+.git-address { margin-bottom: 0.75rem; }
+.git-steps { display: grid; gap: 0.5rem; margin: 0.5rem 0 0.75rem; padding: 0; list-style: none; font-size: 0.75rem; color: var(--shell-text-2); }
+.git-steps li { display: flex; align-items: flex-start; gap: 0.5rem; }
+.git-fix { display: block; color: var(--shell-text-3); }
+.git-secret { font-family: var(--font-mono, ui-monospace, monospace); }
 .git-actions { margin-top: 0.25rem; padding-top: 1rem; border-top: 1px solid var(--shell-line); }
 </style>

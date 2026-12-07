@@ -2,16 +2,24 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import express from 'express';
 import http from 'node:http';
+import { createHash } from 'node:crypto';
 import { registerGitLabWebhook, GITLAB_WEBHOOK_PATH, type GitTarget } from '../src/server/gitWebhookRoutes';
 
 const SECRET = 's'.repeat(32);
 
-async function harness(branch = 'release.5.6.0', syncOk = true) {
+async function harness(branch = 'release.5.6.0', syncOk = true, sourceSecret = '', envSecret = SECRET) {
   const synced: Array<{ target: GitTarget; pushedBy?: string }> = [];
   const lookups: string[] = [];
   const deploys: unknown[] = [];
+  const verified: unknown[] = [];
   const api = http.createServer((req, res) => {
     const url = new URL(req.url || '/', 'http://api');
+    if (url.pathname === '/telemetry/git/webhook-verified') {
+      let raw = '';
+      req.on('data', (chunk) => { raw += chunk; });
+      req.on('end', () => { verified.push(JSON.parse(raw)); res.writeHead(204); res.end(); });
+      return;
+    }
     if (url.pathname === '/release/deploy-events') {
       assert.equal(req.headers['x-internal-secret'], 'internal');
       let raw = '';
@@ -26,13 +34,15 @@ async function harness(branch = 'release.5.6.0', syncOk = true) {
       res.writeHead(404); return res.end('{}');
     }
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ project_id: 'skiplanner', user_id: 'u-1', credential_id: 'cred', branch }));
+    res.end(JSON.stringify({ project_id: 'skiplanner', user_id: 'u-1', credential_id: 'cred', branch,
+      repository: 'gitlab.example.test/skiplanner/skiplanner-api', provider: 'gitlab',
+      ...(sourceSecret ? { secret_sha256: createHash('sha256').update(sourceSecret).digest('hex') } : {}) }));
   });
   await new Promise<void>((resolve) => api.listen(0, '127.0.0.1', resolve));
   const app = express();
   app.use(express.json());
   registerGitLabWebhook(app, {
-    apiUrl: `http://127.0.0.1:${(api.address() as any).port}`, internalSecret: 'internal', secret: () => SECRET,
+    apiUrl: `http://127.0.0.1:${(api.address() as any).port}`, internalSecret: 'internal', secret: () => envSecret,
     syncGitTarget: async (target, pushedBy) => { synced.push({ target, pushedBy }); return syncOk; },
   });
   const server = app.listen(0, '127.0.0.1');
@@ -42,7 +52,7 @@ async function harness(branch = 'release.5.6.0', syncOk = true) {
     method: 'POST', body: JSON.stringify(body),
     headers: { 'Content-Type': 'application/json', 'X-Gitlab-Token': SECRET, 'X-Gitlab-Event': 'Push Hook', ...headers },
   });
-  return { synced, lookups, deploys, send, close: () => { server.close(); api.close(); } };
+  return { synced, lookups, deploys, verified, send, close: () => { server.close(); api.close(); } };
 }
 
 const PUSH = { ref: 'refs/heads/release.5.6.0', after: 'a'.repeat(40), user_name: 'Sara',
@@ -112,5 +122,37 @@ test('a successful GitLab deployment records the release baseline; other deploym
     assert.equal((await h.send(deployment, { 'X-Gitlab-Event': 'Deployment Hook', 'X-Gitlab-Token': 'x'.repeat(32) })).status, 401);
     assert.equal(h.deploys.length, 1);
     assert.deepEqual(h.synced, [], 'a deployment never syncs the branch');
+  } finally { h.close(); }
+});
+
+const SOURCE_SECRET = 'q'.repeat(43);
+
+test('verifies with the source secret, and the environment secret no longer opens that source', async () => {
+  const h = await harness('release.5.6.0', true, SOURCE_SECRET);
+  try {
+    const own = await h.send(PUSH, { 'X-Gitlab-Token': SOURCE_SECRET });
+    assert.equal(own.status, 202);
+    assert.equal(h.synced.length, 1);
+    assert.deepEqual(h.verified, [{ repository: 'gitlab.example.test/skiplanner/skiplanner-api' }]);
+    const env = await h.send(PUSH, { 'X-Gitlab-Token': SECRET });
+    assert.equal(env.status, 401, 'a source with its own secret does not accept the server-wide one');
+    assert.equal(h.synced.length, 1);
+  } finally { h.close(); }
+});
+
+test('verifies with the source secret even when no environment secret is configured', async () => {
+  const h = await harness('release.5.6.0', true, SOURCE_SECRET, '');
+  try {
+    assert.equal((await h.send(PUSH, { 'X-Gitlab-Token': SOURCE_SECRET })).status, 202);
+    assert.equal((await h.send(PUSH, { 'X-Gitlab-Token': 'w'.repeat(43) })).status, 401);
+  } finally { h.close(); }
+});
+
+test('an unknown repository answers like a wrong secret when no environment secret matches', async () => {
+  const h = await harness('release.5.6.0', true, SOURCE_SECRET, '');
+  try {
+    const other = { ...PUSH, project: { web_url: 'https://gitlab.example.test/other/repo' } };
+    assert.equal((await h.send(other, { 'X-Gitlab-Token': SOURCE_SECRET })).status, 401);
+    assert.equal(h.synced.length, 0);
   } finally { h.close(); }
 });

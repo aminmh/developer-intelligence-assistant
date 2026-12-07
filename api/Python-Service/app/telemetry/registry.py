@@ -98,6 +98,13 @@ class SnapshotRegistry:
             if "remote_url" not in {row[1] for row in db.execute("PRAGMA table_info(git_sources)")}:
                 # NULL means the repository is a github.com HTTPS owner/name, as before this column existed.
                 db.execute("ALTER TABLE git_sources ADD COLUMN remote_url TEXT")
+            # Per-source webhook secrets (git-source-handshake spec): a GitLab secret is kept only as its
+            # SHA-256, a GitHub secret encrypted with the app key (telemetry.webhook_secrets).
+            source_columns = {row[1] for row in db.execute("PRAGMA table_info(git_sources)")}
+            for column in ("webhook_secret_sha256", "webhook_secret_enc", "webhook_secret_set_at",
+                           "webhook_hook_id", "webhook_verified_at"):
+                if column not in source_columns:
+                    db.execute(f"ALTER TABLE git_sources ADD COLUMN {column} TEXT")
             db.execute("""CREATE TABLE IF NOT EXISTS working_tree_grants (
                 grant_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, user_json TEXT NOT NULL,
                 token_sha256 TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -519,6 +526,22 @@ class SnapshotRegistry:
             row = db.execute("SELECT * FROM git_sources WHERE repository=? ORDER BY updated_at DESC LIMIT 1",
                              (repository,)).fetchone()
         return dict(row) if row else None
+
+    def set_webhook_secret(self, user_id: str, project_id: str, *, secret_sha256: str | None,
+                           secret_enc: str | None, hook_id: str | None = None) -> bool:
+        """Replace one source's webhook secret (and its provider hook id, when given); False when no such source."""
+        validate_project_id(project_id)
+        with self._connect() as db:
+            changed = db.execute("""UPDATE git_sources SET webhook_secret_sha256=?, webhook_secret_enc=?,
+                webhook_secret_set_at=CURRENT_TIMESTAMP, webhook_verified_at=NULL,
+                webhook_hook_id=COALESCE(?, webhook_hook_id) WHERE user_id=? AND project_id=?""",
+                (secret_sha256, secret_enc, hook_id, user_id, project_id)).rowcount
+        return bool(changed)
+
+    def mark_webhook_verified(self, repository: str) -> None:
+        """Stamp the source a verified webhook arrived for (handshake delivery check)."""
+        with self._connect() as db:
+            db.execute("UPDATE git_sources SET webhook_verified_at=CURRENT_TIMESTAMP WHERE repository=?", (repository,))
 
     def update_git_source_status(self, user_id: str, project_id: str, *, status: str,
                                  commit_sha: str | None = None, revision_id: str | None = None,
