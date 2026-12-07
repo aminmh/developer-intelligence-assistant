@@ -39,9 +39,48 @@ export function gateQuery(read: (name: string) => string): URLSearchParams | str
     ...(baseline ? { baseline } : {}), ...(baselineBranch ? { baseline_branch: baselineBranch } : {}) });
 }
 
+/** The project's Git token for one request, read through the desktop helper; null when none is saved or reachable. */
+export type GitTokenReader = (projectId: string, credentialId: string) => Promise<string | null>;
+
+/**
+ * Release-gate-branch-input clauses 4-5 and F2: for each branch a gate read names, ask the API for the branch's
+ * remote head with the project's Git source token (the API fetches an unindexed head in the background), and pass
+ * the head on so the gate compares it, or the reason the remote could not be read. Projects without a Git source,
+ * and reads that name only commits, are passed through unchanged.
+ */
+export async function withBranchHeads(deps: { apiUrl: string; internalSecret: string; gitToken?: GitTokenReader },
+  projectId: string, query: URLSearchParams): Promise<URLSearchParams> {
+  const sides = (['candidate', 'baseline'] as const).filter((side) => query.get(`${side}_branch`));
+  if (!sides.length) return query;
+  const headers = { 'X-Internal-Secret': deps.internalSecret };
+  try {
+    const listed = await fetch(`${deps.apiUrl}/telemetry/git/sources`, { headers, signal: AbortSignal.timeout(10_000) });
+    const sources = listed.ok ? ((await listed.json().catch(() => ({}))) as any).sources ?? [] : [];
+    const source = sources.find((item: any) => item?.project_id === projectId);
+    if (!source) return query;
+    const token = deps.gitToken ? await deps.gitToken(projectId, source.credential_id).catch(() => null) : null;
+    const result = new URLSearchParams(query);
+    for (const side of sides) {
+      const response = await fetch(`${deps.apiUrl}/telemetry/git/projects/${encodeURIComponent(projectId)}/branch-head`, {
+        method: 'POST', signal: AbortSignal.timeout(20_000),
+        headers: { ...headers, 'X-User-Id': source.user_id, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ branch: query.get(`${side}_branch`), ...(token ? { token } : {}) }),
+      });
+      const head = response.ok ? await response.json().catch(() => null) as any : null;
+      if (head && ['indexed', 'indexing', 'fetching'].includes(head.state) && typeof head.head === 'string') {
+        result.set(`${side}_head`, head.head);
+      } else if (head?.state === 'unreachable') {
+        result.set('remote_note', String(head.reason || 'The remote could not be read.').slice(0, 240));
+      }
+    }
+    return result;
+  } catch { return query; }
+}
+
 export interface ReleaseGateDependencies {
   apiUrl: string;
   internalSecret: string;
+  gitToken?: GitTokenReader;
   getUser: (res: Response) => User;
   canReadProject: (user: User, projectId: string) => boolean;
   canOperateProject: (user: User, projectId: string) => boolean;
@@ -83,8 +122,9 @@ export function registerReleaseGateRoutes(app: Express, deps: ReleaseGateDepende
 
   app.get('/api/release/projects/:projectId/gate', async (req, res) => {
     const user = access(req, res, false); if (!user) return;
-    const query = gateQuery((name) => text(req.query[name]));
-    if (typeof query === 'string') return res.status(400).json({ detail: query });
+    const parsed = gateQuery((name) => text(req.query[name]));
+    if (typeof parsed === 'string') return res.status(400).json({ detail: parsed });
+    const query = await withBranchHeads(deps, req.params.projectId, parsed);
     const canStart: Record<string, string> = deps.canOperateProject(user, req.params.projectId) ? { 'X-Release-Can-Start': 'true' } : {};
     return forward(res, user, `${projectPath(req.params.projectId)}/release-gate?${query}`,
       'The release gate is unavailable.', {}, canStart);

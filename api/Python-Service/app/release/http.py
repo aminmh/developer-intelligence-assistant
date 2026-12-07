@@ -78,6 +78,7 @@ def gate_link(project_id: str, candidate: str, environment: str, finding_id: str
 
 def read_gate(project_id: str, candidate: str | None, environment: str, *, baseline: str | None = None,
               candidate_branch: str | None = None, baseline_branch: str | None = None,
+              candidate_head: str | None = None, baseline_head: str | None = None, remote_note: str | None = None,
               user_id: str, can_start: bool) -> dict[str, Any]:
     """The gate with links: one to the panel, and one per finding that needs acceptance.
 
@@ -95,21 +96,31 @@ def read_gate(project_id: str, candidate: str | None, environment: str, *, basel
         raise ValueError("Name a candidate commit or branch.")
     validate_environment(environment)
     registry = _registry() if candidate_branch or baseline_branch else None
+    # The web server reports each branch's remote head when the project has a Git source (clause 4). A head that is
+    # not indexed yet makes the read incomplete rather than comparing an older commit (clause 5).
+    heads = {"candidate": (candidate_branch, candidate_head), "baseline": (baseline_branch, baseline_head)}
+    for side, (branch, head) in heads.items():
+        if branch and head:
+            validate_commit(project_id, head)
+            if registry.get(project_id, head).get("state") != "ready":
+                return _branch_indexing(project_id, environment, side, branch, head)
     if candidate_branch:
         resolved = newest_on_branch(registry, project_id, candidate_branch, required=False)
-        if resolved is None:
+        if resolved is None and not candidate_head:
             return _branch_unknown(project_id, environment, "candidate", candidate_branch)
-        candidate = resolved["commit_sha"]
+        candidate = candidate_head or resolved["commit_sha"]
     if baseline_branch:
         resolved = newest_on_branch(registry, project_id, baseline_branch, required=False)
-        if resolved is None:
+        if resolved is None and not baseline_head:
             return _branch_unknown(project_id, environment, "baseline", baseline_branch)
-        baseline = resolved["commit_sha"]
+        baseline = baseline_head or resolved["commit_sha"]
     gate = _read_gate(project_id, candidate, environment, baseline=baseline, user_id=user_id, can_start=can_start)
     if candidate_branch and gate.get("candidate"):
         gate["candidate"]["branch"] = candidate_branch
     if baseline_branch and gate.get("baseline"):
         gate["baseline"].update(branch=baseline_branch, source="branch")
+    if remote_note and (candidate_branch or baseline_branch):
+        gate["remote_note"] = str(remote_note)[:240]  # F2: the remote could not be read; indexed commits were used
     gate["links"] = {"panel": gate_link(project_id, candidate, environment)}
     for finding in gate.get("findings") or []:
         if finding.get("effect") == NEEDS_ACCEPTANCE and finding.get("finding_id"):
@@ -124,6 +135,15 @@ def _branch_unknown(project_id: str, environment: str, side: str, branch: str) -
             "project_id": project_id, "environment": environment,
             "candidate": unresolved if side == "candidate" else None,
             "baseline": {**unresolved, "source": "branch"} if side == "baseline" else None, "links": {}}
+
+
+def _branch_indexing(project_id: str, environment: str, side: str, branch: str, head: str) -> dict[str, Any]:
+    """Clause 5: the branch's remote head is being fetched or indexed; the next read compares it."""
+    pending = {"commit_sha": head, "revision_id": None, "branch": branch}
+    return {**_incomplete("branch_indexing", f"The head of {branch} ({head[:12]}) is being indexed."),
+            "project_id": project_id, "environment": environment,
+            "candidate": pending if side == "candidate" else None,
+            "baseline": {**pending, "source": "branch"} if side == "baseline" else None, "links": {}}
 
 
 def _read_gate(project_id: str, candidate: str, environment: str, *, baseline: str | None = None,
@@ -166,13 +186,15 @@ def _read_gate(project_id: str, candidate: str, environment: str, *, baseline: s
             summary="Release readiness of a candidate commit against what runs in an environment")
 async def get_release_gate(project_id: str, request: Request, environment: str, candidate: str | None = None,
                            baseline: str | None = None, candidate_branch: str | None = None,
-                           baseline_branch: str | None = None) -> dict[str, Any]:
+                           baseline_branch: str | None = None, candidate_head: str | None = None,
+                           baseline_head: str | None = None, remote_note: str | None = None) -> dict[str, Any]:
     user_id = _authorize(request, project_id)
     can_start = request.headers.get("x-release-can-start", "").lower() == "true"
     try:
         return await run_in_threadpool(read_gate, project_id, candidate, environment, baseline=baseline,
                                        candidate_branch=candidate_branch, baseline_branch=baseline_branch,
-                                       user_id=user_id, can_start=can_start)
+                                       candidate_head=candidate_head, baseline_head=baseline_head,
+                                       remote_note=remote_note, user_id=user_id, can_start=can_start)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
 

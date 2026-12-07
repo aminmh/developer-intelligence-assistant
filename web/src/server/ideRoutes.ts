@@ -19,7 +19,7 @@
  * - `/api/ide-tokens` lets a signed-in user create, list, and revoke their own tokens.
  */
 import type { Express, NextFunction, Request, Response } from 'express';
-import { COMMIT_SHA, ENVIRONMENT, gateQuery } from './releaseGateRoutes';
+import { COMMIT_SHA, ENVIRONMENT, gateQuery, withBranchHeads, type GitTokenReader } from './releaseGateRoutes';
 
 type User = { sub: string; email?: string; name?: string; projects?: string[]; issued_by?: User; ci?: boolean };
 type TokenRow = { token_id: string; name: string; created_at: string; expires_at: string; last_used_at: string | null;
@@ -28,6 +28,8 @@ type TokenRow = { token_id: string; name: string; created_at: string; expires_at
 export interface IdeDependencies {
   apiUrl: string;
   internalSecret: string;
+  /** The project's Git token for one gate read by branch (release-gate-branch-input clause 4). */
+  gitToken?: GitTokenReader;
   webOrigin: string;
   userForToken: (authorization: string | undefined) => User | null;
   canAccessProject: (user: User, projectId: string) => boolean;
@@ -183,8 +185,9 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     const projectId = project(req, res);
     if (!projectId) return;
     const text = (name: string) => (typeof req.query[name] === 'string' ? req.query[name] as string : '');
-    const query = gateQuery(text);
-    if (typeof query === 'string') return res.status(400).json({ detail: query });
+    const parsed = gateQuery(text);
+    if (typeof parsed === 'string') return res.status(400).json({ detail: parsed });
+    const query = await withBranchHeads(deps, projectId, parsed);
     const user = userOf(res);
     const headers: Record<string, string> = { 'X-User-Id': user.sub };
     // An operator's personal token, or a CI token while its issuer still operates the project.

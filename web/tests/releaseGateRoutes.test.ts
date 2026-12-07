@@ -120,3 +120,42 @@ test('accepts a branch or a commit, not both', async () => {
     assert.equal(received.length, before, 'refused requests never reach the API');
   });
 });
+
+test('reads each named branch head with the Git source token before the gate is read', async () => {
+  const { withBranchHeads } = await import('../src/server/releaseGateRoutes');
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ url: string; headers: Record<string, string>; body?: any }> = [];
+  const heads: Record<string, unknown> = {
+    'feature/x': { branch: 'feature/x', head: 'e'.repeat(40), state: 'fetching', reason: '' },
+    main: { branch: 'main', head: null, state: 'unreachable', reason: 'GitHub could not be reached.' },
+  };
+  globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    const url = String(input);
+    calls.push({ url, headers: init.headers as Record<string, string>, body: init.body ? JSON.parse(String(init.body)) : undefined });
+    if (url.endsWith('/telemetry/git/sources')) return new Response(JSON.stringify({ sources: [
+      { project_id: 'other', user_id: 'x', credential_id: 'c-x' },
+      { project_id: 'shop', user_id: 'owner-1', credential_id: 'cred-1', repository: 'acme/shop', branch: 'main' }] }));
+    if (url.endsWith('/telemetry/git/projects/shop/branch-head')) {
+      return new Response(JSON.stringify(heads[JSON.parse(String(init.body)).branch]));
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  }) as typeof fetch;
+  try {
+    const tokens: string[] = [];
+    const query = new URLSearchParams({ candidate_branch: 'feature/x', environment: 'production', baseline_branch: 'main' });
+    const result = await withBranchHeads({ apiUrl: 'http://python-api', internalSecret: 'secret',
+      gitToken: async (projectId, credentialId) => { tokens.push(`${projectId}:${credentialId}`); return 'git-token'; } }, 'shop', query);
+    assert.equal(result.get('candidate_head'), 'e'.repeat(40));
+    assert.equal(result.get('baseline_head'), null);
+    assert.equal(result.get('remote_note'), 'GitHub could not be reached.');
+    assert.deepEqual(tokens, ['shop:cred-1']);
+    const asked = calls.filter((call) => call.url.endsWith('/branch-head'));
+    assert.deepEqual(asked.map((call) => call.body), [{ branch: 'feature/x', token: 'git-token' }, { branch: 'main', token: 'git-token' }]);
+    assert.ok(asked.every((call) => call.headers['X-User-Id'] === 'owner-1' && call.headers['X-Internal-Secret'] === 'secret'));
+
+    calls.length = 0;
+    const plain = new URLSearchParams({ candidate: 'b'.repeat(40), environment: 'production' });
+    assert.equal(await withBranchHeads({ apiUrl: 'http://python-api', internalSecret: 'secret' }, 'shop', plain), plain);
+    assert.equal(calls.length, 0, 'a commit-only read asks nothing');
+  } finally { globalThis.fetch = originalFetch; }
+});

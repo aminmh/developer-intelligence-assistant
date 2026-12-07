@@ -117,3 +117,101 @@ def test_gate_by_branch_with_nothing_recorded_is_incomplete(branch_client):
     gate = _gate(client, candidate_branch="release/9").json()
     assert (gate["outcome"], gate["reason"]) == ("incomplete", "branch_unknown")
     assert gate["candidate"] == {"commit_sha": None, "revision_id": None, "branch": "release/9"} and started == []
+
+
+# --- the remote head (T3) ------------------------------------------------------------------------------
+
+E = "e" * 40
+
+
+class HeadRegistry(BranchRegistry):
+    """`feature/x` has commit B indexed; its remote head may be B, or a newer E that is queued or absent."""
+    states: dict = {}
+
+    def get(self, project_id, commit_sha):
+        if commit_sha in self.states:
+            return {"commit_sha": commit_sha, "state": self.states[commit_sha],
+                    **({"revision_id": "rev_" + "5" * 32} if self.states[commit_sha] == "ready" else {})}
+        return super().get(project_id, commit_sha)
+
+
+@pytest.fixture
+def head_client(gate_client, monkeypatch):
+    from release import http
+
+    registry = HeadRegistry()
+    registry.states = {}
+    monkeypatch.setattr(http, "_registry", lambda: registry)
+    return gate_client, registry
+
+
+def test_remote_head_that_is_indexed_is_the_commit(head_client):
+    """Clause 4: when the web server reports the remote head and it is indexed, the gate compares exactly it."""
+    (client, _, _), registry = head_client
+    gate = _gate(client, candidate_branch="feature/x", candidate_head=SHA_CANDIDATE).json()
+    assert gate["candidate"]["commit_sha"] == SHA_CANDIDATE and gate["reason"] != "branch_indexing"
+    assert gate["candidate"]["branch"] == "feature/x"
+
+
+def test_remote_head_not_yet_indexed_is_incomplete(head_client):
+    """Clause 5: a newer remote head that is still indexing makes the gate `branch_indexing`, never an older pass."""
+    (client, _, started), registry = head_client
+    registry.states = {E: "indexing"}
+    gate = _gate(client, candidate_branch="feature/x", candidate_head=E).json()
+    assert (gate["outcome"], gate["reason"]) == ("incomplete", "branch_indexing")
+    assert gate["candidate"] == {"commit_sha": E, "revision_id": None, "branch": "feature/x"} and started == []
+    registry.states = {E: "ready"}
+    gate = _gate(client, candidate_branch="feature/x", candidate_head=E).json()
+    assert gate["candidate"]["commit_sha"] == E and gate["reason"] != "branch_indexing"
+
+
+def test_remote_head_unreachable_falls_back_with_the_reason(head_client):
+    """F2: the newest indexed commit is used, and the answer says the remote could not be read."""
+    (client, _, _), _ = head_client
+    gate = _gate(client, candidate_branch="feature/x", remote_note="The remote could not be reached.").json()
+    assert gate["candidate"]["commit_sha"] == SHA_CANDIDATE
+    assert gate["remote_note"] == "The remote could not be reached."
+
+
+def test_remote_head_route_reports_state_and_starts_one_fetch(tmp_path, monkeypatch):
+    """Clauses 4-5 and F1: the head route lists the remote, and fetches an unindexed head once, in the background."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from telemetry import git_source, http as telemetry_http
+    from telemetry.registry import SnapshotRegistry
+
+    monkeypatch.setenv("RAG_CALLBACK_SECRET", "s" * 40)
+    registry = SnapshotRegistry(tmp_path)
+    registry.save_git_source("owner-1", "pizza", "acme/shop", "main", "cred-1")
+    fetched, listed = [], []
+
+    def inspector(repository, token=None):
+        listed.append((repository, token))
+        return {"branches": [{"name": "main", "commit": SHA_BASE}, {"name": "feature/x", "commit": E}], "truncated": False}
+
+    class Service(git_source.GitSourceService):
+        def fetch_branch(self, user_id, project_id, branch, token=None):
+            fetched.append((user_id, project_id, branch, token))
+
+    original = git_source.GitSourceService
+    monkeypatch.setattr(git_source, "GitSourceService", lambda *a, **k: Service(registry, sources=object(), inspector=inspector))
+    monkeypatch.setattr(telemetry_http, "_start_branch_fetch", lambda work: work())
+    app = FastAPI()
+    app.include_router(telemetry_http.git_router)
+    client = TestClient(app)
+    headers = {"x-internal-secret": "s" * 40, "x-user-id": "owner-1"}
+
+    head = client.post("/telemetry/git/projects/pizza/branch-head", headers=headers, json={"branch": "feature/x", "token": "t"})
+    assert head.json() == {"branch": "feature/x", "head": E, "state": "fetching", "reason": ""}
+    assert fetched == [("owner-1", "pizza", "feature/x", "t")] and listed == [("acme/shop", "t")]
+    gone = client.post("/telemetry/git/projects/pizza/branch-head", headers=headers, json={"branch": "release/9"})
+    assert gone.json()["state"] == "missing"
+
+    def unreachable(repository, token=None):
+        raise git_source.GitSyncError("git_fetch_failed", "GitHub rejected the request.")
+
+    monkeypatch.setattr(git_source, "GitSourceService", lambda *a, **k: Service(registry, sources=object(), inspector=unreachable))
+    down = client.post("/telemetry/git/projects/pizza/branch-head", headers=headers, json={"branch": "main"}).json()
+    assert down["state"] == "unreachable" and "rejected" in down["reason"]
+    assert original is not None

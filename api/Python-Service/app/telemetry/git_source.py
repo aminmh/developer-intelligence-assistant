@@ -465,6 +465,32 @@ class GitSourceService:
         except Exception:  # noqa: BLE001 — never log storage errors with provider details
             return False
 
+    def branch_head(self, user_id: str, project_id: str, branch: str, token: str | None = None) -> str | None:
+        """The remote head commit of ``branch`` from one ``ls-remote`` listing, or None when the remote lacks it."""
+        source = self.registry.get_git_source(user_id, project_id)
+        if source is None:
+            raise GitSyncError("git_source_missing", "Configure a Git repository before reading its branches.")
+        branch = validate_branch(branch)
+        listed = self.inspector(source.get("remote_url") or source["repository"], token)
+        return next((item["commit"] for item in listed.get("branches") or [] if item.get("name") == branch), None)
+
+    def fetch_branch(self, user_id: str, project_id: str, branch: str, token: str | None = None) -> dict[str, Any]:
+        """Fetch and index another branch's head for the release gate (release-gate-branch-input clause 5).
+
+        Unlike ``synchronize`` it leaves the source's own status alone: that tracks the configured branch.
+        """
+        source = self.registry.get_git_source(user_id, project_id)
+        if source is None:
+            raise GitSyncError("git_source_missing", "Configure a Git repository before fetching a branch.")
+        branch = validate_branch(branch)
+        fetched = self.fetcher(source.get("remote_url") or source["repository"], branch, token)
+        from telemetry.commit_meta import merged
+        commit = merged(fetched[3] if len(fetched) > 3 else None, branch=branch)
+        result = self.sources.upload_git_snapshot(project_id, fetched[0], fetched[1], commit=commit)
+        self._store_history(project_id, fetched[0], fetched[2] if len(fetched) > 2 else None)
+        return {"branch": branch, "commit_sha": fetched[0], "revision_id": result.get("revision_id"),
+                "state": result.get("state")}
+
     def synchronize(self, user_id: str, project_id: str, token: str | None = None, *,
                     pushed_by: str | None = None) -> dict[str, Any]:
         source = self.registry.get_git_source(user_id, project_id)
