@@ -67,6 +67,33 @@ Baseline (2026-12-07, `release.1.2.1` 512afe3; rebased onto `release.1.2.2` 7074
    - note: `npm run lint`, `vue-tsc` and `npx vite build` pass; not checked in a browser yet
    - proof: `npx tsx --test tests/releaseGate.test.ts` @ c4b1ae9
 
+### Phase 2: Fetch prompts and replacing a revision
+
+Added 2026-12-07 from the user's request (spec clauses 13-18, F5), on `release.1.2.2` with #71.
+
+7. [x] T7 Let the API answer branch_not_indexed without fetching, and say when no Git source exists
+
+   - files: @api/Python-Service/app/telemetry/http.py @api/Python-Service/app/release/http.py @api/Python-Service/app/tests/test_release_branches.py
+   - covers: release-gate-branch-input#14, release-gate-branch-input#F1
+   - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_release_branches.py -k fetch_mode` passes
+   - proof: `pytest tests/test_release_branches.py -k fetch_mode` @ 4a6cb34
+
+8. [x] T8 Pass the panel's fetch mode through and add the operator fetch route
+
+   - files: @web/src/server/releaseGateRoutes.ts @web/tests/releaseGateRoutes.test.ts
+   - covers: release-gate-branch-input#5, release-gate-branch-input#16
+   - done when: `npx tsx --test tests/releaseGateRoutes.test.ts` passes "fetches only when the read may"
+   - proof: `npx tsx --test tests/releaseGateRoutes.test.ts` @ 1fea54c
+
+9. [x] T9 Ask, replace or prompt to connect in the gate panel by picker state
+
+   - files: @web/src/utils/releaseGate.ts @web/src/components/release/ReleaseGate.vue @web/tests/releaseGate.test.ts @api/Python-Service/app/telemetry/http.py
+   - covers: release-gate-branch-input#13, release-gate-branch-input#15, release-gate-branch-input#17-19, release-gate-branch-input#F5
+   - done when: `npx tsx --test tests/releaseGate.test.ts` passes "asks or fetches by picker state"
+   - note: also makes a fetch already in flight read as `fetching` in ask mode, so the question is not asked twice; a pending replacement lives in the open panel only, so a reload before the new revision is indexed keeps the old revision
+   - note: `npm run lint`, `vue-tsc` and `npx vite build` pass; not checked in a browser yet
+   - proof: `npx tsx --test tests/releaseGate.test.ts` @ 2c9423c
+
 ## Acceptance Criteria
 
 - `candidate_branch=feature/x&baseline_branch=main` compares the newest indexed commits of both branches and names them.

@@ -13,7 +13,7 @@ Extends @.archcore/release/release-readiness-gate.spec.md so a person, a CI job 
 
 Dependents: operators in the gate panel; CI jobs and agents reading the gate through IDE or CI tokens.
 
-Covered: branch parameters, the branch list behind the panel's dropdowns, resolution to a ready revision, fetching an unindexed branch head, the answer's resolved commits.
+Covered: branch parameters, the branch list behind the panel's dropdowns, resolution to a ready revision, fetching an unindexed branch head (automatically, or after asking when the picker is on an older revision), replacing the picked revision, the answer's resolved commits.
 
 Not covered: deployment baselines (unchanged), working-tree candidates (never gate candidates, per @.archcore/regression/working-trees-are-verification-candidates.adr.md), syncing more than one branch on a schedule.
 
@@ -24,7 +24,8 @@ Not covered: deployment baselines (unchanged), working-tree candidates (never ga
 - Remote heads: the web server reads the Git token and calls `POST /telemetry/git/projects/{p}/branch-head` (body `branch`, `token`; state `indexed`, `indexing`, `fetching`, `missing` or `unreachable`) per named branch, then passes `candidate_head`, `baseline_head` or `remote_note` to the gate (@web/src/server/releaseGateRoutes.ts `withBranchHeads`). An unindexed head is fetched in the background by `GitSourceService.fetch_branch` (@api/Python-Service/app/telemetry/git_source.py), which leaves the configured branch's status alone.
 - Indexed branches: `GET /projects/{p}/release-branches` (@api/Python-Service/app/release/http.py).
 - Answer fields added: `candidate.branch`, `baseline.branch`, `remote_note`; baseline `source` gains `branch`.
-- Incomplete reasons added: `branch_indexing`, `branch_unknown`.
+- Incomplete reasons added: `branch_indexing`, `branch_unknown`, `branch_not_indexed` (the remote has a head the read did not fetch). Answer field `git_source` is false when the project has none.
+- Fetch modes: the panel reads with `fetch_branches=auto` when the revision picker is on latest and `ask` otherwise; `POST /api/release/projects/:p/branches/fetch` (operators) fetches named heads after the user chose. Replacing removes the picked revision through the existing revision removal route (@.archcore/code-quality/revision-removal.spec.md).
 - Branch list: `GET /projects/{p}/release-branches` in @api/Python-Service/app/release/http.py and `GET /api/release/projects/:p/branches` in @web/src/server/releaseGateRoutes.ts. Each row: `name`, `commit` (remote head or null), `indexed_commit` (newest ready revision or null), `indexed` (true when the two match), `is_default`. Answer fields: `branches[]`, `source` (`remote` or `indexed_only`), `truncated`, `reason`. Remote rows come from `inspect_remote` (@api/Python-Service/app/telemetry/git_source.py), at most 500, default branch first.
 - Panel: a searchable Baseline dropdown (the deployed commit, every listed branch, or a typed commit SHA) and a searchable Candidate dropdown (every listed branch or a typed commit SHA) (@web/src/components/release/ReleaseGate.vue, @web/src/utils/releaseGate.ts).
 
@@ -34,7 +35,7 @@ Not covered: deployment baselines (unchanged), working-tree candidates (never ga
 2. WHEN a gate request names a baseline branch, the gate service MUST use that branch's newest ready commit revision with source `branch`.
 3. WHEN a request names both a commit and a branch for one side, the web server MUST refuse it with 400.
 4. WHEN the project has a Git source, the gate service MUST compare a named branch's remote head with its newest ready revision.
-5. WHEN a named branch's remote head is not indexed, the gate service MUST fetch and index it and return `incomplete` with reason `branch_indexing`.
+5. WHEN a named branch's remote head is not indexed and the read may fetch, the web server MUST fetch and index it.
 6. WHEN the gate answers for a named branch, the gate service MUST report the branch and the commit it resolved to.
 7. WHEN the gate is read by branch, the gate service MUST NOT queue a commit status for that read.
 8. WHEN an operator chooses a baseline or a candidate, the web view MUST accept a listed branch or a full commit SHA.
@@ -42,6 +43,13 @@ Not covered: deployment baselines (unchanged), working-tree candidates (never ga
 10. WHEN the branch list answers, the web server MUST mark each branch indexed when its remote head is the newest ready revision.
 11. WHEN the panel opens for a project, the web view MUST fill both dropdowns from the branch list.
 12. WHEN no deployed or recorded baseline exists, the web view MUST preselect the default branch as the baseline.
+13. WHEN the revision picker is on the latest revision, the web view MUST read the gate in fetch mode `auto`.
+14. WHEN the picker is on an older revision and a named head is not indexed, the gate MUST answer `branch_not_indexed` without fetching.
+15. WHEN the gate answers `branch_not_indexed`, the web view MUST ask whether to index a new revision or replace the picked one.
+16. WHEN the user chooses a new revision, the web server MUST fetch and index the named heads and keep every existing revision.
+17. WHEN the user chooses to replace and the new candidate revision is ready, the web view MUST remove the picked revision and select latest.
+18. WHEN a named branch is unknown and the project has no Git source, the web view MUST offer to connect a Git source.
+19. WHEN a named head is being fetched or indexed, the gate service MUST return `incomplete` with reason `branch_indexing`.
 
 ## Constraints & Invariants
 
@@ -57,9 +65,16 @@ Not covered: deployment baselines (unchanged), working-tree candidates (never ga
 2. IF the remote cannot be reached, THEN the gate service MUST use the newest ready revision and add the reason to the answer.
 3. IF a branch name fails validation, THEN the web server MUST refuse the request with 400 and the reason.
 4. IF the Git token or the desktop helper is unavailable, THEN the web server MUST list only indexed branches with source `indexed_only` and the reason.
+5. IF removing the picked revision is refused or fails, THEN the web view MUST keep the new revision and show the reason.
 
 ## Conformance
 
-Given `main` indexed at commit A and `feature/x` indexed at commit B, When the gate is read with `candidate_branch=feature/x` and `baseline_branch=main`, Then the answer compares A with B, names both branches and both commits, and queues statuses on B.
+Given `main` indexed at commit A and `feature/x` indexed at commit B, When the gate is read with `candidate_branch=feature/x` and `baseline_branch=main`, Then the answer compares A with B and names both branches and both commits; no status is queued for the read.
 
-Check map: `test_release_branches.py` (1-7, 9, F1-F3), web `tests/releaseGateRoutes.test.ts` (3-5, 9-10, F2-F4), web `tests/releaseGate.test.ts` (8, 11-12).
+Check map: `test_release_branches.py` (1-7, 9, 14, F1-F3), web `tests/releaseGateRoutes.test.ts` (3-5, 9-10, 16, F2-F4), web `tests/releaseGate.test.ts` (8, 11-13, 15, 17-18, F5).
+
+## Clarifications
+
+- 2026-12-07: the user asked that an unindexed branch be synced from the Git source: automatically when the project picker is on the latest revision, and after asking "Do you need a new revision or replace it with the updated version from the Git source?" when it is on an older one.
+- 2026-12-07: with no Git source, the gate prompts to connect one (user's choice over fetching from a local checkout).
+- 2026-12-07: "replace" removes the picked revision after the new one is ready (user's choice over keeping it). Revisions stay immutable (@.archcore/knowledge-base/sync-creates-new-revisions-and-reuses-unchanged-vectors.adr.md): the new revision is added, then the old one is removed through the existing removal route, which only project administrators may use.
