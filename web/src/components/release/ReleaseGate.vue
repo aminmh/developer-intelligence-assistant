@@ -11,7 +11,7 @@ import { makeRequest } from '../../ui/makeRequest';
 import { useProjectScope } from '../../composables/useProjectScope';
 import {
   acceptanceBody, branchOption, branchesToFetch, draftedRuleBody, fallbackBaseline, fetchModeFor, gateLinkFrom, gatePath, groupFindings,
-  inferredBy, needsGitSource, outcomeView, replacementReady, shouldPoll, withSuggestion,
+  inferredBy, needsGitSource, outcomeView, progressRows, replacementReady, shouldPoll, withSuggestion,
   type BoundaryRule, type BoundarySuggestion, type BranchList, type DraftedRule, type Gate, type GateFinding,
 } from '../../utils/releaseGate';
 
@@ -37,6 +37,7 @@ const fetchMode = computed(() => fetchModeFor(scope.revision.value));
 const pickedRevision = computed(() => (scope.revision.value === 'latest' ? null : scope.resolvedRevision.value));
 const pendingReplace = ref<{ projectId: string; revisionId: string; label: string } | null>(null);
 const askToFetch = computed(() => gate.value?.reason === 'branch_not_indexed' && !pendingReplace.value);
+const progress = computed(() => (gate.value ? progressRows(gate.value) : []));
 const gitSourceLink = computed(() => `/?tab=files&panel=git-source&project=${encodeURIComponent(props.projectId)}`);
 async function loadBranches() {
   branches.value = null;
@@ -308,6 +309,20 @@ async function recordBaseline() {
         </div>
         <p class="mt-1 text-sm">{{ view.detail }}</p>
         <p v-if="gate.message && gate.outcome === 'incomplete'" class="mt-1 text-xs opacity-80">{{ gate.message }}</p>
+        <ul v-if="progress.length" class="mt-3 space-y-2" aria-label="Progress">
+          <li v-for="row in progress" :key="row.key" class="text-xs">
+            <div class="flex flex-wrap justify-between gap-x-3 opacity-90">
+              <span class="font-medium">{{ row.label }}</span>
+              <span>{{ row.stage }}<template v-if="!row.indeterminate"> · {{ row.percent }}%</template></span>
+            </div>
+            <div class="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-800" role="progressbar" aria-valuemin="0" aria-valuemax="100"
+                 :aria-valuenow="row.indeterminate ? undefined : row.percent" :aria-label="`${row.label}: ${row.stage}`">
+              <div v-if="row.indeterminate" class="gate-progress-moving h-full w-1/3 rounded-full bg-indigo-400"></div>
+              <div v-else class="h-full rounded-full bg-indigo-400 transition-[width] duration-700" :style="{ width: `${row.percent}%` }"></div>
+            </div>
+          </li>
+          <li class="text-[11px] opacity-70">Refreshes every few seconds. Indexing a revision can take several minutes.</li>
+        </ul>
         <div v-if="askToFetch" class="mt-3 rounded-lg border border-amber-400/40 bg-slate-950/40 p-3 text-sm text-slate-200" role="group" aria-label="Fetch the branch">
           <p>Do you need a new revision or replace it with the updated version from the Git source?</p>
           <p v-if="pickedRevision" class="mt-1 text-xs text-slate-400">The picker is on revision {{ (pickedRevision.commit_sha || pickedRevision.revision_id).slice(0, 12) }}, not the latest.</p>
@@ -440,3 +455,9 @@ async function recordBaseline() {
     </details>
   </section>
 </template>
+
+<style scoped>
+@keyframes gate-progress-move { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
+.gate-progress-moving { animation: gate-progress-move 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .gate-progress-moving { animation: none; width: 100%; opacity: 0.5; } }
+</style>

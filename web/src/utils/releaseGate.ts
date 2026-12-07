@@ -36,6 +36,9 @@ export type Gate = {
   remote_note?: string;
   /** False when a named branch is unknown and the project has no Git source to fetch it from. */
   git_source?: boolean;
+  /** While `branch_indexing`: each pending head's index stage and percent (release-gate-branch-input clause 20). */
+  indexing?: Array<{ side: 'candidate' | 'baseline'; branch: string; commit_sha: string; state: string; stage: string;
+    percent: number; detail: string | null }>;
   findings: GateFinding[]; checks: GateCheck[]; acceptances: Acceptance[]; deployed_commits?: string[];
   suggestions?: BoundarySuggestion[]; drafted_rules?: DraftedRule[];
 };
@@ -233,4 +236,24 @@ export function withSuggestion(current: BoundaryRule[], suggestion: BoundarySugg
   const fields = ({ rule_id, from, to, kind, severity, message }: BoundaryRule) => ({ rule_id, from, to, kind, severity, message });
   const rules = current.map(fields);
   return rules.some((rule) => rule.rule_id === suggestion.rule_id) ? rules : [...rules, fields(suggestion)];
+}
+
+export type ProgressRow = { key: string; label: string; stage: string; percent: number; indeterminate: boolean };
+
+/**
+ * Clause 21: what the panel shows while it waits. A head being indexed has a stage and a percent; a head still being
+ * fetched, and the regression check, have no percent, so their bar moves without one.
+ */
+export function progressRows(gate: Pick<Gate, 'outcome' | 'reason' | 'indexing'>): ProgressRow[] {
+  if (gate.outcome !== 'incomplete') return [];
+  if (gate.reason === 'check_running') {
+    return [{ key: 'check', label: 'Regression check', stage: 'Comparing the two revisions', percent: 0, indeterminate: true }];
+  }
+  if (gate.reason !== 'branch_indexing') return [];
+  if (!gate.indexing?.length) return [{ key: 'indexing', label: 'Branch', stage: 'Fetching and indexing', percent: 0, indeterminate: true }];
+  return gate.indexing.map((row) => ({
+    key: row.side, label: `${row.side === 'candidate' ? 'Candidate' : 'Baseline'} ${row.branch}`,
+    stage: row.detail ? `${row.stage} · ${row.detail}` : row.stage,
+    percent: Math.max(0, Math.min(100, Math.round(row.percent))), indeterminate: row.state === 'fetching' || row.percent <= 0,
+  }));
 }

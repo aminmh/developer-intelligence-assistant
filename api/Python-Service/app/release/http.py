@@ -103,6 +103,7 @@ def read_gate(project_id: str, candidate: str | None, environment: str, *, basel
     # (clause 19); a head nobody fetched because the panel asks first is `branch_not_indexed` (clause 14).
     heads = {"candidate": (candidate_branch, candidate_head), "baseline": (baseline_branch, baseline_head)}
     started = {side.strip() for side in (fetching or "").split(",") if side.strip()}
+    indexing, unfetched = [], []
     for side, (branch, head) in heads.items():
         if branch and head:
             validate_commit(project_id, head)
@@ -110,9 +111,18 @@ def read_gate(project_id: str, candidate: str | None, environment: str, *, basel
             if state == "ready":
                 continue
             if side in started or state not in (None, "awaiting_source", "failed"):
-                return _branch_indexing(project_id, environment, side, branch, head)
-            return _branch_pending(project_id, environment, side, branch, head, "branch_not_indexed",
-                                   f"The head of {branch} ({head[:12]}) is not indexed yet.")
+                indexing.append((side, branch, head))
+            else:
+                unfetched.append((side, branch, head))
+    if unfetched:  # a decision is needed before anything else (clause 15)
+        side, branch, head = unfetched[0]
+        return _branch_pending(project_id, environment, side, branch, head, "branch_not_indexed",
+                               f"The head of {branch} ({head[:12]}) is not indexed yet.")
+    if indexing:
+        side, branch, head = indexing[0]
+        gate = _branch_indexing(project_id, environment, side, branch, head)
+        gate["indexing"] = [_index_progress(registry, project_id, *pending) for pending in indexing]  # clause 20
+        return gate
     no_source = git_source == "none"
     if candidate_branch:
         resolved = newest_on_branch(registry, project_id, candidate_branch, required=False)
@@ -148,6 +158,18 @@ def _branch_unknown(project_id: str, environment: str, side: str, branch: str, n
             "candidate": unresolved if side == "candidate" else None,
             "baseline": {**unresolved, "source": "branch"} if side == "baseline" else None, "links": {},
             **({"git_source": False} if no_source else {})}
+
+
+def _index_progress(registry: Any, project_id: str, side: str, branch: str, head: str) -> dict[str, Any]:
+    """Clause 20: where a pending head is. Before the fetched commit is registered there is no index job yet."""
+    progress = registry.index_progress(project_id, head) if hasattr(registry, "index_progress") else {}
+    state = progress.get("state")
+    if state in (None, "missing", "awaiting_source"):
+        return {"side": side, "branch": branch, "commit_sha": head, "state": "fetching",
+                "stage": "Fetching from the Git source", "percent": 0, "detail": None}
+    return {"side": side, "branch": branch, "commit_sha": head, "state": state,
+            "stage": progress.get("stage") or "Queued", "percent": int(progress.get("percent") or 0),
+            "detail": progress.get("detail")}
 
 
 def _branch_indexing(project_id: str, environment: str, side: str, branch: str, head: str) -> dict[str, Any]:

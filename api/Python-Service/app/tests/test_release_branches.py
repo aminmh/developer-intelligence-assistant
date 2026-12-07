@@ -332,3 +332,33 @@ def test_fetch_mode_ask_reports_a_fetch_in_flight(tmp_path, monkeypatch):
     assert client.post("/telemetry/git/projects/pizza/branch-head", headers=headers, json={"branch": "feature/x"}).json()["state"] == "fetching"
     asked = client.post("/telemetry/git/projects/pizza/branch-head", headers=headers, json={"branch": "feature/x", "fetch": False})
     assert asked.json()["state"] == "fetching"
+
+
+# --- index progress (T10) ------------------------------------------------------------------------------
+
+F = "f" * 40
+
+
+def test_progress_of_every_pending_head_is_in_the_answer(head_client):
+    """Clause 20: `branch_indexing` lists each pending head with its stage and percent; a head still being fetched
+    has no index job yet and says so."""
+    (client, _, _), registry = head_client
+    registry.states = {E: "indexing"}
+    registry.index_progress = lambda project_id, sha: (
+        {"state": "indexing", "stage": "Language servers (the slowest step)", "percent": 12, "detail": None} if sha == E
+        else {"state": "missing", "stage": None, "percent": 0, "detail": None})
+    gate = _gate(client, candidate_branch="feature/x", candidate_head=E, baseline_branch="main", baseline_head=F,
+                 fetching="baseline").json()
+    assert gate["reason"] == "branch_indexing"
+    assert gate["indexing"] == [
+        {"side": "candidate", "branch": "feature/x", "commit_sha": E, "state": "indexing",
+         "stage": "Language servers (the slowest step)", "percent": 12, "detail": None},
+        {"side": "baseline", "branch": "main", "commit_sha": F, "state": "fetching",
+         "stage": "Fetching from the Git source", "percent": 0, "detail": None}]
+
+
+def test_progress_is_absent_once_nothing_is_pending(head_client):
+    (client, _, _), registry = head_client
+    registry.index_progress = lambda *a: {"state": "ready", "stage": "Indexed", "percent": 100, "detail": None}
+    gate = _gate(client, candidate_branch="feature/x", candidate_head=SHA_CANDIDATE).json()
+    assert "indexing" not in gate

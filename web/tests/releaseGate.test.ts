@@ -162,3 +162,21 @@ test('asks or fetches by picker state', async () => {
   assert.match(view({ outcome: 'incomplete', reason: 'branch_not_indexed' }).detail, /not indexed/i);
   assert.doesNotMatch(view({ outcome: 'incomplete', reason: 'branch_unknown' }).detail, /repository does not have/);
 });
+
+test('shows progress while waiting for indexing or the comparison', async () => {
+  const { progressRows } = await import('../src/utils/releaseGate');
+  const indexing = { outcome: 'incomplete', reason: 'branch_indexing', indexing: [
+    { side: 'candidate', branch: 'release.5.6.1', commit_sha: 'e'.repeat(40), state: 'indexing',
+      stage: 'Language servers (the slowest step)', percent: 12, detail: null },
+    { side: 'baseline', branch: 'main', commit_sha: 'f'.repeat(40), state: 'fetching', stage: 'Fetching from the Git source', percent: 0, detail: null },
+  ] } as any;
+  assert.deepEqual(progressRows(indexing), [
+    { key: 'candidate', label: 'Candidate release.5.6.1', stage: 'Language servers (the slowest step)', percent: 12, indeterminate: false },
+    { key: 'baseline', label: 'Baseline main', stage: 'Fetching from the Git source', percent: 0, indeterminate: true },
+  ]);
+  assert.deepEqual(progressRows({ outcome: 'incomplete', reason: 'check_running' } as any),
+    [{ key: 'check', label: 'Regression check', stage: 'Comparing the two revisions', percent: 0, indeterminate: true }]);
+  assert.deepEqual(progressRows({ outcome: 'incomplete', reason: 'branch_indexing' } as any),
+    [{ key: 'indexing', label: 'Branch', stage: 'Fetching and indexing', percent: 0, indeterminate: true }], 'an older API without progress still shows a bar');
+  assert.deepEqual(progressRows({ outcome: 'pass', reason: 'no_blocking_findings' } as any), []);
+});
