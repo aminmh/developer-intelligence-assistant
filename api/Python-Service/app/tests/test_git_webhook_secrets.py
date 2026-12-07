@@ -91,3 +91,71 @@ def test_verified_deliveries_are_recorded(registry):
 def test_unknown_sources_cannot_get_a_secret(registry):
     with pytest.raises(LookupError):
         generate_secret(registry, "user-1", "nowhere")
+
+
+# --- routes (T2) ---------------------------------------------------------------------------------------
+
+@pytest.fixture
+def client(registry, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from telemetry import git_source, http
+
+    monkeypatch.setenv("RAG_CALLBACK_SECRET", "s" * 40)
+    monkeypatch.setattr(http, "get_registry", lambda: registry)
+    original = git_source.GitSourceService
+    monkeypatch.setattr(git_source, "GitSourceService", lambda *a, **k: original(registry, sources=object()))
+    app = FastAPI()
+    app.include_router(http.git_router)
+    return TestClient(app)
+
+
+INTERNAL = {"x-internal-secret": "s" * 40}
+USER = {**INTERNAL, "x-user-id": "user-1"}
+
+
+def test_secret_routes_return_the_secret_once(client, registry):
+    """Clause 3: the generate route returns the plaintext; nothing afterwards does."""
+    assert client.post("/telemetry/git/projects/shop/webhook-secret", headers=INTERNAL).status_code == 401
+    created = client.post("/telemetry/git/projects/shop/webhook-secret", headers=USER)
+    assert created.status_code == 200
+    body = created.json()
+    assert body["provider"] == "gitlab" and len(body["secret"]) >= 32 and body["set_at"]
+
+    status = client.get("/telemetry/git/projects/shop", headers=USER)
+    assert status.json()["source"]["webhook_secret_set_at"] and body["secret"] not in status.text
+    assert "webhook_secret_sha256" not in status.text
+    assert client.post("/telemetry/git/projects/nowhere/webhook-secret", headers=USER).status_code == 404
+
+
+def test_webhook_target_routes_carry_the_verification_material(client, registry):
+    """Clauses 5-7: the internal lookup gives the hash (GitLab) or the secret (GitHub), or nothing to fall back."""
+    plain = client.get(f"/telemetry/git/webhook-target?repository={GITLAB}", headers=INTERNAL).json()
+    assert "secret_sha256" not in plain and "secret" not in plain
+
+    gitlab = client.post("/telemetry/git/projects/shop/webhook-secret", headers=USER).json()["secret"]
+    target = client.get(f"/telemetry/git/webhook-target?repository={GITLAB}", headers=INTERNAL).json()
+    assert target["provider"] == "gitlab"
+    assert target["secret_sha256"] == hashlib.sha256(gitlab.encode()).hexdigest()
+
+    github = client.post("/telemetry/git/projects/blog/webhook-secret", headers=USER).json()["secret"]
+    target = client.get("/telemetry/git/webhook-target?repository=acme%2Fshop", headers=INTERNAL).json()
+    assert (target["provider"], target["secret"]) == ("github", github)
+
+
+def test_verified_delivery_routes_stamp_the_source(client, registry):
+    """Clause 8: the web server reports a verified delivery by repository."""
+    assert client.post("/telemetry/git/webhook-verified", json={"repository": GITLAB}).status_code == 401
+    assert client.post("/telemetry/git/webhook-verified", headers=INTERNAL, json={"repository": GITLAB}).status_code == 204
+    assert registry.get_git_source("user-1", "shop")["webhook_verified_at"]
+
+
+def test_webhook_target_routes_find_gitlab_sources_by_web_url(client, registry):
+    """GitLab webhooks name the project by its web URL; the lookup resolves it to the stored key."""
+    found = client.get("/telemetry/git/webhook-target?repository=https%3A%2F%2Fgitlab.example.com%2Fteam%2Fshop",
+                       headers=INTERNAL)
+    assert found.status_code == 200 and found.json()["project_id"] == "shop"
+    missing = client.get("/telemetry/git/webhook-target?repository=https%3A%2F%2Fgitlab.example.com%2Fteam%2Fother",
+                         headers=INTERNAL)
+    assert missing.status_code == 404

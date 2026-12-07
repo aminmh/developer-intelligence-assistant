@@ -6,7 +6,7 @@ import json
 import os
 import re
 
-from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi import APIRouter, Body, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -160,9 +160,43 @@ def git_webhook_target(repository: str, request: Request) -> dict:
         raise HTTPException(422, "Invalid repository identity") from exc
     if source is None:
         raise HTTPException(404, "No configured project uses this repository.")
+    from telemetry.webhook_secrets import provider_for, verification_material
+    # The source's own secret material, when it has one (git-source-handshake clauses 5-7); without it the
+    # web server verifies with the provider's environment secret. Internal callers only.
+    material = verification_material(source, get_registry().root) or {"provider": provider_for(source)}
     return {"project_id": source["project_id"], "user_id": source["user_id"],
             "repository": source["repository"], "branch": source["branch"],
-            "credential_id": source["credential_id"]}
+            "credential_id": source["credential_id"], **material}
+
+
+@git_router.post("/projects/{project_id}/webhook-secret")
+def generate_webhook_secret(project_id: str, request: Request) -> dict:
+    """A new webhook secret for the caller's source of this project, returned this once (clauses 1-4)."""
+    from telemetry.webhook_secrets import WebhookSecretUnavailable, generate_secret, provider_for
+    user_id = _git_user(request)
+    registry = get_registry()
+    try:
+        secret = generate_secret(registry, user_id, project_id)
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid project identity") from exc
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except WebhookSecretUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    source = registry.get_git_source(user_id, project_id)
+    return {"secret": secret, "provider": provider_for(source), "set_at": source["webhook_secret_set_at"]}
+
+
+@git_router.post("/webhook-verified", status_code=204, response_class=Response)
+async def webhook_verified(request: Request) -> Response:
+    """The web server verified a webhook for this repository (clause 8)."""
+    authorize_internal(request)
+    payload = await _read_git_source_json(request)
+    repository = payload.get("repository")
+    if not isinstance(repository, str) or not repository or len(repository) > 512:
+        raise HTTPException(422, "Invalid repository identity")
+    get_registry().mark_webhook_verified(repository)
+    return Response(status_code=204)
 
 
 @runtime_router.get("/projects")

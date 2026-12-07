@@ -22,6 +22,7 @@ from telemetry.registry import SnapshotRegistry, default_registry
 from telemetry.source import SourceService
 
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}\Z")
+STORED_KEY = re.compile(r"[a-z0-9.-]{1,253}(/[a-z0-9_.-]{1,100}){2,10}\Z")  # host/group/.../name
 BRANCH = re.compile(r"[A-Za-z0-9_./-]{1,200}\Z")
 MAX_GIT_ARCHIVE_BYTES = 64 * 1024 * 1024
 HOST = re.compile(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\Z")
@@ -428,14 +429,27 @@ class GitSourceService:
                 source["error_code"] = indexed.get("error_code") or "snapshot_indexing_failed"
         return {key: source.get(key) for key in (
             "project_id", "repository", "branch", "status", "last_commit_sha",
-            "last_revision_id", "error_code", "updated_at", "credential_id", "remote_url")}
+            "last_revision_id", "error_code", "updated_at", "credential_id", "remote_url",
+            "webhook_secret_set_at", "webhook_verified_at")}
 
     def inspect(self, repository: object, token: str | None = None) -> dict[str, Any]:
         return self.inspector(str(repository), token)
 
     def source_for_repository(self, repository: object) -> dict[str, Any] | None:
-        repo = validate_repository(repository)
-        return self.registry.git_source_for_repository(repo)
+        """The source for a webhook's repository: a URL (GitLab's ``web_url``), ``owner/name`` or a stored key.
+
+        Sources are stored under ``Remote.identity`` (``owner/name`` on github.com, ``host/path`` elsewhere), so a
+        URL is resolved through the same parser that stored it.
+        """
+        if not isinstance(repository, str) or not repository.strip() or len(repository) > 500:
+            raise ValueError("Invalid repository identity")
+        try:
+            key = parse_remote(repository).identity
+        except ValueError:
+            key = repository.strip().lower()  # already a stored host/path key
+            if not STORED_KEY.fullmatch(key):
+                raise ValueError("Invalid repository identity") from None
+        return self.registry.git_source_for_repository(key)
 
     def _store_history(self, project_id: str, commit_sha: str, history: bytes | None) -> bool:
         """Keep the history artifact next to the source archive; a failure only skips the history scan."""
