@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { GitBranch, LoaderCircle, RefreshCw, Save, ShieldCheck, Unplug, KeyRound, Download, Cpu, CircleAlert, Search } from 'lucide-vue-next';
+import { GitBranch, LoaderCircle, RefreshCw, Save, ShieldCheck, Unplug, KeyRound, Download, Cpu, CircleAlert, Search, Webhook, Copy } from 'lucide-vue-next';
 import { makeRequest } from '../../ui/makeRequest';
 import { toastMessage } from '../../composables/useToasts';
 
-type Source = { project_id: string; repository: string; remote_url?: string | null; branch: string; status: string; last_commit_sha?: string | null; last_revision_id?: string | null; error_code?: string | null; credential_id: string };
+type Source = { project_id: string; repository: string; remote_url?: string | null; branch: string; status: string; last_commit_sha?: string | null; last_revision_id?: string | null; error_code?: string | null; credential_id: string;
+  webhook_secret_set_at?: string | null; webhook_verified_at?: string | null };
+// A secret generated in this tab, shown once (git-source-handshake clauses 1-4); a reload shows only that one is set.
+type WebhookSetup = { secret: string; provider: 'gitlab' | 'github'; set_at: string; webhook_url: string; events: string[] };
 type BranchInfo = { name: string; commit: string; is_default: boolean };
 type RemoteSummary = { repository: string; host: string; name: string; transport: 'https' | 'ssh'; url: string; default_branch: string | null;
   branch_count: number; tag_count: number; head_commit: string | null; branches: BranchInfo[]; truncated: boolean };
@@ -24,6 +27,7 @@ const isSsh = computed(() => /^(ssh:\/\/|[\w.-]+@[\w.-]+:(?!\/\/))/.test(reposit
 const inspectionCurrent = computed(() => summary.value !== null && inspectedUrl.value === repository.value.trim());
 const selectedCommit = computed(() => summary.value?.branches.find((item) => item.name === branch.value)?.commit || '');
 const busy = ref(false);
+const webhook = ref<WebhookSetup | null>(null);
 const message = toastMessage('success');
 const error = toastMessage('error');
 const emit = defineEmits<{ revisionReady: [projectId: string, revisionId: string] }>();
@@ -55,6 +59,7 @@ watch(() => props.defaultProjectId, async (value) => {
   if (next === projectId.value) return;
   projectId.value = next;
   source.value = null;
+  webhook.value = null;
   repository.value = '';
   branch.value = 'main';
   token.value = '';
@@ -83,7 +88,7 @@ const fetchRepository = async () => {
 // Typing another project ID drops the previous project's source and loads the new one's, if it has any.
 const projectChanged = async () => {
   projectId.value = projectId.value.trim();
-  source.value = null; credentialSaved.value = false; message.value = ''; error.value = '';
+  source.value = null; webhook.value = null; credentialSaved.value = false; message.value = ''; error.value = '';
   if (projectId.value) await loadSource().catch((cause: any) => { error.value = cause?.message || 'Git source operation failed.'; });
 };
 const saveSource = async () => {
@@ -116,6 +121,22 @@ const removeToken = async () => {
     credentialSaved.value = false; message.value = 'Saved GitHub token removed.';
   } catch (cause: any) { error.value = cause?.message || 'GitHub token could not be removed.'; }
   finally { busy.value = false; }
+};
+const generateWebhookSecret = async () => {
+  if (!source.value) return;
+  if (source.value.webhook_secret_set_at && !window.confirm(
+    'Replace the webhook secret? The provider\'s webhook stops verifying until you enter the new secret there.')) return;
+  busy.value = true; error.value = ''; message.value = '';
+  try {
+    webhook.value = await request(`${sourceUrl()}/webhook-secret`, { method: 'POST' });
+    source.value = { ...source.value, webhook_secret_set_at: webhook.value!.set_at, webhook_verified_at: null };
+    message.value = 'Webhook secret set. Copy it now: it is not shown again.';
+  } catch (cause: any) { error.value = cause?.message || 'The webhook secret could not be set.'; }
+  finally { busy.value = false; }
+};
+const copy = async (text: string, what: string) => {
+  try { await navigator.clipboard.writeText(text); message.value = `${what} copied.`; }
+  catch { error.value = `Copy failed; select the ${what.toLowerCase()} and copy it by hand.`; }
 };
 const synchronize = async () => {
   if (!source.value) return;
@@ -191,6 +212,26 @@ const synchronize = async () => {
         <p class="kb-lead">Fetch a repository URL, pick a branch and save it to start. You can then fetch its latest commit whenever you like.</p>
       </template>
 
+      <div v-if="source" class="git-webhook" aria-labelledby="git-webhook-heading">
+        <h3 id="git-webhook-heading" class="kb-panel-title kb-panel-title-sm"><Webhook aria-hidden="true" />Webhook</h3>
+        <p class="kb-project-meta">
+          <template v-if="source.webhook_secret_set_at">Secret set {{ source.webhook_secret_set_at }}</template>
+          <template v-else>No secret for this source yet; the server-wide secret applies, if one is configured.</template>
+          <template v-if="source.webhook_verified_at"> · last verified delivery {{ source.webhook_verified_at }}</template>
+        </p>
+        <template v-if="webhook">
+          <p class="kb-rev-note" data-tone="warn"><CircleAlert aria-hidden="true" />Copy the secret now. It is not shown again.</p>
+          <label class="kb-field">URL
+            <span class="kb-inline"><input :value="webhook.webhook_url" readonly class="kb-input" /><button type="button" class="kb-btn" @click="copy(webhook.webhook_url, 'URL')"><Copy aria-hidden="true" />Copy</button></span>
+          </label>
+          <label class="kb-field">Secret token
+            <span class="kb-inline"><input :value="webhook.secret" readonly class="kb-input git-secret" spellcheck="false" /><button type="button" class="kb-btn" @click="copy(webhook.secret, 'Secret')"><Copy aria-hidden="true" />Copy</button></span>
+          </label>
+          <p class="kb-note">Turn on: {{ webhook.events.join(', ') }}<template v-if="webhook.provider === 'github'">, with content type <code>application/json</code></template>.</p>
+        </template>
+        <button type="button" :disabled="busy" class="kb-btn kb-btn-wide" @click="generateWebhookSecret"><KeyRound aria-hidden="true" />{{ source.webhook_secret_set_at ? 'Regenerate secret' : 'Generate secret' }}</button>
+      </div>
+
       <div class="kb-steps">
         <div class="kb-step"><b><Download aria-hidden="true" />1 · Fetch</b>The branch head becomes a new revision.</div>
         <div class="kb-step"><b><Cpu aria-hidden="true" />2 · Index</b>It's queued for indexing automatically.</div>
@@ -208,5 +249,7 @@ const synchronize = async () => {
 .kb-hint svg { width: 0.875rem; height: 0.875rem; flex: none; }
 .kb-status { margin: 0.25rem 0 1rem; }
 .git-branch { margin-bottom: 1rem; }
+.git-webhook { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--shell-line); }
+.git-secret { font-family: var(--font-mono, ui-monospace, monospace); }
 .git-actions { margin-top: 0.25rem; padding-top: 1rem; border-top: 1px solid var(--shell-line); }
 </style>

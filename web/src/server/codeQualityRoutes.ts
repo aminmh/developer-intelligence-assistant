@@ -151,6 +151,30 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'Git source settings could not be saved.' }); }
   });
 
+  // A new webhook secret for the project's Git source, shown this once with the address and events to enter at the
+  // provider (git-source-handshake clauses 1-4). Replacing a secret breaks the provider's webhook until it is
+  // updated, so it is an operator action; the answer is never cached.
+  const WEBHOOK_PATHS: Record<string, string> = { gitlab: '/api/git/gitlab/webhook', github: '/api/code-quality/github/webhook' };
+  const WEBHOOK_EVENTS: Record<string, string[]> = {
+    gitlab: ['Push events', 'Deployment events'], github: ['push', 'deployment_status'] };
+  app.post('/api/code-quality/projects/:projectId/git-source/webhook-secret', async (req, res) => {
+    try {
+      const user = allowed(res, req.params.projectId); if (!user) return;
+      if (dependencies.canOperateProject && !dependencies.canOperateProject(user, req.params.projectId)) {
+        return res.status(403).json({ detail: 'Operator access is required to set the webhook secret.' });
+      }
+      const upstream = await forward(`/telemetry/git/projects/${encodeURIComponent(req.params.projectId)}/webhook-secret`, user,
+        { method: 'POST' });
+      const result = await upstream.json().catch(() => ({})) as any;
+      res.setHeader('Cache-Control', 'no-store');
+      if (!upstream.ok) return res.status(upstream.status).json({ detail: result.detail || 'The webhook secret could not be set.' });
+      const base = (process.env.GIT_WEBHOOK_PUBLIC_URL || dependencies.webOrigin).replace(/\/+$/, '');
+      const provider = result.provider === 'github' ? 'github' : 'gitlab';
+      return res.status(200).json({ secret: result.secret, provider, set_at: result.set_at,
+        webhook_url: `${base}${WEBHOOK_PATHS[provider]}`, events: WEBHOOK_EVENTS[provider] });
+    } catch { return res.status(502).json({ detail: 'The webhook secret could not be set.' }); }
+  });
+
   // List a repository's branches (HTTPS or SSH URL) before saving it. A token typed here is used once for the
   // request and never stored; the saved credential is not reused, so it cannot be sent to a host the user just typed.
   app.post('/api/code-quality/projects/:projectId/git-source/inspect', async (req, res) => {
