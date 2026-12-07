@@ -215,3 +215,18 @@ def test_remote_head_route_reports_state_and_starts_one_fetch(tmp_path, monkeypa
     down = client.post("/telemetry/git/projects/pizza/branch-head", headers=headers, json={"branch": "main"}).json()
     assert down["state"] == "unreachable" and "rejected" in down["reason"]
     assert original is not None
+
+
+def test_gate_by_branch_status_stays_on_commits(branch_client, tmp_path):
+    """Clause 7: a read by branch queues no status of its own; statuses stay on commits, queued at indexing against
+    the environment's baseline, and every link the read returns names the resolved commit."""
+    from release import http
+
+    client, _, _ = branch_client
+    releases = http._release_store()
+    gate = _gate(client, candidate_branch="feature/x", baseline_branch="main").json()
+    assert releases.pending_statuses() == []
+    assert all(SHA_CANDIDATE in link and "feature" not in link for link in [gate["links"]["panel"],
+               *(finding.get("link", "") or SHA_CANDIDATE for finding in gate.get("findings") or [])])
+    with pytest.raises(ValueError):
+        releases.queue_status("pizza", "production", "feature/x")  # the queue itself only takes commits
