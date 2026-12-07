@@ -240,3 +240,58 @@ test('registers one webhook per source: GitHub hooks use JSON delivery and the p
     assert.equal(h.calls.find((call) => call.url.endsWith('/webhook-secret'))!.body.secret, created.body.config.secret);
   } finally { h.restore(); }
 });
+
+// --- test delivery (T9) -------------------------------------------------------------------------------
+
+const sqlNow = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
+
+function deliveryApi(options: { arrives: boolean; verifiedAt?: string | null }) {
+  let verifiedAt: string | null = options.verifiedAt ?? null;
+  const base = gitlabApi({ hooks: [{ id: 7, url: HOOK_URL }] });
+  return (url: string, init: RequestInit): Response | undefined => {
+    if (url.endsWith('/telemetry/git/projects/shop')) return json({ source: { ...SOURCE, webhook_verified_at: verifiedAt } });
+    if (url === `${GL_PROJECT}/hooks/7/test/push_events` && init.method === 'POST') {
+      // GitLab sends the event; the webhook route records it a moment later.
+      if (options.arrives) setTimeout(() => { verifiedAt = sqlNow(); }, 30);
+      return json({ message: '201 Created' }, 201);
+    }
+    return base(url, init);
+  };
+}
+const HANDSHAKE = 'POST /api/code-quality/projects/:projectId/git-source/handshake';
+
+test('waits for the test delivery and passes when it arrives', async () => {
+  const h = routeHarness(deliveryApi({ arrives: true }));
+  try {
+    const result = await h.run(HANDSHAKE, { params: { projectId: 'shop' } });
+    assert.equal(result.statusCode, 200, JSON.stringify(result.body));
+    assert.deepEqual(result.body.steps.map((item: any) => item.state), ['passed', 'passed', 'passed', 'passed']);
+    assert.ok(h.calls.some((call) => call.method === 'POST' && call.url === `${GL_PROJECT}/hooks/7/test/push_events`));
+  } finally { h.restore(); }
+});
+
+test('waits for the test delivery and fails with the address when nothing arrives in time', async () => {
+  const h = routeHarness(deliveryApi({ arrives: false }));
+  try {
+    const result = await h.run(HANDSHAKE, { params: { projectId: 'shop' } });
+    const delivery = result.body.steps.find((item: any) => item.name === 'delivery');
+    assert.equal(delivery.state, 'failed');
+    assert.ok(delivery.reason.includes(HOOK_URL), 'the reason names the address the provider could not reach');
+  } finally { h.restore(); }
+});
+
+test('waits for the test delivery only on request: reading the handshake reports the last delivery', async () => {
+  const never = routeHarness(deliveryApi({ arrives: false }));
+  try {
+    const read = await never.run('GET /api/code-quality/projects/:projectId/git-source/handshake', { params: { projectId: 'shop' } });
+    assert.equal(read.body.steps.find((item: any) => item.name === 'delivery').state, 'unknown');
+    assert.ok(!never.calls.some((call) => call.url.includes('/test/push_events')), 'reading never asks for a delivery');
+  } finally { never.restore(); }
+  const seen = routeHarness(deliveryApi({ arrives: false, verifiedAt: '2026-12-07 09:00:00' }));
+  try {
+    const read = await seen.run('GET /api/code-quality/projects/:projectId/git-source/handshake', { params: { projectId: 'shop' } });
+    const delivery = read.body.steps.find((item: any) => item.name === 'delivery');
+    assert.equal(delivery.state, 'passed');
+    assert.match(delivery.reason, /2026-12-07 09:00:00/);
+  } finally { seen.restore(); }
+});

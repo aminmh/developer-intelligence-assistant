@@ -3,7 +3,8 @@ import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { RAGService } from './rag';
 import { deployEventFromGitHub, forwardDeployEvent } from './releaseStatusPublisher';
 import { CHECKIN_WEBHOOK_EVENTS, mapWebhookEvent } from './githubCheckins';
-import { checkAccess, findHook, providerTarget, registerHook, step, WEBHOOK_EVENTS, type Step } from './gitHandshake';
+import { checkAccess, findHook, providerTarget, registerHook, registryNow, requestTestDelivery, step, waitForDelivery, WEBHOOK_EVENTS,
+  type Step } from './gitHandshake';
 
 type AuthUser = { sub: string; email?: string; name?: string } | null;
 
@@ -228,7 +229,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     return { source, target, token: await savedGitToken(projectId, source.credential_id),
       webhookUrl: `${(await webhookAddress()).url}${WEBHOOK_PATHS[target.provider]}` };
   };
-  const runHandshake = async (projectId: string, user: AuthUser): Promise<HandshakeResult | { error: number; detail: string }> => {
+  const runHandshake = async (projectId: string, user: AuthUser, deliver = false): Promise<HandshakeResult | { error: number; detail: string }> => {
     const context = await handshakeContext(projectId, user);
     if ('error' in context) return context;
     const { source, target, token, webhookUrl } = context;
@@ -244,8 +245,9 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     }
     const manual = { webhook_url: webhookUrl, events: WEBHOOK_EVENTS[target.provider] };
     let webhook: Step;
+    let hook: { id: string } | null = null;
     if (access.canManageHooks) {
-      const hook = await findHook(target, token, webhookUrl, fetch).catch(() => null);
+      hook = await findHook(target, token, webhookUrl, fetch).catch(() => null);
       webhook = hook ? step('webhook', 'passed', `A webhook for ${webhookUrl} exists.`)
         : step('webhook', 'failed', `No webhook points at ${webhookUrl}.`, 'Register the webhook from this tab.');
     } else if (source.webhook_verified_at) {
@@ -256,8 +258,41 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
         'Add the webhook by hand with the address and events shown, and the secret from Generate secret.');
     }
     return { ...base, can_manage_webhooks: access.canManageHooks, ...(access.canManageHooks ? {} : { manual }),
-      steps: [...access.steps, webhook, step('delivery', 'unknown')] };
+      steps: [...access.steps, webhook, await deliveryStep(projectId, user, context, hook, token, deliver)] };
   };
+  // Clause 14 and F4: on request, have the provider send a test event and wait for the webhook route to record it;
+  // otherwise report the last verified delivery.
+  const deliveryStep = async (projectId: string, user: AuthUser, context: HandshakeContext, hook: { id: string } | null,
+    token: string, deliver: boolean): Promise<Step> => {
+    const last = context.source.webhook_verified_at as string | null;
+    if (!deliver || !hook) {
+      if (last) return step('delivery', 'passed', `Last verified delivery: ${last} UTC.`);
+      return step('delivery', 'unknown', 'No verified delivery yet.',
+        hook ? 'Run the handshake to send a test delivery.' : 'Push to the branch once the webhook exists; the delivery is recorded here.');
+    }
+    const since = registryNow();
+    const requested = await requestTestDelivery(context.target, token, hook.id, fetch);
+    if (requested.ok === false) return step('delivery', 'failed', requested.reason, 'Check the webhook in the provider settings.');
+    const readVerifiedAt = async () => {
+      const response = await forward(`/telemetry/git/projects/${encodeURIComponent(projectId)}`, user);
+      return ((await response.json().catch(() => ({})) as any).source?.webhook_verified_at as string | null) ?? null;
+    };
+    const timeout = dependencies.handshakeDeliveryTimeoutMs ?? 30_000;
+    const arrived = await waitForDelivery(readVerifiedAt, since, timeout, dependencies.handshakePollMs ?? 1_000);
+    return arrived ? step('delivery', 'passed', `The test delivery arrived and was verified at ${arrived} UTC.`)
+      : step('delivery', 'failed', `No verified delivery arrived within ${Math.round(timeout / 1000)} seconds at ${context.webhookUrl}.`,
+        'Make sure the provider can reach that address, or change the webhook address; then run the handshake again.');
+  };
+  app.post('/api/code-quality/projects/:projectId/git-source/handshake', async (req, res) => {
+    try {
+      const user = allowed(res, req.params.projectId); if (!user) return;
+      if (dependencies.canOperateProject && !dependencies.canOperateProject(user, req.params.projectId)) {
+        return res.status(403).json({ detail: 'Operator access is required to send a test delivery.' });
+      }
+      const result = await runHandshake(req.params.projectId, user, true);
+      return 'error' in result ? res.status(result.error).json({ detail: result.detail }) : res.json(result);
+    } catch { return res.status(502).json({ detail: 'The handshake could not run.' }); }
+  });
   // Clauses 11-12, F3: register or update the source's webhook with a fresh secret. The secret is kept only after the
   // provider accepted it, so a refusal leaves the source exactly as it was; it is never sent to the browser.
   app.post('/api/code-quality/projects/:projectId/git-source/handshake/register', async (req, res) => {
@@ -283,7 +318,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
       if (!stored.ok) {
         return res.status(502).json({ detail: 'The webhook was registered, but its secret could not be saved. Register it again.' });
       }
-      const result = await runHandshake(req.params.projectId, user);
+      const result = await runHandshake(req.params.projectId, user, true);
       return 'error' in result ? res.status(result.error).json({ detail: result.detail }) : res.json(result);
     } catch { return res.status(502).json({ detail: 'The webhook could not be registered.' }); }
   });

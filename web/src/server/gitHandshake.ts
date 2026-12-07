@@ -149,3 +149,32 @@ export async function registerHook(target: ProviderTarget, token: string, webhoo
     return { ok: false, reason: `${NAME[target.provider]} could not be reached to register the webhook.` };
   }
 }
+
+/** Clause 14: ask the provider to send a test event to the source's webhook (GitLab push event, GitHub ping). */
+export async function requestTestDelivery(target: ProviderTarget, token: string, hookId: string, fetchFn: Fetch):
+  Promise<{ ok: true } | { ok: false; reason: string }> {
+  const url = target.provider === 'gitlab'
+    ? `${hooksUrl(target)}/${encodeURIComponent(hookId)}/test/push_events` : `${hooksUrl(target)}/${encodeURIComponent(hookId)}/pings`;
+  try {
+    const { response, data } = await call(fetchFn, target, token, url, { method: 'POST' });
+    return response.ok ? { ok: true }
+      : { ok: false, reason: `${NAME[target.provider]} would not send a test delivery: ${providerMessage(data, response.status)}` };
+  } catch {
+    return { ok: false, reason: `${NAME[target.provider]} could not be reached to send a test delivery.` };
+  }
+}
+
+/** The registry's timestamp form (UTC, to the second), so a delivery time compares as text. */
+export const registryNow = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
+
+/** F4: poll until a verified delivery is recorded at or after `since`, or the time runs out. */
+export async function waitForDelivery(readVerifiedAt: () => Promise<string | null>, since: string, timeoutMs: number,
+  pollMs: number): Promise<string | null> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const at = await readVerifiedAt().catch(() => null);
+    if (at && at >= since) return at;
+    if (Date.now() >= deadline) return null;
+    await new Promise((resolve) => setTimeout(resolve, Math.min(pollMs, Math.max(0, deadline - Date.now()))));
+  }
+}
