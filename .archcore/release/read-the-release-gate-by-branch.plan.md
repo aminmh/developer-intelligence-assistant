@@ -94,6 +94,14 @@ Added 2026-12-07 from the user's request (spec clauses 13-18, F5), on `release.1
    - note: `npm run lint`, `vue-tsc` and `npx vite build` pass; not checked in a browser yet
    - proof: `npx tsx --test tests/releaseGate.test.ts` @ 2c9423c
 
+10. [x] T10 Report each pending head's index progress and show it as progress bars in the panel
+
+   - files: @api/Python-Service/app/release/http.py @api/Python-Service/app/tests/test_release_branches.py @web/src/utils/releaseGate.ts @web/src/components/release/ReleaseGate.vue @web/tests/releaseGate.test.ts
+   - covers: release-gate-branch-input#20-21
+   - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_release_branches.py -k progress` passes
+   - note: web `tests/releaseGate.test.ts` "shows progress while waiting" covers clause 21; not checked in a browser during a real index yet
+   - proof: `pytest tests/test_release_branches.py -k progress` @ 5c6a3e4
+
 ## Acceptance Criteria
 
 - `candidate_branch=feature/x&baseline_branch=main` compares the newest indexed commits of both branches and names them.

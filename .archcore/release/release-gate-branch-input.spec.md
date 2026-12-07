@@ -50,6 +50,8 @@ Not covered: deployment baselines (unchanged), working-tree candidates (never ga
 17. WHEN the user chooses to replace and the new candidate revision is ready, the web view MUST remove the picked revision and select latest.
 18. WHEN a named branch is unknown and the project has no Git source, the web view MUST offer to connect a Git source.
 19. WHEN a named head is being fetched or indexed, the gate service MUST return `incomplete` with reason `branch_indexing`.
+20. WHEN the gate answers `branch_indexing`, the gate service MUST list each pending head with its index stage and percent under `indexing`.
+21. WHILE the gate is `branch_indexing` or `check_running`, the web view MUST show a progress bar and refresh it.
 
 ## Constraints & Invariants
 
@@ -77,4 +79,5 @@ Check map: `test_release_branches.py` (1-7, 9, 14, F1-F3), web `tests/releaseGat
 
 - 2026-12-07: the user asked that an unindexed branch be synced from the Git source: automatically when the project picker is on the latest revision, and after asking "Do you need a new revision or replace it with the updated version from the Git source?" when it is on an older one.
 - 2026-12-07: with no Git source, the gate prompts to connect one (user's choice over fetching from a local checkout).
+- 2026-12-07: the user found the wait slow and asked for a loading or progress bar (clauses 20-21); the stage shown also tells where indexing spends its time.
 - 2026-12-07: "replace" removes the picked revision after the new one is ready (user's choice over keeping it). Revisions stay immutable (@.archcore/knowledge-base/sync-creates-new-revisions-and-reuses-unchanged-vectors.adr.md): the new revision is added, then the old one is removed through the existing removal route, which only project administrators may use.
