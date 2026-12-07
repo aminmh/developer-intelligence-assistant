@@ -1,0 +1,116 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Give coding agents project knowledge through MCP — Developer Intelligence Assistant guide"><title>Coding agents (MCP) · Developer Intelligence Assistant</title><link rel="stylesheet" href="style.css"><style>.table-scroll{overflow-x:auto;margin:1rem 0}.table-scroll table{border-collapse:collapse;width:100%;min-width:34rem}.table-scroll th,.table-scroll td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}.table-scroll th{background:var(--soft)}main :not(pre)>code{overflow-wrap:anywhere}pre{overflow-x:auto}</style></head><body><header><p class="eyebrow">User guide</p><h1>Coding agents (MCP)</h1><p class="lede">Let Claude Code, Codex or another MCP client read your project's UI map and API contracts before it changes the code: routes, components, operations with their schemas, conformance, and which front ends call an endpoint.</p><details class="topics"><summary>Topics</summary><nav aria-label="Guide topics"><a href="index.html">Overview</a><a href="architecture.html">Architecture</a><a href="install.html">Install and recovery</a><a href="workflows.html">Index and Chat</a><a href="business-rules.html">Business rule documents</a><a href="frontend-assistant.html">Front-End assistant</a><a href="api-change-alerts.html">API change alerts</a><a href="schema.html">Database schema</a><a href="quality.html">Code Quality</a><a href="regression-tracker.html">Regression tracker</a><a href="release-gate.html">Release gate</a><a href="coding-agents.html">Coding agents (MCP)</a><a href="check-ins.html">Check-ins</a><a href="improvement-plan.html">Check-in improvement plan</a><a href="runtime.html">Runtime telemetry</a><a href="reference.html">Reference and limits</a></nav></details><details class="topics"><summary>On this page</summary><nav aria-label="On this page"><a href="#what">What a coding agent can ask</a><a href="#before">Before you start</a><a href="#step-1-create-a-token">Step 1: Create an IDE token</a><a href="#step-2-connect-the-agent">Step 2: Connect your agent</a><a href="#step-3-check-it-works">Step 3: Check that it works</a><a href="#step-4-ask-before-changing">Step 4: Ask before you change the code</a><a href="#tools">Tools</a><a href="#reading-consumers">Reading the list of consumers</a><a href="#verify">Verify the change</a><a href="#troubleshooting">When the agent gets no answer</a><a href="#limits">Limits</a></nav></details></header><main>
+<div class="callout"><strong>New after Release 1.2.1 (PR #63).</strong> The project-knowledge tools arrive with <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/63">pull request #63</a> into <code>release.1.2.1</code>. It is not merged yet; until it is, use the branch <code>feature/mcp-project-knowledge</code>.</div>
+
+<h2 id="what">What a coding agent can ask</h2>
+<p>A coding agent such as Claude Code or Codex can ask Developer Assistant about your project before it changes the code, instead of guessing from the files it happens to open. It reads the same things you see in the app:</p>
+<ul>
+<li><strong>The front end:</strong> the routes of an Angular, React or Vue project, the component each renders, and for any component what it uses, what uses it, its stores and its HTTP requests. This is the <a href="frontend-assistant.html">UI map</a>.</li>
+<li><strong>The API contracts:</strong> every operation of the Swagger or OpenAPI documents the project owns or uses, with its parameters, request body, responses and every schema they reference.</li>
+<li><strong>How the code agrees with them:</strong> the same consumer and provider checks as the contract's <strong>Checks</strong> panel.</li>
+<li><strong>Who calls an endpoint:</strong> for a back-end operation, each front end that calls it, from which files, in which components and on which screens.</li>
+<li><strong>Client code:</strong> typed models, an Angular service, React hooks, Vue composables or mock handlers, generated from the contract.</li>
+</ul>
+<p>The agent talks to a small MCP server that runs on your machine. The server calls Developer Assistant with your IDE token, so the agent sees only the projects you can read, and it cannot change anything through these tools.</p>
+
+<h2 id="before">Before you start</h2>
+<ul>
+<li><strong>Python 3.9 or newer</strong> on the machine where the agent runs. The server is one file with no dependencies: <code>ide/mcp/dia_mcp.py</code> in the repository.</li>
+<li><strong>An indexed project.</strong> The UI map, the checks and the list of consumers come from the project's newest ready revision. See <a href="frontend-assistant.html">Front-End assistant, step 1</a>.</li>
+<li><strong>A contract attached to the project</strong> for the contract tools: to the front end as consumer and to the back end as provider. See <a href="frontend-assistant.html">Front-End assistant, step 2</a>.</li>
+<li><strong>An address the agent's machine can reach.</strong> On the same machine that is <code>http://localhost:3000</code>. From another network, use the IDE gateway described in <a href="api-change-alerts.html">API change alerts</a>; it forwards only <code>/api/ide/*</code>.</li>
+</ul>
+
+<h2 id="step-1-create-a-token">Step 1: Create an IDE token</h2>
+<ol>
+<li>Open Developer Assistant, then <strong>Settings → IDE extension</strong>.</li>
+<li>Under <strong>Your tokens</strong>, enter a name such as <code>Claude Code on my laptop</code> and click <strong>Create token</strong>.</li>
+<li>Copy the token (<code>ide_…</code>). <strong>It is shown only once.</strong> Keep it out of the repository.</li>
+</ol>
+<p>For a front-end developer without an account, a project administrator can issue a token under <strong>Tokens for teammates</strong> instead. A teammate token works with every tool on this page, for the projects it lists. CI tokens do not: they reach only the release gate.</p>
+
+<h2 id="step-2-connect-the-agent">Step 2: Connect your agent</h2>
+<p>Use the path of <code>dia_mcp.py</code> in your copy of the repository and the address from <a href="#before">Before you start</a>.</p>
+<h3 id="claude-code">Claude Code</h3>
+<pre><code class="language-bash">claude mcp add developer-assistant \
+  --env DIA_URL=http://localhost:3000 --env DIA_TOKEN=ide_… \
+  -- python3 /path/to/ide/mcp/dia_mcp.py</code></pre>
+<h3 id="codex">Codex</h3>
+<p>In <code>~/.codex/config.toml</code>:</p>
+<pre><code class="language-toml">[mcp_servers.developer-assistant]
+command = "python3"
+args = ["/path/to/ide/mcp/dia_mcp.py"]
+env = { DIA_URL = "http://localhost:3000", DIA_TOKEN = "ide_…" }</code></pre>
+<h3 id="other-clients">Other MCP clients</h3>
+<p>Start <code>python3 /path/to/ide/mcp/dia_mcp.py</code> as a stdio server with the same two environment variables.</p>
+<h3 id="which-project">Which project the agent reads</h3>
+<p>The server matches the project from the <code>origin</code> git remote of the folder the agent works in. When the remote does not match, or one repository holds several projects, set <code>DIA_PROJECT</code> to the project slug, or let the agent pass <code>project</code> to a tool.</p>
+
+<h2 id="step-3-check-it-works">Step 3: Check that it works</h2>
+<p>Restart the agent so it loads the server, then ask it something only Developer Assistant knows:</p>
+<pre><code>Use developer-assistant to list the routes of this project and the component each one renders.</code></pre>
+<p>The answer should name your routes and components, with totals. If it does not, see <a href="#troubleshooting">When the agent gets no answer</a>.</p>
+
+<h2 id="step-4-ask-before-changing">Step 4: Ask before you change the code</h2>
+<p>The agent picks the tools itself. These requests show what each is for.</p>
+<h3 id="build-a-screen">Build a screen from the contract</h3>
+<pre><code>I need an order detail page. Read GET /orders/{orderId} from the contract,
+generate the TypeScript models for it, and follow how the existing pages
+in this project call the API.</code></pre>
+<p>The agent reads the operation with <code>get_api_operation</code>, gets typed code from <code>generate_api_client</code>, and looks at similar screens with <code>get_ui_map</code> and <code>get_component</code>. Paths may be templates (<code>/orders/{orderId}</code>) or concrete (<code>/api/orders/42</code>); the server finds the operation either way.</p>
+<h3 id="change-an-endpoint">Change an endpoint on the back end</h3>
+<pre><code>Before you rename the field "total" in GET /orders/{orderId}, find every
+front end that calls this endpoint and the screens that would change.</code></pre>
+<p>The agent asks <code>get_api_consumers</code> from the back-end project. For each front end attached to the contract it gets the request sites, the components that make the call, and the screens that render them. How to read it: <a href="#reading-consumers">Reading the list of consumers</a>.</p>
+<h3 id="check-a-change">Check the front end against the contract</h3>
+<pre><code>Check this project's API calls against the contract and fix the mismatches
+in the files you changed.</code></pre>
+<p><code>check_api_contract</code> compares the newest indexed revision, not your unsaved edits. Re-index after a change to check it again, or verify the change with the tools in <a href="#verify">Verify the change</a>.</p>
+
+<h2 id="tools">Tools</h2>
+<p>Every tool takes an optional <code>project</code>. All of them only read.</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Tool</th><th>What it returns</th></tr></thead>
+<tbody>
+<tr><td><code>get_ui_map</code></td><td>The project's routes and the component each renders, with totals. With <code>search</code> (a route, component or file), each matching component with what it uses, what uses it, its stores and its requests.</td></tr>
+<tr><td><code>get_component</code></td><td>One component by name or file: the routes that render it, the components it uses and that use it, its stores and its requests.</td></tr>
+<tr><td><code>list_api_operations</code></td><td>The operations of every contract the project owns or uses, with summaries. Filter with <code>search</code>; choose a contract with <code>contract</code>.</td></tr>
+<tr><td><code>get_api_operation</code></td><td>One operation (<code>method</code>, <code>path</code>) with its parameters, request body, responses and the schemas they reference, nearest first.</td></tr>
+<tr><td><code>check_api_contract</code></td><td>For a consumer: requests, parameters, body fields and models against the contract. For a provider: routes. At most 20 findings per contract, most severe first.</td></tr>
+<tr><td><code>get_api_consumers</code></td><td>For an operation of this project's contracts: each front end that calls it, the request sites, the components and the screens.</td></tr>
+<tr><td><code>generate_api_client</code></td><td>Typed code: <code>models</code>, <code>angular</code>, <code>react</code>, <code>vue</code> or <code>mocks</code>. Pass <code>search</code> for part of a large contract.</td></tr>
+</tbody></table></div>
+<p>Large answers are cut to keep the agent's context small: at most 100 routes, 150 components, 200 operations and 20 request sites. Each cut answer says so, and the agent can narrow it with <code>search</code>.</p>
+
+<h2 id="reading-consumers">Reading the list of consumers</h2>
+<p>A front end often makes its requests from a service or API module that many components import. Developer Assistant cannot always tell which of those components actually calls the method in question, so <code>get_api_consumers</code> splits its answer:</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Field</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>components_calling</code></td><td>Components that make the request themselves. These are affected.</td></tr>
+<tr><td><code>components_importing</code></td><td>Components that only import the module making the request. They may never call this endpoint; check before changing them.</td></tr>
+<tr><td><code>screens</code></td><td>Routes that render a calling component, directly or through the components above it.</td></tr>
+<tr><td><code>screens_through_imports</code></td><td>Routes reached only through importing components.</td></tr>
+</tbody></table></div>
+<p>A front end listed with no request sites uses the contract but never calls this operation. A front end marked unavailable has no indexed revision, or its pinned contract version has no such operation; the reason says which. Front ends you cannot read are left out, and the answer says so; a teammate token sees only the front ends it lists.</p>
+
+<h2 id="verify">Verify the change</h2>
+<p>The same server can also have the agent's change verified before it says the work is done: <code>get_impact</code> before the change, and <code>validate_changes</code>, <code>submit_test_results</code> and <code>get_verification</code> after it. Starting a verification needs a personal token with operator access. To check a release rather than one change, see <a href="release-gate.html#step-5-let-a-coding-agent-read-the-gate">Release gate, step 5</a>.</p>
+
+<h2 id="troubleshooting">When the agent gets no answer</h2>
+<ul>
+<li><strong>The agent does not list the tools:</strong> restart it after adding the server, and check that <code>python3 /path/to/ide/mcp/dia_mcp.py</code> starts without an error.</li>
+<li><strong>401 or "token":</strong> the token was revoked, expired, or copied incompletely. Create a new one.</li>
+<li><strong>No project matched:</strong> set <code>DIA_PROJECT</code>, or ask the agent to pass <code>project</code>.</li>
+<li><strong>"No indexed revision":</strong> index the project and wait until the revision is <strong>ready</strong>.</li>
+<li><strong>No contract tools results:</strong> attach a contract version to the project in <strong>Knowledge Base → API contracts</strong>.</li>
+<li><strong>The answer is out of date:</strong> the tools read the newest ready revision. Re-index or sync the source after your changes.</li>
+</ul>
+
+<h2 id="limits">Limits</h2>
+<ul>
+<li>Components that only import a request module are reported apart, not resolved to the exact method they call.</li>
+<li>The UI map is static analysis. Routes and requests built at run time, or behind imports the index cannot resolve, are missing.</li>
+<li>Contract checks compare routes, parameters, fields and models; they do not run the API.</li>
+<li>The tools read; they never change a contract, a project or the index.</li>
+</ul>
+<h2>Source</h2><p>These steps follow <code>ide/mcp/README.md</code> and the coding-agent decision in the repository's <code>.archcore/regression/</code> folder on the branch <code>feature/mcp-project-knowledge</code>.</p></main><footer><p>Documentation scope: <strong>after Release 1.2.1</strong> (PR #63, not merged yet).</p><p><a href="index.html">Back to the user guide</a></p></footer></body></html>
