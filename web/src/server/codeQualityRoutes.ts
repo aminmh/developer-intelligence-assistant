@@ -3,6 +3,7 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { RAGService } from './rag';
 import { deployEventFromGitHub, forwardDeployEvent } from './releaseStatusPublisher';
 import { CHECKIN_WEBHOOK_EVENTS, mapWebhookEvent } from './githubCheckins';
+import { checkAccess, providerTarget, step, type Step } from './gitHandshake';
 
 type AuthUser = { sub: string; email?: string; name?: string } | null;
 
@@ -21,6 +22,9 @@ type RouteDependencies = {
   ruleSyncIntervalMs?: number;
   /** How often to fetch every connected Git branch, catching missed webhooks; 0 disables it. */
   gitReconcileIntervalMs?: number;
+  /** How long the handshake waits for a test delivery (default 30 s), and how often it looks. */
+  handshakeDeliveryTimeoutMs?: number;
+  handshakePollMs?: number;
 };
 
 /** Signed requests to the desktop OS credential helper (Bearer tokens of saved benchmark targets). */
@@ -201,6 +205,46 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
       return res.status(200).json({ secret: result.secret, provider, set_at: result.set_at,
         webhook_url: `${base}${WEBHOOK_PATHS[provider]}`, events: WEBHOOK_EVENTS[provider] });
     } catch { return res.status(502).json({ detail: 'The webhook secret could not be set.' }); }
+  });
+
+  // ----- Git source handshake (@.archcore/code-quality/git-source-handshake.spec.md, clauses 9-15) -----
+  // The saved token for one request, read through the desktop helper as sync reads it; null when none is saved or the
+  // helper is not running (F2). The handshake never stores it.
+  const savedGitToken = async (projectId: string, credentialId: string): Promise<string | null> => {
+    try {
+      const status = await callGitCredentialHelper(projectId, credentialId, 'code-quality-github-manage', 'POST', { action: 'status' });
+      if (!status.response.ok || status.data.saved !== true) return null;
+      const credential = await callGitCredentialHelper(projectId, credentialId, 'code-quality-github-fetch', 'POST', {});
+      return credential.response.ok && typeof credential.data.token === 'string' ? credential.data.token : null;
+    } catch { return null; }
+  };
+  type HandshakeResult = { provider: string; webhook_url: string; can_manage_webhooks: boolean; steps: Step[];
+    manual?: { webhook_url: string; events: string[] } };
+  const runHandshake = async (projectId: string, user: AuthUser): Promise<HandshakeResult | { error: number; detail: string }> => {
+    const sourceResponse = await forward(`/telemetry/git/projects/${encodeURIComponent(projectId)}`, user);
+    const source = (await sourceResponse.json().catch(() => ({})) as any).source;
+    if (!sourceResponse.ok || !source) return { error: 404, detail: 'Save a Git source for this project first.' };
+    const target = providerTarget(source);
+    if (!target) return { error: 422, detail: 'The handshake supports GitLab and GitHub repositories only.' };
+    const webhookUrl = `${(await webhookAddress()).url}${WEBHOOK_PATHS[target.provider]}`;
+    const base = { provider: target.provider, webhook_url: webhookUrl, can_manage_webhooks: false };
+    const token = await savedGitToken(projectId, source.credential_id);
+    if (!token) {
+      return { ...base, steps: [step('repository', 'failed', 'No token is saved for this source, or the desktop helper is not running.',
+        'Start the desktop helper and save a token in the Access token field.'),
+      step('status_scope', 'skipped'), step('webhook', 'skipped'), step('delivery', 'skipped')] };
+    }
+    const access = await checkAccess(target, token, fetch);
+    const later = access.steps[0].state === 'passed' ? 'unknown' : 'skipped';
+    return { ...base, can_manage_webhooks: access.canManageHooks,
+      steps: [...access.steps, step('webhook', later), step('delivery', later)] };
+  };
+  app.get('/api/code-quality/projects/:projectId/git-source/handshake', async (req, res) => {
+    try {
+      const user = allowed(res, req.params.projectId); if (!user) return;
+      const result = await runHandshake(req.params.projectId, user);
+      return 'error' in result ? res.status(result.error).json({ detail: result.detail }) : res.json(result);
+    } catch { return res.status(502).json({ detail: 'The handshake could not run.' }); }
   });
 
   // List a repository's branches (HTTPS or SSH URL) before saving it. A token typed here is used once for the
