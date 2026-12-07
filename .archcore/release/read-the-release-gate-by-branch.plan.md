@@ -11,7 +11,7 @@ tags:
 
 Implement @.archcore/release/release-gate-branch-input.spec.md. In the gate panel a developer picks the baseline and the candidate from branch dropdowns; CI jobs and agents can name branches too. The gate resolves each branch to one indexed commit per read and says which.
 
-Baseline (2026-12-07, `release.1.2.1` 512afe3):
+Baseline (2026-12-07, `release.1.2.1` 512afe3; rebased onto `release.1.2.2` 70742f3):
 - Every gate route requires full 40- or 64-character SHAs (@web/src/server/releaseGateRoutes.ts, @web/src/utils/releaseGate.ts `gatePath`, @api/Python-Service/app/release/http.py `validate_commit`).
 - Revisions record their branch and commit time in `commit` metadata (@api/Python-Service/app/telemetry/commit_meta.py, @api/Python-Service/app/telemetry/registry.py).
 - Git source sync fetches only the configured branch; `fetch_branch_snapshot` already takes any branch (@api/Python-Service/app/telemetry/git_source.py).
@@ -27,14 +27,14 @@ Baseline (2026-12-07, `release.1.2.1` 512afe3):
    - covers: release-gate-branch-input#1-2, release-gate-branch-input#6
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_release_branches.py -k resolve` passes
    - note: the registry needed no change; `project_revisions` already carries each revision's `commit.branch`
-   - proof: `pytest tests/test_release_branches.py -k resolve` @ f309ae4
+   - proof: `pytest tests/test_release_branches.py -k resolve` @ 74edb1a
 
 2. [x] T2 Accept branch parameters on the gate routes and refuse mixed or invalid input
 
    - files: @api/Python-Service/app/release/http.py @web/src/server/releaseGateRoutes.ts @web/src/server/ideRoutes.ts @web/tests/releaseGateRoutes.test.ts
    - covers: release-gate-branch-input#3, release-gate-branch-input#F3
    - done when: `npx tsx --test tests/releaseGateRoutes.test.ts` passes "accepts a branch or a commit, not both"
-   - proof: `npx tsx --test tests/releaseGateRoutes.test.ts` @ 88789df
+   - proof: `npx tsx --test tests/releaseGateRoutes.test.ts` @ b55178f
 
 3. [x] T3 Fetch and index an unindexed branch head when the gate names it
 
@@ -42,7 +42,7 @@ Baseline (2026-12-07, `release.1.2.1` 512afe3):
    - covers: release-gate-branch-input#4-5, release-gate-branch-input#F1-F2
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_release_branches.py -k remote_head` passes
    - note: only the web server can read the Git token, so it asks the API for each named branch's head (`POST /telemetry/git/projects/{p}/branch-head`) and passes the head to the gate
-   - proof: `pytest tests/test_release_branches.py -k remote_head` @ d2a609b
+   - proof: `pytest tests/test_release_branches.py -k remote_head` @ 5607254
 
 4. [x] T4 Queue statuses on the commit a branch resolved to
 
@@ -50,14 +50,14 @@ Baseline (2026-12-07, `release.1.2.1` 512afe3):
    - covers: release-gate-branch-input#7
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_release_branches.py -k status` passes
    - note: no code change was needed, so the check could not fail first. Gate reads never queue statuses; indexing queues them on commits. The test pins that invariant, and spec clause 7 now states it
-   - proof: `pytest tests/test_release_branches.py -k status` @ cd3dcd3
+   - proof: `pytest tests/test_release_branches.py -k status` @ 7d59aad
 
 5. [x] T5 List a project's branches, merging remote heads with indexed revisions
 
    - files: @api/Python-Service/app/release/branches.py @api/Python-Service/app/release/http.py @web/src/server/releaseGateRoutes.ts @web/tests/releaseGateRoutes.test.ts
    - covers: release-gate-branch-input#9-10, release-gate-branch-input#F4
    - done when: `npx tsx --test tests/releaseGateRoutes.test.ts` passes "lists remote and indexed branches"
-   - proof: `npx tsx --test tests/releaseGateRoutes.test.ts` @ e2b282a
+   - proof: `npx tsx --test tests/releaseGateRoutes.test.ts` @ e30b1a5
 
 6. [x] T6 Fill searchable baseline and candidate dropdowns from the branch list
 
@@ -65,7 +65,7 @@ Baseline (2026-12-07, `release.1.2.1` 512afe3):
    - covers: release-gate-branch-input#6, release-gate-branch-input#8, release-gate-branch-input#11-12
    - done when: `npx tsx --test tests/releaseGate.test.ts` passes "branch dropdowns choose each side"
    - note: `npm run lint`, `vue-tsc` and `npx vite build` pass; not checked in a browser yet
-   - proof: `npx tsx --test tests/releaseGate.test.ts` @ 1b74112
+   - proof: `npx tsx --test tests/releaseGate.test.ts` @ c4b1ae9
 
 ## Acceptance Criteria
 
