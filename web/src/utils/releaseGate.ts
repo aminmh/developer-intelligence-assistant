@@ -29,8 +29,11 @@ export type GateCheck = { name: string; status: 'passed' | 'failed' | 'skipped' 
 export type Gate = {
   outcome: Outcome; reason: string; message?: string; check_id: string | null; policy_version?: string;
   project_id?: string; environment?: string;
-  baseline: { commit_sha: string; revision_id: string | null; source: 'request' | 'recorded' | 'deployment'; recorded_by?: string } | null;
-  candidate?: { commit_sha: string; revision_id: string | null };
+  baseline: { commit_sha: string | null; revision_id: string | null; source: 'request' | 'recorded' | 'deployment' | 'branch';
+    recorded_by?: string; branch?: string } | null;
+  candidate?: { commit_sha: string | null; revision_id: string | null; branch?: string };
+  /** Set when a named branch's remote could not be read and its newest indexed commit was used instead. */
+  remote_note?: string;
   findings: GateFinding[]; checks: GateCheck[]; acceptances: Acceptance[]; deployed_commits?: string[];
   suggestions?: BoundarySuggestion[]; drafted_rules?: DraftedRule[];
 };
@@ -38,19 +41,47 @@ export type Gate = {
 // As the web server and the Python service validate them.
 const COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const ENVIRONMENT = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+// A Git branch name as the Git source accepts it (@.archcore/release/release-gate-branch-input.spec.md, F3).
+const BRANCH = /^(?![-.])(?!.*\.\.)(?!.*\/\/)(?!.*@\{)(?!.*\.lock(?:\/|$))(?!.*\/\.)[A-Za-z0-9._\/-]{1,255}(?<![./])$/;
 export const MAX_REASON = 500;
 export const MAX_DAYS = 90;
 
-/** The session route for a gate read; throws a readable error for anything the service would refuse. */
+/**
+ * The session route for a gate read; throws a readable error for anything the service would refuse. Each side is a
+ * full commit SHA or a branch name (release-gate-branch-input clauses 1-3, 8); an empty baseline means the commit
+ * deployed in the environment.
+ */
 export function gatePath(projectId: string, request: { candidate: string; environment: string; baseline?: string }): string {
   const candidate = request.candidate.trim();
   const environment = request.environment.trim();
   const baseline = (request.baseline || '').trim();
-  if (!COMMIT_SHA.test(candidate)) throw new Error('Enter the full candidate commit SHA (40 or 64 lowercase hex characters).');
+  if (!candidate) throw new Error('Choose a candidate branch, or enter a full commit SHA.');
+  if (!COMMIT_SHA.test(candidate) && !BRANCH.test(candidate)) {
+    throw new Error('The candidate is neither a full commit SHA nor a valid branch name.');
+  }
   if (!ENVIRONMENT.test(environment)) throw new Error('Enter an environment name such as production or staging.');
-  if (baseline && !COMMIT_SHA.test(baseline)) throw new Error('Enter the full baseline commit SHA, or leave it empty.');
-  const query = new URLSearchParams({ candidate, environment, ...(baseline ? { baseline } : {}) });
+  if (baseline && !COMMIT_SHA.test(baseline) && !BRANCH.test(baseline)) {
+    throw new Error('The baseline is neither a full commit SHA nor a valid branch name; leave it empty for the deployed commit.');
+  }
+  const side = (name: string, value: string) => (COMMIT_SHA.test(value) ? { [name]: value } : { [`${name}_branch`]: value });
+  const query = new URLSearchParams({ ...side('candidate', candidate), environment, ...(baseline ? side('baseline', baseline) : {}) });
   return `/api/release/projects/${encodeURIComponent(projectId)}/gate?${query}`;
+}
+
+export type BranchRow = { name: string; commit: string | null; indexed_commit: string | null; indexed: boolean; is_default: boolean };
+export type BranchList = { branches: BranchRow[]; source: 'remote' | 'indexed_only'; truncated: boolean; reason: string };
+
+/** One dropdown option: the branch name as value, its commit and indexed state as label (clauses 10-11). */
+export function branchOption(row: BranchRow): { value: string; label: string } {
+  const commit = (row.commit ?? row.indexed_commit ?? '').slice(0, 12);
+  const state = row.commit === null ? 'indexed (not on the remote)' : row.indexed ? 'indexed' : 'will be indexed';
+  return { value: row.name, label: [row.name, commit, ...(row.is_default ? ['default'] : []), state].filter(Boolean).join(' · ') };
+}
+
+/** Clause 12: with nothing deployed or recorded in the environment, the default branch is the baseline. */
+export function fallbackBaseline(gate: Pick<Gate, 'outcome' | 'reason'>, list: BranchList | null): string | null {
+  if (gate.outcome !== 'incomplete' || gate.reason !== 'baseline_unknown') return null;
+  return list?.branches.find((row) => row.is_default)?.name ?? null;
 }
 
 const INCOMPLETE: Record<string, string> = {
@@ -65,6 +96,8 @@ const INCOMPLETE: Record<string, string> = {
   check_failed: 'The regression check failed. Start a new one from the Regression check tab.',
   impact_unavailable: 'Change impact could not be computed for these commits, so nothing proves the release is safe.',
   static_rules_unavailable: 'The Semgrep rule diff could not run, so a blocking finding could be missed.',
+  branch_indexing: "The branch's newest commit is being fetched and is waiting for indexing. This page refreshes when it is ready.",
+  branch_unknown: 'No indexed commit is recorded on this branch, and the repository does not have it.',
 };
 
 /** Headline and tone for an outcome; `incomplete` always explains what is missing and is never shown as a pass. */
@@ -94,7 +127,8 @@ export function groupFindings(findings: GateFinding[]) {
 }
 
 /** Poll only while a check this gate depends on is running. */
-export const shouldPoll = (gate: Pick<Gate, 'outcome' | 'reason'>) => gate.outcome === 'incomplete' && gate.reason === 'check_running';
+export const shouldPoll = (gate: Pick<Gate, 'outcome' | 'reason'>) =>
+  gate.outcome === 'incomplete' && (gate.reason === 'check_running' || gate.reason === 'branch_indexing');
 
 /** The acceptance request body, refusing what the service would refuse. */
 export function acceptanceBody(checkId: string, findingId: string, reason: string, days: number) {

@@ -9,8 +9,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { makeRequest } from '../../ui/makeRequest';
 import {
-  acceptanceBody, draftedRuleBody, gateLinkFrom, gatePath, groupFindings, inferredBy, outcomeView, shouldPoll, withSuggestion,
-  type BoundaryRule, type BoundarySuggestion, type DraftedRule, type Gate, type GateFinding,
+  acceptanceBody, branchOption, draftedRuleBody, fallbackBaseline, gateLinkFrom, gatePath, groupFindings, inferredBy, outcomeView,
+  shouldPoll, withSuggestion,
+  type BoundaryRule, type BoundarySuggestion, type BranchList, type DraftedRule, type Gate, type GateFinding,
 } from '../../utils/releaseGate';
 
 const props = defineProps<{ projectId: string; candidateCommit: string }>();
@@ -24,6 +25,17 @@ const error = ref('');
 const notice = ref('');
 const drafts = reactive<Record<string, { reason: string; days: number; open: boolean }>>({});
 const recordCommit = ref('');
+// Branch choices for both sides (@.archcore/release/release-gate-branch-input.spec.md clauses 8-12).
+const branches = ref<BranchList | null>(null);
+const branchOptions = computed(() => (branches.value?.branches ?? []).map(branchOption));
+async function loadBranches() {
+  branches.value = null;
+  if (!props.projectId) return;
+  try {
+    const response = await makeRequest(`/api/release/projects/${encodeURIComponent(props.projectId)}/branches`);
+    if (response.ok) branches.value = await response.json();
+  } catch { /* the fields still take a typed branch or commit */ }
+}
 const saved = reactive<Record<string, boolean>>({});  // drafted rules and suggestions saved since the gate was read
 let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -53,6 +65,7 @@ const openLink = async () => {
   document.getElementById(`gate-finding-${finding}`)?.scrollIntoView({ block: 'center' });
 };
 onMounted(() => {
+  void loadBranches();
   if (link) { void openLink(); return; }
   try {
     const saved = JSON.parse(sessionStorage.getItem(rememberKey()) || 'null');
@@ -69,6 +82,7 @@ watch(() => props.candidateCommit, (value) => {
   candidate.value = value; gate.value = null;
 });
 watch(() => props.projectId, () => {
+  void loadBranches();
   if (link) { void openLink(); return; }
   if (linkedProject === props.projectId) return;
   linkedProject = ''; gate.value = null; focusFinding.value = '';
@@ -84,7 +98,8 @@ const TONE: Record<string, string> = {
 const STATUS: Record<string, string> = {
   passed: 'text-emerald-300', failed: 'text-rose-300', skipped: 'text-slate-400', unavailable: 'text-amber-300',
 };
-const SOURCE: Record<string, string> = { request: 'named in this request', recorded: 'recorded by an operator', deployment: 'running in the environment' };
+const SOURCE: Record<string, string> = { request: 'named in this request', recorded: 'recorded by an operator',
+  deployment: 'running in the environment', branch: 'the newest indexed commit of the branch' };
 const short = (sha?: string | null) => (sha ? sha.slice(0, 12) : '—');
 const draftFor = (finding: GateFinding) => (drafts[finding.finding_id] ??= { reason: '', days: 14, open: false });
 
@@ -104,6 +119,13 @@ async function read(quiet = false) {
     const response = await makeRequest(path);
     if (!response.ok) { error.value = await detail(response, 'The release gate is unavailable.'); return; }
     gate.value = await response.json();
+    // Clause 12: with nothing deployed or recorded, compare with the default branch instead of stopping.
+    const fallback = !baseline.value.trim() && gate.value ? fallbackBaseline(gate.value, branches.value) : null;
+    if (fallback) {
+      baseline.value = fallback;
+      notice.value = `Nothing is deployed or recorded in ${environment.value.trim()}, so the baseline is the default branch ${fallback}.`;
+      return await read(true);
+    }
     remember();
     if (gate.value && shouldPoll(gate.value)) timer = setTimeout(() => void read(true), 5000);
   } catch {
@@ -198,16 +220,21 @@ async function recordBaseline() {
       <label class="text-xs text-slate-400">Environment
         <input v-model="environment" class="mt-1.5 min-h-10 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm" maxlength="64" required />
       </label>
-      <label class="min-w-0 text-xs text-slate-400">Candidate commit
-        <input v-model="candidate" class="mt-1.5 min-h-10 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 font-mono text-sm" spellcheck="false" required />
+      <label class="min-w-0 text-xs text-slate-400">Candidate
+        <input v-model="candidate" list="gate-candidate-branches" class="mt-1.5 min-h-10 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 font-mono text-sm"
+               spellcheck="false" autocomplete="off" placeholder="Choose a branch or enter a full commit SHA" required />
+        <datalist id="gate-candidate-branches"><option v-for="option in branchOptions" :key="option.value" :value="option.value" :label="option.label" /></datalist>
       </label>
-      <label class="min-w-0 text-xs text-slate-400">Baseline commit (optional)
-        <input v-model="baseline" class="mt-1.5 min-h-10 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 font-mono text-sm"
-               spellcheck="false" placeholder="Recorded or running commit" />
+      <label class="min-w-0 text-xs text-slate-400">Baseline (optional)
+        <input v-model="baseline" list="gate-baseline-branches" class="mt-1.5 min-h-10 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 font-mono text-sm"
+               spellcheck="false" autocomplete="off" placeholder="Empty: the deployed commit. Or a branch or SHA" />
+        <datalist id="gate-baseline-branches"><option v-for="option in branchOptions" :key="option.value" :value="option.value" :label="option.label" /></datalist>
       </label>
       <button type="submit" class="min-h-10 rounded-lg bg-indigo-500 px-4 text-sm font-medium text-white disabled:opacity-50"
               :disabled="busy || !projectId">{{ busy ? 'Reading…' : 'Read gate' }}</button>
     </form>
+    <p v-if="branches?.source === 'indexed_only'" class="mt-2 text-xs text-amber-300">{{ branches.reason }}</p>
+    <p v-else-if="branches?.truncated" class="mt-2 text-xs text-slate-500">The list shows the repository's first 500 branches; type any other name.</p>
     <p v-if="error" class="mt-3 text-sm text-rose-300" role="alert">{{ error }}</p>
     <p v-if="notice" class="mt-3 text-sm text-emerald-300" role="status">{{ notice }}</p>
 
@@ -219,13 +246,14 @@ async function recordBaseline() {
         </div>
         <p class="mt-1 text-sm">{{ view.detail }}</p>
         <p v-if="gate.message && gate.outcome === 'incomplete'" class="mt-1 text-xs opacity-80">{{ gate.message }}</p>
+        <p v-if="gate.remote_note" class="mt-1 text-xs opacity-80">The repository could not be read, so the newest indexed commit was used: {{ gate.remote_note }}</p>
         <p v-if="gate.deployed_commits?.length" class="mt-1 font-mono text-xs opacity-80">Running: {{ gate.deployed_commits.map(short).join(', ') }}</p>
       </div>
 
       <dl class="mt-3 grid gap-x-6 gap-y-1 text-xs text-slate-400 sm:grid-cols-2">
-        <div><dt class="inline">Baseline: </dt><dd class="inline font-mono text-slate-200">{{ short(gate.baseline?.commit_sha) }}</dd>
+        <div><dt class="inline">Baseline: </dt><dd class="inline font-mono text-slate-200">{{ short(gate.baseline?.commit_sha) }}<template v-if="gate.baseline?.branch"> ({{ gate.baseline.branch }})</template></dd>
           <span v-if="gate.baseline"> ({{ SOURCE[gate.baseline.source] }}<template v-if="gate.baseline.recorded_by"> by {{ gate.baseline.recorded_by }}</template>)</span></div>
-        <div><dt class="inline">Candidate: </dt><dd class="inline font-mono text-slate-200">{{ short(gate.candidate?.commit_sha) }}</dd></div>
+        <div><dt class="inline">Candidate: </dt><dd class="inline font-mono text-slate-200">{{ short(gate.candidate?.commit_sha) }}<template v-if="gate.candidate?.branch"> ({{ gate.candidate.branch }})</template></dd></div>
         <div v-if="gate.check_id" class="min-w-0"><dt class="inline">Regression check: </dt><dd class="inline break-all font-mono text-slate-200">{{ gate.check_id }}</dd></div>
         <div v-if="gate.policy_version"><dt class="inline">Policy: </dt><dd class="inline text-slate-200">v{{ gate.policy_version }}</dd></div>
       </dl>
