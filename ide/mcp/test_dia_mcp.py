@@ -145,6 +145,10 @@ class Stub:
                     "findings": [{"severity": "error", "code": "unknown_operation", "message": f"m{i}", "operation": None,
                                   "location": {"file": "src/api.ts", "line": i}, "evidence": {"x": 1}} for i in range(25)],
                     "notes": []}, 200
+        if path == f"{shop}/existing":
+            return {"revision_id": "rev_web", "query_words": ["detail", "order"], "matches_total": 30,
+                    "matches": [{"kind": "component", "name": f"C{i}", "file": f"src/C{i}.vue", "line": 1, "score": 30 - i,
+                                 "matched": ["order"]} for i in range(30)]}, 200
         if path == f"{shop}/quality-reports/latest":
             return {"report_id": "qr_2", "created_at": "2026-12-08T10:00:00Z", "revision_id": "rev_web", "commit_sha": "a" * 40,
                     "overall_score": 74, "categories": {
@@ -205,7 +209,7 @@ class McpServerTest(unittest.TestCase):
         names = [t["name"] for t in dia_mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
                                                    lambda: self.client)["result"]["tools"]]
         self.assertEqual(names, ["validate_changes", "get_impact", "submit_test_results", "get_verification",
-                                 "get_quality_report", "get_release_gate", "get_ui_map",
+                                 "get_quality_report", "get_release_gate", "find_existing_implementation", "get_ui_map",
                                  "get_component", "list_api_operations", "get_api_operation", "check_api_contract",
                                  "get_api_consumers", "generate_api_client"])
         self.assertIn("get_api_consumers", init["result"]["instructions"])
@@ -381,6 +385,20 @@ class RouteRequestsTest(unittest.TestCase):
         self.assertEqual([(row["request"], row.get("through_imports", False)) for row in route["route_requests"]],
                          [("GET /api/orders", False), ("DELETE /api/orders/{id}", True)])
         self.assertNotIn("route_requests", dia_mcp.shape_ui_map(UI_MAP)["routes"][0])   # a map before version 12
+
+
+class ExistingImplementationTest(unittest.TestCase):
+    setUp, call, data = McpServerTest.setUp, McpServerTest.call, McpServerTest.data
+
+    def test_existing_implementations_are_ranked_and_capped(self):
+        found = self.data("find_existing_implementation", {"description": "order detail page"})
+        self.assertEqual(self.stub.requests[-1]["query"], {"query": "order detail page"})
+        self.assertEqual((len(found["matches"]), found["matches_total"]), (20, 30))
+        self.assertEqual(found["matches"][0], {"kind": "component", "name": "C0", "file": "src/C0.vue", "line": 1,
+                                               "matched": ["order"]})
+        self.assertIn("words", found["note"])
+        empty = self.call("find_existing_implementation", {"project": "shop", "description": "  "})
+        self.assertTrue(empty["isError"])
 
 
 class QualityAndGateTest(unittest.TestCase):

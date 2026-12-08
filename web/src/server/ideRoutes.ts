@@ -290,6 +290,19 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     return res.status(response.status).json(data);
   }));
 
+  // Existing routes, components, stores, requests and API operations for a feature description, ranked.
+  app.get('/api/ide/projects/:projectId/existing', guard('Existing implementations are unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const description = typeof req.query.query === 'string' ? req.query.query.trim() : '';
+    if (!description || description.length > 500) {
+      return res.status(400).json({ detail: 'Describe the feature in 1 to 500 characters.' });
+    }
+    const { response, data } = await python(
+      `/frontend/projects/${encodeURIComponent(projectId)}/existing?${new URLSearchParams({ query: description })}`, {}, 90_000);
+    return res.status(response.status).json(data);
+  }));
+
   // How a project's code agrees with a contract it consumes (requests and models) or provides (routes).
   app.get('/api/ide/projects/:projectId/contracts/attachments/:attachmentId/conformance', guard('The contract check is unavailable.', async (req, res) => {
     const projectId = project(req, res);

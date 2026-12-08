@@ -32,6 +32,7 @@ from typing import Any, Callable
 SERVER = {"name": "developer-assistant", "version": "0.2.0"}
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 MAX_FINDINGS = 20
+MAX_EXISTING = 20
 MAX_LISTED = 20
 MAX_WAIT_SECONDS = 600
 MAX_JUNIT_BYTES = 5 * 1024 * 1024
@@ -336,6 +337,17 @@ def _knowledge(name: str, args: dict[str, Any], client: Client, project: str) ->
                                 "Ask the user to run one in Developer Assistant.") from exc
             raise
         return {"project": project, **shape_quality_report(report)}
+    if name == "find_existing_implementation":
+        description = str(args.get("description") or "").strip()
+        if not description:
+            raise ToolError("Describe the feature you want to build, such as 'order detail page'.")
+        found = client.request("GET", f"{base_path}/existing" + _query(query=description[:500]), timeout=90)
+        return {"project": project, "query_words": found.get("query_words"),
+                "matches": [{key: m[key] for key in ("kind", "name", "file", "line", "matched") if m.get(key) is not None}
+                            for m in found.get("matches") or []][:MAX_EXISTING],
+                "matches_total": found.get("matches_total"),
+                "note": ("Ranked by the description's words in names, routes and paths ('matched' says which); read "
+                         "the top matches with get_component before building something new.")}
     if name == "get_release_gate":
         environment = str(args.get("environment") or "").strip()
         candidate, branch = str(args.get("candidate") or "").strip(), str(args.get("branch") or "").strip()
@@ -537,6 +549,12 @@ KNOWLEDGE_TOOLS: list[dict[str, Any]] = [
          "project": PROJECT, "environment": {"type": "string", "description": "Such as production or staging."},
          "candidate": {"type": "string", "description": "A full commit SHA."},
          "branch": {"type": "string", "description": "A branch name, instead of 'candidate'."}}}},
+    {"name": "find_existing_implementation",
+     "description": ("Before building a feature: the existing routes, components, stores, requests and API operations "
+                     "that match its description, ranked, each with the words it matched. Reuse or extend what exists "
+                     "instead of writing a duplicate."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["description"], "properties": {
+         "project": PROJECT, "description": {"type": "string", "description": "The feature, such as 'order detail page'."}}}},
     {"name": "get_ui_map",
      "description": ("For an Angular, React, Vue or Svelte project: its routes and the component each renders, its "
                      "components, and the components nothing uses. With 'search' (a route, component or file), each "
