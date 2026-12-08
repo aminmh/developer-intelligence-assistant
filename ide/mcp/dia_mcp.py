@@ -194,13 +194,17 @@ def component_detail(ui_map: dict[str, Any], component: dict[str, Any]) -> dict[
                    for item in component.get("stores") or [] if item in stores],
         "requests": requests,
         **_field_reads_of(calls, component),
+        **{key: component[key] for key in ("inputs", "outputs", "slots") if component.get(key)},
+        **({"inputs_complete": False} if component.get("inputs_complete") is False else {}),
+        **({"unused": True} if component.get("unused") else {}),
+        **({"layout": True, "layout_of": (component.get("layout_of") or [])[:MAX_ROUTES]} if component.get("layout") else {}),
     }
 
 
 def shape_ui_map(ui_map: dict[str, Any], search: str = "") -> dict[str, Any]:
     needle = search.strip().casefold()
     if not ui_map.get("framework"):
-        return {"framework": None, "notes": ui_map.get("notes") or ["No Angular, React or Vue application was found."]}
+        return {"framework": None, "notes": ui_map.get("notes") or ["No Angular, React, Vue or Svelte application was found."]}
     calls = ui_map.get("http_calls") or []
 
     def route_row(route: dict[str, Any]) -> dict[str, Any]:
@@ -230,6 +234,12 @@ def shape_ui_map(ui_map: dict[str, Any], search: str = "") -> dict[str, Any]:
     else:
         shaped["components"] = [{"name": item["name"], "file": item["file"]} for item in components[:MAX_COMPONENTS]]
     shaped["components_matched"] = len(components)
+    if any("unused" in item for item in ui_map.get("components") or []):
+        unused = [{"name": item["name"], "file": item["file"]} for item in ui_map.get("components") or [] if item.get("unused")]
+        shaped["totals"]["unused"] = len(unused)
+        shaped["unused_components"] = unused[:MAX_MATCHES]
+        if ui_map.get("unused_note"):
+            shaped["unused_note"] = ui_map["unused_note"]
     shaped["notes"] = list(ui_map.get("notes") or [])
     if len(routes) > MAX_ROUTES or len(components) > (MAX_MATCHES if needle else MAX_COMPONENTS):
         shaped["notes"].append("Some routes or components were left out; pass a narrower 'search'.")
@@ -458,16 +468,18 @@ OPERATION_PATH = {"type": "string", "minLength": 1, "maxLength": 500,
 
 KNOWLEDGE_TOOLS: list[dict[str, Any]] = [
     {"name": "get_ui_map",
-     "description": ("For an Angular, React or Vue project: its routes and the component each renders, and its "
-                     "components. With 'search' (a route, component or file), each matching component comes with what it "
-                     "uses, what uses it, its stores and the HTTP requests it makes. Call it before changing front-end code "
-                     "to find where a screen is built, instead of searching files."),
+     "description": ("For an Angular, React, Vue or Svelte project: its routes and the component each renders, its "
+                     "components, and the components nothing uses. With 'search' (a route, component or file), each "
+                     "matching component comes with its inputs, outputs and slots, what it uses, what uses it, its stores "
+                     "and the HTTP requests it makes. Call it before changing front-end code to find where a screen is "
+                     "built, instead of searching files."),
      "inputSchema": {"type": "object", "additionalProperties": False,
                      "properties": {"project": PROJECT, "search": SEARCH, "revision": REVISION}}},
     {"name": "get_component",
-     "description": ("One front-end component by name or file: the routes that render it, the components it uses and that "
-                     "use it, its stores, and the requests it makes directly or through the modules it imports. Use it to "
-                     "see what may break before changing a component."),
+     "description": ("One front-end component by name or file: its inputs, outputs and slots, the routes that render it "
+                     "(and, for a layout, the routes it wraps), the components it uses and that use it, its stores, the "
+                     "requests it makes and the response fields it reads, and whether anything uses it. Use it to see "
+                     "what may break before changing a component."),
      "inputSchema": {"type": "object", "additionalProperties": False, "required": ["name"], "properties": {
          "project": PROJECT, "name": {"type": "string", "minLength": 1, "maxLength": 300}, "revision": REVISION}}},
     {"name": "list_api_operations",

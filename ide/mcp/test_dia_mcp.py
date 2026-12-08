@@ -387,6 +387,35 @@ class ConsumersByFieldTest(unittest.TestCase):
         self.assertEqual(detail["field_reads_incomplete"], ["DELETE /api/orders/{id}"])
 
 
+class ComponentInterfaceTest(unittest.TestCase):
+    def map(self):
+        components = [dict(item, inputs=[], outputs=[], slots=[], unused=False, layout=False, layout_of=[])
+                      for item in UI_MAP["components"]]
+        components[0].update(inputs=[{"name": "orders", "required": True, "type": "Order[]"}], outputs=["picked"],
+                             slots=["default"])
+        components[2].update(layout=True, layout_of=["/orders/:id"])
+        components[3].update(unused=True)
+        return {**UI_MAP, "components": components, "unused_note": "Components are loaded dynamically in src/Tabs.vue."}
+
+    def test_component_detail_shows_interface_layout_and_use(self):
+        ui_map = self.map()
+        page = dia_mcp.component_detail(ui_map, ui_map["components"][0])
+        self.assertEqual((page["inputs"], page["outputs"], page["slots"]),
+                         ([{"name": "orders", "required": True, "type": "Order[]"}], ["picked"], ["default"]))
+        self.assertNotIn("unused", page)
+        shell = dia_mcp.component_detail(ui_map, ui_map["components"][2])
+        self.assertEqual((shell["layout"], shell["layout_of"]), (True, ["/orders/:id"]))
+        self.assertTrue(dia_mcp.component_detail(ui_map, ui_map["components"][3])["unused"])
+        self.assertNotIn("inputs", dia_mcp.component_detail(UI_MAP, UI_MAP["components"][0]))   # a map before these fields
+
+    def test_ui_map_lists_unused_components(self):
+        shaped = dia_mcp.shape_ui_map(self.map())
+        self.assertEqual(shaped["totals"]["unused"], 1)
+        self.assertEqual(shaped["unused_components"], [{"name": "Detail", "file": "src/Detail.vue"}])
+        self.assertIn("dynamically", shaped["unused_note"])
+        self.assertNotIn("unused", dia_mcp.shape_ui_map(UI_MAP)["totals"])
+
+
 class ComponentDetailTest(unittest.TestCase):
     def test_traced_imports_are_calls_and_untraced_ones_are_marked(self):
         component = {**UI_MAP["components"][0], "via_imports": [0, 1], "via_imports_unresolved": [1]}

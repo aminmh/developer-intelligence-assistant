@@ -8,6 +8,8 @@ export interface UiRoute {
   hooks?: string[];
   /** Requests those hooks make for the route's screen; the unresolved ones could not be traced to the function called. */
   http_calls?: number[]; http_calls_unresolved?: number[];
+  /** Ids of the layout components above the route. */
+  layouts?: string[];
 }
 export interface UiComponent {
   id: string; name: string; kind: string; file: string; line: number; selector?: string | null;
@@ -18,6 +20,13 @@ export interface UiComponent {
   field_reads?: Array<{ call: number; path: string; file: string; line: number; source: 'code' | 'template' | 'type' }>;
   /** Requests whose result the component passes on where the map cannot follow it: it may read any field. */
   field_reads_incomplete?: number[];
+  /** Interface (UI map version 14): inputs with whether they are required, output and slot names. */
+  inputs?: Array<{ name: string; required: boolean; type: string | null }>; outputs?: string[]; slots?: string[];
+  inputs_complete?: boolean;
+  /** Nothing reaches it: no route, template or code reference. */
+  unused?: boolean;
+  /** It renders a router outlet; `layout_of` are the routes it wraps. */
+  layout?: boolean; layout_of?: string[];
 }
 export interface UiStore { id: string; name: string; kind: string; file: string; line: number }
 export interface UiHttpCall {
@@ -33,7 +42,8 @@ export interface UiMap {
 }
 
 export const frameworkLabel = (map: Pick<UiMap, 'framework' | 'meta_framework' | 'version'>): string => {
-  const names: Record<string, string> = { angular: 'Angular', react: 'React', vue: 'Vue', next: 'Next.js', nuxt: 'Nuxt' };
+  const names: Record<string, string> = { angular: 'Angular', react: 'React', vue: 'Vue', next: 'Next.js', nuxt: 'Nuxt',
+    svelte: 'Svelte', sveltekit: 'SvelteKit' };
   const name = names[map.meta_framework || map.framework || ''] || 'Unknown';
   return map.version ? `${name} ${map.version.replace(/^[\^~]/, '')}` : name;
 };

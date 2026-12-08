@@ -1974,7 +1974,7 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
     app = app or (apps[0] if apps else None)
     if app is None:
         return {"extractor_version": EXTRACTOR_VERSION, "framework": None, "apps": [], "routes": [], "components": [],
-                "stores": [], "http_calls": [], "models": [], "notes": ["No Angular, React, or Vue application was found."],
+                "stores": [], "http_calls": [], "models": [], "notes": ["No Angular, React, Vue, or Svelte application was found."],
                 "files_scanned": 0}
     framework = app["framework"]
     app_root = root / app["root"] if app["root"] else root
