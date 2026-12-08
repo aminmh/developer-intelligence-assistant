@@ -280,7 +280,7 @@ def dry_run_rule(project_id: str, body: DryRunBody) -> dict[str, Any]:
     from datetime import datetime, timedelta, timezone
 
     from checkins.rules import RuleError, match_issue, parse_rule
-    from checkins.sentry import fingerprint
+    from checkins.sentry import fingerprint, in_backlog
     from checkins.store import parse_time
 
     project = _project(project_id)
@@ -294,17 +294,21 @@ def dry_run_rule(project_id: str, body: DryRunBody) -> dict[str, Any]:
     since = datetime.now(timezone.utc) - timedelta(days=DRY_RUN_DAYS)
     recent = [issue for issue in _recent_issues(project)
               if issue.get("last_seen") and parse_time(issue["last_seen"]) >= since]
-    matches = []
+    matches, backlog = [], 0
+    cutoff = store.backlog_cutoff(project)
     for issue in recent:
         existing = store.find(project, fingerprint(issue["issue_id"]))
         if not match_issue(rule, issue, has_check_in=existing is not None):
+            continue
+        if existing is None and rule["when"]["event"] != "issue_regression" and in_backlog(issue, cutoff):
+            backlog += 1  # older than the project's first sync: left to the improvement plan (spec 23)
             continue
         if existing is not None and existing["status"] != "resolved":
             continue  # already tracked and open: the rule would change nothing
         matches.append({"issue_id": issue["issue_id"], "exception_type": issue.get("exception_type"),
                         "environment": issue.get("environment"), "count": issue.get("count"),
                         "last_seen": issue.get("last_seen"), "action": "reopen" if existing else "create"})
-    return {"rule": rule, "checked": len(recent), "days": DRY_RUN_DAYS, "matches": matches}
+    return {"rule": rule, "checked": len(recent), "days": DRY_RUN_DAYS, "matches": matches, "backlog": backlog}
 
 
 def _route_comparison(project_id: str) -> dict[str, Any]:
@@ -343,6 +347,48 @@ def save_owner_map(project_id: str, body: OwnerMapBody) -> dict[str, Any]:
         return {"owner_map": _store().set_owner_map(_project(project_id), body.owner_map)}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+# ---- Sentry backlog (.archcore/check-in-calendar/check-in-rules.spec.md 23-26) ------------------------------------------
+
+BACKLOG_SAMPLE = 10
+
+
+class BacklogBody(BaseModel):
+    expected: int = Field(ge=1, le=100_000)
+
+
+@router.get("/projects/{project_id}/backlog")
+def get_backlog(project_id: str) -> dict[str, Any]:
+    """Untouched check-ins of issues Sentry saw before the project's first sync, which the plan can take over."""
+    store = _store()
+    project = _project(project_id)
+    items = store.untouched_backlog(project)
+    return {"cutoff": store.backlog_cutoff(project), "count": len(items),
+            "sample": [{key: item[key] for key in ("id", "title", "severity", "due_at", "held")}
+                       for item in sorted(items, key=lambda row: row["title"])[:BACKLOG_SAMPLE]]}
+
+
+@router.post("/projects/{project_id}/backlog/release")
+def release_backlog(project_id: str, body: BacklogBody, x_user_id: UserId = None) -> dict[str, Any]:
+    """Take untouched backlog check-ins off the calendar; their issues stay in Sentry for the improvement plan.
+
+    ``expected`` is the count the person confirmed: if the backlog changed since, nothing is removed (409).
+    """
+    import logging
+
+    if not x_user_id:
+        raise HTTPException(status_code=400, detail="Moving the backlog needs the acting user (X-User-Id).")
+    store = _store()
+    project = _project(project_id)
+    items = store.untouched_backlog(project)
+    if len(items) != body.expected:
+        raise HTTPException(status_code=409, detail=f"The backlog now holds {len(items)} check-ins, not "
+                                                    f"{body.expected}. Review it again before moving it.")
+    removed = store.remove_untouched_backlog(project, [item["id"] for item in items])
+    logging.getLogger(__name__).info("checkin_backlog_released project=%s user=%s removed=%s", project, x_user_id,
+                                     removed)
+    return {"removed": removed, "count": len(store.untouched_backlog(project))}
 
 
 # ---- source events (.archcore/check-in-calendar/check-in-source-events.spec.md) -----------------------------------------

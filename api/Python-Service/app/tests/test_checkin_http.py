@@ -314,3 +314,35 @@ def test_rule_draft_avoids_an_id_already_in_use(client, drafting):
     drafting["answers"] = [GOOD_DRAFT.replace("slow-routes", "new-sentry-issue")]
     done = client.post("/checkins/projects/pizza/rules/draft", json={"description": "slow"})
     assert done.json()["yaml"].startswith("id: new-sentry-issue-2")
+
+
+# ---- Sentry backlog (.archcore/check-in-calendar/check-in-rules.spec.md 23-26) --------------------------------------
+
+def test_the_backlog_is_previewed_and_moved_only_as_confirmed(client):
+    for n in range(3):
+        client.store.create("pizza", f"sentry:{n}", title=f"Old error {n}", kind="reactive", source="sentry",
+                            severity="low", evidence={"first_seen": "2026-11-01T00:00:00Z"}, actor="sentry")
+    assert client.get("/checkins/projects/pizza/backlog").json()["count"] == 0  # no first sync recorded yet
+    client.store.start_backlog("pizza", "2026-12-01T00:00:00+00:00")
+    preview = client.get("/checkins/projects/pizza/backlog").json()
+    assert preview["count"] == 3 and [row["title"] for row in preview["sample"]] == ["Old error 0", "Old error 1",
+                                                                                      "Old error 2"]
+    stale = client.post("/checkins/projects/pizza/backlog/release", json={"expected": 5})
+    assert stale.status_code == 409 and len(client.store.list(project_id="pizza")) == 3
+    assert client.post("/checkins/projects/pizza/backlog/release", json={"expected": 3},
+                       headers={"x-user-id": ""}).status_code == 400
+    moved = client.post("/checkins/projects/pizza/backlog/release", json={"expected": 3}).json()
+    assert moved == {"removed": 3, "count": 0} and client.store.list(project_id="pizza") == []
+
+
+def test_a_dry_run_counts_backlog_issues_instead_of_listing_them(client, monkeypatch):
+    now = datetime.now(timezone.utc)
+    client.store.start_backlog("pizza", (now - timedelta(days=2)).isoformat())
+    issues = [{"issue_id": "old", "count": 5, "first_seen": (now - timedelta(days=30)).isoformat(),
+               "last_seen": now.isoformat(), "exception_type": "KeyError"},
+              {"issue_id": "new", "count": 5, "first_seen": (now - timedelta(days=1)).isoformat(),
+               "last_seen": now.isoformat(), "exception_type": "TypeError"}]
+    monkeypatch.setattr(http, "_recent_issues", lambda project_id: issues)
+    body = client.post("/checkins/projects/pizza/rules/dry-run",
+                       json={"rule": "id: all\nname: All\nwhen: {event: new_issue}\n"}).json()
+    assert [m["issue_id"] for m in body["matches"]] == ["new"] and body["backlog"] == 1

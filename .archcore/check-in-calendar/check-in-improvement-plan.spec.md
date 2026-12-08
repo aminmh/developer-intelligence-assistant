@@ -51,6 +51,7 @@ One AI-written improvement plan per project, inside the Check-in Calendar. It re
 30. WHEN a gate finding of the pack cites a contract source, the collector MUST leave out that source's contract item and count it as `covered_by_gate`.
 31. IF a source cannot be read during a recheck, THEN the resolver MUST keep its items' last states.
 32. IF a scorecard metric is unknown on either side, THEN the scorecard MUST show no delta for it.
+33. WHEN an untracked Sentry issue was first seen before the project's backlog cutoff, the collector MUST mark its item `backlog`.
 
 ## Constraints & Invariants
 

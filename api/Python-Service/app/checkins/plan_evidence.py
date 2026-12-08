@@ -21,7 +21,7 @@ from checkins.store import CheckInStore, parse_time
 logger = logging.getLogger(__name__)
 
 ACTIVE_STATUSES = ("open", "in_progress", "awaiting_verification", "snoozed")
-SOURCE_CAPS = {"checkins": 60, "gate": 30, "code_quality": 30, "routes": 15, "sentry": 15, "contracts": 10}
+SOURCE_CAPS = {"checkins": 60, "gate": 30, "code_quality": 30, "routes": 15, "sentry": 30, "contracts": 10}
 SOURCES = tuple(SOURCE_CAPS)
 MAX_ITEMS = 150
 MAX_TITLE = 200
@@ -253,9 +253,10 @@ def read_routes(sources: Sources, project_id: str, period: Period, now: datetime
 
 def read_sentry(sources: Sources, project_id: str, period: Period, now: datetime) -> list[dict[str, Any]]:
     from checkins.policy import severity_for
-    from checkins.sentry import fingerprint
+    from checkins.sentry import fingerprint, in_backlog
 
     tracked = {row["fingerprint"] for row in sources.checkins(project_id)}
+    cutoff = sources.store.backlog_cutoff(project_id)
     issues = [issue for issue in sources.sentry_issues(project_id)
               if period.holds(issue.get("last_seen")) and fingerprint(issue["issue_id"]) not in tracked]
     issues.sort(key=lambda issue: (-int(issue.get("count") or 0), str(issue["issue_id"])))
@@ -264,7 +265,8 @@ def read_sentry(sources: Sources, project_id: str, period: Period, now: datetime
              "title": redact(f"{issue.get('exception_type') or 'Error'}: {issue.get('normalized_message') or ''}"),
              "observed_at": issue.get("last_seen"),
              "facts": {"event_count": int(issue.get("count") or 0), "first_seen": issue.get("first_seen"),
-                       "environment": issue.get("environment"), "issue_id": issue["issue_id"]}} for issue in issues]
+                       "environment": issue.get("environment"), "issue_id": issue["issue_id"],
+                       "backlog": in_backlog(issue, cutoff)}} for issue in issues]
 
 
 def read_contracts(sources: Sources, project_id: str, period: Period, now: datetime) -> list[dict[str, Any]]:

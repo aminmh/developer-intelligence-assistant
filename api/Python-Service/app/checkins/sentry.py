@@ -40,6 +40,16 @@ def seen_since(issue: dict[str, Any], moment: str | None) -> bool:
         return False
 
 
+def in_backlog(issue: dict[str, Any], cutoff: str | None) -> bool:
+    """True when Sentry first saw the issue before the project's first sync (check-in-rules spec 23)."""
+    if not cutoff or not issue.get("first_seen"):
+        return False
+    try:
+        return parse_time(issue["first_seen"]) < parse_time(cutoff)
+    except ValueError:
+        return False
+
+
 def derive_from_sentry(project_id: str, issues: Iterable[dict[str, Any]], store: CheckInStore, *,
                        owner_sub: str | None = None, rules: list[dict[str, Any]] | None = None,
                        codeowners: Callable[[dict[str, Any]], str | None] | None = None) -> dict[str, int]:
@@ -48,17 +58,26 @@ def derive_from_sentry(project_id: str, issues: Iterable[dict[str, Any]], store:
     A dismissed check-in stays dismissed (.archcore/check-in-calendar/check-in-rules.spec.md 4-10).
 
     ``owner_sub`` is the subject that started the sync; ``codeowners`` maps an issue to its mapped CODEOWNERS member.
+
+    Issues Sentry first saw before the project's first sync are backlog: they open a check-in only when Sentry marks
+    them regressed and a regression rule matches; the rest are left to the improvement plan (spec 23-25).
     """
     from checkins.rules import RuleStore, first_match, is_regressed, match_issue
 
     if rules is None:
         rules = RuleStore(store.path).rules(project_id)
-    counts = {"created": 0, "updated": 0, "reopened": 0}
+    counts = {"created": 0, "updated": 0, "reopened": 0, "backlog": 0}
+    cutoff = store.start_backlog(project_id)
+    regression_rules = [rule for rule in rules if rule["when"]["event"] == "issue_regression"]
     for issue in issues:
         key = fingerprint(issue["issue_id"])
         existing = store.find(project_id, key)
         if existing is None:
-            rule = first_match(rules, issue)
+            backlog = in_backlog(issue, cutoff)
+            rule = first_match(regression_rules if backlog else rules, issue)
+            if rule is None and backlog:
+                counts["backlog"] += 1
+                continue
             if rule is not None:
                 _create(store, project_id, key, issue, rule, owner_sub, codeowners)
                 counts["created"] += 1

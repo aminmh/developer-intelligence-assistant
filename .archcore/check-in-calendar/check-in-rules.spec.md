@@ -45,7 +45,7 @@ Default templates: `new-sentry-issue` (enabled), `sentry-issue-regression` (enab
 3. WHEN rule YAML is saved or dry-run, the rule parser MUST reject unknown keys, unknown events and values outside their ranges.
 4. WHEN a Sentry sync succeeds, the derivation MUST create a check-in for an issue only when an enabled rule matches it.
 5. WHEN several enabled rules match an issue, the derivation MUST apply the first in the project's rule order.
-6. WHEN an issue has no check-in, the derivation MUST let `new_issue` and `issue_regression` rules match it.
+6. WHEN an issue has no check-in, the derivation MUST let `new_issue` and `issue_regression` rules match it, within clause 24.
 7. WHEN Sentry marks an issue regressed and its check-in is resolved, the derivation MUST reopen it under an enabled `issue_regression` rule.
 8. WHEN creating a check-in, the derivation MUST record the matching rule's id and version on it.
 9. WHEN creating a check-in, the derivation MUST set severity and due date from the rule, falling back to the severity table.
@@ -62,6 +62,10 @@ Default templates: `new-sentry-issue` (enabled), `sentry-issue-regression` (enab
 20. WHEN the web server forwards a rule, dry-run or owner-map write, it MUST require operator access to the project.
 21. WHEN a resolved trend check-in's route again reaches `min_increase_pct`, the latency check MUST reopen it with reason `regressed`.
 22. WHEN a source-event rule is dry-run, the check-in API MUST list no matches and create nothing.
+23. WHEN a Sentry sync finds no backlog cutoff, the derivation MUST set it to the project's first Sentry check-in time, else the sync time.
+24. WHEN an issue without a check-in was first seen before the cutoff, the derivation MUST create a check-in only under an `issue_regression` rule.
+25. WHEN an issue rule is dry-run, the check-in API MUST count backlog issues apart from its matches.
+26. WHEN an operator confirms the current backlog count, the check-in API MUST remove the project's open, untouched backlog check-ins and nothing else.
 
 ## Constraints & Invariants
 
@@ -79,6 +83,7 @@ Default templates: `new-sentry-issue` (enabled), `sentry-issue-regression` (enab
 4. IF route latency cannot be read, THEN the latency check MUST change no check-in.
 5. IF the latency check fails, THEN the sync hook MUST still finish the sync with its own status.
 6. IF route latency cannot be read during a route dry run, THEN the check-in API MUST answer 503.
+7. IF the confirmed backlog count differs from the current one, THEN the check-in API MUST answer 409 and remove nothing.
 
 ## Conformance
 

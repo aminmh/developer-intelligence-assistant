@@ -354,3 +354,32 @@ test('plan settings are two switches and only operators change them', async () =
     assert.equal(mock.calls.length, 0);
   } finally { mock.restore(); }
 });
+
+// Sentry backlog (.archcore/check-in-calendar/check-in-rules.spec.md 23-26).
+test('members see the backlog; only operators move it, with a confirmed count', async () => {
+  const mock = mockFetch((_url, init) => json(init?.method === 'POST' ? { removed: 3, count: 0 } : { count: 3, sample: [] }));
+  try {
+    const member = harness({ canOperate: false });
+    const read = member.response();
+    await member.handlers.get('GET /api/runtime/projects/:projectId/checkins/backlog')!({ params: { projectId: 'pizza' } }, read);
+    assert.equal(read.statusCode, 200);
+    assert.equal(new URL(mock.calls[0].url).pathname, '/checkins/projects/pizza/backlog');
+    const refused = member.response();
+    await member.handlers.get('POST /api/runtime/projects/:projectId/checkins/backlog/release')!(
+      { params: { projectId: 'pizza' }, body: { expected: 3 } }, refused);
+    assert.equal(refused.statusCode, 403);
+    const operator = harness();
+    const unconfirmed = operator.response();
+    await operator.handlers.get('POST /api/runtime/projects/:projectId/checkins/backlog/release')!(
+      { params: { projectId: 'pizza' }, body: {} }, unconfirmed);
+    assert.equal(unconfirmed.statusCode, 400);
+    const moved = operator.response();
+    await operator.handlers.get('POST /api/runtime/projects/:projectId/checkins/backlog/release')!(
+      { params: { projectId: 'pizza' }, body: { expected: 3, everything: true } }, moved);
+    assert.equal(moved.statusCode, 200);
+    assert.deepEqual(JSON.parse(String(mock.calls.at(-1)!.init?.body)), { expected: 3 });
+    const order = [...operator.handlers.keys()];
+    assert.ok(order.indexOf('GET /api/runtime/projects/:projectId/checkins/backlog')
+      < order.indexOf('GET /api/runtime/projects/:projectId/checkins/:checkInId'));
+  } finally { mock.restore(); }
+});
