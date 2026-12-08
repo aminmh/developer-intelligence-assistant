@@ -65,12 +65,20 @@ Defines optional SonarQube, Joern, SCIP, LSP indexer, and Rector analyzer integr
 35. WHEN LSP output is loaded, the graph loader MUST bound requests and occurrences per revision and store edges with origin `lsp`.
 36. WHEN `scip`, `lsp`, and parser edges describe the same reference, symbol lookup MUST prefer `scip`, then `lsp`, then the parser edge.
 37. WHEN an LSP indexer reaches its request, time, or output limit, the registry MUST report that language's LSP coverage as partial.
+37a. WHEN a `references` request exceeds the short timeout, the driver MUST retry that definition after all others with the long timeout. While retries wait, the first pass MUST stop at a reserve before the run deadline: `retry_share` of the references time, at most one long timeout per waiting definition per server. Reserve time the retries do not use MUST go back to the definitions not yet asked.
+37b. WHEN the host's server count is above one, the driver MUST run that many language-server processes over one shared definition queue.
+37c. WHEN an LSP run ends, the indexing service MUST store its export with each definition's query state, keyed by the source archive checksum.
+37d. WHEN a previous revision of the project has a stored export, the indexing service MUST keep its references whose source file is unchanged and whose target is still defined, unless this run answered for that target.
+37e. WHEN files changed since that revision, the driver MUST look up the definition of every identifier in a changed file that spells a project definition, record each answer as a reference from that file, and query `references` first for the definitions no earlier run answered. WHEN the server lacks go-to-definition, the driver MUST instead query every definition whose name appears in a changed file.
+37f. WHEN run time remains after the changed set, the driver MUST query definitions that no earlier run queried.
+37g. WHEN an export builds on a previous one, the registry MUST report coverage complete only when every definition is queried or reused.
 
 ## Constraints & Invariants
 
 - SonarQube, Joern, SCIP, and Rector are optional evidence providers and do not replace the existing analyzer registry, Semgrep baseline, or evaluator.
 - Neither the analyzer worker nor the API container blocks outbound network at the process level today (the worker joins the default network for its published port); LSP isolation therefore rests on clause 33: every server feature that runs project code, loads dependencies, or downloads is off.
 - LSP indexing is configured per language in @api/Python-Service/app/config/lsps.yml; PHP (phpactor) is the first language (@.archcore/agent-tools/language-servers-feed-the-symbol-graph-at-index-time.adr.md).
+- LSP speed (@.archcore/agent-tools/lsp-indexing-reuses-unchanged-files-and-runs-servers-in-parallel.adr.md): `references` short timeout 3 s, long timeout 15 s [assumption]; server count per host from `LSP_INDEX_PHP_SERVERS`, default 1 in the API container and 3 on the analyzer worker. Stored exports are removed with the repo map when no other revision shares the archive (@.archcore/code-quality/revision-removal.spec.md clause 7).
 - SCIP indexing covers TypeScript/JavaScript and Python only; Java and PHP indexers need project builds or dependency installs and are out of scope (2026-11-11).
 - Tool support is declared per installed version and capability; the system does not infer universal language coverage.
 - The assessed source remains tied to one immutable project revision and effective exclusions.

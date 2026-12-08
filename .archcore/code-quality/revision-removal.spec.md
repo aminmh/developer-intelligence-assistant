@@ -26,7 +26,7 @@ Remove one immutable revision and its application-owned source and index data wh
 4. WHEN an indexing, assessment, or rebuild job holds the revision lock, the service MUST reject removal for retry.
 5. WHEN a storage operation fails, the service MUST retain a non-ready revision record for retry.
 6. WHEN removal succeeds, the service MUST remove the revision registry record.
-7. WHEN removal succeeds and no other revision has the same source archive checksum, the service MUST remove the archive's stored repo map and code-tools source cache.
+7. WHEN removal succeeds and no other revision has the same source archive checksum, the service MUST remove the archive's stored repo map, code-tools source cache and stored LSP export.
 8. WHEN retention runs, it MUST remove only ready revisions beyond the project's `keep_latest` (default 3, minimum 1) newest non-working-tree revisions and beyond the newest working-tree revision.
 9. WHEN retention runs, it MUST NOT remove the project's latest ready revision, a revision with an assessment report, a revision with a running deployment, a revision pinned in Project access, or a Git source's last synced revision.
 10. WHEN retention runs, it MUST run between index jobs and leave a busy or failing revision for the next pass.
