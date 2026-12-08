@@ -1224,3 +1224,98 @@ def test_untraceable_reads_are_marked_incomplete(tmp_path):
     # The body passed to a function, and a rest pattern, may read any field.
     assert incomplete_of(ui_map, "Leaky") == ["GET /api/leaky", "GET /api/rest"]
     assert reads_of(ui_map, "Leaky") == {"GET /api/rest": ["known"]}
+
+
+FIELD_READS_RETURNED = {
+    "package.json": package(react="^18.2.0", axios="^1.0.0", **{"@tanstack/react-query": "^5.0.0"}),
+    "src/http.ts": "import axios from 'axios';\nexport const api = axios.create({ baseURL: '/' });\n",
+    "src/profile.ts": """
+import { api } from './http';
+export const getProfile = async () => (await api.get('/api/profile')).data;
+export function getSettings() { return api.get('/api/settings'); }
+""",
+    "src/hooks.ts": """
+import { useQuery } from '@tanstack/react-query';
+import axios from 'axios';
+export function useOrders() {
+  return useQuery({ queryKey: ['orders'], queryFn: () => axios.get('/api/orders').then(r => r.data) });
+}
+export const useTeamNames = () => useQuery({ queryKey: ['t'], queryFn: async () => (await axios.get('/api/teams')).data })
+  .data?.map(team => team.title);
+""",
+    "src/Account.tsx": """
+import { getProfile, getSettings } from './profile';
+import { useOrders } from './hooks';
+export async function Account() {
+  const profile = await getProfile();
+  const { data: settings } = await getSettings();
+  const { data } = useOrders();
+  return <p>{profile.nickname} {settings.theme} {data.items.map(o => o.id)}</p>;
+}
+""",
+}
+
+ANGULAR_GENERATED = {
+    "package.json": package(**{"@angular/core": "^17.0.0"}),
+    "src/api/profile.service.ts": """
+import { Injectable } from '@angular/core';
+import { HttpResponse } from '@angular/common/http';
+@Injectable({ providedIn: 'root' })
+export class ProfileService extends BaseService {
+  static readonly ShowPath = '/api/profile';
+  show$Response(params?: {}): Observable<StrictHttpResponse<Profile>> {
+    const rb = new RequestBuilder(this.rootUrl, ProfileService.ShowPath, 'get');
+    return this.http.request(rb.build({ responseType: 'json' })).pipe(
+      filter((r: any) => r instanceof HttpResponse),
+      map((r: HttpResponse<any>) => {
+        const converted = this.jsonConvert.deserialize(r.body, Profile);
+        r = r.clone({ body: converted });
+        return r as StrictHttpResponse<Profile>;
+      })
+    );
+  }
+  show(params?: {}): Observable<Profile> {
+    return this.show$Response(params).pipe(map((r: StrictHttpResponse<Profile>) => r.body as Profile));
+  }
+}
+""",
+    "src/app/names.service.ts": """
+import { Injectable, inject } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+@Injectable({ providedIn: 'root' })
+export class NamesService {
+  private http = inject(HttpClient);
+  names() { return this.http.get('/api/people').pipe(map(people => people.map(p => p.full_name))); }
+}
+""",
+    "src/app/profile.component.ts": """
+import { Component } from '@angular/core';
+import { ProfileService } from '../api/profile.service';
+import { NamesService } from './names.service';
+@Component({ selector: 'app-profile', template: '<p></p>' })
+export class ProfileComponent {
+  constructor(private profiles: ProfileService, private people: NamesService) {}
+  load() {
+    this.profiles.show().subscribe(res => console.info(res.data.first_name, res.data.roles.length));
+    this.people.names().subscribe(names => names.forEach(name => console.info(name)));
+  }
+}
+""",
+}
+
+
+def test_field_reads_follow_returned_results_into_components(tmp_path):
+    react = build_ui_map(write(tmp_path / "react", FIELD_READS_RETURNED))
+    assert reads_of(react, "Account") == {
+        "GET /api/profile": ["nickname"],                          # through an async function returning `.data`
+        "GET /api/settings": ["theme"],                            # an axios response returned whole
+        "GET /api/orders": ["items", "items[].id"],                # through a React Query hook's `data`
+    }
+    angular = build_ui_map(write(tmp_path / "angular", ANGULAR_GENERATED))
+    # Generated `$Response` plumbing (deserialize, clone, `.body`) passes the fields on; the service's own
+    # `map` reads `full_name` for every component that calls `names()`.
+    assert reads_of(angular, "ProfileComponent") == {
+        "GET /api/profile": ["data.first_name", "data.roles"],
+        "GET /api/people": ["[].full_name"],
+    }
+    assert incomplete_of(angular, "ProfileComponent") == []

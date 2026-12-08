@@ -21,7 +21,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from projects.frontend.field_reads import FieldFlow, path_text, wrapper_of
+from projects.frontend.field_reads import FieldFlow, function_key, path_text, wrapper_of
 from projects.frontend.parsing import (
     GRAMMARS, Parsed, build_address, build_url, call_arguments, call_name, enclosing_symbol, field, object_keys, object_pairs,
     parse_file, string_value, text, unwrap, url_parts, walk,
@@ -823,24 +823,129 @@ def _is_angular_client(target: str, facts: _File) -> bool:
     return origin == ("@angular/common/http", "HttpClient")
 
 
-def _trace_field_reads(http_calls: list[dict[str, Any]]) -> tuple[dict[int, list[dict[str, Any]]], set[tuple[str, int]]]:
-    """Field reads per request id, and the (file, request id) pairs whose result escapes the trace."""
-    reads: dict[int, list[dict[str, Any]]] = {}
-    incomplete: set[tuple[str, int]] = set()
-    for call in http_calls:
-        node, parsed, angular = call.pop("_node", None), call.pop("_parsed", None), call.pop("_angular", False)
-        if node is None or parsed is None:
-            continue
-        call_id, file = call["id"], call["file"]
-        found = reads.setdefault(call_id, [])
+class _FieldTrace:
+    """Field reads of every request: in the file that makes it, then in the callers of each function that
+    returns its result, repeated until no new caller turns up (a service method returning another's result)."""
 
-        def record(path: tuple[str, ...], at: Any, call_id: int = call_id, file: str = file,
-                   parsed: Parsed = parsed, found: list = found) -> None:
+    MAX_ROUNDS = 6
+
+    def __init__(self, facts: dict[str, "_File"], parsed_blocks: dict[str, list[Parsed]], resolver: "_Resolver",
+                 defining_files: Any) -> None:
+        self.facts, self.parsed_blocks, self.resolver, self.defining_files = facts, parsed_blocks, resolver, defining_files
+        self.reads: dict[int, list[dict[str, Any]]] = {}
+        self.incomplete: set[tuple[str, int]] = set()
+        # (file, owner, member) -> request id -> states of the value that function returns
+        self.returns: dict[tuple[str, str, str | None], dict[int, set]] = {}
+
+    def run(self, http_calls: list[dict[str, Any]]) -> None:
+        for call in http_calls:
+            node, parsed, angular = call.pop("_node", None), call.pop("_parsed", None), call.pop("_angular", False)
+            if node is not None and parsed is not None:
+                self._flow(call["id"], call["file"], parsed).follow(node, (), wrapper_of(call, angular))
+        if not self.returns:
+            return
+        callers = [(path, parsed, node, keys) for path, blocks in self.parsed_blocks.items() for parsed in blocks
+                   for node in walk(parsed.root) if node.type == "call_expression"
+                   for keys in [self._callee_keys(node, parsed, self.facts[path])] if keys]
+        done: set[tuple[int, int, tuple]] = set()
+        for _round in range(self.MAX_ROUNDS):
+            fresh = False
+            for index, (path, parsed, node, keys) in enumerate(callers):
+                for key in keys:
+                    for call_id, states in list(self.returns.get(key, {}).items()):
+                        for state in list(states):
+                            if (index, call_id, state) in done:
+                                continue
+                            done.add((index, call_id, state))
+                            fresh = True
+                            self._flow(call_id, path, parsed).follow(node, *state)
+            if not fresh:
+                break
+
+    def _flow(self, call_id: int, file: str, parsed: Parsed) -> FieldFlow:
+        found = self.reads.setdefault(call_id, [])
+
+        def record(path: tuple[str, ...], at: Any) -> None:
             found.append({"call": call_id, "path": path_text(path), "file": file, "line": parsed.line(at), "source": "code"})
 
-        flow = FieldFlow(parsed, record, lambda call_id=call_id, file=file: incomplete.add((file, call_id)))
-        flow.follow(node, (), wrapper_of(call, angular))
-    return reads, incomplete
+        def returned(function: Any, state: tuple) -> None:
+            named = function_key(function, parsed.source)
+            if named is not None:
+                self.returns.setdefault((file, *named), {}).setdefault(call_id, set()).add(state)
+
+        return FieldFlow(parsed, record, lambda: self.incomplete.add((file, call_id)), returned)
+
+    # ── which function a call site calls ─────────────────────────────────────
+
+    def _callee_keys(self, node: Any, parsed: Parsed, entry: "_File") -> list[tuple[str, str, str | None]]:
+        function = field(node, "function")
+        source = parsed.source
+        if function is None:
+            return []
+        if function.type == "identifier":
+            name = text(function, source)
+            if name in entry.units:
+                return [(entry.path, name, None)]
+            binding = entry.bindings.get(name)
+            return self._imported(entry, binding, None) if binding else []
+        if function.type != "member_expression":
+            return []
+        target, member = field(function, "object"), text(field(function, "property"), source)
+        if target is None:
+            return []
+        if target.type == "this":
+            owner = node.parent
+            while owner is not None and owner.type not in ("class_declaration", "abstract_class_declaration"):
+                owner = owner.parent
+            name = field(owner, "name") if owner is not None else None
+            return self._class_keys(entry.path, text(name, source), member) if name is not None else []
+        if target.type == "member_expression" and field(target, "object") is not None \
+                and field(target, "object").type == "this":
+            binding = entry.field_origins.get(text(field(target, "property"), source))
+            return self._imported(entry, binding, member) if binding else []
+        if target.type == "identifier":
+            name = text(target, source)
+            if name in entry.units:
+                return self._class_keys(entry.path, name, member)
+            binding = entry.bindings.get(name)
+            if binding is None:
+                return []
+            if binding[1] == "*":                                # `import * as api`; `api.listOrders()`
+                return self._imported(entry, (binding[0], member), None)
+            return self._imported(entry, binding, member)
+        if target.type == "call_expression" and text(field(target, "function"), source) == "inject":
+            arguments = call_arguments(target)                   # `inject(OrdersService).list()`
+            if arguments and arguments[0].type == "identifier":
+                binding = entry.bindings.get(text(arguments[0], source))
+                return self._imported(entry, binding, member) if binding else []
+        return []
+
+    def _imported(self, entry: "_File", binding: tuple[str, str], member: str | None) -> list[tuple[str, str, str | None]]:
+        target = self.resolver.resolve(binding[0], entry.path)
+        if target is None or target not in self.facts:
+            return []
+        name = self.facts[target].default_export if binding[1] == "default" else binding[1]
+        if not name:
+            return []
+        return [key for file in self.defining_files(target, name) for key in self._class_keys(file, name, member)]
+
+    def _class_keys(self, file: str, owner: str, member: str | None, depth: int = 0) -> list[tuple[str, str, str | None]]:
+        """The function itself, and for a method, the same method in the classes it extends."""
+        keys = [(file, owner, member)]
+        entry = self.facts.get(file)
+        unit = entry.units.get(owner) if entry is not None else None
+        if member is None or unit is None or depth >= 3:
+            return keys
+        for base in unit.bases:
+            if base in entry.units:
+                keys += self._class_keys(file, base, member, depth + 1)
+            elif base in entry.bindings:
+                binding = entry.bindings[base]
+                target = self.resolver.resolve(binding[0], file)
+                if target is not None and target in self.facts:
+                    for defining in self.defining_files(target, binding[1]):
+                        keys += self._class_keys(defining, binding[1], member, depth + 1)
+        return keys
 
 
 def _unique_reads(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1694,7 +1799,9 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
                     found.append(file)
         return found
 
-    field_reads, reads_incomplete = _trace_field_reads(http_calls)
+    trace = _FieldTrace(facts, parsed_blocks, resolver, defining_files)
+    trace.run(http_calls)
+    field_reads, reads_incomplete = trace.reads, trace.incomplete
     reach = _CallReach(facts, resolver, imports, imported_files, defining_files, http_calls,
                        {(c["file"], c["name"]) for c in components}, component_files)
     for component in components:
@@ -1725,8 +1832,9 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
         component["via_imports"] = sorted((resolved | unresolved) - own)
         component["via_imports_unresolved"] = sorted(unresolved - resolved - own)
         reached_calls = [*component["http_calls"], *component["via_imports"]]
+        # Reads in its own file, and in the services, hooks and API modules between it and the request.
         component["field_reads"] = _unique_reads([read for call_id in reached_calls for read in field_reads.get(call_id, [])
-                                                  if read["file"] == path])
+                                                  if read["file"] == path or read["file"] not in component_files])
         component["field_reads_incomplete"] = sorted(
             call_id for call_id in set(reached_calls)
             if (path, call_id) in reads_incomplete or (http_calls[call_id]["file"], call_id) in reads_incomplete)
