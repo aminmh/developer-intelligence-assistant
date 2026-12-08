@@ -95,14 +95,30 @@ async def configure_git_source(project_id: str, request: Request) -> dict:
     user_id = _git_user(request)
     try:
         payload = await _read_git_source_json(request)
-        source = GitSourceService().configure(user_id, project_id,
-                                              payload.get("repository"), payload.get("branch"))
+        donor = payload.get("reuse_credential_from")
+        source = GitSourceService().configure(
+            user_id, project_id, payload.get("repository"), payload.get("branch"),
+            reuse_credential_from=donor if isinstance(donor, str) and donor else None,
+            fresh_credential=payload.get("fresh_credential") is True)
         return {"source": {key: source.get(key) for key in (
             "project_id", "repository", "branch", "status", "credential_id", "updated_at")}}
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     except Exception as exc:
         raise HTTPException(503, "Git source configuration could not be saved.") from exc
+
+
+@git_router.get("/credential-sources")
+def git_credential_sources(repository: str, request: Request, project_id: str | None = None) -> dict:
+    """The user's other projects whose Git source is on this repository's host, so one saved token can be reused."""
+    from telemetry.git_source import GitSourceService
+    user_id = _git_user(request)
+    try:
+        rows = GitSourceService().same_host_sources(user_id, repository, project_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"sources": [{"project_id": row["project_id"], "repository": row["repository"],
+                         "credential_id": row["credential_id"]} for row in rows]}
 
 
 @git_router.post("/inspect")

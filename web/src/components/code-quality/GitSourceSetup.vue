@@ -6,7 +6,9 @@ import { handshakeSummary, offerRegistration, STEP_LABEL, stepTone, type Handsha
 import { toastMessage } from '../../composables/useToasts';
 
 type Source = { project_id: string; repository: string; remote_url?: string | null; branch: string; status: string; last_commit_sha?: string | null; last_revision_id?: string | null; error_code?: string | null; credential_id: string;
-  webhook_secret_set_at?: string | null; webhook_verified_at?: string | null };
+  webhook_secret_set_at?: string | null; webhook_verified_at?: string | null; shared_with?: string[] };
+// A token already saved for another of the user's projects on the same Git host (never carries the credential itself).
+type SharedToken = { project_id: string; repository: string; projects: string[] };
 // A secret generated in this tab, shown once (git-source-handshake clauses 1-4); a reload shows only that one is set.
 type WebhookSetup = { secret: string; provider: 'gitlab' | 'github'; set_at: string; webhook_url: string; events: string[] };
 type BranchInfo = { name: string; commit: string; is_default: boolean };
@@ -20,6 +22,10 @@ const token = ref('');
 const source = ref<Source | null>(null);
 const credentialSaved = ref(false);
 const inspectToken = ref('');
+const sharedTokens = ref<SharedToken[]>([]);
+const sharedFrom = ref('');
+const sharedHost = ref('');
+const hostOf = (url: string) => { try { return new URL(url).host; } catch { return url.replace(/^[\w.-]+@/, '').split(/[:/]/)[0]; } };
 const summary = ref<RemoteSummary | null>(null);
 const inspectedUrl = ref('');
 const inspecting = ref(false);
@@ -57,6 +63,8 @@ const loadSource = async () => {
     branch.value = source.value.branch;
     const credential = await request(`${sourceUrl()}/credential`);
     credentialSaved.value = credential.saved === true;
+    if (!credentialSaved.value) void loadShared(source.value.remote_url || source.value.repository);
+    else sharedTokens.value = [];
     if (source.value.status === 'ready' && source.value.last_revision_id) emit('revisionReady', source.value.project_id, source.value.last_revision_id);
     void loadAddress();
     void checkHandshake(true);
@@ -75,7 +83,7 @@ watch(() => props.defaultProjectId, async (value) => {
   repository.value = '';
   branch.value = 'main';
   token.value = '';
-  inspectToken.value = '';
+  inspectToken.value = ''; sharedTokens.value = []; sharedFrom.value = ''; sharedHost.value = '';
   summary.value = null;
   inspectedUrl.value = '';
   credentialSaved.value = false;
@@ -88,8 +96,11 @@ const fetchRepository = async () => {
   if (!url || !projectId.value.trim()) return;
   inspecting.value = true; error.value = ''; message.value = '';
   try {
+    if (!sharedTokens.value.length || hostOf(url) !== sharedHost.value) await loadShared(url);
+    sharedHost.value = hostOf(url);
+    const reuse = sharedFrom.value && !inspectToken.value && !isSsh.value;
     const data: RemoteSummary = await request(`${sourceUrl()}/inspect`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ repository: url, ...(inspectToken.value && !isSsh.value ? { token: inspectToken.value } : {}) }) });
+      body: JSON.stringify({ repository: url, ...(inspectToken.value && !isSsh.value ? { token: inspectToken.value } : {}), ...(reuse ? { use_saved_token_from: sharedFrom.value } : {}) }) });
     summary.value = data; inspectedUrl.value = url;
     const names = new Set(data.branches.map((item) => item.name));
     if (!names.has(branch.value)) branch.value = data.default_branch && names.has(data.default_branch) ? data.default_branch : (data.branches[0]?.name || '');
@@ -98,6 +109,15 @@ const fetchRepository = async () => {
   finally { inspecting.value = false; }
 };
 // Typing another project ID drops the previous project's source and loads the new one's, if it has any.
+const loadShared = async (url: string) => {
+  sharedTokens.value = []; sharedFrom.value = '';
+  if (!url || isSsh.value || !projectId.value.trim()) return;
+  try {
+    const data = await request(`${sourceUrl()}/shared-credentials?repository=${encodeURIComponent(url)}`);
+    sharedTokens.value = data.sources || [];
+  } catch { sharedTokens.value = []; }
+};
+const sharedLabel = (item: SharedToken) => item.projects.join(', ');
 const projectChanged = async () => {
   projectId.value = projectId.value.trim();
   source.value = null; webhook.value = null; handshake.value = null; credentialSaved.value = false; message.value = ''; error.value = '';
@@ -107,13 +127,27 @@ const saveSource = async () => {
   busy.value = true; error.value = ''; message.value = '';
   try {
     const data = await request(sourceUrl(), { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ repository: repository.value.trim(), branch: branch.value.trim() }) });
+      body: JSON.stringify({ repository: repository.value.trim(), branch: branch.value.trim(), ...(sharedFrom.value && !isSsh.value ? { reuse_credential_from: sharedFrom.value } : {}) }) });
     source.value = data.source;
     const status = await request(`${sourceUrl()}/credential`);
     credentialSaved.value = status.saved === true;
-    message.value = 'Repository and branch saved.';
-    inspectToken.value = '';
+    message.value = sharedFrom.value ? 'Repository and branch saved, using the token saved for this host.' : 'Repository and branch saved.';
+    inspectToken.value = ''; sharedFrom.value = '';
   } catch (cause: any) { error.value = cause?.message || 'Repository settings could not be saved.'; }
+  finally { busy.value = false; }
+};
+// Attaches the token another project already saved for this host; nothing is typed or copied.
+const useSharedToken = async (from: string) => {
+  if (!source.value) return;
+  busy.value = true; error.value = ''; message.value = '';
+  try {
+    const data = await request(sourceUrl(), { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ repository: source.value.remote_url || source.value.repository, branch: source.value.branch, reuse_credential_from: from }) });
+    source.value = data.source;
+    credentialSaved.value = (await request(`${sourceUrl()}/credential`)).saved === true;
+    sharedTokens.value = [];
+    message.value = 'Using the token saved for this host.';
+  } catch (cause: any) { error.value = cause?.message || 'The saved token could not be used.'; }
   finally { busy.value = false; }
 };
 const saveToken = async () => {
@@ -130,7 +164,9 @@ const removeToken = async () => {
   busy.value = true; error.value = ''; message.value = '';
   try {
     await request(`${sourceUrl()}/credential`, { method: 'DELETE' });
-    credentialSaved.value = false; message.value = 'Saved GitHub token removed.';
+    const unlinked = (source.value.shared_with?.length ?? 0) > 0;
+    credentialSaved.value = false; message.value = unlinked ? 'This project no longer uses the shared token. The other projects keep it.' : 'Saved GitHub token removed.';
+    if (unlinked) { await loadSource(); }
   } catch (cause: any) { error.value = cause?.message || 'GitHub token could not be removed.'; }
   finally { busy.value = false; }
 };
@@ -218,7 +254,12 @@ const synchronize = async () => {
         </span>
       </label>
       <label v-if="!isSsh" class="kb-field">Access token <em>(private HTTPS repositories, optional)</em><input v-model="inspectToken" type="password" autocomplete="new-password" class="kb-input" placeholder="Used once to list branches" /></label>
-      <p v-else class="kb-hint"><KeyRound aria-hidden="true" />SSH uses the key loaded in your forwarded ssh-agent. Nothing is stored.</p>
+      <div v-if="!isSsh && sharedTokens.length && !inspectToken" class="kb-rev-note git-shared" data-tone="ok" role="group" aria-label="Token saved for this host">
+        <KeyRound aria-hidden="true" />
+        <span class="min-w-0">A token is already saved for {{ hostOf(repository.trim()) }} (used by {{ sharedLabel(sharedTokens[0]) }}).</span>
+        <label v-for="item in sharedTokens.slice(0, 1)" :key="item.project_id" class="git-shared-use"><input type="checkbox" :checked="sharedFrom === item.project_id" @change="sharedFrom = ($event.target as HTMLInputElement).checked ? item.project_id : ''" />Use it for this project</label>
+      </div>
+      <p v-else-if="isSsh" class="kb-hint"><KeyRound aria-hidden="true" />SSH uses the key loaded in your forwarded ssh-agent. Nothing is stored.</p>
 
       <div v-if="summary && inspectionCurrent" class="kb-status" aria-live="polite">
         <span class="kb-project-icon"><GitBranch aria-hidden="true" /></span>
@@ -251,12 +292,17 @@ const synchronize = async () => {
           <span v-if="!source.remote_url?.startsWith('ssh://')" class="kb-tag" :data-tone="credentialSaved ? 'ok' : 'warn'"><KeyRound aria-hidden="true" />{{ credentialSaved ? 'Token saved' : 'Token required' }}</span>
         </div>
         <p v-if="source.error_code" class="kb-rev-note" data-tone="warn"><CircleAlert aria-hidden="true" />The last sync needs attention ({{ source.error_code }}).</p>
+        <p v-if="!credentialSaved && sharedTokens.length && !source.remote_url?.startsWith('ssh://')" class="kb-rev-note git-shared" data-tone="ok">
+          <KeyRound aria-hidden="true" />A token is already saved for {{ hostOf(source.remote_url || source.repository) }} (used by {{ sharedLabel(sharedTokens[0]) }}).
+          <button type="button" :disabled="busy" class="kb-btn" data-variant="primary" @click="useSharedToken(sharedTokens[0].project_id)"><ShieldCheck aria-hidden="true" />Use it for this project</button>
+        </p>
+        <p v-if="credentialSaved && source.shared_with?.length" class="kb-note">This token is shared with {{ source.shared_with.join(', ') }}. Replacing it here changes it for them too.</p>
         <label v-if="source.remote_url?.startsWith('ssh://')" class="kb-field kb-field-spaced">Authentication<span class="kb-note">SSH · forwarded ssh-agent</span></label>
         <label v-else class="kb-field kb-field-spaced">Access token (fine-grained, read-only Contents)
           <span class="kb-inline">
             <input v-model="token" type="password" autocomplete="new-password" class="kb-input" placeholder="Read-only Contents access" />
             <button type="button" :disabled="busy || !token" class="kb-btn" @click="saveToken"><ShieldCheck aria-hidden="true" />Save token</button>
-            <button v-if="credentialSaved" type="button" :disabled="busy" class="kb-btn" data-variant="danger" @click="removeToken"><Unplug aria-hidden="true" />Remove</button>
+            <button v-if="credentialSaved" type="button" :disabled="busy" class="kb-btn" data-variant="danger" @click="removeToken"><Unplug aria-hidden="true" />{{ source.shared_with?.length ? 'Stop using shared token' : 'Remove' }}</button>
           </span>
         </label>
         <button type="button" :disabled="busy" class="kb-btn kb-btn-wide" data-variant="primary" @click="synchronize"><LoaderCircle v-if="busy" class="kb-spin" aria-hidden="true" /><RefreshCw v-else aria-hidden="true" />Fetch branch head and reconcile</button>
@@ -334,5 +380,7 @@ const synchronize = async () => {
 .git-steps li { display: flex; align-items: flex-start; gap: 0.5rem; }
 .git-fix { display: block; color: var(--shell-text-3); }
 .git-secret { font-family: var(--font-mono, ui-monospace, monospace); }
+.git-shared { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; }
+.git-shared-use { display: inline-flex; align-items: center; gap: 0.375rem; font-size: 0.75rem; }
 .git-actions { margin-top: 0.25rem; padding-top: 1rem; border-top: 1px solid var(--shell-line); }
 </style>

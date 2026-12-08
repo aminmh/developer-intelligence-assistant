@@ -68,6 +68,34 @@ class GitSourceTests(unittest.TestCase):
         self.assertEqual((sources["other"]["repository"], sources["other"]["branch"], sources["other"]["user_id"]),
                          ("owner/other", "develop", "user-2"))
 
+    def test_a_token_is_offered_only_to_projects_on_the_same_host(self):
+        api, web = "https://gitlab.example.com/team/api.git", "https://gitlab.example.com/team/web.git"
+        first = self.git.configure("user-1", "api", api, "main")
+        self.git.configure("user-1", "elsewhere", "https://git.other.org/team/x.git", "main")
+        self.git.configure("user-2", "theirs", "https://gitlab.example.com/team/theirs.git", "main")
+        self.git.configure("user-1", "ssh-one", "ssh://git@gitlab.example.com/team/ssh.git", "main")
+        offered = self.git.same_host_sources("user-1", web, "web")
+        self.assertEqual([row["project_id"] for row in offered], ["api"])  # not another host, user or the ssh agent
+        self.assertEqual(self.git.same_host_sources("user-1", "ssh://git@gitlab.example.com/team/web.git", "web"), [])
+        self.assertEqual(self.git.same_host_sources("user-1", "https://gitlab.example.com:8443/team/web.git", "web"), [])
+        reused = self.git.configure("user-1", "web", web, "main", reuse_credential_from="api")
+        self.assertEqual(reused["credential_id"], first["credential_id"])
+        self.assertEqual(self.git.status("user-1", "web")["shared_with"], ["api"])
+        self.assertEqual(self.git.status("user-1", "api")["shared_with"], ["web"])
+        with self.assertRaises(ValueError):  # a project on another host cannot lend its token
+            self.git.configure("user-1", "web", web, "main", reuse_credential_from="elsewhere")
+        with self.assertRaises(ValueError):  # nor can another user's project
+            self.git.configure("user-1", "web", web, "main", reuse_credential_from="theirs")
+
+    def test_a_fresh_credential_stops_sharing_without_touching_the_other_project(self):
+        api, web = "https://gitlab.example.com/team/api.git", "https://gitlab.example.com/team/web.git"
+        first = self.git.configure("user-1", "api", api, "main")
+        self.git.configure("user-1", "web", web, "main", reuse_credential_from="api")
+        detached = self.git.configure("user-1", "web", web, "main", fresh_credential=True)
+        self.assertNotEqual(detached["credential_id"], first["credential_id"])
+        self.assertEqual(self.git.status("user-1", "api")["shared_with"], [])
+        self.assertEqual(self.git.status("user-1", "api")["credential_id"], first["credential_id"])
+
     def test_validates_fixed_github_repository_and_branch_identity(self):
         self.assertEqual(validate_repository("Owner/Repo"), "owner/repo")
         self.assertEqual(validate_branch("release/v1"), "release/v1")

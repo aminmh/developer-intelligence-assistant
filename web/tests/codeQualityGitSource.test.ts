@@ -154,6 +154,93 @@ test('repository inspection forwards the URL and a one-use token, and never read
   } finally { globalThis.fetch = originalFetch; }
 });
 
+const DONOR_CREDENTIAL = '11111111-1111-4111-8111-111111111111';
+
+test('a token saved for another project on the same host is offered without its credential id', async () => {
+  const { handlers, response } = routeHarness();
+  const originalFetch = globalThis.fetch;
+  // The helper answers saved:true only for the donor credential; the untokened source is not offered.
+  const helperCalls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('/telemetry/git/credential-sources')) {
+      return new Response(JSON.stringify({ sources: [
+        { project_id: 'api', repository: 'gitlab.example.com/team/api', credential_id: DONOR_CREDENTIAL },
+        { project_id: 'api-2', repository: 'gitlab.example.com/team/api-2', credential_id: DONOR_CREDENTIAL },
+        { project_id: 'untokened', repository: 'gitlab.example.com/team/none', credential_id: '22222222-2222-4222-8222-222222222222' }] }));
+    }
+    if (url.endsWith('/code-quality-github')) {
+      const body = JSON.parse(String(init?.body)); helperCalls.push(body.target_id);
+      return new Response(JSON.stringify({ saved: body.target_id === DONOR_CREDENTIAL }));
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  }) as typeof fetch;
+  try {
+    const handler = handlers.get('GET /api/code-quality/projects/:projectId/git-source/shared-credentials');
+    assert.ok(handler);
+    await handler({ params: { projectId: 'web' }, query: { repository: 'https://gitlab.example.com/team/web.git' } }, response);
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.body, { sources: [{ project_id: 'api', repository: 'gitlab.example.com/team/api', projects: ['api', 'api-2'] }] });
+    assert.equal(JSON.stringify(response.body).includes(DONOR_CREDENTIAL), false);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('inspecting a private repository can use the token saved for another project on that host', async () => {
+  const { handlers, response } = routeHarness();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('/telemetry/git/credential-sources')) {
+      return new Response(JSON.stringify({ sources: [{ project_id: 'api', repository: 'gitlab.example.com/team/api', credential_id: DONOR_CREDENTIAL }] }));
+    }
+    if (url.endsWith('/code-quality-github')) return new Response(JSON.stringify({ saved: true }));
+    if (url.endsWith('/code-quality-github-use')) {
+      assert.equal(JSON.parse(String(init?.body)).project_id, 'api');
+      return new Response(JSON.stringify({ token: 'host-token' }));
+    }
+    if (url.endsWith('/telemetry/git/inspect')) {
+      assert.deepEqual(JSON.parse(String(init?.body)), { repository: 'https://gitlab.example.com/team/web.git', token: 'host-token' });
+      return new Response(JSON.stringify({ default_branch: 'main', branches: [] }));
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  }) as typeof fetch;
+  try {
+    const handler = handlers.get('POST /api/code-quality/projects/:projectId/git-source/inspect');
+    assert.ok(handler);
+    await handler({ params: { projectId: 'web' }, body: { repository: 'https://gitlab.example.com/team/web.git', use_saved_token_from: 'api' } }, response);
+    assert.equal(response.statusCode, 200);
+    assert.equal(JSON.stringify(response.body).includes('host-token'), false);
+    // A project that is not on the offered list cannot lend its token.
+    await handler({ params: { projectId: 'web' }, body: { repository: 'https://gitlab.example.com/team/web.git', use_saved_token_from: 'stranger' } }, response);
+    assert.equal(response.statusCode, 422);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('removing a shared token only unlinks this project; the token stays for the others', async () => {
+  const { handlers, response } = routeHarness();
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ url: string; method?: string; body?: any }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input); calls.push({ url, method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+    if (url.endsWith('/telemetry/git/projects/web') && (init?.method ?? 'GET') === 'GET') {
+      return new Response(JSON.stringify({ source: { credential_id: DONOR_CREDENTIAL, shared_with: ['api'], branch: 'main',
+        repository: 'gitlab.example.com/team/web', remote_url: 'https://gitlab.example.com/team/web.git' } }));
+    }
+    if (url.endsWith('/telemetry/git/projects/web') && init?.method === 'PUT') return new Response(JSON.stringify({ source: {} }));
+    throw new Error(`Unexpected request: ${url}`);
+  }) as typeof fetch;
+  try {
+    const handler = handlers.get('DELETE /api/code-quality/projects/:projectId/git-source/credential');
+    assert.ok(handler);
+    await handler({ params: { projectId: 'web' } }, response);
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.body, { saved: false, unlinked: true });
+    assert.equal(calls.some((call) => call.url.endsWith('/code-quality-github')), false, 'the shared token must not be deleted');
+    assert.deepEqual(calls.find((call) => call.method === 'PUT')?.body,
+      { repository: 'https://gitlab.example.com/team/web.git', branch: 'main', fresh_credential: true });
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test('re-indexing a revision needs project administrator access and forwards to the API', async () => {
   const handlers = new Map<string, (...args: any[]) => Promise<unknown>>();
   const app = Object.fromEntries(['get', 'post', 'put', 'delete', 'patch'].map((method) => [method,

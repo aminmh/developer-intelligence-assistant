@@ -145,9 +145,11 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
       const previousResponse = await forward(`/telemetry/git/projects/${encodeURIComponent(req.params.projectId)}`, user);
       const previous = await previousResponse.json().catch(() => ({})) as any;
       const upstream = await forward(`/telemetry/git/projects/${encodeURIComponent(req.params.projectId)}`, user,
-        { method: 'PUT', body: JSON.stringify({ repository: req.body?.repository, branch: req.body?.branch }) });
+        { method: 'PUT', body: JSON.stringify({ repository: req.body?.repository, branch: req.body?.branch,
+          ...(typeof req.body?.reuse_credential_from === 'string' ? { reuse_credential_from: req.body.reuse_credential_from } : {}) }) });
       const result = await upstream.json().catch(() => ({})) as any;
-      if (upstream.ok && previous.source?.credential_id
+      // A token another project of this user still uses is theirs to keep: only an unshared one is removed.
+      if (upstream.ok && previous.source?.credential_id && !(previous.source.shared_with?.length)
           && previous.source.credential_id !== result.source?.credential_id) {
         await callGitCredentialHelper(req.params.projectId, previous.source.credential_id,
           'code-quality-github-manage', 'DELETE', {}).catch(() => undefined);
@@ -330,12 +332,51 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'The handshake could not run.' }); }
   });
 
+  // The user's other projects on the same Git host whose token is saved, so one token can serve every project on
+  // that host. The helper confirms a token is really saved; its credential id never reaches the browser.
+  const sharedCandidates = async (user: AuthUser, projectId: string, repository: string) => {
+    const response = await forward(`/telemetry/git/credential-sources?repository=${encodeURIComponent(repository)}`
+      + `&project_id=${encodeURIComponent(projectId)}`, user);
+    const data = response.ok ? await response.json().catch(() => ({})) as any : {};
+    const found: { project_id: string; repository: string; credential_id: string }[] = [];
+    for (const row of data.sources ?? []) {
+      if (!dependencies.canAccessProject(user, row.project_id)) continue;
+      const status = await callGitCredentialHelper(row.project_id, row.credential_id, 'code-quality-github-manage', 'POST', { action: 'status' })
+        .catch(() => null);
+      if (status?.response.ok && status.data.saved === true) found.push(row);
+    }
+    return found;
+  };
+
+  app.get('/api/code-quality/projects/:projectId/git-source/shared-credentials', async (req, res) => {
+    try {
+      const user = allowed(res, req.params.projectId); if (!user) return;
+      if (typeof req.query.repository !== 'string' || !req.query.repository) return res.json({ sources: [] });
+      const found = await sharedCandidates(user, req.params.projectId, req.query.repository);
+      const byCredential = new Map<string, { project_id: string; repository: string; projects: string[] }>();
+      for (const row of found) {
+        const entry = byCredential.get(row.credential_id);
+        if (entry) entry.projects.push(row.project_id);
+        else byCredential.set(row.credential_id, { project_id: row.project_id, repository: row.repository, projects: [row.project_id] });
+      }
+      return res.json({ sources: [...byCredential.values()] });
+    } catch { return res.status(502).json({ detail: 'Saved tokens for this host could not be checked.' }); }
+  });
+
   // List a repository's branches (HTTPS or SSH URL) before saving it. A token typed here is used once for the
   // request and never stored; the saved credential is not reused, so it cannot be sent to a host the user just typed.
   app.post('/api/code-quality/projects/:projectId/git-source/inspect', async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
-      const token = typeof req.body?.token === 'string' && req.body.token ? req.body.token : undefined;
+      let token = typeof req.body?.token === 'string' && req.body.token ? req.body.token : undefined;
+      if (!token && typeof req.body?.use_saved_token_from === 'string') {
+        // Only a token saved for the same host and port is ever used, and only for projects the user can open.
+        const donor = (await sharedCandidates(user, req.params.projectId, String(req.body?.repository ?? '')))
+          .find((row) => row.project_id === req.body.use_saved_token_from);
+        const saved = donor ? await savedGitToken(donor.project_id, donor.credential_id) : null;
+        if (!saved) return res.status(422).json({ detail: 'No token is saved for this Git host in that project.' });
+        token = saved;
+      }
       const upstream = await forward('/telemetry/git/inspect', user,
         { method: 'POST', body: JSON.stringify({ repository: req.body?.repository, ...(token ? { token } : {}) }) });
       return await reply(res, upstream, 'The repository could not be inspected.');
@@ -374,6 +415,13 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
       const data = await config.json().catch(() => ({})) as any;
       const credentialId = data.source?.credential_id;
       if (!config.ok || typeof credentialId !== 'string') return res.status(config.status || 404).json(data);
+      if (data.source?.shared_with?.length) {
+        // Other projects still use this token: give this one its own empty credential instead of deleting it.
+        const detached = await forward(`/telemetry/git/projects/${encodeURIComponent(req.params.projectId)}`, user,
+          { method: 'PUT', body: JSON.stringify({ repository: data.source.remote_url || data.source.repository, branch: data.source.branch,
+            fresh_credential: true }) });
+        return res.status(detached.ok ? 200 : detached.status).json(detached.ok ? { saved: false, unlinked: true } : await detached.json().catch(() => ({})));
+      }
       const result = await callGitCredentialHelper(req.params.projectId, credentialId, 'code-quality-github-manage', 'DELETE', {});
       return res.status(result.response.status).json(result.data);
     } catch { return res.status(503).json({ detail: 'The GitHub token could not be removed from the OS credential store.' }); }

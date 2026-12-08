@@ -402,14 +402,41 @@ class GitSourceService:
         self.fetcher = fetcher
         self.inspector = inspector
 
-    def configure(self, user_id: str, project_id: str, repository: object, branch: object) -> dict[str, Any]:
+    @staticmethod
+    def _token_host(source: dict[str, Any]) -> tuple[str, int | None] | None:
+        """The (host, port) a source's token is sent to; None for SSH, which uses the agent and has no token."""
+        try:
+            remote = parse_remote(source.get("remote_url") or source.get("repository"))
+        except ValueError:
+            return None
+        return (remote.host, remote.port) if remote.transport == "https" else None
+
+    def same_host_sources(self, user_id: str, repository: object, project_id: str | None = None) -> list[dict[str, Any]]:
+        """This user's other projects whose HTTPS source is on the same host and port, so one token can serve both.
+
+        A token is only ever offered for the exact host it was saved for; it is never sent anywhere else.
+        """
+        wanted = self._token_host({"repository": repository})
+        if wanted is None:
+            return []
+        return [row for row in self.registry.git_sources_of(user_id)
+                if row["project_id"] != project_id and self._token_host(row) == wanted]
+
+    def configure(self, user_id: str, project_id: str, repository: object, branch: object, *,
+                  reuse_credential_from: str | None = None, fresh_credential: bool = False) -> dict[str, Any]:
         remote = parse_remote(repository)
         repo = remote.identity
         selected_branch = validate_branch(branch)
         existing = self.registry.get_git_source(user_id, project_id)
         # A different transport is a different credential (token vs ssh-agent), so it gets a new id too.
         same = existing and existing["repository"] == repo and (existing.get("remote_url") or None) == (None if remote.is_default_github else remote.url)
-        credential_id = existing["credential_id"] if same else str(uuid4())
+        credential_id = existing["credential_id"] if same and not fresh_credential else str(uuid4())
+        if reuse_credential_from:
+            donor = next((row for row in self.same_host_sources(user_id, repository, project_id)
+                          if row["project_id"] == reuse_credential_from), None)
+            if donor is None:
+                raise ValueError("That project has no token for this Git host.")
+            credential_id = donor["credential_id"]
         return self.registry.save_git_source(user_id, project_id, repo, selected_branch, credential_id,
                                              None if remote.is_default_github else remote.url)
 
@@ -427,10 +454,12 @@ class GitSourceService:
             elif indexed.get("state") == "failed":
                 source["status"] = "failed"
                 source["error_code"] = indexed.get("error_code") or "snapshot_indexing_failed"
-        return {key: source.get(key) for key in (
+        shared_with = sorted(row["project_id"] for row in self.registry.git_sources_of(user_id)
+                             if row["project_id"] != project_id and row["credential_id"] == source["credential_id"])
+        return {**{key: source.get(key) for key in (
             "project_id", "repository", "branch", "status", "last_commit_sha",
             "last_revision_id", "error_code", "updated_at", "credential_id", "remote_url",
-            "webhook_secret_set_at", "webhook_verified_at")}
+            "webhook_secret_set_at", "webhook_verified_at")}, "shared_with": shared_with}
 
     def inspect(self, repository: object, token: str | None = None) -> dict[str, Any]:
         return self.inspector(str(repository), token)
