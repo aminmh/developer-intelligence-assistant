@@ -61,6 +61,8 @@ const OPERATION_PATH = /^(?:https?:\/\/[^\s]+|\/[^\s]*)$/;
 // A response field path: `customer.name`, `items[].id`.
 const RESPONSE_FIELD = /^(?=.{1,200}$)[A-Za-z_$][\w$-]*(?:\[\])*(?:\.[A-Za-z_$][\w$-]*(?:\[\])*)*$/;
 const REVISION_ID = /^rev_[0-9a-f]{32}$/;
+// A code quality report id, or `latest`.
+const REPORT_ID = /^[A-Za-z0-9_-]{1,80}$/;
 /** A verification candidate: a revision id, the newest synced working tree, or a commit SHA. */
 const CANDIDATE = /^(?:rev_[0-9a-f]{32}|working_tree|[0-9a-f]{40}|[0-9a-f]{64})$/;
 /** The only /api/ide routes a CI token may call (paths relative to /api/ide). */
@@ -261,6 +263,30 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     }
     const query = new URLSearchParams({ ...(revision ? { revision_id: revision } : {}), ...(appRoot ? { app: appRoot } : {}) });
     const { response, data } = await python(`/frontend/projects/${encodeURIComponent(projectId)}/ui-map?${query}`, {}, 90_000);
+    return res.status(response.status).json(data);
+  }));
+
+  // Code quality assessments of a project, read-only: the list (newest first), the newest one, or one by id.
+  app.get('/api/ide/projects/:projectId/quality-reports', guard('Code quality reports are unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const { response, data } = await python(`/code-quality/projects/${encodeURIComponent(projectId)}/reports`);
+    return res.status(response.status).json(data);
+  }));
+
+  app.get('/api/ide/projects/:projectId/quality-reports/:reportId', guard('The code quality report is unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    let reportId = String(req.params.reportId || '');
+    if (!REPORT_ID.test(reportId)) return res.status(400).json({ detail: 'Invalid report.' });
+    const base = `/code-quality/projects/${encodeURIComponent(projectId)}/reports`;
+    if (reportId === 'latest') {
+      const listed = await python(base);
+      if (!listed.response.ok) return res.status(listed.response.status).json(listed.data);
+      reportId = listed.data?.reports?.[0]?.report_id;
+      if (!reportId) return res.status(404).json({ detail: 'This project has no code quality assessment yet.' });
+    }
+    const { response, data } = await python(`${base}/${encodeURIComponent(reportId)}`);
     return res.status(response.status).json(data);
   }));
 
