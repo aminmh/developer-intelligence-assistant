@@ -274,9 +274,10 @@ def project_overview(project_id: str, x_internal_secret: Secret = None) -> dict[
 
 @router.get("/projects/{project_id}/consumers", summary="Where consuming front ends call one operation")
 def read_consumers(project_id: str, method: str = "", path: str = "", source_id: str | None = None,
-                   x_internal_secret: Secret = None) -> dict[str, Any]:
+                   field: str | None = None, x_internal_secret: Secret = None) -> dict[str, Any]:
     _authorize(x_internal_secret)
-    return _guard(lambda: contract_service.consumers_of(_project(project_id), method, path, source_id=source_id or None))
+    return _guard(lambda: contract_service.consumers_of(_project(project_id), method, path, source_id=source_id or None,
+                                                        field=field or None))
 
 
 @router.post("/projects/{project_id}/sources", summary="Create a contract source")

@@ -432,20 +432,22 @@ class ContractService:
                 **operation_with_schemas(version["model"], key)}
 
     def consumers_of(self, project_id: str, method: Any, path: Any, *, source_id: str | None = None,
-                     ui_map_loader: Any = None) -> dict[str, Any]:
+                     field: str | None = None, ui_map_loader: Any = None) -> dict[str, Any]:
         """Where the front ends that consume this project's contracts call one operation.
 
         The contracts are the ones the project owns or is attached to. Each consumer is matched against the
         contract version it uses, in its newest indexed revision. The web server drops consumers the caller
         cannot read.
         """
-        from api_contracts.conformance import Reach, calls_of_operation, operation_key
+        from api_contracts.conformance import FIELD_PATH, Reach, calls_of_operation, operation_key
         from projects.frontend.service import UiMapUnavailable
 
         if ui_map_loader is None:
             from projects.frontend.service import ui_map_for_revision as ui_map_loader
         if not isinstance(method, str) or not isinstance(path, str) or not path.strip():
             raise ContractInputError("Name the operation's method and path.")
+        if field is not None and (len(field) > 200 or not FIELD_PATH.match(field)):
+            raise ContractInputError("Name the response field as a path such as customer.name or items[].id.")
         source_ids = list(dict.fromkeys(
             [row["source_id"] for row in self.store.list_sources(project_id=project_id)]
             + [row["source_id"] for row in self.store.list_attachments(project_id=project_id)]))
@@ -489,9 +491,12 @@ class ContractService:
                 calls = calls_of_operation(ui_map, version["model"], key)
                 row.update(available=True, revision_id=ui_map.get("revision_id"),
                            framework=ui_map.get("meta_framework") or ui_map.get("framework"),
-                           calls_total=len(calls), **Reach(ui_map).of(calls[:50]))
+                           calls_total=len(calls), **Reach(ui_map).of(calls[:50], field=field))
+                if field is not None and not any("field_reads" in c for c in ui_map.get("components") or []):
+                    row["note"] = ("This front end's UI map predates field reads, so every consumer is listed as "
+                                   "fields_unknown. Re-index it to trace fields.")
         return {"project_id": project_id, "method": method.strip().upper(), "path": path.strip(),
-                "sources": sources, "consumers": consumers}
+                **({"field": field} if field is not None else {}), "sources": sources, "consumers": consumers}
 
     # ── conformance (@.archcore/frontend-assist/contract-conformance-findings.spec.md) ──
 

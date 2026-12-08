@@ -58,6 +58,8 @@ const APP_ROOT = /^[A-Za-z0-9_.@-]+(\/[A-Za-z0-9_.@-]+){0,3}$/;
 const HTTP_METHOD = /^(?:get|put|post|delete|options|head|patch|trace)$/i;
 /** An operation path an agent names: a template (/orders/{id}) or a concrete path, with or without host. */
 const OPERATION_PATH = /^(?:https?:\/\/[^\s]+|\/[^\s]*)$/;
+// A response field path: `customer.name`, `items[].id`.
+const RESPONSE_FIELD = /^(?=.{1,200}$)[A-Za-z_$][\w$-]*(?:\[\])*(?:\.[A-Za-z_$][\w$-]*(?:\[\])*)*$/;
 const REVISION_ID = /^rev_[0-9a-f]{32}$/;
 /** A verification candidate: a revision id, the newest synced working tree, or a commit SHA. */
 const CANDIDATE = /^(?:rev_[0-9a-f]{32}|working_tree|[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -283,11 +285,16 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     const method = typeof req.query.method === 'string' ? req.query.method : '';
     const operationPath = typeof req.query.path === 'string' ? req.query.path : '';
     const sourceId = typeof req.query.source_id === 'string' ? req.query.source_id : '';
+    const responseField = typeof req.query.field === 'string' ? req.query.field : '';
     if (!HTTP_METHOD.test(method) || !OPERATION_PATH.test(operationPath) || operationPath.length > 500
         || (sourceId && !SOURCE_ID.test(sourceId))) {
       return res.status(400).json({ detail: 'Name an HTTP method and an operation path such as /orders/{id}.' });
     }
-    const query = new URLSearchParams({ method, path: operationPath, ...(sourceId ? { source_id: sourceId } : {}) });
+    if (responseField && !RESPONSE_FIELD.test(responseField)) {
+      return res.status(400).json({ detail: 'Name the response field as a path such as customer.name or items[].id.' });
+    }
+    const query = new URLSearchParams({ method, path: operationPath, ...(sourceId ? { source_id: sourceId } : {}),
+      ...(responseField ? { field: responseField } : {}) });
     const { response, data } = await python(`/contracts/projects/${encodeURIComponent(projectId)}/consumers?${query}`, {}, 90_000);
     if (!response.ok) return res.status(response.status).json(data);
     const user = userOf(res);

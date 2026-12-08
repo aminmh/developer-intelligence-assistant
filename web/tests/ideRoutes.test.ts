@@ -539,6 +539,22 @@ test('consumers of an operation leave out projects the caller cannot read', asyn
   });
 });
 
+test('consumers can be narrowed to one response field', async () => {
+  const route = 'GET /api/ide/projects/:projectId/contracts/consumers';
+  await withPython(() => ({ sources: [], consumers: [] }), async (calls) => {
+    const reader = setup(['backend']);
+    for (const field of ['customer name', '.name', 'a..b', 'x'.repeat(201)]) {
+      const bad = await reader.call(route, { params: { projectId: 'backend' }, query: { method: 'GET', path: '/orders', field } });
+      assert.equal(bad.statusCode, 400);
+    }
+    assert.equal(calls.length, 0);
+    const ok = await reader.call(route, { params: { projectId: 'backend' },
+      query: { method: 'GET', path: '/orders', field: 'items[].customer.name' } });
+    assert.equal(ok.statusCode, 200);
+    assert.equal(calls[0], 'GET http://python-api/contracts/projects/backend/consumers?method=GET&path=%2Forders&field=items%5B%5D.customer.name');
+  });
+});
+
 test('contract versions and operations are read only through a project that owns or uses the contract', async () => {
   const versionRoute = 'GET /api/ide/contracts/sources/:sourceId/versions/:versionId';
   const operationRoute = 'GET /api/ide/contracts/sources/:sourceId/versions/:versionId/operation';
