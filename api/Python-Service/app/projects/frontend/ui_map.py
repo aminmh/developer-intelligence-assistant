@@ -1010,6 +1010,21 @@ def _unique_reads(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
+def _modules_reached(path: str, imports: dict[str, list[str]], imported_files: Any, component_files: set[str]) -> set[str]:
+    """The non-component modules a file imports, directly or through other modules."""
+    reached, frontier = set(), [path]
+    for _depth in range(_REACH_DEPTH):
+        following = []
+        for current in frontier:
+            for edge in imports.get(current, []):
+                for target in imported_files(current, edge):
+                    if target not in reached and target not in component_files and target != path:
+                        reached.add(target)
+                        following.append(target)
+        frontier = following
+    return reached
+
+
 def _templates_of(component: dict[str, Any], entry: "_File", templates: dict[str, str],
                   app_root: Path) -> list[tuple[str, str, int]]:
     """(markup, file, line of its first character) for each template of a component."""
@@ -1906,11 +1921,13 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
         trace.type_reads(component, reached_calls, http_calls)
         for markup_text, markup_file, first_line in _templates_of(component, entry, templates, app_root):
             trace.template_reads(component, reached_calls, markup_text, markup_file, first_line)
-        # Reads in its own file and template, and in the services, hooks and API modules between it and the request.
+        # Reads in its own file and template, and in the services, hooks and API modules it imports on the way to
+        # the request; a shared service's reads do not count for components that never import that service.
+        imported_modules = _modules_reached(path, imports, imported_files, component_files)
         component["field_reads"] = _unique_reads([
             read for call_id in reached_calls for read in field_reads.get(call_id, [])
             if read.get("_owner", component["id"]) == component["id"]
-            and (read["file"] == path or read.get("_owner") or read["file"] not in component_files)])
+            and (read["file"] == path or read.get("_owner") or read["file"] in imported_modules)])
         component["field_reads_incomplete"] = sorted(
             call_id for call_id in set(reached_calls)
             if (path, call_id) in reads_incomplete or (http_calls[call_id]["file"], call_id) in reads_incomplete)

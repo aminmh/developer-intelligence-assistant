@@ -1371,3 +1371,17 @@ def test_field_reads_from_typed_values_and_templates(tmp_path):
     vue = build_ui_map(write(tmp_path / "vue", FIELD_READS_VUE))
     assert reads_of(vue, "Orders") == {"GET /api/orders": ["items", "items[].code", "items[].id"],
                                        "GET /api/orders/summary": ["total"]}
+
+
+def test_a_shared_service_read_counts_only_for_components_importing_it(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(react="^18.2.0", axios="^1.0.0"),
+        "src/api.ts": "import axios from 'axios';\nexport const getPeople = () => axios.get('/api/people');\n",
+        "src/names.ts": "import { getPeople } from './api';\n"
+                        "export const names = async () => (await getPeople()).data.map(p => p.full_name);\n",
+        "src/Names.tsx": "import { names } from './names';\nexport async function Names() { await names(); return <ul />; }\n",
+        "src/Count.tsx": "import { getPeople } from './api';\n"
+                         "export async function Count() { const { data } = await getPeople(); return <b>{data.length}</b>; }\n",
+    }))
+    assert reads_of(ui_map, "Names") == {"GET /api/people": ["[].full_name"]}
+    assert reads_of(ui_map, "Count") == {}                       # it never imports names.ts, which reads full_name
