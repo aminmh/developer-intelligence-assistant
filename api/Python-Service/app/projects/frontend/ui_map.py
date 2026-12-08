@@ -21,6 +21,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from projects.frontend.component_interface import angular_interface, slots
 from projects.frontend.field_reads import (
     FieldFlow, function_key, path_text, response_type, template_reads, type_shape, wrapper_of,
 )
@@ -29,7 +30,7 @@ from projects.frontend.parsing import (
     parse_file, string_value, text, unwrap, url_parts, walk,
 )
 
-EXTRACTOR_VERSION = 13
+EXTRACTOR_VERSION = 14
 MAX_FILES = 5000
 MAX_FILE_BYTES = 1_000_000
 MAX_ITEMS = 5000
@@ -1282,7 +1283,7 @@ def _scan(parsed: Parsed, facts: _File, framework: str, imports_collected: bool 
                     "selector": string_value(unwrap(options.get("selector")), parsed.source),
                     "template_url": string_value(unwrap(options.get("templateUrl")), parsed.source),
                     "inline_template": string_value(unwrap(options.get("template")), parsed.source) or "",
-                    "tags": [], "identifiers": None})
+                    "tags": [], "identifiers": None, **angular_interface(decorated, parsed, options)})
             elif decorator_name == "Injectable":
                 injectable = facts.bindings.get("Injectable")
                 facts.stores.append({"name": class_name, "kind": "service", "file": facts.path, "line": parsed.line(decorated),
@@ -1919,8 +1920,13 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
         component["via_imports_unresolved"] = sorted(unresolved - resolved - own)
         reached_calls = [*component["http_calls"], *component["via_imports"]]
         trace.type_reads(component, reached_calls, http_calls)
+        component.setdefault("inputs", [])
+        component.setdefault("outputs", [])
+        component.setdefault("inputs_complete", True)
+        component["slots"] = []
         for markup_text, markup_file, first_line in _templates_of(component, entry, templates, app_root):
             trace.template_reads(component, reached_calls, markup_text, markup_file, first_line)
+            component["slots"] += [name for name in slots(markup_text) if name not in component["slots"]]
         # Reads in its own file and template, and in the services, hooks and API modules it imports on the way to
         # the request; a shared service's reads do not count for components that never import that service.
         imported_modules = _modules_reached(path, imports, imported_files, component_files)

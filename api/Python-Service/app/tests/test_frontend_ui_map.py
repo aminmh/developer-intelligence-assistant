@@ -1385,3 +1385,31 @@ def test_a_shared_service_read_counts_only_for_components_importing_it(tmp_path)
     }))
     assert reads_of(ui_map, "Names") == {"GET /api/people": ["[].full_name"]}
     assert reads_of(ui_map, "Count") == {}                       # it never imports names.ts, which reads full_name
+
+
+def test_component_interface_angular(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(**{"@angular/core": "^17.0.0"}),
+        "src/app/card.component.ts": """
+import { Component, Input, Output, EventEmitter, input, model, output } from '@angular/core';
+@Component({ selector: 'app-card', template: '<ng-content select="[header]"></ng-content><div><ng-content></ng-content></div>' })
+export class CardComponent {
+  @Input() title!: string;
+  @Input({ alias: 'cardId', required: true }) id: number;
+  @Input('tone') set color(value: string) {}
+  @Output() saved = new EventEmitter<string>();
+  @Output('closed') close = new EventEmitter<void>();
+  size = input<'s' | 'l'>();
+  order = input.required<Order>();
+  count = model(0);
+  picked = output<number>();
+  private hidden = 1;
+}
+""",
+    }))
+    card = by_name(ui_map["components"], "CardComponent")
+    assert [(i["name"], i["required"]) for i in card["inputs"]] == [
+        ("title", False), ("cardId", True), ("tone", False), ("size", False), ("order", True), ("count", False)]
+    assert next(i for i in card["inputs"] if i["name"] == "order")["type"] == "Order"
+    assert card["outputs"] == ["saved", "closed", "countChange", "picked"]
+    assert card["slots"] == ["[header]", "default"] and card["inputs_complete"] is True
