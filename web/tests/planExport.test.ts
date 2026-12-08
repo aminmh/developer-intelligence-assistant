@@ -59,3 +59,9 @@ test('the pdf carries the link as a clickable annotation', async () => {
   const pdf = Buffer.from(await (await markdownPdf(MARKDOWN)).arrayBuffer()).toString('latin1');
   assert.match(pdf, /\/URI \(https:\/\/acme\.sentry\.io\/issues\/\?query=issue\.id%3A%5B1%2C2%5D\)/);
 });
+
+test('the plain [text](url) link form is read the same way', () => {
+  const [block] = markdownBlocks('**Evidence:** [3 Sentry issues](https://acme.sentry.io/issues/?query=issue.id%3A%5B1%5D). 0 of 3 resolved.');
+  assert.deepEqual(block, { kind: 'p', label: 'Evidence:', text: '3 Sentry issues. 0 of 3 resolved.',
+    links: [{ text: '3 Sentry issues', url: 'https://acme.sentry.io/issues/?query=issue.id%3A%5B1%5D' }] });
+});
