@@ -1020,6 +1020,101 @@ _DYNAMIC_CALLS = {"resolveComponent", "resolveDynamicComponent", "createComponen
 _INERTIA_PAGE = re.compile(r"(^|/)[Pp]ages/")
 
 
+_OUTLET_TAGS = {"router-outlet", "RouterView", "router-view", "Outlet", "NuxtPage", "nuxt-page"}
+_LAYOUT_FILES = re.compile(r"(^|/)app/(.*/)?layout\.[jt]sx?$|(^|/)layouts/[^/]+\.vue$|(^|/)\+layout\.svelte$")
+
+
+def _root_components(facts: dict[str, "_File"], by_file: dict[str, list[dict[str, Any]]], resolver: "_Resolver",
+                     defining_files: Any) -> list[str]:
+    """Ids of the bootstrapped root components: NgModule `bootstrap`, `bootstrapApplication(X)`, `createApp(X)`."""
+    roots: list[str] = []
+    for path, entry in facts.items():
+        for name in entry.bootstrap:
+            files = [path]
+            binding = entry.bindings.get(name)
+            if binding is not None:
+                target = resolver.resolve(binding[0], path)
+                files = (defining_files(target, binding[1]) or [target]) if target else []
+            for file in files:
+                for component in by_file.get(file, []):
+                    wanted = name if binding is None or binding[1] in ("*", "default") else binding[1]
+                    if (component["name"] == wanted or (binding is not None and binding[1] == "default")) \
+                            and component["id"] not in roots:
+                        roots.append(component["id"])
+    return roots
+
+
+def _link_layouts(components: list[dict[str, Any]], routes: list[dict[str, Any]], container_components: dict[tuple, str],
+                  route_parents: dict[tuple, tuple | None], roots: list[str]) -> None:
+    """`layout_of` on each layout component and `layouts` on each route, from the routes nested under it. A
+    bootstrapped root with an outlet wraps every route; a layout inside another component's template wraps
+    the routes of the components that embed it."""
+    by_id = {component["id"]: component for component in components}
+    component_of = dict(container_components)
+    parent_of = dict(route_parents)
+    for route in routes:
+        if route.get("_key") is not None:
+            component_of.setdefault(route["_key"], route.get("component_id"))
+            parent_of[route["_key"]] = route.get("_parent")
+    for component in components:
+        component["layout_of"] = []
+    root_layouts = [root for root in roots if by_id.get(root, {}).get("layout")]
+    for route in routes:
+        layouts: list[str] = []
+        for root in root_layouts:
+            layouts.append(root)
+            by_id[root]["layout_of"].append(route["path"])
+        key, seen = route.get("_parent"), set()
+        while key is not None and key not in seen:
+            seen.add(key)
+            owner = by_id.get(component_of.get(key) or "")
+            if owner is not None and owner.get("layout") and owner["id"] not in layouts:
+                layouts.append(owner["id"])
+                if route["path"] not in owner["layout_of"]:
+                    owner["layout_of"].append(route["path"])
+            key = parent_of.get(key)
+        # File-based layouts wrap the routes in their directory (Next.js `app/**/layout`, SvelteKit `+layout`).
+        for component in components:
+            if component.get("layout") and _LAYOUT_FILES.search(component["file"]) and route.get("kind") == "file" \
+                    and (route.get("file") or "").startswith(posixpath.dirname(component["file"]) + "/") \
+                    and component["id"] not in layouts:
+                layouts.append(component["id"])
+                component["layout_of"].append(route["path"])
+        route["layouts"] = layouts
+        route.pop("_key", None)
+        route.pop("_parent", None)
+    # A layout embedded in another component (`<app-sidebar>` holding the outlet) wraps what its embedders wrap,
+    # or the routes they render.
+    routes_by_component: dict[str, list[dict[str, Any]]] = {}
+    for route in routes:
+        routes_by_component.setdefault(route.get("component_id") or "", []).append(route)
+    embedders: dict[str, list[str]] = {}
+    for component in components:
+        for child in component.get("uses") or []:
+            embedders.setdefault(child, []).append(component["id"])
+    def wrapped_by(owner: str, depth: int = 0) -> list[str]:
+        """The routes a component's content wraps: all of them for a root, else its routes or its embedders'."""
+        if owner in roots:
+            return [route["path"] for route in routes]
+        found = [route["path"] for route in routes if owner in route["layouts"]] \
+            or [route["path"] for route in routes_by_component.get(owner, [])]
+        if not found and depth < 4:
+            found = [path for parent in embedders.get(owner, []) for path in wrapped_by(parent, depth + 1)]
+        return found
+
+    for component in components:
+        if not component.get("layout") or component["layout_of"]:
+            continue
+        for owner in embedders.get(component["id"], []):
+            wrapped = wrapped_by(owner)
+            for route in routes:
+                if route["path"] in wrapped and component["id"] not in route["layouts"]:
+                    route["layouts"].append(component["id"])
+                    component["layout_of"].append(route["path"])
+    for component in components:
+        component["layout_of"] = list(dict.fromkeys(component["layout_of"]))
+
+
 def _mark_unused(components: list[dict[str, Any]], routes: list[dict[str, Any]], facts: dict[str, "_File"],
                  parsed_blocks: dict[str, list[Parsed]], templates: dict[str, str], resolver: "_Resolver",
                  defining_files: Any, app_root: Path, meta_framework: str | None, dynamic_inline: set[str],
@@ -1200,7 +1295,7 @@ def _route_hooks(pairs: dict[str, Any], source: bytes, file: str) -> list[tuple[
 
 def _route_objects(array: Any, parsed: Parsed, prefix: str, seen: set[int], facts: "_File",
                    depth: int = 0, list_file: "_File | None" = None,
-                   inherited: tuple = ()) -> list[dict[str, Any]]:
+                   inherited: tuple = (), parent: tuple | None = None) -> list[dict[str, Any]]:
     """Routes of one route array; elements and `children` may be route objects declared in other files.
     ``list_file`` is the file whose route list this is; a route declared elsewhere records its own file.
     ``inherited`` are the resolvers and guards of the parent routes, which run for every child too."""
@@ -1227,6 +1322,7 @@ def _route_objects(array: Any, parsed: Parsed, prefix: str, seen: set[int], fact
         if owner is not list_file:
             route["defined_in"] = owner.path              # modules in this route resolve from the file that declares it
         route["hooks"] = (*inherited, *_route_hooks(pairs, where.source, owner.path))
+        route["_key"], route["_parent"] = (owner.path, obj.id), parent
         if "loadChildren" in pairs:
             route["children_module"] = _import_specifier(pairs["loadChildren"], where.source)
             route["lazy"] = True
@@ -1235,7 +1331,7 @@ def _route_objects(array: Any, parsed: Parsed, prefix: str, seen: set[int], fact
         children, child_where, child_owner = _value_of(pairs.get("children"), where, owner)
         if children is not None and children.type == "array":
             routes.extend(_route_objects(children, child_where, full, seen, child_owner, depth + 1, list_file,
-                                         route["hooks"]))
+                                         route["hooks"], route["_key"]))
     return routes
 
 
@@ -1269,10 +1365,10 @@ def _jsx_attributes(element: Any, parsed: Parsed) -> dict[str, Any]:
 
 
 def _jsx_routes(node: Any, parsed: Parsed, prefix: str, routes: list[dict[str, Any]], file: str = "",
-                inherited: tuple = ()) -> None:
+                inherited: tuple = (), parent: tuple | None = None) -> None:
     """``<Route path="..." element={<X/>}>`` trees (React Router), with nested paths joined."""
     for child in node.named_children:
-        hooks = inherited
+        hooks, key = inherited, parent
         opening = child if child.type == "jsx_self_closing_element" else (
             field(child, "open_tag") or next((c for c in child.named_children if c.type == "jsx_opening_element"), None)
         ) if child.type == "jsx_element" else None
@@ -1286,10 +1382,12 @@ def _jsx_routes(node: Any, parsed: Parsed, prefix: str, routes: list[dict[str, A
             values = {key: next((c for c in value.named_children), value) if value.type == "jsx_expression" else value
                       for key, value in values.items()}
             hooks = (*inherited, *_route_hooks(values, parsed.source, file))
+            key = (file, opening.id)
             if path is not None or target is not None:
                 routes.append({"path": next_prefix, "line": parsed.line(opening), "kind": "config",
-                               "children_module": None, "redirect": None, "hooks": hooks, **_route_component(target, parsed)})
-        _jsx_routes(child, parsed, next_prefix, routes, file, hooks)
+                               "children_module": None, "redirect": None, "hooks": hooks, "_key": key, "_parent": parent,
+                               **_route_component(target, parsed)})
+        _jsx_routes(child, parsed, next_prefix, routes, file, hooks, key)
 
 
 def _decorator_class(decorator: Any) -> Any:
@@ -1343,6 +1441,10 @@ def _scan(parsed: Parsed, facts: _File, framework: str, imports_collected: bool 
                 continue
             _http_call(node, parsed, facts)
             target, name = call_name(node, parsed.source)
+            if name in ("bootstrapApplication", "createApp"):          # the application's root component
+                first = call_arguments(node)[:1]
+                if first and first[0].type == "identifier":
+                    facts.bootstrap.append(text(first[0], parsed.source))
             store_kind, store_origin = _store_call(target, name, facts, uses_zustand)
             if store_kind:
                 owner = enclosing_symbol(node, parsed.source).split(".")[0]
@@ -2033,6 +2135,7 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
         component.setdefault("inputs", [])
         component.setdefault("outputs", [])
         component.setdefault("inputs_complete", True)
+        component["layout"] = bool(_OUTLET_TAGS & set(component.get("tags") or [])) or bool(_LAYOUT_FILES.search(path))
         react_slots = component.pop("slots", [])
         component["slots"] = list(react_slots)
         for markup_text, markup_file, first_line in _templates_of(component, entry, templates, app_root):
@@ -2041,6 +2144,8 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
             if _DYNAMIC_TEMPLATE.search(markup_text):
                 dynamic_inline.add(markup_file)
             template_tags.update(_TEMPLATE_TAG.findall(markup_text))
+            if _OUTLET_TAGS & set(_TEMPLATE_TAG.findall(markup_text)):
+                component["layout"] = True
         # Reads in its own file and template, and in the services, hooks and API modules it imports on the way to
         # the request; a shared service's reads do not count for components that never import that service.
         imported_modules = _modules_reached(path, imports, imported_files, component_files)
@@ -2083,6 +2188,8 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
                 break
         return found
 
+    container_components: dict[tuple, str] = {}            # a lazy-loading route's key -> its component id
+    route_parents: dict[tuple, tuple | None] = {}           # a lazy-loading route's key -> its parent route's key
     # Every path prefix each route file is mounted under. A lazily loaded module's routes are relative to the
     # route that loads it, and that route may itself sit under another lazy module.
     # Each prefix also carries the resolvers and guards of the routes above it, which run for the module's routes.
@@ -2094,21 +2201,23 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
                 target = resolver.resolve(route["children_module"], path)
                 if target:
                     lazy_targets.update(routing_files(target))
-    work = [(path, "", ()) for path in route_files if path not in lazy_targets]
+    work = [(path, "", (), None) for path in route_files if path not in lazy_targets]
     visited: set[tuple[str, str]] = set()
+    mount_parent: dict[tuple[str, str], tuple | None] = {}   # (route file, prefix) -> the route that loads it
     while work and len(visited) < 5000:
-        path, prefix, hooks = work.pop()
+        path, prefix, hooks, parent_key = work.pop()
         if (path, prefix) in visited:
             continue
         visited.add((path, prefix))
         mounted.setdefault(path, {}).setdefault(prefix, hooks)
+        mount_parent.setdefault((path, prefix), parent_key)
         for _p, _pf, route_list in (item for item in pending if item[0] == path):
             for route in route_list:
                 if route.get("children_module"):
                     target = resolver.resolve(route["children_module"], path)
                     for child_file in (routing_files(target) if target else []):
                         work.append((child_file, _join_route(prefix, route["path"].lstrip("/")) if prefix else route["path"],
-                                     (*hooks, *route.get("hooks", ()))))
+                                     (*hooks, *route.get("hooks", ())), route.get("_key")))
     for path in route_files:
         mounted.setdefault(path, {"": ()})
 
@@ -2117,16 +2226,19 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
             for route in route_list:
                 origin = route.get("defined_in") or path   # a route object imported from another file resolves from there
                 target_file = resolver.resolve(route["module"], origin) if route.get("module") else None
-                if route.get("children_module"):
-                    loaded = resolver.resolve(route["children_module"], origin)
-                    if loaded and routing_files(loaded):
-                        continue                         # a container: its own routes are listed with this path as prefix
                 component = None
                 if route.get("component"):
                     component = next((c for c in by_file.get(target_file or "", []) if c["name"] == route["component"]), None) \
                         or pick(route["component"], origin)
                 elif target_file and len(by_file.get(target_file, [])) == 1:
                     component = by_file[target_file][0]
+                if route.get("children_module"):
+                    loaded = resolver.resolve(route["children_module"], origin)
+                    if loaded and routing_files(loaded):
+                        if component is not None and route.get("_key") is not None:
+                            container_components[route["_key"]] = component["id"]
+                            route_parents[route["_key"]] = route.get("_parent") or mount_parent.get((path, prefix))
+                        continue                         # a container: its own routes are listed with this path as prefix
                 routes.append({
                     "path": _join_route(prefix, route["path"].lstrip("/")) if prefix else route["path"],
                     "component": component["name"] if component else route.get("component"),
@@ -2136,6 +2248,7 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
                     "redirect": route.get("redirect"), "segment": route.get("segment") or "",
                     "group": f"{path}:{route['group']}" if route.get("group") is not None else None,
                     "_hooks": (*mounted[path][prefix], *route.get("hooks", ())),
+                    "_key": route.get("_key"), "_parent": route.get("_parent") or mount_parent.get((path, prefix)),
                 })
     if app.get("meta_framework"):
         for route in _file_routes(paths, app):
@@ -2145,6 +2258,8 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
                            "component_id": page[0]["id"] if page else None})
     routes.sort(key=lambda route: (route["path"], route["source_file"], route["line"]))
     _resolve_redirects(routes)
+    _link_layouts(components, routes, container_components, route_parents,
+                  _root_components(facts, by_file, resolver, defining_files))
     unused_note = _mark_unused(components, routes, facts, parsed_blocks, templates, resolver, defining_files, app_root,
                                app.get("meta_framework"), dynamic_inline, template_tags, bool(app.get("inertia")))
     # Requests the route's resolvers, guards, and data functions make before (or when leaving) its screen.

@@ -1528,3 +1528,82 @@ export class ListComponent { constructor(private dialog: Dialog) {} remove() { t
         "resources/js/Components/Unused.vue": "<template><p /></template>\n",
     }))
     assert unused_names(inertia) == ["Unused"]                  # Inertia pages are rendered by the back end
+
+
+def layouts_of(ui_map: dict) -> dict[str, list[str]]:
+    return {c["name"]: c["layout_of"] for c in ui_map["components"] if c.get("layout")}
+
+
+def route_layouts(ui_map: dict, path: str) -> list[str]:
+    names = {c["id"]: c["name"] for c in ui_map["components"]}
+    return [names[i] for i in next(r for r in ui_map["routes"] if r["path"] == path)["layouts"]]
+
+
+def test_layout_components(tmp_path):
+    angular = build_ui_map(write(tmp_path / "angular", {
+        "package.json": package(**{"@angular/core": "^17.0.0"}),
+        "src/app/app.routes.ts": """
+import { Routes } from '@angular/router';
+import { ShellComponent } from './shell.component';
+import { OrdersComponent } from './orders.component';
+import { LoginComponent } from './login.component';
+import { AdminShellComponent } from './admin-shell.component';
+export const routes: Routes = [
+  { path: '', component: ShellComponent, children: [{ path: 'orders', component: OrdersComponent }] },
+  { path: 'admin', component: AdminShellComponent, loadChildren: () => import('./admin.routes').then(m => m.ADMIN) },
+  { path: 'login', component: LoginComponent },
+];
+""",
+        "src/app/admin.routes.ts": "import { AuditComponent } from './audit.component';\n"
+                                   "export const ADMIN = [{ path: 'audit', component: AuditComponent }];\n",
+        "src/app/shell.component.ts": "import { Component } from '@angular/core';\n"
+                                      "@Component({ selector: 'app-shell', template: '<nav></nav><router-outlet />' })\nexport class ShellComponent {}\n",
+        "src/app/admin-shell.component.ts": "import { Component } from '@angular/core';\n"
+                                            "@Component({ selector: 'app-admin', template: '<router-outlet></router-outlet>' })\nexport class AdminShellComponent {}\n",
+        "src/app/orders.component.ts": "import { Component } from '@angular/core';\n@Component({ selector: 'app-orders', template: '' })\nexport class OrdersComponent {}\n",
+        "src/app/audit.component.ts": "import { Component } from '@angular/core';\n@Component({ selector: 'app-audit', template: '' })\nexport class AuditComponent {}\n",
+        "src/app/login.component.ts": "import { Component } from '@angular/core';\n@Component({ selector: 'app-login', template: '' })\nexport class LoginComponent {}\n",
+    }))
+    assert layouts_of(angular) == {"ShellComponent": ["/orders"], "AdminShellComponent": ["/admin/audit"]}
+    assert route_layouts(angular, "/orders") == ["ShellComponent"] and route_layouts(angular, "/login") == []
+    assert route_layouts(angular, "/admin/audit") == ["AdminShellComponent"]
+
+    react = build_ui_map(write(tmp_path / "react", {
+        "package.json": package(react="^18.2.0", **{"react-router-dom": "^6.22.0"}),
+        "src/App.tsx": """
+import { Routes, Route, Outlet } from 'react-router-dom';
+export function Layout() { return <main><Outlet /></main>; }
+export function Inbox() { return <ul />; }
+export function Settings() { return <form />; }
+export default function App() {
+  return <Routes><Route path="/" element={<Layout />}><Route path="inbox" element={<Inbox />} /></Route>
+    <Route path="/settings" element={<Settings />} /></Routes>;
+}
+""",
+    }))
+    assert layouts_of(react) == {"Layout": ["/inbox"]} and route_layouts(react, "/settings") == []
+
+    vue = build_ui_map(write(tmp_path / "vue", {
+        "package.json": package(vue="^3.4.0"),
+        "src/router.ts": "import Frame from './Frame.vue';\nimport Page from './Page.vue';\n"
+                         "export const routes = [{ path: '/app', component: Frame, children: [{ path: 'page', component: Page }] }];\n",
+        "src/Frame.vue": "<template><header /><RouterView /></template>\n",
+        "src/Page.vue": "<template><p /></template>\n",
+    }))
+    assert layouts_of(vue) == {"Frame": ["/app/page"]}
+
+    rooted = build_ui_map(write(tmp_path / "rooted", {
+        "package.json": package(**{"@angular/core": "^17.0.0"}),
+        "src/main.ts": "import { bootstrapApplication } from '@angular/platform-browser';\n"
+                       "import { AppComponent } from './app/app.component';\nbootstrapApplication(AppComponent);\n",
+        "src/app/app.component.ts": "import { Component } from '@angular/core';\n"
+                                    "@Component({ selector: 'app-root', template: '<app-frame />' })\nexport class AppComponent {}\n",
+        "src/app/frame.component.ts": "import { Component } from '@angular/core';\n"
+                                      "@Component({ selector: 'app-frame', template: '<router-outlet />' })\nexport class FrameComponent {}\n",
+        "src/app/app.routes.ts": "import { HomeComponent } from './home.component';\n"
+                                 "export const routes = [{ path: 'home', component: HomeComponent }];\n",
+        "src/app/home.component.ts": "import { Component } from '@angular/core';\n"
+                                     "@Component({ selector: 'app-home', template: '' })\nexport class HomeComponent {}\n",
+    }))
+    # The root embeds the frame that holds the outlet: the frame wraps every route.
+    assert layouts_of(rooted) == {"FrameComponent": ["/home"]}
