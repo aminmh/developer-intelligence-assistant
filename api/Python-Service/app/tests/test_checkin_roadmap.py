@@ -88,6 +88,7 @@ def test_the_markdown_reads_top_down_by_band_with_one_evidence_line():
     assert "**Evidence:** 1 Sentry issue (1,200 events): https://acme.sentry.io/issues/1/. 0 of 1 resolved." in markdown
     assert "**Owner:** dev-1" in markdown and "Tidy" not in markdown  # dropped tasks are left out
     assert "Errors / at checkout." in markdown  # a pipe would break the table layout
+    assert "**Issue types:**\n\n- Doctrine\n" in markdown and "## Risks\n\n- Freeze" in markdown
     assert "| Active check-ins | 6 | 2 |" in markdown and "Slow routes" not in markdown
 
 

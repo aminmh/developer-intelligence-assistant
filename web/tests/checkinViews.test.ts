@@ -586,3 +586,18 @@ test('roadmap without a board points back to the plan', async () => {
   await view.settle();
   assert.equal(view.state.data.value.roadmap, null);
 });
+
+test('plan rows, effort colours and markdown-style lists are in the template', () => {
+  const source = readFileSync(fileURLToPath(new URL('../src/components/checkins/CheckInPlan.vue', import.meta.url)), 'utf8');
+  for (const row of ['why', 'steps', 'done', 'evidence']) assert.match(source, new RegExp(`class="ci-task-row" data-row="${row}"`));
+  for (const effort of ['S', 'M', 'L']) assert.match(source, new RegExp(`\\.ci-effort\\[data-effort="${effort}"\\] \\{ color: #`));
+  assert.match(source, /<h4 class="ci-plan-subtitle">Issue types<\/h4>\s*<ul class="ci-md-list"/);
+  assert.match(source, /Risks<\/h4>\s*<ul class="ci-md-list"/);
+  assert.match(source, /\.ci-md-list \{[^}]*list-style: disc/);
+  assert.match(source, /\.ci-task-steps \{[^}]*list-style: decimal/);
+  // :global(.a) .b compiles to a rule on .a alone, which would recolour the whole app in the light theme.
+  for (const file of ['CheckInPlan.vue', 'CheckInRoadmap.vue']) {
+    const css = readFileSync(fileURLToPath(new URL(`../src/components/checkins/${file}`, import.meta.url)), 'utf8');
+    assert.doesNotMatch(css, /:global\([^)]*\)\s+\./, `${file} scopes a :global() rule to its first part only`);
+  }
+});

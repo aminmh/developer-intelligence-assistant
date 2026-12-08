@@ -35,6 +35,7 @@ type PlanResponse = {
 const BANDS = ['P0', 'P1', 'P2'] as const;
 const BAND_TONES: Record<string, string> = { P0: 'bad', P1: 'warn' };
 const BAND_NAMES: Record<string, string> = { P0: 'Do first', P1: 'Next', P2: 'Later' };
+const EFFORT_HINTS: Record<string, string> = { S: 'Small: hours', M: 'Medium: a day or two', L: 'Large: several days' };
 const OUTCOME_LABELS: Record<string, string> = {
   improved: 'Improved', unchanged: 'No measurable change', regressed: 'Got worse', not_measurable: 'Not measurable',
 };
@@ -222,7 +223,10 @@ onBeforeUnmount(() => clearTimeout(poll));
         {{ SOURCE_LABELS[source] || source }}: {{ row.status === 'unavailable' ? 'could not be read, left out' : 'no evidence in this period' }}.</p>
       <section class="ci-plan-overview" aria-label="Summary">
         <p v-if="plan.summary" class="ci-plan-summary">{{ plan.summary }}</p>
-        <ul v-if="plan.themes.length" class="ci-plan-themes" aria-label="Themes"><li v-for="theme in plan.themes" :key="theme" class="rt-tag">{{ theme }}</li></ul>
+        <template v-if="plan.themes.length">
+          <h4 class="ci-plan-subtitle">Issue types</h4>
+          <ul class="ci-md-list" aria-label="Issue types"><li v-for="theme in plan.themes" :key="theme">{{ theme }}</li></ul>
+        </template>
         <p v-if="summary" class="rt-hint rt-m0">{{ summary.tasks_done }} of {{ summary.tasks }} tasks closed by evidence ·
           {{ summary.evidence_resolved }} of {{ summary.evidence_total }} evidence items resolved<template v-if="summary.evidence_dismissed">
           ({{ summary.evidence_dismissed }} dismissed)</template><template v-if="summary.improved"> · {{ summary.improved }} measured improvements</template></p>
@@ -236,15 +240,16 @@ onBeforeUnmount(() => clearTimeout(poll));
         <article v-for="task in group.tasks" :key="task.task_id" class="ci-plan-task" :data-status="task.status">
           <header class="ci-plan-task-head">
             <h5 class="ci-task-title"><span class="ci-task-number">{{ task.number }}.</span> {{ task.title }}</h5>
-            <span class="rt-hint rt-m0">Effort {{ task.effort }} · {{ task.owner_sub || task.suggested_owner || 'Unassigned' }}</span>
+            <span class="ci-effort" :data-effort="task.effort" :title="EFFORT_HINTS[task.effort]">Effort {{ task.effort }}</span>
+            <span class="rt-hint rt-m0">{{ task.owner_sub || task.suggested_owner || 'Unassigned' }}</span>
             <span v-if="task.origin === 'computed'" class="rt-tag" data-tone="warn">Added: top priority</span>
             <span v-if="task.status === 'done'" class="rt-tag" data-tone="good">Closed by evidence</span>
           </header>
           <dl class="ci-task-body">
-            <template v-if="task.why"><dt>Why</dt><dd>{{ task.why }}</dd></template>
-            <template v-if="task.steps.length"><dt>Steps</dt><dd><ol class="ci-task-steps"><li v-for="step in task.steps" :key="step">{{ step }}</li></ol></dd></template>
-            <template v-if="task.expected_outcome"><dt>Done when</dt><dd>{{ task.expected_outcome }}</dd></template>
-            <template v-if="task.evidence_summary?.total"><dt>Evidence</dt><dd class="ci-task-evidence">
+            <div v-if="task.why" class="ci-task-row" data-row="why"><dt>Why</dt><dd>{{ task.why }}</dd></div>
+            <div v-if="task.steps.length" class="ci-task-row" data-row="steps"><dt>Steps</dt><dd><ol class="ci-task-steps"><li v-for="step in task.steps" :key="step">{{ step }}</li></ol></dd></div>
+            <div v-if="task.expected_outcome" class="ci-task-row" data-row="done"><dt>Done when</dt><dd>{{ task.expected_outcome }}</dd></div>
+            <div v-if="task.evidence_summary?.total" class="ci-task-row" data-row="evidence"><dt>Evidence</dt><dd class="ci-task-evidence">
               <template v-if="task.evidence_summary.sentry">
                 <a v-if="task.evidence_summary.sentry.url" :href="task.evidence_summary.sentry.url" target="_blank" rel="noopener noreferrer">
                   {{ task.evidence_summary.sentry.issues }} Sentry issue{{ task.evidence_summary.sentry.issues === 1 ? '' : 's' }} ·
@@ -254,7 +259,7 @@ onBeforeUnmount(() => clearTimeout(poll));
               </template>
               <span v-if="otherEvidence(task.evidence_summary)">{{ otherEvidence(task.evidence_summary) }}</span>
               <span class="rt-hint rt-m0">{{ task.evidence_summary.closed }} of {{ task.evidence_summary.total }} resolved</span>
-            </dd></template>
+            </dd></div>
           </dl>
           <p v-if="task.outcome === 'pending' && task.observed_until" class="rt-hint rt-m0" data-outcome="pending">
             Measuring the result until {{ day(task.observed_until) }}.</p>
@@ -281,10 +286,10 @@ onBeforeUnmount(() => clearTimeout(poll));
         </div>
       </details>
 
-      <template v-if="plan.risks.length">
-        <h4 class="ci-day-title">Risks</h4>
-        <ul class="ci-plan-risks"><li v-for="risk in plan.risks" :key="risk">{{ risk }}</li></ul>
-      </template>
+      <section v-if="plan.risks.length" class="ci-plan-risks" aria-labelledby="ci-plan-risks-title">
+        <h4 id="ci-plan-risks-title" class="ci-plan-subtitle">Risks</h4>
+        <ul class="ci-md-list"><li v-for="risk in plan.risks" :key="risk">{{ risk }}</li></ul>
+      </section>
     </template>
   </div>
 </template>
@@ -314,19 +319,39 @@ onBeforeUnmount(() => clearTimeout(poll));
 .ci-plan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; }
 .ci-plan-export { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
 .ci-plan-overview { display: grid; gap: .45rem; padding: .7rem; border: 1px solid var(--shell-line); border-radius: .6rem; }
-.ci-plan-themes { display: flex; flex-wrap: wrap; gap: .3rem; margin: 0; padding: 0; list-style: none; }
+.ci-plan-subtitle { margin: .2rem 0 0; font-size: .8rem; font-weight: 600; }
+/* The app resets list styles; plan lists show their bullets and numbers like Markdown. */
+.ci-md-list { margin: 0; padding-left: 1.3rem; list-style: disc; display: grid; gap: .2rem; font-size: .84rem; line-height: 1.5; }
+.ci-md-list li::marker { color: var(--shell-text-3, currentColor); }
 .ci-band-title { margin: .4rem 0 0; display: flex; align-items: center; gap: .45rem; font-size: .9rem; font-weight: 600; }
 .ci-task-title { margin: 0; flex: 1 1 18rem; font-size: .9rem; font-weight: 600; line-height: 1.35; }
 .ci-task-number { color: var(--shell-muted, inherit); opacity: .7; }
-.ci-task-body { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: .35rem .75rem; margin: .2rem 0 0; line-height: 1.5; }
-.ci-task-body dt { font-weight: 600; opacity: .75; }
-.ci-task-body dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.ci-task-steps { margin: 0; padding-left: 1.1rem; display: grid; gap: .15rem; }
+.ci-task-body { display: grid; gap: .4rem; margin: .2rem 0 0; line-height: 1.5; }
+/* Each part of a task is its own panel, so Why, Steps, Done when and Evidence read as separate sections. */
+.ci-task-row { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: .25rem .75rem; padding: .55rem .7rem;
+  border: 1px solid var(--shell-line); border-left-width: 3px; border-radius: .45rem; background: rgb(255 255 255 / .02); }
+.ci-task-row[data-row="why"] { border-left-color: #60a5fa; }
+.ci-task-row[data-row="steps"] { border-left-color: #a78bfa; }
+.ci-task-row[data-row="done"] { border-left-color: #34d399; }
+.ci-task-row[data-row="evidence"] { border-left-color: #fbbf24; }
+.ci-task-row dt { font-weight: 600; opacity: .8; }
+.ci-task-row dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.ci-task-steps { margin: 0; padding-left: 1.3rem; list-style: decimal; display: grid; gap: .15rem; }
+.ci-task-steps li::marker { font-weight: 600; }
+/* Effort: one colour per level. */
+.ci-effort { display: inline-flex; align-items: center; min-height: 1.4rem; padding: 0 .5rem; border: 1px solid; border-radius: .4375rem;
+  font-family: var(--font-mono); font-size: .72rem; white-space: nowrap; }
+.ci-effort[data-effort="S"] { color: #34d399; border-color: rgb(52 211 153 / .35); background: rgb(52 211 153 / .08); }
+.ci-effort[data-effort="M"] { color: #fcd34d; border-color: rgb(251 191 36 / .35); background: rgb(251 191 36 / .08); }
+.ci-effort[data-effort="L"] { color: #fb7185; border-color: rgb(251 113 133 / .35); background: rgb(251 113 133 / .08); }
+:global(.app-shell[data-theme="light"] .ci-effort[data-effort="S"]) { color: #047857; }
+:global(.app-shell[data-theme="light"] .ci-effort[data-effort="M"]) { color: #b45309; }
+:global(.app-shell[data-theme="light"] .ci-effort[data-effort="L"]) { color: #be123c; }
 .ci-task-evidence { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; }
 .ci-task-evidence a { display: inline-flex; align-items: center; gap: .25rem; }
 .ci-plan-scorecard summary { cursor: pointer; font-size: .82rem; font-weight: 600; }
-@media (max-width: 36rem) { .ci-task-body { grid-template-columns: minmax(0, 1fr); } .ci-task-body dt { margin-top: .2rem; } }
+@media (max-width: 36rem) { .ci-task-row { grid-template-columns: minmax(0, 1fr); } }
 .ci-outcome { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
-.ci-plan-risks { margin: 0; padding-left: 1.2rem; font-size: .82rem; }
+.ci-plan-risks { display: grid; gap: .35rem; padding: .7rem; border: 1px solid var(--shell-line); border-radius: .6rem; }
 .ci-plan svg { width: 1rem; height: 1rem; }
 </style>

@@ -105,7 +105,8 @@ watch(() => props.projectId, () => { data.value = null; void load(); }, { immedi
             <span class="rt-tag" :data-tone="BAND_TONES[card.band]">{{ card.band }}</span>
             <h5 class="ci-card-title">{{ card.title }}</h5>
           </header>
-          <p class="rt-hint rt-m0">Effort {{ card.effort }} · {{ card.owner_sub || 'Unassigned' }}<template v-if="card.steps.length">
+          <p class="rt-hint rt-m0 ci-card-meta"><span class="ci-effort" :data-effort="card.effort">Effort {{ card.effort }}</span>
+            {{ card.owner_sub || 'Unassigned' }}<template v-if="card.steps.length">
             · {{ stepsDone(card) }}/{{ card.steps.length }} steps</template></p>
           <p v-if="VERIFICATION[card.verification]" class="ci-card-verify" :title="VERIFICATION[card.verification].hint">
             <span class="rt-tag" :data-tone="VERIFICATION[card.verification].tone">{{ VERIFICATION[card.verification].label }}</span>
@@ -176,6 +177,16 @@ watch(() => props.projectId, () => { data.value = null; void load(); }, { immedi
 .ci-card-evidence { margin: 0; display: flex; flex-wrap: wrap; gap: .2rem .6rem; }
 .ci-card-evidence a { display: inline-flex; align-items: center; gap: .25rem; }
 .ci-card-actions { display: flex; flex-wrap: wrap; gap: .3rem; }
+.ci-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.ci-card-steps input { accent-color: currentColor; }
+.ci-effort { display: inline-flex; align-items: center; min-height: 1.3rem; padding: 0 .45rem; border: 1px solid; border-radius: .4375rem;
+  font-family: var(--font-mono); font-size: .7rem; white-space: nowrap; }
+.ci-effort[data-effort="S"] { color: #34d399; border-color: rgb(52 211 153 / .35); background: rgb(52 211 153 / .08); }
+.ci-effort[data-effort="M"] { color: #fcd34d; border-color: rgb(251 191 36 / .35); background: rgb(251 191 36 / .08); }
+.ci-effort[data-effort="L"] { color: #fb7185; border-color: rgb(251 113 133 / .35); background: rgb(251 113 133 / .08); }
+:global(.app-shell[data-theme="light"] .ci-effort[data-effort="S"]) { color: #047857; }
+:global(.app-shell[data-theme="light"] .ci-effort[data-effort="M"]) { color: #b45309; }
+:global(.app-shell[data-theme="light"] .ci-effort[data-effort="L"]) { color: #be123c; }
 .ci-card-remove { margin-left: auto; }
 .ci-roadmap svg { width: 1rem; height: 1rem; }
 @media (max-width: 48rem) { .ci-board { grid-template-columns: minmax(0, 1fr); } }
