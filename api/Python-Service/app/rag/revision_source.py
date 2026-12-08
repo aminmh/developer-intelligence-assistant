@@ -25,6 +25,7 @@ def revision_label(row: dict[str, Any], requested: str) -> dict[str, Any]:
     """What the chat shows about the revision an answer came from."""
     return {"project_id": row.get("project_id"), "revision_id": row.get("revision_id"), "source_kind": row.get("source_kind"),
             "commit_sha": row.get("commit_sha"), "base_commit_sha": row.get("base_commit_sha"),
+            "commit": row.get("commit") if isinstance(row.get("commit"), dict) else None,
             "created_at": row.get("created_at"), "requested": "latest" if requested == "latest" else "pinned"}
 
 

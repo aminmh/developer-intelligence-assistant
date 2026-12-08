@@ -8,7 +8,7 @@ import rag.revision_source as revision_source
 from rag.revision_source import RevisionUnavailable, resolve_revision
 
 LATEST = {"project_id": "shop", "revision_id": "rev_" + "a" * 32, "state": "ready", "collection_name": "snapshot_new",
-          "source_kind": "working_tree", "commit_sha": None, "base_commit_sha": "c" * 40,
+          "source_kind": "working_tree", "commit_sha": None, "base_commit_sha": "c" * 40, "commit": None,
           "created_at": "2026-11-12 13:00:00"}
 OLDER = {"project_id": "shop", "revision_id": "rev_" + "b" * 32, "state": "ready", "collection_name": "snapshot_old",
          "source_kind": "git", "commit_sha": "d" * 40, "created_at": "2026-11-11 10:00:00"}
@@ -37,7 +37,7 @@ def test_latest_resolves_to_the_newest_ready_revision_including_working_trees():
 
     assert (body["revision_id"], body["collection"], body["commit_sha"]) == (LATEST["revision_id"], "snapshot_new", None)
     assert body["resolved_revision"] == {"project_id": "shop", "revision_id": LATEST["revision_id"], "source_kind": "working_tree",
-                                         "commit_sha": None, "base_commit_sha": "c" * 40,
+                                         "commit_sha": None, "base_commit_sha": "c" * 40, "commit": None,
                                          "created_at": "2026-11-12 13:00:00", "requested": "latest"}
     assert "revision" not in body and body["query"] == "q"
 
