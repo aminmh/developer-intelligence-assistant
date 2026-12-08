@@ -21,6 +21,7 @@ import os
 import select
 import subprocess
 import threading
+import weakref
 import time
 import uuid
 from pathlib import Path
@@ -40,6 +41,20 @@ class LspTimeoutError(LspConnectionError):
 def encode_message(payload: Dict[str, Any]) -> bytes:
     body = json.dumps(payload).encode("utf-8")
     return b"Content-Length: %d\r\n\r\n" % len(body) + body
+
+
+_LIVE: "weakref.WeakSet[LspClient]" = weakref.WeakSet()
+
+
+def stop_all_servers() -> int:
+    """Kill every language server this process started, e.g. when the user cancels indexing. Returns how many."""
+    stopped = 0
+    for client in list(_LIVE):
+        proc = client._proc
+        if proc is not None and proc.poll() is None:
+            stopped += 1
+        client._kill()
+    return stopped
 
 
 class LspClient:
@@ -103,6 +118,7 @@ class LspClient:
             env=self._env,
             cwd=self._cwd,
         )
+        _LIVE.add(self)
         self._reader_stop.clear()
         self._diagnostics.clear()
         self._pending.clear()
