@@ -177,6 +177,12 @@ def view(store: PlanStore, plan: dict[str, Any], sources: Sources, *, now: datet
                "evidence_total": len(evidence), "evidence_resolved": resolved, "evidence_dismissed": dismissed,
                "weighted_risk_change_pct": (round((risk_now - risk_before) / risk_before * 100, 1)
                                             if risk_before and risk_now is not None else None)}
+    from checkins.plan_links import evidence_summary, issue_index
+
+    by_id = {row["evidence_id"]: row for row in evidence}
+    issues = issue_index(sources, plan["project_id"])
+    for task in tasks:
+        task["evidence_summary"] = evidence_summary(task["evidence_ids"], by_id, issues)
     return {"plan": plan, "tasks": tasks, "evidence": evidence, "summary": summary,
             "scorecard": outcomes.scorecard(baseline, current),
             "trend": [{"taken_at": row["taken_at"], "kind": row["kind"],

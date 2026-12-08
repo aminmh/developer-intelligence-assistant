@@ -201,3 +201,121 @@ def get_plan_settings(project_id: str) -> dict[str, Any]:
 def save_plan_settings(project_id: str, body: SettingsBody) -> dict[str, Any]:
     return {"settings": _plans().save_settings(_project(project_id), weekly_refresh=body.weekly_refresh,
                                                auto_regenerate=body.auto_regenerate)}
+
+
+# ---- export and roadmap (.archcore/check-in-calendar/check-in-roadmap-and-exports.spec.md) -----------------------------
+
+class CardBody(BaseModel):
+    column: Literal["todo", "in_progress", "done"] | None = None
+    before: str | None = Field(None, max_length=64)
+    step: int | None = Field(None, ge=0, le=100)
+    done: bool | None = None
+    assign: bool = False
+    owner_sub: str | None = Field(None, max_length=255)
+
+
+def _roadmaps():
+    from checkins.roadmap import RoadmapStore
+
+    return RoadmapStore(_store().path)
+
+
+def _current_view(project: str) -> dict[str, Any]:
+    from checkins.plan_progress import view
+
+    plans = _plans()
+    plan = plans.current(project)
+    if plan is None:
+        raise HTTPException(status_code=404, detail="This project has no plan yet.")
+    return view(plans, plan, _sources())
+
+
+@router.get("/projects/{project_id}/plan/export")
+def export_plan(project_id: str, format: Literal["md", "txt"] = "md") -> dict[str, Any]:
+    """The current plan as Markdown or plain text; the web app also draws its PDF from the Markdown."""
+    from checkins.plan_export import export
+
+    project = _project(project_id)
+    filename, content = export(_current_view(project), project, format)
+    return {"filename": filename, "format": format, "content": content}
+
+
+def _roadmap_view(project: str, *, recheck: bool = True) -> dict[str, Any]:
+    from checkins.plan_links import evidence_summary, issue_index
+    from checkins.plan_progress import resolve_states
+    from checkins.roadmap import checked_recently, progress, verification
+
+    roadmaps, sources = _roadmaps(), _sources()
+    roadmap = roadmaps.roadmap(project)
+    if roadmap is None:
+        return {"roadmap": None}
+    evidence = roadmaps.evidence(roadmap["roadmap_id"])
+    if recheck and evidence and not checked_recently(roadmap):
+        # The roadmap's evidence is checked like the plan's, from the day the roadmap was made.
+        states = resolve_states({"project_id": project, "created_at": roadmap["created_at"]}, evidence, sources)
+        roadmaps.set_states(roadmap["roadmap_id"], states)
+        evidence = roadmaps.evidence(roadmap["roadmap_id"])
+        roadmap = roadmaps.roadmap(project)
+    by_id = {row["evidence_id"]: row for row in evidence}
+    issues = issue_index(sources, project)
+    cards = roadmaps.cards(roadmap["roadmap_id"])
+    for card in cards:
+        card["verification"] = verification(card, by_id)
+        card["evidence_summary"] = evidence_summary(card["evidence_ids"], by_id, issues)
+    return {"roadmap": roadmap, "cards": cards, "progress": progress(cards, by_id),
+            "activity": roadmaps.activity(roadmap["roadmap_id"], limit=20)}
+
+
+@router.get("/projects/{project_id}/roadmap")
+def get_roadmap(project_id: str) -> dict[str, Any]:
+    return _roadmap_view(_project(project_id))
+
+
+@router.post("/projects/{project_id}/roadmap")
+def save_roadmap(project_id: str, x_user_id: UserId = None) -> dict[str, Any]:
+    """Save the current plan's tasks to the project roadmap; cards already on it keep their progress."""
+    user = _user(x_user_id, "Saving the roadmap")
+    project = _project(project_id)
+    plans = _plans()
+    plan = plans.current(project)
+    if plan is None:
+        raise HTTPException(status_code=404, detail="This project has no plan to save yet.")
+    saved = _roadmaps().save_from_plan(project, plan, plans.tasks(plan["plan_id"]), plans.evidence(plan["plan_id"]),
+                                       actor=user)
+    return {**_roadmap_view(project, recheck=False), "saved": saved}
+
+
+@router.put("/projects/{project_id}/roadmap/cards/{card_id}")
+def update_card(project_id: str, card_id: str, body: CardBody, x_user_id: UserId = None) -> dict[str, Any]:
+    """Move a card, tick or untick one of its steps, or assign it."""
+    from checkins.roadmap import RoadmapError
+
+    user = _user(x_user_id, "Changing a roadmap card")
+    project = _project(project_id)
+    roadmaps = _roadmaps()
+    try:
+        card = roadmaps.card(project, card_id[:64])
+        if body.column is not None:
+            card = roadmaps.move(project, card["card_id"], body.column, actor=user, before=body.before)
+        if body.step is not None:
+            if body.done is None:
+                raise RoadmapError("Say whether the step is done.")
+            card = roadmaps.tick(project, card["card_id"], body.step, body.done, actor=user)
+        if body.assign:
+            card = roadmaps.assign(project, card["card_id"], body.owner_sub, actor=user)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Roadmap card not found.") from exc
+    except RoadmapError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return _roadmap_view(project, recheck=False)
+
+
+@router.delete("/projects/{project_id}/roadmap/cards/{card_id}")
+def remove_card(project_id: str, card_id: str, x_user_id: UserId = None) -> dict[str, Any]:
+    user = _user(x_user_id, "Removing a roadmap card")
+    project = _project(project_id)
+    try:
+        _roadmaps().remove(project, card_id[:64], actor=user)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Roadmap card not found.") from exc
+    return _roadmap_view(project, recheck=False)

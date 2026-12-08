@@ -1001,6 +1001,21 @@
       "source": "check-in-calendar/sentry-backlog-goes-to-the-improvement-plan-not-the-calendar.adr.md",
       "target": "check-in-calendar/check-in-improvement-plan.spec.md",
       "type": "depends_on"
+    },
+    {
+      "source": "check-in-calendar/check-in-roadmap-and-exports.spec.md",
+      "target": "check-in-calendar/roadmap-progress-is-set-by-developers-and-verified-by-evidence.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "check-in-calendar/check-in-roadmap-and-exports.spec.md",
+      "target": "check-in-calendar/check-in-improvement-plan.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "check-in-calendar/roadmap-progress-is-set-by-developers-and-verified-by-evidence.adr.md",
+      "target": "check-in-calendar/improvement-plan-priority-is-computed-and-tasks-close-on-evidence.adr.md",
+      "type": "extends"
     }
   ]
 }

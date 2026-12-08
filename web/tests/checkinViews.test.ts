@@ -24,7 +24,8 @@ function mountSetup(component: string, props: Record<string, unknown>, respond: 
   const emitted: [string, unknown[]][] = [];
   const module = { exports: {} as any };
   runInNewContext(code, {
-    module, exports: module.exports, URLSearchParams, console, Date, Intl,
+    module, exports: module.exports, URLSearchParams, console, Date, Intl, setTimeout, clearTimeout, URL, Blob,
+    get document() { return (globalThis as any).document; },
     require: (name: string) => {
       if (name.endsWith('/ui/makeRequest')) {
         return { makeRequest: async (url: string, init?: RequestInit) => { requests.push({ url, init }); return respond({ url, init }); } };
@@ -506,4 +507,82 @@ test('a folded day opens from anywhere on its strip, and an empty day stays shut
   view.state.showWeek(1); await nextTick();
   view.state.pickDay(day('2026-12-16'));
   assert.equal(view.state.openDay.value, '2026-12-16');
+});
+
+// Plan, exports and roadmap (.archcore/check-in-calendar/check-in-roadmap-and-exports.spec.md).
+const SUMMARY = { total: 14, closed: 3, sentry: { issues: 12, events: 140_250, closed: 2, url: 'https://acme.sentry.io/issues/?query=issue.id%3A%5B1%2C2%5D' },
+  others: [{ source: 'code_quality', label: 'code-quality finding', count: 2, closed: 1 }] };
+const PLAN_TASK = (overrides: Record<string, unknown> = {}) => ({
+  task_id: `ipt_${'a'.repeat(32)}`, lineage_id: 'ipl_1', band: 'P0', score: 70, title: 'Fix the Doctrine errors', why: 'Biggest share.',
+  steps: ['Reproduce', 'Fix'], evidence_ids: ['checkin:ci_1'], suggested_owner: 'alice', owner_sub: null, effort: 'M',
+  expected_outcome: 'Errors stop', metric: 'active_checkins', origin: 'model', status: 'proposed', auto_closed: false, done_at: null,
+  observed_until: null, outcome: null, outcome_before: null, outcome_after: null, links: [], evidence_summary: SUMMARY, ...overrides,
+});
+const PLAN = {
+  plan: { plan_id: 'ipn_1', version: 2, period: { from: '2026-12-01T00:00:00Z', to: '2026-12-07T00:00:00Z' }, created_at: '2026-12-07T07:00:00Z',
+    model: 'm', summary: 'Flooded with Doctrine errors.', themes: ['Doctrine'], risks: [], coverage: {}, trigger: 'manual' },
+  tasks: [PLAN_TASK(), PLAN_TASK({ task_id: `ipt_${'b'.repeat(32)}`, band: 'P2', title: 'Translations' }),
+    PLAN_TASK({ task_id: `ipt_${'c'.repeat(32)}`, band: 'P1', title: 'Dropped one', status: 'dropped' })],
+  evidence: [], scorecard: [], summary: { tasks: 2, tasks_done: 0, improved: 0, pending: 0, evidence_total: 14, evidence_resolved: 3,
+    evidence_dismissed: 0, weighted_risk_change_pct: null }, running: false, failed: null,
+};
+
+test('plan numbers its tasks in reading order and leaves dropped ones out', async () => {
+  const view = mountSetup('CheckInPlan.vue', { projectId: 'pizza' }, () => reply(PLAN));
+  await view.settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(view.state.bands.value.map((group: any) => [group.name, group.tasks.map((t: any) => [t.number, t.title])]))),
+    [['P0', [[1, 'Fix the Doctrine errors']]], ['P2', [[2, 'Translations']]]]);
+  assert.equal(view.state.compact(140_250), '140k');
+  assert.equal(view.state.otherEvidence(SUMMARY), '2 code-quality findings');
+});
+
+test('plan exports Markdown and text from the API and saves to the roadmap', async () => {
+  const saved: string[] = [];
+  (globalThis as any).document = { body: { appendChild: () => {} }, createElement: () => ({ click() { saved.push(this.download); }, remove() {} }) };
+  const createObjectURL = URL.createObjectURL;
+  URL.createObjectURL = () => 'blob:x';
+  const view = mountSetup('CheckInPlan.vue', { projectId: 'pizza' }, ({ url, init }) => {
+    if (url.includes('/plan/export')) return reply({ filename: `improvement-plan-pizza-v2.${url.endsWith('txt') ? 'txt' : 'md'}`, content: '# Plan\n' });
+    if (url.endsWith('/roadmap') && init?.method === 'POST') return reply({ saved: { added: 2, kept: 1 } });
+    return reply(PLAN);
+  });
+  await view.settle();
+  await view.state.exportAs('md');
+  await view.state.exportAs('txt');
+  assert.deepEqual(saved, ['improvement-plan-pizza-v2.md', 'improvement-plan-pizza-v2.txt']);
+  await view.state.saveRoadmap();
+  assert.equal(view.state.notice.value, 'Saved to the roadmap: 2 new cards, 1 already there kept their progress.');
+  assert.deepEqual([...view.emitted.map(([event]) => event)], ['roadmap']);
+  delete (globalThis as any).document;
+  URL.createObjectURL = createObjectURL;
+});
+
+const CARD = (id: string, column: string, overrides: Record<string, unknown> = {}) => ({
+  card_id: `irc_${id.repeat(32)}`, title: `Card ${id}`, why: '', band: 'P0', effort: 'M', expected_outcome: '', owner_sub: null, column,
+  steps: [{ text: 'Reproduce', done: false }], evidence_ids: [], done_at: null, verification: 'open', evidence_summary: SUMMARY, ...overrides,
+});
+
+test('roadmap groups cards by column, moves them and ticks steps through the API', async () => {
+  const board = { roadmap: { roadmap_id: 'irm_1', created_at: '', updated_at: '' }, cards: [CARD('a', 'todo'), CARD('b', 'done', { verification: 'still_seen' })],
+    progress: { cards: 2, todo: 1, in_progress: 0, done: 1, verified: 0, steps: 2, steps_done: 0, percent: 50 } };
+  const view = mountSetup('CheckInRoadmap.vue', { projectId: 'pizza' }, () => reply(board));
+  await view.settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(view.state.columns.value.map((column: any) => [column.key, column.cards.length]))), [['todo', 1], ['in_progress', 0], ['done', 1]]);
+  assert.equal(view.state.neighbour('todo', 1), 'in_progress');
+  assert.equal(view.state.neighbour('done', 1), undefined);
+  await view.state.move(board.cards[0], 'in_progress');
+  await view.state.step(board.cards[0], 0, true);
+  const [moved, ticked] = view.requests.slice(-2);
+  assert.equal(new URL(moved.url, 'http://web').pathname, `/api/runtime/projects/pizza/checkins/roadmap/cards/irc_${'a'.repeat(32)}`);
+  assert.deepEqual(JSON.parse(String(moved.init?.body)), { column: 'in_progress', before: null });
+  assert.deepEqual(JSON.parse(String(ticked.init?.body)), { step: 0, done: true });
+  view.state.dragging.value = board.cards[1].card_id;
+  view.state.drop('todo', board.cards[0].card_id);
+  assert.deepEqual(JSON.parse(String(view.requests.at(-1)!.init?.body)), { column: 'todo', before: board.cards[0].card_id });
+});
+
+test('roadmap without a board points back to the plan', async () => {
+  const view = mountSetup('CheckInRoadmap.vue', { projectId: 'pizza' }, () => reply({ roadmap: null }));
+  await view.settle();
+  assert.equal(view.state.data.value.roadmap, null);
 });

@@ -383,3 +383,38 @@ test('members see the backlog; only operators move it, with a confirmed count', 
       < order.indexOf('GET /api/runtime/projects/:projectId/checkins/:checkInId'));
   } finally { mock.restore(); }
 });
+
+// Plan exports and the roadmap (.archcore/check-in-calendar/check-in-roadmap-and-exports.spec.md).
+const CARD_ID = `irc_${'a'.repeat(32)}`;
+test('plan exports only as md or txt and roadmap routes check roles, ids and bodies', async () => {
+  const mock = mockFetch(() => json({ roadmap: null }));
+  try {
+    const member = harness({ canOperate: false });
+    const exported = member.response();
+    await member.handlers.get('GET /api/runtime/projects/:projectId/checkins/plan/export')!({ params: { projectId: 'pizza' }, query: { format: 'exe' } }, exported);
+    assert.equal(new URL(mock.calls[0].url).search, '?format=md');
+    const saved = member.response();
+    await member.handlers.get('POST /api/runtime/projects/:projectId/checkins/roadmap')!({ params: { projectId: 'pizza' } }, saved);
+    assert.equal(saved.statusCode, 403);
+    const card = 'PUT /api/runtime/projects/:projectId/checkins/roadmap/cards/:cardId';
+    for (const [params, body, status] of [
+      [{ projectId: 'pizza', cardId: 'irc_bad' }, { column: 'done' }, 400],
+      [{ projectId: 'pizza', cardId: CARD_ID }, { column: 'archived' }, 400],
+      [{ projectId: 'pizza', cardId: CARD_ID }, { step: 1 }, 400],
+      [{ projectId: 'pizza', cardId: CARD_ID }, { assign: true, owner_sub: 'bob' }, 403],
+    ] as const) {
+      const res = member.response();
+      await member.handlers.get(card)!({ params, body }, res);
+      assert.equal(res.statusCode, status);
+    }
+    const before = mock.calls.length;
+    const moved = member.response();
+    await member.handlers.get(card)!({ params: { projectId: 'pizza', cardId: CARD_ID }, body: { column: 'done', extra: 1 } }, moved);
+    assert.deepEqual(JSON.parse(String(mock.calls[before].init?.body)), { column: 'done', before: null });
+    const removed = member.response();
+    await member.handlers.get('DELETE /api/runtime/projects/:projectId/checkins/roadmap/cards/:cardId')!({ params: { projectId: 'pizza', cardId: CARD_ID } }, removed);
+    assert.equal(removed.statusCode, 403);
+    const order = [...member.handlers.keys()];
+    assert.ok(order.indexOf('GET /api/runtime/projects/:projectId/checkins/roadmap') < order.indexOf('GET /api/runtime/projects/:projectId/checkins/:checkInId'));
+  } finally { mock.restore(); }
+});
