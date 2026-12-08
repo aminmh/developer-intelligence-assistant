@@ -1677,3 +1677,63 @@ def test_existing_implementations(tmp_path):
     assert in_paths["matches"] and all(m["score"] == 1 for m in in_paths["matches"])
     with pytest.raises(ValueError):
         existing_implementations("web", "a b", ui_map_loader=lambda p, r=None: ui_map, operations_loader=lambda p: [])
+
+
+class RecordingStore:
+    """A Neo4j store that records statements and answers with row counts."""
+
+    def __init__(self):
+        self.statements = []
+
+    def structured_query(self, cypher, param_map=None):
+        self.statements.append((cypher, param_map or {}))
+        return [{"count": len((param_map or {}).get("data") or [])}]
+
+
+def RecordingGraph(down: bool = False):                     # noqa: N802 — reads like the class it stands in for
+    from inspection.graph import InspectionGraph
+    graph = InspectionGraph()
+    graph._store, graph._store_failed = (None, True) if down else (RecordingStore(), False)
+    graph.statements = graph._store.statements if graph._store else []
+    return graph
+
+
+def test_ui_map_in_graph(tmp_path):
+    from types import SimpleNamespace
+
+    from projects.frontend.service import ui_map_for_revision, write_ui_graph
+
+    ui_map = build_ui_map(write(tmp_path / "react", {
+        "package.json": package(react="^18.2.0", axios="^1.0.0", **{"react-router-dom": "^6.22.0"}),
+        "src/Row.tsx": "import axios from 'axios';\nexport function Row() { axios.get('/api/orders'); return <li />; }\n",
+        "src/App.tsx": """
+import { Routes, Route, Outlet } from 'react-router-dom';
+import { Row } from './Row';
+export function Layout() { return <main><Outlet /></main>; }
+export function Orders() { return <ul><Row /></ul>; }
+export default function App() {
+  return <Routes><Route path="/" element={<Layout />}><Route path="orders" element={<Orders />} /></Route></Routes>;
+}
+""",
+    }))
+    graph = RecordingGraph()
+    counts = write_ui_graph("ui:web:rev_1", ui_map, graph=graph)
+    assert "DETACH DELETE" in graph.statements[0][0] and graph.statements[0][1]["collection"] == "ui:web:rev_1"
+    import re as regex
+    rows = {regex.search(r"MERGE \(\w+:(\w+)|\[e:(\w+)\]", cypher).group(1) or regex.search(r"\[e:(\w+)\]", cypher).group(1):
+            params["data"] for cypher, params in graph.statements[1:]}
+    ids = {row["name"]: row["id"] for row in rows["UiComponent"]}
+    assert ids["Row"] == "ui:web:rev_1|c|src/Row.tsx#Row"
+    edges = {kind: {(r["source"], r["target"]) for r in rows[kind]} for kind in ("RENDERS", "USES", "REQUESTS", "WRAPS")}
+    route = {row["path"]: row["id"] for row in rows["UiRoute"]}
+    assert (route["/orders"], ids["Orders"]) in edges["RENDERS"] and (ids["Orders"], ids["Row"]) in edges["USES"]
+    assert (ids["Layout"], route["/orders"]) in edges["WRAPS"]
+    assert [r["target"].rsplit("|", 1)[1] for r in rows["REQUESTS"]] == ["0"] and counts["components"] == 4
+
+    # Neo4j down: the map is still built and served.
+    revision = {"revision_id": "rev_" + "c" * 32, "state": "ready", "source_archive_sha256": "d" * 64, "source_kind": "git"}
+    (tmp_path / "cache").mkdir()
+    served = ui_map_for_revision("web", registry=FakeRegistry(revision), cache_dir=tmp_path / "cache",
+                                 source_resolver=lambda c: SimpleNamespace(path=tmp_path / "react", archive_sha256="d" * 64),
+                                 graph=RecordingGraph(down=True))
+    assert served["framework"] == "react" and write_ui_graph("x", ui_map, graph=RecordingGraph(down=True)) == {}

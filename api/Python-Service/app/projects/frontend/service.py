@@ -4,9 +4,9 @@ Plan: @.archcore/frontend-assist/frontend-developer-assistance.plan.md (Phase 2)
 
 A revision is immutable, so its UI map is computed once from the revision's
 source archive and kept as a JSON file keyed by the archive checksum, the
-application folder, and the extractor version. Nothing is written to the graph
-database: the map already holds the route -> component -> store -> request
-edges, and later contract checks read them from here.
+application folder, and the extractor version. When a map is built, its
+components, routes, requests and their edges are also written into the code
+graph (one collection per revision), so impact can be read from there.
 """
 
 from __future__ import annotations
@@ -36,7 +36,8 @@ def _cache_dir() -> Path:
 
 
 def ui_map_for_revision(project_id: str, revision_id: str | None = None, app_root: str | None = None, *,
-                        registry: Any = None, source_resolver: Any = None, cache_dir: Path | None = None) -> dict[str, Any]:
+                        registry: Any = None, source_resolver: Any = None, cache_dir: Path | None = None,
+                        graph: Any = None) -> dict[str, Any]:
     """The UI map of ``revision_id`` (default: the project's newest ready revision)."""
     from agent_tools.types import ToolCallRejected, ToolContext
 
@@ -72,6 +73,8 @@ def ui_map_for_revision(project_id: str, revision_id: str | None = None, app_roo
             ui_map = None
     if ui_map is None:
         ui_map = build_ui_map(source.path, app)
+        write_ui_graph(ui_graph_collection(project_id, revision["revision_id"], app["root"] if app else ""), ui_map,
+                       graph=graph)
         if checksum:
             temporary = cache.with_suffix(f".{os.getpid()}.tmp")
             temporary.write_text(json.dumps(ui_map, separators=(",", ":")))
@@ -79,6 +82,51 @@ def ui_map_for_revision(project_id: str, revision_id: str | None = None, app_roo
     return {"project_id": project_id, "revision_id": revision["revision_id"],
             "revision": {key: revision.get(key) for key in ("revision_id", "commit_sha", "source_kind", "created_at")},
             **ui_map}
+
+
+def ui_graph_collection(project_id: str, revision_id: str, app_root: str = "") -> str:
+    """The code-graph collection holding one revision's UI map (per application folder)."""
+    return f"ui:{project_id}:{revision_id}" + (f":{app_root}" if app_root else "")
+
+
+def write_ui_graph(collection: str, ui_map: dict[str, Any], *, graph: Any = None) -> dict[str, int]:
+    """Write the map's components, routes and requests, and the edges between them, into the code graph.
+    Never raises: without Neo4j the map is still served, and impact reads fall back to it."""
+    try:
+        if graph is None:
+            from inspection.graph import InspectionGraph
+            graph = InspectionGraph()
+        if graph._get_store() is None:
+            return {}
+        component_id = lambda value: f"{collection}|c|{value}"   # noqa: E731
+        route_id = lambda index: f"{collection}|r|{index}"        # noqa: E731
+        request_id = lambda index: f"{collection}|q|{index}"      # noqa: E731
+        components = [{"id": component_id(c["id"]), "collection": collection, "component_id": c["id"], "name": c["name"],
+                       "file": c["file"], "kind": c.get("kind"), "layout": bool(c.get("layout")),
+                       "unused": bool(c.get("unused"))} for c in ui_map.get("components") or []]
+        routes = [{"id": route_id(index), "collection": collection, "path": r["path"], "file": r.get("file"),
+                   "component_id": r.get("component_id")} for index, r in enumerate(ui_map.get("routes") or [])]
+        requests = [{"id": request_id(q["id"]), "collection": collection, "method": q["method"], "url": q.get("url"),
+                     "file": q["file"], "line": q.get("line")} for q in ui_map.get("http_calls") or []]
+        known = {c["id"] for c in ui_map.get("components") or []}
+        edges: dict[str, list[dict[str, Any]]] = {"RENDERS": [], "USES": [], "REQUESTS": [], "WRAPS": []}
+        for index, route in enumerate(ui_map.get("routes") or []):
+            if route.get("component_id") in known:
+                edges["RENDERS"].append({"source": route_id(index), "target": component_id(route["component_id"]), "properties": {}})
+            for layout in route.get("layouts") or []:
+                if layout in known:
+                    edges["WRAPS"].append({"source": component_id(layout), "target": route_id(index), "properties": {}})
+        for component in ui_map.get("components") or []:
+            for child in component.get("uses") or []:
+                if child in known:
+                    edges["USES"].append({"source": component_id(component["id"]), "target": component_id(child), "properties": {}})
+            untraced = set(component.get("via_imports_unresolved") or [])
+            for call in dict.fromkeys([*(component.get("http_calls") or []), *(component.get("via_imports") or [])]):
+                edges["REQUESTS"].append({"source": component_id(component["id"]), "target": request_id(call),
+                                          "properties": {"traced": call not in untraced}})
+        return graph.replace_ui_map(collection, {"components": components, "routes": routes, "requests": requests}, edges)
+    except Exception:  # noqa: BLE001 — the graph is an index of the map, never a reason to fail serving it
+        return {}
 
 
 def checks_for_revision(project_id: str, revision_id: str | None = None, *, registry: Any = None,
