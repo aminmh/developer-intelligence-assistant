@@ -37,6 +37,8 @@ const TRANSITION_FIELDS = ['status', 'reason', 'note', 'snooze_until'] as const;
 const PLAN_TASK_ID = /^ipt_[0-9a-f]{32}$/;
 // `done` is not here: only a task's evidence closes it.
 const PLAN_TASK_MOVES = new Set(['proposed', 'accepted', 'in_progress', 'dropped']);
+const ROADMAP_CARD_ID = /^irc_[0-9a-f]{32}$/;
+const ROADMAP_COLUMNS = new Set(['todo', 'in_progress', 'done']);
 
 export function registerCheckInRoutes(app: Express, dependencies: CheckInRouteDependencies) {
   const forward = (path: string, user: AuthUser, init: RequestInit = {}) => fetch(`${dependencies.apiUrl}${path}`, {
@@ -354,6 +356,66 @@ export function registerCheckInRoutes(app: Express, dependencies: CheckInRouteDe
       return await reply(res, await forward(planPath(req.params.projectId, '/settings'), user,
         { method: 'PUT', body: JSON.stringify({ weekly_refresh: weekly, auto_regenerate: auto }) }), 'Plan settings could not be saved.');
     } catch { return res.status(502).json({ detail: 'Plan settings could not be saved.' }); }
+  });
+
+  // Plan exports and the roadmap (.archcore/check-in-calendar/check-in-roadmap-and-exports.spec.md). Members read,
+  // export, move cards and tick steps; saving a plan to the roadmap, assigning and removing cards are for operators.
+  app.get('/api/runtime/projects/:projectId/checkins/plan/export', async (req, res) => {
+    try {
+      const user = reader(res, req.params.projectId); if (!user) return;
+      const format = req.query?.format === 'txt' ? 'txt' : 'md';
+      return await reply(res, await forward(`${planPath(req.params.projectId, '/export')}?format=${format}`, user),
+        'The plan could not be exported.');
+    } catch { return res.status(502).json({ detail: 'The plan could not be exported.' }); }
+  });
+
+  const roadmapPath = (projectId: string, suffix = '') => projectPath(projectId, `/roadmap${suffix}`);
+  app.get('/api/runtime/projects/:projectId/checkins/roadmap', async (req, res) => {
+    try {
+      const user = reader(res, req.params.projectId); if (!user) return;
+      return await reply(res, await forward(roadmapPath(req.params.projectId), user), 'The roadmap is unavailable.');
+    } catch { return res.status(502).json({ detail: 'The roadmap is unavailable.' }); }
+  });
+
+  app.post('/api/runtime/projects/:projectId/checkins/roadmap', async (req, res) => {
+    try {
+      const user = operator(res, req.params.projectId); if (!user) return;
+      return await reply(res, await forward(roadmapPath(req.params.projectId), user, { method: 'POST' }),
+        'The plan could not be saved to the roadmap.');
+    } catch { return res.status(502).json({ detail: 'The plan could not be saved to the roadmap.' }); }
+  });
+
+  app.put('/api/runtime/projects/:projectId/checkins/roadmap/cards/:cardId', async (req, res) => {
+    try {
+      const assigning = req.body?.assign === true;
+      const user = (assigning ? operator : reader)(res, req.params.projectId); if (!user) return;
+      if (!ROADMAP_CARD_ID.test(req.params.cardId)) return res.status(400).json({ detail: 'Invalid roadmap card id.' });
+      const { column, before, step, done, owner_sub: owner } = req.body ?? {};
+      if (column !== undefined && !ROADMAP_COLUMNS.has(column)) return res.status(400).json({ detail: 'Unknown roadmap column.' });
+      if (before !== undefined && before !== null && !ROADMAP_CARD_ID.test(before)) return res.status(400).json({ detail: 'Invalid roadmap card id.' });
+      if (step !== undefined && (!Number.isInteger(step) || step < 0 || typeof done !== 'boolean')) {
+        return res.status(400).json({ detail: 'A step is its number on the card and whether it is done.' });
+      }
+      if (assigning && owner !== null && (typeof owner !== 'string' || owner.length > 255)) {
+        return res.status(400).json({ detail: 'An owner is a member id or null.' });
+      }
+      const body = {
+        ...(column !== undefined ? { column, before: before ?? null } : {}),
+        ...(step !== undefined ? { step, done } : {}),
+        ...(assigning ? { assign: true, owner_sub: owner } : {}),
+      };
+      return await reply(res, await forward(roadmapPath(req.params.projectId, `/cards/${req.params.cardId}`), user,
+        { method: 'PUT', body: JSON.stringify(body) }), 'The roadmap card could not be updated.');
+    } catch { return res.status(502).json({ detail: 'The roadmap card could not be updated.' }); }
+  });
+
+  app.delete('/api/runtime/projects/:projectId/checkins/roadmap/cards/:cardId', async (req, res) => {
+    try {
+      const user = operator(res, req.params.projectId); if (!user) return;
+      if (!ROADMAP_CARD_ID.test(req.params.cardId)) return res.status(400).json({ detail: 'Invalid roadmap card id.' });
+      return await reply(res, await forward(roadmapPath(req.params.projectId, `/cards/${req.params.cardId}`), user,
+        { method: 'DELETE' }), 'The roadmap card could not be removed.');
+    } catch { return res.status(502).json({ detail: 'The roadmap card could not be removed.' }); }
   });
 
   // Sentry backlog (.archcore/check-in-calendar/check-in-rules.spec.md 23-26): members see the untouched check-ins of

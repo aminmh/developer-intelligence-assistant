@@ -20,6 +20,7 @@ https://github.com/user-attachments/assets/32b5506e-93f9-42e9-baa6-1e068a45313d
 - [Coding agents (MCP)](#coding-agents-mcp)
 - [Code Quality and analyzers](#code-quality-assessment)
 - [Release gate](#release-gate)
+- [Check-ins, improvement plan and roadmap](#check-ins-improvement-plan-and-roadmap)
 - [Runtime telemetry and PHP packages](#runtime-telemetry)
 - [Architecture](#architecture)
 - [Configuration](#configuration)
@@ -280,6 +281,18 @@ One answer a CI job can enforce: may this commit replace what runs in an environ
 - **For agents and other CI:** `GET /api/ide/projects/<project>/release-gate?candidate=<sha>&environment=<env>` with an IDE token. Only an operator's personal token may start a missing regression check; no token can accept findings.
 
 Step-by-step setup with a CI script: [Release gate](https://aminmh.github.io/developer-intelligence-assistant/release-gate.html) (user guide).
+
+### Check-ins, improvement plan and roadmap
+
+Problems from Sentry, route latency, GitHub (failed CI, stale pull requests, Dependabot) and custom events become **check-ins**: each has an owner and a due date, and closes only after its source stays quiet. Open **Check-ins** in the sidebar, under Analyze.
+
+- **Week, List, Plan and Roadmap views.** The week shows what is due each day and what is overdue; check-ins held past an owner's weekly budget wait for the daily digest.
+- **Old Sentry errors are not dumped on the calendar.** Errors Sentry already had when the project was connected go to the improvement plan; only new errors, or old ones that regress, open check-ins. A banner moves untouched backlog check-ins of earlier projects to the plan.
+- **Improvement plan.** Choose an evidence period and the remote model writes a plan from everything the project collected: check-ins, untracked Sentry issues, release-gate and code-quality findings, slow routes and breaking contract changes. Priority bands (P0 do first, P1 next, P2 later) are computed, not chosen by the model. Each task shows why, numbered steps, when it is done, and one evidence line with one link that opens all its Sentry issues in Sentry.
+- **Export.** Download the plan as PDF, Markdown or plain text.
+- **Roadmap.** **Save as roadmap** turns the plan into a board (To do, In progress, Done). Developers move cards and tick steps; the evidence marks done cards *verified* or *still seen*, and flags cards whose issues *look fixed*. Saving a newer plan adds new tasks and keeps everyone's progress.
+
+Writing a plan needs a remote model and the project's permission to send its data to it (**Project access → Allow source to go to the external model**).
 
 ### Analyzer worker and remote SonarQube
 

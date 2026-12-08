@@ -2,12 +2,13 @@
 // The project's AI improvement plan: prioritized tasks from the evidence of a chosen period, closed by that evidence,
 // with the scorecard and per-task outcomes that show whether the work made the project better.
 // Contract: .archcore/check-in-calendar/check-in-improvement-plan.spec.md.
-import { AlertTriangle, ListChecks, RefreshCw, Sparkles } from 'lucide-vue-next';
+import { AlertTriangle, Download, ExternalLink, KanbanSquare, ListChecks, RefreshCw, Sparkles } from 'lucide-vue-next';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { makeRequest } from '../../ui/makeRequest';
+import { compact, downloadFile, markdownPdf, otherEvidence, type EvidenceSummary } from './planExport';
 
 const props = defineProps<{ projectId: string }>();
-const emit = defineEmits<{ (event: 'select', checkInId: string): void }>();
+const emit = defineEmits<{ (event: 'roadmap'): void }>();
 
 type Evidence = { evidence_id: string; source: string; title: string; severity: string; score: number; state: string };
 type Outcome = { kind?: string; value?: number | null; unit?: string } | null;
@@ -16,6 +17,7 @@ type Task = {
   evidence_ids: string[]; suggested_owner: string | null; owner_sub: string | null; effort: string; expected_outcome: string;
   metric: string; origin: string; status: string; auto_closed: boolean; done_at: string | null; observed_until: string | null;
   outcome: string | null; outcome_before: Outcome; outcome_after: Outcome; links: { system: string; external_key: string; url: string | null }[];
+  evidence_summary?: EvidenceSummary;
 };
 type ScoreRow = { key: string; label: string; direction: string; baseline: number | null; now: number | null; delta: number | null; better: boolean | null };
 type Coverage = Record<string, { status: string; count: number; reason?: string }>;
@@ -32,21 +34,11 @@ type PlanResponse = {
 
 const BANDS = ['P0', 'P1', 'P2'] as const;
 const BAND_TONES: Record<string, string> = { P0: 'bad', P1: 'warn' };
-const MOVES: Record<string, { value: string; label: string }[]> = {
-  proposed: [{ value: 'accepted', label: 'Accept' }, { value: 'dropped', label: 'Drop' }],
-  accepted: [{ value: 'in_progress', label: 'Start' }, { value: 'dropped', label: 'Drop' }],
-  in_progress: [{ value: 'accepted', label: 'Pause' }, { value: 'dropped', label: 'Drop' }],
-  dropped: [{ value: 'proposed', label: 'Restore' }],
-  done: [],
-};
-const STATUS_LABELS: Record<string, string> = {
-  proposed: 'Proposed', accepted: 'Accepted', in_progress: 'In progress', done: 'Done', dropped: 'Dropped',
-};
+const BAND_NAMES: Record<string, string> = { P0: 'Do first', P1: 'Next', P2: 'Later' };
 const OUTCOME_LABELS: Record<string, string> = {
   improved: 'Improved', unchanged: 'No measurable change', regressed: 'Got worse', not_measurable: 'Not measurable',
 };
 const OUTCOME_TONES: Record<string, string> = { improved: 'good', regressed: 'bad' };
-const STATE_TONES: Record<string, string> = { resolved: 'good', accepted: 'good', present: 'warn' };
 const SOURCE_LABELS: Record<string, string> = {
   checkins: 'Check-ins', gate: 'Release gate', code_quality: 'Code quality', routes: 'Route latency', sentry: 'Sentry',
   contracts: 'API contracts',
@@ -65,9 +57,12 @@ let poll: ReturnType<typeof setTimeout> | undefined;
 
 const base = computed(() => `/api/runtime/projects/${encodeURIComponent(props.projectId)}/checkins/plan`);
 const plan = computed(() => data.value?.plan ?? null);
-const evidenceById = computed(() => new Map((data.value?.evidence ?? []).map((row) => [row.evidence_id, row])));
-const bands = computed(() => BANDS.map((name) => ({ name, tasks: (data.value?.tasks ?? []).filter((task) => task.band === name) }))
-  .filter((group) => group.tasks.length));
+// Tasks numbered in reading order across the bands; dropped tasks are left out.
+const bands = computed(() => {
+  let number = 0;
+  return BANDS.map((name) => ({ name, tasks: (data.value?.tasks ?? []).filter((task) => task.band === name && task.status !== 'dropped')
+    .map((task) => ({ ...task, number: ++number })) })).filter((group) => group.tasks.length);
+});
 const skipped = computed(() => Object.entries(plan.value?.coverage ?? {}).filter(([, row]) => row.status !== 'ok'));
 const summary = computed(() => data.value?.summary);
 const resolvedShare = computed(() => {
@@ -90,7 +85,6 @@ function delta(row: ScoreRow) {
 }
 const outcomeValue = (outcome: Outcome) => (outcome?.value === null || outcome?.value === undefined ? 'n/a'
   : `${outcome.value}${outcome.unit ? ` ${outcome.unit}` : ''}`);
-const chipLabel = (id: string) => evidenceById.value.get(id)?.title ?? id;
 
 function schedule() {
   clearTimeout(poll);
@@ -146,20 +140,32 @@ async function refreshProgress() {
   finally { busy.value = false; }
 }
 
-async function move(task: Task, status: string) {
-  error.value = '';
+const exporting = ref('');
+/** Download the plan: Markdown and text come from the API; the PDF is drawn here from the same Markdown. */
+async function exportAs(format: 'md' | 'txt' | 'pdf') {
+  exporting.value = format; error.value = '';
   try {
-    const response = await makeRequest(`${base.value}/tasks/${task.task_id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status }) });
-    const body = await response.json().catch(() => ({}));
-    if (!response.ok) { error.value = detail(body, 'The task could not be updated.'); return; }
-    const updated = (body as { task: Task }).task;
-    if (data.value?.tasks) data.value.tasks = data.value.tasks.map((row) => (row.task_id === updated.task_id ? { ...row, ...updated } : row));
-  } catch { error.value = 'The task could not be updated.'; }
+    const response = await makeRequest(`${base.value}/export?format=${format === 'txt' ? 'txt' : 'md'}`);
+    const body = await response.json().catch(() => ({})) as { filename?: string; content?: string; detail?: unknown };
+    if (!response.ok || typeof body.content !== 'string' || !body.filename) { error.value = detail(body, 'The plan could not be exported.'); return; }
+    if (format === 'pdf') downloadFile(body.filename.replace(/\.md$/, '.pdf'), await markdownPdf(body.content), 'application/pdf');
+    else downloadFile(body.filename, body.content, format === 'md' ? 'text/markdown;charset=utf-8' : 'text/plain;charset=utf-8');
+  } catch { error.value = 'The plan could not be exported.'; }
+  finally { exporting.value = ''; }
 }
 
-function open(id: string) {
-  if (id.startsWith('checkin:')) emit('select', id.slice('checkin:'.length));
+/** Put the plan's tasks on the project roadmap; cards already there keep their progress. */
+async function saveRoadmap() {
+  busy.value = true; error.value = ''; notice.value = '';
+  try {
+    const response = await makeRequest(`/api/runtime/projects/${encodeURIComponent(props.projectId)}/checkins/roadmap`, { method: 'POST' });
+    const body = await response.json().catch(() => ({})) as { saved?: { added: number; kept: number }; detail?: unknown };
+    if (!response.ok || !body.saved) { error.value = detail(body, 'The plan could not be saved to the roadmap.'); return; }
+    const { added, kept } = body.saved;
+    notice.value = `Saved to the roadmap: ${added} new card${added === 1 ? '' : 's'}${kept ? `, ${kept} already there kept their progress` : ''}.`;
+    emit('roadmap');
+  } catch { error.value = 'The plan could not be saved to the roadmap.'; }
+  finally { busy.value = false; }
 }
 
 watch(() => props.projectId, () => { data.value = null; notice.value = ''; void load(); }, { immediate: true });
@@ -192,6 +198,15 @@ onBeforeUnmount(() => clearTimeout(poll));
       <button v-if="plan" type="button" class="rt-btn rt-btn-sm" :disabled="busy" @click="refreshProgress">
         <RefreshCw :class="{ 'rt-spin': busy }" aria-hidden="true" />Recheck progress</button>
     </form>
+    <div v-if="plan" class="ci-plan-actions" role="group" aria-label="Plan actions">
+      <button type="button" class="rt-btn rt-btn-sm" data-variant="primary" :disabled="busy" @click="saveRoadmap">
+        <KanbanSquare aria-hidden="true" />Save as roadmap</button>
+      <span class="ci-plan-export" role="group" aria-label="Export">
+        <Download aria-hidden="true" /><span class="rt-hint rt-m0">Export</span>
+        <button v-for="format in (['pdf', 'md', 'txt'] as const)" :key="format" type="button" class="rt-btn rt-btn-sm"
+          :disabled="!!exporting" @click="exportAs(format)">{{ format === 'md' ? 'Markdown' : format.toUpperCase() }}</button>
+      </span>
+    </div>
 
     <p v-if="error" class="rt-note" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span>{{ error }}</span></p>
     <p v-if="data?.running" class="rt-note" data-tone="warn" role="status"><span>{{ notice || 'A plan is being written.' }}</span></p>
@@ -205,68 +220,66 @@ onBeforeUnmount(() => clearTimeout(poll));
         written {{ day(plan.created_at) }}{{ plan.trigger === 'weekly' ? ' by the weekly refresh' : '' }} · {{ plan.model }}</p>
       <p v-for="[source, row] in skipped" :key="source" class="rt-hint rt-m0" :data-source="source">
         {{ SOURCE_LABELS[source] || source }}: {{ row.status === 'unavailable' ? 'could not be read, left out' : 'no evidence in this period' }}.</p>
-      <p v-if="plan.summary" class="ci-plan-summary">{{ plan.summary }}</p>
-
-      <div v-if="summary" class="ci-plan-progress" aria-label="Progress">
-        <p class="rt-m0"><b>Since this plan started:</b> {{ summary.tasks_done }} of {{ summary.tasks }} tasks done,
-          {{ summary.improved }} measured improvements<template v-if="summary.pending">, {{ summary.pending }} still being observed</template><template
-            v-if="summary.weighted_risk_change_pct !== null">, weighted risk {{ summary.weighted_risk_change_pct > 0 ? '+' : '' }}{{ summary.weighted_risk_change_pct }}%</template>.</p>
-        <div class="ci-plan-bar" role="progressbar" :aria-valuenow="resolvedShare" aria-valuemin="0" aria-valuemax="100"
+      <section class="ci-plan-overview" aria-label="Summary">
+        <p v-if="plan.summary" class="ci-plan-summary">{{ plan.summary }}</p>
+        <ul v-if="plan.themes.length" class="ci-plan-themes" aria-label="Themes"><li v-for="theme in plan.themes" :key="theme" class="rt-tag">{{ theme }}</li></ul>
+        <p v-if="summary" class="rt-hint rt-m0">{{ summary.tasks_done }} of {{ summary.tasks }} tasks closed by evidence ·
+          {{ summary.evidence_resolved }} of {{ summary.evidence_total }} evidence items resolved<template v-if="summary.evidence_dismissed">
+          ({{ summary.evidence_dismissed }} dismissed)</template><template v-if="summary.improved"> · {{ summary.improved }} measured improvements</template></p>
+        <div v-if="summary" class="ci-plan-bar" role="progressbar" :aria-valuenow="resolvedShare" aria-valuemin="0" aria-valuemax="100"
           :aria-label="`${resolvedShare}% of evidence closed`"><span :style="{ width: `${resolvedShare}%` }" /></div>
-        <p class="rt-hint rt-m0">{{ summary.evidence_resolved }} of {{ summary.evidence_total }} evidence items resolved
-          ({{ summary.evidence_dismissed }} dismissed).</p>
-      </div>
+      </section>
 
-      <div class="ci-table-wrap">
-        <table class="ci-table ci-scorecard">
-          <caption class="rt-hint">Scorecard: the evidence period against the same number of days ending today.</caption>
-          <thead><tr><th scope="col">Metric</th><th scope="col">Baseline</th><th scope="col">Now</th><th scope="col">Change</th></tr></thead>
-          <tbody>
-            <tr v-for="row in data?.scorecard ?? []" :key="row.key" :data-key="row.key">
-              <th scope="row">{{ row.label }}</th>
-              <td>{{ number(row.key, row.baseline) }}</td>
-              <td>{{ number(row.key, row.now) }}</td>
-              <td><span class="ci-delta" :data-tone="row.better === null ? undefined : row.better ? 'good' : 'bad'">{{ delta(row) }}</span></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <section v-for="group in bands" :key="group.name" class="ci-plan-band" :aria-label="`${group.name} tasks`">
-        <h4 class="ci-day-title"><span class="rt-tag" :data-tone="BAND_TONES[group.name]">{{ group.name }}</span></h4>
+      <section v-for="group in bands" :key="group.name" class="ci-plan-band" :aria-labelledby="`ci-band-${group.name}`">
+        <h4 :id="`ci-band-${group.name}`" class="ci-band-title"><span class="rt-tag" :data-tone="BAND_TONES[group.name]">{{ group.name }}</span>
+          {{ BAND_NAMES[group.name] }}<span class="rt-hint rt-m0"> · {{ group.tasks.length }} task{{ group.tasks.length === 1 ? '' : 's' }}</span></h4>
         <article v-for="task in group.tasks" :key="task.task_id" class="ci-plan-task" :data-status="task.status">
           <header class="ci-plan-task-head">
-            <b>{{ task.title }}</b>
-            <span class="rt-tag">{{ STATUS_LABELS[task.status] || task.status }}</span>
-            <span v-if="task.origin === 'computed'" class="rt-tag" data-tone="warn">Added: top priority</span>
+            <h5 class="ci-task-title"><span class="ci-task-number">{{ task.number }}.</span> {{ task.title }}</h5>
             <span class="rt-hint rt-m0">Effort {{ task.effort }} · {{ task.owner_sub || task.suggested_owner || 'Unassigned' }}</span>
+            <span v-if="task.origin === 'computed'" class="rt-tag" data-tone="warn">Added: top priority</span>
+            <span v-if="task.status === 'done'" class="rt-tag" data-tone="good">Closed by evidence</span>
           </header>
-          <p v-if="task.why" class="rt-m0">{{ task.why }}</p>
-          <details v-if="task.steps.length"><summary>Steps</summary><ol><li v-for="step in task.steps" :key="step">{{ step }}</li></ol></details>
-          <p v-if="task.expected_outcome" class="rt-hint rt-m0">Expected: {{ task.expected_outcome }}</p>
-          <ul class="ci-plan-chips" aria-label="Evidence">
-            <li v-for="id in task.evidence_ids" :key="id">
-              <button v-if="id.startsWith('checkin:')" type="button" class="ci-chip" :data-tone="STATE_TONES[evidenceById.get(id)?.state || '']"
-                @click="open(id)">{{ chipLabel(id) }} · {{ evidenceById.get(id)?.state }}</button>
-              <span v-else class="ci-chip" :data-tone="STATE_TONES[evidenceById.get(id)?.state || '']">
-                {{ SOURCE_LABELS[evidenceById.get(id)?.source || ''] || '' }}: {{ chipLabel(id) }} · {{ evidenceById.get(id)?.state }}</span>
-            </li>
-          </ul>
-          <p v-if="task.status === 'done' && task.auto_closed && task.done_at" class="rt-hint rt-m0">Closed by evidence on {{ day(task.done_at) }}.</p>
+          <dl class="ci-task-body">
+            <template v-if="task.why"><dt>Why</dt><dd>{{ task.why }}</dd></template>
+            <template v-if="task.steps.length"><dt>Steps</dt><dd><ol class="ci-task-steps"><li v-for="step in task.steps" :key="step">{{ step }}</li></ol></dd></template>
+            <template v-if="task.expected_outcome"><dt>Done when</dt><dd>{{ task.expected_outcome }}</dd></template>
+            <template v-if="task.evidence_summary?.total"><dt>Evidence</dt><dd class="ci-task-evidence">
+              <template v-if="task.evidence_summary.sentry">
+                <a v-if="task.evidence_summary.sentry.url" :href="task.evidence_summary.sentry.url" target="_blank" rel="noopener noreferrer">
+                  {{ task.evidence_summary.sentry.issues }} Sentry issue{{ task.evidence_summary.sentry.issues === 1 ? '' : 's' }} ·
+                  {{ compact(task.evidence_summary.sentry.events) }} events<ExternalLink aria-hidden="true" /></a>
+                <span v-else>{{ task.evidence_summary.sentry.issues }} Sentry issue{{ task.evidence_summary.sentry.issues === 1 ? '' : 's' }} ·
+                  {{ compact(task.evidence_summary.sentry.events) }} events</span>
+              </template>
+              <span v-if="otherEvidence(task.evidence_summary)">{{ otherEvidence(task.evidence_summary) }}</span>
+              <span class="rt-hint rt-m0">{{ task.evidence_summary.closed }} of {{ task.evidence_summary.total }} resolved</span>
+            </dd></template>
+          </dl>
           <p v-if="task.outcome === 'pending' && task.observed_until" class="rt-hint rt-m0" data-outcome="pending">
             Measuring the result until {{ day(task.observed_until) }}.</p>
           <p v-else-if="task.outcome" class="ci-outcome" :data-outcome="task.outcome">
             <span class="rt-tag" :data-tone="OUTCOME_TONES[task.outcome]">{{ OUTCOME_LABELS[task.outcome] || task.outcome }}</span>
             {{ outcomeValue(task.outcome_before) }} → {{ outcomeValue(task.outcome_after) }}</p>
-          <p v-for="link in task.links" :key="link.system" class="rt-hint rt-m0">
-            <a v-if="link.url" :href="link.url" target="_blank" rel="noopener noreferrer">{{ link.external_key }}</a>
-            <span v-else>{{ link.external_key }}</span></p>
-          <div v-if="MOVES[task.status]?.length" class="rt-actions">
-            <button v-for="next in MOVES[task.status]" :key="next.value" type="button" class="rt-btn rt-btn-sm"
-              :data-variant="next.value === 'dropped' ? 'danger' : undefined" @click="move(task, next.value)">{{ next.label }}</button>
-          </div>
         </article>
       </section>
+
+      <details class="ci-plan-scorecard">
+        <summary>Scorecard: the evidence period against the same number of days ending today</summary>
+        <div class="ci-table-wrap">
+          <table class="ci-table">
+            <thead><tr><th scope="col">Metric</th><th scope="col">Baseline</th><th scope="col">Now</th><th scope="col">Change</th></tr></thead>
+            <tbody>
+              <tr v-for="row in data?.scorecard ?? []" :key="row.key" :data-key="row.key">
+                <th scope="row">{{ row.label }}</th>
+                <td>{{ number(row.key, row.baseline) }}</td>
+                <td>{{ number(row.key, row.now) }}</td>
+                <td><span class="ci-delta" :data-tone="row.better === null ? undefined : row.better ? 'good' : 'bad'">{{ delta(row) }}</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
 
       <template v-if="plan.risks.length">
         <h4 class="ci-day-title">Risks</h4>
@@ -284,7 +297,6 @@ onBeforeUnmount(() => clearTimeout(poll));
 .ci-field { display: flex; align-items: center; gap: .35rem; font-size: .8rem; }
 .ci-field select, .ci-field input { padding: .3rem .45rem; border: 1px solid var(--shell-line); border-radius: .5rem; background: transparent; color: inherit; font: inherit; }
 .ci-plan-summary { margin: 0; font-size: .85rem; }
-.ci-plan-progress { display: grid; gap: .35rem; padding: .6rem; border: 1px solid var(--shell-line); border-radius: .6rem; font-size: .82rem; }
 .ci-plan-bar { height: .4rem; border-radius: 999px; background: var(--shell-line); overflow: hidden; }
 .ci-plan-bar span { display: block; height: 100%; background: currentColor; }
 .ci-table-wrap { overflow-x: auto; }
@@ -295,16 +307,25 @@ onBeforeUnmount(() => clearTimeout(poll));
 .ci-delta[data-tone="good"] { font-weight: 600; }
 .ci-delta[data-tone="bad"] { font-weight: 600; text-decoration: underline dotted; }
 .ci-plan-band { display: grid; gap: .5rem; }
-.ci-plan-task { display: grid; gap: .35rem; padding: .6rem; border: 1px solid var(--shell-line); border-radius: .6rem; font-size: .82rem; }
+.ci-plan-task { display: grid; gap: .45rem; padding: .8rem; border: 1px solid var(--shell-line); border-radius: .6rem; font-size: .82rem; }
 .ci-plan-task[data-status="dropped"] { opacity: .6; }
 .ci-plan-task[data-status="done"] { border-style: dashed; }
-.ci-plan-task-head { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
-.ci-plan-task ol { margin: .3rem 0 0; padding-left: 1.2rem; }
-.ci-plan-chips { display: flex; flex-wrap: wrap; gap: .3rem; margin: 0; padding: 0; list-style: none; }
-.ci-chip { display: inline-block; max-width: 100%; padding: .15rem .45rem; border: 1px solid var(--shell-line); border-radius: 999px;
-  background: transparent; color: inherit; font: inherit; font-size: .74rem; overflow-wrap: anywhere; text-align: left; }
-button.ci-chip { cursor: pointer; }
-.ci-chip[data-tone="good"] { border-style: dashed; }
+.ci-plan-task-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .6rem; }
+.ci-plan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; }
+.ci-plan-export { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.ci-plan-overview { display: grid; gap: .45rem; padding: .7rem; border: 1px solid var(--shell-line); border-radius: .6rem; }
+.ci-plan-themes { display: flex; flex-wrap: wrap; gap: .3rem; margin: 0; padding: 0; list-style: none; }
+.ci-band-title { margin: .4rem 0 0; display: flex; align-items: center; gap: .45rem; font-size: .9rem; font-weight: 600; }
+.ci-task-title { margin: 0; flex: 1 1 18rem; font-size: .9rem; font-weight: 600; line-height: 1.35; }
+.ci-task-number { color: var(--shell-muted, inherit); opacity: .7; }
+.ci-task-body { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: .35rem .75rem; margin: .2rem 0 0; line-height: 1.5; }
+.ci-task-body dt { font-weight: 600; opacity: .75; }
+.ci-task-body dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.ci-task-steps { margin: 0; padding-left: 1.1rem; display: grid; gap: .15rem; }
+.ci-task-evidence { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; }
+.ci-task-evidence a { display: inline-flex; align-items: center; gap: .25rem; }
+.ci-plan-scorecard summary { cursor: pointer; font-size: .82rem; font-weight: 600; }
+@media (max-width: 36rem) { .ci-task-body { grid-template-columns: minmax(0, 1fr); } .ci-task-body dt { margin-top: .2rem; } }
 .ci-outcome { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
 .ci-plan-risks { margin: 0; padding-left: 1.2rem; font-size: .82rem; }
 .ci-plan svg { width: 1rem; height: 1rem; }

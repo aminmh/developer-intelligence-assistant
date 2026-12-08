@@ -27,6 +27,7 @@
     "dockerfile-language-server-nodejs": "^0.15.0",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
+    "jspdf": "^2.5.2",
     "lucide-react": "^0.546.0",
     "lucide-vue-next": "^1.0.0",
     "markdown-it": "^15.0.1",

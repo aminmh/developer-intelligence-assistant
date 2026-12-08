@@ -1,12 +1,13 @@
 <script setup lang="ts">
 // A project's check-ins as a week calendar and an agenda list (plan T9).
 // Contract: .archcore/check-in-calendar/check-in-lifecycle.spec.md; day arithmetic in ./calendar.ts.
-import { AlertTriangle, CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, List, ListChecks, RefreshCw, SlidersHorizontal, Trash2 } from 'lucide-vue-next';
+import { AlertTriangle, CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, KanbanSquare, List, ListChecks, RefreshCw, SlidersHorizontal, Trash2 } from 'lucide-vue-next';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { makeRequest } from '../../ui/makeRequest';
 import { agenda, groupWeek, isOverdue, type CheckInItem } from './calendar';
 import CheckInDetail from './CheckInDetail.vue';
 import CheckInPlan from './CheckInPlan.vue';
+import CheckInRoadmap from './CheckInRoadmap.vue';
 import CheckInRules from './CheckInRules.vue';
 
 const props = defineProps<{ projectId: string; now?: string }>();
@@ -25,7 +26,7 @@ const DAY_MS = 86_400_000;
 const checkIns = ref<CheckIn[]>([]);
 const loading = ref(false);
 const error = ref('');
-const view = ref<'week' | 'list' | 'plan'>('week');
+const view = ref<'week' | 'list' | 'plan' | 'roadmap'>('week');
 const statusFilter = ref<StatusFilter>('active');
 const mineOnly = ref(false);
 const weekOffset = ref(0);
@@ -248,6 +249,7 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
         <button type="button" class="rt-btn rt-btn-sm" :aria-pressed="view === 'week'" @click="view = 'week'"><CalendarDays aria-hidden="true" />Week</button>
         <button type="button" class="rt-btn rt-btn-sm" :aria-pressed="view === 'list'" @click="view = 'list'"><List aria-hidden="true" />List</button>
         <button type="button" class="rt-btn rt-btn-sm" :aria-pressed="view === 'plan'" @click="view = 'plan'"><ListChecks aria-hidden="true" />Plan</button>
+        <button type="button" class="rt-btn rt-btn-sm" :aria-pressed="view === 'roadmap'" @click="view = 'roadmap'"><KanbanSquare aria-hidden="true" />Roadmap</button>
       </div>
       <div v-if="view === 'week'" class="ci-seg" role="group" aria-label="Week">
         <button type="button" class="rt-btn rt-btn-sm" aria-label="Previous week" @click="showWeek(weekOffset - 1)"><ChevronLeft aria-hidden="true" /></button>
@@ -255,14 +257,14 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
         <button type="button" class="rt-btn rt-btn-sm" aria-label="Next week" @click="showWeek(weekOffset + 1)"><ChevronRight aria-hidden="true" /></button>
         <span class="ci-range" aria-live="polite">{{ weekLabel }}</span>
       </div>
-      <label v-if="view !== 'plan'" class="ci-field">Status
+      <label v-if="view === 'week' || view === 'list'" class="ci-field">Status
         <select v-model="statusFilter">
           <option value="active">Active</option>
           <option value="all">All</option>
           <option v-for="(label, value) in STATUS_LABELS" :key="value" :value="value">{{ label }}</option>
         </select>
       </label>
-      <label v-if="view !== 'plan'" class="ci-check"><input v-model="mineOnly" type="checkbox" />Mine only</label>
+      <label v-if="view === 'week' || view === 'list'" class="ci-check"><input v-model="mineOnly" type="checkbox" />Mine only</label>
       <button type="button" class="rt-btn rt-btn-sm rt-push" :aria-pressed="showFeed" @click="showFeed = !showFeed"><CalendarPlus aria-hidden="true" />Subscribe</button>
       <button type="button" class="rt-btn rt-btn-sm" :aria-pressed="showRules" @click="showRules = !showRules"><SlidersHorizontal aria-hidden="true" />Rules</button>
       <button type="button" class="rt-btn rt-btn-sm" :disabled="loading" @click="load"><RefreshCw :class="{ 'rt-spin': loading }" aria-hidden="true" />Refresh</button>
@@ -322,7 +324,8 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
         <button type="button" class="rt-link ci-link" @click="view = 'plan'">Open the plan</button></p>
     </div>
 
-    <CheckInPlan v-if="view === 'plan'" :project-id="projectId" @select="(id) => { selectedId = id; }" />
+    <CheckInPlan v-if="view === 'plan'" :project-id="projectId" @roadmap="view = 'roadmap'" />
+    <CheckInRoadmap v-else-if="view === 'roadmap'" :project-id="projectId" @plan="view = 'plan'" />
     <p v-else-if="error" class="rt-note" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span>{{ error }}</span></p>
     <p v-else-if="loading && !checkIns.length" class="rt-hint">Loading check-ins…</p>
     <p v-else-if="!visible.length" class="rt-hint">No check-ins match. New ones appear after the next Sentry sync.</p>
