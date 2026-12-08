@@ -115,3 +115,85 @@ def checks_for_revision(project_id: str, revision_id: str | None = None, *, regi
             temporary.write_text(json.dumps(result, separators=(",", ":")))
             os.replace(temporary, cache)
     return {"project_id": project_id, "revision_id": revision["revision_id"], **result}
+
+
+# ── existing implementations ─────────────────────────────────────────────────
+
+_PART = re.compile(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])")
+_QUERY_STOP = {"the", "and", "for", "with", "from", "into", "that", "this", "which", "where", "should", "want", "need"}
+_KIND_ORDER = {"route": 0, "component": 1, "store": 2, "request": 3, "operation": 4}
+MAX_EXISTING = 20
+
+
+def _word_set(*texts: Any) -> set[str]:
+    """Lower-case words of names and paths, split on case and punctuation, plurals folded: `OrdersView` -> order, view."""
+    words: set[str] = set()
+    for value in texts:
+        for part in _PART.findall(str(value or "")):
+            word = part.lower()
+            if len(word) > 4 and word.endswith("s") and not word.endswith("ss"):
+                word = word[:-1]
+            if len(word) >= 3:
+                words.add(word)
+    return words
+
+
+def existing_implementations(project_id: str, query: str, *, revision_id: str | None = None,
+                             ui_map_loader: Any = None, operations_loader: Any = None) -> dict[str, Any]:
+    """Routes, components, stores, requests and API operations ranked by the words of a feature description.
+
+    A word found in a name, route path, selector, request or operation summary scores 3; found only in a file path,
+    1. Each match names the words it matched. Spec: @.archcore/frontend-assist/agent-project-reads.spec.md
+    """
+    words = sorted(_word_set(query) - _QUERY_STOP)
+    if not words:
+        raise ValueError("Describe the feature in words of 3 or more letters.")
+    ui_map = (ui_map_loader or ui_map_for_revision)(project_id, revision_id)
+    candidates: list[tuple[str, str, str | None, int | None, set[str], set[str]]] = []
+    for route in ui_map.get("routes") or []:
+        candidates.append(("route", route["path"], route.get("file"), route.get("line"),
+                           _word_set(route["path"], route.get("component")), _word_set(route.get("file"))))
+    for component in ui_map.get("components") or []:
+        candidates.append(("component", component["name"], component["file"], component.get("line"),
+                           _word_set(component["name"], component.get("selector")), _word_set(component["file"])))
+    for store in ui_map.get("stores") or []:
+        candidates.append(("store", store["name"], store["file"], store.get("line"), _word_set(store["name"]),
+                           _word_set(store["file"])))
+    for call in ui_map.get("http_calls") or []:
+        label = f"{call['method']} {call.get('url') or call.get('raw')}"
+        candidates.append(("request", label, call["file"], call.get("line"), _word_set(call.get("url"), call.get("symbol")),
+                           _word_set(call["file"])))
+    if operations_loader is None:
+        operations_loader = _contract_operations
+    for operation in operations_loader(project_id) or []:
+        candidates.append(("operation", operation["operation"], None, None,
+                           _word_set(operation["operation"], operation.get("summary")), set()))
+    matches = []
+    for kind, name, file, line, named, located in candidates:
+        matched = [word for word in words if word in named or word in located]
+        if not matched:
+            continue
+        score = sum(3 if word in named else 1 for word in matched)
+        matches.append({"kind": kind, "name": name, "file": file, "line": line, "score": score, "matched": matched})
+    matches.sort(key=lambda m: (-m["score"], _KIND_ORDER[m["kind"]], m["name"]))
+    return {"project_id": project_id, "revision_id": ui_map.get("revision_id"), "query_words": words,
+            "matches": [{k: v for k, v in m.items() if v is not None} for m in matches[:MAX_EXISTING]],
+            "matches_total": len(matches)}
+
+
+def _contract_operations(project_id: str) -> list[dict[str, Any]]:
+    """Operations of the contracts the project owns or uses, from each contract's newest valid version."""
+    from routers.api_contracts import contract_service
+
+    store = contract_service.store
+    source_ids = list(dict.fromkeys([row["source_id"] for row in store.list_sources(project_id=project_id)]
+                                    + [row["source_id"] for row in store.list_attachments(project_id=project_id)]))
+    operations = []
+    for source_id in source_ids:
+        version = store.newest_valid_version(source_id, with_model=True)
+        if version is None:
+            continue
+        name = store.get_source(source_id)["name"]
+        for key, operation in version["model"]["operations"].items():
+            operations.append({"operation": key, "summary": operation.get("summary") or "", "contract": name})
+    return operations

@@ -1653,3 +1653,27 @@ def test_svelte_and_sveltekit_ui_map(tmp_path):
     detail = next(c for c in ui_map["components"] if c["id"] == routes["/orders/:id"]["component_id"])
     assert sorted({r["path"] for r in detail["field_reads"]}) == ["lines", "lines[].sku", "number"]
     assert any(c["file"] == "src/lib/Broken.svelte" for c in ui_map["components"])   # kept even when unparsable
+
+
+def test_existing_implementations(tmp_path):
+    from projects.frontend.service import existing_implementations
+    ui_map = {"project_id": "web", "revision_id": "rev_1", **build_ui_map(write(tmp_path, VUE))}
+    operations = [{"operation": "GET /orders/{id}", "summary": "Show one order", "contract": "Shop"},
+                  {"operation": "POST /payments", "summary": "Pay an invoice", "contract": "Shop"}]
+    found = existing_implementations("web", "show the order detail page", ui_map_loader=lambda p, r=None: ui_map,
+                                     operations_loader=lambda p: operations)
+    assert found["query_words"] == ["detail", "order", "page", "show"]
+    # The screen that renders it first, then the component itself.
+    assert [(m["kind"], m["name"]) for m in found["matches"][:2]] == [("route", "/orders/:id"), ("component", "OrderDetail")]
+    component = found["matches"][1]
+    assert component["file"] == "src/views/OrderDetail.vue" and component["matched"] == ["detail", "order"]
+    kinds = {(m["kind"], m["name"]) for m in found["matches"]}
+    assert ("route", "/orders/:id") in kinds and ("operation", "GET /orders/{id}") in kinds
+    assert ("operation", "POST /payments") not in kinds
+    scores = [m["score"] for m in found["matches"]]
+    assert scores == sorted(scores, reverse=True) and len(found["matches"]) <= 20
+    # A word found only in a file path counts less than the same word in a name.
+    in_paths = existing_implementations("web", "src", ui_map_loader=lambda p, r=None: ui_map, operations_loader=lambda p: [])
+    assert in_paths["matches"] and all(m["score"] == 1 for m in in_paths["matches"])
+    with pytest.raises(ValueError):
+        existing_implementations("web", "a b", ui_map_loader=lambda p, r=None: ui_map, operations_loader=lambda p: [])
