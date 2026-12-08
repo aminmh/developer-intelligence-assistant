@@ -56,7 +56,7 @@ def test_the_evidence_summary_counts_per_source_and_totals_sentry_events():
     assert [(o["source"], o["count"], o["closed"]) for o in summary["others"]] == [("checkins", 1, 0),
                                                                                  ("code_quality", 2, 1)]
     assert evidence_line(summary).startswith(
-        "[3 Sentry issues (112 events)](<https://acme.sentry.io/issues/?query=issue.id%3A%5B1%2C2%2C3%5D&statsPeriod=90d>)")
+        "[3 Sentry issues (112 events)](https://acme.sentry.io/issues/?query=issue.id%3A%5B1%2C2%2C3%5D&statsPeriod=90d)")
     assert evidence_line(summary).endswith("1 check-in; 2 code-quality findings. 2 of 6 resolved.")
 
 
@@ -86,7 +86,7 @@ def test_the_markdown_reads_top_down_by_band_with_one_evidence_line():
     assert markdown.startswith("# Improvement plan: pizza\n")
     assert "## P0 · Do first\n\n### 1. Fix the crash\n\n**Why:** Hits checkout.\n\n**Steps:**\n\n1. Reproduce\n2. Fix" in markdown
     assert "**Done when:** No crash" in markdown
-    assert "**Evidence:** [1 Sentry issue (1,200 events)](<https://acme.sentry.io/issues/1/>). 0 of 1 resolved." in markdown
+    assert "**Evidence:** [1 Sentry issue (1,200 events)](https://acme.sentry.io/issues/1/). 0 of 1 resolved." in markdown
     assert "**Owner:** dev-1" in markdown and "Tidy" not in markdown  # dropped tasks are left out
     assert "Errors / at checkout." in markdown  # a pipe would break the table layout
     assert "**Issue types:**\n\n- Doctrine\n" in markdown and "## Risks\n\n- Freeze" in markdown
@@ -252,3 +252,11 @@ def test_the_roadmap_is_saved_moved_ticked_and_verified_through_the_routes(clien
     assert client.put(f"/checkins/projects/other/roadmap/cards/{card['card_id']}", json={"column": "todo"}
                       ).status_code == 404
     assert client.delete(url).json()["progress"]["cards"] == 0
+
+
+def test_link_targets_use_angle_brackets_only_when_needed():
+    from checkins.plan_export import _link_target
+
+    assert _link_target("https://acme.sentry.io/issues/?query=issue.id%3A%5B1%5D") == (
+        "https://acme.sentry.io/issues/?query=issue.id%3A%5B1%5D")
+    assert _link_target("https://example.org/a (b)") == "<https://example.org/a (b)>"

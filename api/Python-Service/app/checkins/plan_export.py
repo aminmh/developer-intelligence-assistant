@@ -39,6 +39,11 @@ def _clean(text: Any) -> str:
     return " ".join(str(text or "").split()).replace("|", "/")
 
 
+def _link_target(url: str) -> str:
+    """The plain form every Markdown viewer renders; angle brackets only when the URL holds a space or parenthesis."""
+    return f"<{url}>" if re.search(r"[\s()<>]", url) else url
+
+
 def evidence_line(summary: dict[str, Any] | None) -> str:
     if not summary or not summary.get("total"):
         return "none cited"
@@ -47,8 +52,7 @@ def evidence_line(summary: dict[str, Any] | None) -> str:
     if sentry:
         issues = sentry["issues"]
         text = f"{issues} Sentry issue{'s' if issues != 1 else ''} ({_number(sentry['events'])} events)"
-        # A Markdown link; the angle brackets keep a URL with parentheses or brackets in one piece.
-        parts.append(f"[{text}](<{sentry['url']}>)" if sentry.get("url") else text)
+        parts.append(f"[{text}]({_link_target(sentry['url'])})" if sentry.get("url") else text)
     for other in summary.get("others") or []:
         count = other["count"]
         parts.append(f"{count} {other['label']}{'s' if count != 1 else ''}")
