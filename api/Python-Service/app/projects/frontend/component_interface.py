@@ -109,3 +109,176 @@ def slots(markup: str) -> list[str]:
         if name not in found:
             found.append(name)
     return found
+
+
+# ── React and Vue ────────────────────────────────────────────────────────────
+
+_FUNCTION_KINDS = {"arrow_function", "function_expression", "function", "function_declaration"}
+_EVENT_PROP = re.compile(r"^on[A-Z]")
+_EMIT_CALL = re.compile(r"""\$?emit\(\s*['"]([\w:.-]+)['"]""")
+
+
+def _type_properties(annotation: Any, source: bytes, lookup: Any) -> list[tuple[str, bool]] | None:
+    """(name, optional) of the properties a type annotation names: an inline object type, a project interface or
+    type alias, or the argument of a generic such as `React.FC<Props>`."""
+    if annotation is None:
+        return None
+    node = annotation
+    if node.type == "type_annotation":
+        node = next(iter(node.named_children), None)
+    while node is not None and node.type in ("generic_type", "type_arguments"):
+        arguments = next((c for c in node.named_children if c.type == "type_arguments"), None) if node.type == "generic_type" else node
+        node = next(iter(arguments.named_children), None) if arguments is not None else None
+    if node is None:
+        return None
+    if node.type == "object_type":
+        found = []
+        for member in node.named_children:
+            name = field(member, "name")
+            if member.type == "property_signature" and name is not None:
+                found.append((string_value(name, source) or text(name, source), text(member, source).split(":", 1)[0].rstrip().endswith("?")))
+        return found
+    if node.type in ("type_identifier", "nested_type_identifier"):
+        return lookup(text(node, source).rsplit(".", 1)[-1])
+    return None
+
+
+def _split(names: list[tuple[str, bool]], complete: bool) -> dict[str, Any]:
+    inputs, outputs, slot_names = [], [], []
+    for name, required in names:
+        if name == "children":
+            slot_names.append("default")
+        elif _EVENT_PROP.match(name):
+            outputs.append(name)
+        else:
+            inputs.append(_entry(name, required, None))
+    return {"inputs": inputs, "outputs": outputs, "slots": slot_names, "inputs_complete": complete}
+
+
+def react_interface(node: Any, parsed: Parsed, lookup: Any) -> dict[str, Any]:
+    """Props of a React function component: its typed first parameter and the keys it destructures."""
+    source = parsed.source
+    declared = None
+    if node.type == "variable_declarator":
+        declared = field(node, "type")
+        node = unwrap(field(node, "value"))
+    while node is not None and node.type == "call_expression":   # memo(...), forwardRef(...), observer(...)
+        arguments = call_arguments(node)
+        node = unwrap(arguments[0]) if arguments else None
+    if node is None or node.type not in _FUNCTION_KINDS:
+        return _split([], False)
+    parameter = field(node, "parameter")
+    annotation = None
+    if parameter is None:
+        parameters = field(node, "parameters")
+        first = next(iter(parameters.named_children), None) if parameters is not None else None
+        if first is None:
+            return _split([], True)                             # a component without props
+        parameter, annotation = (field(first, "pattern"), field(first, "type")) \
+            if first.type in ("required_parameter", "optional_parameter") else (first, None)
+    typed = _type_properties(annotation, source, lookup) if annotation is not None else None
+    if typed is None and declared is not None:
+        typed = _type_properties(declared, source, lookup)
+    keys: list[tuple[str, bool]] = []                            # (name, has a default)
+    rest = False
+    if parameter is not None and parameter.type == "object_pattern":
+        for item in parameter.named_children:
+            if item.type == "shorthand_property_identifier_pattern":
+                keys.append((text(item, source), False))
+            elif item.type == "object_assignment_pattern" and field(item, "left") is not None:
+                keys.append((text(field(item, "left"), source), True))
+            elif item.type == "pair_pattern" and field(item, "key") is not None:
+                keys.append((text(field(item, "key"), source), field(item, "value") is not None
+                             and field(item, "value").type == "assignment_pattern"))
+            elif item.type == "rest_pattern":
+                rest = True
+    defaulted = {name for name, has_default in keys if has_default}
+    names: list[tuple[str, bool]] = [(name, not optional and name not in defaulted) for name, optional in typed or []]
+    names += [(name, False) for name, _default in keys if name not in {n for n, _r in names}]
+    complete = not rest and (typed is not None or (parameter is not None and parameter.type == "object_pattern"))
+    return _split(names, complete)
+
+
+def vue_interface(blocks: list[Parsed], template: str, lookup: Any) -> dict[str, Any]:
+    """Props and emits of a Vue component: `defineProps`, `defineEmits`, the options object, and `$emit` calls."""
+    props: list[tuple[str, bool]] = []
+    emits: list[str] = []
+    complete = True
+
+    def add_emit(name: str) -> None:
+        if name and name not in emits:
+            emits.append(name)
+
+    def add_prop(name: str, required: bool) -> None:
+        if name and name not in {n for n, _r in props}:
+            props.append((name, required))
+
+    def from_value(value: Any, source: bytes, kind: str) -> None:
+        nonlocal complete
+        value = unwrap(value)
+        if value is None:
+            return
+        if value.type == "array":
+            for item in value.named_children:
+                name = string_value(item, source)
+                if name:
+                    add_prop(name, False) if kind == "props" else add_emit(name)
+                else:
+                    complete = complete and kind != "props"
+        elif value.type == "object":
+            for key, option in object_pairs(value, source).items():
+                if kind == "emits":
+                    add_emit(key)
+                    continue
+                settings = object_pairs(option, source) if unwrap(option) is not None and unwrap(option).type == "object" else {}
+                add_prop(key, settings.get("required") is not None and text(settings["required"], source) == "true")
+        elif kind == "props":
+            complete = False
+
+    for parsed in blocks:
+        source = parsed.source
+        for node in _walk(parsed.root):
+            if node.type == "call_expression":
+                _target, name = call_name(node, source)
+                arguments = call_arguments(node)
+                type_arguments = next((c for c in node.children if c.type == "type_arguments"), None)
+                if name == "defineProps":
+                    if type_arguments is not None:
+                        typed = _type_properties(type_arguments, source, lookup)
+                        if typed is None:
+                            complete = False
+                        for prop, optional in typed or []:
+                            add_prop(prop, not optional)
+                    elif arguments:
+                        from_value(arguments[0], source, "props")
+                elif name == "defineEmits":
+                    if type_arguments is not None:
+                        literal = text(type_arguments, source)
+                        for event in re.findall(r"\(\s*\w+\s*:\s*['\"]([\w:.-]+)['\"]", literal):
+                            add_emit(event)
+                        for event in re.findall(r"(?:^<\{|[;,{]\s*)\s*['\"]?([\w:.-]+)['\"]?\s*:\s*\[", literal):
+                            add_emit(event)
+                    elif arguments:
+                        from_value(arguments[0], source, "emits")
+                elif name in ("emit", "$emit") and arguments:
+                    add_emit(string_value(arguments[0], source) or "")
+            elif node.type == "export_statement" and any(c.type == "default" for c in node.children):
+                value = unwrap(field(node, "value"))
+                if value is not None and value.type == "call_expression":   # defineComponent({...})
+                    arguments = call_arguments(value)
+                    value = unwrap(arguments[0]) if arguments else None
+                if value is not None and value.type == "object":
+                    options = object_pairs(value, source)
+                    if "props" in options:
+                        from_value(options["props"], source, "props")
+                    if "emits" in options:
+                        from_value(options["emits"], source, "emits")
+    for event in _EMIT_CALL.findall(template or ""):
+        add_emit(event)
+    return {"inputs": [_entry(name, required, None) for name, required in props], "outputs": emits,
+            "inputs_complete": complete}
+
+
+def _walk(node: Any):
+    from projects.frontend.parsing import walk
+    return walk(node)

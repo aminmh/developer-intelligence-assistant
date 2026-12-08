@@ -1413,3 +1413,54 @@ export class CardComponent {
     assert next(i for i in card["inputs"] if i["name"] == "order")["type"] == "Order"
     assert card["outputs"] == ["saved", "closed", "countChange", "picked"]
     assert card["slots"] == ["[header]", "default"] and card["inputs_complete"] is True
+
+
+def interface_of(ui_map: dict, name: str) -> tuple:
+    component = by_name(ui_map["components"], name)
+    return ([(i["name"], i["required"]) for i in component["inputs"]], component["outputs"], component["slots"],
+            component["inputs_complete"])
+
+
+def test_component_interface_react(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(react="^18.2.0"),
+        "src/types.ts": "export interface BadgeProps { count: number; tone?: string; onClick?: () => void; }\n",
+        "src/Card.tsx": """
+import { memo } from 'react';
+import type { BadgeProps } from './types';
+interface CardProps { title: string; subtitle?: string; onSave: (id: number) => void; children?: React.ReactNode }
+export function Card({ title, subtitle = '', onSave, children }: CardProps) { return <div>{children}</div>; }
+export const Badge: React.FC<BadgeProps> = ({ count, ...rest }) => <span {...rest}>{count}</span>;
+export const Tag = memo(function Tag({ label }: { label: string }) { return <i>{label}</i>; });
+export function Loose(props) { return <b>{props.text}</b>; }
+""",
+    }))
+    assert interface_of(ui_map, "Card") == ([("title", True), ("subtitle", False)], ["onSave"], ["default"], True)
+    assert interface_of(ui_map, "Badge") == ([("count", True), ("tone", False)], ["onClick"], [], False)  # `...rest`
+    assert interface_of(ui_map, "Tag") == ([("label", True)], [], [], True)
+    assert interface_of(ui_map, "Loose")[3] is False                                  # untyped `props`
+
+
+def test_component_interface_vue(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(vue="^3.4.0"),
+        "src/Panel.vue": """<template><section><slot name="header" /><slot /></section></template>
+<script setup lang="ts">
+const props = withDefaults(defineProps<{ title: string; size?: number }>(), { size: 1 });
+const emit = defineEmits<{ (e: 'save', id: number): void; (e: 'close'): void }>();
+</script>
+""",
+        "src/Picker.vue": """<template><button @click="$emit('clicked')">{{ label }}</button></template>
+<script>
+export default {
+  props: { id: { type: Number, required: true }, label: String },
+  emits: ['picked'],
+  methods: { done() { this.$emit('finished'); } },
+};
+</script>
+""",
+        "src/Plain.vue": "<template><p /></template>\n<script setup>\ndefineProps(['first', 'second']);\ndefineEmits(['changed']);\n</script>\n",
+    }))
+    assert interface_of(ui_map, "Panel") == ([("title", True), ("size", False)], ["save", "close"], ["header", "default"], True)
+    assert interface_of(ui_map, "Picker") == ([("id", True), ("label", False)], ["picked", "finished", "clicked"], [], True)
+    assert interface_of(ui_map, "Plain") == ([("first", False), ("second", False)], ["changed"], [], True)

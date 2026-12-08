@@ -21,7 +21,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from projects.frontend.component_interface import angular_interface, slots
+from projects.frontend.component_interface import angular_interface, react_interface, slots, vue_interface
 from projects.frontend.field_reads import (
     FieldFlow, function_key, path_text, response_type, template_reads, type_shape, wrapper_of,
 )
@@ -1011,6 +1011,25 @@ def _unique_reads(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
+def _type_lookup(entry: "_File", facts: dict[str, "_File"], resolver: "_Resolver", defining_files: Any) -> Any:
+    """Finds the properties of an interface or type alias by name: in the file, then through its imports
+    (type-only imports included)."""
+    def lookup(name: str) -> list[tuple[str, bool]] | None:
+        for model in entry.models:
+            if model["name"] == name:
+                return [(p["name"], p["optional"]) for p in model["properties"]]
+        for specifier, names in entry.imports.items():
+            if name not in names:
+                continue
+            target = resolver.resolve(specifier, entry.path)
+            for file in (defining_files(target, name) if target else []):
+                for model in facts[file].models if file in facts else []:
+                    if model["name"] == name:
+                        return [(p["name"], p["optional"]) for p in model["properties"]]
+        return None
+    return lookup
+
+
 def _modules_reached(path: str, imports: dict[str, list[str]], imported_files: Any, component_files: set[str]) -> set[str]:
     """The non-component modules a file imports, directly or through other modules."""
     reached, frontier = set(), [path]
@@ -1305,7 +1324,8 @@ def _scan(parsed: Parsed, facts: _File, framework: str, imports_collected: bool 
                 for name, body in candidates:
                     if name[:1].isupper() and _has_jsx(body):
                         facts.components.append({"name": name, "kind": "react", "file": facts.path,
-                                                 "line": parsed.line(body), "tags": _jsx_names(body, parsed)})
+                                                 "line": parsed.line(body), "tags": _jsx_names(body, parsed),
+                                                 "_function": body, "_parsed": parsed})
 
 
 def _file_routes(files: list[str], app: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1920,10 +1940,16 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
         component["via_imports_unresolved"] = sorted(unresolved - resolved - own)
         reached_calls = [*component["http_calls"], *component["via_imports"]]
         trace.type_reads(component, reached_calls, http_calls)
+        lookup = _type_lookup(entry, facts, resolver, defining_files)
+        if component["kind"] == "react" and component.get("_function") is not None:
+            component.update(react_interface(component.pop("_function"), component.pop("_parsed"), lookup))
+        elif component["kind"] == "vue":
+            component.update(vue_interface(parsed_blocks.get(path, []), entry.template, lookup))
         component.setdefault("inputs", [])
         component.setdefault("outputs", [])
         component.setdefault("inputs_complete", True)
-        component["slots"] = []
+        react_slots = component.pop("slots", [])
+        component["slots"] = list(react_slots)
         for markup_text, markup_file, first_line in _templates_of(component, entry, templates, app_root):
             trace.template_reads(component, reached_calls, markup_text, markup_file, first_line)
             component["slots"] += [name for name in slots(markup_text) if name not in component["slots"]]
