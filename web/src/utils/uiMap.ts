@@ -14,10 +14,16 @@ export interface UiComponent {
   uses: string[]; stores: string[]; http_calls: number[]; via_imports: number[];
   /** Requests in via_imports reached only by importing a module the map could not trace to the function called. */
   via_imports_unresolved?: number[];
+  /** Response fields the component reads (UI map version 13): request id, field path, where, and how it was found. */
+  field_reads?: Array<{ call: number; path: string; file: string; line: number; source: 'code' | 'template' | 'type' }>;
+  /** Requests whose result the component passes on where the map cannot follow it: it may read any field. */
+  field_reads_incomplete?: number[];
 }
 export interface UiStore { id: string; name: string; kind: string; file: string; line: number }
 export interface UiHttpCall {
   id: number; method: string; url: string | null; raw: string; file: string; line: number; symbol: string; client: string;
+  /** The type named by the request's generic argument, `get<User>`, or null. */
+  response_type?: string | null;
 }
 export interface UiApp { root: string; framework: string; meta_framework: string | null; version: string | null }
 export interface UiMap {

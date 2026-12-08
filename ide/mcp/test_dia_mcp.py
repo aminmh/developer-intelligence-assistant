@@ -145,6 +145,13 @@ class Stub:
                     "findings": [{"severity": "error", "code": "unknown_operation", "message": f"m{i}", "operation": None,
                                   "location": {"file": "src/api.ts", "line": i}, "evidence": {"x": 1}} for i in range(25)],
                     "notes": []}, 200
+        if path == f"{shop}/contracts/consumers" and query.get("field"):
+            return {"method": query.get("method"), "path": query.get("path"), "field": query["field"], "sources": [],
+                    "consumers": [{"project_id": "web", "contract": "Shop API", "available": True, "operation": "GET /orders",
+                                   "calls": [], "calls_total": 2, "field": query["field"], "routes": ["/", "/orders"],
+                                   "routes_from_direct_calls": ["/orders"],
+                                   "components": [{"name": "OrdersPage", "file": "a.vue", "fields_read": ["items[].total"]},
+                                                  {"name": "Legacy", "file": "l.vue", "fields_unknown": True}]}]}, 200
         if path == f"{shop}/contracts/consumers":
             return {"method": query.get("method"), "path": query.get("path"), "sources": [{"name": "Shop API"}],
                     "consumers": [{"project_id": "web", "contract": "Shop API", "available": True, "operation": "GET /orders",
@@ -355,6 +362,29 @@ class RouteRequestsTest(unittest.TestCase):
         self.assertEqual([(row["request"], row.get("through_imports", False)) for row in route["route_requests"]],
                          [("GET /api/orders", False), ("DELETE /api/orders/{id}", True)])
         self.assertNotIn("route_requests", dia_mcp.shape_ui_map(UI_MAP)["routes"][0])   # a map before version 12
+
+
+class ConsumersByFieldTest(unittest.TestCase):
+    setUp, call, data = McpServerTest.setUp, McpServerTest.call, McpServerTest.data
+
+    def test_consumers_by_field(self):
+        answer = self.data("get_api_consumers", {"method": "GET", "path": "/orders", "field": "items[].total"})
+        self.assertEqual(self.stub.requests[-1]["query"], {"method": "GET", "path": "/orders", "field": "items[].total"})
+        consumer = answer["consumers"][0]
+        self.assertEqual(answer["field"], "items[].total")
+        self.assertEqual(consumer["components_calling"], [{"name": "OrdersPage", "file": "a.vue", "fields_read": ["items[].total"]}])
+        self.assertEqual(consumer["components_fields_unknown"], [{"name": "Legacy", "file": "l.vue"}])
+        self.assertEqual(consumer["components_importing"], [])
+        self.assertIn("could not trace which fields", consumer["note"])
+
+    def test_component_detail_groups_field_reads_by_request(self):
+        component = {**UI_MAP["components"][0], "field_reads": [
+            {"call": 0, "path": "items", "file": "a.vue", "line": 3, "source": "code"},
+            {"call": 0, "path": "items[].total", "file": "a.vue", "line": 4, "source": "template"}],
+            "field_reads_incomplete": [1]}
+        detail = dia_mcp.component_detail(UI_MAP, component)
+        self.assertEqual(detail["field_reads"], [{"request": "GET /api/orders", "fields": ["items", "items[].total"]}])
+        self.assertEqual(detail["field_reads_incomplete"], ["DELETE /api/orders/{id}"])
 
 
 class ComponentDetailTest(unittest.TestCase):
