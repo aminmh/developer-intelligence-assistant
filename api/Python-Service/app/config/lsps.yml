@@ -24,10 +24,20 @@ php:
   index:
     enabled: ${LSP_INDEX_PHP:-true}
     prepare_timeout: 300       # seconds for the adapter's prepare step (phpactor index:build)
-    # Seconds per references/implementation request. The most-used methods are the
-    # slowest (pizza-builder: ApiResponse::successResponse > 5 s), and they carry
-    # the most valuable edges, so this stays generous; run_timeout bounds the run.
-    request_timeout: 15
+    # Seconds per references request: a short first try for every definition, then the slow ones once
+    # more with retry_timeout after all others, while run time remains. The most-used methods are the
+    # slowest (pizza-builder: ApiResponse::successResponse > 5 s) and carry the most valuable edges, so
+    # they get the long timeout last instead of holding up the rest (skiplanner, 2026-12-07: p95 1.06 s;
+    # 24 of 2,019 requests used the full 15 s, 41% of the run). Implementation requests use retry_timeout.
+    request_timeout: 3
+    retry_timeout: 15
+    # Share of the run kept for those retries while any wait (capped at what they need). The first pass
+    # stops there, the retries run, and unused time goes back to the first pass (skiplanner, 2026-12-07:
+    # without it no retry started and 110-420 slow definitions were lost).
+    retry_share: 0.25
+    # Language-server processes sharing the references queue (about 390 MiB each). 1 keeps python_api within
+    # the 8 GB laptop budget; the analyzer worker sets 3. Raise it only with the container's memory.
+    servers: ${LSP_INDEX_PHP_SERVERS:-1}
     run_timeout: 900           # seconds for the whole run
     max_files: 5000
     max_definitions: 20000

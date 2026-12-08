@@ -78,7 +78,7 @@ async def _read_bounded_json(request: Request, max_bytes: int = MAX_REQUEST_BYTE
 def _validate_job(payload: dict[str, Any]) -> tuple[str, bytes, list[str], dict[str, int], list[str], dict[str, Any], str | None]:
     allowed_fields = {"schema_version", "job_id", "revision_id", "commit_sha", "archive_base64",
                       "bundle_sha256", "files", "file_line_counts", "languages", "analyzers",
-                      "settings", "sonarqube_token", "taint_stubs"}
+                      "settings", "sonarqube_token", "taint_stubs", "lsp_previous"}
     if set(payload) - allowed_fields:
         raise HTTPException(422, "Analyzer job contains unsupported fields.")
     if payload.get("schema_version") != 1:
@@ -187,8 +187,22 @@ def _validate_job(payload: dict[str, Any]) -> tuple[str, bytes, list[str], dict[
     return job_id, archive_data, files, raw_languages, requested, settings, token
 
 
+def _lsp_previous(payload: dict[str, Any], requested: list[str], files: list[str]) -> dict[str, Any] | None:
+    """The stored LSP reuse state the API sent, checked like the rest of the job (clause 37d)."""
+    raw = payload.get("lsp_previous")
+    if raw is None:
+        return None
+    from lsp.export_store import clean_reuse_states
+
+    clean = clean_reuse_states(raw, set(files)) if "lsp" in requested else None
+    if clean is None:
+        raise HTTPException(422, "LSP reuse state is invalid or was sent for an unselected analyzer.")
+    return clean
+
+
 def _run_job(payload: dict[str, Any]) -> dict[str, Any]:
     job_id, archive, files, languages, requested, settings, token = _validate_job(payload)
+    previous = _lsp_previous(payload, requested, files)
     analyzers: dict[str, Any] = {}
     for name in requested:
         if name == "sonarqube":
@@ -198,7 +212,7 @@ def _run_job(payload: dict[str, Any]) -> dict[str, Any]:
             analyzers[name] = run_scip(archive, files, languages)
         elif name == "lsp":
             # Language servers index the bundled source with project-code features off (lsp/indexer.py).
-            analyzers[name] = run_lsp(archive, files, languages)
+            analyzers[name] = run_lsp(archive, files, languages, previous=previous)
         elif name == "psalm":
             # Framework taint stubs come from the API's detected plugins; Psalm parses them, never runs them.
             analyzers[name] = run_taint_analysis(archive, files, payload.get("taint_stubs"))

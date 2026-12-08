@@ -84,7 +84,8 @@ class FakeServer:
     instances: list["FakeServer"] = []
 
     def __init__(self, root: Path, *, references=None, implementations=None, capabilities=None,
-                 fail_start=False, **kwargs):
+                 fail_start=False, fail_extra=False, delay=0.0, tick=None, definitions=None, symbols=None,
+                 **kwargs):
         self.root = root
         self.kwargs = kwargs
         self.opened: list[str] = []
@@ -94,8 +95,13 @@ class FakeServer:
         self._implementations = implementations or {}
         self._capabilities = capabilities if capabilities is not None else {
             "documentSymbolProvider": True, "referencesProvider": True, "implementationProvider": True}
-        self.fail_start = fail_start
+        self.fail_start = fail_start or (fail_extra and len(FakeServer.instances) > 0)
+        self.delay = delay
+        self.tick = tick  # called with (key, timeout) on every references request, to drive a fake clock
         self.shut = False
+        self._definitions = definitions or {}  # (file, 0-based line, character) -> locations
+        self._symbols = symbols or {}  # file name -> documentSymbol items, replacing the defaults
+        self.def_calls: list[tuple] = []
         FakeServer.instances.append(self)
 
     def uri(self, rel):
@@ -117,6 +123,8 @@ class FakeServer:
         self.open_now.discard(uri)
 
     def document_symbols(self, uri, timeout=None):
+        if uri.rsplit("/", 1)[-1] in self._symbols:
+            return self._symbols[uri.rsplit("/", 1)[-1]]
         if uri.endswith("GreetAction.php"):
             return [_sym("GreetAction", 5, 4, 6, 17, 4, 15, [
                 _sym("execute", 6, 6, 20, 27, 6, 9),
@@ -133,7 +141,22 @@ class FakeServer:
     def references(self, uri, line, character, timeout=None):
         assert uri in self.open_now, "references asked for a document that is not open"
         self.ref_calls.append((uri.rsplit("/", 1)[-1], line))
+        if self.delay:
+            import time
+            time.sleep(self.delay)
+        if self.tick:
+            self.tick((uri.rsplit("/", 1)[-1], line), timeout)
         found = self._references.get((uri.rsplit("/", 1)[-1], line))
+        if callable(found):  # answers depending on the timeout it was given
+            found = found(timeout)
+        if isinstance(found, Exception):
+            raise found
+        return found or []
+
+    def definition(self, uri, line, character, timeout=None):
+        assert uri in self.open_now, "definition asked for a document that is not open"
+        self.def_calls.append((uri.rsplit("/", 1)[-1], line, character))
+        found = self._definitions.get((uri.rsplit("/", 1)[-1], line, character))
         if isinstance(found, Exception):
             raise found
         return found or []
@@ -151,11 +174,12 @@ class NoPrepare(Adapter):
         return None
 
 
-def _run(root: Path, limits=None, adapter=None, **server):
+def _run(root: Path, limits=None, adapter=None, previous=None, **server):
     FakeServer.instances.clear()
     factory = lambda **kw: FakeServer(root, **server, **kw)  # noqa: E731
+    extra = {"previous": previous} if previous is not None else {}
     return index_workspace(str(root), adapter or NoPrepare(), ["php", "phpactor", "language-server"], "php",
-                           limits or IndexLimits(), client_factory=factory)
+                           limits or IndexLimits(), client_factory=factory, **extra)
 
 
 def _default_refs(root: Path):
@@ -365,3 +389,351 @@ def test_property_uses_become_property_fetch_edges_that_link_to_property_nodes()
     prop = next(n for n in graph.nodes if n["properties"].get("kind") == "property")
     assert graph.rows[0]["target_id"] == prop["id"]
     assert prop["id"] != storage_id("other", snapshot.reference, "App\\Cart::$items")
+
+
+# --- short timeout, retried last (speed-up plan T1; spec clause 37a) ----------------------------------
+
+def _slow(answer, needs=10.0):
+    """A lookup that only answers when given at least `needs` seconds."""
+    def respond(timeout):
+        if timeout is None or timeout < needs:
+            return LspTimeoutError("slow")
+        return answer
+    return respond
+
+
+def test_retry_slow_definitions_last_with_the_long_timeout(tmp_path):
+    _write_project(tmp_path)
+    refs = _default_refs(tmp_path)
+    action = (tmp_path / "app/Actions/GreetAction.php").as_uri()
+    refs[("GreetAction.php", 11)] = _slow([{"uri": action, "range": _rng(8, 22, 28)}])
+    result = _run(tmp_path, IndexLimits(request_timeout=3, retry_timeout=15), references=refs)
+    assert result["status"] == "complete", result["limits_reached"]
+    assert any(r["to_member"] == "format" for r in result["references"]), "the slow edge is recovered"
+    stats = result["stats"]
+    assert (stats["short_timeouts"], stats["retried"], stats["retry_recovered"], stats["request_timeouts"]) == (1, 1, 1, 0)
+    calls = FakeServer.instances[0].ref_calls
+    assert calls[-1] == ("GreetAction.php", 11) and calls.count(("GreetAction.php", 11)) == 2, "retried after all others"
+
+
+def test_retry_that_fails_again_marks_coverage_partial(tmp_path):
+    _write_project(tmp_path)
+    refs = _default_refs(tmp_path)
+    refs[("GreetAction.php", 11)] = _slow([], needs=60)
+    result = _run(tmp_path, IndexLimits(request_timeout=3, retry_timeout=15), references=refs)
+    assert result["status"] == "partial" and "request_timeout" in result["limits_reached"]
+    assert (result["stats"]["retried"], result["stats"]["request_timeouts"]) == (1, 1)
+    assert any(r["to_member"] == "execute" for r in result["references"])
+
+
+def test_retry_needs_run_time_left(tmp_path, monkeypatch):
+    """No retry starts after the run deadline; the slow definition stays a timeout."""
+    import lsp.indexer as indexer
+
+    _write_project(tmp_path)
+    refs = _default_refs(tmp_path)
+    refs[("GreetAction.php", 11)] = _slow([])
+    real = indexer._Run.out_of_time
+    state = {"first_pass_done": False}
+
+    def out_of_time(self):
+        return state["first_pass_done"] or real(self)
+
+    original = indexer._reference_loop
+
+    def loop(*args, **kwargs):
+        left = original(*args, **kwargs)
+        state["first_pass_done"] = True
+        return left
+
+    monkeypatch.setattr(indexer._Run, "out_of_time", out_of_time)
+    monkeypatch.setattr(indexer, "_reference_loop", loop)
+    result = _run(tmp_path, IndexLimits(request_timeout=3, retry_timeout=15), references=refs)
+    assert result["stats"]["retried"] == 0 and result["stats"]["request_timeouts"] == 1
+    assert "run_timeout" in result["limits_reached"]
+
+
+def _fake_clock(monkeypatch, cost):
+    """Replace the indexer's clock; ``cost(key, timeout)`` is the seconds one references request takes."""
+    import types
+
+    import lsp.indexer as indexer
+
+    now = {"t": 1000.0}
+    monkeypatch.setattr(indexer, "time", types.SimpleNamespace(monotonic=lambda: now["t"]))
+
+    def tick(key, timeout):
+        now["t"] += cost(key, timeout)
+    return tick
+
+
+def _slow_format_clock(monkeypatch):
+    # GreetAction::format (asked third) needs 15 s; every other request takes 30 s of a 100 s run.
+    def cost(key, timeout):
+        return min(timeout, 15) if key == ("GreetAction.php", 11) else 30
+    return _fake_clock(monkeypatch, cost)
+
+
+def test_retry_time_is_reserved_before_the_run_ends(tmp_path, monkeypatch):
+    """The first pass stops early so the slow definition gets its long try (clause 37a)."""
+    _write_project(tmp_path)
+    refs = _default_refs(tmp_path)
+    action = (tmp_path / "app/Actions/GreetAction.php").as_uri()
+    refs[("GreetAction.php", 11)] = _slow([{"uri": action, "range": _rng(8, 22, 28)}])
+    tick = _slow_format_clock(monkeypatch)
+    limits = IndexLimits(request_timeout=3, retry_timeout=15, retry_share=0.25, run_timeout=100)
+    result = _run(tmp_path, limits, references=refs, tick=tick)
+    stats = result["stats"]
+    assert (stats["retried"], stats["retry_recovered"]) == (1, 1), stats
+    assert any(r["to_member"] == "format" for r in result["references"]), "the slow edge is recovered"
+    assert result["status"] == "partial" and "run_timeout" in result["limits_reached"]
+    assert FakeServer.instances[0].ref_calls[-1] == ("GreetAction.php", 11)
+
+
+def test_no_reserve_lets_the_first_pass_use_the_whole_run(tmp_path, monkeypatch):
+    _write_project(tmp_path)
+    refs = _default_refs(tmp_path)
+    refs[("GreetAction.php", 11)] = _slow([])
+    tick = _slow_format_clock(monkeypatch)
+    limits = IndexLimits(request_timeout=3, retry_timeout=15, retry_share=0, run_timeout=100)
+    result = _run(tmp_path, limits, references=refs, tick=tick)
+    assert result["stats"]["retried"] == 0 and result["stats"]["request_timeouts"] == 1
+
+
+def test_first_pass_resumes_after_retries_when_time_is_left(tmp_path, monkeypatch):
+    """A reserve the retries did not use goes back to the definitions not asked yet."""
+    _write_project(tmp_path)
+    refs = _default_refs(tmp_path)
+    action = (tmp_path / "app/Actions/GreetAction.php").as_uri()
+    refs[("GreetAction.php", 11)] = _slow([{"uri": action, "range": _rng(8, 22, 28)}])
+
+    def cost(key, timeout):  # the slow one answers in 4 s, so its retry leaves most of the reserve
+        return min(timeout, 4) if key == ("GreetAction.php", 11) else 30
+    tick = _fake_clock(monkeypatch, cost)
+    limits = IndexLimits(request_timeout=3, retry_timeout=15, retry_share=0.25, run_timeout=100)
+    result = _run(tmp_path, limits, references=refs, tick=tick)
+    calls = FakeServer.instances[0].ref_calls
+    # 30, 60, 63 (format, short), 93 (stop: reserve), 97 (format, retried), 127 (next definition).
+    assert calls[4] == ("GreetAction.php", 11) and len(calls) == 6, calls
+    assert result["stats"]["retry_recovered"] == 1
+
+
+def test_retry_share_comes_from_config():
+    assert IndexLimits.from_config({"retry_share": "0.3"}).retry_share == 0.3
+    assert IndexLimits.from_config({"retry_share": "2"}).retry_share == 0.9
+    assert IndexLimits.from_config({"retry_share": "-1"}).retry_share == 0.0
+
+
+def test_retry_is_off_without_a_longer_retry_timeout(tmp_path):
+    _write_project(tmp_path)
+    refs = _default_refs(tmp_path)
+    refs[("GreetAction.php", 11)] = _slow([])
+    result = _run(tmp_path, IndexLimits(request_timeout=3), references=refs)
+    assert result["stats"]["retried"] == 0 and result["stats"]["request_timeouts"] == 1
+
+
+# --- parallel servers (speed-up plan T2; spec clause 37b) ---------------------------------------------
+
+def _edges(result):
+    return sorted((r["scope"], r["kind"], r["to_fqn"], r["to_member"], r["line"]) for r in result["references"])
+
+
+def test_parallel_servers_share_one_queue_and_find_the_same_edges(tmp_path):
+    _write_project(tmp_path)
+    one = _run(tmp_path, IndexLimits(servers=1), references=_default_refs(tmp_path), delay=0.05)
+    three = _run(tmp_path, IndexLimits(servers=3), references=_default_refs(tmp_path), delay=0.05)
+    assert _edges(three) == _edges(one) and three["status"] == "complete"
+    servers = FakeServer.instances
+    assert len(servers) == 3 and three["stats"]["servers"] == 3
+    asked = [call for server in servers for call in server.ref_calls]
+    assert len(asked) == len(set(asked)) == three["stats"]["reference_requests"], "each definition asked once"
+    assert sum(1 for server in servers if server.ref_calls) > 1, "the work is spread over the servers"
+    assert len({server.kwargs["env"]["HOME"] for server in servers}) == 3, "each server has its own home"
+    assert all(server.shut for server in servers)
+
+
+def test_parallel_servers_that_cannot_start_leave_the_others_working(tmp_path):
+    _write_project(tmp_path)
+    result = _run(tmp_path, IndexLimits(servers=3), references=_default_refs(tmp_path), fail_extra=True)
+    assert result["status"] == "complete" and result["stats"]["servers"] == 1
+    assert any(r["to_member"] == "execute" for r in result["references"])
+
+
+def test_parallel_servers_retry_slow_definitions_last(tmp_path):
+    _write_project(tmp_path)
+    refs = _default_refs(tmp_path)
+    action = (tmp_path / "app/Actions/GreetAction.php").as_uri()
+    refs[("GreetAction.php", 11)] = _slow([{"uri": action, "range": _rng(8, 22, 28)}])
+    result = _run(tmp_path, IndexLimits(servers=2, request_timeout=3, retry_timeout=15), references=refs)
+    assert result["status"] == "complete" and result["stats"]["retry_recovered"] == 1
+
+
+def test_parallel_server_count_comes_from_config():
+    assert IndexLimits.from_config({"servers": "3"}).servers == 3
+    assert IndexLimits.from_config({"servers": "0"}).servers == 1
+    assert IndexLimits.from_config({}).servers == 1
+
+
+# --- reuse across revisions (speed-up plan T6-T8; spec clauses 37d-37g) -------------------------------
+
+FORMAT = "method App\\Actions\\GreetAction::format"
+
+
+def _asked(result=None):
+    return FakeServer.instances[0].ref_calls
+
+
+def test_reuse_queries_only_changed_files_and_definitions_named_in_them(tmp_path):
+    _write_project(tmp_path)
+    full = _run(tmp_path, references=_default_refs(tmp_path))
+    assert FORMAT in full["reuse"]["queried"] and len(full["reuse"]["references"]) == len(full["references"])
+    controller = tmp_path / "app/Http/GreetController.php"
+    controller.write_text(CONTROLLER + "// edited\n")
+    again = _run(tmp_path, references=_default_refs(tmp_path), previous=full["reuse"])
+    # The controller changed: its definitions, and the ones it spells (GreetAction, execute, Responds).
+    # format is named only in GreetAction.php, which did not change: reused with its edge from execute.
+    assert ("GreetAction.php", 11) not in _asked() and ("GreetController.php", 10) in _asked()
+    assert _edges(again) == _edges(full) and again["status"] == "complete"
+    assert again["stats"]["reused_definitions"] == 1 and again["stats"]["changed_files"] == 1
+    assert again["reuse"]["files"]["app/Http/GreetController.php"] != full["reuse"]["files"][
+        "app/Http/GreetController.php"]
+
+
+def test_reuse_drops_edges_from_changed_files_that_the_new_answer_lacks(tmp_path):
+    _write_project(tmp_path)
+    full = _run(tmp_path, references=_default_refs(tmp_path))
+    (tmp_path / "app/Http/GreetController.php").write_text(CONTROLLER + "// edited\n")
+    refs = _default_refs(tmp_path)
+    refs[("GreetAction.php", 6)] = []  # execute is no longer called from the controller
+    again = _run(tmp_path, references=refs, previous=full["reuse"])
+    assert not any(r["to_member"] == "execute" for r in again["references"])
+    assert any(r["to_member"] == "format" for r in again["references"]), "the unchanged edge is kept"
+
+
+def test_reuse_keeps_edges_of_a_definition_whose_new_query_failed(tmp_path):
+    _write_project(tmp_path)
+    full = _run(tmp_path, references=_default_refs(tmp_path))
+    (tmp_path / "app/Actions/GreetAction.php").write_text(ACTION + "// edited\n")
+    refs = _default_refs(tmp_path)
+    refs[("GreetAction.php", 6)] = LspTimeoutError("slow")
+    again = _run(tmp_path, references=refs, previous=full["reuse"])
+    kept = [r for r in again["references"] if r["to_member"] == "execute"]
+    assert kept and all(r["file"] == "app/Http/GreetController.php" for r in kept), "unchanged callers are kept"
+    assert again["status"] == "partial"
+    assert "method App\\Actions\\GreetAction::execute" not in again["reuse"]["queried"], "asked again next time"
+
+
+def test_backlog_definitions_no_earlier_run_queried_are_asked_next(tmp_path):
+    _write_project(tmp_path)
+    full = _run(tmp_path, references=_default_refs(tmp_path))
+    earlier = {**full["reuse"], "queried": [k for k in full["reuse"]["queried"] if k != FORMAT],
+               "references": [r for r in full["reuse"]["references"] if r["target"] != FORMAT]}
+    again = _run(tmp_path, references=_default_refs(tmp_path), previous=earlier)
+    assert _asked() == [("GreetAction.php", 11)], "nothing changed: only the backlog is asked"
+    assert _edges(again) == _edges(full) and again["status"] == "complete"
+
+
+def test_coverage_complete_needs_every_definition_queried_or_reused(tmp_path):
+    _write_project(tmp_path)
+    full = _run(tmp_path, references=_default_refs(tmp_path))
+    earlier = {**full["reuse"], "queried": [k for k in full["reuse"]["queried"] if k != FORMAT]}
+    slow = _default_refs(tmp_path)
+    slow[("GreetAction.php", 11)] = LspTimeoutError("slow")
+    out_of_time = _run(tmp_path, references=slow, previous=earlier)
+    assert out_of_time["status"] == "partial" and FORMAT not in out_of_time["reuse"]["queried"]
+    assert len(out_of_time["reuse"]["queried"]) == len(earlier["queried"]), "reused definitions stay covered"
+    done = _run(tmp_path, references=_default_refs(tmp_path), previous=out_of_time["reuse"])
+    assert done["status"] == "complete" and _asked() == [("GreetAction.php", 11)]
+
+
+SITES = {"documentSymbolProvider": True, "referencesProvider": True, "implementationProvider": True,
+         "definitionProvider": True}
+
+
+def _call_sites(root: Path):
+    """Go-to-definition answers for the use sites in GreetController.php (0-based line, character)."""
+    action = (root / "app/Actions/GreetAction.php").as_uri()
+    return {
+        ("GreetController.php", 4, 16): [{"uri": action, "range": _rng(4, 6, 17)}],    # use import: unscoped
+        ("GreetController.php", 10, 25): [{"uri": action, "range": _rng(4, 6, 17)}],   # type hint in show()
+        ("GreetController.php", 12, 24): [{"targetUri": action, "targetRange": _rng(6, 4, 30),
+                                            "targetSelectionRange": _rng(6, 20, 27)}],  # $action->execute
+    }
+
+
+def _sites_asked():
+    return [call for server in FakeServer.instances for call in server.def_calls]
+
+
+def test_call_site_lookups_replace_name_matched_queries_in_changed_files(tmp_path):
+    _write_project(tmp_path)
+    full = _run(tmp_path, references=_default_refs(tmp_path), capabilities=SITES)
+    (tmp_path / "app/Http/GreetController.php").write_text(CONTROLLER + "// edited\n")
+    again = _run(tmp_path, references=_default_refs(tmp_path), previous=full["reuse"], capabilities=SITES,
+                 definitions=_call_sites(tmp_path))
+    assert _asked() == [], "every definition was answered before: no project-wide references query"
+    assert _edges(again) == _edges(full) and again["status"] == "complete"
+    sites = _sites_asked()
+    assert sites and {s[0] for s in sites} == {"GreetController.php"}, "only the changed file is looked up"
+    assert ("GreetController.php", 10, 20) not in sites, "a declaration is not a use site"
+    assert ("GreetController.php", 12, 39) not in sites, "OtherAction names no project definition"
+    assert again["stats"]["definition_requests"] == len(sites) and again["stats"]["changed_set"] == 0
+    stored = {(r["file"], r["line"], r["target"]) for r in again["reuse"]["references"]}
+    assert ("app/Http/GreetController.php", 13, "method App\\Actions\\GreetAction::execute") in stored
+
+
+def test_call_site_lookups_drop_edges_the_changed_file_no_longer_makes(tmp_path):
+    _write_project(tmp_path)
+    full = _run(tmp_path, references=_default_refs(tmp_path), capabilities=SITES)
+    (tmp_path / "app/Http/GreetController.php").write_text(CONTROLLER + "// edited\n")
+    sites = _call_sites(tmp_path)
+    del sites[("GreetController.php", 12, 24)]  # the call no longer resolves to GreetAction::execute
+    again = _run(tmp_path, references=_default_refs(tmp_path), previous=full["reuse"], capabilities=SITES,
+                 definitions=sites)
+    assert not any(r["to_member"] == "execute" for r in again["references"])
+    assert any(r["to_member"] == "format" for r in again["references"]), "edges between unchanged files stay"
+    assert _asked() == []
+
+
+def test_call_site_lookups_ask_references_only_for_new_definitions(tmp_path):
+    _write_project(tmp_path)
+    full = _run(tmp_path, references=_default_refs(tmp_path), capabilities=SITES)
+    show = "method App\\Http\\GreetController::show"
+    earlier = {**full["reuse"], "queried": [k for k in full["reuse"]["queried"] if k != show]}
+    (tmp_path / "app/Http/GreetController.php").write_text(CONTROLLER + "// edited\n")
+    again = _run(tmp_path, references=_default_refs(tmp_path), previous=earlier, capabilities=SITES,
+                 definitions=_call_sites(tmp_path))
+    assert _asked() == [("GreetController.php", 10)], "the one definition no run answered"
+    assert again["stats"]["changed_set"] == 1 and again["status"] == "complete"
+
+
+def test_call_site_on_new_adds_the_constructor_edge(tmp_path):
+    _write_project(tmp_path)
+    action_symbols = [_sym("GreetAction", 5, 4, 6, 17, 4, 15, [
+        _sym("__construct", 9, 5, 20, 31, 5, 5),
+        _sym("execute", 6, 6, 20, 27, 6, 9),
+        _sym("format", 6, 11, 21, 27, 11, 14),
+    ])]
+    controller_symbols = [_sym("GreetController", 5, 6, 6, 21, 6, 15, [_sym("show", 6, 10, 20, 24, 10, 14)])]
+    full = _run(tmp_path, references=_default_refs(tmp_path), capabilities=SITES,
+                symbols={"GreetAction.php": action_symbols})
+    edited = CONTROLLER.replace("        return $action", "        new GreetAction();\n        return $action")
+    (tmp_path / "app/Http/GreetController.php").write_text(edited)
+    action = (tmp_path / "app/Actions/GreetAction.php").as_uri()
+    sites = {("GreetController.php", 12, 12): [{"uri": action, "range": _rng(4, 6, 17)}]}
+    again = _run(tmp_path, references=_default_refs(tmp_path), previous=full["reuse"], capabilities=SITES,
+                 definitions=sites, symbols={"GreetAction.php": action_symbols,
+                                             "GreetController.php": controller_symbols})
+    made = {(r["kind"], r["to_fqn"], r["line"]) for r in again["references"] if r["file"].endswith("Controller.php")}
+    assert ("class_reference", "App\\Actions\\GreetAction", 13) in made
+    assert ("new", "App\\Actions\\GreetAction", 13) in made
+
+
+def test_call_sites_fall_back_to_name_matching_without_go_to_definition(tmp_path):
+    _write_project(tmp_path)
+    full = _run(tmp_path, references=_default_refs(tmp_path))
+    (tmp_path / "app/Http/GreetController.php").write_text(CONTROLLER + "// edited\n")
+    again = _run(tmp_path, references=_default_refs(tmp_path), previous=full["reuse"],
+                 definitions=_call_sites(tmp_path))
+    assert _sites_asked() == [] and ("GreetAction.php", 6) in _asked()
+    assert _edges(again) == _edges(full)

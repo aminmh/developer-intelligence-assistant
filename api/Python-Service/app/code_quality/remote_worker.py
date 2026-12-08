@@ -505,8 +505,13 @@ def _lsp_definition(record: Any, files: set[str]) -> dict[str, Any] | None:
 
 
 def run_lsp_job(target: dict[str, Any], archive_data: bytes, files: list[str], languages: dict[str, int],
-                revision_id: str, commit_sha: str | None) -> dict[str, Any]:
-    """Index a revision with language servers on the worker; returns a validated symbol export."""
+                revision_id: str, commit_sha: str | None,
+                previous: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Index a revision with language servers on the worker; returns a validated symbol export.
+
+    ``previous`` is the stored per-language reuse state the worker builds on; the state the worker
+    returns is checked like the rest of its output before it is stored (clauses 37c-37d).
+    """
     if not target.get("source_transfer_consent"):
         raise RemoteWorkerError("Explicit consent is required before transferring source to the analyzer worker.")
     source_bundle, line_counts = _filtered_source_bundle(archive_data, files)
@@ -517,6 +522,8 @@ def run_lsp_job(target: dict[str, Any], archive_data: bytes, files: list[str], l
         "files": files, "file_line_counts": line_counts, "languages": languages, "analyzers": ["lsp"],
         "settings": {"sonarqube": {"enabled": False}}, "sonarqube_token": None,
     }
+    if previous:
+        payload["lsp_previous"] = previous
     # The worker's own run limit is 900 s (config/lsps.yml); allow transfer on top.
     result = _request(target, "POST", "/v1/jobs", payload, timeout=960, max_bytes=MAX_LSP_RESPONSE_BYTES)
     if (result.get("job_id") != payload["job_id"] or result.get("revision_id") != revision_id
@@ -546,5 +553,13 @@ def run_lsp_job(target: dict[str, Any], archive_data: bytes, files: list[str], l
     status = overall_status(languages_out)
     if status == "complete" and truncated:
         status = "partial"
+    from lsp.export_store import clean_reuse_state
+
+    reuse = {}
+    raw_reuse = output.get("reuse") if isinstance(output.get("reuse"), dict) else {}
+    for language, state in list(raw_reuse.items())[:8]:
+        clean = clean_reuse_state(state, selected) if language in languages_out else None
+        if clean is not None:
+            reuse[language] = clean
     return {"name": "lsp", "origin": "lsp", "status": status, "languages": languages_out,
-            "definitions": definitions, "references": references, "truncated": truncated}
+            "definitions": definitions, "references": references, "truncated": truncated, "reuse": reuse}

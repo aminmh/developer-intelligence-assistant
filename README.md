@@ -133,6 +133,22 @@ or SCIP indexing did not finish. The model uses it through the read-only `code_i
 report is available from `POST /api/code/impact`. Business-rule impact checks also review rules linked
 to code up to two calls away from the change. Diff and revision comparisons need revisions with a commit.
 
+#### How language-server indexing grows coverage
+A language-server run is limited to 15 minutes per revision (`run_timeout` in `app/config/lsps.yml`), so a
+large project's first revision usually reads `partial`. Each run is stored by its source archive checksum,
+and the next revision of the project builds on it:
+- Usages between files that did not change are kept.
+- In a changed file, each name that matches a project definition is resolved with go-to-definition. This
+  takes seconds for a typical edit.
+- The rest of the run asks about definitions no earlier run covered, so coverage grows with every
+  revision. Coverage reads `complete` once every definition has been asked or carried over.
+
+Slow lookups are asked with a 3-second timeout first and retried with 15 seconds at the end of the run;
+`retry_share` (default 25%) is the part of the run kept for those retries. The API container runs one
+PHP language server; the analyzer worker runs three (`LSP_INDEX_PHP_SERVERS`). Raise it only with the
+container's memory: each server uses about 400 MiB. A stored run is deleted with the last revision that
+shares its source archive.
+
 ### Intent & entity extraction
 Before answering, an LLM extracts structured intent and entities (file, class, method, error code,
 framework) via Instructor + Pydantic (`app/intent.py`), used to filter retrieval and enrich the prompt.
