@@ -1464,3 +1464,67 @@ export default {
     assert interface_of(ui_map, "Panel") == ([("title", True), ("size", False)], ["save", "close"], ["header", "default"], True)
     assert interface_of(ui_map, "Picker") == ([("id", True), ("label", False)], ["picked", "finished", "clicked"], [], True)
     assert interface_of(ui_map, "Plain") == ([("first", False), ("second", False)], ["changed"], [], True)
+
+
+def unused_names(ui_map: dict) -> list[str]:
+    return sorted(component["name"] for component in ui_map["components"] if component.get("unused"))
+
+
+def test_unused_components(tmp_path):
+    angular = build_ui_map(write(tmp_path / "angular", {
+        "package.json": package(**{"@angular/core": "^17.0.0"}),
+        "src/main.ts": "import { platformBrowserDynamic } from '@angular/platform-browser-dynamic';\n"
+                       "import { AppModule } from './app/app.module';\nplatformBrowserDynamic().bootstrapModule(AppModule);\n",
+        "src/app/app.module.ts": """
+import { NgModule } from '@angular/core';
+import { AppComponent } from './app.component';
+import { OrphanComponent } from './orphan.component';
+import { ListComponent } from './list.component';
+import { ConfirmComponent } from './confirm.component';
+@NgModule({ declarations: [AppComponent, OrphanComponent, ListComponent, ConfirmComponent], bootstrap: [AppComponent] })
+export class AppModule {}
+""",
+        "src/app/app.routes.ts": "import { ListComponent } from './list.component';\n"
+                                 "export const routes = [{ path: 'list', component: ListComponent }];\n",
+        "src/app/app.component.ts": "import { Component } from '@angular/core';\n"
+                                    "@Component({ selector: 'app-root', template: '<router-outlet />' })\nexport class AppComponent {}\n",
+        "src/app/list.component.ts": """
+import { Component } from '@angular/core';
+import { ConfirmComponent } from './confirm.component';
+@Component({ selector: 'app-list', template: '<app-row />' })
+export class ListComponent { constructor(private dialog: Dialog) {} remove() { this.dialog.open(ConfirmComponent); } }
+""",
+        "src/app/row.component.ts": "import { Component } from '@angular/core';\n"
+                                    "@Component({ selector: 'app-row', template: '<i></i>' })\nexport class RowComponent {}\n",
+        "src/app/confirm.component.ts": "import { Component } from '@angular/core';\n"
+                                        "@Component({ selector: 'app-confirm', template: '' })\nexport class ConfirmComponent {}\n",
+        "src/app/orphan.component.ts": "import { Component } from '@angular/core';\n"
+                                       "@Component({ selector: 'app-orphan', template: '' })\nexport class OrphanComponent {}\n",
+    }))
+    # Declared in a module, but no route, template or code uses it.
+    assert unused_names(angular) == ["OrphanComponent"] and "unused_note" not in angular
+
+    react = build_ui_map(write(tmp_path / "react", {
+        "package.json": package(react="^18.2.0"),
+        "src/main.tsx": "import { createRoot } from 'react-dom/client';\nimport App from './App';\n"
+                        "createRoot(document.getElementById('root')).render(<App />);\n",
+        "src/App.tsx": "export default function App() { return <main />; }\n",
+        "src/Old.tsx": "export function Old() { return <p />; }\n",
+        "packages/ui/package.json": json.dumps({"name": "@shop/ui", "main": "index.ts"}),
+        "packages/ui/Button.tsx": "export function Button() { return <button />; }\n",
+    }))
+    assert unused_names(react) == ["Old"]                       # a published package's component is used by others
+
+    vue = build_ui_map(write(tmp_path / "vue", {
+        "package.json": package(vue="^3.4.0"),
+        "src/Tabs.vue": "<template><component :is=\"current\" /></template>\n<script setup>\nconst current = 'A';\n</script>\n",
+        "src/Spare.vue": "<template><p /></template>\n",
+    }))
+    assert "src/Tabs.vue" in vue["unused_note"]                 # dynamic components: unused is only a candidate list
+
+    inertia = build_ui_map(write(tmp_path / "inertia", {
+        "package.json": package(vue="^3.4.0", **{"@inertiajs/vue3": "^1.0.0"}),
+        "resources/js/Pages/Home.vue": "<template><p /></template>\n",
+        "resources/js/Components/Unused.vue": "<template><p /></template>\n",
+    }))
+    assert unused_names(inertia) == ["Unused"]                  # Inertia pages are rendered by the back end

@@ -157,6 +157,7 @@ class _File:
         self.units: dict[str, _Unit] = {}
         self.module_refs: set[tuple[str, str | None]] = set()   # statements outside any declaration
         self.default_export: str | None = None                  # `export default Name`
+        self.bootstrap: list[str] = []                          # NgModule `bootstrap: [AppComponent]`
 
 
 class _Unit:
@@ -1011,6 +1012,85 @@ def _unique_reads(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
+_FRAMEWORK_FILES = re.compile(
+    r"(^|/)(app|pages)/(.*/)?(layout|template|loading|error|global-error|not-found|default|page)\.[jt]sx?$"
+    r"|(^|/)pages/_(app|document)\.[jt]sx?$|(^|/)layouts/[^/]+\.vue$|(^|/)(app|error)\.vue$")
+_DYNAMIC_TEMPLATE = re.compile(r"<component\b[^>]*\s(?::is|v-bind:is)\s*=|ngComponentOutlet|<svelte:component\b")
+_DYNAMIC_CALLS = {"resolveComponent", "resolveDynamicComponent", "createComponent"}
+_INERTIA_PAGE = re.compile(r"(^|/)[Pp]ages/")
+
+
+def _mark_unused(components: list[dict[str, Any]], routes: list[dict[str, Any]], facts: dict[str, "_File"],
+                 parsed_blocks: dict[str, list[Parsed]], templates: dict[str, str], resolver: "_Resolver",
+                 defining_files: Any, app_root: Path, meta_framework: str | None, dynamic_inline: set[str],
+                 template_tags: set[str], inertia: bool) -> str | None:
+    """Set `unused` on components nothing reaches; return a note when dynamic loading makes that a candidate list."""
+    used: set[str] = {route.get("component_id") for route in routes} | {route.get("redirect_component_id") for route in routes}
+    used |= {child for component in components for child in component.get("uses") or []}
+    # Code references (decorator metadata excluded), resolved to the (file, exported name) they import.
+    referenced: set[tuple[str, str]] = set()
+    for path, entry in facts.items():
+        roots = {root for root, _member in entry.module_refs}
+        for unit in entry.units.values():
+            roots |= {root for root, _member in unit.refs}
+            for member_refs in (unit.members or {}).values():
+                roots |= {root for root, _member in member_refs}
+        for name in entry.bootstrap:
+            roots.add(name)
+        for local in roots:
+            if local in entry.units:
+                referenced.add((path, local))
+            binding = entry.bindings.get(local)
+            if binding is None:
+                continue
+            target = resolver.resolve(binding[0], path)
+            if target is None:
+                continue
+            if binding[1] == "default":
+                referenced.add((target, "default"))
+            elif binding[1] != "*":
+                for file in defining_files(target, binding[1]) or [target]:
+                    referenced.add((file, binding[1]))
+    published: dict[str, bool | None] = {}                    # directory -> its package is published; None: no package.json
+
+    def in_published_package(file: str) -> bool:
+        """Whether the nearest package.json above ``file`` is a published package (not private, with an entry)."""
+        directory = posixpath.dirname(file)
+        while True:
+            if directory not in published:
+                manifest = app_root / directory / "package.json"
+                data = _read_json(manifest) if manifest.exists() else None
+                published[directory] = None if data is None else (
+                    not data.get("private") and any(key in data for key in ("main", "module", "exports")))
+            if published[directory] is not None:
+                return bool(published[directory])
+            if not directory:
+                return False
+            directory = posixpath.dirname(directory)
+
+    for component in components:
+        entry = facts.get(component["file"])
+        name, file = component["name"], component["file"]
+        reached = (component["id"] in used or (file, name) in referenced
+                   or (component.get("selector") or "") in template_tags     # two components may share a selector
+                   or (inertia and _INERTIA_PAGE.search(file) is not None)    # the back end renders pages by name
+                   or ((file, "default") in referenced and (entry is None or entry.default_export in (None, name)
+                                                           or component["kind"] == "vue"))
+                   or bool(meta_framework and _FRAMEWORK_FILES.search(file))
+                   or in_published_package(file))
+        component["unused"] = not reached
+    dynamic = sorted({path for path, entry in facts.items() if _DYNAMIC_TEMPLATE.search(entry.template or "")}
+                     | {path for path, text_ in templates.items() if _DYNAMIC_TEMPLATE.search(text_)}
+                     | dynamic_inline
+                     | {path for path, blocks in parsed_blocks.items() for parsed in blocks for node in walk(parsed.root)
+                        if node.type == "call_expression" and call_name(node, parsed.source)[1] in _DYNAMIC_CALLS})
+    if dynamic and any(component["unused"] for component in components):
+        shown = ", ".join(dynamic[:5]) + (f" and {len(dynamic) - 5} more" if len(dynamic) > 5 else "")
+        return (f"Components are loaded dynamically in {shown}, so a component marked unused may still be "
+                "loaded there. Treat unused as a list to check, not to delete.")
+    return None
+
+
 def _type_lookup(entry: "_File", facts: dict[str, "_File"], resolver: "_Resolver", defining_files: Any) -> Any:
     """Finds the properties of an interface or type alias by name: in the file, then through its imports
     (type-only imports included)."""
@@ -1303,6 +1383,9 @@ def _scan(parsed: Parsed, facts: _File, framework: str, imports_collected: bool 
                     "template_url": string_value(unwrap(options.get("templateUrl")), parsed.source),
                     "inline_template": string_value(unwrap(options.get("template")), parsed.source) or "",
                     "tags": [], "identifiers": None, **angular_interface(decorated, parsed, options)})
+            elif decorator_name == "NgModule" and options.get("bootstrap") is not None:
+                facts.bootstrap += [text(item, parsed.source) for item in options["bootstrap"].named_children
+                                    if item.type == "identifier"]
             elif decorator_name == "Injectable":
                 injectable = facts.bindings.get("Injectable")
                 facts.stores.append({"name": class_name, "kind": "service", "file": facts.path, "line": parsed.line(decorated),
@@ -1909,6 +1992,8 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
     trace = _FieldTrace(facts, parsed_blocks, resolver, defining_files)
     trace.run(http_calls)
     field_reads, reads_incomplete = trace.reads, trace.incomplete
+    dynamic_inline: set[str] = set()
+    template_tags: set[str] = set()                          # every tag any template uses, for unused components
     reach = _CallReach(facts, resolver, imports, imported_files, defining_files, http_calls,
                        {(c["file"], c["name"]) for c in components}, component_files)
     for component in components:
@@ -1953,6 +2038,9 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
         for markup_text, markup_file, first_line in _templates_of(component, entry, templates, app_root):
             trace.template_reads(component, reached_calls, markup_text, markup_file, first_line)
             component["slots"] += [name for name in slots(markup_text) if name not in component["slots"]]
+            if _DYNAMIC_TEMPLATE.search(markup_text):
+                dynamic_inline.add(markup_file)
+            template_tags.update(_TEMPLATE_TAG.findall(markup_text))
         # Reads in its own file and template, and in the services, hooks and API modules it imports on the way to
         # the request; a shared service's reads do not count for components that never import that service.
         imported_modules = _modules_reached(path, imports, imported_files, component_files)
@@ -2057,6 +2145,8 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
                            "component_id": page[0]["id"] if page else None})
     routes.sort(key=lambda route: (route["path"], route["source_file"], route["line"]))
     _resolve_redirects(routes)
+    unused_note = _mark_unused(components, routes, facts, parsed_blocks, templates, resolver, defining_files, app_root,
+                               app.get("meta_framework"), dynamic_inline, template_tags, bool(app.get("inertia")))
     # Requests the route's resolvers, guards, and data functions make before (or when leaving) its screen.
     traced_hooks: dict[tuple[str, frozenset], tuple[set[int], set[int]]] = {}
     for route in routes:
@@ -2087,4 +2177,5 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
         "version": app.get("version"), "app_root": app["root"], "apps": apps, "files_scanned": len(facts),
         "routes": routes[:MAX_ITEMS], "components": components, "stores": stores, "http_calls": http_calls,
         "models": models, "imports": {path: targets for path, targets in imports.items() if targets}, "notes": notes,
+        **({"unused_note": unused_note} if unused_note else {}),
     }
