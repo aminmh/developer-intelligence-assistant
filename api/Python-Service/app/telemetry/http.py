@@ -105,6 +105,8 @@ async def configure_git_source(project_id: str, request: Request) -> dict:
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     except Exception as exc:
+        import logging
+        logging.getLogger(__name__).exception("Git source configuration failed for project=%s", project_id)
         raise HTTPException(503, "Git source configuration could not be saved.") from exc
 
 

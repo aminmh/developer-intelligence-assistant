@@ -129,9 +129,15 @@ const saveSource = async () => {
     const data = await request(sourceUrl(), { method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ repository: repository.value.trim(), branch: branch.value.trim(), ...(sharedFrom.value && !isSsh.value ? { reuse_credential_from: sharedFrom.value } : {}) }) });
     source.value = data.source;
+    // A token typed to list the branches is the one this repository needs: keep it instead of asking again.
+    let kept = false;
+    if (inspectToken.value && !isSsh.value && !sharedFrom.value) {
+      await request(`${sourceUrl()}/credential`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: inspectToken.value }) });
+      kept = true;
+    }
     const status = await request(`${sourceUrl()}/credential`);
     credentialSaved.value = status.saved === true;
-    message.value = sharedFrom.value ? 'Repository and branch saved, using the token saved for this host.' : 'Repository and branch saved.';
+    message.value = kept ? 'Repository and branch saved. The token is kept in the OS credential store; other projects on this host can reuse it.' : sharedFrom.value ? 'Repository and branch saved, using the token saved for this host.' : 'Repository and branch saved.';
     inspectToken.value = ''; sharedFrom.value = '';
   } catch (cause: any) { error.value = cause?.message || 'Repository settings could not be saved.'; }
   finally { busy.value = false; }
@@ -253,7 +259,7 @@ const synchronize = async () => {
           <button type="button" :disabled="inspecting || busy || !projectId.trim() || !repository.trim()" class="kb-btn" data-variant="primary" @click="fetchRepository"><LoaderCircle v-if="inspecting" class="kb-spin" aria-hidden="true" /><Search v-else aria-hidden="true" />Fetch</button>
         </span>
       </label>
-      <label v-if="!isSsh" class="kb-field">Access token <em>(private HTTPS repositories, optional)</em><input v-model="inspectToken" type="password" autocomplete="new-password" class="kb-input" placeholder="Used once to list branches" /></label>
+      <label v-if="!isSsh" class="kb-field">Access token <em>(private HTTPS repositories, optional)</em><input v-model="inspectToken" type="password" autocomplete="new-password" class="kb-input" placeholder="Used to list branches and kept when you save" /></label>
       <div v-if="!isSsh && sharedTokens.length && !inspectToken" class="kb-rev-note git-shared" data-tone="ok" role="group" aria-label="Token saved for this host">
         <KeyRound aria-hidden="true" />
         <span class="min-w-0">A token is already saved for {{ hostOf(repository.trim()) }} (used by {{ sharedLabel(sharedTokens[0]) }}).</span>
