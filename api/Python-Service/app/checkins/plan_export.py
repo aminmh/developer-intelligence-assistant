@@ -47,7 +47,8 @@ def evidence_line(summary: dict[str, Any] | None) -> str:
     if sentry:
         issues = sentry["issues"]
         text = f"{issues} Sentry issue{'s' if issues != 1 else ''} ({_number(sentry['events'])} events)"
-        parts.append(f"{text}: {sentry['url']}" if sentry.get("url") else text)
+        # A Markdown link; the angle brackets keep a URL with parentheses or brackets in one piece.
+        parts.append(f"[{text}](<{sentry['url']}>)" if sentry.get("url") else text)
     for other in summary.get("others") or []:
         count = other["count"]
         parts.append(f"{count} {other['label']}{'s' if count != 1 else ''}")
@@ -101,10 +102,11 @@ def plan_markdown(view: dict[str, Any], project_id: str) -> str:
 
 
 _BOLD = re.compile(r"\*\*(.+?)\*\*")
+_LINK = re.compile(r"\[([^\]]+)\]\((?:<([^>]+)>|([^)\s]+))\)")
 
 
 def markdown_to_text(markdown: str) -> str:
-    """Plain text: headings underlined, bold marks and table rules dropped, everything else as written."""
+    """Plain text: headings underlined, bold marks and table rules dropped, links as "text: url"."""
     out = []
     for line in markdown.splitlines():
         heading = re.match(r"^(#{1,3}) (.*)$", line)
@@ -123,7 +125,7 @@ def markdown_to_text(markdown: str) -> str:
             cells = [cell.strip() for cell in line.strip("|").split("|")]
             out.append("  ".join(cells))
             continue
-        out.append(_BOLD.sub(r"\1", line))
+        out.append(_LINK.sub(lambda m: f"{m.group(1)}: {m.group(2) or m.group(3)}", _BOLD.sub(r"\1", line)))
     return "\n".join(out).rstrip() + "\n"
 
 

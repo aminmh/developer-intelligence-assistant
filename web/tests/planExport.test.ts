@@ -16,7 +16,7 @@ const MARKDOWN = `# Improvement plan: pizza
 1. Reproduce
 2. Fix
 
-**Evidence:** 2 Sentry issues (1,200 events): https://acme.sentry.io/issues/?query=issue.id%3A%5B1%2C2%5D. 0 of 2 resolved.
+**Evidence:** [2 Sentry issues (1,200 events)](<https://acme.sentry.io/issues/?query=issue.id%3A%5B1%2C2%5D>). 0 of 2 resolved.
 
 | Metric | Baseline | Now |
 | --- | --- | --- |
@@ -45,4 +45,17 @@ test('the pdf is a real PDF file', async () => {
 
 test('event counts are compact', () => {
   assert.deepEqual([compact(140), compact(1_250), compact(14_200), compact(140_250), compact(1_250_000)], ['140', '1.3k', '14k', '140k', '1.3M']);
+});
+
+test('markdown links become their text with the link kept for the pdf', () => {
+  const evidence = markdownBlocks(MARKDOWN).find((block) => block.kind === 'p' && block.label === 'Evidence:');
+  assert.deepEqual(evidence, { kind: 'p', label: 'Evidence:', text: '2 Sentry issues (1,200 events). 0 of 2 resolved.',
+    links: [{ text: '2 Sentry issues (1,200 events)', url: 'https://acme.sentry.io/issues/?query=issue.id%3A%5B1%2C2%5D' }] });
+  const [plain] = markdownBlocks('- [x](<javascript:alert(1)>) stays text');
+  assert.deepEqual(plain, { kind: 'li', marker: '•', text: 'x stays text' });  // only http(s) links are kept
+});
+
+test('the pdf carries the link as a clickable annotation', async () => {
+  const pdf = Buffer.from(await (await markdownPdf(MARKDOWN)).arrayBuffer()).toString('latin1');
+  assert.match(pdf, /\/URI \(https:\/\/acme\.sentry\.io\/issues\/\?query=issue\.id%3A%5B1%2C2%5D\)/);
 });

@@ -21,13 +21,26 @@ export function otherEvidence(summary?: EvidenceSummary) {
   return (summary?.others ?? []).map((other) => `${other.count} ${other.label}${other.count === 1 ? '' : 's'}`).join(', ');
 }
 
+export type Link = { text: string; url: string };
 export type Block =
-  | { kind: 'h1' | 'h2' | 'h3' | 'p'; text: string; label?: string }
-  | { kind: 'li'; text: string; marker: string }
+  | { kind: 'h1' | 'h2' | 'h3' | 'p'; text: string; label?: string; links?: Link[] }
+  | { kind: 'li'; text: string; marker: string; links?: Link[] }
   | { kind: 'row'; cells: string[] };
 
 const BOLD_LABEL = /^\*\*(.+?)\*\*\s*(.*)$/;
+const LINK = /\[([^\]]+)\]\((?:<([^>]+)>|([^)\s]+))\)/g;
 const stripBold = (text: string) => text.replace(/\*\*(.+?)\*\*/g, '$1');
+
+/** Bold marks dropped and Markdown links reduced to their text, with each link kept beside it. */
+function inline(text: string): { text: string; links?: Link[] } {
+  const links: Link[] = [];
+  const plain = stripBold(text).replace(LINK, (_match, label: string, bracketed?: string, bare?: string) => {
+    const url = bracketed ?? bare ?? '';
+    if (/^https?:\/\//.test(url)) links.push({ text: label, url });
+    return label;
+  });
+  return links.length ? { text: plain, links } : { text: plain };
+}
 
 export function markdownBlocks(markdown: string): Block[] {
   const blocks: Block[] = [];
@@ -39,10 +52,10 @@ export function markdownBlocks(markdown: string): Block[] {
     if (/^\|\s*-/.test(line)) continue;
     if (line.startsWith('|')) { blocks.push({ kind: 'row', cells: line.replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim()) }); continue; }
     const item = /^(-|\d+\.) (.*)$/.exec(line);
-    if (item) { blocks.push({ kind: 'li', marker: item[1] === '-' ? '•' : item[1], text: stripBold(item[2]) }); continue; }
+    if (item) { blocks.push({ kind: 'li', marker: item[1] === '-' ? '•' : item[1], ...inline(item[2]) }); continue; }
     const labelled = BOLD_LABEL.exec(line);
-    if (labelled && !labelled[2].includes('**')) { blocks.push({ kind: 'p', label: labelled[1], text: labelled[2] }); continue; }
-    blocks.push({ kind: 'p', text: stripBold(line) });
+    if (labelled && !labelled[2].includes('**')) { blocks.push({ kind: 'p', label: labelled[1], ...inline(labelled[2]) }); continue; }
+    blocks.push({ kind: 'p', ...inline(line) });
   }
   return blocks;
 }
@@ -70,18 +83,28 @@ export async function markdownPdf(markdown: string): Promise<Blob> {
   const bottom = doc.internal.pageSize.getHeight() - PAGE.margin;
   let y = PAGE.margin;
   const room = (height: number) => { if (y + height > bottom) { doc.addPage(); y = PAGE.margin; } };
-  /** One line at (x, y), with any URL in it made clickable; moves y down one line. */
-  const line = (text: string, x: number, size: number) => {
+  /** One line at (x, y); link text on it is drawn blue and clickable. Moves y down one line. */
+  const line = (text: string, x: number, size: number, links: Link[] = []) => {
     room(size * PAGE.line);
-    doc.text(text, x, y + size);
-    const url = /https?:\/\/\S+/.exec(text);
-    if (url) {
-      const start = doc.getTextWidth(text.slice(0, url.index));
-      doc.link(x + start, y, doc.getTextWidth(url[0]), size * PAGE.line, { url: url[0].replace(/[.,;]$/, '') });
+    const link = links.find((candidate) => text.includes(candidate.text));
+    if (!link) {
+      doc.text(text, x, y + size);
+    } else {
+      const at = text.indexOf(link.text);
+      const before = text.slice(0, at);
+      const start = x + doc.getTextWidth(before);
+      const linkWidth = doc.getTextWidth(link.text);
+      if (before) doc.text(before, x, y + size);
+      doc.setTextColor(37, 99, 235);
+      doc.text(link.text, start, y + size);
+      doc.setTextColor(0, 0, 0);
+      const after = text.slice(at + link.text.length);
+      if (after) doc.text(after, start + linkWidth, y + size);
+      doc.link(start, y, linkWidth, size * PAGE.line, { url: link.url });
     }
     y += size * PAGE.line;
   };
-  const write = (lines: string[], x: number, size: number) => { for (const text of lines) line(text, x, size); };
+  const write = (lines: string[], x: number, size: number, links?: Link[]) => { for (const text of lines) line(text, x, size, links); };
   for (const block of markdownBlocks(markdown)) {
     if (block.kind === 'row') {
       doc.setFont('helvetica', 'normal').setFontSize(SIZES.row);
@@ -103,7 +126,7 @@ export async function markdownPdf(markdown: string): Promise<Blob> {
       doc.setFont('helvetica', 'normal');
       room(size * PAGE.line);
       doc.text(block.marker, PAGE.margin + 4, y + size);
-      write(doc.splitTextToSize(block.text, width - 22), PAGE.margin + 22, size);
+      write(doc.splitTextToSize(block.text, width - 22), PAGE.margin + 22, size, block.links);
       continue;
     }
     if (block.label) {
@@ -113,13 +136,13 @@ export async function markdownPdf(markdown: string): Promise<Blob> {
       doc.text(block.label, PAGE.margin, y + size);
       doc.setFont('helvetica', 'normal');
       const lines: string[] = doc.splitTextToSize(block.text, width - labelWidth);
-      line(lines[0] ?? '', PAGE.margin + labelWidth, size);
-      if (lines.length > 1) write(doc.splitTextToSize(lines.slice(1).join(' '), width), PAGE.margin, size);
+      line(lines[0] ?? '', PAGE.margin + labelWidth, size, block.links);
+      if (lines.length > 1) write(doc.splitTextToSize(lines.slice(1).join(' '), width), PAGE.margin, size, block.links);
       y += 3;
       continue;
     }
     doc.setFont('helvetica', 'normal');
-    write(doc.splitTextToSize(block.text, width), PAGE.margin, size);
+    write(doc.splitTextToSize(block.text, width), PAGE.margin, size, block.links);
     y += 3;
   }
   return doc.output('blob');

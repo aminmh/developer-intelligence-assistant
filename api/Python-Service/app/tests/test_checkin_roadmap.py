@@ -55,7 +55,8 @@ def test_the_evidence_summary_counts_per_source_and_totals_sentry_events():
                                  "https://acme.sentry.io/issues/?query=issue.id%3A%5B1%2C2%2C3%5D&statsPeriod=90d"}
     assert [(o["source"], o["count"], o["closed"]) for o in summary["others"]] == [("checkins", 1, 0),
                                                                                  ("code_quality", 2, 1)]
-    assert evidence_line(summary).startswith("3 Sentry issues (112 events): https://acme.sentry.io/issues/?query=")
+    assert evidence_line(summary).startswith(
+        "[3 Sentry issues (112 events)](<https://acme.sentry.io/issues/?query=issue.id%3A%5B1%2C2%2C3%5D&statsPeriod=90d>)")
     assert evidence_line(summary).endswith("1 check-in; 2 code-quality findings. 2 of 6 resolved.")
 
 
@@ -85,7 +86,7 @@ def test_the_markdown_reads_top_down_by_band_with_one_evidence_line():
     assert markdown.startswith("# Improvement plan: pizza\n")
     assert "## P0 · Do first\n\n### 1. Fix the crash\n\n**Why:** Hits checkout.\n\n**Steps:**\n\n1. Reproduce\n2. Fix" in markdown
     assert "**Done when:** No crash" in markdown
-    assert "**Evidence:** 1 Sentry issue (1,200 events): https://acme.sentry.io/issues/1/. 0 of 1 resolved." in markdown
+    assert "**Evidence:** [1 Sentry issue (1,200 events)](<https://acme.sentry.io/issues/1/>). 0 of 1 resolved." in markdown
     assert "**Owner:** dev-1" in markdown and "Tidy" not in markdown  # dropped tasks are left out
     assert "Errors / at checkout." in markdown  # a pipe would break the table layout
     assert "**Issue types:**\n\n- Doctrine\n" in markdown and "## Risks\n\n- Freeze" in markdown
@@ -97,6 +98,7 @@ def test_plain_text_drops_markdown_marks():
     assert text.startswith("IMPROVEMENT PLAN: PIZZA\n=======================")
     assert "P0 · Do first\n-------------" in text and "**" not in text and "| --- |" not in text
     assert "Active check-ins  6  2" in text
+    assert "Evidence: 1 Sentry issue (1,200 events): https://acme.sentry.io/issues/1/. 0 of 1 resolved." in text
 
 
 # ---- the roadmap -------------------------------------------------------------------------------------------------------
