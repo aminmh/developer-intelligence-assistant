@@ -145,6 +145,10 @@ class Stub:
                     "findings": [{"severity": "error", "code": "unknown_operation", "message": f"m{i}", "operation": None,
                                   "location": {"file": "src/api.ts", "line": i}, "evidence": {"x": 1}} for i in range(25)],
                     "notes": []}, 200
+        if path == f"{shop}/components/impact":
+            return {"source": "ui_map", "component": {"id": "b#OrderRow", "name": "OrderRow", "file": "src/OrderRow.vue"},
+                    "screens": ["/"], "requests": [{"request": "GET /api/orders/{id}", "file": "src/api.ts", "line": 4}],
+                    "operations": [{"operation": "GET /orders/{id}", "contract": "Shop", "requests": ["GET /api/orders/{id}"]}]}, 200
         if path == f"{shop}/existing":
             return {"revision_id": "rev_web", "query_words": ["detail", "order"], "matches_total": 30,
                     "matches": [{"kind": "component", "name": f"C{i}", "file": f"src/C{i}.vue", "line": 1, "score": 30 - i,
@@ -209,7 +213,8 @@ class McpServerTest(unittest.TestCase):
         names = [t["name"] for t in dia_mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
                                                    lambda: self.client)["result"]["tools"]]
         self.assertEqual(names, ["validate_changes", "get_impact", "submit_test_results", "get_verification",
-                                 "get_quality_report", "get_release_gate", "find_existing_implementation", "get_ui_map",
+                                 "get_quality_report", "get_release_gate", "get_component_impact",
+                                 "find_existing_implementation", "get_ui_map",
                                  "get_component", "list_api_operations", "get_api_operation", "check_api_contract",
                                  "get_api_consumers", "generate_api_client"])
         self.assertIn("get_api_consumers", init["result"]["instructions"])
@@ -385,6 +390,17 @@ class RouteRequestsTest(unittest.TestCase):
         self.assertEqual([(row["request"], row.get("through_imports", False)) for row in route["route_requests"]],
                          [("GET /api/orders", False), ("DELETE /api/orders/{id}", True)])
         self.assertNotIn("route_requests", dia_mcp.shape_ui_map(UI_MAP)["routes"][0])   # a map before version 12
+
+
+class ComponentImpactTest(unittest.TestCase):
+    setUp, call, data = McpServerTest.setUp, McpServerTest.call, McpServerTest.data
+
+    def test_component_impact_names_its_source(self):
+        impact = self.data("get_component_impact", {"component": "OrderRow"})
+        self.assertEqual(self.stub.requests[-1]["query"], {"component": "OrderRow"})
+        self.assertEqual((impact["screens"], impact["operations"][0]["operation"]), (["/"], "GET /orders/{id}"))
+        self.assertIn("cached UI map", impact["note"])
+        self.assertTrue(self.call("get_component_impact", {"project": "shop", "component": ""})["isError"])
 
 
 class ExistingImplementationTest(unittest.TestCase):

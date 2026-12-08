@@ -271,3 +271,36 @@ def test_routes_need_the_internal_secret_and_map_errors(service, monkeypatch):
     assert consumers.status_code == 200 and consumers.json()["consumers"][0]["components"][0]["name"] == "OrderRow"
     assert client.get("/contracts/projects/nobody/consumers", params={"method": "GET", "path": "/x"}).status_code == 400
     assert client.get("/contracts/projects/../consumers", params={"method": "GET", "path": "/x"}).status_code in (400, 404)
+
+
+class ImpactGraph:
+    """Answers the component impact read, or nothing when ``rows`` is None (Neo4j down)."""
+
+    def __init__(self, rows):
+        self.rows, self.params = rows, None
+
+    def ui_query(self, cypher, params):
+        self.params = params
+        return self.rows
+
+
+def test_component_impact(service):
+    source = service.store.create_source("backend", "upload", "Shop", {})
+    service.ingest_upload(source["source_id"], json.dumps(document()).encode())
+    service.store.attach(source["source_id"], "web", "consumer")
+    loader = maps({"web": UI_MAP})
+
+    fallback = service.component_impact("web", "OrderRow", ui_map_loader=loader, graph=ImpactGraph(None))
+    assert fallback["source"] == "ui_map" and fallback["component"]["id"] == "b#OrderRow"
+    assert fallback["screens"] == ["/"]                                              # OrderRow -> OrdersPage -> Shell
+    assert [r["request"] for r in fallback["requests"]] == ["GET /api/orders/{id}"]
+    assert fallback["operations"] == [{"operation": "GET /orders/{orderId}", "contract": "Shop", "requests": ["GET /api/orders/{id}"]}]
+
+    graph = ImpactGraph([{"screens": ["/", "/orders"], "requests": [
+        {"id": "ui:web:rev_web|q|1", "method": "GET", "url": "/api/orders/{id}", "traced": True}]}])
+    answered = service.component_impact("web", "src/OrderRow.vue", ui_map_loader=loader, graph=graph)
+    assert answered["source"] == "graph" and answered["screens"] == ["/", "/orders"]
+    assert graph.params["id"] == "ui:web:rev_web|c|b#OrderRow"
+    assert answered["operations"][0]["operation"] == "GET /orders/{orderId}"
+    with pytest.raises(ContractNotFound):
+        service.component_impact("web", "Nope", ui_map_loader=loader, graph=graph)

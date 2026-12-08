@@ -337,6 +337,17 @@ def _knowledge(name: str, args: dict[str, Any], client: Client, project: str) ->
                                 "Ask the user to run one in Developer Assistant.") from exc
             raise
         return {"project": project, **shape_quality_report(report)}
+    if name == "get_component_impact":
+        component = str(args.get("component") or "").strip()
+        if not component:
+            raise ToolError("Name the component by its name, file or id.")
+        impact = client.request("GET", f"{base_path}/components/impact" + _query(component=component[:300]), timeout=90)
+        return {"project": project, **{key: impact.get(key) for key in ("source", "component", "screens")},
+                "screens": (impact.get("screens") or [])[:MAX_ROUTES],
+                "requests": (impact.get("requests") or [])[:MAX_CALLS],
+                "operations": (impact.get("operations") or [])[:MAX_MATCHES],
+                "note": ("From the code graph." if impact.get("source") == "graph" else
+                         "From the cached UI map: the code graph had no answer for this revision.")}
     if name == "find_existing_implementation":
         description = str(args.get("description") or "").strip()
         if not description:
@@ -549,6 +560,12 @@ KNOWLEDGE_TOOLS: list[dict[str, Any]] = [
          "project": PROJECT, "environment": {"type": "string", "description": "Such as production or staging."},
          "candidate": {"type": "string", "description": "A full commit SHA."},
          "branch": {"type": "string", "description": "A branch name, instead of 'candidate'."}}}},
+    {"name": "get_component_impact",
+     "description": ("What changing one front-end component reaches: the screens that render it (through the components "
+                     "that embed it, or the routes it wraps as a layout), the requests it makes, and the API operations "
+                     "they call. Read it before changing a shared component."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["component"], "properties": {
+         "project": PROJECT, "component": {"type": "string", "description": "A component name, file or id."}}}},
     {"name": "find_existing_implementation",
      "description": ("Before building a feature: the existing routes, components, stores, requests and API operations "
                      "that match its description, ranked, each with the words it matched. Reuse or extend what exists "

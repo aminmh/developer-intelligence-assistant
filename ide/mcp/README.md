@@ -52,6 +52,7 @@ Every tool takes an optional `project`; without it, the project is matched from 
 | `get_quality_report` | The newest code quality assessment (or one by `report` id): each category's score and reason, and the 20 most severe findings with file and line. Read-only; running an assessment is the user's action. |
 | `get_release_gate` | Whether a commit (`candidate`) or `branch` may replace what runs in an `environment`: the outcome, its reason, the `blocking` findings and those that `needs_acceptance`. An agent cannot accept findings. |
 | `find_existing_implementation` | Before building a feature: the routes, components, stores, requests and API operations matching its `description`, ranked, each with the words it `matched`. |
+| `get_component_impact` | What changing one `component` (name, file or id) reaches: its screens, through embedding components and the routes it wraps as a layout, its requests and their API operations. `source` says whether the code graph or the cached UI map answered. |
 
 ### Change verification
 

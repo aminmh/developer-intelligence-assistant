@@ -303,6 +303,17 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     return res.status(response.status).json(data);
   }));
 
+  // What changing one front-end component reaches: screens, requests and API operations.
+  app.get('/api/ide/projects/:projectId/components/impact', guard('Component impact is unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const component = typeof req.query.component === 'string' ? req.query.component.trim() : '';
+    if (!component || component.length > 300) return res.status(400).json({ detail: 'Name the component by its name, file or id.' });
+    const { response, data } = await python(
+      `/contracts/projects/${encodeURIComponent(projectId)}/component-impact?${new URLSearchParams({ component })}`, {}, 90_000);
+    return res.status(response.status).json(data);
+  }));
+
   // How a project's code agrees with a contract it consumes (requests and models) or provides (routes).
   app.get('/api/ide/projects/:projectId/contracts/attachments/:attachmentId/conformance', guard('The contract check is unavailable.', async (req, res) => {
     const projectId = project(req, res);
