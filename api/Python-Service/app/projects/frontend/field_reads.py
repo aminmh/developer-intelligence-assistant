@@ -241,6 +241,7 @@ class FieldFlow:
         if left is None:
             return
         if left.type == "identifier":
+            self.assigned(text(left, self.source), (path, wrapper))     # a component variable a template may read
             self._bind(left, path, wrapper, assignment, depth)
         elif left.type == "member_expression" and field(left, "object") is not None \
                 and field(left, "object").type == "this":
@@ -566,9 +567,11 @@ def template_reads(markup: str, name: str, state: State, record: Callable[[Path,
         if reached:
             record(reached[:MAX_SEGMENTS], match.start())
     loop = rf"(?:let\s+([A-Za-z_$][\w$]*)\s+of|\(?\s*([A-Za-z_$][\w$]*)\s*(?:,\s*[A-Za-z_$][\w$]*\s*)*\)?\s+(?:in|of))\s+{escaped}(?![\w$]){_CHAIN}"
-    for match in re.finditer(loop, markup):
-        alias = match.group(1) or match.group(2)
-        segments = ["[]" if part is None else part for part in (m.group(1) for m in _SEGMENT.finditer(match.group(3)))]
+    each = rf"\{{#each\s+{escaped}(?![\w$]){_CHAIN}\s+as\s+([A-Za-z_$][\w$]*)"     # Svelte `{#each items as item}`
+    loops = [(m.group(1) or m.group(2), m.group(3)) for m in re.finditer(loop, markup)]
+    loops += [(m.group(2), m.group(1)) for m in re.finditer(each, markup)]
+    for alias, chain in loops:
+        segments = ["[]" if part is None else part for part in (m.group(1) for m in _SEGMENT.finditer(chain))]
         base = _apply(path, wrapper, segments)
         if alias and alias != name and base is not None:
             template_reads(markup, alias, (_element(base), None), record, depth + 1)

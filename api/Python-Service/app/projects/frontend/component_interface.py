@@ -282,3 +282,58 @@ def vue_interface(blocks: list[Parsed], template: str, lookup: Any) -> dict[str,
 def _walk(node: Any):
     from projects.frontend.parsing import walk
     return walk(node)
+
+
+def svelte_interface(blocks: list[Parsed], lookup: Any) -> dict[str, Any]:
+    """Props and events of a Svelte component: `export let`, `$props()` destructuring, and `dispatch('name')`."""
+    names: list[tuple[str, bool]] = []
+    outputs: list[str] = []
+    complete = True
+    for parsed in blocks:
+        source = parsed.source
+        for node in _walk(parsed.root):
+            if node.type == "export_statement":
+                declaration = field(node, "declaration")
+                if declaration is not None and declaration.type in ("lexical_declaration", "variable_declaration") \
+                        and text(declaration, source).startswith("let"):
+                    for declarator in declaration.named_children:
+                        if declarator.type == "variable_declarator" and field(declarator, "name") is not None:
+                            names.append((text(field(declarator, "name"), source), field(declarator, "value") is None))
+            elif node.type == "variable_declarator":
+                value = unwrap(field(node, "value"))
+                if value is None or value.type != "call_expression" or call_name(value, source)[1] != "$props":
+                    continue
+                pattern = field(node, "name")
+                type_node = field(node, "type") or next((c for c in value.children if c.type == "type_arguments"), None)
+                typed = _type_properties(type_node, source, lookup) if type_node is not None else None
+                defaults, rest = set(), False
+                keys: list[str] = []
+                for item in pattern.named_children if pattern is not None and pattern.type == "object_pattern" else ():
+                    if item.type == "shorthand_property_identifier_pattern":
+                        keys.append(text(item, source))
+                    elif item.type == "object_assignment_pattern" and field(item, "left") is not None:
+                        keys.append(text(field(item, "left"), source))
+                        defaults.add(keys[-1])
+                    elif item.type == "pair_pattern" and field(item, "key") is not None:
+                        keys.append(text(field(item, "key"), source))
+                    elif item.type == "rest_pattern":
+                        rest = True
+                if pattern is None or pattern.type != "object_pattern" or rest:
+                    complete = False
+                listed = {name for name, _required in names}
+                for name, optional in typed or []:
+                    if name not in listed:
+                        names.append((name, not optional and name not in defaults))
+                        listed.add(name)
+                for key in keys:
+                    if key not in listed:
+                        names.append((key, False))                 # untyped: whether it is required is unknown
+                        listed.add(key)
+            elif node.type == "call_expression" and call_name(node, source)[1] == "dispatch":
+                arguments = call_arguments(node)
+                event = string_value(arguments[0], source) if arguments else None
+                if event and event not in outputs:
+                    outputs.append(event)
+    shaped = _split(names, complete)
+    shaped["outputs"] = [*outputs, *(name for name in shaped["outputs"] if name not in outputs)]
+    return shaped

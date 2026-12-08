@@ -21,7 +21,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from projects.frontend.component_interface import angular_interface, react_interface, slots, vue_interface
+from projects.frontend.component_interface import angular_interface, react_interface, slots, svelte_interface, vue_interface
 from projects.frontend.field_reads import (
     FieldFlow, function_key, path_text, response_type, template_reads, type_shape, wrapper_of,
 )
@@ -30,7 +30,7 @@ from projects.frontend.parsing import (
     parse_file, string_value, text, unwrap, url_parts, walk,
 )
 
-EXTRACTOR_VERSION = 14
+EXTRACTOR_VERSION = 15
 MAX_FILES = 5000
 MAX_FILE_BYTES = 1_000_000
 MAX_ITEMS = 5000
@@ -39,7 +39,7 @@ _REACH_DEPTH = 6
 SKIP_DIRS = {".git", "node_modules", "vendor", "dist", "build", "coverage", ".next", ".nuxt", ".output", ".angular",
              ".cache", "tmp", "temp", "out", "storybook-static", "__tests__", "__mocks__", "e2e", "cypress"}
 _SKIP_FILE = re.compile(r"\.(spec|test|stories|d)\.[cm]?[jt]sx?$|\.config\.[cm]?[jt]s$")
-_SOURCE_SUFFIXES = (*GRAMMARS, ".vue")
+_SOURCE_SUFFIXES = (*GRAMMARS, ".vue", ".svelte")
 _RESOLVE_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".vue", ".mjs", ".mts")
 
 HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
@@ -70,7 +70,9 @@ _STORE_CLASSES = {("@tanstack/react-query", "QueryClient"): "query-client", ("@t
 _ROUTE_HOOKS = ("resolve", "canActivate", "canActivateChild", "canMatch", "canLoad", "canDeactivate", "loader", "action",
                 "beforeEnter")
 _TEMPLATE_TAG = re.compile(r"<([A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*)[\s/>]")
-_FRAMEWORK_PACKAGES = (("angular", "@angular/core"), ("vue", "nuxt"), ("vue", "vue"), ("react", "next"), ("react", "react"))
+_FRAMEWORK_PACKAGES = (("angular", "@angular/core"), ("vue", "nuxt"), ("vue", "vue"), ("react", "next"), ("react", "react"),
+                       ("svelte", "@sveltejs/kit"), ("svelte", "svelte"))
+_META_FRAMEWORKS = {"nuxt": "nuxt", "next": "next", "@sveltejs/kit": "sveltekit"}
 
 
 def _pascal(tag: str) -> str:
@@ -108,8 +110,8 @@ def detect_framework(package_dir: Path) -> dict[str, Any] | None:
                     **(data.get("peerDependencies") or {})} if data else {}
     for framework, package in _FRAMEWORK_PACKAGES:
         if package in dependencies:
-            core = {"angular": "@angular/core", "vue": "vue", "react": "react"}[framework]
-            return {"framework": framework, "meta_framework": package if package in ("nuxt", "next") else None,
+            core = {"angular": "@angular/core", "vue": "vue", "react": "react", "svelte": "svelte"}[framework]
+            return {"framework": framework, "meta_framework": _META_FRAMEWORKS.get(package),
                     "version": str(dependencies.get(core) or dependencies[package])[:40],
                     "inertia": any(name.startswith("@inertiajs/") for name in dependencies)}
     return None
@@ -1224,7 +1226,7 @@ def _templates_of(component: dict[str, Any], entry: "_File", templates: dict[str
                   app_root: Path) -> list[tuple[str, str, int]]:
     """(markup, file, line of its first character) for each template of a component."""
     found: list[tuple[str, str, int]] = []
-    inline = component.get("inline_template") or (entry.template if component["kind"] == "vue" else "")
+    inline = component.get("inline_template") or (entry.template if component["kind"] in ("vue", "svelte") else "")
     if inline:
         try:
             source = (app_root / component["file"]).read_text(encoding="utf-8", errors="replace")
@@ -1514,13 +1516,20 @@ def _scan(parsed: Parsed, facts: _File, framework: str, imports_collected: bool 
 
 
 def _file_routes(files: list[str], app: dict[str, Any]) -> list[dict[str, Any]]:
-    """File-based routes of Next.js (pages/ and app/) and Nuxt (pages/)."""
+    """File-based routes of Next.js (pages/ and app/), Nuxt (pages/) and SvelteKit (routes/**/+page.svelte)."""
     routes = []
     for path in files:
-        match = re.match(r"^(?:src/)?(pages|app)/(.+)\.(vue|tsx|jsx|ts|js)$", path)
-        if not match:
-            continue
-        folder, rest, suffix = match.groups()
+        if app["meta_framework"] == "sveltekit":
+            match = re.match(r"^(?:src/)?routes/(?:(.+)/)?\+page\.svelte$", path)
+            if not match:
+                continue
+            # The same shape as a Next.js app route, `<folders>/page`, so the segment rules below apply.
+            folder, rest, suffix = "app", ((match.group(1) or "") + "/page").lstrip("/"), "svelte"
+        else:
+            match = re.match(r"^(?:src/)?(pages|app)/(.+)\.(vue|tsx|jsx|ts|js)$", path)
+            if not match:
+                continue
+            folder, rest, suffix = match.groups()
         if app["meta_framework"] == "nuxt":
             if folder != "pages" or suffix != "vue":
                 continue
@@ -1662,6 +1671,17 @@ def _list_files(app_root: Path) -> tuple[list[str], bool]:
                 break
             files.append((Path(directory) / name).relative_to(app_root).as_posix())
     return files, truncated
+
+
+def _svelte_component_name(path: str) -> str:
+    """`Card.svelte` -> `Card`; SvelteKit `routes/orders/[id]/+page.svelte` -> `OrdersIdPage`."""
+    stem = Path(path).stem
+    if not stem.startswith("+"):
+        return _vue_component_name(path)
+    parts = Path(path).parts
+    folders = parts[parts.index("routes") + 1:-1] if "routes" in parts else parts[:-1]
+    words = [re.sub(r"[^A-Za-z0-9]", "", folder) for folder in folders if not folder.startswith("(")]
+    return "".join(word[:1].upper() + word[1:] for word in words if word) + stem[1:].capitalize()
 
 
 def _vue_component_name(path: str) -> str:
@@ -2003,6 +2023,9 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
             _scan(parsed, entry, framework, imports_collected=True)
         if path.endswith(".vue"):
             entry.components.append({"name": _vue_component_name(path), "kind": "vue", "file": path, "line": 1, "tags": []})
+        elif path.endswith(".svelte"):
+            entry.components.append({"name": _svelte_component_name(path), "kind": "svelte", "file": path, "line": 1,
+                                     "tags": []})
     imports: dict[str, list[str]] = {}
     imported_names: dict[str, dict[str, set[str]]] = {}
     for path, entry in facts.items():
@@ -2104,8 +2127,10 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
         used: list[str] = []
         if component["kind"] == "react":
             used = [found["id"] for tag in component["tags"] if (found := pick(tag, path))]
-        elif component["kind"] == "vue":
+        elif component["kind"] in ("vue", "svelte"):
             tags = {_pascal(tag) for tag in _TEMPLATE_TAG.findall(entry.template)}
+            if component["kind"] == "svelte":
+                tags = {tag for tag in tags if tag[:1].isupper()}
             used = [found["id"] for tag in sorted(tags) if (found := pick(tag, path))]
         else:
             markup = component.get("inline_template") or ""
@@ -2132,6 +2157,8 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
             component.update(react_interface(component.pop("_function"), component.pop("_parsed"), lookup))
         elif component["kind"] == "vue":
             component.update(vue_interface(parsed_blocks.get(path, []), entry.template, lookup))
+        elif component["kind"] == "svelte":
+            component.update(svelte_interface(parsed_blocks.get(path, []), lookup))
         component.setdefault("inputs", [])
         component.setdefault("outputs", [])
         component.setdefault("inputs_complete", True)

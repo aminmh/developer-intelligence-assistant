@@ -1607,3 +1607,49 @@ export default function App() {
     }))
     # The root embeds the frame that holds the outlet: the frame wraps every route.
     assert layouts_of(rooted) == {"FrameComponent": ["/home"]}
+
+
+SVELTEKIT = {
+    "package.json": package(svelte="^5.0.0", **{"@sveltejs/kit": "^2.0.0"}),
+    "src/routes/+layout.svelte": "<script>\n  let { children } = $props();\n</script>\n<nav />\n{@render children()}\n<slot />\n",
+    "src/routes/+page.svelte": "<script>\n  import Card from '$lib/Card.svelte';\n</script>\n<Card title=\"Home\" />\n",
+    "src/routes/orders/[id]/+page.svelte": """<script lang="ts">
+  import { onMount } from 'svelte';
+  let order = $state(null);
+  onMount(async () => { order = await (await fetch('/api/orders/1')).json(); });
+</script>
+{#if order}
+  <h1>{order.number}</h1>
+  {#each order.lines as line}<p>{line.sku}</p>{/each}
+{/if}
+""",
+    "src/routes/(shop)/cart/+page.svelte": "<p>cart</p>\n",
+    "src/lib/Card.svelte": """<script>
+  import { createEventDispatcher } from 'svelte';
+  export let title;
+  export let tone = 'light';
+  const dispatch = createEventDispatcher();
+  function pick() { dispatch('picked', title); }
+</script>
+<div on:click={pick}><slot name="footer" /></div>
+""",
+    "src/lib/Badge.svelte": "<script lang=\"ts\">\n  let { count, label = '' }: { count: number; label?: string } = $props();\n</script>\n<b>{count}</b>\n",
+    "src/lib/Broken.svelte": "<script>\n  let = = ;\n</script>\n<p>\n",
+}
+
+
+def test_svelte_and_sveltekit_ui_map(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, SVELTEKIT))
+    assert ui_map["framework"] == "svelte" and ui_map["meta_framework"] == "sveltekit"
+    routes = {route["path"]: route for route in ui_map["routes"]}
+    assert sorted(routes) == ["/", "/cart", "/orders/:id"]
+    names = {c["id"]: c["name"] for c in ui_map["components"]}
+    home = next(c for c in ui_map["components"] if c["id"] == routes["/"]["component_id"])
+    assert [names[i] for i in home["uses"]] == ["Card"]
+    layout = next(c for c in ui_map["components"] if c["file"] == "src/routes/+layout.svelte")
+    assert layout["layout"] and sorted(layout["layout_of"]) == ["/", "/cart", "/orders/:id"]
+    assert interface_of(ui_map, "Card") == ([("title", True), ("tone", False)], ["picked"], ["footer"], True)
+    assert interface_of(ui_map, "Badge") == ([("count", True), ("label", False)], [], [], True)
+    detail = next(c for c in ui_map["components"] if c["id"] == routes["/orders/:id"]["component_id"])
+    assert sorted({r["path"] for r in detail["field_reads"]}) == ["lines", "lines[].sku", "number"]
+    assert any(c["file"] == "src/lib/Broken.svelte" for c in ui_map["components"])   # kept even when unparsable
