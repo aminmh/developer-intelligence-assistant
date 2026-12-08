@@ -495,3 +495,15 @@ test('the week marks the days held check-ins arrived and opens them in the list'
   assert.equal(view.state.view.value, 'list');
   assert.deepEqual([...view.state.list.value.map((item: any) => item.id)], ['ci_h1', 'ci_h2']);
 });
+
+test('a folded day opens from anywhere on its strip, and an empty day stays shut', async () => {
+  const view = mountSetup('CheckInCalendar.vue', { projectId: 'pizza', now: NOW }, () => reply({ check_ins: CHECK_INS }));
+  await view.settle();
+  assert.equal(view.state.openDay.value, '2026-12-09');  // today
+  const day = (key: string) => view.state.week.value.days.find((d: any) => d.key === key);
+  view.state.pickDay(day('2026-12-12'));  // nothing due
+  assert.equal(view.state.openDay.value, '2026-12-09');
+  view.state.showWeek(1); await nextTick();
+  view.state.pickDay(day('2026-12-16'));
+  assert.equal(view.state.openDay.value, '2026-12-16');
+});
