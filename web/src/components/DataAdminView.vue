@@ -7,6 +7,7 @@ import { makeRequest } from '../ui/makeRequest';
 import { useUrlTab } from '../composables/useUrlTab';
 import { toastMessage } from '../composables/useToasts';
 import DeletionDialog from './data-admin/DeletionDialog.vue';
+import { commitSubject } from '../utils/chatRevisions';
 import {
   STORE_LABELS, STORE_UNITS, formatBytes, formatCount, readJson,
   type DeletionTarget, type InventoryItem, type StoreName, type StoreSummary,
@@ -238,11 +239,14 @@ onMounted(async () => { await loadOverview(); await loadPanel(); void resumeRunn
             </button>
           </header>
           <table v-if="expanded.has(row.project_id)" class="dm-table">
-            <thead><tr><th>Revision</th><th>Source</th><th>State</th><th>Usage</th><th>Created</th><th v-if="row.can_delete"></th></tr></thead>
+            <thead><tr><th>Commit / revision</th><th>Source</th><th>State</th><th>Usage</th><th>Created</th><th v-if="row.can_delete"></th></tr></thead>
             <tbody>
               <tr v-if="!row.revisions.length"><td colspan="6" class="dm-empty">No registered revisions.</td></tr>
               <tr v-for="revision in row.revisions" :key="revision.revision_id">
-                <td class="dm-mono">{{ revision.revision_id }}</td>
+                <td>
+                  <template v-if="revision.commit?.subject"><span :title="revision.commit.subject">{{ commitSubject(revision, 70) }}</span><br /><span class="dm-mono dm-small">{{ revision.commit_sha?.slice(0, 7) }} · {{ revision.revision_id }}</span></template>
+                  <span v-else class="dm-mono">{{ revision.revision_id }}</span>
+                </td>
                 <td>{{ revision.source_kind || '—' }}</td>
                 <td>{{ revision.state }}</td>
                 <td>
@@ -252,7 +256,7 @@ onMounted(async () => { await loadOverview(); await loadPanel(); void resumeRunn
                 <td>{{ revision.created_at || '—' }}</td>
                 <td v-if="row.can_delete" class="dm-right">
                   <button type="button" class="lg-btn lg-btn-sm" data-variant="danger"
-                    @click="askDelete({ kind: 'revision', project_id: row.project_id, revision_id: revision.revision_id }, `Remove revision ${revision.revision_id}?`)">
+                    @click="askDelete({ kind: 'revision', project_id: row.project_id, revision_id: revision.revision_id }, `Remove revision ${revision.revision_id}${revision.commit?.subject ? ` (“${commitSubject(revision, 70)}”)` : ''}?`)">
                     <Trash2 />Remove
                   </button>
                 </td>

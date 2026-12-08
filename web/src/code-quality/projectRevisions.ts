@@ -4,6 +4,7 @@ export type ProjectRevision = {
   project_id: string;
   revision_id: string | null;
   commit_sha: string | null;
+  commit?: { subject?: string } | null;
   source_ref?: string;
   state?: string;
   updated_at?: string;

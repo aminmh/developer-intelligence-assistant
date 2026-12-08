@@ -4,6 +4,8 @@ export interface RevisionView {
   revision_id: string;
   source_kind: 'upload' | 'git' | 'working_tree' | null;
   commit_sha: string | null;
+  /** Who committed it and the commit message's first line, when the revision came from Git. */
+  commit?: { subject?: string; author?: string } | null;
   base_commit_sha?: string | null;
   created_at: string | null;
   /** How the answer chose it: the project's latest, or a revision the user pinned. */
@@ -46,6 +48,12 @@ export function relativeAge(createdAt: string | null | undefined, now: number = 
   return `${Math.round(hours / 24)} d ago`;
 }
 
+/** The commit message's first line, shortened for a list; empty when the revision has none. */
+export function commitSubject(revision: { commit?: { subject?: string } | null }, max = 60): string {
+  const subject = (revision.commit?.subject || '').trim();
+  return subject.length > max ? `${subject.slice(0, max - 1)}…` : subject;
+}
+
 /** Short label for a revision: "working tree · 2 min ago (on 1670d9e)", "commit 1670d9e · 3 h ago". */
 export function describeRevision(revision: RevisionView, now: number = Date.now()): string {
   const age = relativeAge(revision.created_at, now);
@@ -55,6 +63,9 @@ export function describeRevision(revision: RevisionView, now: number = Date.now(
     return `working tree${when}${base}`;
   }
   if (revision.commit_sha?.startsWith('upload_')) return `upload ${revision.commit_sha.slice(7, 14)}${when}`;
-  if (revision.commit_sha) return `commit ${revision.commit_sha.slice(0, 7)}${when}`;
+  if (revision.commit_sha) {
+    const subject = commitSubject(revision);
+    return subject ? `“${subject}” · ${revision.commit_sha.slice(0, 7)}${when}` : `commit ${revision.commit_sha.slice(0, 7)}${when}`;
+  }
   return `upload${when}`;
 }

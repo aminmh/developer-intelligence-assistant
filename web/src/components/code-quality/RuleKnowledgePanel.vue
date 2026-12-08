@@ -6,11 +6,12 @@ import { makeRequest } from '../../ui/makeRequest';
 import { toastMessage } from '../../composables/useToasts';
 import ImpactResults from './RuleImpactResults.vue';
 import ToggleCard from '../ToggleCard.vue';
+import { commitSubject } from '../../utils/chatRevisions';
 import { outlineHref, ruleKnowledgePath, ruleRequest, symbolLabel, syncedAgo, type ImpactResult, type RuleDocument,
   type RuleLink, type RuleLinkState, type RuleRuntime, type RuleSync } from './ruleKnowledge';
 
 const props = defineProps<{ projectId: string; credentialSaved: boolean }>();
-type Revision = { project_id: string; revision_id: string; commit_sha?: string; source_ref?: string; state?: string; updated_at?: string };
+type Revision = { project_id: string; revision_id: string; commit_sha?: string; commit?: { subject?: string } | null; source_ref?: string; state?: string; updated_at?: string };
 type TestResult = { doc_id: string; framework: string; group: string; code: string; scenarios: { name: string; given: string; when: string; then: string }[] };
 
 const sync = ref<RuleSync | null>(null);
@@ -170,7 +171,7 @@ watch(revisionId, (value, previous) => { if (previous && value !== previous) voi
       <label class="block text-sm text-slate-300">Code revision
         <select v-model="revisionId" :disabled="!revisions.length || !!busy" class="mt-1 min-h-9 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 text-sm">
           <option v-if="!revisions.length" value="">No indexed revision for this project</option>
-          <option v-for="item in revisions" :key="item.revision_id" :value="item.revision_id">{{ (item.commit_sha || item.source_ref || item.revision_id).slice(0, 12) }} · {{ item.updated_at ? new Date(item.updated_at).toLocaleString() : 'ready' }}</option>
+          <option v-for="item in revisions" :key="item.revision_id" :value="item.revision_id">{{ commitSubject(item) ? `“${commitSubject(item)}” (${(item.commit_sha || '').slice(0, 7)})` : (item.commit_sha || item.source_ref || item.revision_id).slice(0, 12) }} · {{ item.updated_at ? new Date(item.updated_at).toLocaleString() : 'ready' }}</option>
         </select>
       </label>
       <ToggleCard
