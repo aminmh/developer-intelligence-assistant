@@ -29,11 +29,11 @@ Not covered: request bodies and query parameters (the conformance check owns the
 3. WHEN a read passes through axios `data` or fetch `.json()`, the extractor MUST omit that wrapper from the recorded path.
 4. WHEN code indexes an array element or iterates with `map`, `forEach` or `for…of`, the extractor MUST record that segment as `[]`.
 5. WHEN a function or method returns a request's result, the extractor MUST attribute reads of its return value in callers to that request.
-6. WHEN a component reaches a request through `http_calls` or `via_imports`, the extractor MUST attach reads made in that component's code and template.
-7. WHEN a request names a generic type argument, the extractor MUST attribute member reads of values typed with that type, in reaching components, to the request.
-8. WHEN an Angular or Vue template reads a member of a component property assigned from a request's result, the extractor MUST record the read with source `template`.
+6. WHEN a component reaches a request, the extractor MUST attach reads made in its code, its template, and the non-component modules between.
+7. WHEN a request names a generic type argument, the extractor MUST attribute member reads of values of that type to the request.
+8. WHEN a template reads a member of a property assigned from a request's result, the extractor MUST record it with source `template`.
 9. WHEN the consumer check matches a request to an operation, the checker MUST resolve each field path against the operation's 2xx JSON response schema.
-10. IF a field path names a property the response schema does not define, THEN the checker MUST report a `field-unknown` warning at the read's file and line.
+10. IF a field path names a property the response schema lacks, THEN the checker MUST report a `field-unknown` warning at the read.
 11. WHEN a consumers query names a field path, the contract service MUST list the components whose reads include that path or a path below it.
 12. WHEN a contract change removes or renames a response property, the impact report MUST list the components reading it under `field_readers`.
 13. WHEN `get_api_consumers` receives `field`, the MCP server MUST return the reading components and their screens, and mark incomplete ones `fields_unknown`.
@@ -48,9 +48,9 @@ Not covered: request bodies and query parameters (the conformance check owns the
 
 ## Failure Behavior
 
-1. IF a result is passed to an untraced function, spread, stored in a store, or read with a computed key, THEN the extractor MUST add the request to `field_reads_incomplete`.
+1. IF a result is passed to an untraced function, spread, or read with a computed key, THEN the extractor MUST mark the request incomplete.
 2. WHEN a field query meets a component with incomplete reads for the operation, the contract service MUST list it as `fields_unknown`.
-3. IF a UI map has no `field_reads`, THEN the contract service MUST answer a field query with every consumer `fields_unknown` and a note naming the extractor version.
+3. IF a UI map has no `field_reads`, THEN the contract service MUST mark every consumer of a field query `fields_unknown`, with a note.
 4. IF the matched operation has no 2xx JSON response schema, THEN the checker MUST skip field resolution and count the request under coverage as unresolved.
 
 ## Conformance

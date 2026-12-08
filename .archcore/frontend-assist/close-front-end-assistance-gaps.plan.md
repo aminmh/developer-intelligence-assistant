@@ -24,51 +24,93 @@ Deliver the remaining front-end assistance outcomes in six phases, response-fiel
 
 ### Phase 1: Response field reads
 
-1. [ ] T1 Record field reads from awaited, destructured, then-chained and iterated request results
+1. [x] T1 Record field reads from awaited, destructured, then-chained and iterated request results
 
-   - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/tests/test_frontend_ui_map.py
+   - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/projects/frontend/field_reads.py @api/Python-Service/app/tests/test_frontend_ui_map.py
    - covers: response-field-reads#1-4, response-field-reads#F1
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k "field_reads_from_awaited or untraceable_reads"` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k "field_reads_from_awaited or untraceable_reads"` @ 977a64e
 
-2. [ ] T2 Carry request results returned by services and hooks into calling components
+2. [x] T2 Carry request results returned by services and hooks into calling components
 
-   - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/tests/test_frontend_ui_map.py
+   - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/projects/frontend/field_reads.py @api/Python-Service/app/tests/test_frontend_ui_map.py
    - covers: response-field-reads#5-6
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k field_reads_follow_returned_results` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k field_reads_follow_returned_results` @ dc974fc
 
-3. [ ] T3 Attribute reads of generic-typed values and Angular or Vue template reads to requests
+3. [x] T3 Attribute reads of generic-typed values and Angular or Vue template reads to requests
 
-   - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/tests/test_frontend_ui_map.py
+   - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/projects/frontend/field_reads.py @api/Python-Service/app/tests/test_frontend_ui_map.py
    - covers: response-field-reads#7-8
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k field_reads_from_typed_values` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k field_reads_from_typed_values` @ 2e71789
 
-4. [ ] T4 Resolve field paths against 2xx response schemas and report unknown fields
+4. [x] T4 Resolve field paths against 2xx response schemas and report unknown fields
 
-   - files: @api/Python-Service/app/api_contracts/conformance.py @api/Python-Service/app/tests/test_contract_agent_lookups.py
+   - files: @api/Python-Service/app/api_contracts/conformance.py @api/Python-Service/app/tests/test_contract_agent_lookups.py @api/Python-Service/app/projects/frontend/field_reads.py
    - covers: response-field-reads#9-10, response-field-reads#F4
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_contract_agent_lookups.py -k field_paths_resolve` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_contract_agent_lookups.py -k field_paths_resolve` @ b332c4d
 
-5. [ ] T5 Filter consumers and change impact by response field, keeping untraced readers as unknown
+5. [x] T5 Filter consumers and change impact by response field, keeping untraced readers as unknown
 
-   - files: @api/Python-Service/app/api_contracts/conformance.py @api/Python-Service/app/api_contracts/service.py @api/Python-Service/app/routers/api_contracts.py @web/src/server/ideRoutes.ts @api/Python-Service/app/tests/test_contract_agent_lookups.py
+   - files: @api/Python-Service/app/api_contracts/conformance.py @api/Python-Service/app/api_contracts/service.py @api/Python-Service/app/routers/api_contracts.py @web/src/server/ideRoutes.ts @web/tests/ideRoutes.test.ts @api/Python-Service/app/tests/test_contract_agent_lookups.py
    - covers: response-field-reads#11-12, response-field-reads#F2-F3
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_contract_agent_lookups.py -k "consumers_and_impact_by_field or field_queries_keep_unknown"` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_contract_agent_lookups.py -k "consumers_and_impact_by_field or field_queries_keep_unknown"` @ 36c35cf
 
-6. [ ] T6 Add the `field` argument to MCP consumers and show field reads per component
+6. [x] T6 Add the `field` argument to MCP consumers and show field reads per component
 
    - files: @ide/mcp/dia_mcp.py @ide/mcp/test_dia_mcp.py @ide/mcp/README.md @web/src/utils/uiMap.ts
    - covers: response-field-reads#13
-   - done when: `python3 -m unittest ide/mcp/test_dia_mcp.py -k test_consumers_by_field` passes
-   - proof: —
+   - done when: `cd ide/mcp && python3 -m unittest test_dia_mcp.ConsumersByFieldTest` passes (the `-k` form reports OK when no test matches)
+   - proof: `cd ide/mcp && python3 -m unittest test_dia_mcp.ConsumersByFieldTest` @ c6a2b1c
 
 ### Phase 2: Component intelligence
 
-Covers: close-front-end-assistance-gaps requirements 3–6 (inputs, outputs and slots; unused components; layouts; Svelte); expand when Phase 1 is proven.
+Expanded 2026-12-08 at commit 143a4e1, after Phase 1 was proven. It covers PRD requirements 3–6. Write the Phase 2 spec (component interface, unused components, layouts, Svelte) before T7 starts, then fill in each task's `covers` line from it.
+
+7. [ ] T7 Record Angular `@Input`, `@Output`, signal inputs and outputs, and `ng-content` slots per component
+
+   - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/tests/test_frontend_ui_map.py
+   - covers: none
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k component_interface_angular` passes
+   - proof: —
+
+8. [ ] T8 Record React props and children, and Vue props, emits and slots per component
+
+   - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/tests/test_frontend_ui_map.py
+   - covers: none
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k "component_interface_react or component_interface_vue"` passes
+   - proof: —
+
+9. [ ] T9 Report components that no route, parent component or package export reaches as unused
+
+   - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/tests/test_frontend_ui_map.py
+   - covers: none
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k unused_components` passes
+   - proof: —
+
+10. [ ] T10 Mark layout components and link each to the routes it wraps
+
+   - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/tests/test_frontend_ui_map.py
+   - covers: none
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k layout_components` passes
+   - proof: —
+
+11. [ ] T11 Build the UI map for Svelte and SvelteKit projects: components, routes, requests, field reads
+
+   - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/projects/frontend/parsing.py @api/Python-Service/app/tests/test_frontend_ui_map.py
+   - covers: none
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k svelte` passes
+   - proof: —
+
+12. [ ] T12 Show inputs, outputs, slots, unused and layout facts in MCP `get_component` and `get_ui_map`
+
+   - files: @ide/mcp/dia_mcp.py @ide/mcp/test_dia_mcp.py @ide/mcp/README.md @web/src/utils/uiMap.ts
+   - covers: none
+   - done when: `cd ide/mcp && python3 -m unittest test_dia_mcp.ComponentInterfaceTest` passes
+   - proof: —
 
 ### Phase 3: Agents and the code graph
 
