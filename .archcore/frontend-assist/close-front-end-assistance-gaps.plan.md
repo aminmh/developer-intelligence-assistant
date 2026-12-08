@@ -70,51 +70,93 @@ Deliver the remaining front-end assistance outcomes in six phases, response-fiel
 
 Expanded 2026-12-08 at commit 143a4e1, after Phase 1 was proven. It covers PRD requirements 3–6 through the component intelligence spec.
 
-7. [ ] T7 Record Angular `@Input`, `@Output`, signal inputs and outputs, and `ng-content` slots per component
+7. [x] T7 Record Angular `@Input`, `@Output`, signal inputs and outputs, and `ng-content` slots per component
 
-   - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/tests/test_frontend_ui_map.py
+   - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/projects/frontend/component_interface.py @api/Python-Service/app/tests/test_frontend_ui_map.py
    - covers: component-intelligence#1-3, component-intelligence#8, component-intelligence#F1
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k component_interface_angular` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k component_interface_angular` @ 77e6c22
 
-8. [ ] T8 Record React props and children, and Vue props, emits and slots per component
+8. [x] T8 Record React props and children, and Vue props, emits and slots per component
 
-   - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/tests/test_frontend_ui_map.py
+   - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/projects/frontend/component_interface.py @api/Python-Service/app/tests/test_frontend_ui_map.py
    - covers: component-intelligence#4-6
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k "component_interface_react or component_interface_vue"` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k "component_interface_react or component_interface_vue"` @ 588e4ee
 
-9. [ ] T9 Report components that no route, parent component or package export reaches as unused
+9. [x] T9 Report components that no route, parent component or package export reaches as unused
 
    - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/tests/test_frontend_ui_map.py
    - covers: component-intelligence#9-11, component-intelligence#F2
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k unused_components` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k unused_components` @ 09e5c6d
 
-10. [ ] T10 Mark layout components and link each to the routes it wraps
+10. [x] T10 Mark layout components and link each to the routes it wraps
 
    - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/tests/test_frontend_ui_map.py
    - covers: component-intelligence#12-13
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k layout_components` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k layout_components` @ 3c75ab0
 
-11. [ ] T11 Build the UI map for Svelte and SvelteKit projects: components, routes, requests, field reads
+11. [x] T11 Build the UI map for Svelte and SvelteKit projects: components, routes, requests, field reads
 
-   - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/projects/frontend/parsing.py @api/Python-Service/app/tests/test_frontend_ui_map.py
+   - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/projects/frontend/parsing.py @api/Python-Service/app/projects/frontend/component_interface.py @api/Python-Service/app/projects/frontend/field_reads.py @api/Python-Service/app/tests/test_frontend_ui_map.py
    - covers: component-intelligence#7, component-intelligence#14-16, component-intelligence#F3
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k svelte` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k svelte` @ 1c4d6a1
 
-12. [ ] T12 Show inputs, outputs, slots, unused and layout facts in MCP `get_component` and `get_ui_map`
+12. [x] T12 Show inputs, outputs, slots, unused and layout facts in MCP `get_component` and `get_ui_map`
 
    - files: @ide/mcp/dia_mcp.py @ide/mcp/test_dia_mcp.py @ide/mcp/README.md @web/src/utils/uiMap.ts
    - covers: component-intelligence#17-18
    - done when: `cd ide/mcp && python3 -m unittest test_dia_mcp.ComponentInterfaceTest` passes
-   - proof: —
+   - proof: `cd ide/mcp && python3 -m unittest test_dia_mcp.ComponentInterfaceTest` @ 2da4549
 
 ### Phase 3: Agents and the code graph
 
-Covers: close-front-end-assistance-gaps requirements 14–16 (quality report and release gate through MCP; existing implementations; UI map in the code graph); expand when Phase 2 is proven.
+Expanded 2026-12-08 at commit 2da4549, after Phase 2 was proven. It covers PRD requirements 14–16. Write the Phase 3 spec (agent reads of quality and the release gate, existing implementations, the UI map in the code graph) before T13 starts, then fill in each task's `covers` line from it.
+
+13. [ ] T13 Add IDE routes for a project's newest quality report and one report by id
+
+   - files: @web/src/server/ideRoutes.ts @web/tests/ideRoutes.test.ts
+   - covers: none
+   - done when: `cd web && npx tsx --test --test-name-pattern="quality report" tests/ideRoutes.test.ts` passes
+   - proof: —
+
+14. [ ] T14 Add MCP tools `get_quality_report` and `get_release_gate` over the IDE routes
+
+   - files: @ide/mcp/dia_mcp.py @ide/mcp/test_dia_mcp.py @ide/mcp/README.md
+   - covers: none
+   - done when: `cd ide/mcp && python3 -m unittest test_dia_mcp.QualityAndGateTest` passes
+   - proof: —
+
+15. [ ] T15 Rank existing routes, components, stores, services and operations for a feature description
+
+   - files: @api/Python-Service/app/projects/frontend/service.py @api/Python-Service/app/routers/frontend.py @api/Python-Service/app/tests/test_frontend_ui_map.py
+   - covers: none
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k existing_implementations` passes
+   - proof: —
+
+16. [ ] T16 Add the IDE route and MCP tool `find_existing_implementation`
+
+   - files: @web/src/server/ideRoutes.ts @web/tests/ideRoutes.test.ts @ide/mcp/dia_mcp.py @ide/mcp/test_dia_mcp.py
+   - covers: none
+   - done when: `cd ide/mcp && python3 -m unittest test_dia_mcp.ExistingImplementationTest` passes
+   - proof: —
+
+17. [ ] T17 Write UI map components, routes, requests and their links into the code graph
+
+   - files: @api/Python-Service/app/inspection/graph.py @api/Python-Service/app/projects/frontend/service.py @api/Python-Service/app/tests/test_frontend_ui_map.py
+   - covers: none
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k ui_map_in_graph` passes
+   - proof: —
+
+18. [ ] T18 Answer component impact from the graph: screens, requests and API operations of a changed component
+
+   - files: @api/Python-Service/app/inspection/graph.py @api/Python-Service/app/api_contracts/service.py @web/src/server/ideRoutes.ts @ide/mcp/dia_mcp.py @api/Python-Service/app/tests/test_contract_agent_lookups.py
+   - covers: none
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_contract_agent_lookups.py -k component_impact` passes
+   - proof: —
 
 ### Phase 4: CI-uploaded front-end tool reports
 
