@@ -21,7 +21,9 @@ import re
 from pathlib import Path
 from typing import Any
 
-from projects.frontend.field_reads import FieldFlow, function_key, path_text, wrapper_of
+from projects.frontend.field_reads import (
+    FieldFlow, function_key, path_text, response_type, template_reads, type_shape, wrapper_of,
+)
 from projects.frontend.parsing import (
     GRAMMARS, Parsed, build_address, build_url, call_arguments, call_name, enclosing_symbol, field, object_keys, object_pairs,
     parse_file, string_value, text, unwrap, url_parts, walk,
@@ -753,8 +755,10 @@ def _http_call(node: Any, parsed: Parsed, facts: _File) -> None:
         # What the checker may rely on: names are trusted as complete only when every part was visible.
         "query": query, "query_complete": bool(query_complete and options_seen and url is not None),
         "has_body": body_node is not None, "body_keys": body_keys, "body_complete": bool(body_keys is not None and body_complete),
-        # Kept until field reads are traced (see `_trace_field_reads`), then removed.
+        "response_type": response_type(node, parsed.source)[0],
+        # Kept until field reads are traced (see `_FieldTrace`), then removed.
         "_node": node, "_parsed": parsed, "_angular": _is_angular_client(target, facts),
+        "_response_array": response_type(node, parsed.source)[1],
     })
 
 
@@ -800,7 +804,7 @@ def _request_builder(node: Any, parsed: Parsed, facts: _File) -> None:
         # Parameters and the body are added later through rb.query()/rb.body(); they are not read here.
         "query": query, "query_complete": False,
         "has_body": method.lower() in ("post", "put", "patch"), "body_keys": None, "body_complete": False,
-        "_node": _request_of_builder(node, parsed), "_parsed": parsed, "_angular": False,
+        "response_type": None, "_node": _request_of_builder(node, parsed), "_parsed": parsed, "_angular": False,
     })
 
 
@@ -834,6 +838,8 @@ class _FieldTrace:
         self.facts, self.parsed_blocks, self.resolver, self.defining_files = facts, parsed_blocks, resolver, defining_files
         self.reads: dict[int, list[dict[str, Any]]] = {}
         self.incomplete: set[tuple[str, int]] = set()
+        # (file, property or top-level name) -> (request id, state) it holds, for template reads
+        self.assigned: dict[tuple[str, str], set[tuple[int, tuple]]] = {}
         # (file, owner, member) -> request id -> states of the value that function returns
         self.returns: dict[tuple[str, str, str | None], dict[int, set]] = {}
 
@@ -862,18 +868,64 @@ class _FieldTrace:
             if not fresh:
                 break
 
-    def _flow(self, call_id: int, file: str, parsed: Parsed) -> FieldFlow:
+    def _flow(self, call_id: int, file: str, parsed: Parsed, source: str = "code", owner: str | None = None) -> FieldFlow:
         found = self.reads.setdefault(call_id, [])
 
         def record(path: tuple[str, ...], at: Any) -> None:
-            found.append({"call": call_id, "path": path_text(path), "file": file, "line": parsed.line(at), "source": "code"})
+            found.append({"call": call_id, "path": path_text(path), "file": file, "line": parsed.line(at), "source": source,
+                          **({"_owner": owner} if owner else {})})
+
+        def assigned(name: str, state: tuple) -> None:
+            self.assigned.setdefault((file, name), set()).add((call_id, state))
 
         def returned(function: Any, state: tuple) -> None:
             named = function_key(function, parsed.source)
             if named is not None:
                 self.returns.setdefault((file, *named), {}).setdefault(call_id, set()).add(state)
 
-        return FieldFlow(parsed, record, lambda: self.incomplete.add((file, call_id)), returned)
+        return FieldFlow(parsed, record, lambda: self.incomplete.add((file, call_id)), returned, assigned)
+
+    def type_reads(self, component: dict[str, Any], reached: list[int], http_calls: list[dict[str, Any]]) -> None:
+        """Reads of values the component's code types with a request's generic type: `(user: User) => user.name`."""
+        file = component["file"]
+        for call_id in dict.fromkeys(reached):
+            name, array = http_calls[call_id].get("response_type"), http_calls[call_id].get("_response_array", False)
+            if not name:
+                continue
+            for parsed in self.parsed_blocks.get(file, []):
+                flow = self._flow(call_id, file, parsed, "type", component["id"])
+                for node in walk(parsed.root):
+                    annotation = field(node, "type") if node.type in (
+                        "public_field_definition", "required_parameter", "optional_parameter", "variable_declarator") else None
+                    shape = type_shape(text(annotation, parsed.source), name, array) if annotation is not None else None
+                    if shape is None:
+                        continue
+                    if node.type == "public_field_definition":
+                        flow._bind_field(text(field(node, "name"), parsed.source), shape, None, node, 0)
+                        continue
+                    pattern = field(node, "pattern") if node.type != "variable_declarator" else field(node, "name")
+                    if pattern is None or pattern.type != "identifier":
+                        continue
+                    function = node.parent.parent if node.type != "variable_declarator" and node.parent is not None else None
+                    scope = field(function, "body") if function is not None else FieldFlow._scope_of(node)
+                    flow._bind_name(text(pattern, parsed.source), shape, None, scope, pattern.end_byte, 0)
+
+    def template_reads(self, component: dict[str, Any], reached: list[int], markup: str, file: str, first_line: int) -> None:
+        """Reads in the component's template of the properties and top-level names that hold a request's result."""
+        reached_set = set(reached)
+        for (owner_file, name), entries in list(self.assigned.items()):
+            if owner_file != component["file"]:
+                continue
+            for call_id, state in entries:
+                if call_id not in reached_set:
+                    continue
+                found = self.reads.setdefault(call_id, [])
+
+                def record(path: tuple[str, ...], offset: int, call_id: int = call_id, found: list = found) -> None:
+                    found.append({"call": call_id, "path": path_text(path), "file": file, "source": "template",
+                                  "line": first_line + markup.count("\n", 0, offset), "_owner": component["id"]})
+
+                template_reads(markup, name, state, record)
 
     # ── which function a call site calls ─────────────────────────────────────
 
@@ -952,10 +1004,29 @@ def _unique_reads(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
     seen, result = set(), []
     for read in sorted(found, key=lambda r: (r["call"], r["path"], r["file"], r["line"], r["source"])):
         key = (read["call"], read["path"], read["file"], read["line"], read["source"])
-        if key not in seen:
+        if key not in seen and read["path"]:
             seen.add(key)
-            result.append(read)
+            result.append({k: v for k, v in read.items() if k != "_owner"})
     return result
+
+
+def _templates_of(component: dict[str, Any], entry: "_File", templates: dict[str, str],
+                  app_root: Path) -> list[tuple[str, str, int]]:
+    """(markup, file, line of its first character) for each template of a component."""
+    found: list[tuple[str, str, int]] = []
+    inline = component.get("inline_template") or (entry.template if component["kind"] == "vue" else "")
+    if inline:
+        try:
+            source = (app_root / component["file"]).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            source = ""
+        index = source.find(inline)
+        found.append((inline, component["file"], source.count("\n", 0, index) + 1 if index >= 0 else 1))
+    if component.get("template_url"):
+        url = posixpath.normpath(posixpath.join(posixpath.dirname(component["file"]), component["template_url"]))
+        if url in templates:
+            found.append((templates[url], url, 1))
+    return found
 
 
 def _model(node: Any, parsed: Parsed, facts: _File) -> None:
@@ -1832,14 +1903,21 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
         component["via_imports"] = sorted((resolved | unresolved) - own)
         component["via_imports_unresolved"] = sorted(unresolved - resolved - own)
         reached_calls = [*component["http_calls"], *component["via_imports"]]
-        # Reads in its own file, and in the services, hooks and API modules between it and the request.
-        component["field_reads"] = _unique_reads([read for call_id in reached_calls for read in field_reads.get(call_id, [])
-                                                  if read["file"] == path or read["file"] not in component_files])
+        trace.type_reads(component, reached_calls, http_calls)
+        for markup_text, markup_file, first_line in _templates_of(component, entry, templates, app_root):
+            trace.template_reads(component, reached_calls, markup_text, markup_file, first_line)
+        # Reads in its own file and template, and in the services, hooks and API modules between it and the request.
+        component["field_reads"] = _unique_reads([
+            read for call_id in reached_calls for read in field_reads.get(call_id, [])
+            if read.get("_owner", component["id"]) == component["id"]
+            and (read["file"] == path or read.get("_owner") or read["file"] not in component_files)])
         component["field_reads_incomplete"] = sorted(
             call_id for call_id in set(reached_calls)
             if (path, call_id) in reads_incomplete or (http_calls[call_id]["file"], call_id) in reads_incomplete)
         for key in ("tags", "identifiers", "inline_template", "template_url"):
             component.pop(key, None)
+    for call in http_calls:
+        call.pop("_response_array", None)
 
     # Routes: configured lists first, then file-based ones.
     routes: list[dict[str, Any]] = []

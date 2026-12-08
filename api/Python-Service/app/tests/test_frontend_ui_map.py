@@ -1319,3 +1319,53 @@ def test_field_reads_follow_returned_results_into_components(tmp_path):
         "GET /api/people": ["[].full_name"],
     }
     assert incomplete_of(angular, "ProfileComponent") == []
+
+
+FIELD_READS_TEMPLATES = {
+    "package.json": package(**{"@angular/core": "^17.0.0"}),
+    "src/app/user.component.ts": """
+import { Component, inject } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+interface User { first_name: string; nickname: string; roles: { label: string }[]; }
+@Component({ selector: 'app-user', templateUrl: './user.component.html' })
+export class UserComponent {
+  private http = inject(HttpClient);
+  user?: User;
+  load() { this.http.get<User>('/api/users/1').subscribe(u => this.user = u); }
+  greet(person: User) { return 'Hi ' + person.nickname; }
+}
+""",
+    "src/app/user.component.html": """<h1>{{ user?.first_name }}</h1>
+<ul><li *ngFor="let role of user.roles">{{ role.label }}</li></ul>
+""",
+}
+
+FIELD_READS_VUE = {
+    "package.json": package(vue="^3.4.0", axios="^1.0.0"),
+    "src/Orders.vue": """<template>
+  <ul><li v-for="order in orders" :key="order.id">{{ order.code }}</li></ul>
+  <p>{{ summary.total }}</p>
+</template>
+<script setup lang="ts">
+import { ref, onMounted } from 'vue';
+import axios from 'axios';
+const orders = ref([]);
+const summary = (await axios.get('/api/orders/summary')).data;
+onMounted(async () => { orders.value = (await axios.get('/api/orders')).data.items; });
+</script>
+""",
+}
+
+
+def test_field_reads_from_typed_values_and_templates(tmp_path):
+    angular = build_ui_map(write(tmp_path / "angular", FIELD_READS_TEMPLATES))
+    assert reads_of(angular, "UserComponent") == {"GET /api/users/1": ["first_name", "nickname", "roles", "roles[].label"]}
+    sources = {(read["path"], read["source"]) for read in by_name(angular["components"], "UserComponent")["field_reads"]}
+    assert ("first_name", "template") in sources and ("nickname", "type") in sources
+    template_read = next(r for r in by_name(angular["components"], "UserComponent")["field_reads"] if r["path"] == "first_name")
+    assert template_read["file"] == "src/app/user.component.html" and template_read["line"] == 1
+    assert angular["http_calls"][0]["response_type"] == "User"
+
+    vue = build_ui_map(write(tmp_path / "vue", FIELD_READS_VUE))
+    assert reads_of(vue, "Orders") == {"GET /api/orders": ["items", "items[].code", "items[].id"],
+                                       "GET /api/orders/summary": ["total"]}

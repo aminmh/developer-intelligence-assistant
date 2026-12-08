@@ -12,6 +12,7 @@ marked incomplete. A value a function returns is handed to ``returned`` so its c
 
 from __future__ import annotations
 
+import re
 from typing import Any, Callable
 
 from projects.frontend.parsing import Parsed, call_arguments, call_name, field, string_value, text, walk
@@ -333,6 +334,8 @@ class FieldFlow:
             return
         scope = scope if scope is not None else self._scope_of(declaration)
         if pattern.type == "identifier":
+            if scope.type == "program":                         # a top-level `<script setup>` name: templates read it
+                self.assigned(text(pattern, self.source), (path, wrapper))
             self._bind_name(text(pattern, self.source), path, wrapper, scope, pattern.end_byte, depth)
         elif pattern.type == "object_pattern":
             head = _head(wrapper)
@@ -484,3 +487,81 @@ def wrapper_of(call: dict[str, Any], angular_client: bool) -> str | None:
     if client == "RequestBuilder":
         return WRAPPER_BODY                                     # ng-openapi-gen: `HttpResponse.body`
     return WRAPPER_DATA if call.get("origin") == "import" else WRAPPER_MAYBE
+
+
+# ── types and templates ──────────────────────────────────────────────────────
+
+_TYPE_NAME = re.compile(r"^[A-Za-z_$][\w$.]*$")
+
+
+def response_type(call: Any, source: bytes) -> tuple[str | None, bool]:
+    """The type named by a request's generic argument, `get<User>` or `get<User[]>`, and whether it is an array."""
+    arguments = next((child for child in call.children if child.type == "type_arguments"), None)
+    if arguments is None:
+        return None, False
+    name = text(arguments, source).strip()[1:-1].strip()
+    array = False
+    if name.endswith("[]"):
+        name, array = name[:-2].strip(), True
+    elif name.startswith(("Array<", "ReadonlyArray<")) and name.endswith(">"):
+        name, array = name[name.index("<") + 1:-1].strip(), True
+    return (name, array) if _TYPE_NAME.match(name) else (None, False)
+
+
+def type_shape(annotation: str, name: str, response_array: bool) -> Path | None:
+    """Where a value annotated ``annotation`` sits in a response of type ``name``: the root, an element, or
+    the whole array; None when the annotation is another type."""
+    kind = annotation.lstrip(":").strip()
+    kind = re.sub(r"\s*\|\s*(null|undefined)\b", "", kind).strip()
+    single = kind == name
+    many = kind in (f"{name}[]", f"Array<{name}>", f"ReadonlyArray<{name}>")
+    if response_array:
+        return ("[]",) if single else (() if many else None)
+    return () if single else None
+
+
+_CHAIN = r"((?:\s*\??\.\s*[A-Za-z_$][\w$]*|\[\s*\d+\s*\])*)"
+_SEGMENT = re.compile(r"\.\s*([A-Za-z_$][\w$]*)|\[\s*\d+\s*\]")
+
+
+def _apply(path: Path, wrapper: str | None, segments: list[str]) -> Path | None:
+    """The response path a template chain reaches from a value at ``path`` wrapped in ``wrapper``."""
+    segments = list(segments)
+    for head in (wrapper.split(">") if wrapper else []):
+        if head == WRAPPER_MAYBE:
+            if segments and segments[0] == "data":
+                segments.pop(0)
+            continue
+        if head == WRAPPER_FETCH or not segments or segments[0] != head:
+            return None
+        segments.pop(0)
+    for segment in segments:
+        if segment == "length":
+            break
+        path = _element(path) if segment == "[]" else _clean(path) + (segment,)
+    return path
+
+
+def template_reads(markup: str, name: str, state: State, record: Callable[[Path, int], None], depth: int = 0) -> None:
+    """Reads of ``name`` in an Angular or Vue template, and of the aliases its `*ngFor` or `v-for` loops bind.
+    ``record`` receives each path with its offset in ``markup``."""
+    if depth > 3:
+        return
+    path, wrapper = state
+    escaped = re.escape(name)
+    for match in re.finditer(rf"(?<![\w$.]){escaped}(?![\w$]){_CHAIN}", markup):
+        segments = ["[]" if part is None or not part.strip() else part
+                    for part in (m.group(1) for m in _SEGMENT.finditer(match.group(1)))]
+        reached = _apply(path, wrapper, segments)
+        reached = _clean(reached) if reached is not None else ()
+        while reached and reached[-1] == "[]":                  # a whole element: it reads the array
+            reached = reached[:-1]
+        if reached:
+            record(reached[:MAX_SEGMENTS], match.start())
+    loop = rf"(?:let\s+([A-Za-z_$][\w$]*)\s+of|\(?\s*([A-Za-z_$][\w$]*)\s*(?:,\s*[A-Za-z_$][\w$]*\s*)*\)?\s+(?:in|of))\s+{escaped}(?![\w$]){_CHAIN}"
+    for match in re.finditer(loop, markup):
+        alias = match.group(1) or match.group(2)
+        segments = ["[]" if part is None else part for part in (m.group(1) for m in _SEGMENT.finditer(match.group(3)))]
+        base = _apply(path, wrapper, segments)
+        if alias and alias != name and base is not None:
+            template_reads(markup, alias, (_element(base), None), record, depth + 1)
