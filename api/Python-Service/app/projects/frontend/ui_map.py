@@ -21,12 +21,13 @@ import re
 from pathlib import Path
 from typing import Any
 
+from projects.frontend.field_reads import FieldFlow, path_text, wrapper_of
 from projects.frontend.parsing import (
     GRAMMARS, Parsed, build_address, build_url, call_arguments, call_name, enclosing_symbol, field, object_keys, object_pairs,
     parse_file, string_value, text, unwrap, url_parts, walk,
 )
 
-EXTRACTOR_VERSION = 12
+EXTRACTOR_VERSION = 13
 MAX_FILES = 5000
 MAX_FILE_BYTES = 1_000_000
 MAX_ITEMS = 5000
@@ -752,6 +753,8 @@ def _http_call(node: Any, parsed: Parsed, facts: _File) -> None:
         # What the checker may rely on: names are trusted as complete only when every part was visible.
         "query": query, "query_complete": bool(query_complete and options_seen and url is not None),
         "has_body": body_node is not None, "body_keys": body_keys, "body_complete": bool(body_keys is not None and body_complete),
+        # Kept until field reads are traced (see `_trace_field_reads`), then removed.
+        "_node": node, "_parsed": parsed, "_angular": _is_angular_client(target, facts),
     })
 
 
@@ -797,7 +800,57 @@ def _request_builder(node: Any, parsed: Parsed, facts: _File) -> None:
         # Parameters and the body are added later through rb.query()/rb.body(); they are not read here.
         "query": query, "query_complete": False,
         "has_body": method.lower() in ("post", "put", "patch"), "body_keys": None, "body_complete": False,
+        "_node": _request_of_builder(node, parsed), "_parsed": parsed, "_angular": False,
     })
+
+
+def _request_of_builder(node: Any, parsed: Parsed) -> Any:
+    """The `this.http.request(rb.build(...))` call a request builder feeds, in the same method."""
+    method = node.parent
+    while method is not None and method.type not in ("method_definition", "function_declaration", "arrow_function"):
+        method = method.parent
+    for item in walk(method) if method is not None else ():
+        if item.type == "call_expression" and call_name(item, parsed.source)[1] == "request" \
+                and "build" in text(item, parsed.source):
+            return item
+    return node
+
+
+def _is_angular_client(target: str, facts: _File) -> bool:
+    """`this.http.get(...)` on an injected Angular `HttpClient`: its result is the body itself."""
+    parts = target.split(".")
+    origin = facts.field_origins.get(parts[1]) if parts[0] == "this" and len(parts) == 2 else facts.bindings.get(parts[0])
+    return origin == ("@angular/common/http", "HttpClient")
+
+
+def _trace_field_reads(http_calls: list[dict[str, Any]]) -> tuple[dict[int, list[dict[str, Any]]], set[tuple[str, int]]]:
+    """Field reads per request id, and the (file, request id) pairs whose result escapes the trace."""
+    reads: dict[int, list[dict[str, Any]]] = {}
+    incomplete: set[tuple[str, int]] = set()
+    for call in http_calls:
+        node, parsed, angular = call.pop("_node", None), call.pop("_parsed", None), call.pop("_angular", False)
+        if node is None or parsed is None:
+            continue
+        call_id, file = call["id"], call["file"]
+        found = reads.setdefault(call_id, [])
+
+        def record(path: tuple[str, ...], at: Any, call_id: int = call_id, file: str = file,
+                   parsed: Parsed = parsed, found: list = found) -> None:
+            found.append({"call": call_id, "path": path_text(path), "file": file, "line": parsed.line(at), "source": "code"})
+
+        flow = FieldFlow(parsed, record, lambda call_id=call_id, file=file: incomplete.add((file, call_id)))
+        flow.follow(node, (), wrapper_of(call, angular))
+    return reads, incomplete
+
+
+def _unique_reads(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    seen, result = set(), []
+    for read in sorted(found, key=lambda r: (r["call"], r["path"], r["file"], r["line"], r["source"])):
+        key = (read["call"], read["path"], read["file"], read["line"], read["source"])
+        if key not in seen:
+            seen.add(key)
+            result.append(read)
+    return result
 
 
 def _model(node: Any, parsed: Parsed, facts: _File) -> None:
@@ -1641,6 +1694,7 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
                     found.append(file)
         return found
 
+    field_reads, reads_incomplete = _trace_field_reads(http_calls)
     reach = _CallReach(facts, resolver, imports, imported_files, defining_files, http_calls,
                        {(c["file"], c["name"]) for c in components}, component_files)
     for component in components:
@@ -1670,6 +1724,12 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
         own = set(component["http_calls"])
         component["via_imports"] = sorted((resolved | unresolved) - own)
         component["via_imports_unresolved"] = sorted(unresolved - resolved - own)
+        reached_calls = [*component["http_calls"], *component["via_imports"]]
+        component["field_reads"] = _unique_reads([read for call_id in reached_calls for read in field_reads.get(call_id, [])
+                                                  if read["file"] == path])
+        component["field_reads_incomplete"] = sorted(
+            call_id for call_id in set(reached_calls)
+            if (path, call_id) in reads_incomplete or (http_calls[call_id]["file"], call_id) in reads_incomplete)
         for key in ("tags", "identifiers", "inline_template", "template_url"):
             component.pop(key, None)
 

@@ -1160,3 +1160,67 @@ export const router = createRouter({ routes: [{ path: '/account', component: Acc
         "src/Account.vue": "<template><div /></template>\n",
     }))
     assert route_requests(vue, "/account") == (["beforeEnter"], ["GET /api/session"], [])
+
+
+def reads_of(ui_map: dict, name: str) -> dict[str, list[str]]:
+    """Field paths a component reads, per request (`METHOD url`)."""
+    component = by_name(ui_map["components"], name)
+    found: dict[str, list[str]] = {}
+    for read in component["field_reads"]:
+        call = ui_map["http_calls"][read["call"]]
+        found.setdefault(f"{call['method']} {call['url']}", []).append(read["path"])
+    return {request: sorted(set(paths)) for request, paths in found.items()}
+
+
+def incomplete_of(ui_map: dict, name: str) -> list[str]:
+    component = by_name(ui_map["components"], name)
+    return calls(ui_map, component["field_reads_incomplete"])
+
+
+FIELD_READS_REACT = {
+    "package.json": package(react="^18.2.0", axios="^1.0.0"),
+    "src/Profile.tsx": """
+import axios from 'axios';
+export async function Profile() {
+  const { data } = await axios.get('/api/users/1');
+  const { data: { roles } } = await axios.get('/api/users/1/roles');
+  for (const tag of (await axios.get('/api/tags')).data) { console.info(tag.label); }
+  const first = (await axios.get('/api/teams')).data[0].name;
+  return <p>{data.first_name} {data.address.city} {roles.length} {first}</p>;
+}
+""",
+    "src/Orders.tsx": """
+export function Orders() {
+  fetch('/api/orders').then(r => r.json()).then(body => body.items.map(o => o.total));
+  return <ul />;
+}
+""",
+    "src/Leaky.tsx": """
+import axios from 'axios';
+export async function Leaky() {
+  const res = await axios.get('/api/leaky');
+  remember(res.data);
+  const { data: { known, ...rest } } = await axios.get('/api/rest');
+  return <p>{known}</p>;
+}
+""",
+}
+
+
+def test_field_reads_from_awaited_destructured_and_iterated_results(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, FIELD_READS_REACT))
+    assert reads_of(ui_map, "Profile") == {
+        "GET /api/users/1": ["address.city", "first_name"],
+        "GET /api/users/1/roles": ["roles"],                       # a destructured key is read, `.length` reads it whole
+        "GET /api/tags": ["[].label"],                             # the loop reads each element
+        "GET /api/teams": ["[].name"],
+    }
+    assert reads_of(ui_map, "Orders") == {"GET /api/orders": ["items", "items[].total"]}   # `.json()` unwraps the body
+    assert incomplete_of(ui_map, "Profile") == [] and incomplete_of(ui_map, "Orders") == []
+
+
+def test_untraceable_reads_are_marked_incomplete(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, FIELD_READS_REACT))
+    # The body passed to a function, and a rest pattern, may read any field.
+    assert incomplete_of(ui_map, "Leaky") == ["GET /api/leaky", "GET /api/rest"]
+    assert reads_of(ui_map, "Leaky") == {"GET /api/rest": ["known"]}
