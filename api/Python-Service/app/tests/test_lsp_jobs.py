@@ -259,7 +259,7 @@ def test_worker_gets_zipped_workspace_when_no_archive_is_given(lsp_env, monkeypa
     seen = {}
     import code_quality.remote_worker as remote_worker
 
-    def worker(target, zip_data, files, languages, revision_id, commit_sha):
+    def worker(target, zip_data, files, languages, revision_id, commit_sha, previous=None):
         seen["names"] = sorted(zipfile.ZipFile(io.BytesIO(zip_data)).namelist())
         return dict(LSP_OK)
 
@@ -349,3 +349,115 @@ def test_changed_files_are_new_edited_or_removed_since_the_stored_export(tmp_pat
     changed, removed = changed_files(before, current)
     assert changed == {"app/Edited.php", "app/Added.php"} and removed == {"app/Gone.php"}
     assert changed_files({}, current) == (set(current), set())
+
+
+# ─── Reuse on the analyzer worker (plan T10, clauses 37c-37d) ─────────────────
+
+class ReuseRegistry(FakeRegistry):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.previous: list = []
+
+    def index_workspace(self, language, root, previous=None):
+        self.previous.append(previous)
+        return super().index_workspace(language, root)
+
+
+def test_worker_reuse_run_lsp_builds_on_the_state_it_was_sent():
+    registry = ReuseRegistry({"status": "complete", "definitions": [], "references": [], "reuse": REUSE})
+    archive = _zip({"app/A.php": "<?php class A {}"})
+    out = jobs.run_lsp(archive, ["app/A.php"], {"php": 1}, registry=registry, previous={"php": REUSE})
+    assert registry.previous == [REUSE] and out["reuse"] == {"php": REUSE}
+    jobs.run_lsp(archive, ["app/A.php"], {"php": 1}, registry=registry)
+    assert registry.previous[-1] is None
+
+
+def test_worker_reuse_state_is_sent_and_the_returned_state_is_validated(monkeypatch):
+    from code_quality import remote_worker
+
+    sent = {}
+    returned = {"files": {"app/A.php": "f" * 64, "/etc/passwd": "f" * 64, "app/B.php": "not a hash"},
+                "queried": ["class A", 7],
+                "references": [*REUSE["references"],
+                               {**REUSE["references"][0], "file": "elsewhere.php"},
+                               {**REUSE["references"][0], "target": None},
+                               {**REUSE["references"][0], "kind": "exec"}]}
+
+    def fake_request(target, method, path, payload, timeout, max_bytes):
+        sent.clear()
+        sent.update(payload)
+        return {"job_id": payload["job_id"], "revision_id": payload["revision_id"],
+                "bundle_sha256": payload["bundle_sha256"], "analyzers": {"lsp": {
+                    "definitions": [], "references": [], "languages": {"php": {"status": "partial"}},
+                    "truncated": False, "reuse": {"php": returned, "x" * 50: returned}}}}
+
+    monkeypatch.setattr(remote_worker, "_request", fake_request)
+    monkeypatch.setattr(remote_worker, "_filtered_source_bundle", lambda data, files: (b"zip", {"app/A.php": 9}))
+    out = remote_worker.run_lsp_job({"source_transfer_consent": True}, b"zip", ["app/A.php"], {"php": 1},
+                                    "rev_" + "0" * 32, None, previous={"php": REUSE})
+    assert sent["lsp_previous"] == {"php": REUSE}
+    assert out["reuse"] == {"php": {"files": {"app/A.php": "f" * 64}, "queried": ["class A"],
+                                    "references": REUSE["references"]}}
+    remote_worker.run_lsp_job({"source_transfer_consent": True}, b"zip", ["app/A.php"], {"php": 1},
+                              "rev_" + "0" * 32, None)
+    assert "lsp_previous" not in sent, "no stored state: nothing extra is sent"
+
+
+def test_worker_reuse_stored_state_goes_to_the_worker_and_its_result_is_stored(lsp_env, workdir, export_dir,
+                                                                               monkeypatch):
+    from lsp import export_store
+    import code_quality.remote_worker as remote_worker
+
+    calls, state = lsp_env
+    seen = []
+
+    def worker(*args, previous=None, **kwargs):
+        calls["worker"] += 1
+        seen.append(previous)
+        return {**LSP_OK, "status": "partial", "languages": {"php": {"status": "partial"}}, "reuse": {"php": REUSE}}
+
+    monkeypatch.setattr(remote_worker, "run_lsp_job", worker)
+    identity = {**IDENTITY, "source_archive_sha256": SHA}
+    _with_lsp(workdir, identity=identity)
+    assert seen == [None] and calls["api"] == 0
+    assert export_store.load_export(SHA)["languages"]["php"] == {"status": "partial", **REUSE}
+    _with_lsp(workdir, identity={**identity, "source_archive_sha256": "b" * 64})
+    assert seen[-1] == {"php": REUSE}, "the next revision's worker run builds on the stored state"
+    assert export_store.load_export("b" * 64) is not None
+
+
+def _worker_module(monkeypatch):
+    from pathlib import Path
+
+    app_path = str(Path(__file__).parents[3] / "analyzer-worker")
+    if not Path(app_path, "worker.py").is_file():
+        pytest.skip("analyzer-worker is not mounted here")
+    monkeypatch.syspath_prepend(app_path)
+    import worker
+
+    return worker
+
+
+def test_worker_reuse_job_accepts_previous_state_only_for_lsp(monkeypatch):
+    import base64
+    import hashlib
+    from uuid import uuid4
+
+    from fastapi import HTTPException
+
+    worker = _worker_module(monkeypatch)
+    archive = _zip({"app/A.php": "<?php\n"})
+    payload = {"schema_version": 1, "job_id": str(uuid4()), "revision_id": "rev_" + "a" * 32, "commit_sha": None,
+               "archive_base64": base64.b64encode(archive).decode("ascii"),
+               "bundle_sha256": hashlib.sha256(archive).hexdigest(), "files": ["app/A.php"],
+               "file_line_counts": {"app/A.php": 2}, "languages": {"php": 1}, "analyzers": ["lsp"],
+               "settings": {"sonarqube": {}}, "sonarqube_token": None, "lsp_previous": {"php": REUSE}}
+    seen = {}
+    monkeypatch.setattr(worker, "run_lsp", lambda _a, files, languages, previous=None: seen.update(previous=previous)
+                        or {"status": "complete", "definitions": [], "references": []})
+    worker._run_job(payload)
+    assert seen["previous"] == {"php": REUSE}
+    with pytest.raises(HTTPException, match="LSP reuse state"):
+        worker._run_job({**payload, "lsp_previous": {"php": "nope"}})
+    with pytest.raises(HTTPException, match="LSP reuse state"):
+        worker._run_job({**payload, "analyzers": ["scip"]})

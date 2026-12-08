@@ -41,6 +41,64 @@ def reuse_state(export: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     return found
 
 
+MAX_REUSE_FILES = 100_000
+MAX_REUSE_QUERIED = 100_000
+MAX_REUSE_REFERENCES = 50_000
+_REFERENCE_KINDS = {"method_call", "function_call", "class_reference", "class_const", "property_fetch", "new"}
+
+
+def clean_reuse_state(state: Any, selected: Optional[Set[str]] = None) -> Optional[Dict[str, Any]]:
+    """One language's reuse state checked as untrusted input; None when its shape is wrong.
+
+    Used on both sides of the analyzer worker. Entries of the wrong type, and with ``selected``
+    files and references outside those files, are dropped; the rest is capped.
+    """
+    if not isinstance(state, dict) or not isinstance(state.get("files"), dict):
+        return None
+    queried, references = state.get("queried") or [], state.get("references") or []
+    if not isinstance(queried, list) or not isinstance(references, list):
+        return None
+    files = {}
+    for path, digest in list(state["files"].items())[:MAX_REUSE_FILES]:
+        if (isinstance(path, str) and 0 < len(path) <= 1024 and isinstance(digest, str) and _SHA256.match(digest)
+                and (selected is None or path in selected)):
+            files[path] = digest
+    kept_queried = [k for k in queried[:MAX_REUSE_QUERIED] if isinstance(k, str) and 0 < len(k) <= 600]
+    kept_references = []
+    for record in references[:MAX_REUSE_REFERENCES]:
+        if not isinstance(record, dict) or record.get("kind") not in _REFERENCE_KINDS:
+            continue
+        clean = {}
+        for name, kind in (("scope", str), ("kind", str), ("to_fqn", str), ("to_member", str), ("file", str),
+                           ("line", int), ("target", str)):
+            value = record.get(name)
+            if value is None and name == "to_member":
+                clean[name] = None
+                continue
+            if not isinstance(value, kind) or isinstance(value, bool) or (isinstance(value, str) and len(value) > 600):
+                clean = None
+                break
+            clean[name] = value
+        if clean is None or (selected is not None and clean["file"] not in selected):
+            continue
+        clean["origin"] = "lsp"
+        kept_references.append(clean)
+    return {"files": files, "queried": kept_queried, "references": kept_references}
+
+
+def clean_reuse_states(states: Any, selected: Optional[Set[str]] = None) -> Optional[Dict[str, Dict[str, Any]]]:
+    """Per-language reuse states (at most 8 languages); None when any is malformed."""
+    if not isinstance(states, dict) or len(states) > 8:
+        return None
+    found = {}
+    for language, state in states.items():
+        clean = clean_reuse_state(state, selected)
+        if not isinstance(language, str) or len(language) > 40 or clean is None:
+            return None
+        found[language] = clean
+    return found
+
+
 def store_export(archive_sha256: Optional[str], identity: Dict[str, Any], export: Dict[str, Any]) -> bool:
     """Persist a run's reuse state; skips revisions without a verified archive or exports without one."""
     languages = reuse_state(export)

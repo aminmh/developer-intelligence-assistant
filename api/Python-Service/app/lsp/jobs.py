@@ -90,8 +90,12 @@ def overall_status(languages: Dict[str, Dict[str, Any]]) -> str:
     return "complete" if statuses == {"complete"} else "partial"
 
 
-def run_lsp(archive_data: bytes, files: List[str], languages: Dict[str, int], registry: Any = None) -> Dict[str, Any]:
-    """Worker entry point: extract the selected revision files and index them. Never raises."""
+def run_lsp(archive_data: bytes, files: List[str], languages: Dict[str, int], registry: Any = None,
+            previous: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """Worker entry point: extract the selected revision files and index them. Never raises.
+
+    ``previous`` is the per-language reuse state the API sent from its stored export (clause 37d).
+    """
     from code_quality.service import MAX_FILE_BYTES, _safe_archive_path
 
     selected = set(files)
@@ -114,6 +118,8 @@ def run_lsp(archive_data: bytes, files: List[str], languages: Dict[str, int], re
             return {"name": "lsp", "origin": ORIGIN, "status": "unavailable", "languages": {},
                     "definitions": [], "references": [], "truncated": False,
                     "reason": f"Source archive could not be read: {exc}"[:300]}
+        if previous:
+            return index_directory(root, wanted, registry, previous={"languages": previous})
         return index_directory(root, wanted, registry)
 
 
@@ -164,8 +170,12 @@ def _workspace_zip(root: str, extensions: Dict[str, List[str]]) -> bytes:
     return buffer.getvalue()
 
 
-def _on_worker(zip_data: bytes, extensions: Dict[str, List[str]], identity: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """The worker's LSP export, or None when the project has no consented worker or it failed."""
+def _on_worker(zip_data: bytes, extensions: Dict[str, List[str]], identity: Dict[str, Any],
+               previous: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+    """The worker's LSP export, or None when the project has no consented worker or it failed.
+
+    The stored export's per-language state goes with the job, so the worker reuses it too.
+    """
     import logging
 
     try:
@@ -178,7 +188,11 @@ def _on_worker(zip_data: bytes, extensions: Dict[str, List[str]], identity: Dict
         target = effective_worker_target(ExternalAnalyzerSettingsStore().get(identity["project_id"]))
         if not target:
             return None
-        export = run_lsp_job(target, zip_data, files, languages, identity["revision_id"], identity.get("commit_sha"))
+        state = {language: {k: entry.get(k) for k in ("files", "queried", "references")}
+                 for language, entry in ((previous or {}).get("languages") or {}).items()
+                 if language in languages and isinstance(entry, dict)}
+        export = run_lsp_job(target, zip_data, files, languages, identity["revision_id"], identity.get("commit_sha"),
+                             previous=state or None)
         export["where"] = "worker"
         return export
     except Exception as exc:  # noqa: BLE001 - fall back to the API process
@@ -230,9 +244,12 @@ def enrich_export(index: Dict[str, Any], workdir: str, zip_data: Optional[bytes]
         if not extensions:
             return index
         export = None
+        previous = _previous(identity)
         if identity and identity.get("revision_id"):
             archive = zip_data if zip_data is not None else _workspace_zip(workdir, extensions)
-            export = _on_worker(archive, extensions, identity)
+            export = _on_worker(archive, extensions, identity, previous)
+            if export is not None and export.get("status") != "unavailable":
+                _store(identity, export)
         if export is None or export.get("status") == "unavailable":
             from projects.structure_profile import _SKIP_DIR_NAMES
 
@@ -243,7 +260,6 @@ def enrich_export(index: Dict[str, Any], workdir: str, zip_data: Optional[bytes]
             wanted = [lang for lang, suffixes in extensions.items() if present.intersection(suffixes)]
             if not wanted:
                 return index
-            previous = _previous(identity)
             export = index_directory(workdir, wanted, previous=previous) if previous else index_directory(workdir, wanted)
             export["where"] = "api"
             _store(identity, export)
