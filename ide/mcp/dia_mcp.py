@@ -285,9 +285,65 @@ def _versions(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return unique
 
 
+_SEVERITY_RANK = {name: rank for rank, name in enumerate(
+    ("blocker", "critical", "high", "error", "major", "medium", "warning", "minor", "low", "info"))}
+
+
+def shape_quality_report(report: dict[str, Any]) -> dict[str, Any]:
+    """Category scores and the most severe findings of one code quality assessment."""
+    categories = {name: {"assessed": bool(value.get("assessed")), "score": value.get("score"),
+                         "reason": str(value.get("reason") or "")[:300]}
+                  for name, value in (report.get("categories") or {}).items() if isinstance(value, dict)}
+    findings = sorted((f for f in report.get("findings") or [] if isinstance(f, dict)),
+                      key=lambda f: (_SEVERITY_RANK.get(str(f.get("severity")), len(_SEVERITY_RANK)), f.get("file") or "",
+                                     f.get("line") or 0))
+    return {**{key: report.get(key) for key in ("report_id", "created_at", "revision_id", "commit_sha", "overall_score")},
+            "categories": categories,
+            "findings": [{key: (str(f[key])[:300] if key == "message" else f[key])
+                          for key in ("category", "rule", "severity", "file", "line", "message") if f.get(key) is not None}
+                         for f in findings[:MAX_FINDINGS]],
+            "findings_total": len(findings),
+            "note": "Read-only: running a new assessment is done by the user in Developer Assistant."}
+
+
+def shape_release_gate(gate: dict[str, Any]) -> dict[str, Any]:
+    """The gate's outcome, the findings that block it, and those that need a person to accept them."""
+    def row(finding: dict[str, Any]) -> dict[str, Any]:
+        return {key: finding[key] for key in ("finding_id", "category", "severity", "summary") if finding.get(key) is not None}
+
+    findings = [f for f in gate.get("findings") or [] if isinstance(f, dict)]
+    return {**{key: gate.get(key) for key in ("outcome", "reason", "check_id")},
+            "blocking": [row(f) for f in findings if f.get("effect") == "blocks"][:MAX_FINDINGS],
+            "needs_acceptance": [row(f) for f in findings if f.get("effect") == "needs_acceptance"][:MAX_FINDINGS],
+            "advisory_total": sum(1 for f in findings if f.get("effect") == "advisory"),
+            "checks": [{key: c.get(key) for key in ("name", "status", "reason") if c.get(key) is not None}
+                       for c in gate.get("checks") or [] if isinstance(c, dict)],
+            "note": ("Fix 'blocking' findings. Findings that need acceptance are the user's call; an agent cannot "
+                     "accept them.")}
+
+
 def _knowledge(name: str, args: dict[str, Any], client: Client, project: str) -> dict[str, Any] | None:
     """The read-only project-knowledge tools; None when ``name`` is not one of them."""
     base_path = f"/api/ide/projects/{_segment(project)}"
+    if name == "get_quality_report":
+        report_id = str(args.get("report") or "latest").strip()
+        try:
+            report = client.request("GET", f"{base_path}/quality-reports/{_segment(report_id)}", timeout=60)
+        except ToolError as exc:
+            if "404" in str(exc):
+                raise ToolError("No code quality assessment has run for this project yet"
+                                + ("" if report_id == "latest" else f", or report {report_id} does not exist") + ". "
+                                "Ask the user to run one in Developer Assistant.") from exc
+            raise
+        return {"project": project, **shape_quality_report(report)}
+    if name == "get_release_gate":
+        environment = str(args.get("environment") or "").strip()
+        candidate, branch = str(args.get("candidate") or "").strip(), str(args.get("branch") or "").strip()
+        if not environment or not (candidate or branch):
+            raise ToolError("Name the environment and the candidate: a full commit SHA ('candidate') or a branch ('branch').")
+        gate = client.request("GET", f"{base_path}/release-gate" + _query(
+            environment=environment, candidate=candidate or None, candidate_branch=None if candidate else branch), timeout=90)
+        return {"project": project, **shape_release_gate(gate)}
     if name in ("get_ui_map", "get_component"):
         ui_map = client.request("GET", f"{base_path}/ui-map" + _query(revision_id=args.get("revision")), timeout=120)
         if name == "get_ui_map":
@@ -467,6 +523,20 @@ OPERATION_PATH = {"type": "string", "minLength": 1, "maxLength": 500,
                   "description": "The path template (/orders/{id}) or a concrete path (/orders/42)."}
 
 KNOWLEDGE_TOOLS: list[dict[str, Any]] = [
+    {"name": "get_quality_report",
+     "description": ("The project's newest code quality assessment (or one by 'report' id): the score of each category "
+                     "with its reason, and the most severe findings with file and line. Read it before refactoring or "
+                     "when asked about code quality. Running a new assessment is the user's action."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
+         "project": PROJECT, "report": {"type": "string", "description": "A report id; default: the newest."}}}},
+    {"name": "get_release_gate",
+     "description": ("Whether a commit or branch may replace what runs in an environment: the outcome (pass, "
+                     "conditional, block, incomplete), its reason, the findings that block it, and those that need a "
+                     "person's acceptance. Read it before saying a change is ready to release."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["environment"], "properties": {
+         "project": PROJECT, "environment": {"type": "string", "description": "Such as production or staging."},
+         "candidate": {"type": "string", "description": "A full commit SHA."},
+         "branch": {"type": "string", "description": "A branch name, instead of 'candidate'."}}}},
     {"name": "get_ui_map",
      "description": ("For an Angular, React, Vue or Svelte project: its routes and the component each renders, its "
                      "components, and the components nothing uses. With 'search' (a route, component or file), each "

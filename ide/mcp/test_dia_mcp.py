@@ -145,6 +145,24 @@ class Stub:
                     "findings": [{"severity": "error", "code": "unknown_operation", "message": f"m{i}", "operation": None,
                                   "location": {"file": "src/api.ts", "line": i}, "evidence": {"x": 1}} for i in range(25)],
                     "notes": []}, 200
+        if path == f"{shop}/quality-reports/latest":
+            return {"report_id": "qr_2", "created_at": "2026-12-08T10:00:00Z", "revision_id": "rev_web", "commit_sha": "a" * 40,
+                    "overall_score": 74, "categories": {
+                        "security": {"assessed": True, "score": 55, "reason": "Raw HTML rendering. " * 40, "evidence_ids": ["e1"]},
+                        "testing": {"assessed": False, "score": None, "reason": "No test results."}},
+                    "findings": [{"category": "security", "rule": f"r{i}", "severity": ["info", "error", "warning"][i % 3],
+                                  "file": "src/a.vue", "line": i, "message": f"m{i}", "evidence_id": f"e{i}"} for i in range(30)]}, 200
+        if path == f"{shop}/quality-reports/qr_missing":
+            return {"detail": "Assessment report was not found."}, 404
+        if path == f"{shop}/release-gate":
+            return {"outcome": "block", "reason": "1 finding blocks the release.", "check_id": "rc_1",
+                    "findings": [{"finding_id": "fnd_1", "effect": "blocks", "severity": "high", "category": "api_compatibility",
+                                  "summary": "GET /orders removed", "evidence": [{"x": 1}] * 9},
+                                 {"finding_id": "fnd_2", "effect": "needs_acceptance", "severity": "medium",
+                                  "category": "replay", "summary": "a route differs"},
+                                 {"finding_id": "fnd_3", "effect": "advisory", "severity": "low", "category": "runtime",
+                                  "summary": "Sentry noise"}],
+                    "checks": [{"name": "contracts", "status": "block", "reason": None}], "acceptances": []}, 200
         if path == f"{shop}/contracts/consumers" and query.get("field"):
             return {"method": query.get("method"), "path": query.get("path"), "field": query["field"], "sources": [],
                     "consumers": [{"project_id": "web", "contract": "Shop API", "available": True, "operation": "GET /orders",
@@ -186,7 +204,8 @@ class McpServerTest(unittest.TestCase):
         self.assertIsNone(dia_mcp.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}, lambda: self.client))
         names = [t["name"] for t in dia_mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
                                                    lambda: self.client)["result"]["tools"]]
-        self.assertEqual(names, ["validate_changes", "get_impact", "submit_test_results", "get_verification", "get_ui_map",
+        self.assertEqual(names, ["validate_changes", "get_impact", "submit_test_results", "get_verification",
+                                 "get_quality_report", "get_release_gate", "get_ui_map",
                                  "get_component", "list_api_operations", "get_api_operation", "check_api_contract",
                                  "get_api_consumers", "generate_api_client"])
         self.assertIn("get_api_consumers", init["result"]["instructions"])
@@ -362,6 +381,37 @@ class RouteRequestsTest(unittest.TestCase):
         self.assertEqual([(row["request"], row.get("through_imports", False)) for row in route["route_requests"]],
                          [("GET /api/orders", False), ("DELETE /api/orders/{id}", True)])
         self.assertNotIn("route_requests", dia_mcp.shape_ui_map(UI_MAP)["routes"][0])   # a map before version 12
+
+
+class QualityAndGateTest(unittest.TestCase):
+    setUp, call, data = McpServerTest.setUp, McpServerTest.call, McpServerTest.data
+
+    def test_quality_report_is_summarised(self):
+        report = self.data("get_quality_report", {})
+        self.assertEqual((report["report_id"], report["overall_score"]), ("qr_2", 74))
+        self.assertEqual(report["categories"]["security"]["score"], 55)
+        self.assertLessEqual(len(report["categories"]["security"]["reason"]), 300)
+        self.assertEqual(report["categories"]["testing"], {"assessed": False, "score": None, "reason": "No test results."})
+        self.assertEqual((len(report["findings"]), report["findings_total"]), (20, 30))
+        self.assertEqual([f["severity"] for f in report["findings"][:10]], ["error"] * 10)          # most severe first
+        missing = self.call("get_quality_report", {"project": "shop", "report": "qr_missing"})
+        self.assertTrue(missing["isError"])
+
+    def test_no_assessment_yet(self):
+        self.stub.requests.clear()
+        result = self.call("get_quality_report", {"project": "shop", "report": "qr_missing"})
+        self.assertIn("No code quality assessment", result["content"][0]["text"])
+
+    def test_release_gate_reads_outcome_and_blocking_findings(self):
+        gate = self.data("get_release_gate", {"environment": "production", "branch": "main"})
+        self.assertEqual(self.stub.requests[-1]["query"], {"environment": "production", "candidate_branch": "main"})
+        self.assertEqual((gate["outcome"], gate["reason"]), ("block", "1 finding blocks the release."))
+        self.assertEqual([f["finding_id"] for f in gate["blocking"]], ["fnd_1"])
+        self.assertNotIn("evidence", gate["blocking"][0])
+        self.assertEqual([f["finding_id"] for f in gate["needs_acceptance"]], ["fnd_2"])
+        self.assertEqual(gate["advisory_total"], 1)
+        tools = {tool["name"] for tool in dia_mcp.TOOLS} if hasattr(dia_mcp, "TOOLS") else set()
+        self.assertFalse({name for name in tools if "accept" in name or "start" in name})          # reads only
 
 
 class ConsumersByFieldTest(unittest.TestCase):
