@@ -106,13 +106,18 @@ def _php_exact_index(workspace: str) -> tuple[list, dict]:
 
 
 @contextlib.contextmanager
-def _heartbeat(report, stage: str, start: int, end: int, interval: float = 5.0):
+def _heartbeat(report, stage: str, start: int, end: int, interval: float = 5.0, cancelled=None):
     """Keep a long stage that has no inner count visibly alive: elapsed time, and a bar that creeps toward ``end``."""
     stop = threading.Event()
     began = time.monotonic()
 
     def beat() -> None:
         while not stop.wait(interval):
+            if cancelled is not None and cancelled():
+                # A language server gives this stage no checkpoint, so stopping it is how a cancel takes effect.
+                from lsp.client import stop_all_servers
+                stop_all_servers()
+                continue
             elapsed = time.monotonic() - began
             percent = start + int((end - start) * (1 - math.exp(-elapsed / 300)))
             report(stage, percent, f"running for {int(elapsed // 60)}m {int(elapsed % 60):02d}s")
@@ -184,11 +189,13 @@ def index_source(workspace: str, snapshot: Snapshot, force_reindex: bool = False
         from lsp.jobs import enrich_export
 
         report("Language servers (the slowest step)", 12)
-        with _heartbeat(report, "Language servers (the slowest step)", 12, 58):
+        with _heartbeat(report, "Language servers (the slowest step)", 12, 58,
+                        cancelled=lambda: registry.is_cancelled(snapshot.project_id, snapshot.reference)):
             exported = enrich_export(exported, workspace, identity={
                 "project_id": snapshot.project_id, "commit_sha": snapshot.commit_sha,
                 "revision_id": registered.revision_id,
                 "source_archive_sha256": snapshot.source_archive_sha256} if registered.revision_id else None)
+    progress()  # raises IndexCancelled if the user cancelled while the language servers ran
     report("Writing the graph", 62)
     IndexingService._store_repo_map(snapshot.source_archive_sha256, chunks)
     IndexingService._store_language_facts(snapshot.source_archive_sha256, workspace)
