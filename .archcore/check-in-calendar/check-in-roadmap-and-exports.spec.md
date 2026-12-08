@@ -18,7 +18,7 @@ How an improvement plan is read, exported and tracked: one evidence line per tas
 
 ## Normative Behavior
 
-1. WHEN the plan or roadmap is read, the service MUST give each task or card one evidence summary instead of its evidence list.
+1. WHEN the plan or roadmap is read, the service MUST add one evidence summary to each task or card.
 2. The evidence summary MUST count cited items per source and how many are resolved, accepted or dismissed.
 3. The evidence summary MUST report the Sentry issues behind the cited items as one count, their event total and one link.
 4. WHEN a task cites one Sentry issue, the link MUST be its stored permalink.
@@ -42,14 +42,16 @@ How an improvement plan is read, exported and tracked: one evidence line per tas
 
 - One roadmap per project; cards are keyed by plan task lineage, so a regenerated plan never duplicates a card.
 - The plan view offers no task status moves; tracking happens on the roadmap.
+- The Plan and Roadmap views show each task's evidence summary, not its cited items; the responses still carry `evidence_ids`.
 - Exports carry summaries and links only, the same redacted text the plan shows.
 
 ## Failure Behavior
 
 - F1: IF the project has no plan, THEN export and save MUST answer 404.
 - F2: IF a card belongs to another project, THEN the card routes MUST answer 404.
-- F3: IF a move names an unknown column, a step outside the card, or a step without `done`, THEN the card route MUST answer 400.
-- F4: IF the Sentry store cannot be read, THEN the summary MUST fall back to recorded event counts and give no link.
+- F3: IF a move names an unknown column, THEN the web proxy MUST answer 400 and the internal card route 422.
+- F4: IF a tick names a step outside the card or omits `done`, THEN the card route MUST answer 400.
+- F5: IF the Sentry store cannot be read, THEN the summary MUST fall back to recorded event counts and give no link.
 
 ## Conformance
 

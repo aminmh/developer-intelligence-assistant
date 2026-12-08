@@ -1016,6 +1016,11 @@
       "source": "check-in-calendar/roadmap-progress-is-set-by-developers-and-verified-by-evidence.adr.md",
       "target": "check-in-calendar/improvement-plan-priority-is-computed-and-tasks-close-on-evidence.adr.md",
       "type": "extends"
+    },
+    {
+      "source": "check-in-calendar/check-in-roadmap-and-exports.spec.md",
+      "target": "check-in-calendar/plan-pdfs-are-drawn-in-the-browser-with-jspdf.adr.md",
+      "type": "depends_on"
     }
   ]
 }
