@@ -40,7 +40,19 @@ const visible = computed(() => checkIns.value.filter((item) =>
 // Held check-ins (past the weekly budget) wait for the digest: counted on the week, kept in the list.
 const week = computed(() => groupWeek(visible.value.filter((item) => !item.held), now.value, anchor.value));
 const heldCount = computed(() => visible.value.filter((item) => item.held).length);
-const list = computed(() => agenda(visible.value, now.value));
+/** Held check-ins per UTC day they arrived, so the week shows where the budget held work back. */
+const heldByDay = computed(() => {
+  const counts = new Map<string, number>();
+  for (const item of visible.value) {
+    if (!item.held || typeof item.created_at !== 'string') continue;
+    const key = item.created_at.slice(0, 10);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+});
+const showHeld = () => { view.value = 'list'; heldOnly.value = true; };
+const heldOnly = ref(false);
+const list = computed(() => agenda(heldOnly.value ? visible.value.filter((item) => item.held) : visible.value, now.value));
 const overdueCount = computed(() => visible.value.filter((item) => isOverdue(item, now.value)).length);
 const weekLabel = computed(() => {
   const days = week.value.days;
@@ -57,7 +69,7 @@ function dueLabel(item: CheckIn) {
 const load = async () => {
   loading.value = true; error.value = '';
   try {
-    const params = new URLSearchParams({ limit: '500' });
+    const params = new URLSearchParams({ limit: '1000' });
     if (mineOnly.value) params.set('owner', 'mine');
     const response = await makeRequest(`/api/runtime/projects/${encodeURIComponent(props.projectId)}/checkins?${params}`);
     const data = await response.json().catch(() => ({})) as { check_ins?: CheckIn[]; detail?: unknown };
@@ -70,6 +82,35 @@ const load = async () => {
     checkIns.value = data.check_ins ?? [];
   } catch { checkIns.value = []; error.value = 'Check-ins are unavailable.'; }
   finally { loading.value = false; }
+};
+
+// ---- Sentry backlog (check-in-rules spec 23-26): errors older than the first sync belong to the plan ----
+type Backlog = { cutoff: string | null; count: number; sample: { id: string; title: string }[] };
+const backlog = ref<Backlog | null>(null);
+const backlogConfirm = ref(false);
+const backlogError = ref('');
+const backlogNotice = ref('');
+const backlogBase = () => `/api/runtime/projects/${encodeURIComponent(props.projectId)}/checkins/backlog`;
+const loadBacklog = async () => {
+  const response = await makeRequest(backlogBase()).catch(() => null);
+  backlog.value = response?.ok ? ((await response.json().catch(() => null)) as Backlog | null) : null;
+};
+const moveBacklog = async () => {
+  if (!backlog.value?.count) return;
+  backlogError.value = '';
+  try {
+    const response = await makeRequest(`${backlogBase()}/release`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expected: backlog.value.count }) });
+    const data = await response.json().catch(() => ({})) as { removed?: number; detail?: unknown };
+    if (!response.ok) {
+      backlogError.value = typeof data.detail === 'string' ? data.detail : 'The backlog could not be moved.';
+      if (response.status === 409) await loadBacklog();
+      return;
+    }
+    backlogConfirm.value = false;
+    backlogNotice.value = `${data.removed ?? 0} backlog check-ins left the calendar. The improvement plan ranks those errors now.`;
+    await Promise.all([load(), loadBacklog()]);
+  } catch { backlogError.value = 'The backlog could not be moved.'; }
 };
 
 const showWeek = (offset: number) => { weekOffset.value = offset; };
@@ -112,7 +153,10 @@ const revokeFeed = async () => {
   } catch { feedError.value = 'The calendar address could not be turned off.'; }
 };
 
-watch(() => props.projectId, () => { selectedId.value = ''; showRules.value = false; weekOffset.value = 0; void load(); }, { immediate: true });
+watch(() => props.projectId, () => {
+  selectedId.value = ''; showRules.value = false; weekOffset.value = 0; heldOnly.value = false; backlogConfirm.value = false;
+  void load(); void loadBacklog();
+}, { immediate: true });
 void loadFeed();  // after the project's check-ins: the feed covers all projects, so it loads once
 
 // ---- daily digest and weekly budget (plan T46; check-in-digest-and-noise-budget spec) ----
@@ -255,6 +299,27 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 {{ digestPreview.text }}</pre>
     </div>
 
+    <div v-if="backlog?.count || backlogNotice" class="ci-backlog" aria-labelledby="ci-backlog-title">
+      <template v-if="backlog?.count">
+        <h3 id="ci-backlog-title" class="ci-day-title">{{ backlog.count }} check-ins are old backlog</h3>
+        <p class="rt-hint rt-m0">They are for errors Sentry already had before this project was connected{{ backlog.cutoff ? ` (${new Date(backlog.cutoff).toLocaleDateString()})` : '' }},
+          and nobody has worked on them. They crowd the calendar with due dates nobody planned. The improvement plan can rank
+          them instead and group them into a few tasks; new errors keep arriving here.</p>
+        <p v-if="backlogError" class="rt-note" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span>{{ backlogError }}</span></p>
+        <div v-if="!backlogConfirm" class="rt-actions">
+          <button type="button" class="rt-btn rt-btn-sm" data-variant="primary" @click="backlogConfirm = true">Move them to the plan</button>
+        </div>
+        <div v-else class="rt-actions" role="group" aria-label="Confirm moving the backlog">
+          <span class="rt-hint rt-m0">Remove {{ backlog.count }} untouched check-ins from the calendar? Their Sentry issues stay and
+            appear in the improvement plan; one that regresses opens a check-in again.</span>
+          <button type="button" class="rt-btn rt-btn-sm" data-variant="danger" @click="moveBacklog">Move {{ backlog.count }}</button>
+          <button type="button" class="rt-btn rt-btn-sm" @click="backlogConfirm = false">Cancel</button>
+        </div>
+      </template>
+      <p v-if="backlogNotice" class="rt-hint rt-m0" role="status">{{ backlogNotice }}
+        <button type="button" class="rt-link ci-link" @click="view = 'plan'">Open the plan</button></p>
+    </div>
+
     <CheckInPlan v-if="view === 'plan'" :project-id="projectId" @select="(id) => { selectedId = id; }" />
     <p v-else-if="error" class="rt-note" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span>{{ error }}</span></p>
     <p v-else-if="loading && !checkIns.length" class="rt-hint">Loading check-ins…</p>
@@ -283,6 +348,8 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
           </button>
           <div :id="`ci-day-${day.key}`" class="ci-day-body" :inert="folds && day.key !== openDay">
           <p v-if="!day.items.length" class="ci-empty">Nothing due</p>
+          <button v-if="heldByDay.get(day.key)" type="button" class="rt-link ci-held" @click="showHeld">
+            {{ heldByDay.get(day.key) }} arrived and were held for the digest</button>
           <div class="ci-day-items">
           <button v-for="item in shown(day.key, day.items)" :key="item.id" type="button" class="ci-item" :data-status="item.status"
             :title="oneLine(item.title)" :aria-pressed="selectedId === item.id" @click="select(item.id)">
@@ -296,7 +363,9 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
           </div>
         </li>
       </ol>
-      <p v-if="heldCount" class="rt-hint">{{ heldCount }} more held for your digest (past your weekly budget) — see the list.</p>
+      <p v-if="heldCount" class="rt-note" data-tone="warn"><span>{{ heldCount }} check-ins are held for your digest because the weekly
+        budget was reached; they are not on the week.</span>
+        <button type="button" class="rt-link ci-link" @click="showHeld">Show the held ones</button></p>
       <p v-if="week.undated.length" class="rt-hint">{{ week.undated.length }} without a due date — see the list.</p>
     </template>
 
@@ -304,10 +373,12 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
       <table class="ci-table">
         <thead><tr><th scope="col">Check-in</th><th scope="col">Severity</th><th scope="col">Status</th><th scope="col">Owner</th><th scope="col">Due</th></tr></thead>
         <tbody>
+          <tr v-if="heldOnly"><td colspan="5"><span class="rt-hint rt-m0">Showing held check-ins only.</span>
+            <button type="button" class="rt-link ci-link" @click="heldOnly = false">Show all</button></td></tr>
           <tr v-for="item in list" :key="item.id" :data-overdue="isOverdue(item, now)" :aria-selected="selectedId === item.id">
             <td><button type="button" class="rt-link ci-link" :title="oneLine(item.title)" @click="select(item.id)">{{ oneLine(item.title) }}</button></td>
             <td><span class="rt-tag" :data-tone="SEVERITY_TONES[item.severity]">{{ item.severity }}</span></td>
-            <td>{{ STATUS_LABELS[item.status] || item.status }}</td>
+            <td>{{ STATUS_LABELS[item.status] || item.status }}<span v-if="item.held" class="rt-hint rt-m0"> · held</span></td>
             <td>{{ item.owner_sub || 'Unassigned' }}</td>
             <td>{{ dueLabel(item) }}<span v-if="isOverdue(item, now)" class="ci-late"> · overdue</span></td>
           </tr>
@@ -339,6 +410,8 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 /* A day with no check-ins cannot be opened. */
 .ci-day[data-empty="true"] { cursor: default; opacity: .55; }
 .ci-day[data-empty="true"] .ci-day-head { cursor: default; }
+.ci-backlog { margin-top: .75rem; padding: .6rem; border: 1px dashed var(--shell-line); border-radius: .6rem; display: grid; gap: .45rem; }
+.ci-held { font-size: .74rem; text-align: left; }
 .ci-day-head { display: flex; flex-direction: column; align-items: flex-start; gap: .35rem; width: 100%; padding: 0; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .ci-day[data-open="true"] .ci-day-head { cursor: default; flex-direction: row; align-items: center; justify-content: space-between; }
 .ci-day-head:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: .3rem; }

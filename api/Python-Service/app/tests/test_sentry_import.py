@@ -300,6 +300,7 @@ class Fakes:
         from telemetry.sentry.sync import SyncDeps
 
         self.vectors, self.symbols = [], []
+        self.tmp_path = tmp_path
         self.deps = SyncDeps(
             connections=SentryConnectionStore(tmp_path / "sentry.sqlite"),
             issues=SentryIssueStore(tmp_path / "sentry.sqlite"),
@@ -317,6 +318,11 @@ class Fakes:
         monkeypatch.setattr(connection_mod.socket, "getaddrinfo", _addresses("93.184.216.34"))
         self.deps.connections.save("pizza", {"organization": "acme", "sentry_project": "pizza-api",
                                              "credential_id": CRED})
+        # The project was connected long before the fixture issues were first seen, so they are new issues, not
+        # backlog (check-in-rules spec 23); backlog tests set their own cutoff.
+        from checkins.store import CheckInStore
+
+        CheckInStore(self.tmp_path / "checkins.sqlite").start_backlog("pizza", "2026-01-01T00:00:00+00:00")
 
 
 def _sentry(issues, *, more=False, events=None, issue_status=200):

@@ -52,7 +52,7 @@ test('calendar lays the week out by due day', async () => {
   await view.settle();
   const url = new URL(view.requests[0].url, 'http://web');
   assert.equal(url.pathname, '/api/runtime/projects/pizza/checkins');
-  assert.equal(url.searchParams.get('limit'), '500');
+  assert.equal(url.searchParams.get('limit'), '1000');
   const week = view.state.week.value;
   assert.deepEqual(week.days.map((d: any) => d.key)[0], '2026-12-07');
   assert.deepEqual(week.days.find((d: any) => d.key === '2026-12-09').items.map((c: any) => c.id), ['ci_wed']);
@@ -88,7 +88,8 @@ test('calendar reports an unavailable API and reloads when the project changes',
   fail = false;
   view.props.projectId = 'other'; await view.settle();
   assert.equal(view.state.error.value, '');
-  assert.equal(new URL(view.requests.at(-1)!.url, 'http://web').pathname, '/api/runtime/projects/other/checkins');
+  assert.ok(view.requests.some((r) => new URL(r.url, 'http://web').pathname === '/api/runtime/projects/other/checkins'));
+  assert.ok(view.requests.some((r) => new URL(r.url, 'http://web').pathname === '/api/runtime/projects/other/checkins/backlog'));
 });
 
 const DETAIL = {
@@ -455,4 +456,42 @@ test('rules panel shows each rule\'s stats and flags noisy rules', async () => {
   assert.equal(view.state.statsFor('slow').needs_tuning, true);
   assert.equal(view.state.statsFor('new-sentry-issue'), null);
   assert.equal(view.state.statsLabel('slow'), '8 opened · 62% dismissed · median fix 30 h');
+});
+
+// Sentry backlog and held check-ins on the week (.archcore/check-in-calendar/check-in-rules.spec.md 23-26).
+test('calendar offers to move the untouched backlog to the plan and sends the confirmed count', async () => {
+  let backlogCount = 2;
+  const view = mountSetup('CheckInCalendar.vue', { projectId: 'pizza', now: NOW }, ({ url, init }) => {
+    if (url.endsWith('/backlog/release')) {
+      const expected = JSON.parse(String(init?.body)).expected;
+      if (expected !== backlogCount) return reply({ detail: 'The backlog now holds 3 check-ins, not 2.' }, 409);
+      backlogCount = 0;
+      return reply({ removed: expected, count: 0 });
+    }
+    if (url.endsWith('/backlog')) return reply({ cutoff: '2026-12-06T09:17:00Z', count: backlogCount, sample: [] });
+    return reply({ check_ins: CHECK_INS });
+  });
+  await view.settle();
+  assert.equal(view.state.backlog.value.count, 2);
+  backlogCount = 3;  // someone else's sync added one since the page loaded
+  await view.state.moveBacklog();
+  assert.match(view.state.backlogError.value, /now holds 3/);
+  assert.equal(view.state.backlog.value.count, 3);  // reloaded, so the next confirmation names the real count
+  await view.state.moveBacklog();
+  assert.equal(view.state.backlog.value.count, 0);
+  assert.match(view.state.backlogNotice.value, /3 backlog check-ins left the calendar/);
+});
+
+test('the week marks the days held check-ins arrived and opens them in the list', async () => {
+  const held = [{ id: 'ci_h1', title: 'Held A', status: 'open', severity: 'low', due_at: '2026-12-14T23:59:59+00:00',
+    held: true, created_at: '2026-12-08T09:00:00+00:00' },
+  { id: 'ci_h2', title: 'Held B', status: 'open', severity: 'low', due_at: '2026-12-15T23:59:59+00:00',
+    held: true, created_at: '2026-12-08T10:00:00+00:00' }];
+  const view = mountSetup('CheckInCalendar.vue', { projectId: 'pizza', now: NOW }, () => reply({ check_ins: [...CHECK_INS, ...held] }));
+  await view.settle();
+  assert.equal(new URL(view.requests[0].url, 'http://web').searchParams.get('limit'), '1000');
+  assert.equal(view.state.heldByDay.value.get('2026-12-08'), 2);
+  view.state.showHeld();
+  assert.equal(view.state.view.value, 'list');
+  assert.deepEqual([...view.state.list.value.map((item: any) => item.id)], ['ci_h1', 'ci_h2']);
 });

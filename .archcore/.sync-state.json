@@ -991,6 +991,16 @@
       "source": "agent-tools/speed-up-lsp-indexing.plan.md",
       "target": "agent-tools/lsp-indexing-reuses-unchanged-files-and-runs-servers-in-parallel.adr.md",
       "type": "depends_on"
+    },
+    {
+      "source": "check-in-calendar/check-in-rules.spec.md",
+      "target": "check-in-calendar/sentry-backlog-goes-to-the-improvement-plan-not-the-calendar.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "check-in-calendar/sentry-backlog-goes-to-the-improvement-plan-not-the-calendar.adr.md",
+      "target": "check-in-calendar/check-in-improvement-plan.spec.md",
+      "type": "depends_on"
     }
   ]
 }

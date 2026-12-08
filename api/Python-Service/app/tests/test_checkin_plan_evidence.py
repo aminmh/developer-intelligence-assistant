@@ -133,3 +133,11 @@ def test_contracts_covered_only_by_the_gate_are_not_reported_as_empty(sources):
                                    "evidence": [{"type": "contract_diff", "source_id": "orders-api"}]}]}
     coverage = collect_pack("pizza", _period(), sources, now=NOW)["coverage"]["contracts"]
     assert coverage["status"] == "ok" and coverage["count"] == 0 and coverage["covered_by_gate"] == 1
+
+
+def test_backlog_issues_reach_the_plan_marked_as_backlog(sources):
+    sources.store.start_backlog("pizza", ago(10))
+    sources.issues = [{"issue_id": "old", "count": 400, "first_seen": ago(60), "last_seen": ago(1)},
+                      {"issue_id": "new", "count": 50, "first_seen": ago(5), "last_seen": ago(1)}]
+    facts = {item["id"]: item["facts"]["backlog"] for item in collect_pack("pizza", _period(), sources, now=NOW)["items"]}
+    assert facts == {"sentry:old": True, "sentry:new": False}

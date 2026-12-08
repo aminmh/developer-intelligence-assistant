@@ -28,7 +28,7 @@ SECOND = {**ISSUE, "id": "43", "count": "3", "lastSeen": "2026-11-26T08:00:00Z"}
 def test_sync_creates_one_checkin_per_issue(tmp_path, monkeypatch):
     result, _ = _sync(tmp_path, monkeypatch, [ISSUE, SECOND])
     assert result["status"] == "succeeded"
-    assert result["checkins"] == {"created": 2, "updated": 0, "reopened": 0}
+    assert result["checkins"] == {"created": 2, "updated": 0, "reopened": 0, "backlog": 0}
     items = _checkins(tmp_path).list(project_id="pizza")
     assert sorted(c["fingerprint"] for c in items) == ["sentry:42", "sentry:43"]
     first = next(c for c in items if c["fingerprint"] == "sentry:42")
@@ -44,7 +44,7 @@ def test_sync_creates_one_checkin_per_issue(tmp_path, monkeypatch):
 def test_resync_updates_instead_of_duplicating(tmp_path, monkeypatch):
     _sync(tmp_path, monkeypatch, [ISSUE])
     result, _ = _sync(tmp_path, monkeypatch, [{**ISSUE, "count": "40", "lastSeen": "2026-11-28T10:00:00Z"}])
-    assert result["checkins"] == {"created": 0, "updated": 1, "reopened": 0}
+    assert result["checkins"] == {"created": 0, "updated": 1, "reopened": 0, "backlog": 0}
     (only,) = _checkins(tmp_path).list(project_id="pizza")
     assert (only["evidence"]["count"], only["evidence"]["last_seen"]) == (40, "2026-11-28T10:00:00Z")
     assert [a["action"] for a in _checkins(tmp_path).activity(only["id"])] == ["created"]
@@ -70,7 +70,7 @@ def test_new_events_reopen_resolved_checkin(tmp_path, monkeypatch):
     _sync(tmp_path, monkeypatch, [ISSUE])
     resolved = _resolve(_checkins(tmp_path), "sentry:42")
     result, _ = _sync(tmp_path, monkeypatch, [{**ISSUE, "count": "18", "lastSeen": _after_now()}])
-    assert result["checkins"] == {"created": 0, "updated": 0, "reopened": 1}
+    assert result["checkins"] == {"created": 0, "updated": 0, "reopened": 1, "backlog": 0}
     reopened = _checkins(tmp_path).get(resolved["id"])
     assert (reopened["status"], reopened["reopen_count"], reopened["evidence"]["count"]) == ("open", 1, 18)
     last = _checkins(tmp_path).activity(resolved["id"])[-1]
@@ -90,7 +90,7 @@ def test_dismissed_checkin_stays_dismissed_on_new_events(tmp_path, monkeypatch):
     store = _checkins(tmp_path)
     check_in = store.transition(store.find("pizza", "sentry:42")["id"], "dismissed", actor="amin", reason="noise")
     result, _ = _sync(tmp_path, monkeypatch, [{**ISSUE, "lastSeen": _after_now()}])
-    assert result["checkins"] == {"created": 0, "updated": 1, "reopened": 0}
+    assert result["checkins"] == {"created": 0, "updated": 1, "reopened": 0, "backlog": 0}
     assert _checkins(tmp_path).get(check_in["id"])["status"] == "dismissed"
 
 
@@ -124,7 +124,7 @@ def test_issue_matching_no_enabled_rule_creates_no_checkin(tmp_path, monkeypatch
     disabled = "id: switched-off\nname: Switched-off rule\nenabled: false\nwhen: {event: new_issue}\n"
     _rules(tmp_path, NEW_IN_STAGING, disabled)
     result, _ = _sync(tmp_path, monkeypatch, [ISSUE])  # ISSUE happened in production
-    assert result["checkins"] == {"created": 0, "updated": 0, "reopened": 0}
+    assert result["checkins"] == {"created": 0, "updated": 0, "reopened": 0, "backlog": 0}
     assert _checkins(tmp_path).list(project_id="pizza") == []
 
 
@@ -168,3 +168,55 @@ def test_regressed_issue_stays_resolved_without_an_enabled_regression_rule(tmp_p
     result, _ = _sync(tmp_path, monkeypatch, [{**ISSUE, "substatus": "regressed"}])
     assert result["checkins"]["reopened"] == 0
     assert _checkins(tmp_path).find("pizza", "sentry:42")["status"] == "resolved"
+
+
+# ---- the backlog goes to the plan, not the calendar (.archcore/check-in-calendar/check-in-rules.spec.md 23-26) -------
+
+FIRST_SYNC = "2026-12-01T00:00:00+00:00"  # after ISSUE was first seen (2026-11-20)
+NEW_ISSUE = {**ISSUE, "id": "77", "firstSeen": "2026-12-02T08:00:00Z", "lastSeen": "2026-12-02T09:00:00Z"}
+
+
+def test_issues_older_than_the_first_sync_open_no_check_ins(tmp_path, monkeypatch):
+    _checkins(tmp_path).start_backlog("pizza", FIRST_SYNC)
+    result, _ = _sync(tmp_path, monkeypatch, [ISSUE, NEW_ISSUE])
+    assert result["checkins"] == {"created": 1, "updated": 0, "reopened": 0, "backlog": 1}
+    assert [c["fingerprint"] for c in _checkins(tmp_path).list(project_id="pizza")] == ["sentry:77"]
+
+
+def test_a_backlog_issue_that_regresses_opens_a_check_in_under_a_regression_rule(tmp_path, monkeypatch):
+    _rules(tmp_path, "id: everything\nname: Everything\nwhen: {event: new_issue}\n", REGRESSION)
+    _checkins(tmp_path).start_backlog("pizza", FIRST_SYNC)
+    result, _ = _sync(tmp_path, monkeypatch, [{**ISSUE, "substatus": "regressed"}])
+    assert result["checkins"]["created"] == 1
+    (check_in,) = _checkins(tmp_path).list(project_id="pizza")
+    assert (check_in["rule_id"], check_in["severity"]) == ("regressions", "critical")
+
+
+def test_the_cutoff_is_set_once_from_the_first_check_in_or_the_first_sync(tmp_path):
+    store = _checkins(tmp_path)
+    assert store.backlog_cutoff("pizza") is None
+    assert store.start_backlog("pizza", "2026-12-05T10:00:00+00:00") == "2026-12-05T10:00:00+00:00"
+    assert store.start_backlog("pizza", "2026-12-09T10:00:00+00:00") == "2026-12-05T10:00:00+00:00"
+    # a project connected before this change: its first Sentry check-in marks the first sync
+    first = store.create("older", "sentry:1", title="E", kind="reactive", source="sentry", severity="low",
+                         evidence={}, actor="sentry")
+    assert store.start_backlog("older", "2026-12-09T10:00:00+00:00") == first["created_at"]
+
+
+def test_only_untouched_backlog_check_ins_are_moved_off_the_calendar(tmp_path):
+    store = _checkins(tmp_path)
+    store.start_backlog("pizza", "2026-12-02T00:00:00+00:00")  # the first sync
+    old = {"first_seen": "2026-11-01T00:00:00Z"}
+
+    def make(n, evidence):
+        return store.create("pizza", f"sentry:{n}", title=f"E{n}", kind="reactive", source="sentry",
+                            severity="low", evidence=evidence, actor="sentry")
+
+    untouched, moved, analyzed = make(1, old), make(2, old), make(3, old)
+    newer = make(4, {"first_seen": "2026-12-03T00:00:00Z"})
+    store.transition(moved["id"], "in_progress", actor="amin")
+    store.save_analysis(analyzed["id"], {"root_cause": "x"}, model="m", provider="remote")
+    assert [c["id"] for c in store.untouched_backlog("pizza")] == [untouched["id"]]
+    assert store.remove_untouched_backlog("pizza", [untouched["id"], moved["id"], newer["id"]]) == 1
+    assert {c["id"] for c in store.list(project_id="pizza")} == {moved["id"], analyzed["id"], newer["id"]}
+    assert store.activity(untouched["id"]) == []

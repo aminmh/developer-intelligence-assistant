@@ -35,6 +35,14 @@ DEFAULT_WEEKLY_BUDGET = 10
 _UPDATABLE = frozenset({"title", "severity", "owner_sub", "due_at", "evidence"})
 
 
+def _first_seen_before(check_in: dict[str, Any], cutoff: str) -> bool:
+    first_seen = (check_in.get("evidence") or {}).get("first_seen")
+    try:
+        return bool(first_seen) and parse_time(first_seen) < parse_time(cutoff)
+    except (TypeError, ValueError):
+        return False
+
+
 class InvalidTransition(ValueError):
     def __init__(self, current: str, target: str):
         super().__init__(f"A check-in cannot move from {current} to {target}.")
@@ -90,6 +98,10 @@ class CheckInStore:
             db.execute("CREATE INDEX IF NOT EXISTS check_in_activity_item ON check_in_activity(check_in_id, id)")
             db.execute("""CREATE TABLE IF NOT EXISTS check_in_projects (
                 project_id TEXT PRIMARY KEY, default_owner_sub TEXT, updated_at TEXT NOT NULL)""")
+            # ``backlog_cutoff``: when the project's first Sentry sync ran; issues first seen before it are backlog,
+            # planned through the improvement plan instead of opened as check-ins (check-in-rules spec 23-26).
+            if "backlog_cutoff" not in {row[1] for row in db.execute("PRAGMA table_info(check_in_projects)")}:
+                db.execute("ALTER TABLE check_in_projects ADD COLUMN backlog_cutoff TEXT")
             db.execute("""CREATE TABLE IF NOT EXISTS check_in_owner_map (
                 project_id TEXT NOT NULL, handle TEXT NOT NULL, owner_sub TEXT NOT NULL, updated_at TEXT NOT NULL,
                 PRIMARY KEY (project_id, handle))""")
@@ -255,6 +267,54 @@ class CheckInStore:
             db.execute("INSERT INTO check_in_projects (project_id, default_owner_sub, updated_at) VALUES (?, ?, ?) "
                        "ON CONFLICT(project_id) DO UPDATE SET default_owner_sub=excluded.default_owner_sub, "
                        "updated_at=excluded.updated_at", (project_id, owner_sub or None, now_iso()))
+
+    # ---- Sentry backlog (.archcore/check-in-calendar/check-in-rules.spec.md 23-26) --------------------------------------
+
+    def backlog_cutoff(self, project_id: str) -> str | None:
+        with self._connect() as db:
+            row = db.execute("SELECT backlog_cutoff FROM check_in_projects WHERE project_id=?", (project_id,)).fetchone()
+        return row["backlog_cutoff"] if row else None
+
+    def start_backlog(self, project_id: str, now: str | None = None) -> str:
+        """The project's backlog cutoff, set once: when its first Sentry check-in was created, else ``now``."""
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT backlog_cutoff FROM check_in_projects WHERE project_id=?", (project_id,)).fetchone()
+            if row and row["backlog_cutoff"]:
+                return row["backlog_cutoff"]
+            first = db.execute("SELECT MIN(created_at) FROM check_ins WHERE project_id=? AND source='sentry'",
+                               (project_id,)).fetchone()[0]
+            cutoff = first or now or now_iso()
+            db.execute("INSERT INTO check_in_projects (project_id, updated_at, backlog_cutoff) VALUES (?, ?, ?) "
+                       "ON CONFLICT(project_id) DO UPDATE SET backlog_cutoff=excluded.backlog_cutoff, "
+                       "updated_at=excluded.updated_at", (project_id, now_iso(), cutoff))
+        return cutoff
+
+    def untouched_backlog(self, project_id: str) -> list[dict[str, Any]]:
+        """Open Sentry check-ins of issues first seen before the cutoff that nobody worked on: never moved,
+        reopened, assigned by hand or analyzed. Empty when the project has no cutoff yet."""
+        cutoff = self.backlog_cutoff(project_id)
+        if not cutoff:
+            return []
+        with self._connect() as db:
+            rows = db.execute("""SELECT c.* FROM check_ins c WHERE c.project_id=? AND c.source='sentry'
+                AND c.status='open' AND c.reopen_count=0
+                AND NOT EXISTS (SELECT 1 FROM check_in_activity a WHERE a.check_in_id=c.id AND a.action != 'created')
+                AND NOT EXISTS (SELECT 1 FROM check_in_analyses n WHERE n.check_in_id=c.id)
+                ORDER BY c.created_at, c.id""", (project_id,)).fetchall()
+        items = [self._row(row) for row in rows]
+        return [item for item in items if _first_seen_before(item, cutoff)]
+
+    def remove_untouched_backlog(self, project_id: str, ids: list[str]) -> int:
+        """Remove these check-ins if they are still untouched backlog; their issues stay in the Sentry store."""
+        allowed = [item["id"] for item in self.untouched_backlog(project_id) if item["id"] in set(ids)]
+        if not allowed:
+            return 0
+        marks = ",".join("?" for _ in allowed)
+        with self._connect() as db:
+            db.execute(f"DELETE FROM check_in_activity WHERE check_in_id IN ({marks})", allowed)
+            removed = db.execute(f"DELETE FROM check_ins WHERE id IN ({marks})", allowed).rowcount
+        return removed
 
     # ---- CODEOWNERS owner map (.archcore/check-in-calendar/check-in-rules.spec.md clause 12) ----------------------------
 

@@ -356,6 +356,25 @@ export function registerCheckInRoutes(app: Express, dependencies: CheckInRouteDe
     } catch { return res.status(502).json({ detail: 'Plan settings could not be saved.' }); }
   });
 
+  // Sentry backlog (.archcore/check-in-calendar/check-in-rules.spec.md 23-26): members see the untouched check-ins of
+  // issues older than the first sync; only operators move them off the calendar, with the count they confirmed.
+  app.get('/api/runtime/projects/:projectId/checkins/backlog', async (req, res) => {
+    try {
+      const user = reader(res, req.params.projectId); if (!user) return;
+      return await reply(res, await forward(projectPath(req.params.projectId, '/backlog'), user), 'The backlog is unavailable.');
+    } catch { return res.status(502).json({ detail: 'The backlog is unavailable.' }); }
+  });
+
+  app.post('/api/runtime/projects/:projectId/checkins/backlog/release', async (req, res) => {
+    try {
+      const user = operator(res, req.params.projectId); if (!user) return;
+      const expected = req.body?.expected;
+      if (!Number.isInteger(expected) || expected < 1) return res.status(400).json({ detail: 'Confirm how many check-ins to move.' });
+      return await reply(res, await forward(projectPath(req.params.projectId, '/backlog/release'), user,
+        { method: 'POST', body: JSON.stringify({ expected }) }), 'The backlog could not be moved.');
+    } catch { return res.status(502).json({ detail: 'The backlog could not be moved.' }); }
+  });
+
   app.get('/api/runtime/projects/:projectId/checkins/:checkInId', async (req, res) => {
     try {
       const user = reader(res, req.params.projectId); if (!user) return;
