@@ -64,7 +64,7 @@ def plan_markdown(view: dict[str, Any], project_id: str) -> str:
     if plan.get("summary"):
         lines += ["## Summary", "", _clean(plan["summary"]), ""]
     if plan.get("themes"):
-        lines += ["**Themes:** " + ", ".join(_clean(theme) for theme in plan["themes"]), ""]
+        lines += ["**Issue types:**", ""] + [f"- {_clean(theme)}" for theme in plan["themes"]] + [""]
     summary = view.get("summary") or {}
     if summary:
         lines += ["## Progress", "",
