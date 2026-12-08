@@ -229,6 +229,8 @@ let foldQuery: MediaQueryList | null = null;
 const syncFolds = () => { folds.value = foldQuery?.matches !== false; };
 onMounted(() => { foldQuery = window.matchMedia('(min-width: 56rem)'); syncFolds(); foldQuery.addEventListener('change', syncFolds); });
 onUnmounted(() => foldQuery?.removeEventListener('change', syncFolds));
+/** Open a day from anywhere on its folded strip, not only its header; a day with nothing due stays shut. */
+const pickDay = (day: { key: string; items: unknown[] }) => { if (day.items.length) pickedDay.value = day.key; };
 const weekColumns = computed(() => week.value.days.map((day) => (day.key === openDay.value ? '5fr' : '1fr')).join(' '));
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 </script>
@@ -340,9 +342,10 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
           {{ openDays.has('overdue') ? 'Show fewer' : `Show all ${week.overdue.length} overdue` }}</button>
       </div>
       <ol class="ci-week" :style="{ '--ci-cols': weekColumns }">
-        <li v-for="day in week.days" :key="day.key" class="ci-day" :data-today="day.today" :data-open="day.key === openDay" :data-empty="!day.items.length">
+        <li v-for="day in week.days" :key="day.key" class="ci-day" :data-today="day.today" :data-open="day.key === openDay" :data-empty="!day.items.length"
+          @click="day.key !== openDay && pickDay(day)">
           <button type="button" class="ci-day-head" :disabled="!day.items.length" :aria-expanded="day.key === openDay" :aria-controls="`ci-day-${day.key}`"
-            :aria-label="`${dayLabel(day.key, { weekday: 'long', day: 'numeric', month: 'long' })}, ${day.items.length} check-ins`" @click="pickedDay = day.key">
+            :aria-label="`${dayLabel(day.key, { weekday: 'long', day: 'numeric', month: 'long' })}, ${day.items.length} check-ins`" @click.stop="pickDay(day)">
             <span class="ci-day-title">{{ dayLabel(day.key, { weekday: 'short', day: 'numeric' }) }}<span v-if="day.today" class="rt-hint rt-m0 ci-today"> · today</span></span>
             <span class="ci-count" :data-empty="!day.items.length">{{ day.items.length || '—' }}</span>
           </button>
