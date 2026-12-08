@@ -166,6 +166,9 @@ class FieldFlow:
                     return
                 current = parent
                 continue
+            if kind in ("assignment_expression", "augmented_assignment_expression") \
+                    and _same(field(parent, "left"), current):
+                return                                          # `order.status = ...` writes, it does not read
             if kind == "variable_declarator" and _same(field(parent, "value"), current):
                 self.read(path, parent)
                 self._bind(field(parent, "name"), path, wrapper, parent, depth)
@@ -549,9 +552,13 @@ def template_reads(markup: str, name: str, state: State, record: Callable[[Path,
         return
     path, wrapper = state
     escaped = re.escape(name)
+    if depth == 0:                                              # `'client.profile.title' | translate` is a string
+        markup = re.sub(r"'[^'\n]*'|`[^`]*`", lambda m: re.sub(r"[^\n]", " ", m.group(0)), markup)
     for match in re.finditer(rf"(?<![\w$.]){escaped}(?![\w$]){_CHAIN}", markup):
         segments = ["[]" if part is None or not part.strip() else part
                     for part in (m.group(1) for m in _SEGMENT.finditer(match.group(1)))]
+        if segments and markup[match.end():match.end() + 1] == "(":
+            segments = segments[:-1]                            # `name.toLowerCase()`: a method, not a field
         reached = _apply(path, wrapper, segments)
         reached = _clean(reached) if reached is not None else ()
         while reached and reached[-1] == "[]":                  # a whole element: it reads the array

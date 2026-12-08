@@ -1201,6 +1201,7 @@ export async function Leaky() {
   const res = await axios.get('/api/leaky');
   remember(res.data);
   const { data: { known, ...rest } } = await axios.get('/api/rest');
+  known.flag = true;
   return <p>{known}</p>;
 }
 """,
@@ -1337,6 +1338,7 @@ export class UserComponent {
 """,
     "src/app/user.component.html": """<h1>{{ user?.first_name }}</h1>
 <ul><li *ngFor="let role of user.roles">{{ role.label }}</li></ul>
+<p [title]="'user.nickname' | translate">{{ user.first_name.toUpperCase() }}</p>
 """,
 }
 

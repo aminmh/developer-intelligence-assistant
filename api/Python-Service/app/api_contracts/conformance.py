@@ -156,6 +156,90 @@ def _body_schema(operation: dict[str, Any]) -> Any:
     return next(iter(content.values()), None)
 
 
+def response_schema(operation: dict[str, Any]) -> Any:
+    """The JSON schema of the operation's first 2xx response, or None."""
+    for status in sorted(operation.get("responses") or {}):
+        if not status.startswith("2"):
+            continue
+        content = (operation["responses"][status] or {}).get("content") or {}
+        schema = next((value for media, value in content.items() if "json" in media), None)
+        if schema:
+            return schema
+    return None
+
+
+def field_segments(path: str) -> list[str]:
+    """`items[].customer.name` -> `["items", "[]", "customer", "name"]`."""
+    segments: list[str] = []
+    for part in path.split("."):
+        name, *arrays = part.split("[]")
+        if name:
+            segments.append(name)
+        segments.extend("[]" for _ in arrays)
+    return segments
+
+
+def field_status(schema: Any, schemas: dict[str, Any], segments: list[str], depth: int = 0) -> str:
+    """`defined`, `unknown` (the schema names its properties and this is not one), or `open` (the schema cannot
+    tell: no properties, `additionalProperties`, or a `oneOf`/`anyOf` with no branch defining the path)."""
+    node = schema
+    for position, segment in enumerate(segments):
+        node = _resolve(node, schemas)
+        if depth > 6 or not node:
+            return "open"
+        branches = node.get("oneOf") or node.get("anyOf")
+        if isinstance(branches, list) and branches:
+            found = [field_status(branch, schemas, segments[position:], depth + 1) for branch in branches]
+            return "defined" if "defined" in found else ("open" if "open" in found else "unknown")
+        if segment == "[]":
+            if node.get("type") == "array" or "items" in node:
+                node = node.get("items")
+                continue
+            return "open"
+        properties = node.get("properties")
+        if isinstance(properties, dict) and segment in properties:
+            node = properties[segment]
+            continue
+        if not isinstance(properties, dict) or not properties or node.get("additionalProperties"):
+            return "open"
+        return "unknown"
+    return "defined"
+
+
+def _check_field_reads(ui_map: dict[str, Any], matched: dict[int, tuple[str, str | None]],
+                       model: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """`field-unknown` warnings for response fields the code reads but the contract does not define."""
+    reads: dict[int, dict[str, dict[str, Any]]] = {}
+    for component in ui_map.get("components") or []:
+        for item in component.get("field_reads") or []:
+            first = reads.setdefault(item["call"], {}).get(item["path"])
+            if first is None or (item["file"], item["line"]) < (first["file"], first["line"]):
+                reads[item["call"]][item["path"]] = item
+    calls = {call["id"]: call for call in ui_map.get("http_calls") or []}
+    findings: list[dict[str, Any]] = []
+    counts = {"fields_read": 0, "fields_unknown": 0, "requests_without_response_schema": 0}
+    for call_id, by_path in sorted(reads.items()):
+        key = (matched.get(call_id) or (None, None))[1]
+        if key is None or call_id not in calls:
+            continue
+        schema = response_schema(model["operations"][key])
+        if schema is None:
+            counts["requests_without_response_schema"] += 1
+            continue
+        call = calls[call_id]
+        for path, item in sorted(by_path.items()):
+            counts["fields_read"] += 1
+            if field_status(schema, model["schemas"], field_segments(path)) != "unknown":
+                continue
+            counts["fields_unknown"] += 1
+            label = f"{call['method']} {call['url']}"
+            findings.append(_finding("consumer", "field-unknown", "warning",
+                                     f"{label} reads `{path}`, which the contract's response does not define.",
+                                     operation=key, location={"file": item["file"], "line": item["line"], "symbol": ""},
+                                     evidence={"request": label, "field": path}))
+    return findings, counts
+
+
 def _schema_refs(node: Any, found: set[str]) -> None:
     if isinstance(node, dict):
         ref = node.get("$ref")
@@ -315,6 +399,8 @@ def consumer_report(ui_map: dict[str, Any], model: dict[str, Any]) -> dict[str, 
         used.add(key)
         findings.extend(_check_call(call, key, model["operations"][key], model["schemas"]))
     findings.extend(_check_models(ui_map, model["schemas"]))
+    field_findings, field_counts = _check_field_reads(ui_map, matched, model)
+    findings.extend(field_findings)
 
     findings.sort(key=lambda f: (_SEVERITY_ORDER[f["severity"]], f["location"].get("file") or "", f["location"].get("line") or 0, f["code"]))
     cut = max(0, len(findings) - MAX_FINDINGS)
@@ -335,6 +421,7 @@ def consumer_report(ui_map: dict[str, Any], model: dict[str, Any]) -> dict[str, 
             "operations_total": len(model["operations"]), "operations_used": len(used),
             "unused_operations": sorted(set(model["operations"]) - used),
             "inferred_prefix": prefix,
+            **field_counts,
         },
         "findings": findings, "notes": notes,
     }

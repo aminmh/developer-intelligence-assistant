@@ -114,6 +114,31 @@ def test_reach_counts_a_traced_import_as_a_call_and_an_untraced_one_apart():
     assert listing["routes_from_direct_calls"] == ["/summary"] and listing["routes"] == ["/", "/legacy", "/summary"]
 
 
+def read(call_id: int, path: str, line: int = 30) -> dict:
+    return {"call": call_id, "path": path, "file": "src/Detail.vue", "line": line, "source": "code"}
+
+
+def test_field_paths_resolve_against_the_response_schema():
+    from api_contracts.conformance import consumer_report
+    model = model_of(document())
+    ui_map = {**UI_MAP, "http_calls": [*UI_MAP["http_calls"], call(4, "GET", "/api/orders/export")], "components": [
+        {**UI_MAP["components"][3], "field_reads": [
+            read(2, "id"), read(2, "lines[].sku"), read(2, "lines[].product.title"),
+            read(2, "customer.email", 31), read(2, "total", 32), read(2, "total", 33)]},
+        {"id": "e#Exports", "name": "Exports", "file": "src/Exports.vue", "uses": [], "http_calls": [4], "via_imports": [],
+         "field_reads": [{**read(4, "url"), "file": "src/Exports.vue"}]},
+        {**UI_MAP["components"][0], "field_reads": [{**read(0, "[].customer.name"), "file": "src/OrdersPage.vue"}]},
+    ]}
+    report = consumer_report(ui_map, model)
+    unknown = sorted((f["evidence"]["field"], f["location"]["line"]) for f in report["findings"] if f["code"] == "field-unknown")
+    assert unknown == [("customer.email", 31), ("total", 32)]                       # once per request and field
+    finding = next(f for f in report["findings"] if f["code"] == "field-unknown")
+    assert finding["severity"] == "warning" and finding["operation"] == "GET /orders/{orderId}"
+    coverage = report["coverage"]
+    assert coverage["fields_read"] == 6 and coverage["fields_unknown"] == 2
+    assert coverage["requests_without_response_schema"] == 1                       # /orders/export declares no body
+
+
 @pytest.fixture
 def service(tmp_path):
     return ContractService(ContractStore(tmp_path / "contracts"))
