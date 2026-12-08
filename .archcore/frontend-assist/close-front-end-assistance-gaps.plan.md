@@ -68,47 +68,47 @@ Deliver the remaining front-end assistance outcomes in six phases, response-fiel
 
 ### Phase 2: Component intelligence
 
-Expanded 2026-12-08 at commit 143a4e1, after Phase 1 was proven. It covers PRD requirements 3–6. Write the Phase 2 spec (component interface, unused components, layouts, Svelte) before T7 starts, then fill in each task's `covers` line from it.
+Expanded 2026-12-08 at commit 143a4e1, after Phase 1 was proven. It covers PRD requirements 3–6 through the component intelligence spec.
 
 7. [ ] T7 Record Angular `@Input`, `@Output`, signal inputs and outputs, and `ng-content` slots per component
 
    - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/tests/test_frontend_ui_map.py
-   - covers: none
+   - covers: component-intelligence#1-3, component-intelligence#8, component-intelligence#F1
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k component_interface_angular` passes
    - proof: —
 
 8. [ ] T8 Record React props and children, and Vue props, emits and slots per component
 
    - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/tests/test_frontend_ui_map.py
-   - covers: none
+   - covers: component-intelligence#4-6
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k "component_interface_react or component_interface_vue"` passes
    - proof: —
 
 9. [ ] T9 Report components that no route, parent component or package export reaches as unused
 
    - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/tests/test_frontend_ui_map.py
-   - covers: none
+   - covers: component-intelligence#9-11, component-intelligence#F2
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k unused_components` passes
    - proof: —
 
 10. [ ] T10 Mark layout components and link each to the routes it wraps
 
    - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/tests/test_frontend_ui_map.py
-   - covers: none
+   - covers: component-intelligence#12-13
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k layout_components` passes
    - proof: —
 
 11. [ ] T11 Build the UI map for Svelte and SvelteKit projects: components, routes, requests, field reads
 
    - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/projects/frontend/parsing.py @api/Python-Service/app/tests/test_frontend_ui_map.py
-   - covers: none
+   - covers: component-intelligence#7, component-intelligence#14-16, component-intelligence#F3
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k svelte` passes
    - proof: —
 
 12. [ ] T12 Show inputs, outputs, slots, unused and layout facts in MCP `get_component` and `get_ui_map`
 
    - files: @ide/mcp/dia_mcp.py @ide/mcp/test_dia_mcp.py @ide/mcp/README.md @web/src/utils/uiMap.ts
-   - covers: none
+   - covers: component-intelligence#17-18
    - done when: `cd ide/mcp && python3 -m unittest test_dia_mcp.ComponentInterfaceTest` passes
    - proof: —
 

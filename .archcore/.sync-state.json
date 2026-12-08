@@ -1051,6 +1051,21 @@
       "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
       "target": "frontend-assist/frontend-developer-assistance.plan.md",
       "type": "depends_on"
+    },
+    {
+      "source": "frontend-assist/component-intelligence.spec.md",
+      "target": "frontend-assist/close-front-end-assistance-gaps.prd.md",
+      "type": "implements"
+    },
+    {
+      "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
+      "target": "frontend-assist/component-intelligence.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "frontend-assist/component-intelligence.spec.md",
+      "target": "frontend-assist/ui-map-js-ts-facts.spec.md",
+      "type": "depends_on"
     }
   ]
 }
