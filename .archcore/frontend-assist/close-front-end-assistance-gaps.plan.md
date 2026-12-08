@@ -116,51 +116,93 @@ Expanded 2026-12-08 at commit 143a4e1, after Phase 1 was proven. It covers PRD r
 
 Expanded 2026-12-08 at commit 2da4549, after Phase 2 was proven. It covers PRD requirements 14–16 through the agent reads spec.
 
-13. [ ] T13 Add IDE routes for a project's newest quality report and one report by id
+13. [x] T13 Add IDE routes for a project's newest quality report and one report by id
 
-   - files: @web/src/server/ideRoutes.ts @web/tests/ideQualityRoutes.test.ts
+   - files: @web/src/server/ideRoutes.ts @web/tests/ideQualityRoutes.test.ts @web/tests/ideHarness.ts
    - covers: agent-project-reads#1-2, agent-project-reads#F1
    - done when: `cd web && npx tsx --test tests/ideQualityRoutes.test.ts` passes (a name pattern that matches nothing also reports a pass)
-   - proof: —
+   - proof: `cd web && npx tsx --test tests/ideQualityRoutes.test.ts` @ 5368a13
 
-14. [ ] T14 Add MCP tools `get_quality_report` and `get_release_gate` over the IDE routes
+14. [x] T14 Add MCP tools `get_quality_report` and `get_release_gate` over the IDE routes
 
    - files: @ide/mcp/dia_mcp.py @ide/mcp/test_dia_mcp.py @ide/mcp/README.md
    - covers: agent-project-reads#3-4, agent-project-reads#F1
    - done when: `cd ide/mcp && python3 -m unittest test_dia_mcp.QualityAndGateTest` passes
-   - proof: —
+   - proof: `cd ide/mcp && python3 -m unittest test_dia_mcp.QualityAndGateTest` @ bcd5b5b
 
-15. [ ] T15 Rank existing routes, components, stores, services and operations for a feature description
+15. [x] T15 Rank existing routes, components, stores, services and operations for a feature description
 
    - files: @api/Python-Service/app/projects/frontend/service.py @api/Python-Service/app/routers/frontend.py @api/Python-Service/app/tests/test_frontend_ui_map.py
    - covers: agent-project-reads#5-6, agent-project-reads#F3
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k existing_implementations` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k existing_implementations` @ 994f500
 
-16. [ ] T16 Add the IDE route and MCP tool `find_existing_implementation`
+16. [x] T16 Add the IDE route and MCP tool `find_existing_implementation`
 
-   - files: @web/src/server/ideRoutes.ts @web/tests/ideRoutes.test.ts @ide/mcp/dia_mcp.py @ide/mcp/test_dia_mcp.py
+   - files: @web/src/server/ideRoutes.ts @web/tests/ideExistingRoutes.test.ts @ide/mcp/dia_mcp.py @ide/mcp/test_dia_mcp.py
    - covers: agent-project-reads#7
    - done when: `cd ide/mcp && python3 -m unittest test_dia_mcp.ExistingImplementationTest` passes
-   - proof: —
+   - proof: `cd ide/mcp && python3 -m unittest test_dia_mcp.ExistingImplementationTest` @ f7e1bfe
 
-17. [ ] T17 Write UI map components, routes, requests and their links into the code graph
+17. [x] T17 Write UI map components, routes, requests and their links into the code graph
 
    - files: @api/Python-Service/app/inspection/graph.py @api/Python-Service/app/projects/frontend/service.py @api/Python-Service/app/tests/test_frontend_ui_map.py
    - covers: agent-project-reads#8, agent-project-reads#F2
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k ui_map_in_graph` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k ui_map_in_graph` @ 73f300c
 
-18. [ ] T18 Answer component impact from the graph: screens, requests and API operations of a changed component
+18. [x] T18 Answer component impact from the graph: screens, requests and API operations of a changed component
 
-   - files: @api/Python-Service/app/inspection/graph.py @api/Python-Service/app/api_contracts/service.py @web/src/server/ideRoutes.ts @ide/mcp/dia_mcp.py @api/Python-Service/app/tests/test_contract_agent_lookups.py
+   - files: @api/Python-Service/app/inspection/graph.py @api/Python-Service/app/api_contracts/service.py @api/Python-Service/app/routers/api_contracts.py @web/src/server/ideRoutes.ts @web/tests/ideImpactRoutes.test.ts @ide/mcp/dia_mcp.py @api/Python-Service/app/tests/test_contract_agent_lookups.py
    - covers: agent-project-reads#9-10, agent-project-reads#F2
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_contract_agent_lookups.py -k component_impact` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_contract_agent_lookups.py -k component_impact` @ 588a40a
 
 ### Phase 4: CI-uploaded front-end tool reports
 
-Covers: close-front-end-assistance-gaps requirements 7–9 (ESLint, `tsc`, axe and dependency reports; module coupling; bundle size); expand when Phase 3 is proven.
+Expanded 2026-12-08 at commit 588a40a, after Phase 3 was proven. It covers PRD requirements 7–9 under the CI-upload decision. Write the Phase 4 spec (report upload and storage, the front-end checks and quality category they feed, coupling, bundle size) before T19 starts, then fill in each task's `covers` line from it.
+
+19. [ ] T19 Accept CI uploads of ESLint, `tsc`, axe, `npm audit`, `npm outdated` and bundle-stats reports per commit
+
+   - files: @web/src/server/ideRoutes.ts @web/tests/ideToolReportRoutes.test.ts
+   - covers: none
+   - done when: `cd web && npx tsx --test tests/ideToolReportRoutes.test.ts` passes
+   - proof: —
+
+20. [ ] T20 Parse each report kind and store it beside the revision of its commit
+
+   - files: @api/Python-Service/app/code_quality/frontend_reports.py @api/Python-Service/app/code_quality/http.py @api/Python-Service/app/tests/test_frontend_reports.py
+   - covers: none
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k parse_and_store` passes
+   - proof: —
+
+21. [ ] T21 Add uploaded lint, type, accessibility and dependency findings to the front-end checks
+
+   - files: @api/Python-Service/app/code_quality/frontend_checks.py @api/Python-Service/app/projects/frontend/service.py @api/Python-Service/app/tests/test_frontend_reports.py
+   - covers: none
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k checks_include_uploads` passes
+   - proof: —
+
+22. [ ] T22 Measure front-end module coupling: fan-in, fan-out and import cycles from the UI map
+
+   - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/tests/test_frontend_ui_map.py
+   - covers: none
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k module_coupling` passes
+   - proof: —
+
+23. [ ] T23 Report bundle size per chunk and its growth between two revisions
+
+   - files: @api/Python-Service/app/code_quality/frontend_reports.py @api/Python-Service/app/tests/test_frontend_reports.py
+   - covers: none
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k bundle_growth` passes
+   - proof: —
+
+24. [ ] T24 Add the report upload step to the release-gate GitHub Action and GitLab template
+
+   - files: @ide/ci/release-gate/action.yml @ide/ci/release-gate/gitlab-ci.yml @ide/ci/release-gate/release-gate.sh @ide/ci/release-gate/test_release_gate_step.py @ide/ci/release-gate/README.md
+   - covers: none
+   - done when: `cd ide/ci/release-gate && python3 -m unittest test_release_gate_step.ToolReportUploadTest` passes
+   - proof: —
 
 ### Phase 5: Upgrades and the release gate
 
