@@ -114,47 +114,47 @@ Expanded 2026-12-08 at commit 143a4e1, after Phase 1 was proven. It covers PRD r
 
 ### Phase 3: Agents and the code graph
 
-Expanded 2026-12-08 at commit 2da4549, after Phase 2 was proven. It covers PRD requirements 14–16. Write the Phase 3 spec (agent reads of quality and the release gate, existing implementations, the UI map in the code graph) before T13 starts, then fill in each task's `covers` line from it.
+Expanded 2026-12-08 at commit 2da4549, after Phase 2 was proven. It covers PRD requirements 14–16 through the agent reads spec.
 
 13. [ ] T13 Add IDE routes for a project's newest quality report and one report by id
 
-   - files: @web/src/server/ideRoutes.ts @web/tests/ideRoutes.test.ts
-   - covers: none
-   - done when: `cd web && npx tsx --test --test-name-pattern="quality report" tests/ideRoutes.test.ts` passes
+   - files: @web/src/server/ideRoutes.ts @web/tests/ideQualityRoutes.test.ts
+   - covers: agent-project-reads#1-2, agent-project-reads#F1
+   - done when: `cd web && npx tsx --test tests/ideQualityRoutes.test.ts` passes (a name pattern that matches nothing also reports a pass)
    - proof: —
 
 14. [ ] T14 Add MCP tools `get_quality_report` and `get_release_gate` over the IDE routes
 
    - files: @ide/mcp/dia_mcp.py @ide/mcp/test_dia_mcp.py @ide/mcp/README.md
-   - covers: none
+   - covers: agent-project-reads#3-4, agent-project-reads#F1
    - done when: `cd ide/mcp && python3 -m unittest test_dia_mcp.QualityAndGateTest` passes
    - proof: —
 
 15. [ ] T15 Rank existing routes, components, stores, services and operations for a feature description
 
    - files: @api/Python-Service/app/projects/frontend/service.py @api/Python-Service/app/routers/frontend.py @api/Python-Service/app/tests/test_frontend_ui_map.py
-   - covers: none
+   - covers: agent-project-reads#5-6, agent-project-reads#F3
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k existing_implementations` passes
    - proof: —
 
 16. [ ] T16 Add the IDE route and MCP tool `find_existing_implementation`
 
    - files: @web/src/server/ideRoutes.ts @web/tests/ideRoutes.test.ts @ide/mcp/dia_mcp.py @ide/mcp/test_dia_mcp.py
-   - covers: none
+   - covers: agent-project-reads#7
    - done when: `cd ide/mcp && python3 -m unittest test_dia_mcp.ExistingImplementationTest` passes
    - proof: —
 
 17. [ ] T17 Write UI map components, routes, requests and their links into the code graph
 
    - files: @api/Python-Service/app/inspection/graph.py @api/Python-Service/app/projects/frontend/service.py @api/Python-Service/app/tests/test_frontend_ui_map.py
-   - covers: none
+   - covers: agent-project-reads#8, agent-project-reads#F2
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k ui_map_in_graph` passes
    - proof: —
 
 18. [ ] T18 Answer component impact from the graph: screens, requests and API operations of a changed component
 
    - files: @api/Python-Service/app/inspection/graph.py @api/Python-Service/app/api_contracts/service.py @web/src/server/ideRoutes.ts @ide/mcp/dia_mcp.py @api/Python-Service/app/tests/test_contract_agent_lookups.py
-   - covers: none
+   - covers: agent-project-reads#9-10, agent-project-reads#F2
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_contract_agent_lookups.py -k component_impact` passes
    - proof: —
 

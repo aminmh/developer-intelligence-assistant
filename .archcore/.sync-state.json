@@ -1066,6 +1066,21 @@
       "source": "frontend-assist/component-intelligence.spec.md",
       "target": "frontend-assist/ui-map-js-ts-facts.spec.md",
       "type": "depends_on"
+    },
+    {
+      "source": "frontend-assist/agent-project-reads.spec.md",
+      "target": "frontend-assist/close-front-end-assistance-gaps.prd.md",
+      "type": "implements"
+    },
+    {
+      "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
+      "target": "frontend-assist/agent-project-reads.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "frontend-assist/agent-project-reads.spec.md",
+      "target": "frontend-assist/ide-tokens-are-personal-read-only-bearer-tokens.adr.md",
+      "type": "depends_on"
     }
   ]
 }
