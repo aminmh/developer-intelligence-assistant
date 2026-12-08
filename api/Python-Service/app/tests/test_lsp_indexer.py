@@ -84,7 +84,8 @@ class FakeServer:
     instances: list["FakeServer"] = []
 
     def __init__(self, root: Path, *, references=None, implementations=None, capabilities=None,
-                 fail_start=False, fail_extra=False, delay=0.0, tick=None, **kwargs):
+                 fail_start=False, fail_extra=False, delay=0.0, tick=None, definitions=None, symbols=None,
+                 **kwargs):
         self.root = root
         self.kwargs = kwargs
         self.opened: list[str] = []
@@ -98,6 +99,9 @@ class FakeServer:
         self.delay = delay
         self.tick = tick  # called with (key, timeout) on every references request, to drive a fake clock
         self.shut = False
+        self._definitions = definitions or {}  # (file, 0-based line, character) -> locations
+        self._symbols = symbols or {}  # file name -> documentSymbol items, replacing the defaults
+        self.def_calls: list[tuple] = []
         FakeServer.instances.append(self)
 
     def uri(self, rel):
@@ -119,6 +123,8 @@ class FakeServer:
         self.open_now.discard(uri)
 
     def document_symbols(self, uri, timeout=None):
+        if uri.rsplit("/", 1)[-1] in self._symbols:
+            return self._symbols[uri.rsplit("/", 1)[-1]]
         if uri.endswith("GreetAction.php"):
             return [_sym("GreetAction", 5, 4, 6, 17, 4, 15, [
                 _sym("execute", 6, 6, 20, 27, 6, 9),
@@ -143,6 +149,14 @@ class FakeServer:
         found = self._references.get((uri.rsplit("/", 1)[-1], line))
         if callable(found):  # answers depending on the timeout it was given
             found = found(timeout)
+        if isinstance(found, Exception):
+            raise found
+        return found or []
+
+    def definition(self, uri, line, character, timeout=None):
+        assert uri in self.open_now, "definition asked for a document that is not open"
+        self.def_calls.append((uri.rsplit("/", 1)[-1], line, character))
+        found = self._definitions.get((uri.rsplit("/", 1)[-1], line, character))
         if isinstance(found, Exception):
             raise found
         return found or []
@@ -630,3 +644,96 @@ def test_coverage_complete_needs_every_definition_queried_or_reused(tmp_path):
     assert len(out_of_time["reuse"]["queried"]) == len(earlier["queried"]), "reused definitions stay covered"
     done = _run(tmp_path, references=_default_refs(tmp_path), previous=out_of_time["reuse"])
     assert done["status"] == "complete" and _asked() == [("GreetAction.php", 11)]
+
+
+SITES = {"documentSymbolProvider": True, "referencesProvider": True, "implementationProvider": True,
+         "definitionProvider": True}
+
+
+def _call_sites(root: Path):
+    """Go-to-definition answers for the use sites in GreetController.php (0-based line, character)."""
+    action = (root / "app/Actions/GreetAction.php").as_uri()
+    return {
+        ("GreetController.php", 4, 16): [{"uri": action, "range": _rng(4, 6, 17)}],    # use import: unscoped
+        ("GreetController.php", 10, 25): [{"uri": action, "range": _rng(4, 6, 17)}],   # type hint in show()
+        ("GreetController.php", 12, 24): [{"targetUri": action, "targetRange": _rng(6, 4, 30),
+                                            "targetSelectionRange": _rng(6, 20, 27)}],  # $action->execute
+    }
+
+
+def _sites_asked():
+    return [call for server in FakeServer.instances for call in server.def_calls]
+
+
+def test_call_site_lookups_replace_name_matched_queries_in_changed_files(tmp_path):
+    _write_project(tmp_path)
+    full = _run(tmp_path, references=_default_refs(tmp_path), capabilities=SITES)
+    (tmp_path / "app/Http/GreetController.php").write_text(CONTROLLER + "// edited\n")
+    again = _run(tmp_path, references=_default_refs(tmp_path), previous=full["reuse"], capabilities=SITES,
+                 definitions=_call_sites(tmp_path))
+    assert _asked() == [], "every definition was answered before: no project-wide references query"
+    assert _edges(again) == _edges(full) and again["status"] == "complete"
+    sites = _sites_asked()
+    assert sites and {s[0] for s in sites} == {"GreetController.php"}, "only the changed file is looked up"
+    assert ("GreetController.php", 10, 20) not in sites, "a declaration is not a use site"
+    assert ("GreetController.php", 12, 39) not in sites, "OtherAction names no project definition"
+    assert again["stats"]["definition_requests"] == len(sites) and again["stats"]["changed_set"] == 0
+    stored = {(r["file"], r["line"], r["target"]) for r in again["reuse"]["references"]}
+    assert ("app/Http/GreetController.php", 13, "method App\\Actions\\GreetAction::execute") in stored
+
+
+def test_call_site_lookups_drop_edges_the_changed_file_no_longer_makes(tmp_path):
+    _write_project(tmp_path)
+    full = _run(tmp_path, references=_default_refs(tmp_path), capabilities=SITES)
+    (tmp_path / "app/Http/GreetController.php").write_text(CONTROLLER + "// edited\n")
+    sites = _call_sites(tmp_path)
+    del sites[("GreetController.php", 12, 24)]  # the call no longer resolves to GreetAction::execute
+    again = _run(tmp_path, references=_default_refs(tmp_path), previous=full["reuse"], capabilities=SITES,
+                 definitions=sites)
+    assert not any(r["to_member"] == "execute" for r in again["references"])
+    assert any(r["to_member"] == "format" for r in again["references"]), "edges between unchanged files stay"
+    assert _asked() == []
+
+
+def test_call_site_lookups_ask_references_only_for_new_definitions(tmp_path):
+    _write_project(tmp_path)
+    full = _run(tmp_path, references=_default_refs(tmp_path), capabilities=SITES)
+    show = "method App\\Http\\GreetController::show"
+    earlier = {**full["reuse"], "queried": [k for k in full["reuse"]["queried"] if k != show]}
+    (tmp_path / "app/Http/GreetController.php").write_text(CONTROLLER + "// edited\n")
+    again = _run(tmp_path, references=_default_refs(tmp_path), previous=earlier, capabilities=SITES,
+                 definitions=_call_sites(tmp_path))
+    assert _asked() == [("GreetController.php", 10)], "the one definition no run answered"
+    assert again["stats"]["changed_set"] == 1 and again["status"] == "complete"
+
+
+def test_call_site_on_new_adds_the_constructor_edge(tmp_path):
+    _write_project(tmp_path)
+    action_symbols = [_sym("GreetAction", 5, 4, 6, 17, 4, 15, [
+        _sym("__construct", 9, 5, 20, 31, 5, 5),
+        _sym("execute", 6, 6, 20, 27, 6, 9),
+        _sym("format", 6, 11, 21, 27, 11, 14),
+    ])]
+    controller_symbols = [_sym("GreetController", 5, 6, 6, 21, 6, 15, [_sym("show", 6, 10, 20, 24, 10, 14)])]
+    full = _run(tmp_path, references=_default_refs(tmp_path), capabilities=SITES,
+                symbols={"GreetAction.php": action_symbols})
+    edited = CONTROLLER.replace("        return $action", "        new GreetAction();\n        return $action")
+    (tmp_path / "app/Http/GreetController.php").write_text(edited)
+    action = (tmp_path / "app/Actions/GreetAction.php").as_uri()
+    sites = {("GreetController.php", 12, 12): [{"uri": action, "range": _rng(4, 6, 17)}]}
+    again = _run(tmp_path, references=_default_refs(tmp_path), previous=full["reuse"], capabilities=SITES,
+                 definitions=sites, symbols={"GreetAction.php": action_symbols,
+                                             "GreetController.php": controller_symbols})
+    made = {(r["kind"], r["to_fqn"], r["line"]) for r in again["references"] if r["file"].endswith("Controller.php")}
+    assert ("class_reference", "App\\Actions\\GreetAction", 13) in made
+    assert ("new", "App\\Actions\\GreetAction", 13) in made
+
+
+def test_call_sites_fall_back_to_name_matching_without_go_to_definition(tmp_path):
+    _write_project(tmp_path)
+    full = _run(tmp_path, references=_default_refs(tmp_path))
+    (tmp_path / "app/Http/GreetController.php").write_text(CONTROLLER + "// edited\n")
+    again = _run(tmp_path, references=_default_refs(tmp_path), previous=full["reuse"],
+                 definitions=_call_sites(tmp_path))
+    assert _sites_asked() == [] and ("GreetAction.php", 6) in _asked()
+    assert _edges(again) == _edges(full)

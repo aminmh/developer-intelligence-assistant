@@ -280,6 +280,17 @@ class LspClient:
             timeout,
         ) or []
 
+    def definition(self, uri: str, line: int, character: int, timeout: Optional[float] = None) -> List[Dict[str, Any]]:
+        """Where the symbol used at a 0-based position is declared (Locations or LocationLinks)."""
+        result = self.request(
+            "textDocument/definition",
+            {"textDocument": {"uri": uri}, "position": {"line": line, "character": character}},
+            timeout,
+        )
+        if isinstance(result, dict):  # a single Location
+            return [result]
+        return result or []
+
     def implementations(self, uri: str, line: int, character: int, timeout: Optional[float] = None) -> List[Dict[str, Any]]:
         result = self.request(
             "textDocument/implementation",

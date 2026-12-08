@@ -113,6 +113,7 @@ class _Run:
         "files": 0, "definitions": 0, "reference_requests": 0, "implementation_requests": 0,
         "request_timeouts": 0, "request_errors": 0, "skipped_by_name": 0, "outside_root": 0,
         "unscoped": 0, "name_mismatch": 0, "short_timeouts": 0, "retried": 0, "retry_recovered": 0,
+        "definition_requests": 0, "call_site_edges": 0,
     })
     retry: List["_Symbol"] = field(default_factory=list)
     lock: Any = field(default_factory=threading.Lock)
@@ -360,14 +361,18 @@ def index_workspace(
         mark = time.monotonic()
         symbols, scopes = _collect_symbols(client, adapter, files, run)
         definitions = _limit_definitions(symbols, run)
-        order, reuse = _plan_reuse(definitions, previous, files, root_path, run)
+        order, reuse = _plan_reuse(definitions, previous, files, root_path, run,
+                                   by_call_site=client.supports("definition"))
         run.stats["symbols_s"], mark = round(time.monotonic() - mark, 2), time.monotonic()
         extra = _start_extra_servers(limits.servers - 1, adapter, server_argv, language_id, settings, root_path,
                                      limits, client_factory) if limits.servers > 1 else []
         run.stats["servers"] = 1 + len(extra)
         run.stats["extra_servers_s"], mark = round(time.monotonic() - mark, 2), time.monotonic()
         try:
-            references = _collect_references([client, *(c for c, _ in extra)], order, scopes, run)
+            clients = [client, *(c for c, _ in extra)]
+            found = _collect_call_sites(clients, reuse.sites, definitions, scopes, run)
+            run.stats["call_sites_s"], mark = round(time.monotonic() - mark, 2), time.monotonic()
+            references = _collect_references(clients, order, scopes, run, found)
         finally:
             for other, other_home in extra:
                 try:
@@ -467,14 +472,27 @@ class _Reuse:
     changed: Set[str]                         # new or edited since the previous run
     reused: Set[str]                          # definition keys answered by the previous run, not asked again
     references: List[Dict[str, Any]]          # the previous run's references, each with its target key
+    sites: List["_Site"] = field(default_factory=list)  # use sites in changed files to resolve by go-to-definition
+
+
+@dataclass
+class _Site:
+    file: str        # changed file, relative to the root
+    line: int        # 0-based
+    character: int   # 0-based
+    token: str
+    after_new: bool  # spelled right after `new`: also a constructor call
 
 
 def _plan_reuse(definitions: List[_Symbol], previous: Optional[Dict[str, Any]], files: List[Path], root: Path,
-                run: _Run) -> Tuple[List[_Symbol], _Reuse]:
+                run: _Run, by_call_site: bool = False) -> Tuple[List[_Symbol], _Reuse]:
     """The definitions to ask, in order, and what the previous run answers (clauses 37d-37f).
 
-    Asked first: definitions in changed files, and every definition whose name a changed file
-    spells (a new caller may use it). Then the backlog no run has asked. The rest is reused.
+    With ``by_call_site`` (the server has go-to-definition), every identifier in a changed file that
+    spells a definition becomes a use site to resolve, and only definitions no run answered are asked,
+    those in changed files first. Without it, asked first are the definitions in changed files and every
+    definition whose name a changed file spells (a new caller may use it). Then the backlog no run has
+    asked. The rest is reused.
     """
     from lsp.export_store import changed_files, file_hashes
 
@@ -483,6 +501,17 @@ def _plan_reuse(definitions: List[_Symbol], previous: Optional[Dict[str, Any]], 
     if not isinstance(earlier_files, dict):
         return definitions, _Reuse(current, set(current), set(), [])
     changed, removed = changed_files(earlier_files, current)
+    answered = set(previous.get("queried") or [])
+    references = [r for r in previous.get("references") or [] if isinstance(r, dict) and r.get("target")]
+    if by_call_site:
+        first = [d for d in definitions if d.file in changed and _key(d) not in answered]
+        first_keys = {_key(d) for d in first}
+        reused = {_key(d) for d in definitions if _key(d) in answered}
+        backlog = [d for d in definitions if _key(d) not in first_keys and _key(d) not in reused]
+        sites = _use_sites(sorted(changed), definitions, root, run)
+        run.stats.update(changed_files=len(changed), removed_files=len(removed), reused_definitions=len(reused),
+                         changed_set=len(first), backlog=len(backlog), call_sites=len(sites))
+        return first + backlog, _Reuse(current, changed, reused, references, sites)
     spelled: Set[str] = set()
     for relpath in changed:
         try:
@@ -491,13 +520,105 @@ def _plan_reuse(definitions: List[_Symbol], previous: Optional[Dict[str, Any]], 
             continue
     first = [d for d in definitions if d.file in changed or _spelled(d) in spelled]
     first_keys = {_key(d) for d in first}
-    answered = set(previous.get("queried") or [])
     reused = {_key(d) for d in definitions if _key(d) not in first_keys and _key(d) in answered}
     backlog = [d for d in definitions if _key(d) not in first_keys and _key(d) not in reused]
     run.stats.update(changed_files=len(changed), removed_files=len(removed), reused_definitions=len(reused),
                      changed_set=len(first), backlog=len(backlog))
-    references = [r for r in previous.get("references") or [] if isinstance(r, dict) and r.get("target")]
     return first + backlog, _Reuse(current, changed, reused, references)
+
+
+_NEW_BEFORE = re.compile(r"\bnew\s+\\?$")
+
+
+def _use_sites(changed: List[str], definitions: List[_Symbol], root: Path, run: _Run) -> List[_Site]:
+    """Identifiers in the changed files that spell a project definition, other than the declarations."""
+    names = {_spelled(d) for d in definitions} - set(run.limits.skip_reference_names)
+    declared = {(d.file, d.line - 1, d.character) for d in definitions}
+    sites: List[_Site] = []
+    for relpath in changed:
+        try:
+            text = (root / relpath).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for row, line in enumerate(text.splitlines()):
+            for match in _IDENTIFIER.finditer(line):
+                token = match.group(0)
+                if token not in names or (relpath, row, match.start()) in declared:
+                    continue
+                sites.append(_Site(relpath, row, match.start(), token,
+                                   bool(_NEW_BEFORE.search(line[:match.start()]))))
+    return sites
+
+
+def _collect_call_sites(clients: List[Any], sites: List[_Site], definitions: List[_Symbol],
+                        scopes: Dict[str, List[_Symbol]], run: _Run) -> Dict[Tuple, Dict[str, Any]]:
+    """Resolve each use site in a changed file to its definition: one reference per answer (clause 37e).
+
+    Each lookup touches one file, so it stays fast where a project-wide `references` query on a
+    common name would not. A site that times out or resolves outside the project adds nothing.
+    """
+    references: Dict[Tuple, Dict[str, Any]] = {}
+    if not sites:
+        return references
+    at: Dict[Tuple[str, int], List[_Symbol]] = {}
+    for symbol in definitions:
+        at.setdefault((symbol.file, symbol.line), []).append(symbol)
+    constructors = {d.owner: d for d in definitions if d.kind == "method" and d.name == "__construct"}
+
+    def handle(client: Any, opened: "_OpenFile", site: _Site) -> Optional[str]:
+        if run.out_of_time():
+            run.limit("run_timeout")
+            return "stop"
+        with run.lock:
+            run.stats["definition_requests"] += 1
+        try:
+            locations = client.definition(opened.uri(site.file), site.line, site.character,
+                                          timeout=run.limits.request_timeout)
+        except LspTimeoutError:
+            with run.lock:
+                run.stats["request_timeouts"] += 1
+                run.stats.setdefault("timed_out_sites", []).append(f"{site.file}:{site.line + 1}")
+            return None
+        except LspConnectionError:
+            with run.lock:
+                run.stats["request_errors"] += 1
+            return None
+        with run.lock:
+            for location in locations:
+                relpath = _relative(str(location.get("targetUri") or location.get("uri") or ""), run.root)
+                rng = location.get("targetSelectionRange") or location.get("range") or {}
+                candidates = at.get((relpath, _line(rng.get("start") or {}))) if relpath else None
+                if not candidates:
+                    continue
+                named = [c for c in candidates if _spelled(c) == site.token]
+                target = named[0] if named else (candidates[0] if len(candidates) == 1 else None)
+                if target is None:
+                    continue
+                line = site.line + 1
+                scope = _enclosing(scopes.get(site.file, []), line)
+                if scope is None:
+                    run.stats["unscoped"] += 1
+                    continue
+                targets = [target]
+                if site.after_new and target.fqn in constructors:
+                    targets.append(constructors[target.fqn])
+                for one in targets:
+                    record = _reference(one, scope, site.file, line)
+                    if record is None:
+                        continue
+                    record["_target"] = _key(one)
+                    key = (record["scope"], record["kind"], record["to_fqn"], record["to_member"], line)
+                    if key in references:
+                        continue
+                    if len(references) >= run.limits.max_references:
+                        run.limit("max_references")
+                        return "stop"
+                    references[key] = record
+                    run.stats["call_site_edges"] += 1
+        return None
+
+    _drain(clients, sites, run, handle)
+    return references
 
 
 def _keep_reused(fresh: List[Dict[str, Any]], reuse: _Reuse, definitions: List[_Symbol],
@@ -566,9 +687,12 @@ class _OpenFile:
 
 
 def _collect_references(clients: List[Any], definitions: List[_Symbol], scopes: Dict[str, List[_Symbol]],
-                        run: _Run) -> List[Dict[str, Any]]:
-    """References for every definition, over one or more servers sharing one queue (clauses 37a-37b)."""
-    references: Dict[Tuple, Dict[str, Any]] = {}
+                        run: _Run, found: Optional[Dict[Tuple, Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+    """References for every definition, over one or more servers sharing one queue (clauses 37a-37b).
+
+    ``found`` holds edges already made from call sites in changed files; answers here add to them.
+    """
+    references: Dict[Tuple, Dict[str, Any]] = dict(found or {})
     run.window, run.servers = max(0.0, run.deadline - time.monotonic()), len(clients)
     pending = list(definitions)
     while True:
