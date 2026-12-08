@@ -22,6 +22,7 @@ import { useUrlTab } from '../composables/useUrlTab';
 import { useProjectScope } from '../composables/useProjectScope';
 import type { UploadedFile } from '../types';
 import { openLegacyGateLink } from '../utils/releaseGate';
+import { commitSubject } from '../utils/chatRevisions';
 import { assessmentRevisions, isWorkingTreeRevision, revisionKey, type ProjectRevision } from '../code-quality/projectRevisions';
 
 const props = defineProps<{ files: UploadedFile[] }>();
@@ -872,7 +873,9 @@ watch(activeTab, () => void nextTick(revealActiveTab));
 onMounted(() => void nextTick(revealActiveTab));
 
 const revisionLabel = (project: ProjectRevision) => {
-  const identity = project.commit_sha ? project.commit_sha.slice(0, 12) : project.revision_id || 'upload revision';
+  const subject = commitSubject(project);
+  const sha = project.commit_sha ? project.commit_sha.slice(0, 7) : '';
+  const identity = subject ? `“${subject}” (${sha})` : project.commit_sha ? project.commit_sha.slice(0, 12) : project.revision_id || 'upload revision';
   return `${project.project_id} · ${identity}${isWorkingTreeRevision(project) ? ' · working tree (can’t assess uncommitted edits)' : ''}`;
 };
 
