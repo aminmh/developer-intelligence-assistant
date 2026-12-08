@@ -726,6 +726,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
         && dependencies.canAccessProject(user, item.project_id))
         .map((item: any) => ({ project_id: item.project_id, revision_id: item.revision_id,
           commit_sha: item.commit_sha, source_ref: item.source_ref, state: item.state, updated_at: item.updated_at,
+          commit: typeof item.commit?.subject === 'string' ? { subject: item.commit.subject } : null,
           dirty: item.dirty === true }));
       return res.json({ projects });
     } catch {
