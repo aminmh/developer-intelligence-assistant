@@ -521,6 +521,12 @@ class SnapshotRegistry:
             rows = db.execute("SELECT * FROM git_sources ORDER BY project_id").fetchall()
         return [dict(row) for row in rows]
 
+    def git_sources_of(self, user_id: str) -> list[dict]:
+        """The Git sources one user configured, across their projects."""
+        with self._connect() as db:
+            rows = db.execute("SELECT * FROM git_sources WHERE user_id=? ORDER BY project_id", (user_id,)).fetchall()
+        return [dict(row) for row in rows]
+
     def git_source_for_repository(self, repository: str) -> dict | None:
         with self._connect() as db:
             row = db.execute("SELECT * FROM git_sources WHERE repository=? ORDER BY updated_at DESC LIMIT 1",
