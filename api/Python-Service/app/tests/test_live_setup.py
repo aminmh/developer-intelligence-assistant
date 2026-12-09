@@ -296,3 +296,45 @@ def test_vue_changes(tmp_path):
     })
     assert "src/indexr-screens.js" in js["projects"][0]["files"]
     assert ": Router" not in js["projects"][0]["diff"]
+
+
+REACT_MAIN = """import React from 'react';
+import ReactDOM from 'react-dom/client';
+import { createBrowserRouter, RouterProvider } from 'react-router-dom';
+import { Orders } from './Orders';
+
+const router = createBrowserRouter([
+  { path: '/', element: <Orders />, children: [{ path: 'orders/:id', element: <Orders /> }] },
+]);
+
+ReactDOM.createRoot(document.getElementById('root')!).render(<RouterProvider router={router} />);
+"""
+
+
+def test_react_changes(tmp_path):
+    """React Router: a screen-names file and one hook line after createBrowserRouter; F1: <BrowserRouter> is manual."""
+    result, root, store, source_for = frontend_only(tmp_path, {
+        "package.json": json.dumps({"dependencies": {"react": "^18.2.0", "react-router-dom": "^6.22.0"}}),
+        "index.html": VITE_PAGE, "src/main.tsx": REACT_MAIN,
+    })
+    frontend = result["projects"][0]
+    assert frontend["framework"] == "react"
+    assert {"src/indexr-screens.ts", "src/main.tsx", "index.html"} <= set(frontend["files"])
+    added, removed = changed_lines(frontend["diff"], "src/main.tsx")
+    assert len(added) == 1 and not removed and "nameScreens(router)" in added[0]
+    code = "\n".join(changed_lines(frontend["diff"], "src/indexr-screens.ts")[0])
+    assert "router.subscribe" in code and "match.route.path" in code and "pathname" not in code
+    applies(root, frontend["diff"])
+    subprocess.run(["git", "apply", str(root.parent / "web.patch")], cwd=root, check=True)
+    main = (root / "src/main.tsx").read_text()
+    assert main.index("nameScreens(router)") < main.index("ReactDOM.createRoot")
+    assert setup_changes("web", store=store, source_for=source_for)["projects"][0]["files"] == []
+
+    # <BrowserRouter> keeps routes inside components: no router to hook, so a manual step names it.
+    legacy, _root, _store, _source = frontend_only(tmp_path / "legacy", {
+        "package.json": json.dumps({"dependencies": {"react": "^18.2.0", "react-router-dom": "^6.22.0"}}),
+        "index.html": VITE_PAGE,
+        "src/main.tsx": "root.render(<BrowserRouter><Routes><Route path='/' element={<A />} /></Routes></BrowserRouter>);\n",
+    })
+    assert any("createBrowserRouter" in step for step in legacy["manual"])
+    assert "index.html" in legacy["projects"][0]["files"]                               # the snippet still goes in

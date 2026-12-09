@@ -435,6 +435,37 @@ def _hooked_router(tree: _Tree, out: dict[str, Any], creates: re.Pattern, screen
     return True
 
 
+REACT_SCREENS = {
+    "ts": _HEADER + """type RouterState = { matches: Array<{ route: { path?: string } }> };
+
+const screen = (state: RouterState) =>
+  ('/' + state.matches.map((match) => match.route.path).filter(Boolean).join('/')).replace(/\\/{2,}/g, '/');
+
+export function nameScreens(router: { state: RouterState; subscribe: (listener: (state: RouterState) => void) => unknown }): void {
+  (window as any).indexrBrowser?.setRoute(screen(router.state));
+  router.subscribe((state) => (window as any).indexrBrowser?.setRoute(screen(state)));
+}
+""",
+    "js": _HEADER + """const screen = (state) =>
+  ('/' + state.matches.map((match) => match.route.path).filter(Boolean).join('/')).replace(/\\/{2,}/g, '/');
+
+export function nameScreens(router) {
+  window.indexrBrowser?.setRoute(screen(router.state));
+  router.subscribe((state) => window.indexrBrowser?.setRoute(screen(state)));
+}
+""",
+}
+
+
+def _react_changes(tree: _Tree, out: dict[str, Any]) -> None:
+    creates = re.compile(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*create(?:Browser|Hash|Memory)Router\s*\(")
+    if not _hooked_router(tree, out, creates, REACT_SCREENS, "createBrowserRouter"):
+        out["manual"].append("No createBrowserRouter call was found (routes declared with <BrowserRouter> stay inside "
+                             "components): call window.indexrBrowser?.setRoute with each page's route pattern, or move "
+                             "to createBrowserRouter and prepare the changes again.")
+    _add_snippet(tree, "index.html", out)
+
+
 def _vue_changes(tree: _Tree, out: dict[str, Any]) -> None:
     creates = re.compile(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*createRouter\s*\(")
     if not _hooked_router(tree, out, creates, VUE_SCREENS, "createRouter"):
@@ -452,7 +483,10 @@ def _frontend_changes(tree: _Tree, frontend: str, backend: str | None, out: dict
     if "vue" in dependencies:
         _vue_changes(tree, out)
         return "vue"
-    framework = next((name for package, name in (("react", "react"), ("svelte", "svelte")) if package in dependencies), None)
+    if "react" in dependencies:
+        _react_changes(tree, out)
+        return "react"
+    framework = "svelte" if "svelte" in dependencies else None
     out["manual"].append("Automatic front-end changes do not cover "
                          + (f"this {framework} front end" if framework else "this front end")
                          + " yet. Follow the steps in the Live tab.")
