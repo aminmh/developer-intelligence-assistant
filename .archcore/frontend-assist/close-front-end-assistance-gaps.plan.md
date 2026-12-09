@@ -268,19 +268,19 @@ Expanded 2026-12-09 at commit f1a9510, after Phase 5 was proven. It covers PRD r
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k component_coverage` passes
    - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k component_coverage` @ 245800c
 
-33. [ ] T33 Store FCP and TTFB from browser page spans and report their p75 per screen
+33. [x] T33 Store FCP and TTFB from browser page spans and report their p75 per screen
 
-   - files: @api/Python-Service/app/telemetry/browser.py @api/Python-Service/app/tests/test_browser_screens.py
+   - files: @api/Python-Service/app/telemetry/browser.py @api/Python-Service/app/tests/test_browser_screens.py @api/telemetry-dev/collector-runtime.yaml
    - covers: frontend-tests-and-vitals#7, frontend-tests-and-vitals#F2
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_browser_screens.py -k fcp_and_ttfb` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_browser_screens.py -k fcp_and_ttfb` @ 40852d9
 
-34. [ ] T34 Show FCP and TTFB per screen in the UI map view
+34. [x] T34 Show FCP and TTFB per screen in the UI map view
 
    - files: @web/src/components/UiMapView.vue @web/src/utils/uiMap.ts @web/tests/uiMapVitals.test.ts
    - covers: frontend-tests-and-vitals#8
    - done when: `cd web && npx tsx --test tests/uiMapVitals.test.ts` passes (a new file, so the check fails before the change)
-   - proof: —
+   - proof: `cd web && npx tsx --test tests/uiMapVitals.test.ts` @ ff7bf43
 
 ## Waiting on
 
