@@ -194,7 +194,8 @@ def _insert_line_before(text: str, marker: str, line: str, extra_indent: str = "
         return None
     start = text.rfind("\n", 0, at) + 1
     indent = re.match(r"[ \t]*", text[start:at]).group(0)
-    return text[:start] + indent + extra_indent + line + "\n" + text[start:]
+    deeper = "\t" if "\t" in indent else extra_indent
+    return text[:start] + indent + deeper + line + "\n" + text[start:]
 
 
 def _json_with_key(text: str, key: str, value: Any) -> str | None:
@@ -466,6 +467,47 @@ def _react_changes(tree: _Tree, out: dict[str, Any]) -> None:
     _add_snippet(tree, "index.html", out)
 
 
+SVELTE_SCREENS = {
+    "ts": _HEADER + """import { afterNavigate } from '$app/navigation';
+
+export function nameScreens(): void {
+  afterNavigate(({ to }) => (window as any).indexrBrowser?.setRoute(to?.route.id ?? '(unknown)'));
+}
+""",
+    "js": _HEADER + """import { afterNavigate } from '$app/navigation';
+
+export function nameScreens() {
+  afterNavigate(({ to }) => window.indexrBrowser?.setRoute(to?.route.id ?? '(unknown)'));
+}
+""",
+}
+_SVELTE_HOOK = "import { nameScreens } from '$lib/indexr-screens'; nameScreens();"
+_INSTANCE_SCRIPT = re.compile(r"<script(?![^>]*context\s*=\s*[\"']module)(?![^>]*\bmodule\b)[^>]*>")
+
+
+def _svelte_changes(tree: _Tree, dependencies: dict[str, str], out: dict[str, Any]) -> None:
+    layout_path = "src/routes/+layout.svelte"
+    layout = tree.current(layout_path)
+    typescript = tree.read("tsconfig.json") is not None or bool(layout and re.search(r"<script[^>]*lang=[\"']ts", layout))
+    language = "ts" if typescript else "js"
+    if tree.current(f"src/lib/indexr-screens.{language}") is None and tree.current("src/lib/indexr-screens.ts") is None:
+        tree.write(f"src/lib/indexr-screens.{language}", SVELTE_SCREENS[language])
+    if layout is None:
+        major = re.search(r"\d+", dependencies.get("svelte", "")) if dependencies.get("svelte") else None
+        if major and int(major.group(0)) >= 5:
+            tree.write(layout_path, "<script>\n  import { nameScreens } from '$lib/indexr-screens';\n\n"
+                                    "  let { children } = $props();\n  nameScreens();\n</script>\n\n{@render children()}\n")
+        else:
+            tree.write(layout_path, f"<script>\n  {_SVELTE_HOOK}\n</script>\n\n<slot />\n")
+    elif "indexr-screens" not in layout:
+        script = _INSTANCE_SCRIPT.search(layout)
+        if script is None:
+            tree.write(layout_path, f"<script>{_SVELTE_HOOK}</script>\n" + layout)
+        else:
+            tree.write(layout_path, layout[:script.end()] + f"\n  {_SVELTE_HOOK}" + layout[script.end():])
+    _add_snippet(tree, "src/app.html", out)
+
+
 def _vue_changes(tree: _Tree, out: dict[str, Any]) -> None:
     creates = re.compile(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*createRouter\s*\(")
     if not _hooked_router(tree, out, creates, VUE_SCREENS, "createRouter"):
@@ -486,6 +528,9 @@ def _frontend_changes(tree: _Tree, frontend: str, backend: str | None, out: dict
     if "react" in dependencies:
         _react_changes(tree, out)
         return "react"
+    if "@sveltejs/kit" in dependencies:
+        _svelte_changes(tree, dependencies, out)
+        return "svelte"
     framework = "svelte" if "svelte" in dependencies else None
     out["manual"].append("Automatic front-end changes do not cover "
                          + (f"this {framework} front end" if framework else "this front end")

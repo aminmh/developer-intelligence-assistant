@@ -338,3 +338,35 @@ def test_react_changes(tmp_path):
     })
     assert any("createBrowserRouter" in step for step in legacy["manual"])
     assert "index.html" in legacy["projects"][0]["files"]                               # the snippet still goes in
+
+
+SVELTE_APP_HTML = '<!doctype html>\n<html lang="en">\n\t<head>\n\t\t%sveltekit.head%\n\t</head>\n\t<body>%sveltekit.body%</body>\n</html>\n'
+
+
+def test_svelte_changes(tmp_path):
+    """SvelteKit: $lib/indexr-screens.ts, one line in the root layout's script (or a new root layout), the app.html tag."""
+    kit = {"@sveltejs/kit": "^2.5.0", "svelte": "^4.2.0"}
+    result, root, store, source_for = frontend_only(tmp_path, {
+        "package.json": json.dumps({"devDependencies": kit}), "src/app.html": SVELTE_APP_HTML,
+        "src/routes/+layout.svelte": '<script lang="ts">\n  import "../app.css";\n</script>\n\n<slot />\n',
+    })
+    frontend = result["projects"][0]
+    assert frontend["framework"] == "svelte"
+    assert set(frontend["files"]) == {"src/lib/indexr-screens.ts", "src/routes/+layout.svelte", "src/app.html"}
+    added, removed = changed_lines(frontend["diff"], "src/routes/+layout.svelte")
+    assert len(added) == 1 and not removed and "nameScreens()" in added[0] and "$lib/indexr-screens" in added[0]
+    code = "\n".join(changed_lines(frontend["diff"], "src/lib/indexr-screens.ts")[0])
+    assert "afterNavigate" in code and "to?.route.id" in code and "url" not in code
+    applies(root, frontend["diff"])
+    subprocess.run(["git", "apply", str(root.parent / "web.patch")], cwd=root, check=True)
+    layout = (root / "src/routes/+layout.svelte").read_text()
+    assert layout.index("<script") < layout.index("nameScreens()") < layout.index("</script>")
+    assert "/_indexer/browser/script" in (root / "src/app.html").read_text()
+    assert setup_changes("web", store=store, source_for=source_for)["projects"][0]["files"] == []
+
+    # No root layout: a new one renders its children (Svelte 5) and names the screens.
+    fresh, _root, _store, _source = frontend_only(tmp_path / "fresh", {
+        "package.json": json.dumps({"devDependencies": {**kit, "svelte": "^5.0.0"}}), "src/app.html": SVELTE_APP_HTML,
+    })
+    layout = "\n".join(line[1:] for line in changed_lines(fresh["projects"][0]["diff"], "src/routes/+layout.svelte")[0])
+    assert "nameScreens()" in layout and "{@render children()}" in layout
