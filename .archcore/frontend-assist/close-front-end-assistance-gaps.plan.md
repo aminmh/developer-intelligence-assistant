@@ -245,7 +245,7 @@ Expanded 2026-12-09 at commit 5eb9743, after Phase 4 was proven. It covers PRD r
 
 ### Phase 6: Tests and browser performance
 
-Expanded 2026-12-09 at commit f1a9510, after Phase 5 was proven. It covers PRD requirements 12–13. Write the Phase 6 spec (tests and coverage per component, FCP and TTFB per screen) before T30 starts, then fill in each task's `covers` line from it. The snippet changes themselves live in the `indexr-otel-library` repository (see Waiting on).
+Expanded 2026-12-09 at commit f1a9510, after Phase 5 was proven. It covers PRD requirements 12–13. Write the Phase 6 spec (tests and coverage per component, FCP and TTFB per screen) before T30 starts, then fill in each task's `covers` line from it. The snippet changes themselves live in the `indexr-otel-library` repository (see Waiting on for their branch).
 
 30. [x] T30 Link front-end test files to the components they import or render
 
@@ -285,7 +285,7 @@ Expanded 2026-12-09 at commit f1a9510, after Phase 5 was proven. It covers PRD r
 ## Waiting on
 
 - A CI step that uploads ESLint, `tsc`, axe, `npm audit`, `npm outdated` and bundle-stats reports, in each project that wants Phase 4 and 5 results (owner: each project's maintainers).
-- The browser telemetry snippet's framework-neutral install lives in the `indexr-otel-library` repository (owner: that library's maintainers).
+- The browser snippet changes (FCP and TTFB, and `BrowserEndpoint` for installs without Laravel) are on branch `feature/browser-vitals-neutral-install` of the `indexr-otel-library` repository (commits f5c8382, c53d62a), not yet merged or released. Applications report FCP and TTFB once they run a library release that contains them (owner: that library's maintainers).
 
 ## Acceptance Criteria
 
