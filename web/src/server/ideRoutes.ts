@@ -19,6 +19,7 @@
  * - `/api/ide-tokens` lets a signed-in user create, list, and revoke their own tokens.
  */
 import type { Express, NextFunction, Request, Response } from 'express';
+import { visibleCandidates, visibleChanges, visibleStatus } from './liveSetupAccess';
 import { COMMIT_SHA, ENVIRONMENT, gateQuery, withBranchHeads, type GitTokenReader } from './releaseGateRoutes';
 
 type User = { sub: string; email?: string; name?: string; projects?: string[]; issued_by?: User; ci?: boolean };
@@ -304,6 +305,25 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     const { response, data } = await python(
       `/frontend/projects/${encodeURIComponent(projectId)}/existing?${new URLSearchParams({ query: description })}`, {}, 90_000);
     return res.status(response.status).json(data);
+  }));
+
+  // Live screens setup for a coding agent: the changes for the front end and the back end that relays its views (the
+  // back end's part only when the token's owner can open it), and the status that says which step is missing.
+  app.get('/api/ide/projects/:projectId/live-setup', guard('The setup changes are unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const backend = typeof req.query.backend === 'string' ? req.query.backend : '';
+    if (backend && !PROJECT_ID.test(backend)) return res.status(400).json({ detail: 'Invalid back-end project.' });
+    const canOpen = (id: string) => deps.canAccessProject(userOf(res), id);
+    const { response, data } = await python(
+      `/frontend/projects/${encodeURIComponent(projectId)}/live-setup${backend ? `?backend=${encodeURIComponent(backend)}` : ''}`, {}, 90_000);
+    return res.status(response.status).json(response.ok ? visibleChanges(data, projectId, canOpen) : visibleCandidates(data, canOpen));
+  }));
+  app.get('/api/ide/projects/:projectId/screens-setup', guard('The setup status is unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const { response, data } = await python(`/telemetry/runtime/projects/${encodeURIComponent(projectId)}/screens-setup`);
+    return res.status(response.status).json(visibleStatus(data, (id) => deps.canAccessProject(userOf(res), id)));
   }));
 
   // What changing one front-end component reaches: screens, requests and API operations.

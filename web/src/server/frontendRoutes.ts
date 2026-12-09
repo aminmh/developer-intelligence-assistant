@@ -1,5 +1,6 @@
 /** Front-end project understanding: the UI map of an Angular, React, Vue, or Svelte project revision. */
 import type { Express, Response } from 'express';
+import { visibleCandidates, visibleChanges, visibleStatus } from './liveSetupAccess';
 
 type User = { sub: string } | null | undefined;
 
@@ -59,18 +60,10 @@ export function registerFrontendRoutes(app: Express, deps: FrontendDependencies)
     try {
       const upstream = await fetch(`${deps.apiUrl}/frontend/projects/${encodeURIComponent(projectId)}/live-setup${backend ? `?backend=${encodeURIComponent(backend)}` : ''}`, {
         headers: { 'X-Internal-Secret': deps.internalSecret }, signal: AbortSignal.timeout(60_000) });
-      const body: any = await upstream.json().catch(() => ({ detail: 'The setup service returned an invalid response.' }));
-      if (!upstream.ok) {
-        if (Array.isArray(body?.candidates)) body.candidates = body.candidates.filter((id: unknown) => typeof id === 'string' && deps.canAccessProject(user, id));
-        return res.status(upstream.status).json(body);
-      }
-      const backendId = body?.backend?.project_id;
-      if (typeof backendId === 'string' && backendId !== projectId && !deps.canAccessProject(user, backendId)) {
-        body.projects = (body.projects || []).filter((project: any) => project.role !== 'backend');
-        body.commands = []; body.env = null; body.notes = [];
-        body.backend = { project_id: backendId, how_found: body.backend.how_found };
-        body.backend_hidden = true;
-      }
+      const canOpen = (id: string) => deps.canAccessProject(user, id);
+      const raw: any = await upstream.json().catch(() => ({ detail: 'The setup service returned an invalid response.' }));
+      if (!upstream.ok) return res.status(upstream.status).json(visibleCandidates(raw, canOpen));
+      const body = visibleChanges(raw, projectId, canOpen);
       if (req.query.format !== 'patch') return res.json(body);
       const project = (body.projects || []).find((item: any) => item.role === repo);
       if (!project?.diff) return res.status(404).json({ detail: repo === 'backend' ? 'There is no back-end patch for you to download.' : 'The front end needs no changes.' });
@@ -93,11 +86,7 @@ export function registerFrontendRoutes(app: Express, deps: FrontendDependencies)
       const upstream = await fetch(`${deps.apiUrl}/telemetry/runtime/projects/${encodeURIComponent(projectId)}/screens-setup`, {
         headers: { 'X-Internal-Secret': deps.internalSecret }, signal: AbortSignal.timeout(20_000) });
       const body: any = await upstream.json().catch(() => ({ detail: 'The runtime service returned an invalid response.' }));
-      if (Array.isArray(body?.untagged)) {
-        body.untagged = body.untagged.filter((row: any) => typeof row?.backend_project_id === 'string'
-          && deps.canAccessProject(user, row.backend_project_id));
-      }
-      return res.status(upstream.status).json(body);
+      return res.status(upstream.status).json(visibleStatus(body, (id) => deps.canAccessProject(user, id)));
     } catch {
       return res.status(502).json({ detail: 'The setup status is unavailable. Retry the request.' });
     }
