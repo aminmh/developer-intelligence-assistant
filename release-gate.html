@@ -12,7 +12,8 @@
 <p>Only evidence that is deterministic can block a release:</p>
 <ul>
 <li>a <strong>breaking change</strong> to an API contract the project provides;</li>
-<li>a <strong>new Semgrep finding</strong> of severity ERROR, HIGH or CRITICAL that the candidate introduces.</li>
+<li>a <strong>new Semgrep finding</strong> of severity ERROR, HIGH or CRITICAL that the candidate introduces;</li>
+<li>a new dependency that breaks one of the project's <strong>boundary rules</strong>.</li>
 </ul>
 <p>A replayed route whose responses differ, and a risky contract change, need an operator's acceptance. Model judgments, Sentry history and uncovered code are <strong>advisory</strong>: they appear in the answer but never change the outcome.</p>
 <p>The app assesses; your CI enforces. Developer Assistant never builds, runs or deploys your project.</p>
@@ -108,6 +109,8 @@ release-gate:
 <tr><td><code>3</code></td><td>The repository matches no project, or several. Set <code>project</code>.</td></tr>
 <tr><td><code>4</code></td><td>A setting is missing or invalid.</td></tr>
 </tbody></table></div>
+<h3 id="upload-reports">Upload front-end tool reports</h3>
+<p><em>New after Release 1.3.3 (<a href="https://github.com/aminmh/developer-intelligence-assistant/pull/87">PR #87</a>, not merged yet).</em> The same step uploads ESLint, <code>tsc</code>, axe, <code>npm audit</code>, <code>npm outdated</code>, bundle-stats and coverage reports your pipeline wrote, before it reads the gate. Name each file with its input, such as <code>npm-audit-report: npm-audit.json</code>. With <code>mode: upload-reports</code> it only uploads. Bundle growth and new vulnerable packages in the gate need the report for both the running commit and the candidate. The inputs and what each report shows: <a href="frontend-assistant.html#after-1-3-3">Front-End assistant, Step 6</a>.</p>
 <h3>See the result on the commit</h3>
 <p>The outcome is posted as a commit status named <code>release-gate/&lt;environment&gt;</code>, linking to the release gate panel. On GitHub the job's own token posts it (hence <code>statuses: write</code>); on GitLab, add a token with <code>api</code> scope as <code>DIA_GITLAB_TOKEN</code>. If people open the app at another address than CI uses, set <code>app-url</code> (<code>DIA_APP_URL</code>) so the link works. A status that cannot be posted never fails the job.</p>
 <h3 id="record-deploys">Record each deploy</h3>
@@ -145,6 +148,25 @@ record-deploy:
 </code></pre>
 <p>The agent cannot accept findings or record baselines: those routes refuse IDE tokens.</p>
 
+<h2 id="frontend">Front-end findings</h2>
+<div class="callout"><strong>New after Release 1.3.3 (PR #87).</strong> The <code>frontend</code> check arrives with <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/87">pull request #87</a> into <code>release.1.3.3</code>, with gate policy version 4. It is not merged yet.</div>
+<p>For a project with an Angular, React, Vue or Svelte application, the gate compares the front end of the running commit with the candidate. <strong>Front-end findings never block.</strong> Some need a person's acceptance; the rest are advisory. The release gate panel lists them under <strong>front end</strong>.</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Change</th><th>Effect</th><th>Needs</th></tr></thead>
+<tbody>
+<tr><td>A newly vulnerable package of severity high or critical</td><td>Needs acceptance</td><td><code>npm audit</code> reports of both commits</td></tr>
+<tr><td>A newly vulnerable package of lower severity</td><td>Advisory</td><td><code>npm audit</code> reports of both commits</td></tr>
+<tr><td>The bundle grows by 10% or 100 kB or more</td><td>Needs acceptance</td><td>Bundle-stats reports of both commits</td></tr>
+<tr><td>The bundle grows by less</td><td>Advisory</td><td>Bundle-stats reports of both commits</td></tr>
+<tr><td>The code reads a new environment variable: set it before releasing</td><td>Needs acceptance</td><td>Source only</td></tr>
+<tr><td>The code no longer reads an environment variable</td><td>Advisory</td><td>Source only</td></tr>
+<tr><td>A route is removed</td><td>Needs acceptance</td><td>Source only</td></tr>
+<tr><td>A route is added</td><td>Advisory</td><td>Source only</td></tr>
+<tr><td>A route's guards change</td><td>Needs acceptance</td><td>Source only</td></tr>
+<tr><td>A deprecated framework API is newly used</td><td>Advisory</td><td>Source only</td></tr>
+</tbody></table></div>
+<p>The <code>frontend</code> check reads <code>failed</code> while a finding needs acceptance, and <code>unavailable</code> when a report is missing and no front-end finding needs acceptance; its reason names the missing reports, such as <code>bundle: candidate</code>. It reads <code>skipped</code> when the project has no front end, or for a check made before PR #87. Upload the missing reports from CI (<a href="#upload-reports">Upload front-end tool reports</a>) and read the gate again.</p>
+
 <h2 id="reference">Reference</h2>
 <h3>Why a gate is incomplete</h3>
 <div class="table-scroll"><table>
@@ -169,7 +191,9 @@ record-deploy:
 <tr><td><code>contracts</code></td><td>Breaking and risky changes to API contracts the project provides.</td></tr>
 <tr><td><code>static_rules</code></td><td>Semgrep findings the candidate introduces, with the built-in rules and your rule packs.</td></tr>
 <tr><td><code>replay</code></td><td>Replayed requests against your base and candidate targets; <code>skipped</code> when no replay ran.</td></tr>
+<tr><td><code>boundaries</code></td><td>New module dependencies that break one of the project's boundary rules; <code>unavailable</code> when the dependency graph could not be read, <code>skipped</code> for a check made before the dependency diff.</td></tr>
 <tr><td><code>runtime</code></td><td>Recent Sentry issues on changed code; advisory only.</td></tr>
+<tr><td><code>frontend</code></td><td>Front-end changes between the two commits; never blocks. See <a href="#frontend">Front-end findings</a>. After PR #87.</td></tr>
 </tbody></table></div>
 <p>Each answer carries <code>policy_version</code>. Reading the same commits again under the same policy gives the same outcome and finding IDs.</p>
 
@@ -178,4 +202,4 @@ record-deploy:
 <li>One gate covers one project and one environment. Releases that span several repositories are not covered yet.</li>
 <li>The gate is only as complete as the regression check behind it: code without tests, replay or runtime data is reported as uncovered, not as safe.</li>
 <li>The contract check reads contracts attached to the project as provider. A contract that is not attached is not compared.</li>
-</ul><h2>Source</h2><p>These steps follow the release gate decision and specification in the repository's <code>.archcore/release/</code> folder and the <a href="regression-tracker.html">regression tracker</a> it builds on.</p></main><footer><p>Documentation scope: <strong>after Release 1.0</strong> (not merged yet).</p><p><a href="index.html">Back to the user guide</a></p></footer></body></html>
+</ul><h2>Source</h2><p>These steps follow the release gate decision and specification in the repository's <code>.archcore/release/</code> folder and the <a href="regression-tracker.html">regression tracker</a> it builds on.</p></main><footer><p>Documentation scope: <strong>after Release 1.0</strong>; front-end findings and report uploads follow PR #87, not merged yet.</p><p><a href="index.html">Back to the user guide</a></p></footer></body></html>
