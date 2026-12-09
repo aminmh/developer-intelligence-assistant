@@ -185,3 +185,44 @@ def test_revision_checks_are_cached_by_archive(tmp_path):
     empty = SimpleNamespace(latest_ready=lambda _project: None, get_by_revision_id=lambda _project, _id: None)
     with pytest.raises(UiMapUnavailable):
         checks_for_revision("web", **{**options, "registry": empty})
+
+
+def test_deprecated_apis():
+    def deprecated(path: str, source: str) -> list[tuple[str, int]]:
+        return [(rule, line) for rule, line in rules(path, source) if rule.startswith("deprecated/")]
+
+    angular = """import { Http } from '@angular/http';
+@Injectable()
+export class AuthGuard implements CanActivate {
+  constructor(private resolver: ComponentFactoryResolver) {}
+  load() { return this.http.get('/x').toPromise(); }
+  // old: this.items$.toPromise()
+  next() { return firstValueFrom(this.items$); }
+}
+"""
+    assert deprecated("src/app/auth.guard.ts", angular) == [
+        ("deprecated/angular-class-guard", 3), ("deprecated/angular-component-factory-resolver", 4),
+        ("deprecated/angular-http-module", 1), ("deprecated/rxjs-to-promise", 5)]
+    react = """import ReactDOM from 'react-dom';
+class Old extends React.Component {
+  componentWillMount() {}
+  UNSAFE_componentWillReceiveProps() {}
+  render() { return <div ref={(el) => ReactDOM.findDOMNode(el)} />; }
+}
+ReactDOM.render(<Old />, document.getElementById('root'));
+"""
+    assert deprecated("src/Old.jsx", react) == [
+        ("deprecated/react-dom-render", 7), ("deprecated/react-find-dom-node", 5), ("deprecated/react-legacy-lifecycle", 3)]
+    vue = """<template><child :title.sync="title" @click.native="go" /></template>
+<script>
+export default {
+  filters: { money: (v) => v },
+  beforeDestroy() { this.$off('x'); },
+};
+</script>
+"""
+    found = deprecated("src/Old.vue", vue)
+    assert {rule for rule, _line in found} == {"deprecated/vue-sync-modifier", "deprecated/vue-native-modifier",
+                                               "deprecated/vue-filters", "deprecated/vue-destroy-hooks", "deprecated/vue-event-api"}
+    finding = next(f for f in check_file("src/Old.vue", vue.encode()) if f["rule"] == "deprecated/vue-destroy-hooks")
+    assert finding["area"] == "maintainability" and finding["severity"] == "WARNING" and "beforeUnmount" in finding["message"]
