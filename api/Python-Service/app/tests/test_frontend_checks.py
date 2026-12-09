@@ -226,3 +226,40 @@ export default {
                                                "deprecated/vue-filters", "deprecated/vue-destroy-hooks", "deprecated/vue-event-api"}
     finding = next(f for f in check_file("src/Old.vue", vue.encode()) if f["rule"] == "deprecated/vue-destroy-hooks")
     assert finding["area"] == "maintainability" and finding["severity"] == "WARNING" and "beforeUnmount" in finding["message"]
+
+
+def test_deprecations_follow_the_declared_version(tmp_path):
+    """A deprecation is reported only when the project's version of the framework is at least the one that deprecated
+    it: the lockfile's installed version first, else the lowest version the package.json range allows."""
+    import json
+
+    guard = "export class AuthGuard implements CanActivate { load() { return this.x.toPromise(); } }\n"
+
+    def deprecated(files: dict[str, str]) -> list[str]:
+        root = tmp_path / str(len(list(tmp_path.iterdir())))
+        for name, content in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(content)
+        return sorted({f["rule"] for f in run_on_directory(root)["findings"] if f["rule"].startswith("deprecated/")})
+
+    angular_15_0 = json.dumps({"dependencies": {"@angular/core": "15.0.4", "rxjs": "~7.8.1"}})
+    assert deprecated({"package.json": angular_15_0, "src/app/auth.guard.ts": guard}) == ["deprecated/rxjs-to-promise"]
+    # A caret range may install a newer version: the lockfile decides.
+    caret = json.dumps({"dependencies": {"@angular/core": "^15.0.0", "rxjs": "^6.6.0"}})
+    lock = json.dumps({"lockfileVersion": 3, "packages": {"node_modules/@angular/core": {"version": "15.2.9"},
+                                                          "node_modules/rxjs": {"version": "6.6.7"}}})
+    assert deprecated({"package.json": caret, "package-lock.json": lock, "src/app/auth.guard.ts": guard}) == [
+        "deprecated/angular-class-guard"]
+    # Without a lockfile, the lowest version the range allows.
+    assert deprecated({"package.json": caret, "src/app/auth.guard.ts": guard}) == []
+    # A Vue 2 project may use the Vue 2 API; a Vue 3 project may not.
+    vue = "<script>\nexport default { beforeDestroy() { this.$off('x'); } };\n</script>\n"
+    assert deprecated({"package.json": json.dumps({"dependencies": {"vue": "^2.7.14"}}), "src/Old.vue": vue}) == []
+    assert deprecated({"package.json": json.dumps({"dependencies": {"vue": "^3.4.0"}}), "src/Old.vue": vue}) == [
+        "deprecated/vue-destroy-hooks", "deprecated/vue-event-api"]
+    # In a workspace, the nearest package.json that declares the package decides; unknown versions still report.
+    assert deprecated({"package.json": json.dumps({"private": True}),
+                       "apps/old/package.json": angular_15_0, "apps/old/src/auth.guard.ts": guard,
+                       "apps/new/package.json": json.dumps({"dependencies": {"@angular/core": "17.1.0"}}),
+                       "apps/new/src/auth.guard.ts": guard}) == ["deprecated/angular-class-guard", "deprecated/rxjs-to-promise"]
+    assert deprecated({"src/app/auth.guard.ts": guard}) == ["deprecated/angular-class-guard", "deprecated/rxjs-to-promise"]

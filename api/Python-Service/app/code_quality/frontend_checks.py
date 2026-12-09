@@ -18,16 +18,19 @@ so an assessment can count them.
 from __future__ import annotations
 
 import io
+import json
 import os
+import posixpath
 import re
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-CHECKS_VERSION = "frontend-checks-2"
+CHECKS_VERSION = "frontend-checks-3"
 MAX_FILES = 4000
 MAX_FILE_BYTES = 1_000_000
+MAX_MANIFEST_BYTES = 30_000_000              # package-lock.json files of large workspaces
 MAX_FINDINGS = 1000
 MAX_PER_RULE = 150
 LARGE_COMPONENT_LINES = 600
@@ -311,6 +314,80 @@ for _api, (_pattern, _what, _since, _instead) in DEPRECATED.items():
     RULES[f"deprecated/{_api}"] = ("maintainability", "WARNING", f"{_what} is deprecated since {_since}. Use {_instead}.")
 
 
+# The package and version that deprecated each API: a project whose declared version is older is not told to move off
+# it (spec frontend-release-checks, invariant on versions). Versions are (major, minor).
+DEPRECATED_SINCE: dict[str, tuple[str, tuple[int, int]]] = {
+    "angular-http-module": ("@angular/core", (5, 0)), "angular-component-factory-resolver": ("@angular/core", (13, 0)),
+    "angular-class-guard": ("@angular/core", (15, 2)), "angular-entry-components": ("@angular/core", (9, 0)),
+    "rxjs-to-promise": ("rxjs", (7, 0)),
+    "react-legacy-lifecycle": ("react", (16, 3)), "react-dom-render": ("react-dom", (18, 0)),
+    "react-find-dom-node": ("react-dom", (16, 6)), "react-create-class": ("react", (15, 5)),
+    **{api: ("vue", (3, 0)) for api in ("vue-global-api", "vue-event-api", "vue-destroy-hooks", "vue-filters",
+                                        "vue-listeners-scoped-slots", "vue-sync-modifier", "vue-native-modifier")},
+}
+_VERSION_NUMBER = re.compile(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?")
+
+
+def _version(text: Any) -> tuple[int, int, int] | None:
+    """The version a lockfile pins, or the lowest one a package.json range allows; None for tags and local links."""
+    if not isinstance(text, str) or text.startswith(("workspace:", "file:", "link:", "git", "http")):
+        return None
+    match = _VERSION_NUMBER.search(text.rsplit("@", 1)[-1])
+    return tuple(int(part or 0) for part in match.groups()) if match else None  # type: ignore[return-value]
+
+
+def declared_versions(manifests: Iterable[tuple[str, bytes]]) -> dict[str, dict[str, tuple[int, int, int]]]:
+    """Folder -> {package: version} from ``(path, content)`` of package.json and package-lock.json files. A lockfile's
+    installed version replaces the range of the package.json beside it."""
+    folders: dict[str, dict[str, tuple[int, int, int]]] = {}
+    locks: list[tuple[str, dict[str, Any]]] = []
+    for path, content in manifests:
+        folder = posixpath.dirname(path)
+        try:
+            data = json.loads(content)
+        except ValueError:
+            continue
+        if not isinstance(data, dict):
+            continue
+        if path.endswith("package-lock.json"):
+            locks.append((folder, data))
+            continue
+        found = folders.setdefault(folder, {})
+        for section in ("peerDependencies", "devDependencies", "dependencies"):
+            for name, spec in (data.get(section) or {}).items() if isinstance(data.get(section), dict) else ():
+                if (version := _version(spec)) is not None:
+                    found[name] = version
+    for folder, data in locks:
+        found = folders.setdefault(folder, {})
+        packages = data.get("packages") if isinstance(data.get("packages"), dict) else {}
+        legacy = data.get("dependencies") if isinstance(data.get("dependencies"), dict) else {}
+        for name in list(found) + [key[len("node_modules/"):] for key in packages if key.startswith("node_modules/")]:
+            row = packages.get(f"node_modules/{name}") or legacy.get(name)
+            if isinstance(row, dict) and (version := _version(row.get("version"))) is not None:
+                found[name] = version
+    return folders
+
+
+def _version_for(versions: dict[str, dict[str, tuple[int, int, int]]], path: str, package: str) -> tuple[int, int, int] | None:
+    """The version of ``package`` declared by the nearest folder above ``path`` that declares it."""
+    folder = posixpath.dirname(path)
+    while True:
+        if package in versions.get(folder, {}):
+            return versions[folder][package]
+        if not folder:
+            return None
+        folder = posixpath.dirname(folder)
+
+
+def _predates(rule: str, path: str, versions: dict[str, dict[str, tuple[int, int, int]]] | None) -> bool:
+    """False when the project's declared version predates the deprecation ``rule`` reports."""
+    since = DEPRECATED_SINCE.get(rule.removeprefix("deprecated/")) if rule.startswith("deprecated/") else None
+    if since is None or not versions:
+        return False
+    version = _version_for(versions, path, since[0])
+    return version is not None and version[:2] < since[1]
+
+
 def _deprecated_findings(text: str) -> Iterator[tuple[str, int, dict[str, Any]]]:
     """Deprecated API use anywhere in a file (script and template), with JavaScript comments blanked out."""
     code = _COMMENT.sub(lambda match: re.sub(r"[^\n]", " ", match.group(0)), text)
@@ -401,8 +478,10 @@ def _wanted(path: str) -> bool:
     return not any(part in _SKIP_DIRS for part in lowered.split("/")[:-1])
 
 
-def check_sources(sources: Iterable[tuple[str, bytes]]) -> dict[str, Any]:
-    """Run every rule over ``(path, content)`` pairs."""
+def check_sources(sources: Iterable[tuple[str, bytes]],
+                  versions: dict[str, dict[str, tuple[int, int, int]]] | None = None) -> dict[str, Any]:
+    """Run every rule over ``(path, content)`` pairs. ``versions`` (from :func:`declared_versions`) drops deprecations
+    that the project's declared framework version predates."""
     findings: list[dict[str, Any]] = []
     per_rule: dict[str, int] = {}
     files_checked = 0
@@ -410,6 +489,8 @@ def check_sources(sources: Iterable[tuple[str, bytes]]) -> dict[str, Any]:
     for path, source in sources:
         files_checked += 1
         for finding in check_file(path, source):
+            if _predates(finding["rule"], path, versions):
+                continue
             per_rule[finding["rule"]] = per_rule.get(finding["rule"], 0) + 1
             if per_rule[finding["rule"]] > MAX_PER_RULE or len(findings) >= MAX_FINDINGS:
                 cut += 1
@@ -422,8 +503,23 @@ def check_sources(sources: Iterable[tuple[str, bytes]]) -> dict[str, Any]:
             "rule_counts": dict(sorted(per_rule.items())), "notes": notes}
 
 
+_MANIFESTS = ("package.json", "package-lock.json")
+
+
 def run_on_directory(root: str | Path) -> dict[str, Any]:
     root = Path(root)
+
+    def manifests() -> Iterator[tuple[str, bytes]]:
+        for directory, dirs, names in os.walk(root):
+            dirs[:] = sorted(name for name in dirs if name.lower() not in _SKIP_DIRS and not name.startswith("."))
+            for name in names:
+                if name in _MANIFESTS:
+                    path = Path(directory) / name
+                    try:
+                        if path.stat().st_size <= MAX_MANIFEST_BYTES:
+                            yield path.relative_to(root).as_posix(), path.read_bytes()
+                    except OSError:
+                        continue
 
     def sources() -> Iterator[tuple[str, bytes]]:
         count = 0
@@ -443,7 +539,7 @@ def run_on_directory(root: str | Path) -> dict[str, Any]:
                 count += 1
                 yield relative, data
 
-    return check_sources(sources())
+    return check_sources(sources(), declared_versions(manifests()))
 
 
 def run_on_archive(archive_data: bytes, files: list[str]) -> dict[str, Any] | None:
@@ -452,6 +548,14 @@ def run_on_archive(archive_data: bytes, files: list[str]) -> dict[str, Any] | No
     if not any(path.lower().endswith((".vue", ".jsx", ".tsx", ".component.html", ".component.ts")) for path in wanted):
         return None
     selected = set(wanted)
+
+    def manifests() -> Iterator[tuple[str, bytes]]:
+        with zipfile.ZipFile(io.BytesIO(archive_data)) as archive:
+            for member in archive.infolist():
+                parts = member.filename.lower().split("/")
+                if parts[-1] in _MANIFESTS and not any(part in _SKIP_DIRS for part in parts[:-1]) \
+                        and member.file_size <= MAX_MANIFEST_BYTES:
+                    yield member.filename, archive.read(member)
 
     def sources() -> Iterator[tuple[str, bytes]]:
         with zipfile.ZipFile(io.BytesIO(archive_data)) as archive:
@@ -463,7 +567,7 @@ def run_on_archive(archive_data: bytes, files: list[str]) -> dict[str, Any] | No
                 seen.add(name)
                 yield name, archive.read(member)
 
-    return check_sources(sources())
+    return check_sources(sources(), declared_versions(manifests()))
 
 
 # ── findings from CI-uploaded tool reports (spec frontend-tool-reports) ──────
