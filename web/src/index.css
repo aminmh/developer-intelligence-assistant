@@ -3236,6 +3236,7 @@ details[open] > summary > .sc-chev { transform: rotate(180deg); }
 /* Chat: the bar above the conversation with "New conversation". */
 .chat-convo-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.75rem; }
 .chat-convo-hint { font-size: 0.75rem; color: var(--shell-text-3); }
+.chat-convo-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 
 /* False-positive marks on assessment findings. */
 .cq-fp { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.5rem; }
