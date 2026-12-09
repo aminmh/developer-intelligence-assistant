@@ -1,11 +1,11 @@
 <script setup lang="ts">
 /** Guided setup for the UI map's Live tab: steps written for this project and framework, and checks of what arrived. */
-import { computed, ref } from 'vue';
-import { CircleAlert, CircleCheck, CircleDashed, Download, LoaderCircle, Wand2 } from 'lucide-vue-next';
+import { computed, onMounted, ref } from 'vue';
+import { CircleAlert, CircleCheck, CircleDashed, Download, LoaderCircle, MonitorCheck, Wand2 } from 'lucide-vue-next';
 import { makeRequest } from '../ui/makeRequest';
 import {
-  backendOptions, changesPath, finishSteps, patchFileName, patchPath, setupChecks, setupSteps,
-  type ScreenSetup, type SetupChanges,
+  LOCAL_HELPER, applyLocally, backendOptions, changesPath, finishSteps, helperSupportsLiveSetup, patchFileName, patchPath,
+  previewLocally, setupChecks, setupSteps, type HelperCalls, type ScreenSetup, type SetupChanges,
 } from '../utils/liveSetup';
 
 const props = defineProps<{
@@ -48,6 +48,49 @@ const prepare = async () => {
   }
 };
 const chooseBackend = (value: string) => { backend.value = value; changes.value = null; };
+// Apply on this computer: only when a recent desktop helper runs here (a local install started with `just up`). The
+// helper opens a folder chooser and its own approval dialog; this page never writes files.
+const helperReady = ref(false);
+onMounted(async () => {
+  try {
+    const health = await fetch(`${LOCAL_HELPER}/health`, { cache: 'no-store', signal: AbortSignal.timeout(1500) });
+    helperReady.value = helperSupportsLiveSetup(await health.json());
+  } catch { helperReady.value = false; }
+});
+const helper: HelperCalls = {
+  token: async () => {
+    const response = await makeRequest('/api/runtime/setup-authorization', { method: 'POST' });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || data.detail || 'The desktop helper is not authorized.');
+    return String(data.token);
+  },
+  post: async (path, body, token) => {
+    const response = await fetch(`${LOCAL_HELPER}${path}`, { method: 'POST', cache: 'no-store',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { ok: response.ok, status: response.status, body: await response.json().catch(() => ({})) };
+  },
+};
+type Local = { state: 'choosing' | 'preview' | 'applying' | 'done' | 'error'; planId?: string; folder?: string; files?: string[]; git?: boolean; message?: string };
+const local = ref<Record<string, Local>>({});
+const chooseFolder = async (projectId: string, diff: string) => {
+  local.value = { ...local.value, [projectId]: { state: 'choosing' } };
+  try {
+    const preview = await previewLocally(helper, projectId, diff);
+    local.value = { ...local.value, [projectId]: { state: 'preview', ...preview } };
+  } catch (cause: any) {
+    local.value = { ...local.value, [projectId]: { state: 'error', message: cause?.message } };
+  }
+};
+const applyHere = async (projectId: string) => {
+  const current = local.value[projectId];
+  if (!current?.planId) return;
+  local.value = { ...local.value, [projectId]: { ...current, state: 'applying' } };
+  try {
+    local.value = { ...local.value, [projectId]: { state: 'done', message: await applyLocally(helper, current.planId) } };
+  } catch (cause: any) {
+    local.value = { ...local.value, [projectId]: { state: 'error', message: cause?.message } };
+  }
+};
 const copied = ref('');
 const copy = async (key: string, text: string) => {
   try {
@@ -83,7 +126,18 @@ const copy = async (key: string, text: string) => {
             <span><b>{{ project.role === 'frontend' ? 'Front end' : 'Back end' }}</b> {{ project.project_id }}<template v-if="project.commit_sha"> at {{ project.commit_sha.slice(0, 7) }}</template> · {{ project.files.length }} file{{ project.files.length === 1 ? '' : 's' }}</span>
             <a v-if="project.diff" class="kb-btn" :href="patchPath(projectId, changes.backend.project_id === projectId ? '' : backend || changes.backend.project_id, project.role)" :download="patchFileName(project.project_id)"><Download aria-hidden="true" />Download patch</a>
             <span v-else class="kb-note">Already set up.</span>
+            <button v-if="project.diff && helperReady" type="button" class="kb-btn" :disabled="['choosing', 'applying'].includes(local[project.project_id]?.state || '')" @click="chooseFolder(project.project_id, project.diff)"><MonitorCheck aria-hidden="true" />Apply on this computer</button>
             <details v-if="project.files.length"><summary>Files it changes</summary><ul class="ls-files"><li v-for="file in project.files" :key="file">{{ file }}</li></ul></details>
+            <div v-if="local[project.project_id]" class="ls-local" role="status">
+              <p v-if="local[project.project_id].state === 'choosing'" class="kb-note"><LoaderCircle class="kb-spin" aria-hidden="true" />Choose the {{ project.project_id }} checkout in the folder dialog on your desktop.</p>
+              <template v-else-if="local[project.project_id].state === 'preview'">
+                <p class="kb-note">The patch applies to <b>{{ local[project.project_id].folder }}</b>{{ local[project.project_id].git ? ' (with git apply --3way)' : '' }}: {{ local[project.project_id].files?.join(', ') }}.</p>
+                <button type="button" class="kb-btn" @click="applyHere(project.project_id)">Apply, after approving on your desktop</button>
+              </template>
+              <p v-else-if="local[project.project_id].state === 'applying'" class="kb-note"><LoaderCircle class="kb-spin" aria-hidden="true" />Approve the changes in the dialog on your desktop.</p>
+              <p v-else-if="local[project.project_id].state === 'done'" class="kb-rev-note" data-tone="ok"><CircleCheck aria-hidden="true" />{{ local[project.project_id].message }}</p>
+              <p v-else class="kb-rev-note" data-tone="warn"><CircleAlert aria-hidden="true" />{{ local[project.project_id].message }}</p>
+            </div>
           </li>
         </ul>
         <p v-if="changes.backend_hidden" class="kb-note">The back end, {{ changes.backend.project_id }}, is a project you cannot open, so only the front end's changes are shown.</p>
@@ -143,6 +197,8 @@ const copy = async (key: string, text: string) => {
 .ls-label { display: grid; gap: 0.25rem; font-size: 0.75rem; }
 .ls-repos { display: grid; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
 .ls-repos > li { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; justify-content: space-between; min-width: 0; }
-.ls-repos details { flex-basis: 100%; }
+.ls-repos details, .ls-local { flex-basis: 100%; }
+.ls-local p { margin: 0; }
+.ls-local .kb-btn { margin-top: 0.375rem; }
 .ls-files { margin: 0.25rem 0 0; padding-left: 1rem; font-family: var(--font-mono); font-size: 0.6875rem; }
 </style>

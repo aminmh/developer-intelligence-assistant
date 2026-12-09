@@ -194,3 +194,37 @@ export function finishSteps(changes: SetupChanges): Array<{ where: string; code:
 /** The back ends to choose from: the candidates the contracts name, else every other project the user can open. */
 export const backendOptions = (candidates: string[], projects: string[], frontend: string): string[] =>
   [...new Set(candidates.length ? candidates : projects.filter((id) => id !== frontend))].sort();
+
+/** The local desktop helper (started by `just up`) and the first API version that applies Live setup patches. */
+export const LOCAL_HELPER = 'http://127.0.0.1:47831';
+export const LIVE_SETUP_HELPER_VERSION = 44;
+
+export const helperSupportsLiveSetup = (health: { ok?: boolean; api_version?: number } | null | undefined): boolean =>
+  Boolean(health?.ok) && Number(health?.api_version) >= LIVE_SETUP_HELPER_VERSION;
+
+/** How the page talks to the helper: a fresh short-lived token per request, and a JSON POST. */
+export interface HelperCalls {
+  token: () => Promise<string>;
+  post: (path: string, body: unknown, token: string) => Promise<{ ok: boolean; status: number; body: any }>;
+}
+
+const helperToken = async (calls: HelperCalls) => {
+  try { return await calls.token(); } catch (cause: any) {
+    throw new Error(`${cause?.message || 'The desktop helper is not authorized.'} Download the patch instead.`);
+  }
+};
+
+/** The helper asks the developer to choose the checkout folder and checks the patch applies there; nothing changes. */
+export async function previewLocally(calls: HelperCalls, projectId: string, diff: string) {
+  const reply = await calls.post('/live-setup/plan', { project_id: projectId, diff }, await helperToken(calls));
+  if (!reply.ok) throw new Error(reply.body?.detail || 'The desktop helper could not preview the changes.');
+  return { planId: String(reply.body.plan_id), folder: String(reply.body.folder), files: (reply.body.files || []) as string[], git: Boolean(reply.body.git) };
+}
+
+/** The helper applies the previewed patch after its own desktop approval; returns what changed, in words. */
+export async function applyLocally(calls: HelperCalls, planId: string): Promise<string> {
+  const reply = await calls.post('/live-setup/apply', { plan_id: planId }, await helperToken(calls));
+  if (!reply.ok) throw new Error(reply.body?.detail || 'The desktop helper could not apply the changes.');
+  const files = (reply.body.files || []) as string[];
+  return `Changed ${files.length} file${files.length === 1 ? '' : 's'} in ${reply.body.folder}. Nothing is committed: review them with git diff.`;
+}
