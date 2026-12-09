@@ -247,19 +247,19 @@ Expanded 2026-12-09 at commit 5eb9743, after Phase 4 was proven. It covers PRD r
 
 Expanded 2026-12-09 at commit f1a9510, after Phase 5 was proven. It covers PRD requirements 12–13. Write the Phase 6 spec (tests and coverage per component, FCP and TTFB per screen) before T30 starts, then fill in each task's `covers` line from it. The snippet changes themselves live in the `indexr-otel-library` repository (see Waiting on).
 
-30. [ ] T30 Link front-end test files to the components they import or render
+30. [x] T30 Link front-end test files to the components they import or render
 
    - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/tests/test_frontend_ui_map.py
    - covers: frontend-tests-and-vitals#1-2
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k component_tests` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k component_tests` @ 7fe6141
 
-31. [ ] T31 Accept JavaScript coverage uploads: lcov, Istanbul `coverage-summary.json` and Cobertura XML
+31. [x] T31 Accept JavaScript coverage uploads: lcov, Istanbul `coverage-summary.json` and Cobertura XML
 
-   - files: @api/Python-Service/app/code_quality/frontend_reports.py @web/src/server/ideRoutes.ts @api/Python-Service/app/tests/test_frontend_reports.py
+   - files: @api/Python-Service/app/code_quality/frontend_reports.py @web/src/server/ideRoutes.ts @api/Python-Service/app/tests/test_frontend_reports.py @ide/ci/release-gate/release-gate.sh @ide/ci/release-gate/action.yml @ide/ci/release-gate/gitlab-ci.yml @ide/ci/release-gate/README.md @ide/ci/release-gate/test_release_gate_step.py
    - covers: frontend-tests-and-vitals#3, frontend-tests-and-vitals#F1
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k coverage_reports` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k coverage_reports` @ 2aa68d3
 
 32. [ ] T32 Show each component's tests and line coverage in the UI map service and MCP `get_component`
 

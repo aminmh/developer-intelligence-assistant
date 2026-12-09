@@ -37,8 +37,9 @@ def _cache_dir() -> Path:
 
 def ui_map_for_revision(project_id: str, revision_id: str | None = None, app_root: str | None = None, *,
                         registry: Any = None, source_resolver: Any = None, cache_dir: Path | None = None,
-                        graph: Any = None) -> dict[str, Any]:
-    """The UI map of ``revision_id`` (default: the project's newest ready revision)."""
+                        graph: Any = None, report_store: Any = None) -> dict[str, Any]:
+    """The UI map of ``revision_id`` (default: the project's newest ready revision), with each component's line
+    coverage from the commit's newest coverage upload, read on every request."""
     from agent_tools.types import ToolCallRejected, ToolContext
 
     if registry is None:
@@ -81,7 +82,47 @@ def ui_map_for_revision(project_id: str, revision_id: str | None = None, app_roo
             os.replace(temporary, cache)
     return {"project_id": project_id, "revision_id": revision["revision_id"],
             "revision": {key: revision.get(key) for key in ("revision_id", "commit_sha", "source_kind", "created_at")},
-            **ui_map}
+            **ui_map, "components": _with_coverage(ui_map.get("components") or [], project_id, revision.get("commit_sha"),
+                                                   report_store)}
+
+
+def _with_coverage(components: list[dict[str, Any]], project_id: str, commit_sha: str | None,
+                   report_store: Any) -> list[dict[str, Any]]:
+    """Components with ``coverage`` (frontend-tests-and-vitals clauses 4-5). A coverage row matches a component's file
+    when either path ends with the other at a folder boundary, since CI and the app root may start at different folders."""
+    try:
+        if report_store is None:
+            from code_quality.frontend_reports import ToolReportStore
+            report_store = ToolReportStore()
+        rows = ((report_store.get(project_id, commit_sha).get("coverage") or {}).get("rows") if commit_sha else None)
+    except Exception:  # noqa: BLE001 — the map stands on its own
+        rows = None
+    if not rows:
+        return [{**component, "coverage": {"measured": False}} for component in components]
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        by_name.setdefault(row["file"].rsplit("/", 1)[-1], []).append(row)
+
+    def match(file: str) -> dict[str, Any] | None:
+        best = None
+        for row in by_name.get(file.rsplit("/", 1)[-1], []):
+            path = row["file"]
+            if path == file or path.endswith("/" + file) or file.endswith("/" + path):
+                if best is None or len(path) < len(best["file"]):
+                    best = row
+        return best
+
+    out = []
+    for component in components:
+        row = match(component["file"])
+        if row is None:
+            coverage = {"measured": False, "reason": "The coverage report does not list this file."}
+        else:
+            total, covered = row["lines_total"], row["lines_covered"]
+            coverage = {"measured": True, "lines_total": total, "lines_covered": covered,
+                        "percent": round(100 * covered / total, 1) if total else None}
+        out.append({**component, "coverage": coverage})
+    return out
 
 
 def ui_graph_collection(project_id: str, revision_id: str, app_root: str = "") -> str:

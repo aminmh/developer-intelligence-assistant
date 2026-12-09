@@ -199,6 +199,8 @@ def component_detail(ui_map: dict[str, Any], component: dict[str, Any]) -> dict[
         **({"inputs_complete": False} if component.get("inputs_complete") is False else {}),
         **({"unused": True} if component.get("unused") else {}),
         **({"layout": True, "layout_of": (component.get("layout_of") or [])[:MAX_ROUTES]} if component.get("layout") else {}),
+        **({"tests": component["tests"]} if "tests" in component else {}),
+        **({"coverage": component["coverage"]} if "coverage" in component else {}),
     }
 
 
@@ -587,8 +589,8 @@ KNOWLEDGE_TOOLS: list[dict[str, Any]] = [
     {"name": "get_component",
      "description": ("One front-end component by name or file: its inputs, outputs and slots, the routes that render it "
                      "(and, for a layout, the routes it wraps), the components it uses and that use it, its stores, the "
-                     "requests it makes and the response fields it reads, and whether anything uses it. Use it to see "
-                     "what may break before changing a component."),
+                     "requests it makes and the response fields it reads, whether anything uses it, the test files that "
+                     "import it and its line coverage from CI. Use it to see what may break before changing a component."),
      "inputSchema": {"type": "object", "additionalProperties": False, "required": ["name"], "properties": {
          "project": PROJECT, "name": {"type": "string", "minLength": 1, "maxLength": 300}, "revision": REVISION}}},
     {"name": "list_api_operations",

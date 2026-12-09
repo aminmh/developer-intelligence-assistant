@@ -448,6 +448,17 @@ class QualityAndGateTest(unittest.TestCase):
         self.assertFalse({name for name in tools if "accept" in name or "start" in name})          # reads only
 
 
+class ComponentTestsTest(unittest.TestCase):
+    def test_component_lists_its_tests_and_coverage(self):
+        component = {"id": "a#Row", "name": "Row", "file": "src/Row.vue", "tests": ["src/Row.spec.ts"],
+                     "coverage": {"measured": True, "lines_total": 40, "lines_covered": 30, "percent": 75.0}}
+        detail = dia_mcp.component_detail({"components": [component]}, component)
+        self.assertEqual(detail["tests"], ["src/Row.spec.ts"])
+        self.assertEqual(detail["coverage"]["percent"], 75.0)
+        older = {"id": "a#Row", "name": "Row", "file": "src/Row.vue"}           # a map from before tests were listed
+        self.assertNotIn("tests", dia_mcp.component_detail({"components": [older]}, older))
+
+
 class FrontendGateTest(unittest.TestCase):
     def test_front_end_findings_are_listed_with_their_effect(self):
         gate = {"outcome": "conditional", "reason": "awaiting_acceptance", "check_id": "rc_1",

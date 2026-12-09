@@ -36,6 +36,7 @@ Not covered: running tests or collecting coverage (CI does), and the browser sni
 - A test file MUST NOT become a component, route or request of the map.
 - A component's tests MUST be listed at most 20, sorted by path.
 - Coverage MUST read `measured: false` when the commit has no coverage upload, never 0%.
+- A component whose file the coverage report omits MUST read `measured: false` with a reason.
 
 ## Failure Behavior
 

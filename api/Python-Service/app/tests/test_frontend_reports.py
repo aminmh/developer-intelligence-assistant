@@ -190,3 +190,32 @@ def test_coverage_reports():
                 '<!DOCTYPE x [<!ENTITY a "b">]><coverage/>'):
         with pytest.raises(ValueError, match="^coverage: "):
             parse_report("coverage", bad)
+
+
+def test_component_coverage(tmp_path):
+    """frontend-tests-and-vitals clauses 4-5 and the invariant: coverage from the newest upload, matched by suffix;
+    measured: false (never 0%) when the commit has none."""
+    from types import SimpleNamespace
+
+    from code_quality.frontend_reports import ToolReportStore, parse_report
+    from projects.frontend.service import ui_map_for_revision
+    from tests.test_frontend_ui_map import VUE, FakeRegistry, write
+
+    root = write(tmp_path / "source", {**VUE, "src/components/OrderCard.spec.ts": "import C from './OrderCard.vue';\n"})
+    revision = {"revision_id": "rev_" + "a" * 32, "state": "ready", "source_archive_sha256": "b" * 64,
+                "source_kind": "git", "commit_sha": COMMIT}
+    store = ToolReportStore(tmp_path / "reports.sqlite3")
+    options = {"registry": FakeRegistry(revision), "cache_dir": tmp_path / "cache", "report_store": store,
+               "source_resolver": lambda _context: SimpleNamespace(path=root, archive_sha256="b" * 64)}
+    (tmp_path / "cache").mkdir()
+    before = {c["name"]: c for c in ui_map_for_revision("web", **options)["components"]}
+    assert before["OrderCard"]["coverage"] == {"measured": False}
+    assert before["OrderCard"]["tests"] == ["src/components/OrderCard.spec.ts"]
+
+    lcov = ("SF:/ci/repo/web/src/components/OrderCard.vue\nLF:40\nLH:30\nend_of_record\n"
+            "SF:/ci/repo/web/src/views/HomeView.vue\nLF:8\nLH:0\nend_of_record\n")
+    store.put("web", COMMIT, "coverage", parse_report("coverage", lcov), "ci")
+    after = {c["name"]: c for c in ui_map_for_revision("web", **options)["components"]}   # read on every request
+    assert after["OrderCard"]["coverage"] == {"measured": True, "lines_total": 40, "lines_covered": 30, "percent": 75.0}
+    assert after["HomeView"]["coverage"]["percent"] == 0.0
+    assert after["OrdersView"]["coverage"] == {"measured": False, "reason": "The coverage report does not list this file."}
