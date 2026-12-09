@@ -21,44 +21,72 @@ A developer gets screen views into a front end's Live tab without editing files 
 
 ### Phase 1: Patches for Angular and PHP back ends
 
-1. [ ] T1 Find the serving back end through contract attachments, or require the caller to name it
+1. [x] T1 Find the serving back end through contract attachments, or require the caller to name it
 
    - files: @api/Python-Service/app/projects/frontend/live_setup.py @api/Python-Service/app/tests/test_live_setup.py
    - covers: live-screens-setup-patch#1-3, live-screens-setup-patch#F2
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_live_setup.py -k serving_backend` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_live_setup.py -k serving_backend` @ 21f28b1
 
-2. [ ] T2 Build Angular front-end changes: screen-names file, main.ts hook, index.html tag, proxy
+2. [x] T2 Build Angular front-end changes: screen-names file, main.ts hook, index.html tag, proxy
 
    - files: @api/Python-Service/app/projects/frontend/live_setup.py @api/Python-Service/app/tests/test_live_setup.py
    - covers: live-screens-setup-patch#4-6, live-screens-setup-patch#10, live-screens-setup-patch#F1
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_live_setup.py -k frontend_changes` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_live_setup.py -k frontend_changes` @ 38ca78d
 
-3. [ ] T3 Build PHP back-end changes: package requirement, framework hook, .env.example lines, finishing commands
+3. [x] T3 Build PHP back-end changes: package requirement, framework hook, .env.example lines, finishing commands
 
    - files: @api/Python-Service/app/projects/frontend/live_setup.py @api/Python-Service/app/tests/test_live_setup.py
    - covers: live-screens-setup-patch#7-9
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_live_setup.py -k backend_changes` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_live_setup.py -k backend_changes` @ 84a4729
 
-4. [ ] T4 Serve the changes as JSON and per-repository patches, front end only without back-end access
+4. [x] T4 Serve the changes as JSON and per-repository patches, front end only without back-end access
 
-   - files: @api/Python-Service/app/telemetry/http.py @web/src/server/frontendRoutes.ts @web/tests/liveSetupPatch.test.ts
+   - files: @api/Python-Service/app/routers/frontend.py @web/src/server/frontendRoutes.ts @web/tests/liveSetupPatch.test.ts
    - covers: live-screens-setup-patch#11
    - done when: `cd web && npx tsx --test tests/liveSetupPatch.test.ts` passes
-   - proof: —
+   - proof: `cd web && npx tsx --test tests/liveSetupPatch.test.ts` @ 56b5c49
 
-5. [ ] T5 Offer patch downloads, the git apply command and a back-end picker in the Live tab
+5. [x] T5 Offer patch downloads, the git apply command and a back-end picker in the Live tab
 
    - files: @web/src/components/LiveSetup.vue @web/src/components/UiMapView.vue @web/src/utils/liveSetup.ts @web/tests/liveSetupDownloads.test.ts
    - covers: live-screens-setup-patch#9
    - done when: `cd web && npx tsx --test tests/liveSetupDownloads.test.ts` passes (a new file, so the check fails before the change)
-   - proof: —
+   - proof: `cd web && npx tsx --test tests/liveSetupDownloads.test.ts` @ 59325a3
 
 ### Phase 2: Vue, React and SvelteKit front ends
 
-Covers: live-screens-setup-patch#4-6, live-screens-setup-patch#10 for Vue, React Router and SvelteKit; expand when Phase 1 is proven.
+Expanded 2026-12-09 at 59325a3, after Phase 1 was proven. Each framework keeps Phase 1's shape: one new screen-names file and one hook line.
+
+6. [ ] T6 Build Vue Router changes: screen-names file and one hook after app.use(router)
+
+   - files: @api/Python-Service/app/projects/frontend/live_setup.py @api/Python-Service/app/tests/test_live_setup.py
+   - covers: live-screens-setup-patch#4-5, live-screens-setup-patch#10
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_live_setup.py -k vue_changes` passes
+   - proof: —
+
+7. [ ] T7 Build React Router changes: screen-names file and one hook after createBrowserRouter
+
+   - files: @api/Python-Service/app/projects/frontend/live_setup.py @api/Python-Service/app/tests/test_live_setup.py
+   - covers: live-screens-setup-patch#4-5, live-screens-setup-patch#10, live-screens-setup-patch#F1
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_live_setup.py -k react_changes` passes
+   - proof: —
+
+8. [ ] T8 Build SvelteKit changes: afterNavigate in the root layout and the app.html tag
+
+   - files: @api/Python-Service/app/projects/frontend/live_setup.py @api/Python-Service/app/tests/test_live_setup.py
+   - covers: live-screens-setup-patch#4-5, live-screens-setup-patch#10
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_live_setup.py -k svelte_changes` passes
+   - proof: —
+
+9. [ ] T9 Add the /_indexer proxy to Vite dev servers
+
+   - files: @api/Python-Service/app/projects/frontend/live_setup.py @api/Python-Service/app/tests/test_live_setup.py
+   - covers: live-screens-setup-patch#6
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_live_setup.py -k vite_proxy` passes
+   - proof: —
 
 ### Phase 3: Coding agents
 
