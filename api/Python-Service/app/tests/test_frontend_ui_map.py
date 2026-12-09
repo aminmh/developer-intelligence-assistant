@@ -1753,3 +1753,20 @@ def test_module_coupling(tmp_path):
     assert coupling["fan_in"][:2] == [{"file": "src/a.ts", "count": 2}, {"file": "src/b.ts", "count": 2}]
     assert coupling["fan_out"][0] == {"file": "src/d.tsx", "count": 2}
     assert coupling["cycles"] == [["src/a.ts", "src/b.ts", "src/c.ts"]] and coupling["cycles_total"] == 1
+
+
+def test_component_tests(tmp_path):
+    """frontend-tests-and-vitals clauses 1-2: test files that import a component's file, through barrels."""
+    files = {**VUE,
+             "src/components/index.ts": "export { default as OrderCard } from './OrderCard.vue';\n",
+             "src/components/OrderCard.spec.ts": "import { mount } from '@vue/test-utils';\n"
+                                                 "import OrderCard from './OrderCard.vue';\nmount(OrderCard);\n",
+             "src/__tests__/cards.ts": "import { OrderCard } from '@/components';\nfetch('/api/from-test');\n",
+             "src/views/HomeView.test.tsx": "import Home from '../views/HomeView.vue';\n"}
+    ui_map = build_ui_map(write(tmp_path, files))
+    assert by_name(ui_map["components"], "OrderCard")["tests"] == ["src/__tests__/cards.ts", "src/components/OrderCard.spec.ts"]
+    assert by_name(ui_map["components"], "HomeView")["tests"] == ["src/views/HomeView.test.tsx"]
+    assert by_name(ui_map["components"], "OrdersView")["tests"] == []
+    # A test file never becomes a component, route or request of the map.
+    assert not any("spec" in c["file"] or "__tests__" in c["file"] for c in ui_map["components"])
+    assert all("from-test" not in (call["url"] or "") for call in ui_map["http_calls"])

@@ -250,35 +250,35 @@ Expanded 2026-12-09 at commit f1a9510, after Phase 5 was proven. It covers PRD r
 30. [ ] T30 Link front-end test files to the components they import or render
 
    - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/tests/test_frontend_ui_map.py
-   - covers: none
+   - covers: frontend-tests-and-vitals#1-2
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k component_tests` passes
    - proof: —
 
 31. [ ] T31 Accept JavaScript coverage uploads: lcov, Istanbul `coverage-summary.json` and Cobertura XML
 
    - files: @api/Python-Service/app/code_quality/frontend_reports.py @web/src/server/ideRoutes.ts @api/Python-Service/app/tests/test_frontend_reports.py
-   - covers: none
+   - covers: frontend-tests-and-vitals#3, frontend-tests-and-vitals#F1
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k coverage_reports` passes
    - proof: —
 
 32. [ ] T32 Show each component's tests and line coverage in the UI map service and MCP `get_component`
 
    - files: @api/Python-Service/app/projects/frontend/service.py @ide/mcp/dia_mcp.py @ide/mcp/test_dia_mcp.py @api/Python-Service/app/tests/test_frontend_reports.py
-   - covers: none
+   - covers: frontend-tests-and-vitals#4-6
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k component_coverage` passes
    - proof: —
 
 33. [ ] T33 Store FCP and TTFB from browser page spans and report their p75 per screen
 
    - files: @api/Python-Service/app/telemetry/browser.py @api/Python-Service/app/tests/test_browser_screens.py
-   - covers: none
+   - covers: frontend-tests-and-vitals#7, frontend-tests-and-vitals#F2
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_browser_screens.py -k fcp_and_ttfb` passes
    - proof: —
 
 34. [ ] T34 Show FCP and TTFB per screen in the UI map view
 
    - files: @web/src/components/UiMapView.vue @web/src/utils/uiMap.ts @web/tests/uiMapVitals.test.ts
-   - covers: none
+   - covers: frontend-tests-and-vitals#8
    - done when: `cd web && npx tsx --test tests/uiMapVitals.test.ts` passes (a new file, so the check fails before the change)
    - proof: —
 

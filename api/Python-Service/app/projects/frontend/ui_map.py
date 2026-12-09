@@ -30,7 +30,7 @@ from projects.frontend.parsing import (
     parse_file, string_value, text, unwrap, url_parts, walk,
 )
 
-EXTRACTOR_VERSION = 17
+EXTRACTOR_VERSION = 18
 MAX_FILES = 5000
 MAX_FILE_BYTES = 1_000_000
 MAX_ITEMS = 5000
@@ -1764,6 +1764,59 @@ def _list_files(app_root: Path) -> tuple[list[str], bool]:
     return files, truncated
 
 
+_TEST_FILE = re.compile(r"\.(spec|test)\.[cm]?[jt]sx?$")
+MAX_TEST_FILES, MAX_COMPONENT_TESTS = 2000, 20
+
+
+def _list_tests(app_root: Path) -> list[str]:
+    """Test files: `*.spec.*` / `*.test.*`, or any script under `__tests__` (frontend-tests-and-vitals clause 2)."""
+    skip = SKIP_DIRS - {"__tests__"}
+    found: list[str] = []
+    for directory, dirs, names in os.walk(app_root):
+        dirs[:] = sorted(name for name in dirs if name.lower() not in skip)
+        in_tests = "__tests__" in Path(directory).relative_to(app_root).parts
+        for name in sorted(names):
+            if _TEST_FILE.search(name) or (in_tests and re.search(r"\.[cm]?[jt]sx?$", name)):
+                found.append((Path(directory) / name).relative_to(app_root).as_posix())
+                if len(found) >= MAX_TEST_FILES:
+                    return found
+    return found
+
+
+def _component_tests(app_root: Path, components: list[dict[str, Any]], resolver: "_Resolver", defining_files) -> None:
+    """Set ``component["tests"]``: test files importing the component's file, followed through barrels. Test files
+    are read for their imports only, so they never add components, routes or requests to the map."""
+    by_file: dict[str, list[dict[str, Any]]] = {}
+    for component in components:
+        component["tests"] = []
+        by_file.setdefault(component["file"], []).append(component)
+    for path in _list_tests(app_root):
+        full = app_root / path
+        try:
+            if full.stat().st_size > MAX_FILE_BYTES:
+                continue
+            blocks, _template = parse_file(Path(path).suffix.lower(), full.read_bytes())
+        except (OSError, ValueError, RuntimeError):
+            continue
+        entry = _File(path)
+        for parsed in blocks:
+            _collect_imports(parsed, entry)
+        reached: set[str] = set()
+        for specifier, names in [*entry.imports.items(), *((s, []) for s in entry.lazy_imports)]:
+            target = resolver.resolve(specifier, path)
+            if not target:
+                continue
+            reached.add(target)
+            for name in names or ():
+                reached.update(defining_files(target, name))
+        for file in reached:
+            for component in by_file.get(file, []):
+                if path not in component["tests"]:
+                    component["tests"].append(path)
+    for component in components:
+        component["tests"] = sorted(component["tests"])[:MAX_COMPONENT_TESTS]
+
+
 def _svelte_component_name(path: str) -> str:
     """`Card.svelte` -> `Card`; SvelteKit `routes/orders/[id]/+page.svelte` -> `OrdersIdPage`."""
     stem = Path(path).stem
@@ -2378,6 +2431,7 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
     _resolve_redirects(routes)
     _link_layouts(components, routes, container_components, route_parents,
                   _root_components(facts, by_file, resolver, defining_files))
+    _component_tests(app_root, components, resolver, defining_files)
     unused_note = _mark_unused(components, routes, facts, parsed_blocks, templates, resolver, defining_files, app_root,
                                app.get("meta_framework"), dynamic_inline, template_tags, bool(app.get("inertia")))
     # Requests the route's resolvers, guards, and data functions make before (or when leaving) its screen.

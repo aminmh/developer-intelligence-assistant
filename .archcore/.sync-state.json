@@ -1116,6 +1116,11 @@
       "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
       "target": "frontend-assist/frontend-release-checks.spec.md",
       "type": "implements"
+    },
+    {
+      "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
+      "target": "frontend-assist/frontend-tests-and-vitals.spec.md",
+      "type": "implements"
     }
   ]
 }
