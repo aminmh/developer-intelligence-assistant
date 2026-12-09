@@ -50,11 +50,12 @@ HELPER_STATE: dict = {"status": "idle", "message": "Ready", "updated": time.time
 HELPER_LOCK = threading.Lock()
 HELPER_USED_TOKENS: set[str] = set()
 # Bumped whenever helper endpoints change; the root justfile restarts an older helper.
-HELPER_API_VERSION = 43
+HELPER_API_VERSION = 44
 APPROVAL_TIMEOUT_SECONDS = 300
 SETUP_PLAN_TTL_SECONDS = 600
 # Previews created by the browser wizard, keyed by a single-use plan ID (only the latest is kept).
 SETUP_PLANS: dict[str, dict] = {}
+LIVE_SETUP_PLANS: dict[str, dict] = {}   # Live screens setup previews: single-use, the latest only, ten minutes
 
 
 class ApprovalCancelled(RuntimeError):
@@ -355,6 +356,50 @@ def serve_helper() -> None:
                 "approval_items": plan["approval_items"], "instrumentation": plan["instrumentation"],
                 "app_env_file": plan["app_env"]["path"] if plan.get("app_env") else None})
 
+        def _live_setup_plan(self) -> None:
+            """Preview a Live screens setup patch in a checkout folder the developer chooses. Changes nothing."""
+            import live_setup_local
+
+            if not self._authorized(unscoped=True):
+                return self._json(403, {"detail": "Runtime setup authorization is invalid or expired."})
+            body = self._read_json(live_setup_local.MAX_DIFF_BYTES + 4096)
+            if body is None:
+                return self._json(400, {"detail": "Invalid Live setup request."})
+            try:
+                plan = live_setup_local.plan_live_setup(body.get("project_id"), body.get("diff"),
+                                                        choose=live_setup_local.choose_checkout)
+            except live_setup_local.LiveSetupError as exc:
+                return self._json(422, {"detail": str(exc)})
+            plan_id = secrets.token_urlsafe(24)
+            with HELPER_LOCK:
+                LIVE_SETUP_PLANS.clear()
+                LIVE_SETUP_PLANS[plan_id] = {"plan": plan, "expires": time.time() + SETUP_PLAN_TTL_SECONDS}
+            return self._json(200, {"plan_id": plan_id, "expires_in": SETUP_PLAN_TTL_SECONDS,
+                                    **{key: plan[key] for key in ("project_id", "folder", "files", "git")}})
+
+        def _live_setup_apply(self) -> None:
+            """Apply the previewed Live setup patch after the native approval (single-use token and preview)."""
+            import live_setup_local
+
+            if not self._authorized(unscoped=True):
+                return self._json(403, {"detail": "Runtime setup authorization is invalid or expired."})
+            body = self._read_json(4096)
+            plan_id = body.get("plan_id") if body else None
+            if not isinstance(plan_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", plan_id):
+                return self._json(400, {"detail": "Invalid Live setup preview."})
+            if not self._consume_authorization():
+                return self._json(403, {"detail": "This authorization was already used."})
+            with HELPER_LOCK:
+                entry = LIVE_SETUP_PLANS.pop(plan_id, None)
+            if entry is None or entry["expires"] < time.time():
+                return self._json(410, {"detail": "This preview expired or was already used. Review the changes again."})
+            try:
+                return self._json(200, live_setup_local.apply_live_setup(entry["plan"], approve=helper_approval))
+            except (ApprovalCancelled, ApprovalUnavailable) as exc:
+                return self._json(409, {"detail": str(exc)})
+            except live_setup_local.LiveSetupError as exc:
+                return self._json(422, {"detail": str(exc)})
+
         def _working_tree_grant(self) -> None:
             """Choose, approve and start syncing a folder for a grant the web app created."""
             import working_tree_sync
@@ -627,6 +672,10 @@ def serve_helper() -> None:
                     return self._json(503, {"detail": "The SSH credential could not be saved. Unlock the OS keyring and retry."})
             if self.path in {"/compose-projects", "/compose-project", "/setup/plan"}:
                 return self._setup_wizard_step()
+            if self.path == "/live-setup/plan":
+                return self._live_setup_plan()
+            if self.path == "/live-setup/apply":
+                return self._live_setup_apply()
             if self.path not in {"/setup/apply", "/cleanup", "/remove-project-containers", "/instrumentation/install", "/instrumentation/install-extension", "/instrumentation/install-index-hook"}:
                 return self._json(404, {"detail": "Not found."})
             if not self._authorized(): return self._json(403, {"detail": "Runtime setup authorization is invalid or expired."})

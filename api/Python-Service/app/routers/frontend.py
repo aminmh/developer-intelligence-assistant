@@ -36,6 +36,32 @@ def read_ui_map(
         raise HTTPException(400, str(exc)) from exc
 
 
+@router.get("/projects/{project_id}/live-setup", summary="Changes that set up Live screen views for a front end and its back end")
+def read_live_setup(
+    project_id: str,
+    backend: str | None = None,
+    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
+) -> Any:
+    """One diff per repository, built from each project's newest ready revision (spec live-screens-setup-patch)."""
+    from fastapi.responses import JSONResponse
+
+    from projects.frontend.live_setup import SetupNeedsBackend, setup_changes
+
+    if not settings.internal_secret or x_internal_secret != settings.internal_secret:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        validate_project_id(project_id)
+        if backend:
+            validate_project_id(backend)
+        return setup_changes(project_id, backend or None)
+    except SetupNeedsBackend as exc:
+        return JSONResponse(status_code=409, content={"detail": str(exc), "candidates": exc.candidates})
+    except LookupError as exc:
+        raise HTTPException(409, str(exc).strip("'\"")) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @router.get("/projects/{project_id}/checks", summary="Accessibility, security, reliability, and performance checks of a front-end project")
 def read_checks(
     project_id: str,

@@ -1201,3 +1201,76 @@ class RuntimeSetupFlowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LiveSetupApplyTest(unittest.TestCase):
+    """Applying a Live screens setup patch on this computer (spec frontend-assist/live-screens-setup-patch, 13-14, F3)."""
+
+    def setUp(self):
+        import live_setup_local
+        self.local = live_setup_local
+        self.folder = Path(tempfile.mkdtemp()) / "web"
+        (self.folder / "src").mkdir(parents=True)
+        (self.folder / "index.html").write_text("<html>\n  <head>\n  </head>\n</html>\n")
+        (self.folder / "src/main.ts").write_text("bootstrap(App);\n")
+        git = lambda *args: subprocess.run(["git", "-C", str(self.folder), *args], check=True, capture_output=True)  # noqa: E731
+        git("init", "-q"); git("-c", "user.email=t@t", "-c", "user.name=t", "add", "."); git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base")
+        (self.folder / "index.html").write_text('<html>\n  <head>\n    <script src="/_indexer/browser/script" defer></script>\n  </head>\n</html>\n')
+        (self.folder / "src/indexr-screens.ts").write_text("export function nameScreens() {}\n")
+        git("add", "-N", "src/indexr-screens.ts")
+        self.diff = subprocess.run(["git", "-C", str(self.folder), "diff"], capture_output=True, text=True, check=True).stdout
+        git("checkout", "--", "index.html"); (self.folder / "src/indexr-screens.ts").unlink(); git("reset", "-q")
+        self.choose = lambda project_id: self.folder
+
+    def test_plan_reads_the_named_checkout(self):
+        plan = self.local.plan_live_setup("web", self.diff, choose=self.choose)
+        self.assertEqual(plan["folder"], str(self.folder.resolve()))
+        self.assertEqual(plan["files"], ["index.html", "src/indexr-screens.ts"])
+        self.assertTrue(plan["git"])
+        self.assertNotIn("_indexer", (self.folder / "index.html").read_text())        # planning changes nothing
+        self.assertFalse((self.folder / "src/indexr-screens.ts").exists())
+
+        # A diff that does not apply to this checkout is refused with git's reason.
+        (self.folder / "index.html").write_text("something else entirely\n")
+        with self.assertRaises(self.local.LiveSetupError) as raised:
+            self.local.plan_live_setup("web", self.diff, choose=self.choose)
+        self.assertIn("does not apply", str(raised.exception))
+
+        # Never .env, never a path outside the folder.
+        for unsafe in ("diff --git a/.env b/.env\n--- a/.env\n+++ b/.env\n@@ -1 +1 @@\n-A=1\n+A=2\n",
+                       "diff --git a/../x b/../x\nnew file mode 100644\n--- /dev/null\n+++ b/../x\n@@ -0,0 +1 @@\n+x\n",
+                       "diff --git a//etc/x b//etc/x\nnew file mode 100644\n--- /dev/null\n+++ b//etc/x\n@@ -0,0 +1 @@\n+x\n"):
+            with self.assertRaises(self.local.LiveSetupError):
+                self.local.plan_live_setup("web", unsafe, choose=self.choose)
+
+    def test_apply_after_the_desktop_approval(self):
+        plan = self.local.plan_live_setup("web", self.diff, choose=self.choose)
+        asked = []
+        result = self.local.apply_live_setup(plan, approve=lambda title, items, summary="": asked.append((title, items)))
+        self.assertEqual(result["files"], ["index.html", "src/indexr-screens.ts"])
+        self.assertIn("/_indexer/browser/script", (self.folder / "index.html").read_text())
+        self.assertTrue((self.folder / "src/indexr-screens.ts").exists())
+        title, items = asked[0]
+        self.assertIn("Live screen views", title)
+        self.assertIn(f"Folder: {self.folder.resolve()}", items)
+        self.assertTrue(any("index.html" in item for item in items))
+
+    def test_a_file_changed_after_the_preview_is_refused(self):
+        plan = self.local.plan_live_setup("web", self.diff, choose=self.choose)
+        (self.folder / "index.html").write_text("<html>\n  <head><title>edited</title>\n  </head>\n</html>\n")
+        approve = unittest.mock.Mock()
+        with self.assertRaises(self.local.LiveSetupError) as raised:
+            self.local.apply_live_setup(plan, approve=approve)
+        self.assertIn("changed since", str(raised.exception))
+        approve.assert_not_called()                                                     # refused before asking
+        self.assertFalse((self.folder / "src/indexr-screens.ts").exists())
+
+    def test_a_cancelled_approval_changes_nothing(self):
+        plan = self.local.plan_live_setup("web", self.diff, choose=self.choose)
+
+        def cancel(*_args, **_kwargs):
+            raise runtime_setup.ApprovalCancelled("Not approved.")
+        with self.assertRaises(runtime_setup.ApprovalCancelled):
+            self.local.apply_live_setup(plan, approve=cancel)
+        self.assertNotIn("_indexer", (self.folder / "index.html").read_text())
+        self.assertFalse((self.folder / "src/indexr-screens.ts").exists())
