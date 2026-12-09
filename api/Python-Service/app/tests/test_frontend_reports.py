@@ -126,3 +126,29 @@ def test_checks_include_uploads(tmp_path):
     again = checks_for_revision("shop", **options)
     assert again["tool_reports"]["tsc"]["measured"]
     assert any(f.get("tool") == "tsc" and f["area"] == "reliability" and f["severity"] == "ERROR" for f in again["findings"])
+
+
+def test_bundle_growth(tmp_path):
+    from code_quality.frontend_reports import ToolReportStore, bundle_growth, parse_report, stable_asset_name
+
+    assert stable_asset_name("main.3f2a1b9c.js") == "main.js"
+    assert stable_asset_name("assets/index-BkX9z2aQ.js") == "assets/index.js"          # a Vite hash
+    assert stable_asset_name("vendors-main.js") == "vendors-main.js"                    # a plain name stays
+    store = ToolReportStore(tmp_path / "reports.sqlite")
+    base, head = "b" * 40, "c" * 40
+    store.put("shop", base, "bundle", parse_report("bundle", {"assets": [
+        {"name": "main.11111111.js", "size": 200_000}, {"name": "vendor.js", "size": 500_000},
+        {"name": "legacy.js", "size": 30_000}]}), "ci")
+    store.put("shop", head, "bundle", parse_report("bundle", {"assets": [
+        {"name": "main.22222222.js", "size": 260_000}, {"name": "vendor.js", "size": 490_000},
+        {"name": "charts.33333333.js", "size": 120_000}]}), "ci")
+    growth = bundle_growth("shop", base, head, store=store)
+    assert growth["base"] == {"commit": base, "measured": True, "total": 730_000}
+    assert growth["head"] == {"commit": head, "measured": True, "total": 870_000}
+    assert growth["change"] == 140_000 and growth["change_percent"] == 19.2
+    assert growth["added"] == [{"name": "charts.js", "size": 120_000}]
+    assert growth["removed"] == [{"name": "legacy.js", "size": 30_000}]
+    assert growth["changed"] == [{"name": "main.js", "base": 200_000, "head": 260_000, "change": 60_000},
+                                 {"name": "vendor.js", "base": 500_000, "head": 490_000, "change": -10_000}]
+    missing = bundle_growth("shop", base, "d" * 40, store=store)
+    assert missing["head"] == {"commit": "d" * 40, "measured": False} and "change" not in missing

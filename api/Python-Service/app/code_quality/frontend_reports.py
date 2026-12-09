@@ -185,3 +185,52 @@ class ToolReportStore:
                                (project_id, commit_sha)).fetchall()
         return {row["kind"]: {"uploaded_at": row["uploaded_at"], "rows": json.loads(row["rows_json"])}
                 for row in sorted(found, key=lambda r: KINDS.index(r["kind"]) if r["kind"] in KINDS else 99)}
+
+
+# ── bundle growth ────────────────────────────────────────────────────────────
+
+_HASHED = re.compile(r"[.-](?P<hash>[A-Za-z0-9_]{6,24})(?=(\.[A-Za-z0-9]+)+$)")
+MAX_GROWTH_ROWS = 50
+
+
+def stable_asset_name(name: str) -> str:
+    """An asset name without its content hash, so one chunk matches across builds: `main.3f2a1b9c.js` -> `main.js`,
+    Vite `index-BkX9z2aQ.js` -> `index.js`. A segment counts as a hash when it holds a digit, or is 8+ hex letters."""
+    def strip(match: re.Match) -> str:
+        value = match["hash"]
+        hashed = any(char.isdigit() for char in value) or (len(value) >= 8 and re.fullmatch(r"[0-9a-f]+", value))
+        return "" if hashed else match.group(0)
+    return _HASHED.sub(strip, name, count=1)
+
+
+def _sizes(rows: list[dict[str, Any]]) -> dict[str, int]:
+    sizes: dict[str, int] = {}
+    for row in rows:
+        name = stable_asset_name(row["name"])
+        sizes[name] = sizes.get(name, 0) + int(row["size"])     # chunks that share a name after hashing add up
+    return sizes
+
+
+def bundle_growth(project_id: str, base_commit: str, head_commit: str, *, store: ToolReportStore | None = None) -> dict[str, Any]:
+    """Bundle bytes of two commits, the change, and the assets added, removed and changed (largest change first).
+    A commit without a bundle report reads `measured: false`, never a size of zero."""
+    store = store or ToolReportStore()
+    sides = {}
+    for label, commit in (("base", base_commit), ("head", head_commit)):
+        report = store.get(project_id, commit).get("bundle")
+        sides[label] = (commit, _sizes(report["rows"]) if report else None)
+    result: dict[str, Any] = {
+        label: ({"commit": commit, "measured": True, "total": sum(sizes.values())} if sizes is not None
+                else {"commit": commit, "measured": False}) for label, (commit, sizes) in sides.items()}
+    base, head = sides["base"][1], sides["head"][1]
+    if base is None or head is None:
+        return result
+    change = sum(head.values()) - sum(base.values())
+    changed = [{"name": name, "base": base[name], "head": head[name], "change": head[name] - base[name]}
+               for name in base.keys() & head.keys() if head[name] != base[name]]
+    changed.sort(key=lambda row: (-abs(row["change"]), row["name"]))
+    return {**result, "change": change,
+            "change_percent": round(100 * change / sum(base.values()), 1) if sum(base.values()) else None,
+            "added": sorted(({"name": n, "size": head[n]} for n in head.keys() - base.keys()), key=lambda r: (-r["size"], r["name"]))[:MAX_GROWTH_ROWS],
+            "removed": sorted(({"name": n, "size": base[n]} for n in base.keys() - head.keys()), key=lambda r: (-r["size"], r["name"]))[:MAX_GROWTH_ROWS],
+            "changed": changed[:MAX_GROWTH_ROWS]}
