@@ -205,6 +205,34 @@ def shape_live_setup(changes: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+VITALS_VERSION = "0.1.4"
+
+
+def shape_live_status(status: dict[str, Any], project: str) -> dict[str, Any]:
+    """Which Live setup step is missing, the same checks the Live tab shows (web/src/utils/liveSetup.ts)."""
+    if not status.get("available"):
+        return {"ready": False, "reason": status.get("reason") or "The setup status is unavailable.", "checks": []}
+    views, named, with_fcp = (int(status.get(key) or 0) for key in ("views", "named", "with_fcp"))
+    hours = status.get("window_hours") or 24
+    checks = [{"id": "arriving", "state": "done", "text": f"{views} screen view{'' if views == 1 else 's'} in the last {hours} hours."}
+              if views else {"id": "arriving", "state": "todo", "text": f"No screen views for {project} in the last {hours} hours."}]
+    for row in status.get("untagged") or []:
+        backend, count = row.get("backend_project_id"), int(row.get("views") or 0)
+        checks.append({"id": "tagged", "state": "warn",
+                       "text": f"{backend} sent {count} view{'' if count == 1 else 's'} without naming a front end. If they are "
+                               f"this front end's, set INDEXER_OTEL_BROWSER_PROJECT_ID={project} in {backend}'s environment."})
+    if views:
+        unnamed = views - named
+        checks.append({"id": "named", "state": "done", "text": "Every view names its screen."} if not unnamed else
+                      {"id": "named", "state": "warn", "text": f"{unnamed} of {views} views have no screen name: the "
+                                                              "screen-names hook is missing or not loaded."})
+        checks.append({"id": "vitals", "state": "done", "text": "FCP and TTFB arrive."} if with_fcp else
+                      {"id": "vitals", "state": "warn", "text": "No view reports FCP or TTFB: update the back end to "
+                                                               f"developer-assistant-otel {VITALS_VERSION} or later."})
+    return {"ready": views > 0, "last_seen": status.get("last_seen"), "checks": checks,
+            **({} if views else {"next": "Open a few pages of the app, wait a minute, and call get_live_screens_status again."})}
+
+
 def component_detail(ui_map: dict[str, Any], component: dict[str, Any]) -> dict[str, Any]:
     """Everything the UI map knows about one component: where it renders, what it uses, who uses it, what it calls."""
     by_id = {item["id"]: item for item in ui_map.get("components") or []}
@@ -389,6 +417,8 @@ def _knowledge(name: str, args: dict[str, Any], client: Client, project: str) ->
                                 "that serves this front end (ask the user if you are unsure).") from exc
             raise
         return {"project": project, **shape_live_setup(changes)}
+    if name == "get_live_screens_status":
+        return {"project": project, **shape_live_status(client.request("GET", f"{base_path}/screens-setup"), project)}
     if name == "get_component_impact":
         component = str(args.get("component") or "").strip()
         if not component:
@@ -620,6 +650,11 @@ KNOWLEDGE_TOOLS: list[dict[str, Any]] = [
      "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
          "project": PROJECT, "backend": {"type": "string", "description": (
              "The project of the back end that serves this front end. Needed when no API contract names it.")}}}},
+    {"name": "get_live_screens_status",
+     "description": ("Whether screen views from a front end reach Developer Assistant, and which Live setup step is missing "
+                     "if not: nothing arriving, a back end sending views without naming this front end, unnamed screens, "
+                     "or no FCP and TTFB. Call it after setup_live_screens, once the app's pages have been opened."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "properties": {"project": PROJECT}}},
     {"name": "get_component_impact",
      "description": ("What changing one front-end component reaches: the screens that render it (through the components "
                      "that embed it, or the routes it wraps as a layout), the requests it makes, and the API operations "

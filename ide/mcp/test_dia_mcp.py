@@ -145,6 +145,10 @@ class Stub:
                     "findings": [{"severity": "error", "code": "unknown_operation", "message": f"m{i}", "operation": None,
                                   "location": {"file": "src/api.ts", "line": i}, "evidence": {"x": 1}} for i in range(25)],
                     "notes": []}, 200
+        if path == f"{shop}/screens-setup":
+            return getattr(self, "screen_status", {"available": True, "reason": None, "window_hours": 24, "views": 0,
+                                                   "named": 0, "with_fcp": 0, "last_seen": None,
+                                                   "untagged": [{"backend_project_id": "shop-api", "views": 12}]}), 200
         if path == f"{shop}/live-setup":
             if not query.get("backend"):
                 return {"detail": "Name the back end that serves this front end: one of shop-api.", "candidates": ["shop-api"]}, 409
@@ -226,7 +230,8 @@ class McpServerTest(unittest.TestCase):
         names = [t["name"] for t in dia_mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
                                                    lambda: self.client)["result"]["tools"]]
         self.assertEqual(names, ["validate_changes", "get_impact", "submit_test_results", "get_verification",
-                                 "get_quality_report", "get_release_gate", "setup_live_screens", "get_component_impact",
+                                 "get_quality_report", "get_release_gate", "setup_live_screens", "get_live_screens_status",
+                                 "get_component_impact",
                                  "find_existing_implementation", "get_ui_map",
                                  "get_component", "list_api_operations", "get_api_operation", "check_api_contract",
                                  "get_api_consumers", "generate_api_client"])
@@ -439,6 +444,29 @@ class SetupLiveScreensTest(unittest.TestCase):
         self.assertTrue(result["isError"])
         self.assertIn("one of shop-api", result["content"][0]["text"])
         self.assertIn("backend", result["content"][0]["text"])
+
+
+class LiveScreensStatusTest(unittest.TestCase):
+    setUp, call, data = McpServerTest.setUp, McpServerTest.call, McpServerTest.data
+
+    def test_status_names_the_missing_step_until_views_arrive(self):
+        waiting = self.data("get_live_screens_status", {})
+        self.assertFalse(waiting["ready"])
+        states = {check["id"]: check["state"] for check in waiting["checks"]}
+        self.assertEqual(states, {"arriving": "todo", "tagged": "warn"})
+        tagged = next(check for check in waiting["checks"] if check["id"] == "tagged")
+        self.assertIn("INDEXER_OTEL_BROWSER_PROJECT_ID=shop", tagged["text"])
+        self.assertIn("shop-api", tagged["text"])
+
+        self.stub.screen_status = {"available": True, "window_hours": 24, "views": 8, "named": 5, "with_fcp": 0,
+                                   "last_seen": "2026-12-09 12:00:00", "untagged": []}
+        partly = self.data("get_live_screens_status", {})
+        self.assertTrue(partly["ready"])                                  # views arrive; the rest is polish
+        self.assertEqual({c["id"]: c["state"] for c in partly["checks"]}, {"arriving": "done", "named": "warn", "vitals": "warn"})
+        self.assertIn("3 of 8", next(c["text"] for c in partly["checks"] if c["id"] == "named"))
+
+        self.stub.screen_status = {"available": False, "reason": "Runtime telemetry is not configured."}
+        self.assertIn("not configured", self.data("get_live_screens_status", {})["reason"])
 
 
 class ExistingImplementationTest(unittest.TestCase):
