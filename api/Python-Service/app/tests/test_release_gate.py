@@ -194,9 +194,9 @@ def test_check_statuses_and_incomplete(store):
     # Clause 18: every check is listed with a status, and every non-passed status has a reason.
     gate = evaluate(_check(_replayed(_report())), store=store, now=NOW)
     assert [c["name"] for c in gate["checks"]] == ["impact", "contracts", "static_rules", "boundaries", "replay",
-                                                   "runtime"]
+                                                   "runtime", "frontend"]
     assert _status(gate) == {"impact": "passed", "contracts": "failed", "static_rules": "failed",
-                             "boundaries": "skipped", "replay": "failed", "runtime": "passed"}
+                             "boundaries": "skipped", "replay": "failed", "runtime": "passed", "frontend": "skipped"}
     assert all(c["reason"] for c in gate["checks"] if c["status"] != "passed")
 
     # A static-only check skips replay.
@@ -514,7 +514,7 @@ def test_origin_labels_and_inferred_contract_never_blocks(store):
     assert (removed["origin"], removed["effect"], removed["confidence"]) == ("inferred", "needs_acceptance", "probable")
     assert removed["evidence"][0]["type"] == "inferred_contract_diff" and "inferred from routes" in removed["summary"]
     assert not [f for f in gate["findings"] if f["effect"] == "blocks"]
-    assert (gate["outcome"], gate["policy_version"]) == ("conditional", "3")
+    assert (gate["outcome"], gate["policy_version"]) == ("conditional", "4")
     contracts = [c for c in gate["checks"] if c["name"] == "contracts"][0]
     assert contracts["status"] == "failed" and "no contract file" in contracts["reason"]
 
@@ -540,3 +540,64 @@ def test_origin_gap_finding_when_no_contract_can_be_inferred(store):
     assert (gap["category"], gap["effect"], gap["origin"]) == ("contract_missing", "advisory", "inferred")
     assert "OpenAPI" in gap["summary"]
     assert _status(gate)["contracts"] == "unavailable" and gate["outcome"] == "pass"
+
+
+def _frontend(**changes) -> dict:
+    facts = {"available": True, "not_measured": [],
+             "bundle": {"measured": True, "base_total": 700_000, "head_total": 840_000, "change": 140_000,
+                        "change_percent": 20.0, "added": [], "removed": [], "changed": []},
+             "env_vars": {"added": ["API_URL"], "removed": ["OLD_FLAG"]},
+             "routes": {"added": ["/reports"], "removed": ["/admin"],
+                        "guards_changed": [{"path": "/orders", "base": ["AuthGuard"], "head": ["AdminGuard"]}]},
+             "vulnerabilities": {"measured": True, "new": [
+                 {"package": "lodash", "severity": "high", "title": "Prototype Pollution", "range": "<4.17.21",
+                  "fix_available": True},
+                 {"package": "minimist", "severity": "moderate", "title": "via mkdirp", "range": "<1.2.6",
+                  "fix_available": False}]},
+             "deprecated": {"measured": True, "new": [
+                 {"rule": "deprecated/rxjs-to-promise", "file": "src/app/orders.ts", "line": 5, "message": "m"}]}}
+    return {**facts, **changes}
+
+
+def test_frontend_findings(store):
+    report = _clean()
+    report["frontend"] = _frontend()
+    gate = evaluate(_check(report), store=store, now=NOW)
+    found = {f["summary"]: f["effect"] for f in gate["findings"] if f["category"] == "frontend"}
+    needs = sorted(summary for summary, effect in found.items() if effect == "needs_acceptance")
+    assert needs == ["Environment variable API_URL is new: set it in the environment before releasing.",
+                     "Route /admin is removed.",
+                     "Route /orders changes its guards: AuthGuard -> AdminGuard.",
+                     "The bundle grows 140000 bytes (20.0%), from 700000 to 840000.",
+                     "lodash <4.17.21 is newly vulnerable (high): Prototype Pollution. A fix is available."]
+    assert sorted(summary for summary, effect in found.items() if effect == "advisory") == [
+        "Environment variable OLD_FLAG is no longer read.",
+        "Route /reports is added.",
+        "deprecated/rxjs-to-promise is newly used in src/app/orders.ts.",
+        "minimist <1.2.6 is newly vulnerable (moderate): via mkdirp."]
+    assert "blocks" not in found.values()                                     # front-end findings never block
+    assert (gate["outcome"], _status(gate)["frontend"]) == ("conditional", "failed")
+
+    small = _clean()
+    small["frontend"] = _frontend(bundle={**_frontend()["bundle"], "change": 2_000, "change_percent": 0.3},
+                                  env_vars={"added": [], "removed": []},
+                                  routes={"added": [], "removed": [], "guards_changed": []},
+                                  vulnerabilities={"measured": True, "new": []})
+    gate = evaluate(_check(small), store=store, now=NOW)
+    assert (gate["outcome"], _status(gate)["frontend"]) == ("pass", "passed")
+
+    unmeasured = _clean()
+    unmeasured["frontend"] = _frontend(not_measured=["bundle: candidate"], bundle={"measured": False},
+                                       env_vars={"added": [], "removed": []},
+                                       routes={"added": [], "removed": [], "guards_changed": []},
+                                       vulnerabilities={"measured": True, "new": []})
+    gate = evaluate(_check(unmeasured), store=store, now=NOW)
+    row = next(c for c in gate["checks"] if c["name"] == "frontend")
+    assert (row["status"], gate["outcome"]) == ("unavailable", "pass") and "bundle: candidate" in row["reason"]
+    none = _clean()
+    none["frontend"] = {"available": False, "reason": "The project has no Angular, React, Vue or Svelte application."}
+    row = next(c for c in evaluate(_check(none), store=store, now=NOW)["checks"] if c["name"] == "frontend")
+    assert row["status"] == "skipped" and "no Angular" in row["reason"]
+    first = evaluate(_check(report), store=store, now=NOW)["findings"]
+    again = evaluate(_check(report), store=store, now=NOW)["findings"]
+    assert [f["acceptance_key"] for f in first] == [f["acceptance_key"] for f in again]      # stable keys

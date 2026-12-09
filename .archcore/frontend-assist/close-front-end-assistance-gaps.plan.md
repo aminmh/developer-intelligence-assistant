@@ -208,26 +208,26 @@ Expanded 2026-12-08 at commit 588a40a, after Phase 3 was proven. It covers PRD r
 
 Expanded 2026-12-09 at commit 5eb9743, after Phase 4 was proven. It covers PRD requirements 10–11 through the front-end release checks spec.
 
-25. [ ] T25 Detect deprecated Angular, React, Vue and RxJS API use in front-end source
+25. [x] T25 Detect deprecated Angular, React, Vue and RxJS API use in front-end source
 
    - files: @api/Python-Service/app/code_quality/frontend_checks.py @api/Python-Service/app/tests/test_frontend_checks.py
    - covers: frontend-release-checks#1
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_checks.py -k deprecated_apis` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_checks.py -k deprecated_apis` @ 15d28f2
 
-26. [ ] T26 Compute front-end release facts between base and candidate commits
+26. [x] T26 Compute front-end release facts between base and candidate commits
 
-   - files: @api/Python-Service/app/regression/frontend_release.py @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/tests/test_frontend_release.py
+   - files: @api/Python-Service/app/regression/frontend_release.py @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/code_quality/frontend_reports.py @api/Python-Service/app/tests/test_frontend_release.py
    - covers: frontend-release-checks#2-8
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_release.py -k release_facts` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_release.py -k release_facts` @ 6d9b5ae
 
-27. [ ] T27 Add the front-end release facts to the regression check report
+27. [x] T27 Add the front-end release facts to the regression check report
 
-   - files: @api/Python-Service/app/regression/service.py @api/Python-Service/app/tests/test_frontend_release.py
+   - files: @api/Python-Service/app/regression/service.py @api/Python-Service/app/tests/test_frontend_release.py @api/Python-Service/app/tests/test_regression_check.py
    - covers: frontend-release-checks#9, frontend-release-checks#F1-F2
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_release.py -k regression_report_has_frontend` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_release.py -k regression_report_has_frontend` @ 7f1c274
 
 28. [ ] T28 Turn front-end release facts into release gate findings with their effects
 

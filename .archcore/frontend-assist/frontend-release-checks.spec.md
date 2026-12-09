@@ -33,7 +33,7 @@ Not covered: making front-end facts block a release. The gate blocks only on the
 8. WHEN release facts are computed, the service MUST report deprecated API findings the candidate has and the base lacks.
 9. WHEN a regression check finishes, the service MUST store the release facts in its report under `frontend`.
 10. WHEN the gate reads a report with `frontend` facts, it MUST turn each fact into a finding with the effect the Surface table assigns.
-11. WHEN the gate answers, it MUST include a `frontend` check row: `pass`, `attention`, or `unavailable` with the missing reports named.
+11. WHEN the gate answers, it MUST include a `frontend` check row: `passed`, `failed`, `skipped`, or `unavailable` naming missing reports.
 12. WHEN the gate panel or `get_release_gate` shows findings, it MUST show front-end findings with their category and effect.
 
 ## Constraints & Invariants
