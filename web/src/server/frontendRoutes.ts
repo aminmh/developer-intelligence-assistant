@@ -45,6 +45,42 @@ export function registerFrontendRoutes(app: Express, deps: FrontendDependencies)
   app.get('/api/projects/:projectId/screens', screens);
   app.get('/api/projects/:projectId/screens/:traceId', screens);
 
+  // The changes that set up Live screen views: one diff per repository, as JSON or as a .patch download. The back end's
+  // part is shown only to someone who can open that project; candidates to choose from likewise.
+  app.get('/api/projects/:projectId/screens-setup/patch', async (req, res) => {
+    const user = deps.getUser(res);
+    if (!user?.sub) return res.status(401).json({ detail: 'Sign in to set up screen views.' });
+    const projectId = req.params.projectId;
+    if (!PROJECT_ID.test(projectId)) return res.status(400).json({ detail: 'Invalid project identity.' });
+    if (!deps.canAccessProject(user, projectId)) return res.status(403).json({ detail: 'Project access denied.' });
+    const backend = typeof req.query.backend === 'string' ? req.query.backend : '';
+    if (backend && !PROJECT_ID.test(backend)) return res.status(400).json({ detail: 'Invalid back-end project.' });
+    const repo = req.query.repo === 'backend' ? 'backend' : 'frontend';
+    try {
+      const upstream = await fetch(`${deps.apiUrl}/frontend/projects/${encodeURIComponent(projectId)}/live-setup${backend ? `?backend=${encodeURIComponent(backend)}` : ''}`, {
+        headers: { 'X-Internal-Secret': deps.internalSecret }, signal: AbortSignal.timeout(60_000) });
+      const body: any = await upstream.json().catch(() => ({ detail: 'The setup service returned an invalid response.' }));
+      if (!upstream.ok) {
+        if (Array.isArray(body?.candidates)) body.candidates = body.candidates.filter((id: unknown) => typeof id === 'string' && deps.canAccessProject(user, id));
+        return res.status(upstream.status).json(body);
+      }
+      const backendId = body?.backend?.project_id;
+      if (typeof backendId === 'string' && backendId !== projectId && !deps.canAccessProject(user, backendId)) {
+        body.projects = (body.projects || []).filter((project: any) => project.role !== 'backend');
+        body.commands = []; body.env = null; body.notes = [];
+        body.backend = { project_id: backendId, how_found: body.backend.how_found };
+        body.backend_hidden = true;
+      }
+      if (req.query.format !== 'patch') return res.json(body);
+      const project = (body.projects || []).find((item: any) => item.role === repo);
+      if (!project?.diff) return res.status(404).json({ detail: repo === 'backend' ? 'There is no back-end patch for you to download.' : 'The front end needs no changes.' });
+      res.set('Content-Disposition', `attachment; filename="${project.project_id}-live-setup.patch"`);
+      return res.type('text/x-diff').send(project.diff);
+    } catch {
+      return res.status(502).json({ detail: 'The setup changes are unavailable. Retry the request.' });
+    }
+  });
+
   // What the browser snippet has sent for a project, so the Live tab can say which setup step is missing. Back ends that
   // send views naming no front end are listed only when the user can open them.
   app.get('/api/projects/:projectId/screens-setup', async (req, res) => {
