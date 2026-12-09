@@ -107,6 +107,7 @@ const openLive = () => { section.value = 'live'; liveDetail.value = null; void l
 const liveScreens = computed(() => (live.value?.screens || []).filter((screen) => matches(search.value, screen.route)));
 const liveViews = computed(() => (live.value?.views || []).filter((view) => view.route === liveRoute.value));
 const liveComponent = computed(() => componentForScreen(map.value, liveRoute.value));
+const scopeProjects = computed(() => scope.projects.value.map((item) => item.project_id));
 const liveInertia = computed(() => Boolean(map.value?.apps?.find((item) => item.root === map.value?.app_root)?.inertia));
 const openView = async (traceId: string) => {
   liveDetail.value = null;
@@ -242,7 +243,7 @@ const ownersOf = (callId: number) => (map.value?.components || [])
                 </button>
                 <template v-if="!live.views.length">
                   <p class="kb-note">No screen views in the last {{ live.window_hours }} hours.</p>
-                  <LiveSetup :project-id="projectId" :framework="map?.framework" :inertia="liveInertia" :status="liveSetup" @refresh="loadLive" />
+                  <LiveSetup :project-id="projectId" :framework="map?.framework" :inertia="liveInertia" :status="liveSetup" :projects="scopeProjects" @refresh="loadLive" />
                 </template>
                 <template v-else>
                   <LiveSetup compact :project-id="projectId" :framework="map?.framework" :inertia="liveInertia" :status="liveSetup" />
