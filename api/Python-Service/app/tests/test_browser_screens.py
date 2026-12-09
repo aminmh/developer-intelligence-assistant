@@ -43,7 +43,10 @@ def test_views_join_children_and_requests_and_summarise_screens():
     assert (orders["route"], orders["views"], orders["lcp_p75_ms"], orders["errors"], orders["requests_per_view"]) == ("Orders", 2, 2100.0, 2, 1.5)
     assert cart["lcp_p75_ms"] is None
     # Every query is scoped to the project and to eligible spans; IDs in SQL are the validated ones only.
-    assert all(project == "shop" and "ProjectId = {project_id:String} AND Eligible" in sql for sql, project in runtime.queries)
+    assert all(project == "shop" for _sql, project in runtime.queries)
+    assert all("(ProjectId = {project_id:String} OR SpanAttributes['browser.frontend.project_id'] = {project_id:String}) "
+               "AND Eligible" in sql for sql, _project in runtime.queries[:2])
+    assert "ProjectId IN ('shop') AND Eligible" in runtime.queries[2][0]
     assert f"'{A}', '{B}'" in runtime.queries[1][0] and "bad" not in runtime.queries[1][0]
     assert "SpanKind = 'Server'" in runtime.queries[2][0] and "indexer.browser.trace_id" in runtime.queries[2][0]
 
@@ -95,3 +98,30 @@ def test_fcp_and_ttfb():
                                                      "fcp_ms": 600, "ttfb_ms": 120}], []]))
     assert (one["view"]["fcp_ms"], one["view"]["ttfb_ms"]) == (600, 120)
 
+
+
+def test_views_of_a_front_end_project_come_from_the_back_end_that_relays_them():
+    """A front end indexed as its own project: its views carry ProjectId of the back end that relayed them and
+    browser.frontend.project_id of the front end. They are found under the front end, with their back-end project,
+    and their requests are read from that back end."""
+    runtime = Runtime([
+        [page(A, "/orders/:id", 900, backend_project_id="shop-api", frontend_project_id="shop-web")],
+        [], [{"view": A, "requests": 2, "request_ms": 40.0, "failed": 0}],
+    ])
+    result = screen_views("shop-web", runtime=runtime)
+    assert result["views"][0]["backend_project_id"] == "shop-api" and result["views"][0]["requests"] == 2
+    page_sql, child_sql, request_sql = (sql for sql, _project in runtime.queries)
+    for sql in (page_sql, child_sql):
+        assert "SpanAttributes['browser.frontend.project_id'] = {project_id:String}" in sql
+    assert "ProjectId IN ('shop-api')" in request_sql and "{project_id:String}" not in request_sql
+
+    one = Runtime([
+        [{"name": "browser.page", "span_id": "1" * 16, "route": "/orders/:id", "backend_project_id": "shop-api"}],
+        [{"trace_id": B, "method": "GET", "route": "/api/orders/{id}", "status_code": 200, "duration_ms": 30.0}],
+    ])
+    detail = screen_view("shop-web", A, runtime=one)
+    assert detail["view"]["backend_project_id"] == "shop-api" and len(detail["requests"]) == 1
+    assert "ProjectId = 'shop-api'" in one.queries[1][0]
+    # A back-end project ID that is not a valid identity never reaches SQL.
+    bad = Runtime([[page(A, "/x", 1, backend_project_id="x'; DROP")], [], []])
+    assert screen_views("shop-web", runtime=bad)["views"][0]["requests"] == 0 and len(bad.queries) == 2

@@ -11,6 +11,12 @@ views rely on) and carries the view's IDs in `indexer.browser.trace_id` and
 Views are read for a project across its revisions, because a screen view is
 stamped with the back-end revision that relayed it, not with the revision the
 user happens to have selected.
+
+A view is stamped with the project of the back end that relayed it (`ProjectId`).
+A front end indexed as a project of its own is named in `browser.frontend.project_id`
+(`INDEXER_OTEL_BROWSER_PROJECT_ID` on the back end), so a project's views are those
+it relayed or those naming it, and their requests are read from the relaying back
+end. Spec: @.archcore/frontend-assist/live-screens-for-front-end-projects.spec.md.
 """
 
 from __future__ import annotations
@@ -23,6 +29,9 @@ MAX_REQUESTS = 200
 _TRACE_ID = re.compile(r"^[0-9a-f]{32}$")
 _SPAN_ID = re.compile(r"^[0-9a-f]{16}$")
 _PROJECT = "ProjectId = {project_id:String} AND Eligible"
+# Screen views of a project: relayed by it, or naming it as their front end.
+_VIEWS = "(ProjectId = {project_id:String} OR SpanAttributes['browser.frontend.project_id'] = {project_id:String}) AND Eligible"
+_PROJECT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 
 
 def _unavailable(reason: str, **extra: Any) -> dict[str, Any]:
@@ -66,8 +75,8 @@ def screen_views(project_id: str, *, runtime: Any = None) -> dict[str, Any]:
             "toFloat64OrNull(SpanAttributes['browser.vital.cls']) AS cls, "
             "toInt32OrNull(SpanAttributes['browser.vital.fcp_ms']) AS fcp_ms, "
             "toInt32OrNull(SpanAttributes['browser.vital.ttfb_ms']) AS ttfb_ms, "
-            "SpanAttributes['browser.frontend.project_id'] AS frontend_project_id "
-            f"FROM {table} WHERE {_PROJECT}{window} AND SpanName = 'browser.page' "
+            "SpanAttributes['browser.frontend.project_id'] AS frontend_project_id, ProjectId AS backend_project_id "
+            f"FROM {table} WHERE {_VIEWS}{window} AND SpanName = 'browser.page' "
             f"ORDER BY Timestamp DESC LIMIT {MAX_VIEWS}", project_id, "")
         views = [row for row in rows if _TRACE_ID.match(str(row.get("trace_id", ""))) and _SPAN_ID.match(str(row.get("span_id", "")))]
         children: dict[str, dict[str, int]] = {}
@@ -77,14 +86,17 @@ def screen_views(project_id: str, *, runtime: Any = None) -> dict[str, Any]:
             for row in runtime.rows(
                     "SELECT TraceId AS trace_id, countIf(SpanName = 'browser.error') AS errors, "
                     "countIf(SpanName = 'browser.interaction') AS slow_interactions "
-                    f"FROM {table} WHERE {_PROJECT}{window} AND SpanName IN ('browser.error', 'browser.interaction') "
+                    f"FROM {table} WHERE {_VIEWS}{window} AND SpanName IN ('browser.error', 'browser.interaction') "
                     f"AND TraceId IN ({traces}) GROUP BY TraceId", project_id, ""):
                 children[row["trace_id"]] = {"errors": int(row["errors"]), "slow_interactions": int(row["slow_interactions"])}
-            for row in runtime.rows(
+            # Requests are server spans of the back ends that relayed the views; IDs are checked before they reach SQL.
+            backends = sorted({backend for backend in (str(row.get("backend_project_id") or project_id) for row in views)
+                               if _PROJECT_ID.match(backend)})
+            for row in [] if not backends else runtime.rows(
                     "SELECT SpanAttributes['indexer.browser.trace_id'] AS view, count() AS requests, "
                     "sum(toFloat64(Duration)) / 1000000 AS request_ms, "
                     "countIf(toInt32OrNull(SpanAttributes['http.response.status_code']) >= 400) AS failed "
-                    f"FROM {table} WHERE {_PROJECT}{window} AND SpanKind = 'Server' "
+                    f"FROM {table} WHERE ProjectId IN ({_quoted(backends)}) AND Eligible{window} AND SpanKind = 'Server' "
                     f"AND SpanAttributes['indexer.browser.trace_id'] IN ({traces}) GROUP BY view", project_id, ""):
                 requests[row["view"]] = row
     except Exception:  # noqa: BLE001 — network, auth, and query errors all mean "not available now"
@@ -99,6 +111,7 @@ def screen_views(project_id: str, *, runtime: Any = None) -> dict[str, Any]:
             "duration_ms": row.get("duration_ms"), "lcp_ms": row.get("lcp_ms"), "inp_ms": row.get("inp_ms"),
             "cls": row.get("cls"), "fcp_ms": row.get("fcp_ms"), "ttfb_ms": row.get("ttfb_ms"),
             "frontend_project_id": row.get("frontend_project_id") or None,
+            "backend_project_id": str(row.get("backend_project_id") or project_id),
             **(children.get(row["trace_id"]) or {"errors": 0, "slow_interactions": 0}),
             "requests": int(linked.get("requests") or 0), "failed_requests": int(linked.get("failed") or 0),
             "request_ms": round(float(linked.get("request_ms") or 0), 1),
@@ -142,29 +155,32 @@ def screen_view(project_id: str, trace_id: str, *, runtime: Any = None) -> dict[
             "toInt32OrNull(SpanAttributes['browser.vital.inp_ms']) AS inp_ms, "
             "toFloat64OrNull(SpanAttributes['browser.vital.cls']) AS cls, "
             "toInt32OrNull(SpanAttributes['browser.vital.fcp_ms']) AS fcp_ms, "
-            "toInt32OrNull(SpanAttributes['browser.vital.ttfb_ms']) AS ttfb_ms, SpanAttributes['error.type'] AS error_type "
-            f"FROM {table} WHERE {_PROJECT}{window} AND TraceId = '{trace_id}' "
+            "toInt32OrNull(SpanAttributes['browser.vital.ttfb_ms']) AS ttfb_ms, SpanAttributes['error.type'] AS error_type, "
+            "ProjectId AS backend_project_id "
+            f"FROM {table} WHERE {_VIEWS}{window} AND TraceId = '{trace_id}' "
             "AND SpanName IN ('browser.page', 'browser.error', 'browser.interaction') ORDER BY Timestamp LIMIT 100",
             project_id, "")
-        requests = runtime.rows(
+        page = next((span for span in spans if span.get("name") == "browser.page"), None)
+        if page is None:
+            return _unavailable("This screen view was not found. It may be older than the runtime window.")
+        backend = str(page.get("backend_project_id") or project_id)
+        requests = [] if not _PROJECT_ID.match(backend) else runtime.rows(
             "SELECT TraceId AS trace_id, Timestamp AS timestamp, RevisionId AS revision_id, "
             "upper(SpanAttributes['http.request.method']) AS method, HttpRoute AS route, "
             "toInt32OrNull(SpanAttributes['http.response.status_code']) AS status_code, "
             "toFloat64(Duration) / 1000000 AS duration_ms, StatusCode AS span_status "
-            f"FROM {table} WHERE {_PROJECT}{window} AND SpanKind = 'Server' "
+            f"FROM {table} WHERE ProjectId = '{backend}' AND Eligible{window} AND SpanKind = 'Server' "
             f"AND SpanAttributes['indexer.browser.trace_id'] = '{trace_id}' ORDER BY Timestamp LIMIT {MAX_REQUESTS}",
             project_id, "")
     except Exception:  # noqa: BLE001
         return _unavailable("The screen view could not be read. Check the Runtime page and retry.")
-    page = next((span for span in spans if span.get("name") == "browser.page"), None)
-    if page is None:
-        return _unavailable("This screen view was not found. It may be older than the runtime window.")
     return {
         "available": True, "reason": None,
         "view": {"trace_id": trace_id, "span_id": page.get("span_id"), "timestamp": page.get("timestamp"),
                  "revision_id": page.get("revision_id") or None, "route": str(page.get("route") or "(unknown)"),
                  "duration_ms": page.get("duration_ms"), "lcp_ms": page.get("lcp_ms"), "inp_ms": page.get("inp_ms"),
-                 "cls": page.get("cls"), "fcp_ms": page.get("fcp_ms"), "ttfb_ms": page.get("ttfb_ms")},
+                 "cls": page.get("cls"), "fcp_ms": page.get("fcp_ms"), "ttfb_ms": page.get("ttfb_ms"),
+                 "backend_project_id": backend},
         "errors": [{"timestamp": span.get("timestamp"), "error_type": str(span.get("error_type") or "Error")}
                    for span in spans if span.get("name") == "browser.error"],
         "slow_interactions": [{"timestamp": span.get("timestamp"), "duration_ms": span.get("duration_ms")}
