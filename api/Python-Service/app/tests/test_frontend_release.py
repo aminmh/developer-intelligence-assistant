@@ -85,3 +85,63 @@ def test_release_facts(tmp_path):
     assert unmeasured["not_measured"] == ["bundle: base", "bundle: candidate", "npm-audit: base", "deprecated: base",
                                           "deprecated: candidate"]
     assert unmeasured["bundle"] == {"measured": False} and unmeasured["vulnerabilities"] == {"measured": False}
+
+
+def test_regression_report_has_frontend(tmp_path):
+    from regression import service
+    from regression.store import RegressionStore
+
+    rows = {"rev_a": {"state": "ready", "revision_id": "rev_a", "commit_sha": "a" * 40},
+            "rev_b": {"state": "ready", "revision_id": "rev_b", "commit_sha": "b" * 40}}
+
+    class Registry:
+        def get_by_revision_id(self, _project, revision_id):
+            return dict(rows[revision_id]) if revision_id in rows else None
+
+    class Revision:
+        definitions: dict = {}
+
+        @staticmethod
+        def archive_loader():
+            return b""
+
+    impact = {"revision_id": "rev_b", "base_revision_id": "rev_a", "coverage": "complete", "coverage_reasons": [],
+              "truncated": False, "limit_reached": None, "unresolved": [], "runtime": {"observed": False},
+              "changed": [], "impacted": [], "routes": [], "tests": []}
+
+    def run(frontend):
+        store = RegressionStore(tmp_path / f"r{len(list(tmp_path.iterdir()))}.sqlite")
+        check = store.create("web", "rev_a", "rev_b", created_by="u1")
+        return service.run_static("web", check["check_id"], store=store, registry=Registry(), impact=lambda *_: impact,
+                                  contracts=None, revisions=lambda *_: Revision(), reviewer=lambda *_: {"reviewed": 0},
+                                  evidence=lambda *_: ({}, {}), upgrades=lambda *_: [],
+                                  drafted=lambda *_a, **_k: {"state": "skipped", "reason": "not under test"},
+                                  structure=lambda *_a, **_k: {"state": "done", "boundary_findings": [], "rules": [],
+                                                               "module_edges": {"added": [], "removed": [], "counts": {}}},
+                                  frontend=frontend)
+
+    seen = []
+    facts = {"available": True, "env_vars": {"added": ["API_URL"], "removed": []}, "not_measured": []}
+    done = run(lambda project, base, candidate: seen.append((project, base["commit_sha"], candidate["commit_sha"])) or facts)
+    assert done["state"] == "done" and done["report"]["frontend"] == facts
+    assert seen == [("web", "a" * 40, "b" * 40)]
+
+    def broken(*_):
+        raise RuntimeError("tree-sitter crashed")
+    survived = run(broken)
+    assert survived["state"] == "done"
+    assert survived["report"]["frontend"] == {"available": False, "reason": "The front-end facts could not be computed."}
+
+    # The default step: a missing map or a project without a front end says why.
+    from projects.frontend.service import UiMapUnavailable
+
+    def missing(*_):
+        raise UiMapUnavailable("The project has no indexed revision yet.")
+    assert service.frontend_facts("web", rows["rev_a"], rows["rev_b"], ui_map_loader=missing) == {
+        "available": False, "reason": "The project has no indexed revision yet."}
+    assert service.frontend_facts("web", rows["rev_a"], rows["rev_b"], ui_map_loader=lambda *_: {"framework": None})[
+        "reason"] == "The project has no Angular, React, Vue or Svelte application."
+    empty = {"framework": "vue", "routes": [], "env_vars": []}
+    computed = service.frontend_facts("web", rows["rev_a"], rows["rev_b"], ui_map_loader=lambda *_: empty,
+                                      checks_loader=lambda *_: {"findings": []}, reports_loader=lambda *_: {})
+    assert computed["available"] and "bundle: base" in computed["not_measured"]
