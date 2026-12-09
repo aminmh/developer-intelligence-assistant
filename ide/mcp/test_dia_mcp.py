@@ -145,6 +145,19 @@ class Stub:
                     "findings": [{"severity": "error", "code": "unknown_operation", "message": f"m{i}", "operation": None,
                                   "location": {"file": "src/api.ts", "line": i}, "evidence": {"x": 1}} for i in range(25)],
                     "notes": []}, 200
+        if path == f"{shop}/live-setup":
+            if not query.get("backend"):
+                return {"detail": "Name the back end that serves this front end: one of shop-api.", "candidates": ["shop-api"]}, 409
+            return {"frontend": "shop", "backend": {"project_id": "shop-api", "how_found": "named", "kind": "laravel"},
+                    "projects": [{"role": "frontend", "project_id": "shop", "commit_sha": "a" * 40, "framework": "vue",
+                                  "files": ["src/router/index.ts", "src/router/indexr-screens.ts", "index.html"],
+                                  "diff": "diff --git a/index.html b/index.html\n"},
+                                 {"role": "backend", "project_id": "shop-api", "commit_sha": "b" * 40, "framework": "laravel",
+                                  "files": [".env.example", "composer.json"], "diff": "diff --git a/composer.json b/composer.json\n"}],
+                    "commands": ["composer update aminmh/developer-assistant-otel-laravel", "php artisan config:clear"],
+                    "env": {"file": ".env", "lines": ["INDEXER_OTEL_BROWSER=true", "INDEXER_OTEL_BROWSER_PROJECT_ID=shop"]},
+                    "manual": ["Set the /_indexer target in vite.config.ts to the back end's local address."],
+                    "notes": ["The relay uses the back end's runtime telemetry settings."]}, 200
         if path == f"{shop}/components/impact":
             return {"source": "ui_map", "component": {"id": "b#OrderRow", "name": "OrderRow", "file": "src/OrderRow.vue"},
                     "screens": ["/"], "requests": [{"request": "GET /api/orders/{id}", "file": "src/api.ts", "line": 4}],
@@ -213,7 +226,7 @@ class McpServerTest(unittest.TestCase):
         names = [t["name"] for t in dia_mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
                                                    lambda: self.client)["result"]["tools"]]
         self.assertEqual(names, ["validate_changes", "get_impact", "submit_test_results", "get_verification",
-                                 "get_quality_report", "get_release_gate", "get_component_impact",
+                                 "get_quality_report", "get_release_gate", "setup_live_screens", "get_component_impact",
                                  "find_existing_implementation", "get_ui_map",
                                  "get_component", "list_api_operations", "get_api_operation", "check_api_contract",
                                  "get_api_consumers", "generate_api_client"])
@@ -401,6 +414,31 @@ class ComponentImpactTest(unittest.TestCase):
         self.assertEqual((impact["screens"], impact["operations"][0]["operation"]), (["/"], "GET /orders/{id}"))
         self.assertIn("cached UI map", impact["note"])
         self.assertTrue(self.call("get_component_impact", {"project": "shop", "component": ""})["isError"])
+
+
+class SetupLiveScreensTest(unittest.TestCase):
+    setUp, call, data = McpServerTest.setUp, McpServerTest.call, McpServerTest.data
+
+    def test_setup_gives_the_agent_diffs_commands_env_lines_and_the_check(self):
+        setup = self.data("setup_live_screens", {"backend": "shop-api"})
+        self.assertEqual(self.stub.requests[-1]["query"], {"backend": "shop-api"})
+        repositories = [(step["repository"], step["role"]) for step in setup["apply"]]
+        self.assertEqual(repositories, [("shop", "frontend"), ("shop-api", "backend")])
+        self.assertIn("git apply --3way", setup["apply"][0]["how"])
+        self.assertIn("a" * 7, setup["apply"][0]["how"])                              # the commit it was built against
+        self.assertTrue(setup["apply"][1]["diff"].startswith("diff --git a/composer.json"))
+        self.assertEqual(setup["apply"][1]["then_run"], ["composer update aminmh/developer-assistant-otel-laravel",
+                                                         "php artisan config:clear"])
+        self.assertEqual(setup["env"]["file"], ".env")
+        self.assertIn("never commit", setup["env"]["how"])
+        self.assertIn("get_live_screens_status", setup["next"])
+        self.assertEqual(setup["manual"], ["Set the /_indexer target in vite.config.ts to the back end's local address."])
+
+    def test_without_a_back_end_the_agent_is_told_which_to_name(self):
+        result = self.call("setup_live_screens", {"project": "shop"})
+        self.assertTrue(result["isError"])
+        self.assertIn("one of shop-api", result["content"][0]["text"])
+        self.assertIn("backend", result["content"][0]["text"])
 
 
 class ExistingImplementationTest(unittest.TestCase):

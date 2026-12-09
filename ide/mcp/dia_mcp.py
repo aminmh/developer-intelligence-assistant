@@ -169,6 +169,42 @@ def _field_reads_of(calls: list[dict[str, Any]], component: dict[str, Any]) -> d
     return shaped
 
 
+MAX_DIFF_CHARS = 200_000
+
+
+def shape_live_setup(changes: dict[str, Any]) -> dict[str, Any]:
+    """The setup changes as steps an agent follows in the developer's checkouts (spec live-screens-setup-patch, 12)."""
+    steps = []
+    for item in changes.get("projects") or []:
+        diff = str(item.get("diff") or "")
+        if not diff:
+            continue
+        commit = str(item.get("commit_sha") or "")[:7]
+        file = f"{item.get('project_id')}-live-setup.patch"
+        steps.append({
+            "repository": item.get("project_id"), "role": item.get("role"), "files": item.get("files") or [],
+            "how": (f"In the {item.get('project_id')} checkout, save 'diff' as {file} and run `git apply --3way {file}`. "
+                    f"It was built against commit {commit}; --3way merges it onto newer work. If this checkout is not in "
+                    "your workspace, give the user the diff and the command for it."),
+            "diff": diff[:MAX_DIFF_CHARS], **({"diff_truncated": True} if len(diff) > MAX_DIFF_CHARS else {}),
+            "then_run": list(changes.get("commands") or []) if item.get("role") == "backend" else [],
+        })
+    env = changes.get("env") or None
+    backend = changes.get("backend") or {}
+    return {
+        "backend": {key: backend.get(key) for key in ("project_id", "how_found", "kind")},
+        **({"backend_hidden": True} if changes.get("backend_hidden") else {}),
+        "apply": steps,
+        **({"env": {"file": env.get("file"), "lines": env.get("lines") or [],
+                    "how": (f"Add these lines to {env.get('file')} in the {backend.get('project_id')} checkout, creating it if "
+                            "needed. It holds local settings: never commit it.")}} if env else {}),
+        "manual": list(changes.get("manual") or []),
+        "notes": list(changes.get("notes") or []),
+        "next": ("Restart the back end and the dev server, ask the user to open a few pages of the app, then call "
+                 "get_live_screens_status until it reports views."),
+    }
+
+
 def component_detail(ui_map: dict[str, Any], component: dict[str, Any]) -> dict[str, Any]:
     """Everything the UI map knows about one component: where it renders, what it uses, who uses it, what it calls."""
     by_id = {item["id"]: item for item in ui_map.get("components") or []}
@@ -343,6 +379,16 @@ def _knowledge(name: str, args: dict[str, Any], client: Client, project: str) ->
                                 "Ask the user to run one in Developer Assistant.") from exc
             raise
         return {"project": project, **shape_quality_report(report)}
+    if name == "setup_live_screens":
+        backend = str(args.get("backend") or "").strip()
+        try:
+            changes = client.request("GET", f"{base_path}/live-setup" + _query(backend=backend or None), timeout=120)
+        except ToolError as exc:
+            if "409" in str(exc) and not backend:
+                raise ToolError(f"{exc} Call setup_live_screens again with 'backend' set to the project of the back end "
+                                "that serves this front end (ask the user if you are unsure).") from exc
+            raise
+        return {"project": project, **shape_live_setup(changes)}
     if name == "get_component_impact":
         component = str(args.get("component") or "").strip()
         if not component:
@@ -566,6 +612,14 @@ KNOWLEDGE_TOOLS: list[dict[str, Any]] = [
          "project": PROJECT, "environment": {"type": "string", "description": "Such as production or staging."},
          "candidate": {"type": "string", "description": "A full commit SHA."},
          "branch": {"type": "string", "description": "A branch name, instead of 'candidate'."}}}},
+    {"name": "setup_live_screens",
+     "description": ("Set up Live screen views for a front end: the changes for the front end and the back end that relays "
+                     "its views, built by Developer Assistant from their indexed code, as diffs to apply with git, the "
+                     "commands to run, and the local .env lines. Apply them in the developer's checkouts, then confirm with "
+                     "get_live_screens_status. Call it with the front-end project."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
+         "project": PROJECT, "backend": {"type": "string", "description": (
+             "The project of the back end that serves this front end. Needed when no API contract names it.")}}}},
     {"name": "get_component_impact",
      "description": ("What changing one front-end component reaches: the screens that render it (through the components "
                      "that embed it, or the routes it wraps as a layout), the requests it makes, and the API operations "
