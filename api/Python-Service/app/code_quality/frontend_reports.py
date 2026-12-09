@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-KINDS = ("eslint", "tsc", "axe", "npm-audit", "npm-outdated", "bundle")
+KINDS = ("eslint", "tsc", "axe", "npm-audit", "npm-outdated", "bundle", "coverage")
 MAX_ROWS = 20_000
 _SOURCE_DIRS = {"src", "app", "lib", "libs", "apps", "packages", "components", "pages", "resources", "js"}
 _TSC_LINE = re.compile(r"^(?P<file>[^\s(][^(:]*?)(?:\((?P<l1>\d+),\d+\)|:(?P<l2>\d+):\d+)\s*[:-]\s*error\s+(?P<rule>TS\d+):\s*(?P<message>.+)$")
@@ -136,8 +136,72 @@ def _bundle(report: Any) -> list[dict[str, Any]]:
     return rows
 
 
+def _coverage_rows(lines: dict[str, list[int]]) -> list[dict[str, Any]]:
+    names = _relative(list(lines))
+    merged: dict[str, list[int]] = {}
+    for path, (total, covered) in lines.items():
+        row = merged.setdefault(names[path], [0, 0])
+        row[0] += total
+        row[1] += min(covered, total) if total else covered
+    return [{"file": file, "lines_total": total, "lines_covered": covered} for file, (total, covered) in merged.items()]
+
+
+def _lcov(text: str) -> list[dict[str, Any]]:
+    lines: dict[str, list[int]] = {}
+    current: str | None = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("SF:"):
+            current = line[3:]
+            lines.setdefault(current, [0, 0])
+        elif current and line.startswith(("LF:", "LH:")):
+            lines[current][0 if line.startswith("LF:") else 1] = int(line[3:] or 0)
+        elif line == "end_of_record":
+            current = None
+    if not lines:
+        raise ValueError("An lcov report must list source files (SF: lines).")
+    return _coverage_rows(lines)
+
+
+def _cobertura(text: str) -> list[dict[str, Any]]:
+    import xml.etree.ElementTree as ElementTree
+    if re.search(r"<!(DOCTYPE|ENTITY)", text[:4096], re.IGNORECASE):
+        raise ValueError("A Cobertura report must not declare a DOCTYPE or entities.")
+    try:
+        root = ElementTree.fromstring(text)
+    except ElementTree.ParseError as exc:
+        raise ValueError("A Cobertura report must be well-formed XML.") from exc
+    if root.tag != "coverage":
+        raise ValueError("A Cobertura report's root element must be <coverage>.")
+    lines: dict[str, list[int]] = {}
+    for item in root.iter("class"):
+        file = item.get("filename")
+        if not file:
+            continue
+        row = lines.setdefault(file, [0, 0])
+        for line in item.iter("line"):
+            row[0] += 1
+            row[1] += 1 if int(line.get("hits") or 0) > 0 else 0
+    return _coverage_rows(lines)
+
+
+def _coverage(report: Any) -> list[dict[str, Any]]:
+    """lcov text, Istanbul `coverage-summary.json`, or Cobertura XML -> {file, lines_total, lines_covered}."""
+    if isinstance(report, dict):
+        lines = {path: [int(item["lines"]["total"]), int(item["lines"]["covered"])] for path, item in report.items()
+                 if path != "total" and isinstance(item, dict) and isinstance(item.get("lines"), dict)}
+        if not lines:
+            raise ValueError("An Istanbul summary must map files to {lines: {total, covered}}.")
+        return _coverage_rows(lines)
+    if not isinstance(report, str):
+        raise ValueError("A coverage report must be lcov text, Istanbul coverage-summary.json, or Cobertura XML.")
+    if report.lstrip().startswith("<"):
+        return _cobertura(report)
+    return _lcov(report)
+
+
 _PARSERS = {"eslint": _eslint, "tsc": _tsc, "axe": _axe, "npm-audit": _npm_audit, "npm-outdated": _npm_outdated,
-            "bundle": _bundle}
+            "bundle": _bundle, "coverage": _coverage}
 
 
 def parse_report(kind: str, report: Any) -> list[dict[str, Any]]:

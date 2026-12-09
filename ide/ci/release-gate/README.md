@@ -78,6 +78,7 @@ Developer Assistant never runs ESLint, `tsc`, axe or npm for a project. Your pip
 | `npm-audit-report` | `DIA_AUDIT_REPORT` | `npm audit --json` |
 | `npm-outdated-report` | `DIA_OUTDATED_REPORT` | `npm outdated --json` |
 | `bundle-stats` | `DIA_BUNDLE_STATS` | webpack `stats.json`, or `{"assets": [{"name", "size"}]}` |
+| `coverage-report` | `DIA_COVERAGE_REPORT` | `lcov.info`, Istanbul `coverage-summary.json`, or Cobertura XML |
 
 With `mode: upload-reports` the step only uploads. A file that does not exist is skipped; a report that is not valid JSON or cannot be uploaded is reported and never fails the job. Reports are kept as normalized rows, not as the uploaded files.
 

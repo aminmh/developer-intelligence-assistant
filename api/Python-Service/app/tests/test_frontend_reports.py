@@ -152,3 +152,41 @@ def test_bundle_growth(tmp_path):
                                  {"name": "vendor.js", "base": 500_000, "head": 490_000, "change": -10_000}]
     missing = bundle_growth("shop", base, "d" * 40, store=store)
     assert missing["head"] == {"commit": "d" * 40, "measured": False} and "change" not in missing
+
+
+LCOV = """TN:
+SF:/ci/build/web/src/components/OrderRow.vue
+DA:1,1
+LF:40
+LH:30
+end_of_record
+SF:/ci/build/web/src/api/orders.ts
+LF:10
+LH:10
+end_of_record
+"""
+ISTANBUL = {"total": {"lines": {"total": 50, "covered": 40, "pct": 80}},
+            "/ci/build/web/src/components/OrderRow.vue": {"lines": {"total": 40, "covered": 30, "pct": 75}},
+            "/ci/build/web/src/api/orders.ts": {"lines": {"total": 10, "covered": 10, "pct": 100}}}
+COBERTURA = """<?xml version="1.0" ?>
+<coverage lines-valid="50" lines-covered="40"><sources><source>/ci/build/web</source></sources>
+<packages><package name="components"><classes>
+<class filename="src/components/OrderRow.vue"><lines><line number="1" hits="1"/><line number="2" hits="0"/>
+<line number="3" hits="4"/><line number="4" hits="0"/></lines></class>
+</classes></package></packages></coverage>
+"""
+
+
+def test_coverage_reports():
+    """frontend-tests-and-vitals clause 3 and F1: lcov, Istanbul summary and Cobertura give lines per source file."""
+    from code_quality.frontend_reports import parse_report
+    expected = [{"file": "src/api/orders.ts", "lines_total": 10, "lines_covered": 10},
+                {"file": "src/components/OrderRow.vue", "lines_total": 40, "lines_covered": 30}]
+    assert sorted(parse_report("coverage", LCOV), key=lambda r: r["file"]) == expected
+    assert sorted(parse_report("coverage", ISTANBUL), key=lambda r: r["file"]) == expected   # "total" is left out
+    assert parse_report("coverage", COBERTURA) == [{"file": "src/components/OrderRow.vue", "lines_total": 4,
+                                                    "lines_covered": 2}]
+    for bad in ("not a coverage report", {"lines": 3}, "<coverage><broken", 7,
+                '<!DOCTYPE x [<!ENTITY a "b">]><coverage/>'):
+        with pytest.raises(ValueError, match="^coverage: "):
+            parse_report("coverage", bad)

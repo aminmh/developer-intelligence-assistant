@@ -54,6 +54,10 @@ inputs:
     description: Path to `npm outdated --json` output
     required: false
     default: ""
+  coverage-report:
+    description: Path to lcov.info, Istanbul coverage-summary.json, or Cobertura XML
+    required: false
+    default: ""
   bundle-stats:
     description: Path to webpack stats.json, or {"assets":[{"name","size"}]}
     required: false
@@ -91,3 +95,4 @@ runs:
         DIA_AUDIT_REPORT: ${{ inputs.npm-audit-report }}
         DIA_OUTDATED_REPORT: ${{ inputs.npm-outdated-report }}
         DIA_BUNDLE_STATS: ${{ inputs.bundle-stats }}
+        DIA_COVERAGE_REPORT: ${{ inputs.coverage-report }}

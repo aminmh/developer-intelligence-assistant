@@ -76,7 +76,7 @@ export const MAX_STREAM_PROJECTS = 20;
 export const MAX_DRAFT_BYTES = 2 * 1024 * 1024;
 export const MAX_JUNIT_BYTES = 5 * 1024 * 1024;
 export const MAX_TOOL_REPORT_BYTES = 20 * 1024 * 1024;
-const TOOL_REPORT_KINDS = new Set(['eslint', 'tsc', 'axe', 'npm-audit', 'npm-outdated', 'bundle']);
+const TOOL_REPORT_KINDS = new Set(['eslint', 'tsc', 'axe', 'npm-audit', 'npm-outdated', 'bundle', 'coverage']);
 
 /** A git remote URL → GitHub `owner/name`, the form project Git sources are stored in; null otherwise. */
 export function githubRepository(remote: string): string | null {

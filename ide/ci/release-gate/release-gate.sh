@@ -73,7 +73,8 @@ fi
 upload_reports() {
   local pair kind path payload
   for pair in "eslint:${DIA_ESLINT_REPORT:-}" "tsc:${DIA_TSC_REPORT:-}" "axe:${DIA_AXE_REPORT:-}" \
-              "npm-audit:${DIA_AUDIT_REPORT:-}" "npm-outdated:${DIA_OUTDATED_REPORT:-}" "bundle:${DIA_BUNDLE_STATS:-}"; do
+              "npm-audit:${DIA_AUDIT_REPORT:-}" "npm-outdated:${DIA_OUTDATED_REPORT:-}" "bundle:${DIA_BUNDLE_STATS:-}" \
+              "coverage:${DIA_COVERAGE_REPORT:-}"; do
     kind="${pair%%:*}"; path="${pair#*:}"
     [ -n "$path" ] || continue
     if [ ! -f "$path" ]; then
@@ -81,7 +82,8 @@ upload_reports() {
       continue
     fi
     payload="$(mktemp)"
-    if [ "$kind" = tsc ]; then
+    # tsc prints text; coverage is Istanbul JSON, or lcov / Cobertura text sent as one string.
+    if [ "$kind" = tsc ] || { [ "$kind" = coverage ] && ! jq -e . "$path" >/dev/null 2>&1; }; then
       jq -Rsc --arg c "$candidate" --arg k "$kind" '{commit: $c, kind: $k, report: .}' "$path" > "$payload"
     elif ! jq -c --arg c "$candidate" --arg k "$kind" '{commit: $c, kind: $k, report: .}' "$path" > "$payload" 2>/dev/null; then
       echo "tool reports: $path is not valid JSON for the $kind report; skipped." >&2

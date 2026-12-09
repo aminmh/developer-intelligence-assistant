@@ -247,6 +247,19 @@ class ToolReportUploadTest(ReleaseGateStepTest):
         self.assertIn("missing-stats.json", done.stdout + done.stderr)            # named as skipped
         self.assertFalse(self.stub.gate_requests())                               # upload-reports reads no gate
 
+    def test_coverage_goes_as_json_or_as_text(self):
+        for name, content, expected in (("coverage-summary.json", json.dumps({"src/a.ts": {"lines": {"total": 2, "covered": 1}}}),
+                                         {"src/a.ts": {"lines": {"total": 2, "covered": 1}}}),
+                                        ("lcov.info", "SF:src/a.ts\nLF:2\nLH:1\nend_of_record\n",
+                                         "SF:src/a.ts\nLF:2\nLH:1\nend_of_record\n")):
+            self.stub.requests.clear()
+            folder = Path(tempfile.mkdtemp())
+            (folder / name).write_text(content)
+            done = self.run_step(DIA_PROJECT="web", CANDIDATE_SHA=SHA, DIA_MODE="upload-reports",
+                                 DIA_COVERAGE_REPORT=str(folder / name))
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertEqual([(r["body"]["kind"], r["body"]["report"]) for r in self.uploads()], [("coverage", expected)])
+
     def test_the_gate_mode_uploads_first_then_reads_the_gate(self):
         folder = Path(tempfile.mkdtemp())
         (folder / "audit.json").write_text(json.dumps({"vulnerabilities": {}}))
