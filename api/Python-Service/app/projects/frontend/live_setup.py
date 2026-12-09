@@ -117,9 +117,254 @@ def _default_source_for(project_id: str) -> tuple[dict[str, Any], Path]:
 
 # ── front end ────────────────────────────────────────────────────────────────
 
-def _frontend_changes(tree: _Tree, frontend: str, backend: str | None, out: dict[str, Any]) -> str | None:
-    """Plan the front end's edits; returns its framework. Filled in per framework."""
+_SKIP_DIRS = {"node_modules", ".git", "dist", "build", "coverage", ".angular", ".nx", "tmp", "e2e", "cypress", "vendor"}
+_BOOTSTRAP = re.compile(r"\b(bootstrapModule|bootstrapApplication)\s*\(")
+SNIPPET_TAG = f'<script src="{RELAY}/script" defer></script>'
+PROXY_TARGET = "http://localhost:8000"
+SCREENS_FILE = "indexr-screens.ts"
+
+ANGULAR_SCREENS = """// Names each screen for Developer Assistant's Live tab by its route template (orders/:id), never by its address.
+// Added by the Live screens setup; the browser snippet loaded in index.html reports the screen views.
+import { Injector } from '@angular/core';
+import { ActivatedRouteSnapshot, NavigationEnd, Router } from '@angular/router';
+import { filter } from 'rxjs';
+
+export function nameScreens(injector: Injector): void {
+  const router = injector.get(Router);
+  const name = () => {
+    const parts: string[] = [];
+    for (let route: ActivatedRouteSnapshot | null = router.routerState.snapshot.root; route; route = route.firstChild) {
+      if (route.routeConfig?.path) parts.push(route.routeConfig.path);
+    }
+    (window as any).indexrBrowser?.setRoute('/' + parts.join('/'));
+  };
+  if (router.navigated) name();                   // the first navigation can finish before the app boots
+  router.events.pipe(filter((event) => event instanceof NavigationEnd)).subscribe(name);
+}
+"""
+
+
+def _package_dependencies(tree: _Tree, path: str = "package.json") -> dict[str, str]:
+    try:
+        data = json.loads(tree.read(path) or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {**(data.get("devDependencies") or {}), **(data.get("dependencies") or {})}
+
+
+def _files_named(tree: _Tree, name: str) -> list[str]:
+    import os
+
+    found: list[str] = []
+    for directory, dirs, files in os.walk(tree.root):
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not d.endswith("-e2e"))
+        if name in files:
+            found.append((Path(directory) / name).relative_to(tree.root).as_posix())
+    return sorted(found)
+
+
+def _closing_paren(text: str, opening: int) -> int | None:
+    """The index of the parenthesis closing the one at ``opening``, skipping strings."""
+    depth, quote, index = 0, "", opening
+    while index < len(text):
+        char = text[index]
+        if quote:
+            if char == "\\":
+                index += 1
+            elif char == quote:
+                quote = ""
+        elif char in "'\"`":
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
     return None
+
+
+def _insert_line_before(text: str, marker: str, line: str, extra_indent: str = "  ") -> str | None:
+    """``line`` on its own line before the line holding ``marker``, indented one level deeper than it."""
+    at = text.find(marker)
+    if at < 0:
+        return None
+    start = text.rfind("\n", 0, at) + 1
+    indent = re.match(r"[ \t]*", text[start:at]).group(0)
+    return text[:start] + indent + extra_indent + line + "\n" + text[start:]
+
+
+def _json_with_key(text: str, key: str, value: Any) -> str | None:
+    """``text`` (a JSON object) with ``key`` added as its first member, keeping the rest of the file as written."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    if not data:
+        return json.dumps({key: value}, indent=2) + "\n"
+    return _insert_after_brace(text, text.index("{"), f"{json.dumps(key)}: {json.dumps(value)},")
+
+
+def _serve_config(tree: _Tree, app_dir: str, src_dir: str) -> tuple[str, dict[str, Any]] | None:
+    """(config file, serve target) for an Angular app: Nx project.json beside the app, else its angular.json project."""
+    candidates = [f"{app_dir}/project.json" if app_dir else "project.json", "angular.json"]
+    for path in candidates:
+        text = tree.current(path)
+        if text is None:
+            continue
+        try:
+            data = json.loads(text)
+        except ValueError:
+            continue
+        if path.endswith("project.json"):
+            serve = ((data.get("targets") or {}).get("serve")) if isinstance(data, dict) else None
+            if isinstance(serve, dict):
+                return path, serve
+        else:
+            for project in (data.get("projects") or {}).values() if isinstance(data, dict) else ():
+                if isinstance(project, dict) and (project.get("sourceRoot") == src_dir or project.get("root", None) == app_dir):
+                    serve = (project.get("architect") or project.get("targets") or {}).get("serve")
+                    if isinstance(serve, dict):
+                        return path, serve
+    return None
+
+
+def _add_proxy_config(text: str, proxy_path: str) -> str | None:
+    """The serve target's options gain "proxyConfig", edited in place in project.json or angular.json."""
+    serve = text.find('"serve"')
+    if serve < 0:
+        return None
+    block = text.find("{", serve)
+    end = _closing_brace(text, block)
+    if end is None:
+        return None
+    options = text.find('"options"', block, end)
+    entry = f'"proxyConfig": {json.dumps(proxy_path)}'
+    if options >= 0:
+        brace = text.find("{", options, end)
+        empty = re.match(r"\s*}", text[brace + 1:])
+        if empty:
+            return text[:brace + 1] + entry + text[brace + 1:]
+        return _insert_after_brace(text, brace, entry + ",")
+    return _insert_after_brace(text, block, f'"options": {{ {entry} }},')
+
+
+def _closing_brace(text: str, opening: int) -> int | None:
+    depth, quote, index = 0, False, opening
+    while index < len(text):
+        char = text[index]
+        if quote:
+            if char == "\\":
+                index += 1
+            elif char == '"':
+                quote = False
+        elif char == '"':
+            quote = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return index
+        index += 1
+    return None
+
+
+def _insert_after_brace(text: str, brace: int, entry: str) -> str:
+    """``entry`` as the first member after the ``{`` at ``brace``, indented like the member that follows."""
+    following = re.match(r"\s*", text[brace + 1:]).group(0)
+    if "\n" in following:
+        indent = following.rsplit("\n", 1)[-1]
+        return text[:brace + 1] + "\n" + indent + entry + text[brace + 1:]
+    return text[:brace + 1] + " " + entry + " " + text[brace + 1:].lstrip()
+
+
+def _angular_changes(tree: _Tree, out: dict[str, Any]) -> None:
+    proxies: list[str] = []
+    for main in _files_named(tree, "main.ts"):
+        text = tree.current(main) or ""
+        call = _BOOTSTRAP.search(text)
+        if call is None:
+            continue
+        src_dir = main.rsplit("/", 1)[0] if "/" in main else ""
+        app_dir = src_dir.rsplit("/", 1)[0] if src_dir.endswith("src") and "/" in src_dir else ("" if src_dir == "src" else src_dir)
+        in_app = (tree.root / src_dir / "app").is_dir()
+        screens = f"{src_dir}/app/{SCREENS_FILE}" if in_app else f"{src_dir}/{SCREENS_FILE}"
+        module = "./app/indexr-screens" if in_app else "./indexr-screens"
+
+        # 1. The screen-names file, and one hook on the bootstrap call that loads it once the app has booted.
+        if tree.current(screens) is None:
+            tree.write(screens, ANGULAR_SCREENS)
+        if "indexr-screens" not in text:
+            close = _closing_paren(text, call.end() - 1)
+            if close is None:
+                out["manual"].append(f"In {main}, call nameScreens(ref.injector) from {screens} once the app has booted.")
+            else:
+                hook = f".then((ref) => import('{module}').then((screens) => screens.nameScreens(ref.injector)))"
+                tree.write(main, text[:close + 1] + hook + text[close + 1:])
+
+        # 2. The snippet, before the app's own scripts.
+        page = f"{src_dir}/index.html"
+        html = tree.current(page)
+        if html is None:
+            out["manual"].append(f"Add {SNIPPET_TAG} to the <head> of the page that loads {main} ({page} was not found).")
+        elif f"{RELAY}/script" not in html:
+            changed = _insert_line_before(html, "</head>", SNIPPET_TAG)
+            if changed is None:
+                out["manual"].append(f"Add {SNIPPET_TAG} to the <head> of {page}.")
+            else:
+                tree.write(page, changed)
+
+        # 3. The dev server sends /_indexer to the back end, so the page and the relay share one origin.
+        serve = _serve_config(tree, app_dir, src_dir)
+        if serve is None:
+            out["manual"].append(f"Route {RELAY.rsplit('/', 1)[0]} to the back end in the dev server that serves {main}.")
+            continue
+        config, target = serve
+        proxy = ((target.get("options") or {}).get("proxyConfig")) if isinstance(target.get("options"), dict) else None
+        if proxy is None:
+            proxy = f"{app_dir}/proxy.conf.json" if app_dir else "proxy.conf.json"
+            changed = _add_proxy_config(tree.current(config) or "", proxy)
+            if changed is None:
+                out["manual"].append(f"Set the serve target's proxyConfig to {proxy} in {config}.")
+                continue
+            tree.write(config, changed)
+        if not str(proxy).endswith(".json"):
+            out["manual"].append(f"Route /_indexer to the back end in {proxy}.")
+            continue
+        current = tree.current(proxy)
+        entry = {"target": PROXY_TARGET, "secure": False}
+        if current is None:
+            tree.write(proxy, json.dumps({"/_indexer": entry}, indent=2) + "\n")
+            proxies.append(proxy)
+        elif "/_indexer" not in current:
+            changed = _json_with_key(current, "/_indexer", entry)
+            if changed is None:
+                out["manual"].append(f"Route /_indexer to the back end in {proxy}.")
+            else:
+                tree.write(proxy, changed)
+                proxies.append(proxy)
+    if proxies:
+        out["manual"].append(f"Set the /_indexer target in {', '.join(proxies)} to the back end's local address "
+                             f"({PROXY_TARGET} is assumed).")
+
+
+def _frontend_changes(tree: _Tree, frontend: str, backend: str | None, out: dict[str, Any]) -> str | None:
+    """Plan the front end's edits; returns its framework."""
+    dependencies = _package_dependencies(tree)
+    if "@angular/core" in dependencies:
+        _angular_changes(tree, out)
+        return "angular"
+    framework = next((name for package, name in (("vue", "vue"), ("react", "react"), ("svelte", "svelte"))
+                      if package in dependencies), None)
+    out["manual"].append("Automatic front-end changes cover Angular for now. Follow the steps in the Live tab for "
+                         + (f"this {framework} front end." if framework else "this front end."))
+    return framework
 
 
 # ── back end ─────────────────────────────────────────────────────────────────
