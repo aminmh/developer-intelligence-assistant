@@ -130,7 +130,8 @@ def write_ui_graph(collection: str, ui_map: dict[str, Any], *, graph: Any = None
 
 
 def checks_for_revision(project_id: str, revision_id: str | None = None, *, registry: Any = None,
-                        source_resolver: Any = None, cache_dir: Path | None = None) -> dict[str, Any]:
+                        source_resolver: Any = None, cache_dir: Path | None = None,
+                        report_store: Any = None) -> dict[str, Any]:
     """Front-end static checks (accessibility, security, reliability, performance) for one revision, cached like the UI map."""
     from agent_tools.types import ToolCallRejected, ToolContext
     from code_quality.frontend_checks import CHECKS_VERSION, run_on_directory
@@ -162,7 +163,30 @@ def checks_for_revision(project_id: str, revision_id: str | None = None, *, regi
             temporary = cache.with_suffix(f".{os.getpid()}.tmp")
             temporary.write_text(json.dumps(result, separators=(",", ":")))
             os.replace(temporary, cache)
-    return {"project_id": project_id, "revision_id": revision["revision_id"], **result}
+    return {"project_id": project_id, "revision_id": revision["revision_id"],
+            **_with_uploads(result, project_id, revision.get("commit_sha"), report_store)}
+
+
+def _with_uploads(result: dict[str, Any], project_id: str, commit_sha: str | None, report_store: Any) -> dict[str, Any]:
+    """The cached source checks plus the findings of the tool reports CI uploaded for the revision's commit, read on
+    every request so a report uploaded after the checks were cached still shows."""
+    from code_quality.frontend_checks import AREAS, uploaded_findings
+
+    try:
+        if report_store is None:
+            from code_quality.frontend_reports import ToolReportStore
+            report_store = ToolReportStore()
+        reports = report_store.get(project_id, commit_sha) if commit_sha else {}
+    except Exception:  # noqa: BLE001 — the source checks stand on their own
+        reports = {}
+    findings, measured = uploaded_findings(reports)
+    merged = [*result.get("findings", []), *findings]
+    severity = {"ERROR": 0, "WARNING": 1, "INFO": 2}
+    merged.sort(key=lambda f: (AREAS.index(f["area"]), severity[f["severity"]], f["file"], f["line"]))
+    by_area = dict(result.get("by_area") or {})
+    for finding in findings:
+        by_area[finding["area"]] = by_area.get(finding["area"], 0) + 1
+    return {**result, "findings": merged, "by_area": by_area, "tool_reports": measured}
 
 
 # ── existing implementations ─────────────────────────────────────────────────

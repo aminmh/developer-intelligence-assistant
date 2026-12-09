@@ -418,3 +418,47 @@ def run_on_archive(archive_data: bytes, files: list[str]) -> dict[str, Any] | No
                 yield name, archive.read(member)
 
     return check_sources(sources())
+
+
+# ── findings from CI-uploaded tool reports (spec frontend-tool-reports) ──────
+
+TOOLS = ("eslint", "tsc", "axe", "npm-audit", "npm-outdated", "bundle")
+_ESLINT_ACCESSIBILITY = ("jsx-a11y/", "vuejs-accessibility/", "vue-a11y/", "@angular-eslint/template/accessibility")
+_ESLINT_SECURITY = ("security/", "no-eval", "no-implied-eval", "no-new-func", "no-script-url")
+_AXE_SEVERITY = {"critical": "ERROR", "serious": "ERROR", "moderate": "WARNING"}
+_AUDIT_SEVERITY = {"critical": "ERROR", "high": "ERROR", "moderate": "WARNING"}
+
+
+def uploaded_findings(reports: dict[str, dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """(findings, per-tool measured state) from the stored reports of one commit. A tool without a report reads
+    `measured: false`: it was not run, which is not the same as finding nothing."""
+    findings: list[dict[str, Any]] = []
+    for row in (reports.get("eslint") or {}).get("rows") or []:
+        rule = row["rule"]
+        area = "accessibility" if rule.startswith(_ESLINT_ACCESSIBILITY) else \
+            "security" if rule.startswith(_ESLINT_SECURITY) else "maintainability"
+        findings.append({"file": row["file"], "line": row["line"], "rule": rule, "area": area,
+                         "severity": "ERROR" if row["severity"] == 2 else "WARNING", "message": row["message"], "tool": "eslint"})
+    for row in (reports.get("tsc") or {}).get("rows") or []:
+        findings.append({"file": row["file"], "line": row["line"], "rule": row["rule"], "area": "reliability",
+                         "severity": "ERROR", "message": row["message"], "tool": "tsc"})
+    for row in (reports.get("axe") or {}).get("rows") or []:
+        where = row.get("url") or ""
+        findings.append({"file": where, "line": 0, "rule": row["rule"], "area": "accessibility",
+                         "severity": _AXE_SEVERITY.get(row["impact"], "INFO"),
+                         "message": f"{row['message']} ({row['count']} element(s), first: {row['target']})", "tool": "axe"})
+    for row in (reports.get("npm-audit") or {}).get("rows") or []:
+        fix = "; a fix is available" if row.get("fix_available") else ""
+        findings.append({"file": "package.json", "line": 0, "rule": f"npm-audit:{row['package']}", "area": "security",
+                         "severity": _AUDIT_SEVERITY.get(row["severity"], "INFO"),
+                         "message": f"{row['package']} {row['range']}: {row['title']}{fix}", "tool": "npm-audit"})
+    for row in (reports.get("npm-outdated") or {}).get("rows") or []:
+        if row.get("behind") in (None, "none"):
+            continue
+        findings.append({"file": "package.json", "line": 0, "rule": f"npm-outdated:{row['package']}", "area": "maintainability",
+                         "severity": "WARNING" if row["behind"] == "major" else "INFO",
+                         "message": f"{row['package']} {row['current']} -> {row['latest']} ({row['behind']} version behind)",
+                         "tool": "npm-outdated"})
+    measured = {tool: ({"measured": True, "uploaded_at": reports[tool]["uploaded_at"]} if tool in reports else {"measured": False})
+                for tool in TOOLS}
+    return findings, measured

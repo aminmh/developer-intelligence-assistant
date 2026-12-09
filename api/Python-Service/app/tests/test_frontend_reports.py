@@ -77,3 +77,52 @@ def test_parse_and_store(tmp_path, monkeypatch):
     assert client.post(url, json={"commit": "abc", "kind": "axe", "report": AXE}).status_code == 400
     assert TestClient(app).post(url, json={"commit": COMMIT, "kind": "axe", "report": AXE}).status_code == 401
     assert json.loads(json.dumps(ToolReportStore(tmp_path / "route.sqlite").get("shop", COMMIT)["axe"]["rows"]))[0]["rule"] == "color-contrast"
+
+
+class Registry:
+    def __init__(self, revision):
+        self.revision = revision
+
+    def latest_ready(self, _project_id):
+        return self.revision
+
+    def get_by_revision_id(self, _project_id, revision_id):
+        return self.revision if revision_id == self.revision["revision_id"] else None
+
+
+def test_checks_include_uploads(tmp_path):
+    from types import SimpleNamespace
+
+    from code_quality.frontend_reports import ToolReportStore, parse_report
+    from projects.frontend.service import checks_for_revision
+
+    source = tmp_path / "source"
+    (source / "src").mkdir(parents=True)
+    (source / "src/Card.vue").write_text("<template><p>card</p></template>\n")
+    revision = {"revision_id": "rev_" + "e" * 32, "state": "ready", "commit_sha": COMMIT, "source_archive_sha256": "f" * 64}
+    store = ToolReportStore(tmp_path / "reports.sqlite")
+    for kind, report in (("eslint", ESLINT), ("axe", AXE), ("npm-audit", AUDIT), ("npm-outdated", OUTDATED)):
+        store.put("shop", COMMIT, kind, parse_report(kind, report), "ci")
+    (tmp_path / "cache").mkdir()
+    options = {"registry": Registry(revision), "cache_dir": tmp_path / "cache", "report_store": store,
+               "source_resolver": lambda context: SimpleNamespace(path=source, archive_sha256="f" * 64)}
+    checks = checks_for_revision("shop", **options)
+    uploaded = {(f["tool"], f["rule"]): (f["area"], f["severity"], f["file"]) for f in checks["findings"] if f.get("tool")}
+    assert uploaded[("eslint", "jsx-a11y/alt-text")] == ("accessibility", "ERROR", "src/Card.vue")
+    assert uploaded[("eslint", "no-unused-vars")] == ("maintainability", "WARNING", "src/Card.vue")
+    assert uploaded[("eslint", "no-eval")] == ("security", "ERROR", "src/api/orders.ts")
+    assert uploaded[("axe", "color-contrast")][:2] == ("accessibility", "ERROR")
+    assert uploaded[("axe", "region")][:2] == ("accessibility", "WARNING")
+    assert uploaded[("npm-audit", "npm-audit:lodash")] == ("security", "ERROR", "package.json")
+    assert uploaded[("npm-audit", "npm-audit:minimist")][:2] == ("security", "WARNING")
+    assert uploaded[("npm-outdated", "npm-outdated:vue")][:2] == ("maintainability", "WARNING")
+    assert uploaded[("npm-outdated", "npm-outdated:axios")][:2] == ("maintainability", "INFO")
+    assert checks["tool_reports"]["eslint"]["measured"] and checks["tool_reports"]["eslint"]["uploaded_at"]
+    assert checks["tool_reports"]["tsc"] == {"measured": False} and checks["tool_reports"]["bundle"] == {"measured": False}
+    assert checks["by_area"]["security"] >= 3 and checks["by_area"]["accessibility"] >= 3
+
+    # An upload after the checks were cached still shows: uploads are read on every request.
+    store.put("shop", COMMIT, "tsc", parse_report("tsc", TSC), "ci")
+    again = checks_for_revision("shop", **options)
+    assert again["tool_reports"]["tsc"]["measured"]
+    assert any(f.get("tool") == "tsc" and f["area"] == "reliability" and f["severity"] == "ERROR" for f in again["findings"])
