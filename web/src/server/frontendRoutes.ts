@@ -27,13 +27,45 @@ export function registerFrontendRoutes(app: Express, deps: FrontendDependencies)
     try {
       const upstream = await fetch(`${deps.apiUrl}/telemetry/runtime/projects/${encodeURIComponent(projectId)}/screens${traceId ? `/${traceId}` : ''}`, {
         headers: { 'X-Internal-Secret': deps.internalSecret }, signal: AbortSignal.timeout(20_000) });
-      return res.status(upstream.status).json(await upstream.json().catch(() => ({ detail: 'The runtime service returned an invalid response.' })));
+      const body = await upstream.json().catch(() => ({ detail: 'The runtime service returned an invalid response.' }));
+      return res.status(upstream.status).json(traceId ? withVisibleRequests(body, projectId, user) : body);
     } catch {
       return res.status(502).json({ detail: 'Screen views are unavailable. Retry the request.' });
     }
   };
+  /** A view relayed by another project (a front end with its own project) lists that back end's requests: their routes
+   * and timings are shown only to someone who can open that back end; others see how many there were. */
+  const withVisibleRequests = (body: any, projectId: string, user: User) => {
+    const backend = body?.view?.backend_project_id;
+    if (typeof backend !== 'string' || backend === projectId || deps.canAccessProject(user, backend)) return body;
+    const requests = Array.isArray(body.requests) ? body.requests : [];
+    return { ...body, requests: [], requests_hidden: requests.length,
+      requests_hidden_reason: 'These requests were served by a back-end project you cannot open. Ask its owner for access to see them.' };
+  };
   app.get('/api/projects/:projectId/screens', screens);
   app.get('/api/projects/:projectId/screens/:traceId', screens);
+
+  // What the browser snippet has sent for a project, so the Live tab can say which setup step is missing. Back ends that
+  // send views naming no front end are listed only when the user can open them.
+  app.get('/api/projects/:projectId/screens-setup', async (req, res) => {
+    const user = deps.getUser(res);
+    if (!user?.sub) return res.status(401).json({ detail: 'Sign in to view screen views.' });
+    const projectId = req.params.projectId;
+    if (!PROJECT_ID.test(projectId)) return res.status(400).json({ detail: 'Invalid project identity.' });
+    if (!deps.canAccessProject(user, projectId)) return res.status(403).json({ detail: 'Project access denied.' });
+    try {
+      const upstream = await fetch(`${deps.apiUrl}/telemetry/runtime/projects/${encodeURIComponent(projectId)}/screens-setup`, {
+        headers: { 'X-Internal-Secret': deps.internalSecret }, signal: AbortSignal.timeout(20_000) });
+      const body: any = await upstream.json().catch(() => ({ detail: 'The runtime service returned an invalid response.' }));
+      if (Array.isArray(body?.untagged)) {
+        body.untagged = body.untagged.filter((row: any) => typeof row?.backend_project_id === 'string'
+          && deps.canAccessProject(user, row.backend_project_id));
+      }
+      return res.status(upstream.status).json(body);
+    } catch {
+      return res.status(502).json({ detail: 'The setup status is unavailable. Retry the request.' });
+    }
+  });
 
   app.get('/api/projects/:projectId/frontend-checks', async (req, res) => {
     const user = deps.getUser(res);

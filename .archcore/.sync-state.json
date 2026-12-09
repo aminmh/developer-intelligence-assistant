@@ -1121,6 +1121,11 @@
       "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
       "target": "frontend-assist/frontend-tests-and-vitals.spec.md",
       "type": "implements"
+    },
+    {
+      "source": "frontend-assist/live-screens-for-front-end-projects.spec.md",
+      "target": "frontend-assist/browser-telemetry-through-a-same-origin-relay.rfc.md",
+      "type": "extends"
     }
   ]
 }

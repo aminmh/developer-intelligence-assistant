@@ -407,6 +407,18 @@ def runtime_screen_views(project_id: str, request: Request) -> dict:
     return screen_views(project_id)
 
 
+@runtime_router.get("/projects/{project_id}/screens-setup")
+def runtime_screen_setup(project_id: str, request: Request) -> dict:
+    """What the browser snippet has sent for a project, so the Live tab can say which setup step is missing."""
+    authorize_internal(request)
+    from telemetry.browser import screen_setup
+    try:
+        validate_project_id(project_id)
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid project identity") from exc
+    return screen_setup(project_id)
+
+
 @runtime_router.get("/projects/{project_id}/screens/{trace_id}")
 def runtime_screen_view(project_id: str, trace_id: str, request: Request) -> dict:
     authorize_internal(request)
