@@ -162,51 +162,86 @@ Expanded 2026-12-08 at commit 2da4549, after Phase 2 was proven. It covers PRD r
 
 Expanded 2026-12-08 at commit 588a40a, after Phase 3 was proven. It covers PRD requirements 7–9 under the CI-upload decision, through the front-end tool reports spec.
 
-19. [ ] T19 Accept CI uploads of ESLint, `tsc`, axe, `npm audit`, `npm outdated` and bundle-stats reports per commit
+19. [x] T19 Accept CI uploads of ESLint, `tsc`, axe, `npm audit`, `npm outdated` and bundle-stats reports per commit
 
    - files: @web/src/server/ideRoutes.ts @web/tests/ideToolReportRoutes.test.ts
    - covers: frontend-tool-reports#1, frontend-tool-reports#F2, frontend-tool-reports#F4
    - done when: `cd web && npx tsx --test tests/ideToolReportRoutes.test.ts` passes
-   - proof: —
+   - proof: `cd web && npx tsx --test tests/ideToolReportRoutes.test.ts` @ dd325cf
 
-20. [ ] T20 Parse each report kind and store it beside the revision of its commit
+20. [x] T20 Parse each report kind and store it beside the revision of its commit
 
    - files: @api/Python-Service/app/code_quality/frontend_reports.py @api/Python-Service/app/code_quality/http.py @api/Python-Service/app/tests/test_frontend_reports.py
    - covers: frontend-tool-reports#2-3, frontend-tool-reports#8, frontend-tool-reports#F1
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k parse_and_store` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k parse_and_store` @ a48e5b3
 
-21. [ ] T21 Add uploaded lint, type, accessibility and dependency findings to the front-end checks
+21. [x] T21 Add uploaded lint, type, accessibility and dependency findings to the front-end checks
 
    - files: @api/Python-Service/app/code_quality/frontend_checks.py @api/Python-Service/app/projects/frontend/service.py @api/Python-Service/app/tests/test_frontend_reports.py
    - covers: frontend-tool-reports#4-6
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k checks_include_uploads` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k checks_include_uploads` @ 8d5f246
 
-22. [ ] T22 Measure front-end module coupling: fan-in, fan-out and import cycles from the UI map
+22. [x] T22 Measure front-end module coupling: fan-in, fan-out and import cycles from the UI map
 
    - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/tests/test_frontend_ui_map.py
    - covers: frontend-tool-reports#7
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k module_coupling` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k module_coupling` @ 11eceb0
 
-23. [ ] T23 Report bundle size per chunk and its growth between two revisions
+23. [x] T23 Report bundle size per chunk and its growth between two revisions
 
    - files: @api/Python-Service/app/code_quality/frontend_reports.py @api/Python-Service/app/tests/test_frontend_reports.py
    - covers: frontend-tool-reports#9-10, frontend-tool-reports#F3
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k bundle_growth` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k bundle_growth` @ 52df587
 
-24. [ ] T24 Add the report upload step to the release-gate GitHub Action and GitLab template
+24. [x] T24 Add the report upload step to the release-gate GitHub Action and GitLab template
 
    - files: @ide/ci/release-gate/action.yml @ide/ci/release-gate/gitlab-ci.yml @ide/ci/release-gate/release-gate.sh @ide/ci/release-gate/test_release_gate_step.py @ide/ci/release-gate/README.md
    - covers: frontend-tool-reports#11
    - done when: `cd ide/ci/release-gate && python3 -m unittest test_release_gate_step.ToolReportUploadTest` passes
-   - proof: —
+   - proof: `cd ide/ci/release-gate && python3 -m unittest test_release_gate_step.ToolReportUploadTest` @ 5eb9743
 
 ### Phase 5: Upgrades and the release gate
 
-Covers: close-front-end-assistance-gaps requirements 10–11 (deprecated API use; front-end release-gate checks); expand when Phase 4 is proven.
+Expanded 2026-12-09 at commit 5eb9743, after Phase 4 was proven. It covers PRD requirements 10–11. Write the Phase 5 spec (deprecated API detection, front-end release facts, their gate findings and effects) before T25 starts, then fill in each task's `covers` line from it.
+
+25. [ ] T25 Detect deprecated Angular, React, Vue and RxJS API use in front-end source
+
+   - files: @api/Python-Service/app/code_quality/frontend_checks.py @api/Python-Service/app/tests/test_frontend_checks.py
+   - covers: none
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_checks.py -k deprecated_apis` passes
+   - proof: —
+
+26. [ ] T26 Compute front-end release facts between base and candidate commits
+
+   - files: @api/Python-Service/app/regression/frontend_release.py @api/Python-Service/app/tests/test_frontend_release.py
+   - covers: none
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_release.py -k release_facts` passes
+   - proof: —
+
+27. [ ] T27 Add the front-end release facts to the regression check report
+
+   - files: @api/Python-Service/app/regression/service.py @api/Python-Service/app/tests/test_frontend_release.py
+   - covers: none
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_release.py -k regression_report_has_frontend` passes
+   - proof: —
+
+28. [ ] T28 Turn front-end release facts into release gate findings with their effects
+
+   - files: @api/Python-Service/app/release/gate.py @api/Python-Service/app/tests/test_release_gate.py
+   - covers: none
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_release_gate.py -k frontend_findings` passes
+   - proof: —
+
+29. [ ] T29 Show front-end gate findings and deprecated APIs in the gate panel and MCP
+
+   - files: @web/src/components/release/ReleaseGate.vue @web/src/utils/releaseGate.ts @ide/mcp/dia_mcp.py @ide/mcp/test_dia_mcp.py
+   - covers: none
+   - done when: `cd ide/mcp && python3 -m unittest test_dia_mcp.FrontendGateTest` passes
+   - proof: —
 
 ### Phase 6: Tests and browser performance
 
