@@ -106,9 +106,12 @@ export const findingsByFile = (checks: FrontendChecks, area: CheckArea, needle =
 export interface ScreenView {
   trace_id: string; timestamp: string; route: string; duration_ms: number | null; lcp_ms: number | null; inp_ms: number | null;
   cls: number | null; errors: number; slow_interactions: number; requests: number; failed_requests: number; request_ms: number;
+  /** First Contentful Paint and Time to First Byte; absent before the snippet reported them. */
+  fcp_ms?: number | null; ttfb_ms?: number | null;
 }
 export interface ScreenSummary {
   route: string; views: number; lcp_p75_ms: number | null; inp_p75_ms: number | null; cls_p75: number | null;
+  fcp_p75_ms?: number | null; ttfb_p75_ms?: number | null;
   errors: number; slow_interactions: number; requests_per_view: number;
 }
 export interface ScreenViews { available: boolean; reason: string | null; window_hours?: number; views: ScreenView[]; screens: ScreenSummary[] }
@@ -119,10 +122,10 @@ export interface ScreenViewDetail {
   requests?: Array<{ trace_id: string; method: string; route: string; status_code: number | null; duration_ms: number | null; failed: boolean }>;
 }
 
-/** Google's published thresholds: good, needs improvement, poor. */
-export const vitalTone = (metric: 'lcp' | 'inp' | 'cls', value: number | null | undefined): 'ok' | 'warn' | 'bad' | 'dim' => {
+/** Google's published thresholds (web.dev): good up to the first value, poor above the second. */
+export const vitalTone = (metric: 'lcp' | 'inp' | 'cls' | 'fcp' | 'ttfb', value: number | null | undefined): 'ok' | 'warn' | 'bad' | 'dim' => {
   if (value === null || value === undefined) return 'dim';
-  const [good, poor] = { lcp: [2500, 4000], inp: [200, 500], cls: [0.1, 0.25] }[metric];
+  const [good, poor] = { lcp: [2500, 4000], inp: [200, 500], cls: [0.1, 0.25], fcp: [1800, 3000], ttfb: [800, 1800] }[metric];
   return value <= good ? 'ok' : value <= poor ? 'warn' : 'bad';
 };
 
@@ -137,3 +140,8 @@ export const componentForScreen = (map: UiMap | null, route: string): UiComponen
   const suffix = `/${route.replace(/^\/+/, '')}.`;
   return map.components.find((component) => `/${component.file}`.toLowerCase().includes(`/pages${suffix}`.toLowerCase())) || null;
 };
+
+/** One screen's summary line: views, then LCP, FCP and TTFB at the 75th percentile, then errors when there are any. */
+export const screenLine = (screen: ScreenSummary): string =>
+  `${screen.views} view${screen.views === 1 ? '' : 's'} · LCP ${milliseconds(screen.lcp_p75_ms)} · FCP ${milliseconds(screen.fcp_p75_ms)}`
+  + ` · TTFB ${milliseconds(screen.ttfb_p75_ms)}${screen.errors ? ` · ${screen.errors} error${screen.errors === 1 ? '' : 's'}` : ''}`;

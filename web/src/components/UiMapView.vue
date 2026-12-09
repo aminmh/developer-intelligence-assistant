@@ -9,7 +9,7 @@ import { makeRequest } from '../ui/makeRequest';
 import { useProjectScope } from '../composables/useProjectScope';
 import { toastMessage } from '../composables/useToasts';
 import {
-  CHECK_AREAS, componentForScreen, findingsByFile, frameworkLabel, matches, milliseconds, requestsOf, routesOf, storeKindLabel, usedBy, vitalTone,
+  CHECK_AREAS, componentForScreen, findingsByFile, frameworkLabel, matches, milliseconds, requestsOf, routesOf, screenLine, storeKindLabel, usedBy, vitalTone,
   type CheckArea, type FrontendChecks, type ScreenViewDetail, type ScreenViews, type UiComponent, type UiMap,
 } from '../utils/uiMap';
 
@@ -230,7 +230,7 @@ const ownersOf = (callId: number) => (map.value?.components || [])
               <template v-else-if="live">
                 <button v-for="screen in liveScreens" :key="screen.route" type="button" class="um-row" :aria-current="liveRoute === screen.route ? 'true' : undefined" @click="liveRoute = screen.route; liveDetail = null">
                   <span class="um-path">{{ screen.route }}</span>
-                  <span class="um-sub">{{ screen.views }} view{{ screen.views === 1 ? '' : 's' }} · LCP {{ milliseconds(screen.lcp_p75_ms) }}<template v-if="screen.errors"> · {{ screen.errors }} error{{ screen.errors === 1 ? '' : 's' }}</template></span>
+                  <span class="um-sub">{{ screenLine(screen) }}</span>
                 </button>
                 <p v-if="!live.views.length" class="kb-note">No screen views in the last {{ live.window_hours }} hours. They appear once the browser snippet is installed in the application and its pages are used.</p>
                 <button v-else type="button" class="kb-btn" :disabled="liveLoading" @click="loadLive"><LoaderCircle v-if="liveLoading" class="kb-spin" aria-hidden="true" />Refresh</button>
@@ -255,13 +255,15 @@ const ownersOf = (callId: number) => (map.value?.components || [])
               <p v-if="liveComponent" class="kb-project-meta">Built in <button type="button" class="um-chip" @click="select(liveComponent.id); section = 'components'">{{ liveComponent.name }}</button> {{ liveComponent.file }}</p>
               <p class="kb-note">Timings are reported by users' browsers. A view is sampled, so counts are a share of real traffic.</p>
               <table v-if="liveViews.length" class="um-table">
-                <thead><tr><th scope="col">Time</th><th scope="col">LCP</th><th scope="col">INP</th><th scope="col">CLS</th><th scope="col">Requests</th><th scope="col">Errors</th></tr></thead>
+                <thead><tr><th scope="col">Time</th><th scope="col">LCP</th><th scope="col">INP</th><th scope="col">CLS</th><th scope="col">FCP</th><th scope="col">TTFB</th><th scope="col">Requests</th><th scope="col">Errors</th></tr></thead>
                 <tbody>
                   <tr v-for="view in liveViews" :key="view.trace_id" class="um-view" :aria-current="liveDetail?.view?.trace_id === view.trace_id ? 'true' : undefined" tabindex="0" role="button" @click="openView(view.trace_id)" @keydown.enter="openView(view.trace_id)">
                     <td>{{ time(view.timestamp) }}</td>
                     <td><span class="kb-tag" :data-tone="vitalTone('lcp', view.lcp_ms)">{{ milliseconds(view.lcp_ms) }}</span></td>
                     <td><span class="kb-tag" :data-tone="vitalTone('inp', view.inp_ms)">{{ milliseconds(view.inp_ms) }}</span></td>
                     <td><span class="kb-tag" :data-tone="vitalTone('cls', view.cls)">{{ view.cls ?? '–' }}</span></td>
+                    <td><span class="kb-tag" :data-tone="vitalTone('fcp', view.fcp_ms)">{{ milliseconds(view.fcp_ms) }}</span></td>
+                    <td><span class="kb-tag" :data-tone="vitalTone('ttfb', view.ttfb_ms)">{{ milliseconds(view.ttfb_ms) }}</span></td>
                     <td>{{ view.requests }}<template v-if="view.failed_requests"> ({{ view.failed_requests }} failed)</template> · {{ milliseconds(view.request_ms) }}</td>
                     <td>{{ view.errors }}</td>
                   </tr>
