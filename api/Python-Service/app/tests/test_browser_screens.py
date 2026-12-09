@@ -125,3 +125,27 @@ def test_views_of_a_front_end_project_come_from_the_back_end_that_relays_them():
     # A back-end project ID that is not a valid identity never reaches SQL.
     bad = Runtime([[page(A, "/x", 1, backend_project_id="x'; DROP")], [], []])
     assert screen_views("shop-web", runtime=bad)["views"][0]["requests"] == 0 and len(bad.queries) == 2
+
+
+def test_setup_status_says_what_arrives_and_what_is_missing():
+    from telemetry.browser import screen_setup
+
+    runtime = Runtime([[
+        {"backend_project_id": "shop-api", "frontend_project_id": "shop-web", "views": 5, "named": 3, "with_fcp": 0,
+         "last_seen": "2026-12-09 10:00:00"},
+        {"backend_project_id": "shop-web", "frontend_project_id": "", "views": 2, "named": 2, "with_fcp": 2,
+         "last_seen": "2026-12-09 11:00:00"},
+        {"backend_project_id": "shop-api", "frontend_project_id": "", "views": 7, "named": 7, "with_fcp": 7,
+         "last_seen": "2026-12-09 12:00:00"},
+        {"backend_project_id": "x'; DROP", "frontend_project_id": "", "views": 1, "named": 1, "with_fcp": 1, "last_seen": "t"},
+    ]])
+    status = screen_setup("shop-web", runtime=runtime)
+    assert status["available"] and status["window_hours"] == 24
+    assert (status["views"], status["named"], status["with_fcp"], status["last_seen"]) == (7, 5, 2, "2026-12-09 11:00:00")
+    # Back ends sending views without naming a front end: the usual missing INDEXER_OTEL_BROWSER_PROJECT_ID.
+    assert status["untagged"] == [{"backend_project_id": "shop-api", "views": 7, "last_seen": "2026-12-09 12:00:00"}]
+    sql = runtime.queries[0][0]
+    assert "SpanName = 'browser.page'" in sql and "GROUP BY" in sql and "Eligible" in sql
+
+    assert screen_setup("shop-web", runtime=Runtime([OSError("down")]))["available"] is False
+    assert screen_setup("shop-web", runtime=type("Off", (), {"configured": False})())["available"] is False

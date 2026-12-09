@@ -48,3 +48,16 @@ test("a view's back-end requests are shown only to people who can open that back
     assert.equal(mine.body.requests.length, 2);
   } finally { own.restore(); }
 });
+
+test('setup status lists only the untagged back ends the user can open', async () => {
+  const status = { available: true, views: 0, named: 0, with_fcp: 0, last_seen: null, window_hours: 24,
+    untagged: [{ backend_project_id: 'shop-api', views: 7 }, { backend_project_id: 'secret-api', views: 3 }] };
+  const front = routes(['shop-web', 'shop-api'], () => status);
+  try {
+    const res = await front.call('/api/projects/:projectId/screens-setup', { projectId: 'shop-web' });
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body.untagged.map((row: any) => row.backend_project_id), ['shop-api']);
+    assert.equal(front.urls[0], 'http://python-api/telemetry/runtime/projects/shop-web/screens-setup');
+    assert.equal((await front.call('/api/projects/:projectId/screens-setup', { projectId: 'other' })).statusCode, 403);
+  } finally { front.restore(); }
+});

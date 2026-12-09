@@ -192,3 +192,41 @@ def screen_view(project_id: str, trace_id: str, *, runtime: Any = None) -> dict[
                       or (isinstance(row.get("status_code"), int) and row["status_code"] >= 500)}
                      for row in requests if _TRACE_ID.match(str(row.get("trace_id", "")).lower())],
     }
+
+
+MAX_UNTAGGED = 5
+
+
+def screen_setup(project_id: str, *, runtime: Any = None) -> dict[str, Any]:
+    """What the browser snippet has sent for a project in the runtime window, so the Live tab can say which setup step
+    is missing: the views found (relayed by the project or naming it), how many name their screen and report FCP (the
+    v0.1.4 snippet), and the back ends sending views that name no front end, the usual sign that
+    INDEXER_OTEL_BROWSER_PROJECT_ID is unset."""
+    runtime = _runtime(runtime)
+    if not runtime.configured:
+        return _unavailable("Runtime telemetry is not configured.")
+    table = f"`{runtime.database}`.`{runtime.table}`"
+    window = f" AND Timestamp >= now() - INTERVAL {int(runtime.window_hours)} HOUR"
+    frontend = "SpanAttributes['browser.frontend.project_id']"
+    try:
+        rows = runtime.rows(
+            f"SELECT ProjectId AS backend_project_id, {frontend} AS frontend_project_id, count() AS views, "
+            "countIf(SpanAttributes['browser.route'] NOT IN ('', '(unknown)')) AS named, "
+            "countIf(SpanAttributes['browser.vital.fcp_ms'] != '') AS with_fcp, toString(max(Timestamp)) AS last_seen "
+            f"FROM {table} WHERE Eligible{window} AND SpanName = 'browser.page' "
+            f"AND (ProjectId = {{project_id:String}} OR {frontend} IN ({{project_id:String}}, '')) "
+            "GROUP BY backend_project_id, frontend_project_id ORDER BY views DESC LIMIT 50", project_id, "")
+    except Exception:  # noqa: BLE001 — network, auth, and query errors all mean "not available now"
+        return _unavailable("The setup status could not be read. Check the Runtime page and retry.")
+    mine = [row for row in rows if row.get("backend_project_id") == project_id or row.get("frontend_project_id") == project_id]
+    untagged = [row for row in rows if not row.get("frontend_project_id") and row.get("backend_project_id") != project_id
+                and _PROJECT_ID.match(str(row.get("backend_project_id") or ""))]
+    return {
+        "available": True, "reason": None, "window_hours": runtime.window_hours,
+        "views": sum(int(row.get("views") or 0) for row in mine),
+        "named": sum(int(row.get("named") or 0) for row in mine),
+        "with_fcp": sum(int(row.get("with_fcp") or 0) for row in mine),
+        "last_seen": max((str(row["last_seen"]) for row in mine if row.get("last_seen")), default=None),
+        "untagged": [{"backend_project_id": row["backend_project_id"], "views": int(row.get("views") or 0),
+                      "last_seen": row.get("last_seen")} for row in untagged[:MAX_UNTAGGED]],
+    }
