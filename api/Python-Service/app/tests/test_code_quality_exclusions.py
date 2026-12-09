@@ -178,3 +178,15 @@ def test_exclusion_api_requires_internal_service_auth_and_rejects_invalid_patter
     with pytest.raises(HTTPException) as unauthorized:
         http.get_project_exclusions("pizza", request("GET", secret=b"wrong"))
     assert unauthorized.value.status_code == 401
+
+
+def test_exclusions_apply_to_an_archive_with_a_wrapper_folder_with_or_without_naming_it():
+    files = {"repo-main/public/index.php": "<?php echo 1;", "repo-main/src/App.php": "<?php echo 2;",
+             "repo-main/src/public/Keep.php": "<?php echo 3;"}
+    for pattern, kept in (("public/**", 2), ("repo-main/public/**", 2)):
+        _, _, scanned, stats, _ = inventory_archive(_zip_sources(files), [pattern])
+        assert len(scanned) == kept
+        assert stats["user_excluded_files"] == 1
+        assert not any(path.endswith("public/index.php") for path in scanned)
+    # A project-relative pattern does not reach a same-named folder deeper in the tree.
+    assert any(path.endswith("src/public/Keep.php") for path in scanned)

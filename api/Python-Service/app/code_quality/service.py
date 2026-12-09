@@ -259,7 +259,7 @@ def _is_excluded_source_path(relative: str) -> bool:
 
 
 def inventory_archive(archive_data: bytes, exclusion_patterns: list[str] | None = None) -> tuple[dict[str, int], list[dict], list[str], dict[str, int], list[dict]]:
-    from code_quality.exclusions import matches_exclusion, normalize_exclusion_patterns
+    from code_quality.exclusions import archive_wrapper, matches_exclusion_in_archive, normalize_exclusion_patterns
 
     if not archive_data or len(archive_data) > MAX_ARCHIVE_BYTES:
         raise AssessmentError("The indexed source archive is empty or exceeds the assessment limit.")
@@ -280,6 +280,7 @@ def inventory_archive(archive_data: bytes, exclusion_patterns: list[str] | None 
             entries = archive.infolist()
             if len(entries) > MAX_ARCHIVE_ENTRIES:
                 raise AssessmentError("The indexed source archive exceeds assessment limits.")
+            wrapper = archive_wrapper([name for name in (_safe_archive_path(e.filename.rstrip("/")) for e in entries) if name]) if patterns else ""
             for entry in entries:
                 relative = _safe_archive_path(entry.filename.rstrip("/"))
                 if not relative or entry.is_dir():
@@ -290,7 +291,7 @@ def inventory_archive(archive_data: bytes, exclusion_patterns: list[str] | None 
                     excluded_files += 1
                     continue
                 source_like = bool(language) or bool(suffix and suffix not in NON_SOURCE_SUFFIXES)
-                if source_like and matches_exclusion(relative, patterns):
+                if source_like and matches_exclusion_in_archive(relative, patterns, wrapper):
                     user_excluded_files += 1
                     continue
                 if not language:

@@ -420,14 +420,16 @@ const loadSourceDirectories = async () => {
   }
 };
 
-const toggleFolderExclusion = (value: { path: string; excluded: boolean }) => {
+const toggleFolderExclusion = (value: { path: string; fullPath: string; excluded: boolean }) => {
   const folderPattern = `${value.path}/**`;
   if (value.excluded) {
     if (!exclusionPatterns.value.includes(folderPattern)) exclusionPatterns.value = [...exclusionPatterns.value, folderPattern];
     return;
   }
+  // Patterns may name the folder with or without the archive's wrapper folder.
+  const names = [value.path, value.fullPath];
   exclusionPatterns.value = exclusionPatterns.value.filter((pattern) =>
-    pattern !== folderPattern && pattern !== value.path && !pattern.startsWith(`${value.path}/`));
+    !names.some((name) => pattern === `${name}/**` || pattern === name || pattern.startsWith(`${name}/`)));
 };
 
 const addCustomExclusion = () => {
