@@ -8,16 +8,31 @@ export interface UiRoute {
   hooks?: string[];
   /** Requests those hooks make for the route's screen; the unresolved ones could not be traced to the function called. */
   http_calls?: number[]; http_calls_unresolved?: number[];
+  /** Ids of the layout components above the route. */
+  layouts?: string[];
 }
 export interface UiComponent {
   id: string; name: string; kind: string; file: string; line: number; selector?: string | null;
   uses: string[]; stores: string[]; http_calls: number[]; via_imports: number[];
   /** Requests in via_imports reached only by importing a module the map could not trace to the function called. */
   via_imports_unresolved?: number[];
+  /** Response fields the component reads (UI map version 13): request id, field path, where, and how it was found. */
+  field_reads?: Array<{ call: number; path: string; file: string; line: number; source: 'code' | 'template' | 'type' }>;
+  /** Requests whose result the component passes on where the map cannot follow it: it may read any field. */
+  field_reads_incomplete?: number[];
+  /** Interface (UI map version 14): inputs with whether they are required, output and slot names. */
+  inputs?: Array<{ name: string; required: boolean; type: string | null }>; outputs?: string[]; slots?: string[];
+  inputs_complete?: boolean;
+  /** Nothing reaches it: no route, template or code reference. */
+  unused?: boolean;
+  /** It renders a router outlet; `layout_of` are the routes it wraps. */
+  layout?: boolean; layout_of?: string[];
 }
 export interface UiStore { id: string; name: string; kind: string; file: string; line: number }
 export interface UiHttpCall {
   id: number; method: string; url: string | null; raw: string; file: string; line: number; symbol: string; client: string;
+  /** The type named by the request's generic argument, `get<User>`, or null. */
+  response_type?: string | null;
 }
 export interface UiApp { root: string; framework: string; meta_framework: string | null; version: string | null }
 export interface UiMap {
@@ -27,7 +42,8 @@ export interface UiMap {
 }
 
 export const frameworkLabel = (map: Pick<UiMap, 'framework' | 'meta_framework' | 'version'>): string => {
-  const names: Record<string, string> = { angular: 'Angular', react: 'React', vue: 'Vue', next: 'Next.js', nuxt: 'Nuxt' };
+  const names: Record<string, string> = { angular: 'Angular', react: 'React', vue: 'Vue', next: 'Next.js', nuxt: 'Nuxt',
+    svelte: 'Svelte', sveltekit: 'SvelteKit' };
   const name = names[map.meta_framework || map.framework || ''] || 'Unknown';
   return map.version ? `${name} ${map.version.replace(/^[\^~]/, '')}` : name;
 };
@@ -90,9 +106,12 @@ export const findingsByFile = (checks: FrontendChecks, area: CheckArea, needle =
 export interface ScreenView {
   trace_id: string; timestamp: string; route: string; duration_ms: number | null; lcp_ms: number | null; inp_ms: number | null;
   cls: number | null; errors: number; slow_interactions: number; requests: number; failed_requests: number; request_ms: number;
+  /** First Contentful Paint and Time to First Byte; absent before the snippet reported them. */
+  fcp_ms?: number | null; ttfb_ms?: number | null;
 }
 export interface ScreenSummary {
   route: string; views: number; lcp_p75_ms: number | null; inp_p75_ms: number | null; cls_p75: number | null;
+  fcp_p75_ms?: number | null; ttfb_p75_ms?: number | null;
   errors: number; slow_interactions: number; requests_per_view: number;
 }
 export interface ScreenViews { available: boolean; reason: string | null; window_hours?: number; views: ScreenView[]; screens: ScreenSummary[] }
@@ -103,10 +122,10 @@ export interface ScreenViewDetail {
   requests?: Array<{ trace_id: string; method: string; route: string; status_code: number | null; duration_ms: number | null; failed: boolean }>;
 }
 
-/** Google's published thresholds: good, needs improvement, poor. */
-export const vitalTone = (metric: 'lcp' | 'inp' | 'cls', value: number | null | undefined): 'ok' | 'warn' | 'bad' | 'dim' => {
+/** Google's published thresholds (web.dev): good up to the first value, poor above the second. */
+export const vitalTone = (metric: 'lcp' | 'inp' | 'cls' | 'fcp' | 'ttfb', value: number | null | undefined): 'ok' | 'warn' | 'bad' | 'dim' => {
   if (value === null || value === undefined) return 'dim';
-  const [good, poor] = { lcp: [2500, 4000], inp: [200, 500], cls: [0.1, 0.25] }[metric];
+  const [good, poor] = { lcp: [2500, 4000], inp: [200, 500], cls: [0.1, 0.25], fcp: [1800, 3000], ttfb: [800, 1800] }[metric];
   return value <= good ? 'ok' : value <= poor ? 'warn' : 'bad';
 };
 
@@ -121,3 +140,8 @@ export const componentForScreen = (map: UiMap | null, route: string): UiComponen
   const suffix = `/${route.replace(/^\/+/, '')}.`;
   return map.components.find((component) => `/${component.file}`.toLowerCase().includes(`/pages${suffix}`.toLowerCase())) || null;
 };
+
+/** One screen's summary line: views, then LCP, FCP and TTFB at the 75th percentile, then errors when there are any. */
+export const screenLine = (screen: ScreenSummary): string =>
+  `${screen.views} view${screen.views === 1 ? '' : 's'} · LCP ${milliseconds(screen.lcp_p75_ms)} · FCP ${milliseconds(screen.fcp_p75_ms)}`
+  + ` · TTFB ${milliseconds(screen.ttfb_p75_ms)}${screen.errors ? ` · ${screen.errors} error${screen.errors === 1 ? '' : 's'}` : ''}`;

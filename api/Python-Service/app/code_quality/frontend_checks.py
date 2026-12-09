@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-CHECKS_VERSION = "frontend-checks-1"
+CHECKS_VERSION = "frontend-checks-2"
 MAX_FILES = 4000
 MAX_FILE_BYTES = 1_000_000
 MAX_FINDINGS = 1000
@@ -275,6 +275,50 @@ def _markup_findings(elements: list[Element], framework: str) -> Iterator[tuple[
             yield "frontend-index-as-key", element.line, {}
 
 
+# Deprecated framework and library APIs (spec frontend-release-checks, clause 1):
+# id -> (pattern, what, where it was deprecated, replacement).
+DEPRECATED: dict[str, tuple[re.Pattern, str, str, str]] = {
+    "angular-http-module": (re.compile(r"""from\s+['"]@angular/http['"]"""), "@angular/http", "Angular 5",
+                            "HttpClient from @angular/common/http"),
+    "angular-component-factory-resolver": (re.compile(r"\bComponentFactoryResolver\b"), "ComponentFactoryResolver",
+                                           "Angular 13", "ViewContainerRef.createComponent with the component class"),
+    "angular-class-guard": (re.compile(r"\bimplements\s+[^{]*\b(CanActivate|CanActivateChild|CanDeactivate|CanLoad|CanMatch)\b"),
+                            "Class-based route guards", "Angular 15.2", "functional guards (CanActivateFn)"),
+    "angular-entry-components": (re.compile(r"\bentryComponents\s*:"), "entryComponents", "Angular 9 (Ivy)",
+                                 "nothing: Ivy needs no entry components"),
+    "rxjs-to-promise": (re.compile(r"\.toPromise\s*\("), "Observable.toPromise()", "RxJS 7",
+                        "firstValueFrom() or lastValueFrom()"),
+    "react-legacy-lifecycle": (re.compile(r"(?<![\w$])(componentWillMount|componentWillReceiveProps|componentWillUpdate)\s*\("),
+                               "Legacy lifecycle methods", "React 16.3", "componentDidMount, getDerivedStateFromProps or hooks"),
+    "react-dom-render": (re.compile(r"\bReactDOM\.(render|hydrate)\s*\("), "ReactDOM.render and hydrate", "React 18",
+                         "createRoot or hydrateRoot from react-dom/client"),
+    "react-find-dom-node": (re.compile(r"\bfindDOMNode\s*\("), "findDOMNode", "React 16.6 (removed in 19)", "a ref"),
+    "react-create-class": (re.compile(r"\bReact\.(createClass|PropTypes)\b"), "React.createClass and React.PropTypes",
+                           "React 15.5", "class components and the prop-types package"),
+    "vue-global-api": (re.compile(r"\bVue\.(extend|component|filter|directive|mixin|use)\s*\(|\bnew\s+Vue\s*\("),
+                       "The Vue 2 global API", "Vue 3", "createApp() and its app instance"),
+    "vue-event-api": (re.compile(r"\$(on|off|once)\s*\("), "$on, $off and $once", "Vue 3", "emits, or an event library"),
+    "vue-destroy-hooks": (re.compile(r"\b(beforeDestroy|destroyed)\s*(\(|:)"), "beforeDestroy and destroyed", "Vue 3",
+                          "beforeUnmount and unmounted"),
+    "vue-filters": (re.compile(r"\bfilters\s*:\s*\{"), "Filters", "Vue 3", "methods or computed properties"),
+    "vue-listeners-scoped-slots": (re.compile(r"\$(listeners|scopedSlots)\b"), "$listeners and $scopedSlots", "Vue 3",
+                                   "$attrs and $slots"),
+    "vue-sync-modifier": (re.compile(r"[:\w-]+\.sync\s*="), "The .sync modifier", "Vue 3", "v-model:prop"),
+    "vue-native-modifier": (re.compile(r"(?:@|v-on:)[\w-]+(?:\.[\w-]+)*\.native\b"), "The .native modifier", "Vue 3",
+                            "emits, so native listeners fall through"),
+}
+for _api, (_pattern, _what, _since, _instead) in DEPRECATED.items():
+    RULES[f"deprecated/{_api}"] = ("maintainability", "WARNING", f"{_what} is deprecated since {_since}. Use {_instead}.")
+
+
+def _deprecated_findings(text: str) -> Iterator[tuple[str, int, dict[str, Any]]]:
+    """Deprecated API use anywhere in a file (script and template), with JavaScript comments blanked out."""
+    code = _COMMENT.sub(lambda match: re.sub(r"[^\n]", " ", match.group(0)), text)
+    for api, (pattern, _what, _since, _instead) in DEPRECATED.items():
+        for match in pattern.finditer(code):
+            yield f"deprecated/{api}", 1 + code.count("\n", 0, match.start()), {}
+
+
 _SCRIPT_RULES = (
     ("frontend-eval", re.compile(r"(?<![\w.$])eval\s*\("), {"how": "eval"}),
     ("frontend-eval", re.compile(r"\bnew\s+Function\s*\("), {"how": "new Function"}),
@@ -335,6 +379,8 @@ def check_file(path: str, source: bytes) -> list[dict[str, Any]]:
                                                                text.count("\n", 0, inline.end()) + 1)), "angular"))
         component = component or "@Component" in text
         raw.extend(_script_findings(text))
+    if suffix != ".html":
+        raw.extend(_deprecated_findings(text))
     lines = len(text.splitlines())
     if component and lines > LARGE_COMPONENT_LINES:
         raw.append(("frontend-large-component", 1, {"lines": lines}))
@@ -418,3 +464,47 @@ def run_on_archive(archive_data: bytes, files: list[str]) -> dict[str, Any] | No
                 yield name, archive.read(member)
 
     return check_sources(sources())
+
+
+# ── findings from CI-uploaded tool reports (spec frontend-tool-reports) ──────
+
+TOOLS = ("eslint", "tsc", "axe", "npm-audit", "npm-outdated", "bundle")
+_ESLINT_ACCESSIBILITY = ("jsx-a11y/", "vuejs-accessibility/", "vue-a11y/", "@angular-eslint/template/accessibility")
+_ESLINT_SECURITY = ("security/", "no-eval", "no-implied-eval", "no-new-func", "no-script-url")
+_AXE_SEVERITY = {"critical": "ERROR", "serious": "ERROR", "moderate": "WARNING"}
+_AUDIT_SEVERITY = {"critical": "ERROR", "high": "ERROR", "moderate": "WARNING"}
+
+
+def uploaded_findings(reports: dict[str, dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """(findings, per-tool measured state) from the stored reports of one commit. A tool without a report reads
+    `measured: false`: it was not run, which is not the same as finding nothing."""
+    findings: list[dict[str, Any]] = []
+    for row in (reports.get("eslint") or {}).get("rows") or []:
+        rule = row["rule"]
+        area = "accessibility" if rule.startswith(_ESLINT_ACCESSIBILITY) else \
+            "security" if rule.startswith(_ESLINT_SECURITY) else "maintainability"
+        findings.append({"file": row["file"], "line": row["line"], "rule": rule, "area": area,
+                         "severity": "ERROR" if row["severity"] == 2 else "WARNING", "message": row["message"], "tool": "eslint"})
+    for row in (reports.get("tsc") or {}).get("rows") or []:
+        findings.append({"file": row["file"], "line": row["line"], "rule": row["rule"], "area": "reliability",
+                         "severity": "ERROR", "message": row["message"], "tool": "tsc"})
+    for row in (reports.get("axe") or {}).get("rows") or []:
+        where = row.get("url") or ""
+        findings.append({"file": where, "line": 0, "rule": row["rule"], "area": "accessibility",
+                         "severity": _AXE_SEVERITY.get(row["impact"], "INFO"),
+                         "message": f"{row['message']} ({row['count']} element(s), first: {row['target']})", "tool": "axe"})
+    for row in (reports.get("npm-audit") or {}).get("rows") or []:
+        fix = "; a fix is available" if row.get("fix_available") else ""
+        findings.append({"file": "package.json", "line": 0, "rule": f"npm-audit:{row['package']}", "area": "security",
+                         "severity": _AUDIT_SEVERITY.get(row["severity"], "INFO"),
+                         "message": f"{row['package']} {row['range']}: {row['title']}{fix}", "tool": "npm-audit"})
+    for row in (reports.get("npm-outdated") or {}).get("rows") or []:
+        if row.get("behind") in (None, "none"):
+            continue
+        findings.append({"file": "package.json", "line": 0, "rule": f"npm-outdated:{row['package']}", "area": "maintainability",
+                         "severity": "WARNING" if row["behind"] == "major" else "INFO",
+                         "message": f"{row['package']} {row['current']} -> {row['latest']} ({row['behind']} version behind)",
+                         "tool": "npm-outdated"})
+    measured = {tool: ({"measured": True, "uploaded_at": reports[tool]["uploaded_at"]} if tool in reports else {"measured": False})
+                for tool in TOOLS}
+    return findings, measured

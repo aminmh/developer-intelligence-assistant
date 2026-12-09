@@ -1,9 +1,18 @@
 #!/usr/bin/env bash
 # Release gate CI step (.archcore/release/release-readiness-gate.spec.md, clauses 21-23, 26, F10).
 #
-# Two modes (DIA_MODE):
-#   gate              (default) read the gate for the candidate commit and fail the job unless it passes
+# Three modes (DIA_MODE):
+#   gate              (default) upload any tool reports below, then read the gate for the candidate commit and fail
+#                     the job unless it passes
 #   record-baseline   after a deploy, record the commit now running in the environment (needs a CI token)
+#   upload-reports    only upload the tool reports below for the candidate commit
+#
+# Front-end tool reports (.archcore/frontend-assist/frontend-tool-reports.spec.md): paths to files your CI produced.
+# Developer Assistant never runs these tools. A missing file is skipped; a report that cannot be read or uploaded is
+# reported and never fails the step.
+#   DIA_ESLINT_REPORT    ESLint `--format json` output       DIA_TSC_REPORT       `tsc --noEmit` text output
+#   DIA_AXE_REPORT       axe-core results JSON               DIA_AUDIT_REPORT     `npm audit --json`
+#   DIA_OUTDATED_REPORT  `npm outdated --json`               DIA_BUNDLE_STATS     webpack stats.json or {assets:[{name,size}]}
 #
 # Needs only DIA_URL and DIA_TOKEN. The rest is inferred from the CI run:
 #   DIA_PROJECT      project ID; else matched from the repository URL
@@ -61,13 +70,49 @@ if [ -z "$project" ]; then
   project="$(jq -r '.projects[0]' <<<"$matched")"
 fi
 
+upload_reports() {
+  local pair kind path payload
+  for pair in "eslint:${DIA_ESLINT_REPORT:-}" "tsc:${DIA_TSC_REPORT:-}" "axe:${DIA_AXE_REPORT:-}" \
+              "npm-audit:${DIA_AUDIT_REPORT:-}" "npm-outdated:${DIA_OUTDATED_REPORT:-}" "bundle:${DIA_BUNDLE_STATS:-}" \
+              "coverage:${DIA_COVERAGE_REPORT:-}"; do
+    kind="${pair%%:*}"; path="${pair#*:}"
+    [ -n "$path" ] || continue
+    if [ ! -f "$path" ]; then
+      echo "tool reports: no $kind report at $path; skipped."
+      continue
+    fi
+    payload="$(mktemp)"
+    # tsc prints text; coverage is Istanbul JSON, or lcov / Cobertura text sent as one string.
+    if [ "$kind" = tsc ] || { [ "$kind" = coverage ] && ! jq -e . "$path" >/dev/null 2>&1; }; then
+      jq -Rsc --arg c "$candidate" --arg k "$kind" '{commit: $c, kind: $k, report: .}' "$path" > "$payload"
+    elif ! jq -c --arg c "$candidate" --arg k "$kind" '{commit: $c, kind: $k, report: .}' "$path" > "$payload" 2>/dev/null; then
+      echo "tool reports: $path is not valid JSON for the $kind report; skipped." >&2
+      rm -f "$payload"
+      continue
+    fi
+    if curl -fsS --retry 2 -o /dev/null -X POST -H "Authorization: Bearer $DIA_TOKEN" -H 'Content-Type: application/json' \
+        --data-binary @"$payload" "$base/api/ide/projects/$(uri "$project")/tool-reports"; then
+      echo "tool reports: uploaded the $kind report for ${candidate:0:12}."
+    else
+      echo "tool reports: the $kind report could not be uploaded; continuing." >&2
+    fi
+    rm -f "$payload"
+  done
+}
+
+if [ "${DIA_MODE:-gate}" = upload-reports ]; then
+  upload_reports
+  exit 0
+fi
+
 if [ "${DIA_MODE:-gate}" = record-baseline ]; then
   send PUT "/api/ide/projects/$(uri "$project")/release-baselines/$environment" \
     "$(jq -cn --arg c "$candidate" '{commit_sha: $c}')" >/dev/null
   echo "Recorded ${candidate:0:12} as the commit running in $environment for $project."
   exit 0
 fi
-[ "${DIA_MODE:-gate}" = gate ] || fail 4 "DIA_MODE must be gate or record-baseline."
+[ "${DIA_MODE:-gate}" = gate ] || fail 4 "DIA_MODE must be gate, record-baseline or upload-reports."
+upload_reports
 
 path="/api/ide/projects/$(uri "$project")/release-gate?candidate=$candidate&environment=$environment"
 deadline=$(( $(date +%s) + ${DIA_WAIT_SECONDS:-1800} ))

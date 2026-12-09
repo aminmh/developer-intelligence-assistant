@@ -145,6 +145,39 @@ class Stub:
                     "findings": [{"severity": "error", "code": "unknown_operation", "message": f"m{i}", "operation": None,
                                   "location": {"file": "src/api.ts", "line": i}, "evidence": {"x": 1}} for i in range(25)],
                     "notes": []}, 200
+        if path == f"{shop}/components/impact":
+            return {"source": "ui_map", "component": {"id": "b#OrderRow", "name": "OrderRow", "file": "src/OrderRow.vue"},
+                    "screens": ["/"], "requests": [{"request": "GET /api/orders/{id}", "file": "src/api.ts", "line": 4}],
+                    "operations": [{"operation": "GET /orders/{id}", "contract": "Shop", "requests": ["GET /api/orders/{id}"]}]}, 200
+        if path == f"{shop}/existing":
+            return {"revision_id": "rev_web", "query_words": ["detail", "order"], "matches_total": 30,
+                    "matches": [{"kind": "component", "name": f"C{i}", "file": f"src/C{i}.vue", "line": 1, "score": 30 - i,
+                                 "matched": ["order"]} for i in range(30)]}, 200
+        if path == f"{shop}/quality-reports/latest":
+            return {"report_id": "qr_2", "created_at": "2026-12-08T10:00:00Z", "revision_id": "rev_web", "commit_sha": "a" * 40,
+                    "overall_score": 74, "categories": {
+                        "security": {"assessed": True, "score": 55, "reason": "Raw HTML rendering. " * 40, "evidence_ids": ["e1"]},
+                        "testing": {"assessed": False, "score": None, "reason": "No test results."}},
+                    "findings": [{"category": "security", "rule": f"r{i}", "severity": ["info", "error", "warning"][i % 3],
+                                  "file": "src/a.vue", "line": i, "message": f"m{i}", "evidence_id": f"e{i}"} for i in range(30)]}, 200
+        if path == f"{shop}/quality-reports/qr_missing":
+            return {"detail": "Assessment report was not found."}, 404
+        if path == f"{shop}/release-gate":
+            return {"outcome": "block", "reason": "1 finding blocks the release.", "check_id": "rc_1",
+                    "findings": [{"finding_id": "fnd_1", "effect": "blocks", "severity": "high", "category": "api_compatibility",
+                                  "summary": "GET /orders removed", "evidence": [{"x": 1}] * 9},
+                                 {"finding_id": "fnd_2", "effect": "needs_acceptance", "severity": "medium",
+                                  "category": "replay", "summary": "a route differs"},
+                                 {"finding_id": "fnd_3", "effect": "advisory", "severity": "low", "category": "runtime",
+                                  "summary": "Sentry noise"}],
+                    "checks": [{"name": "contracts", "status": "block", "reason": None}], "acceptances": []}, 200
+        if path == f"{shop}/contracts/consumers" and query.get("field"):
+            return {"method": query.get("method"), "path": query.get("path"), "field": query["field"], "sources": [],
+                    "consumers": [{"project_id": "web", "contract": "Shop API", "available": True, "operation": "GET /orders",
+                                   "calls": [], "calls_total": 2, "field": query["field"], "routes": ["/", "/orders"],
+                                   "routes_from_direct_calls": ["/orders"],
+                                   "components": [{"name": "OrdersPage", "file": "a.vue", "fields_read": ["items[].total"]},
+                                                  {"name": "Legacy", "file": "l.vue", "fields_unknown": True}]}]}, 200
         if path == f"{shop}/contracts/consumers":
             return {"method": query.get("method"), "path": query.get("path"), "sources": [{"name": "Shop API"}],
                     "consumers": [{"project_id": "web", "contract": "Shop API", "available": True, "operation": "GET /orders",
@@ -179,7 +212,9 @@ class McpServerTest(unittest.TestCase):
         self.assertIsNone(dia_mcp.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}, lambda: self.client))
         names = [t["name"] for t in dia_mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
                                                    lambda: self.client)["result"]["tools"]]
-        self.assertEqual(names, ["validate_changes", "get_impact", "submit_test_results", "get_verification", "get_ui_map",
+        self.assertEqual(names, ["validate_changes", "get_impact", "submit_test_results", "get_verification",
+                                 "get_quality_report", "get_release_gate", "get_component_impact",
+                                 "find_existing_implementation", "get_ui_map",
                                  "get_component", "list_api_operations", "get_api_operation", "check_api_contract",
                                  "get_api_consumers", "generate_api_client"])
         self.assertIn("get_api_consumers", init["result"]["instructions"])
@@ -355,6 +390,145 @@ class RouteRequestsTest(unittest.TestCase):
         self.assertEqual([(row["request"], row.get("through_imports", False)) for row in route["route_requests"]],
                          [("GET /api/orders", False), ("DELETE /api/orders/{id}", True)])
         self.assertNotIn("route_requests", dia_mcp.shape_ui_map(UI_MAP)["routes"][0])   # a map before version 12
+
+
+class ComponentImpactTest(unittest.TestCase):
+    setUp, call, data = McpServerTest.setUp, McpServerTest.call, McpServerTest.data
+
+    def test_component_impact_names_its_source(self):
+        impact = self.data("get_component_impact", {"component": "OrderRow"})
+        self.assertEqual(self.stub.requests[-1]["query"], {"component": "OrderRow"})
+        self.assertEqual((impact["screens"], impact["operations"][0]["operation"]), (["/"], "GET /orders/{id}"))
+        self.assertIn("cached UI map", impact["note"])
+        self.assertTrue(self.call("get_component_impact", {"project": "shop", "component": ""})["isError"])
+
+
+class ExistingImplementationTest(unittest.TestCase):
+    setUp, call, data = McpServerTest.setUp, McpServerTest.call, McpServerTest.data
+
+    def test_existing_implementations_are_ranked_and_capped(self):
+        found = self.data("find_existing_implementation", {"description": "order detail page"})
+        self.assertEqual(self.stub.requests[-1]["query"], {"query": "order detail page"})
+        self.assertEqual((len(found["matches"]), found["matches_total"]), (20, 30))
+        self.assertEqual(found["matches"][0], {"kind": "component", "name": "C0", "file": "src/C0.vue", "line": 1,
+                                               "matched": ["order"]})
+        self.assertIn("words", found["note"])
+        empty = self.call("find_existing_implementation", {"project": "shop", "description": "  "})
+        self.assertTrue(empty["isError"])
+
+
+class QualityAndGateTest(unittest.TestCase):
+    setUp, call, data = McpServerTest.setUp, McpServerTest.call, McpServerTest.data
+
+    def test_quality_report_is_summarised(self):
+        report = self.data("get_quality_report", {})
+        self.assertEqual((report["report_id"], report["overall_score"]), ("qr_2", 74))
+        self.assertEqual(report["categories"]["security"]["score"], 55)
+        self.assertLessEqual(len(report["categories"]["security"]["reason"]), 300)
+        self.assertEqual(report["categories"]["testing"], {"assessed": False, "score": None, "reason": "No test results."})
+        self.assertEqual((len(report["findings"]), report["findings_total"]), (20, 30))
+        self.assertEqual([f["severity"] for f in report["findings"][:10]], ["error"] * 10)          # most severe first
+        missing = self.call("get_quality_report", {"project": "shop", "report": "qr_missing"})
+        self.assertTrue(missing["isError"])
+
+    def test_no_assessment_yet(self):
+        self.stub.requests.clear()
+        result = self.call("get_quality_report", {"project": "shop", "report": "qr_missing"})
+        self.assertIn("No code quality assessment", result["content"][0]["text"])
+
+    def test_release_gate_reads_outcome_and_blocking_findings(self):
+        gate = self.data("get_release_gate", {"environment": "production", "branch": "main"})
+        self.assertEqual(self.stub.requests[-1]["query"], {"environment": "production", "candidate_branch": "main"})
+        self.assertEqual((gate["outcome"], gate["reason"]), ("block", "1 finding blocks the release."))
+        self.assertEqual([f["finding_id"] for f in gate["blocking"]], ["fnd_1"])
+        self.assertNotIn("evidence", gate["blocking"][0])
+        self.assertEqual([f["finding_id"] for f in gate["needs_acceptance"]], ["fnd_2"])
+        self.assertEqual(gate["advisory_total"], 1)
+        tools = {tool["name"] for tool in dia_mcp.TOOLS} if hasattr(dia_mcp, "TOOLS") else set()
+        self.assertFalse({name for name in tools if "accept" in name or "start" in name})          # reads only
+
+
+class ComponentTestsTest(unittest.TestCase):
+    def test_component_lists_its_tests_and_coverage(self):
+        component = {"id": "a#Row", "name": "Row", "file": "src/Row.vue", "tests": ["src/Row.spec.ts"],
+                     "coverage": {"measured": True, "lines_total": 40, "lines_covered": 30, "percent": 75.0}}
+        detail = dia_mcp.component_detail({"components": [component]}, component)
+        self.assertEqual(detail["tests"], ["src/Row.spec.ts"])
+        self.assertEqual(detail["coverage"]["percent"], 75.0)
+        older = {"id": "a#Row", "name": "Row", "file": "src/Row.vue"}           # a map from before tests were listed
+        self.assertNotIn("tests", dia_mcp.component_detail({"components": [older]}, older))
+
+
+class FrontendGateTest(unittest.TestCase):
+    def test_front_end_findings_are_listed_with_their_effect(self):
+        gate = {"outcome": "conditional", "reason": "awaiting_acceptance", "check_id": "rc_1",
+                "findings": [{"finding_id": "fnd_1", "effect": "needs_acceptance", "severity": "medium", "category": "frontend",
+                              "summary": "Route /admin is removed.", "evidence": [{"type": "frontend"}]},
+                             {"finding_id": "fnd_2", "effect": "advisory", "severity": "low", "category": "frontend",
+                              "summary": "deprecated/rxjs-to-promise is newly used in src/a.ts."},
+                             {"finding_id": "fnd_3", "effect": "advisory", "severity": "low", "category": "coverage",
+                              "summary": "no test covers X"}],
+                "checks": [{"name": "frontend", "status": "failed", "reason": "Front-end changes need a person's acceptance."}]}
+        shaped = dia_mcp.shape_release_gate(gate)
+        self.assertEqual([f["finding_id"] for f in shaped["needs_acceptance"]], ["fnd_1"])
+        self.assertEqual(shaped["needs_acceptance"][0]["category"], "frontend")
+        self.assertEqual(shaped["frontend"], [{"effect": "needs_acceptance", "summary": "Route /admin is removed."},
+                                              {"effect": "advisory", "summary": "deprecated/rxjs-to-promise is newly used in src/a.ts."}])
+        self.assertEqual(shaped["checks"], [{"name": "frontend", "status": "failed",
+                                             "reason": "Front-end changes need a person's acceptance."}])
+        self.assertNotIn("frontend", dia_mcp.shape_release_gate({**gate, "findings": gate["findings"][2:]}))
+
+
+class ConsumersByFieldTest(unittest.TestCase):
+    setUp, call, data = McpServerTest.setUp, McpServerTest.call, McpServerTest.data
+
+    def test_consumers_by_field(self):
+        answer = self.data("get_api_consumers", {"method": "GET", "path": "/orders", "field": "items[].total"})
+        self.assertEqual(self.stub.requests[-1]["query"], {"method": "GET", "path": "/orders", "field": "items[].total"})
+        consumer = answer["consumers"][0]
+        self.assertEqual(answer["field"], "items[].total")
+        self.assertEqual(consumer["components_calling"], [{"name": "OrdersPage", "file": "a.vue", "fields_read": ["items[].total"]}])
+        self.assertEqual(consumer["components_fields_unknown"], [{"name": "Legacy", "file": "l.vue"}])
+        self.assertEqual(consumer["components_importing"], [])
+        self.assertIn("could not trace which fields", consumer["note"])
+
+    def test_component_detail_groups_field_reads_by_request(self):
+        component = {**UI_MAP["components"][0], "field_reads": [
+            {"call": 0, "path": "items", "file": "a.vue", "line": 3, "source": "code"},
+            {"call": 0, "path": "items[].total", "file": "a.vue", "line": 4, "source": "template"}],
+            "field_reads_incomplete": [1]}
+        detail = dia_mcp.component_detail(UI_MAP, component)
+        self.assertEqual(detail["field_reads"], [{"request": "GET /api/orders", "fields": ["items", "items[].total"]}])
+        self.assertEqual(detail["field_reads_incomplete"], ["DELETE /api/orders/{id}"])
+
+
+class ComponentInterfaceTest(unittest.TestCase):
+    def map(self):
+        components = [dict(item, inputs=[], outputs=[], slots=[], unused=False, layout=False, layout_of=[])
+                      for item in UI_MAP["components"]]
+        components[0].update(inputs=[{"name": "orders", "required": True, "type": "Order[]"}], outputs=["picked"],
+                             slots=["default"])
+        components[2].update(layout=True, layout_of=["/orders/:id"])
+        components[3].update(unused=True)
+        return {**UI_MAP, "components": components, "unused_note": "Components are loaded dynamically in src/Tabs.vue."}
+
+    def test_component_detail_shows_interface_layout_and_use(self):
+        ui_map = self.map()
+        page = dia_mcp.component_detail(ui_map, ui_map["components"][0])
+        self.assertEqual((page["inputs"], page["outputs"], page["slots"]),
+                         ([{"name": "orders", "required": True, "type": "Order[]"}], ["picked"], ["default"]))
+        self.assertNotIn("unused", page)
+        shell = dia_mcp.component_detail(ui_map, ui_map["components"][2])
+        self.assertEqual((shell["layout"], shell["layout_of"]), (True, ["/orders/:id"]))
+        self.assertTrue(dia_mcp.component_detail(ui_map, ui_map["components"][3])["unused"])
+        self.assertNotIn("inputs", dia_mcp.component_detail(UI_MAP, UI_MAP["components"][0]))   # a map before these fields
+
+    def test_ui_map_lists_unused_components(self):
+        shaped = dia_mcp.shape_ui_map(self.map())
+        self.assertEqual(shaped["totals"]["unused"], 1)
+        self.assertEqual(shaped["unused_components"], [{"name": "Detail", "file": "src/Detail.vue"}])
+        self.assertIn("dynamically", shaped["unused_note"])
+        self.assertNotIn("unused", dia_mcp.shape_ui_map(UI_MAP)["totals"])
 
 
 class ComponentDetailTest(unittest.TestCase):

@@ -10,7 +10,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { makeRequest } from '../../ui/makeRequest';
 import { useProjectScope } from '../../composables/useProjectScope';
 import {
-  acceptanceBody, branchOption, branchesToFetch, draftedRuleBody, fallbackBaseline, fetchModeFor, gateLinkFrom, gatePath, groupFindings,
+  acceptanceBody, branchOption, branchesToFetch, categoryLabel, draftedRuleBody, fallbackBaseline, fetchModeFor, gateLinkFrom, gatePath, groupFindings,
   inferredBy, needsGitSource, outcomeView, replacementReady, shouldPoll, withSuggestion,
   type BoundaryRule, type BoundarySuggestion, type BranchList, type DraftedRule, type Gate, type GateFinding,
 } from '../../utils/releaseGate';
@@ -336,7 +336,7 @@ async function recordBaseline() {
       <h4 class="mt-6 text-sm font-semibold">Checks</h4>
       <ul class="mt-2 divide-y divide-slate-800 rounded-lg border border-slate-800 text-xs">
         <li v-for="check in gate.checks" :key="check.name" class="flex flex-wrap gap-x-3 gap-y-1 px-3 py-2">
-          <span class="w-24 font-mono text-slate-300">{{ check.name }}</span>
+          <span class="w-24 font-mono text-slate-300">{{ categoryLabel(check.name) }}</span>
           <span class="w-20 font-medium" :class="STATUS[check.status]">{{ check.status }}</span>
           <span class="min-w-0 flex-1 text-slate-400">{{ check.reason }}</span>
         </li>
@@ -355,7 +355,7 @@ async function recordBaseline() {
             <li v-for="finding in section[1]" :id="`gate-finding-${finding.finding_id}`" :key="finding.finding_id"
                 class="rounded-lg border p-3 text-xs" :class="finding.finding_id === focusFinding ? 'border-amber-400/70' : 'border-slate-800'">
               <div class="flex flex-wrap items-center gap-2">
-                <span class="rounded-full bg-slate-800 px-2 py-0.5 text-slate-300">{{ finding.category.replace(/_/g, ' ') }}</span>
+                <span class="rounded-full bg-slate-800 px-2 py-0.5 text-slate-300">{{ categoryLabel(finding.category) }}</span>
                 <span class="text-slate-400">{{ finding.severity }} · {{ finding.confidence }}</span>
                 <span v-if="inferredBy(finding)" class="rounded-full border border-amber-500/40 px-2 py-0.5 text-amber-200"
                       title="No contract file or rule pack covers this; it was derived from code and never blocks.">{{ inferredBy(finding) }}</span>

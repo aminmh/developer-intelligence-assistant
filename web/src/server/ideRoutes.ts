@@ -58,7 +58,11 @@ const APP_ROOT = /^[A-Za-z0-9_.@-]+(\/[A-Za-z0-9_.@-]+){0,3}$/;
 const HTTP_METHOD = /^(?:get|put|post|delete|options|head|patch|trace)$/i;
 /** An operation path an agent names: a template (/orders/{id}) or a concrete path, with or without host. */
 const OPERATION_PATH = /^(?:https?:\/\/[^\s]+|\/[^\s]*)$/;
+// A response field path: `customer.name`, `items[].id`.
+const RESPONSE_FIELD = /^(?=.{1,200}$)[A-Za-z_$][\w$-]*(?:\[\])*(?:\.[A-Za-z_$][\w$-]*(?:\[\])*)*$/;
 const REVISION_ID = /^rev_[0-9a-f]{32}$/;
+// A code quality report id, or `latest`.
+const REPORT_ID = /^[A-Za-z0-9_-]{1,80}$/;
 /** A verification candidate: a revision id, the newest synced working tree, or a commit SHA. */
 const CANDIDATE = /^(?:rev_[0-9a-f]{32}|working_tree|[0-9a-f]{40}|[0-9a-f]{64})$/;
 /** The only /api/ide routes a CI token may call (paths relative to /api/ide). */
@@ -66,10 +70,13 @@ const CI_ROUTES: Array<[string, RegExp]> = [
   ['GET', /^\/projects\/match$/],
   ['GET', /^\/projects\/[^/]+\/release-gate$/],
   ['PUT', /^\/projects\/[^/]+\/release-baselines\/[^/]+$/],
+  ['POST', /^\/projects\/[^/]+\/tool-reports$/],
 ];
 export const MAX_STREAM_PROJECTS = 20;
 export const MAX_DRAFT_BYTES = 2 * 1024 * 1024;
 export const MAX_JUNIT_BYTES = 5 * 1024 * 1024;
+export const MAX_TOOL_REPORT_BYTES = 20 * 1024 * 1024;
+const TOOL_REPORT_KINDS = new Set(['eslint', 'tsc', 'axe', 'npm-audit', 'npm-outdated', 'bundle', 'coverage']);
 
 /** A git remote URL → GitHub `owner/name`, the form project Git sources are stored in; null otherwise. */
 export function githubRepository(remote: string): string | null {
@@ -262,6 +269,54 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     return res.status(response.status).json(data);
   }));
 
+  // Code quality assessments of a project, read-only: the list (newest first), the newest one, or one by id.
+  app.get('/api/ide/projects/:projectId/quality-reports', guard('Code quality reports are unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const { response, data } = await python(`/code-quality/projects/${encodeURIComponent(projectId)}/reports`);
+    return res.status(response.status).json(data);
+  }));
+
+  app.get('/api/ide/projects/:projectId/quality-reports/:reportId', guard('The code quality report is unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    let reportId = String(req.params.reportId || '');
+    if (!REPORT_ID.test(reportId)) return res.status(400).json({ detail: 'Invalid report.' });
+    const base = `/code-quality/projects/${encodeURIComponent(projectId)}/reports`;
+    if (reportId === 'latest') {
+      const listed = await python(base);
+      if (!listed.response.ok) return res.status(listed.response.status).json(listed.data);
+      reportId = listed.data?.reports?.[0]?.report_id;
+      if (!reportId) return res.status(404).json({ detail: 'This project has no code quality assessment yet.' });
+    }
+    const { response, data } = await python(`${base}/${encodeURIComponent(reportId)}`);
+    return res.status(response.status).json(data);
+  }));
+
+  // Existing routes, components, stores, requests and API operations for a feature description, ranked.
+  app.get('/api/ide/projects/:projectId/existing', guard('Existing implementations are unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const description = typeof req.query.query === 'string' ? req.query.query.trim() : '';
+    if (!description || description.length > 500) {
+      return res.status(400).json({ detail: 'Describe the feature in 1 to 500 characters.' });
+    }
+    const { response, data } = await python(
+      `/frontend/projects/${encodeURIComponent(projectId)}/existing?${new URLSearchParams({ query: description })}`, {}, 90_000);
+    return res.status(response.status).json(data);
+  }));
+
+  // What changing one front-end component reaches: screens, requests and API operations.
+  app.get('/api/ide/projects/:projectId/components/impact', guard('Component impact is unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const component = typeof req.query.component === 'string' ? req.query.component.trim() : '';
+    if (!component || component.length > 300) return res.status(400).json({ detail: 'Name the component by its name, file or id.' });
+    const { response, data } = await python(
+      `/contracts/projects/${encodeURIComponent(projectId)}/component-impact?${new URLSearchParams({ component })}`, {}, 90_000);
+    return res.status(response.status).json(data);
+  }));
+
   // How a project's code agrees with a contract it consumes (requests and models) or provides (routes).
   app.get('/api/ide/projects/:projectId/contracts/attachments/:attachmentId/conformance', guard('The contract check is unavailable.', async (req, res) => {
     const projectId = project(req, res);
@@ -283,11 +338,16 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     const method = typeof req.query.method === 'string' ? req.query.method : '';
     const operationPath = typeof req.query.path === 'string' ? req.query.path : '';
     const sourceId = typeof req.query.source_id === 'string' ? req.query.source_id : '';
+    const responseField = typeof req.query.field === 'string' ? req.query.field : '';
     if (!HTTP_METHOD.test(method) || !OPERATION_PATH.test(operationPath) || operationPath.length > 500
         || (sourceId && !SOURCE_ID.test(sourceId))) {
       return res.status(400).json({ detail: 'Name an HTTP method and an operation path such as /orders/{id}.' });
     }
-    const query = new URLSearchParams({ method, path: operationPath, ...(sourceId ? { source_id: sourceId } : {}) });
+    if (responseField && !RESPONSE_FIELD.test(responseField)) {
+      return res.status(400).json({ detail: 'Name the response field as a path such as customer.name or items[].id.' });
+    }
+    const query = new URLSearchParams({ method, path: operationPath, ...(sourceId ? { source_id: sourceId } : {}),
+      ...(responseField ? { field: responseField } : {}) });
     const { response, data } = await python(`/contracts/projects/${encodeURIComponent(projectId)}/consumers?${query}`, {}, 90_000);
     if (!response.ok) return res.status(response.status).json(data);
     const user = userOf(res);
@@ -417,6 +477,28 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     const { response, data } = await python(
       `/projects/${encodeURIComponent(projectId)}/verifications/${req.params.verificationId}`,
       { headers: { 'X-User-Id': userOf(res).sub } });
+    return res.status(response.status).json(data);
+  }));
+
+  // Reports the project's own CI produced for a commit: ESLint, tsc, axe, npm audit/outdated, bundle stats.
+  // A project CI token or an operator's personal token may upload; Developer Assistant never runs these tools.
+  app.post('/api/ide/projects/:projectId/tool-reports', guard('The tool report could not be stored.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const user = userOf(res);
+    const allowed = user.ci || (!user.issued_by && deps.canOperateProject(user, projectId));
+    if (!allowed) return res.status(403).json({ detail: 'Uploading tool reports needs the project CI token or operator access.' });
+    const { commit, kind, report } = req.body || {};
+    if (typeof commit !== 'string' || !COMMIT_SHA.test(commit)) return res.status(400).json({ detail: 'Name the full commit SHA.' });
+    if (typeof kind !== 'string' || !TOOL_REPORT_KINDS.has(kind)) {
+      return res.status(400).json({ detail: `kind must be one of ${[...TOOL_REPORT_KINDS].join(', ')}.` });
+    }
+    if (report === undefined || report === null || report === '') return res.status(400).json({ detail: 'report is required.' });
+    const body = JSON.stringify({ commit, kind, report });
+    if (Buffer.byteLength(body) > MAX_TOOL_REPORT_BYTES) return res.status(413).json({ detail: 'The report exceeds the 20 MB limit.' });
+    const uploader = user.ci ? `${user.sub} via ${user.issued_by?.sub}` : user.sub;
+    const { response, data } = await python(`/code-quality/projects/${encodeURIComponent(projectId)}/tool-reports`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-User-Id': uploader }, body }, 60_000);
     return res.status(response.status).json(data);
   }));
 

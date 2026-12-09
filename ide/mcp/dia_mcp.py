@@ -32,6 +32,7 @@ from typing import Any, Callable
 SERVER = {"name": "developer-assistant", "version": "0.2.0"}
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 MAX_FINDINGS = 20
+MAX_EXISTING = 20
 MAX_LISTED = 20
 MAX_WAIT_SECONDS = 600
 MAX_JUNIT_BYTES = 5 * 1024 * 1024
@@ -151,6 +152,23 @@ def _request_row(call: dict[str, Any], through_imports: bool) -> dict[str, Any]:
     return {key: value for key, value in row.items() if value is not None}
 
 
+def _field_reads_of(calls: list[dict[str, Any]], component: dict[str, Any]) -> dict[str, Any]:
+    """The response fields a component reads, per request, and the requests whose reads could not be traced."""
+    label = lambda index: f"{calls[index].get('method')} {calls[index].get('url') or calls[index].get('raw')}"  # noqa: E731
+    grouped: dict[int, set[str]] = {}
+    for read in component.get("field_reads") or []:
+        if 0 <= read.get("call", -1) < len(calls):
+            grouped.setdefault(read["call"], set()).add(read["path"])
+    shaped: dict[str, Any] = {}
+    if grouped:
+        shaped["field_reads"] = [{"request": label(index), "fields": sorted(paths)[:MAX_MATCHES]}
+                                 for index, paths in sorted(grouped.items())][:MAX_CALLS]
+    incomplete = [label(index) for index in component.get("field_reads_incomplete") or [] if 0 <= index < len(calls)]
+    if incomplete:
+        shaped["field_reads_incomplete"] = incomplete[:MAX_CALLS]
+    return shaped
+
+
 def component_detail(ui_map: dict[str, Any], component: dict[str, Any]) -> dict[str, Any]:
     """Everything the UI map knows about one component: where it renders, what it uses, who uses it, what it calls."""
     by_id = {item["id"]: item for item in ui_map.get("components") or []}
@@ -176,13 +194,20 @@ def component_detail(ui_map: dict[str, Any], component: dict[str, Any]) -> dict[
         "stores": [{"name": stores[item]["name"], "kind": stores[item].get("kind"), "file": stores[item]["file"]}
                    for item in component.get("stores") or [] if item in stores],
         "requests": requests,
+        **_field_reads_of(calls, component),
+        **{key: component[key] for key in ("inputs", "outputs", "slots") if component.get(key)},
+        **({"inputs_complete": False} if component.get("inputs_complete") is False else {}),
+        **({"unused": True} if component.get("unused") else {}),
+        **({"layout": True, "layout_of": (component.get("layout_of") or [])[:MAX_ROUTES]} if component.get("layout") else {}),
+        **({"tests": component["tests"]} if "tests" in component else {}),
+        **({"coverage": component["coverage"]} if "coverage" in component else {}),
     }
 
 
 def shape_ui_map(ui_map: dict[str, Any], search: str = "") -> dict[str, Any]:
     needle = search.strip().casefold()
     if not ui_map.get("framework"):
-        return {"framework": None, "notes": ui_map.get("notes") or ["No Angular, React or Vue application was found."]}
+        return {"framework": None, "notes": ui_map.get("notes") or ["No Angular, React, Vue or Svelte application was found."]}
     calls = ui_map.get("http_calls") or []
 
     def route_row(route: dict[str, Any]) -> dict[str, Any]:
@@ -212,6 +237,12 @@ def shape_ui_map(ui_map: dict[str, Any], search: str = "") -> dict[str, Any]:
     else:
         shaped["components"] = [{"name": item["name"], "file": item["file"]} for item in components[:MAX_COMPONENTS]]
     shaped["components_matched"] = len(components)
+    if any("unused" in item for item in ui_map.get("components") or []):
+        unused = [{"name": item["name"], "file": item["file"]} for item in ui_map.get("components") or [] if item.get("unused")]
+        shaped["totals"]["unused"] = len(unused)
+        shaped["unused_components"] = unused[:MAX_MATCHES]
+        if ui_map.get("unused_note"):
+            shaped["unused_note"] = ui_map["unused_note"]
     shaped["notes"] = list(ui_map.get("notes") or [])
     if len(routes) > MAX_ROUTES or len(components) > (MAX_MATCHES if needle else MAX_COMPONENTS):
         shaped["notes"].append("Some routes or components were left out; pass a narrower 'search'.")
@@ -257,9 +288,91 @@ def _versions(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return unique
 
 
+_SEVERITY_RANK = {name: rank for rank, name in enumerate(
+    ("blocker", "critical", "high", "error", "major", "medium", "warning", "minor", "low", "info"))}
+
+
+def shape_quality_report(report: dict[str, Any]) -> dict[str, Any]:
+    """Category scores and the most severe findings of one code quality assessment."""
+    categories = {name: {"assessed": bool(value.get("assessed")), "score": value.get("score"),
+                         "reason": str(value.get("reason") or "")[:300]}
+                  for name, value in (report.get("categories") or {}).items() if isinstance(value, dict)}
+    findings = sorted((f for f in report.get("findings") or [] if isinstance(f, dict)),
+                      key=lambda f: (_SEVERITY_RANK.get(str(f.get("severity")), len(_SEVERITY_RANK)), f.get("file") or "",
+                                     f.get("line") or 0))
+    return {**{key: report.get(key) for key in ("report_id", "created_at", "revision_id", "commit_sha", "overall_score")},
+            "categories": categories,
+            "findings": [{key: (str(f[key])[:300] if key == "message" else f[key])
+                          for key in ("category", "rule", "severity", "file", "line", "message") if f.get(key) is not None}
+                         for f in findings[:MAX_FINDINGS]],
+            "findings_total": len(findings),
+            "note": "Read-only: running a new assessment is done by the user in Developer Assistant."}
+
+
+def shape_release_gate(gate: dict[str, Any]) -> dict[str, Any]:
+    """The gate's outcome, the findings that block it, and those that need a person to accept them."""
+    def row(finding: dict[str, Any]) -> dict[str, Any]:
+        return {key: finding[key] for key in ("finding_id", "category", "severity", "summary") if finding.get(key) is not None}
+
+    findings = [f for f in gate.get("findings") or [] if isinstance(f, dict)]
+    return {**{key: gate.get(key) for key in ("outcome", "reason", "check_id")},
+            "blocking": [row(f) for f in findings if f.get("effect") == "blocks"][:MAX_FINDINGS],
+            "needs_acceptance": [row(f) for f in findings if f.get("effect") == "needs_acceptance"][:MAX_FINDINGS],
+            "advisory_total": sum(1 for f in findings if f.get("effect") == "advisory"),
+            # Front-end release facts, advisory ones included (deprecated APIs, added routes), with their effect.
+            **({"frontend": [{"effect": f.get("effect"), "summary": f.get("summary")}
+                             for f in findings if f.get("category") == "frontend"][:MAX_FINDINGS]}
+               if any(f.get("category") == "frontend" for f in findings) else {}),
+            "checks": [{key: c.get(key) for key in ("name", "status", "reason") if c.get(key) is not None}
+                       for c in gate.get("checks") or [] if isinstance(c, dict)],
+            "note": ("Fix 'blocking' findings. Findings that need acceptance are the user's call; an agent cannot "
+                     "accept them.")}
+
+
 def _knowledge(name: str, args: dict[str, Any], client: Client, project: str) -> dict[str, Any] | None:
     """The read-only project-knowledge tools; None when ``name`` is not one of them."""
     base_path = f"/api/ide/projects/{_segment(project)}"
+    if name == "get_quality_report":
+        report_id = str(args.get("report") or "latest").strip()
+        try:
+            report = client.request("GET", f"{base_path}/quality-reports/{_segment(report_id)}", timeout=60)
+        except ToolError as exc:
+            if "404" in str(exc):
+                raise ToolError("No code quality assessment has run for this project yet"
+                                + ("" if report_id == "latest" else f", or report {report_id} does not exist") + ". "
+                                "Ask the user to run one in Developer Assistant.") from exc
+            raise
+        return {"project": project, **shape_quality_report(report)}
+    if name == "get_component_impact":
+        component = str(args.get("component") or "").strip()
+        if not component:
+            raise ToolError("Name the component by its name, file or id.")
+        impact = client.request("GET", f"{base_path}/components/impact" + _query(component=component[:300]), timeout=90)
+        return {"project": project, **{key: impact.get(key) for key in ("source", "component", "screens")},
+                "screens": (impact.get("screens") or [])[:MAX_ROUTES],
+                "requests": (impact.get("requests") or [])[:MAX_CALLS],
+                "operations": (impact.get("operations") or [])[:MAX_MATCHES],
+                "note": ("From the code graph." if impact.get("source") == "graph" else
+                         "From the cached UI map: the code graph had no answer for this revision.")}
+    if name == "find_existing_implementation":
+        description = str(args.get("description") or "").strip()
+        if not description:
+            raise ToolError("Describe the feature you want to build, such as 'order detail page'.")
+        found = client.request("GET", f"{base_path}/existing" + _query(query=description[:500]), timeout=90)
+        return {"project": project, "query_words": found.get("query_words"),
+                "matches": [{key: m[key] for key in ("kind", "name", "file", "line", "matched") if m.get(key) is not None}
+                            for m in found.get("matches") or []][:MAX_EXISTING],
+                "matches_total": found.get("matches_total"),
+                "note": ("Ranked by the description's words in names, routes and paths ('matched' says which); read "
+                         "the top matches with get_component before building something new.")}
+    if name == "get_release_gate":
+        environment = str(args.get("environment") or "").strip()
+        candidate, branch = str(args.get("candidate") or "").strip(), str(args.get("branch") or "").strip()
+        if not environment or not (candidate or branch):
+            raise ToolError("Name the environment and the candidate: a full commit SHA ('candidate') or a branch ('branch').")
+        gate = client.request("GET", f"{base_path}/release-gate" + _query(
+            environment=environment, candidate=candidate or None, candidate_branch=None if candidate else branch), timeout=90)
+        return {"project": project, **shape_release_gate(gate)}
     if name in ("get_ui_map", "get_component"):
         ui_map = client.request("GET", f"{base_path}/ui-map" + _query(revision_id=args.get("revision")), timeout=120)
         if name == "get_ui_map":
@@ -345,16 +458,20 @@ def _knowledge(name: str, args: dict[str, Any], client: Client, project: str) ->
         if args.get("contract"):
             picked = _pick(_contracts(client, project), args.get("contract"))
             source_id = picked[0]["source_id"]
-        answer = client.request("GET", f"{base_path}/contracts/consumers" + _query(method=method, path=path, source_id=source_id),
-                                timeout=120)
+        field = str(args.get("field") or "").strip() or None
+        answer = client.request("GET", f"{base_path}/contracts/consumers"
+                                + _query(method=method, path=path, source_id=source_id, field=field), timeout=120)
         consumers = []
         for row in answer.get("consumers") or []:
             shaped = {key: row.get(key) for key in ("project_id", "contract", "available", "reason", "operation",
                                                     "framework", "revision_id", "calls_total") if row.get(key) not in (None, "")}
             if row.get("available"):
                 components = row.get("components") or []
-                calling = [{"name": c.get("name"), "file": c.get("file")} for c in components if not c.get("through_imports")]
-                importing = [{"name": c.get("name"), "file": c.get("file")} for c in components if c.get("through_imports")]
+                short = lambda c: {"name": c.get("name"), "file": c.get("file")}  # noqa: E731
+                calling = [{**short(c), **({"fields_read": c["fields_read"]} if c.get("fields_read") else {})}
+                           for c in components if not c.get("through_imports") and not c.get("fields_unknown")]
+                importing = [short(c) for c in components if c.get("through_imports") and not c.get("fields_unknown")]
+                fields_unknown = [short(c) for c in components if c.get("fields_unknown")]
                 direct = row.get("routes_from_direct_calls") or []
                 if row.get("route_hooks"):
                     shaped["screens_from_route_hooks"] = [{key: hook[key] for key in ("path", "hooks", "through_imports") if key in hook}
@@ -363,13 +480,23 @@ def _knowledge(name: str, args: dict[str, Any], client: Client, project: str) ->
                            "components_calling": calling, "screens": direct,
                            "components_importing": importing[:MAX_MATCHES],
                            "screens_through_imports": [r for r in row.get("routes") or [] if r not in direct][:MAX_ROUTES]}
+                notes = [row["note"]] if row.get("note") else []
                 if importing:
-                    shaped["note"] = ("components_calling make the request or call the function or method that makes it. "
-                                      "components_importing import a module that makes it, but the map could not trace which "
-                                      "of its functions they call; they may never make it. Check their code before treating "
-                                      "them or their screens as affected.")
+                    notes.append("components_calling make the request or call the function or method that makes it. "
+                                 "components_importing import a module that makes it, but the map could not trace which "
+                                 "of its functions they call; they may never make it. Check their code before treating "
+                                 "them or their screens as affected.")
+                if field:
+                    shaped["components_fields_unknown"] = fields_unknown[:MAX_MATCHES]
+                    if fields_unknown:
+                        notes.append(f"components_calling read `{field}` or a field below it (fields_read). "
+                                     "components_fields_unknown reach the operation, but the map could not trace which "
+                                     "fields they read; check them before treating them as unaffected.")
+                if notes:
+                    shaped["note"] = " ".join(notes)
             consumers.append(shaped)
         return {"project": project, "operation": f"{answer.get('method')} {answer.get('path')}",
+                **({"field": field} if field else {}),
                 "contracts": [item.get("name") for item in answer.get("sources") or []], "consumers": consumers,
                 "note": answer.get("note") or "Only consumer projects you can read are listed."}
 
@@ -425,17 +552,45 @@ OPERATION_PATH = {"type": "string", "minLength": 1, "maxLength": 500,
                   "description": "The path template (/orders/{id}) or a concrete path (/orders/42)."}
 
 KNOWLEDGE_TOOLS: list[dict[str, Any]] = [
+    {"name": "get_quality_report",
+     "description": ("The project's newest code quality assessment (or one by 'report' id): the score of each category "
+                     "with its reason, and the most severe findings with file and line. Read it before refactoring or "
+                     "when asked about code quality. Running a new assessment is the user's action."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
+         "project": PROJECT, "report": {"type": "string", "description": "A report id; default: the newest."}}}},
+    {"name": "get_release_gate",
+     "description": ("Whether a commit or branch may replace what runs in an environment: the outcome (pass, "
+                     "conditional, block, incomplete), its reason, the findings that block it, and those that need a "
+                     "person's acceptance. Read it before saying a change is ready to release."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["environment"], "properties": {
+         "project": PROJECT, "environment": {"type": "string", "description": "Such as production or staging."},
+         "candidate": {"type": "string", "description": "A full commit SHA."},
+         "branch": {"type": "string", "description": "A branch name, instead of 'candidate'."}}}},
+    {"name": "get_component_impact",
+     "description": ("What changing one front-end component reaches: the screens that render it (through the components "
+                     "that embed it, or the routes it wraps as a layout), the requests it makes, and the API operations "
+                     "they call. Read it before changing a shared component."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["component"], "properties": {
+         "project": PROJECT, "component": {"type": "string", "description": "A component name, file or id."}}}},
+    {"name": "find_existing_implementation",
+     "description": ("Before building a feature: the existing routes, components, stores, requests and API operations "
+                     "that match its description, ranked, each with the words it matched. Reuse or extend what exists "
+                     "instead of writing a duplicate."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["description"], "properties": {
+         "project": PROJECT, "description": {"type": "string", "description": "The feature, such as 'order detail page'."}}}},
     {"name": "get_ui_map",
-     "description": ("For an Angular, React or Vue project: its routes and the component each renders, and its "
-                     "components. With 'search' (a route, component or file), each matching component comes with what it "
-                     "uses, what uses it, its stores and the HTTP requests it makes. Call it before changing front-end code "
-                     "to find where a screen is built, instead of searching files."),
+     "description": ("For an Angular, React, Vue or Svelte project: its routes and the component each renders, its "
+                     "components, and the components nothing uses. With 'search' (a route, component or file), each "
+                     "matching component comes with its inputs, outputs and slots, what it uses, what uses it, its stores "
+                     "and the HTTP requests it makes. Call it before changing front-end code to find where a screen is "
+                     "built, instead of searching files."),
      "inputSchema": {"type": "object", "additionalProperties": False,
                      "properties": {"project": PROJECT, "search": SEARCH, "revision": REVISION}}},
     {"name": "get_component",
-     "description": ("One front-end component by name or file: the routes that render it, the components it uses and that "
-                     "use it, its stores, and the requests it makes directly or through the modules it imports. Use it to "
-                     "see what may break before changing a component."),
+     "description": ("One front-end component by name or file: its inputs, outputs and slots, the routes that render it "
+                     "(and, for a layout, the routes it wraps), the components it uses and that use it, its stores, the "
+                     "requests it makes and the response fields it reads, whether anything uses it, the test files that "
+                     "import it and its line coverage from CI. Use it to see what may break before changing a component."),
      "inputSchema": {"type": "object", "additionalProperties": False, "required": ["name"], "properties": {
          "project": PROJECT, "name": {"type": "string", "minLength": 1, "maxLength": 300}, "revision": REVISION}}},
     {"name": "list_api_operations",
@@ -458,9 +613,12 @@ KNOWLEDGE_TOOLS: list[dict[str, Any]] = [
     {"name": "get_api_consumers",
      "description": ("Before changing or removing an API endpoint: which front ends call it, from which files and "
                      "components, and on which screens. Covers every front end attached to this project's contracts that "
-                     "you can read, each matched against the contract version it uses."),
+                     "you can read, each matched against the contract version it uses. Before renaming or removing a "
+                     "response field, pass 'field' to see only the components that read it."),
      "inputSchema": {"type": "object", "additionalProperties": False, "required": ["method", "path"], "properties": {
-         "project": PROJECT, "method": METHOD, "path": OPERATION_PATH, "contract": CONTRACT}}},
+         "project": PROJECT, "method": METHOD, "path": OPERATION_PATH, "contract": CONTRACT,
+         "field": {"type": "string", "description": ("Optional response field, such as customer.name or items[].id: list "
+                                                     "only the components that read it or a field below it.")}}}},
     {"name": "generate_api_client",
      "description": ("Generate TypeScript code from this project's API contract: 'models' (types), 'angular' (an "
                      "HttpClient service), 'react' (typed fetch functions and hooks), 'vue' (typed fetch functions and "

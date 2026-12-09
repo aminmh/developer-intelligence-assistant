@@ -272,6 +272,30 @@ def migrate_legacy_labels(store: Any) -> int:
     return moved
 
 
+# ── UI map of a front-end revision (spec agent-project-reads) ────────────────
+_UI_DELETE_CYPHER = """
+MATCH (n) WHERE (n:UiComponent OR n:UiRoute OR n:UiRequest) AND n.collection = $collection
+DETACH DELETE n
+"""
+_UI_NODE_CYPHER = """
+UNWIND $data AS row
+MERGE ({alias}:{label} {{id: row.id}})
+SET {alias} += row
+RETURN count({alias}) AS count
+"""
+_UI_EDGE_CYPHER = """
+UNWIND $data AS row
+MATCH (a:{source} {{id: row.source}})
+MATCH (b:{target} {{id: row.target}})
+MERGE (a)-[e:{kind}]->(b)
+SET e += row.properties
+RETURN count(e) AS count
+"""
+UI_NODES = {"components": ("c", "UiComponent"), "routes": ("r", "UiRoute"), "requests": ("q", "UiRequest")}
+UI_EDGES = {"RENDERS": ("UiRoute", "UiComponent"), "USES": ("UiComponent", "UiComponent"),
+            "REQUESTS": ("UiComponent", "UiRequest"), "WRAPS": ("UiComponent", "UiRoute")}
+
+
 class InspectionGraph:
     """Lazy Neo4j writer over the inspection symbol graph."""
 
@@ -415,6 +439,38 @@ class InspectionGraph:
             except Exception as exc:  # noqa: BLE001 — runtime graph projection is retryable
                 get_exception_logger().error("Runtime graph %s upsert failed: %s", name, exc)
         return counts
+
+    def replace_ui_map(self, collection: str, nodes: dict[str, list[dict[str, Any]]],
+                       edges: dict[str, list[dict[str, Any]]]) -> dict[str, int]:
+        """Replace one revision's UI map nodes and edges; an empty dict when the graph cannot be written."""
+        store = self._get_store()
+        if store is None:
+            return {}
+        counts: dict[str, int] = {}
+        try:
+            store.structured_query(_UI_DELETE_CYPHER, param_map={"collection": collection})
+            for name, (alias, label) in UI_NODES.items():
+                result = store.structured_query(_UI_NODE_CYPHER.format(alias=alias, label=label),
+                                                param_map={"data": nodes.get(name) or []})
+                counts[name] = _first_count(result)
+            for kind, (source, target) in UI_EDGES.items():
+                result = store.structured_query(_UI_EDGE_CYPHER.format(source=source, target=target, kind=kind),
+                                                param_map={"data": edges.get(kind) or []})
+                counts[kind] = _first_count(result)
+        except Exception as exc:  # noqa: BLE001 — the UI map stays served from its cache
+            get_exception_logger().error("UI map graph write failed: %s", exc)
+        return counts
+
+    def ui_query(self, cypher: str, params: dict[str, Any]) -> list[dict[str, Any]] | None:
+        """Rows of a read over the UI map nodes; None when the graph cannot be read."""
+        store = self._get_store()
+        if store is None:
+            return None
+        try:
+            return list(store.structured_query(cypher, param_map=params) or [])
+        except Exception as exc:  # noqa: BLE001 — callers fall back to the cached UI map
+            get_exception_logger().error("UI map graph read failed: %s", exc)
+            return None
 
     def call_edges(self, collection: str, limit: int = 60_000) -> list[dict[str, Any]] | None:
         """Project-internal call edges of one collection; None when the graph cannot be read."""

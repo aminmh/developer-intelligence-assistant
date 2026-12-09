@@ -27,18 +27,19 @@ SEVERITIES = ("blocker", "high", "medium", "low")
 BLOCKING_RULE_SEVERITIES = {"ERROR", "HIGH", "CRITICAL"}  # as regression.static_rules_diff.BLOCKING_SEVERITIES
 
 # Bumped whenever a rule below changes what a given report yields (clause 19).
-# 2: boundary rule findings (dependency-and-boundary-diff spec); 3: finding origin and inferred contracts
-POLICY_VERSION = "3"
+# 2: boundary rule findings (dependency-and-boundary-diff spec); 3: finding origin and inferred contracts;
+# 4: front-end release findings (frontend-release-checks spec)
+POLICY_VERSION = "4"
 CONFIRMED_SOURCE, INFERRED = "confirmed_source", "inferred"
 ORIGINS = (CONFIRMED_SOURCE, INFERRED)
 
 PASS, CONDITIONAL, BLOCK, INCOMPLETE = "pass", "conditional", "block", "incomplete"
 PASSED, FAILED, SKIPPED, UNAVAILABLE = "passed", "failed", "skipped", "unavailable"
-CHECKS = ("impact", "contracts", "static_rules", "boundaries", "replay", "runtime")
+CHECKS = ("impact", "contracts", "static_rules", "boundaries", "replay", "runtime", "frontend")
 # The finding categories each check owns; a check fails when one of them needs action.
 _CHECK_CATEGORIES = {"impact": ("equivalence", "coverage"), "contracts": ("api_compatibility", "contract_missing"),
                      "static_rules": ("static_rules", "rules_missing", "investigation_unavailable"), "boundaries": ("boundaries",), "replay": ("replay",),
-                     "runtime": ("runtime",)}
+                     "runtime": ("runtime",), "frontend": ("frontend",)}
 # Checks whose findings can block: when one could not run, nothing proves the gate may pass.
 _BLOCKING_CHECKS = ("static_rules",)
 
@@ -236,12 +237,64 @@ def _boundaries(check_id: str, report: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+BUNDLE_GROWTH_PERCENT, BUNDLE_GROWTH_BYTES = 10.0, 100_000
+
+
+def _frontend(check_id: str, report: dict[str, Any]) -> list[dict[str, Any]]:
+    """Front-end release facts (frontend-release-checks spec, clause 10). They need acceptance or are advisory; they
+    never block, since the gate blocks only on the deterministic evidence its decision names."""
+    facts = report.get("frontend") or {}
+    if not facts.get("available"):
+        return []
+    out: list[dict[str, Any]] = []
+
+    def add(key: str, effect: str, summary: str, evidence: dict[str, Any]) -> None:
+        out.append(_finding(check_id, "frontend", key, severity="medium" if effect == NEEDS_ACCEPTANCE else "low",
+                            confidence="confirmed", effect=effect, summary=summary,
+                            evidence=[{"type": "frontend", **evidence}]))
+
+    bundle = facts.get("bundle") or {}
+    if bundle.get("measured") and bundle.get("change", 0) > 0:
+        large = bundle["change"] >= BUNDLE_GROWTH_BYTES or (bundle.get("change_percent") or 0) >= BUNDLE_GROWTH_PERCENT
+        add("bundle", NEEDS_ACCEPTANCE if large else ADVISORY,
+            f"The bundle grows {bundle['change']} bytes ({bundle.get('change_percent')}%), "
+            f"from {bundle.get('base_total')} to {bundle.get('head_total')}.",
+            {"fact": "bundle", **{k: bundle.get(k) for k in ("base_total", "head_total", "change", "change_percent")},
+             "largest": (bundle.get("changed") or [])[:5] + (bundle.get("added") or [])[:5]})
+    for name in (facts.get("env_vars") or {}).get("added") or []:
+        add(f"env-added|{name}", NEEDS_ACCEPTANCE,
+            f"Environment variable {name} is new: set it in the environment before releasing.",
+            {"fact": "env_var_added", "name": name})
+    for name in (facts.get("env_vars") or {}).get("removed") or []:
+        add(f"env-removed|{name}", ADVISORY, f"Environment variable {name} is no longer read.",
+            {"fact": "env_var_removed", "name": name})
+    routes = facts.get("routes") or {}
+    for path in routes.get("removed") or []:
+        add(f"route-removed|{path}", NEEDS_ACCEPTANCE, f"Route {path} is removed.", {"fact": "route_removed", "path": path})
+    for path in routes.get("added") or []:
+        add(f"route-added|{path}", ADVISORY, f"Route {path} is added.", {"fact": "route_added", "path": path})
+    for row in routes.get("guards_changed") or []:
+        add(f"guards|{row['path']}|{','.join(row['head'])}", NEEDS_ACCEPTANCE,
+            f"Route {row['path']} changes its guards: {', '.join(row['base']) or 'none'} -> {', '.join(row['head']) or 'none'}.",
+            {"fact": "guards_changed", **row})
+    for row in (facts.get("vulnerabilities") or {}).get("new") or []:
+        serious = row.get("severity") in ("high", "critical")
+        fix = " A fix is available." if row.get("fix_available") else ""
+        add(f"vulnerable|{row['package']}|{row['severity']}", NEEDS_ACCEPTANCE if serious else ADVISORY,
+            f"{row['package']} {row.get('range') or ''} is newly vulnerable ({row['severity']}): {row.get('title')}.{fix}"
+            .replace("  ", " "), {"fact": "vulnerable_package", **row})
+    for row in (facts.get("deprecated") or {}).get("new") or []:
+        add(f"deprecated|{row['rule']}|{row['file']}", ADVISORY, f"{row['rule']} is newly used in {row['file']}.",
+            {"fact": "deprecated_api", **row})
+    return out
+
+
 def findings_from_report(report: dict[str, Any]) -> list[dict[str, Any]]:
     """Every finding a regression check report supports, most severe first, deduplicated by id."""
     check_id = str(report.get("check_id") or "")
     found = [*_contracts(check_id, report), *_inferred_contract(check_id, report), *_static_rules(check_id, report), *_drafted_rules(check_id, report), *_boundaries(check_id, report),
              *_routes(check_id, report),
-             *_symbols(check_id, report), *_uncovered(check_id, report)]
+             *_symbols(check_id, report), *_uncovered(check_id, report), *_frontend(check_id, report)]
     unique = list({f["finding_id"]: f for f in found}.values())
     unique.sort(key=lambda f: (EFFECTS.index(f["effect"]), SEVERITIES.index(f["severity"]), f["category"],
                                f["summary"], f["finding_id"]))
@@ -320,7 +373,21 @@ def checks_for(report: dict[str, Any], findings: list[dict[str, Any]]) -> list[d
         boundaries = _check_row("boundaries", UNAVAILABLE, "The dependency graph could not be read.")
     else:
         boundaries = judged("boundaries", "The change adds dependencies that break a boundary rule.")
-    return [impact, contracts, rules, boundaries, replay, runtime]
+
+    facts = report.get("frontend")
+    if not facts:
+        frontend = _check_row("frontend", SKIPPED, "This check predates front-end release facts.")
+    elif not facts.get("available"):
+        frontend = _check_row("frontend", SKIPPED, facts.get("reason") or "No front-end facts for this pair.")
+    elif _acts(findings, "frontend"):
+        unmeasured = f" Not measured: {', '.join(facts['not_measured'])}." if facts.get("not_measured") else ""
+        frontend = _check_row("frontend", FAILED, "Front-end changes need a person's acceptance." + unmeasured)
+    elif facts.get("not_measured"):
+        frontend = _check_row("frontend", UNAVAILABLE, "Not measured: " + ", ".join(facts["not_measured"])
+                              + ". Upload the missing tool reports from CI.")
+    else:
+        frontend = _check_row("frontend", PASSED)
+    return [impact, contracts, rules, boundaries, replay, runtime, frontend]
 
 
 def _result(check: dict[str, Any], outcome: str, reason: str, findings: list[dict[str, Any]],

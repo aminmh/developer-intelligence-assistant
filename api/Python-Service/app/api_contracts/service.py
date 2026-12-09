@@ -431,21 +431,92 @@ class ContractService:
                 "base_paths": version["model"].get("base_paths") or [],
                 **operation_with_schemas(version["model"], key)}
 
+    _IMPACT_CYPHER = """
+    MATCH (c:UiComponent {id: $id})
+    OPTIONAL MATCH (c)<-[:USES*0..6]-(owner:UiComponent)<-[:RENDERS]-(route:UiRoute)
+    OPTIONAL MATCH (c)-[:WRAPS]->(wrapped:UiRoute)
+    WITH c, collect(DISTINCT route.path) + collect(DISTINCT wrapped.path) AS screens
+    OPTIONAL MATCH (c)-[q:REQUESTS]->(request:UiRequest)
+    RETURN screens, collect(DISTINCT {id: request.id, method: request.method, url: request.url, traced: q.traced}) AS requests
+    """
+
+    def component_impact(self, project_id: str, component: str, *, ui_map_loader: Any = None,
+                         graph: Any = None) -> dict[str, Any]:
+        """What changing one front-end component reaches: the screens that render it (through the components that
+        embed it, or that it wraps as a layout), its requests, and the API operations they call. Read from the
+        code graph; from the cached UI map when the graph cannot answer. Spec: agent-project-reads."""
+        from api_contracts.conformance import ContractIndex, Reach, match_calls
+        from projects.frontend.service import ui_graph_collection
+
+        if ui_map_loader is None:
+            from projects.frontend.service import ui_map_for_revision as ui_map_loader
+        wanted = (component or "").strip()
+        if not wanted:
+            raise ContractInputError("Name the component by its name, file or id.")
+        ui_map = ui_map_loader(project_id, None)
+        components = ui_map.get("components") or []
+        found = [c for c in components if wanted in (c["id"], c["file"])] or [c for c in components if c["name"] == wanted]
+        if len(found) != 1:
+            raise ContractNotFound(f"No single component is named {wanted!r}." if not found else
+                                   f"{len(found)} components are named {wanted!r}; name its file.")
+        target = found[0]
+        calls = {call["id"]: call for call in ui_map.get("http_calls") or []}
+        collection = ui_graph_collection(project_id, ui_map.get("revision_id") or "", ui_map.get("app_root") or "")
+        if graph is None:
+            from inspection.graph import InspectionGraph
+            graph = InspectionGraph()
+        rows = graph.ui_query(self._IMPACT_CYPHER, {"id": f"{collection}|c|{target['id']}"})
+        if rows:
+            source = "graph"
+            screens = sorted({path for path in rows[0].get("screens") or [] if path})
+            reached = [(int(str(item["id"]).rsplit("|", 1)[1]), bool(item.get("traced")))
+                       for item in rows[0].get("requests") or [] if item and item.get("id")]
+        else:
+            source = "ui_map"
+            screens = sorted(Reach(ui_map)._routes([target["id"]]) | set(target.get("layout_of") or []))
+            untraced = set(target.get("via_imports_unresolved") or [])
+            reached = [(call_id, call_id not in untraced)
+                       for call_id in dict.fromkeys([*(target.get("http_calls") or []), *(target.get("via_imports") or [])])]
+        requests = [(calls[call_id], traced) for call_id, traced in reached if call_id in calls]
+        label = lambda call: f"{call['method']} {call.get('url') or call.get('raw')}"  # noqa: E731
+        operations: dict[tuple[str, str], list[str]] = {}
+        for attachment in self.store.list_attachments(project_id=project_id):
+            if attachment.get("role") != "consumer":
+                continue
+            version = self.store.resolve(attachment, with_model=True)
+            if version is None:
+                continue
+            matched, _prefix = match_calls(ContractIndex(version["model"]), [call for call, _traced in requests])
+            name = self.store.get_source(attachment["source_id"])["name"]
+            for call, _traced in requests:
+                key = (matched.get(call["id"]) or (None, None))[1]
+                if key:
+                    operations.setdefault((key, name), []).append(label(call))
+        return {"project_id": project_id, "revision_id": ui_map.get("revision_id"), "source": source,
+                "component": {key: target[key] for key in ("id", "name", "file")},
+                "screens": screens,
+                "requests": [{"request": label(call), "file": call["file"], "line": call.get("line"),
+                              **({} if traced else {"through_imports": True})} for call, traced in requests],
+                "operations": [{"operation": key, "contract": name, "requests": sorted(set(labels))}
+                               for (key, name), labels in sorted(operations.items())]}
+
     def consumers_of(self, project_id: str, method: Any, path: Any, *, source_id: str | None = None,
-                     ui_map_loader: Any = None) -> dict[str, Any]:
+                     field: str | None = None, ui_map_loader: Any = None) -> dict[str, Any]:
         """Where the front ends that consume this project's contracts call one operation.
 
         The contracts are the ones the project owns or is attached to. Each consumer is matched against the
         contract version it uses, in its newest indexed revision. The web server drops consumers the caller
         cannot read.
         """
-        from api_contracts.conformance import Reach, calls_of_operation, operation_key
+        from api_contracts.conformance import FIELD_PATH, Reach, calls_of_operation, operation_key
         from projects.frontend.service import UiMapUnavailable
 
         if ui_map_loader is None:
             from projects.frontend.service import ui_map_for_revision as ui_map_loader
         if not isinstance(method, str) or not isinstance(path, str) or not path.strip():
             raise ContractInputError("Name the operation's method and path.")
+        if field is not None and (len(field) > 200 or not FIELD_PATH.match(field)):
+            raise ContractInputError("Name the response field as a path such as customer.name or items[].id.")
         source_ids = list(dict.fromkeys(
             [row["source_id"] for row in self.store.list_sources(project_id=project_id)]
             + [row["source_id"] for row in self.store.list_attachments(project_id=project_id)]))
@@ -489,9 +560,12 @@ class ContractService:
                 calls = calls_of_operation(ui_map, version["model"], key)
                 row.update(available=True, revision_id=ui_map.get("revision_id"),
                            framework=ui_map.get("meta_framework") or ui_map.get("framework"),
-                           calls_total=len(calls), **Reach(ui_map).of(calls[:50]))
+                           calls_total=len(calls), **Reach(ui_map).of(calls[:50], field=field))
+                if field is not None and not any("field_reads" in c for c in ui_map.get("components") or []):
+                    row["note"] = ("This front end's UI map predates field reads, so every consumer is listed as "
+                                   "fields_unknown. Re-index it to trace fields.")
         return {"project_id": project_id, "method": method.strip().upper(), "path": path.strip(),
-                "sources": sources, "consumers": consumers}
+                **({"field": field} if field is not None else {}), "sources": sources, "consumers": consumers}
 
     # ── conformance (@.archcore/frontend-assist/contract-conformance-findings.spec.md) ──
 

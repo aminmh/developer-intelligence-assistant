@@ -1160,3 +1160,613 @@ export const router = createRouter({ routes: [{ path: '/account', component: Acc
         "src/Account.vue": "<template><div /></template>\n",
     }))
     assert route_requests(vue, "/account") == (["beforeEnter"], ["GET /api/session"], [])
+
+
+def reads_of(ui_map: dict, name: str) -> dict[str, list[str]]:
+    """Field paths a component reads, per request (`METHOD url`)."""
+    component = by_name(ui_map["components"], name)
+    found: dict[str, list[str]] = {}
+    for read in component["field_reads"]:
+        call = ui_map["http_calls"][read["call"]]
+        found.setdefault(f"{call['method']} {call['url']}", []).append(read["path"])
+    return {request: sorted(set(paths)) for request, paths in found.items()}
+
+
+def incomplete_of(ui_map: dict, name: str) -> list[str]:
+    component = by_name(ui_map["components"], name)
+    return calls(ui_map, component["field_reads_incomplete"])
+
+
+FIELD_READS_REACT = {
+    "package.json": package(react="^18.2.0", axios="^1.0.0"),
+    "src/Profile.tsx": """
+import axios from 'axios';
+export async function Profile() {
+  const { data } = await axios.get('/api/users/1');
+  const { data: { roles } } = await axios.get('/api/users/1/roles');
+  for (const tag of (await axios.get('/api/tags')).data) { console.info(tag.label); }
+  const first = (await axios.get('/api/teams')).data[0].name;
+  return <p>{data.first_name} {data.address.city} {roles.length} {first}</p>;
+}
+""",
+    "src/Orders.tsx": """
+export function Orders() {
+  fetch('/api/orders').then(r => r.json()).then(body => body.items.map(o => o.total));
+  return <ul />;
+}
+""",
+    "src/Leaky.tsx": """
+import axios from 'axios';
+export async function Leaky() {
+  const res = await axios.get('/api/leaky');
+  remember(res.data);
+  const { data: { known, ...rest } } = await axios.get('/api/rest');
+  known.flag = true;
+  return <p>{known}</p>;
+}
+""",
+}
+
+
+def test_field_reads_from_awaited_destructured_and_iterated_results(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, FIELD_READS_REACT))
+    assert reads_of(ui_map, "Profile") == {
+        "GET /api/users/1": ["address.city", "first_name"],
+        "GET /api/users/1/roles": ["roles"],                       # a destructured key is read, `.length` reads it whole
+        "GET /api/tags": ["[].label"],                             # the loop reads each element
+        "GET /api/teams": ["[].name"],
+    }
+    assert reads_of(ui_map, "Orders") == {"GET /api/orders": ["items", "items[].total"]}   # `.json()` unwraps the body
+    assert incomplete_of(ui_map, "Profile") == [] and incomplete_of(ui_map, "Orders") == []
+
+
+def test_untraceable_reads_are_marked_incomplete(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, FIELD_READS_REACT))
+    # The body passed to a function, and a rest pattern, may read any field.
+    assert incomplete_of(ui_map, "Leaky") == ["GET /api/leaky", "GET /api/rest"]
+    assert reads_of(ui_map, "Leaky") == {"GET /api/rest": ["known"]}
+
+
+FIELD_READS_RETURNED = {
+    "package.json": package(react="^18.2.0", axios="^1.0.0", **{"@tanstack/react-query": "^5.0.0"}),
+    "src/http.ts": "import axios from 'axios';\nexport const api = axios.create({ baseURL: '/' });\n",
+    "src/profile.ts": """
+import { api } from './http';
+export const getProfile = async () => (await api.get('/api/profile')).data;
+export function getSettings() { return api.get('/api/settings'); }
+""",
+    "src/hooks.ts": """
+import { useQuery } from '@tanstack/react-query';
+import axios from 'axios';
+export function useOrders() {
+  return useQuery({ queryKey: ['orders'], queryFn: () => axios.get('/api/orders').then(r => r.data) });
+}
+export const useTeamNames = () => useQuery({ queryKey: ['t'], queryFn: async () => (await axios.get('/api/teams')).data })
+  .data?.map(team => team.title);
+""",
+    "src/Account.tsx": """
+import { getProfile, getSettings } from './profile';
+import { useOrders } from './hooks';
+export async function Account() {
+  const profile = await getProfile();
+  const { data: settings } = await getSettings();
+  const { data } = useOrders();
+  return <p>{profile.nickname} {settings.theme} {data.items.map(o => o.id)}</p>;
+}
+""",
+}
+
+ANGULAR_GENERATED = {
+    "package.json": package(**{"@angular/core": "^17.0.0"}),
+    "src/api/profile.service.ts": """
+import { Injectable } from '@angular/core';
+import { HttpResponse } from '@angular/common/http';
+@Injectable({ providedIn: 'root' })
+export class ProfileService extends BaseService {
+  static readonly ShowPath = '/api/profile';
+  show$Response(params?: {}): Observable<StrictHttpResponse<Profile>> {
+    const rb = new RequestBuilder(this.rootUrl, ProfileService.ShowPath, 'get');
+    return this.http.request(rb.build({ responseType: 'json' })).pipe(
+      filter((r: any) => r instanceof HttpResponse),
+      map((r: HttpResponse<any>) => {
+        const converted = this.jsonConvert.deserialize(r.body, Profile);
+        r = r.clone({ body: converted });
+        return r as StrictHttpResponse<Profile>;
+      })
+    );
+  }
+  show(params?: {}): Observable<Profile> {
+    return this.show$Response(params).pipe(map((r: StrictHttpResponse<Profile>) => r.body as Profile));
+  }
+}
+""",
+    "src/app/names.service.ts": """
+import { Injectable, inject } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+@Injectable({ providedIn: 'root' })
+export class NamesService {
+  private http = inject(HttpClient);
+  names() { return this.http.get('/api/people').pipe(map(people => people.map(p => p.full_name))); }
+}
+""",
+    "src/app/profile.component.ts": """
+import { Component } from '@angular/core';
+import { ProfileService } from '../api/profile.service';
+import { NamesService } from './names.service';
+@Component({ selector: 'app-profile', template: '<p></p>' })
+export class ProfileComponent {
+  constructor(private profiles: ProfileService, private people: NamesService) {}
+  load() {
+    this.profiles.show().subscribe(res => console.info(res.data.first_name, res.data.roles.length));
+    this.people.names().subscribe(names => names.forEach(name => console.info(name)));
+  }
+}
+""",
+}
+
+
+def test_field_reads_follow_returned_results_into_components(tmp_path):
+    react = build_ui_map(write(tmp_path / "react", FIELD_READS_RETURNED))
+    assert reads_of(react, "Account") == {
+        "GET /api/profile": ["nickname"],                          # through an async function returning `.data`
+        "GET /api/settings": ["theme"],                            # an axios response returned whole
+        "GET /api/orders": ["items", "items[].id"],                # through a React Query hook's `data`
+    }
+    angular = build_ui_map(write(tmp_path / "angular", ANGULAR_GENERATED))
+    # Generated `$Response` plumbing (deserialize, clone, `.body`) passes the fields on; the service's own
+    # `map` reads `full_name` for every component that calls `names()`.
+    assert reads_of(angular, "ProfileComponent") == {
+        "GET /api/profile": ["data.first_name", "data.roles"],
+        "GET /api/people": ["[].full_name"],
+    }
+    assert incomplete_of(angular, "ProfileComponent") == []
+
+
+FIELD_READS_TEMPLATES = {
+    "package.json": package(**{"@angular/core": "^17.0.0"}),
+    "src/app/user.component.ts": """
+import { Component, inject } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+interface User { first_name: string; nickname: string; roles: { label: string }[]; }
+@Component({ selector: 'app-user', templateUrl: './user.component.html' })
+export class UserComponent {
+  private http = inject(HttpClient);
+  user?: User;
+  load() { this.http.get<User>('/api/users/1').subscribe(u => this.user = u); }
+  greet(person: User) { return 'Hi ' + person.nickname; }
+}
+""",
+    "src/app/user.component.html": """<h1>{{ user?.first_name }}</h1>
+<ul><li *ngFor="let role of user.roles">{{ role.label }}</li></ul>
+<p [title]="'user.nickname' | translate">{{ user.first_name.toUpperCase() }}</p>
+""",
+}
+
+FIELD_READS_VUE = {
+    "package.json": package(vue="^3.4.0", axios="^1.0.0"),
+    "src/Orders.vue": """<template>
+  <ul><li v-for="order in orders" :key="order.id">{{ order.code }}</li></ul>
+  <p>{{ summary.total }}</p>
+</template>
+<script setup lang="ts">
+import { ref, onMounted } from 'vue';
+import axios from 'axios';
+const orders = ref([]);
+const summary = (await axios.get('/api/orders/summary')).data;
+onMounted(async () => { orders.value = (await axios.get('/api/orders')).data.items; });
+</script>
+""",
+}
+
+
+def test_field_reads_from_typed_values_and_templates(tmp_path):
+    angular = build_ui_map(write(tmp_path / "angular", FIELD_READS_TEMPLATES))
+    assert reads_of(angular, "UserComponent") == {"GET /api/users/1": ["first_name", "nickname", "roles", "roles[].label"]}
+    sources = {(read["path"], read["source"]) for read in by_name(angular["components"], "UserComponent")["field_reads"]}
+    assert ("first_name", "template") in sources and ("nickname", "type") in sources
+    template_read = next(r for r in by_name(angular["components"], "UserComponent")["field_reads"] if r["path"] == "first_name")
+    assert template_read["file"] == "src/app/user.component.html" and template_read["line"] == 1
+    assert angular["http_calls"][0]["response_type"] == "User"
+
+    vue = build_ui_map(write(tmp_path / "vue", FIELD_READS_VUE))
+    assert reads_of(vue, "Orders") == {"GET /api/orders": ["items", "items[].code", "items[].id"],
+                                       "GET /api/orders/summary": ["total"]}
+
+
+def test_a_shared_service_read_counts_only_for_components_importing_it(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(react="^18.2.0", axios="^1.0.0"),
+        "src/api.ts": "import axios from 'axios';\nexport const getPeople = () => axios.get('/api/people');\n",
+        "src/names.ts": "import { getPeople } from './api';\n"
+                        "export const names = async () => (await getPeople()).data.map(p => p.full_name);\n",
+        "src/Names.tsx": "import { names } from './names';\nexport async function Names() { await names(); return <ul />; }\n",
+        "src/Count.tsx": "import { getPeople } from './api';\n"
+                         "export async function Count() { const { data } = await getPeople(); return <b>{data.length}</b>; }\n",
+    }))
+    assert reads_of(ui_map, "Names") == {"GET /api/people": ["[].full_name"]}
+    assert reads_of(ui_map, "Count") == {}                       # it never imports names.ts, which reads full_name
+
+
+def test_component_interface_angular(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(**{"@angular/core": "^17.0.0"}),
+        "src/app/card.component.ts": """
+import { Component, Input, Output, EventEmitter, input, model, output } from '@angular/core';
+@Component({ selector: 'app-card', template: '<ng-content select="[header]"></ng-content><div><ng-content></ng-content></div>' })
+export class CardComponent {
+  @Input() title!: string;
+  @Input({ alias: 'cardId', required: true }) id: number;
+  @Input('tone') set color(value: string) {}
+  @Output() saved = new EventEmitter<string>();
+  @Output('closed') close = new EventEmitter<void>();
+  size = input<'s' | 'l'>();
+  order = input.required<Order>();
+  count = model(0);
+  picked = output<number>();
+  private hidden = 1;
+}
+""",
+    }))
+    card = by_name(ui_map["components"], "CardComponent")
+    assert [(i["name"], i["required"]) for i in card["inputs"]] == [
+        ("title", False), ("cardId", True), ("tone", False), ("size", False), ("order", True), ("count", False)]
+    assert next(i for i in card["inputs"] if i["name"] == "order")["type"] == "Order"
+    assert card["outputs"] == ["saved", "closed", "countChange", "picked"]
+    assert card["slots"] == ["[header]", "default"] and card["inputs_complete"] is True
+
+
+def interface_of(ui_map: dict, name: str) -> tuple:
+    component = by_name(ui_map["components"], name)
+    return ([(i["name"], i["required"]) for i in component["inputs"]], component["outputs"], component["slots"],
+            component["inputs_complete"])
+
+
+def test_component_interface_react(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(react="^18.2.0"),
+        "src/types.ts": "export interface BadgeProps { count: number; tone?: string; onClick?: () => void; }\n",
+        "src/Card.tsx": """
+import { memo } from 'react';
+import type { BadgeProps } from './types';
+interface CardProps { title: string; subtitle?: string; onSave: (id: number) => void; children?: React.ReactNode }
+export function Card({ title, subtitle = '', onSave, children }: CardProps) { return <div>{children}</div>; }
+export const Badge: React.FC<BadgeProps> = ({ count, ...rest }) => <span {...rest}>{count}</span>;
+export const Tag = memo(function Tag({ label }: { label: string }) { return <i>{label}</i>; });
+export function Loose(props) { return <b>{props.text}</b>; }
+""",
+    }))
+    assert interface_of(ui_map, "Card") == ([("title", True), ("subtitle", False)], ["onSave"], ["default"], True)
+    assert interface_of(ui_map, "Badge") == ([("count", True), ("tone", False)], ["onClick"], [], False)  # `...rest`
+    assert interface_of(ui_map, "Tag") == ([("label", True)], [], [], True)
+    assert interface_of(ui_map, "Loose")[3] is False                                  # untyped `props`
+
+
+def test_component_interface_vue(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(vue="^3.4.0"),
+        "src/Panel.vue": """<template><section><slot name="header" /><slot /></section></template>
+<script setup lang="ts">
+const props = withDefaults(defineProps<{ title: string; size?: number }>(), { size: 1 });
+const emit = defineEmits<{ (e: 'save', id: number): void; (e: 'close'): void }>();
+</script>
+""",
+        "src/Picker.vue": """<template><button @click="$emit('clicked')">{{ label }}</button></template>
+<script>
+export default {
+  props: { id: { type: Number, required: true }, label: String },
+  emits: ['picked'],
+  methods: { done() { this.$emit('finished'); } },
+};
+</script>
+""",
+        "src/Plain.vue": "<template><p /></template>\n<script setup>\ndefineProps(['first', 'second']);\ndefineEmits(['changed']);\n</script>\n",
+    }))
+    assert interface_of(ui_map, "Panel") == ([("title", True), ("size", False)], ["save", "close"], ["header", "default"], True)
+    assert interface_of(ui_map, "Picker") == ([("id", True), ("label", False)], ["picked", "finished", "clicked"], [], True)
+    assert interface_of(ui_map, "Plain") == ([("first", False), ("second", False)], ["changed"], [], True)
+
+
+def unused_names(ui_map: dict) -> list[str]:
+    return sorted(component["name"] for component in ui_map["components"] if component.get("unused"))
+
+
+def test_unused_components(tmp_path):
+    angular = build_ui_map(write(tmp_path / "angular", {
+        "package.json": package(**{"@angular/core": "^17.0.0"}),
+        "src/main.ts": "import { platformBrowserDynamic } from '@angular/platform-browser-dynamic';\n"
+                       "import { AppModule } from './app/app.module';\nplatformBrowserDynamic().bootstrapModule(AppModule);\n",
+        "src/app/app.module.ts": """
+import { NgModule } from '@angular/core';
+import { AppComponent } from './app.component';
+import { OrphanComponent } from './orphan.component';
+import { ListComponent } from './list.component';
+import { ConfirmComponent } from './confirm.component';
+@NgModule({ declarations: [AppComponent, OrphanComponent, ListComponent, ConfirmComponent], bootstrap: [AppComponent] })
+export class AppModule {}
+""",
+        "src/app/app.routes.ts": "import { ListComponent } from './list.component';\n"
+                                 "export const routes = [{ path: 'list', component: ListComponent }];\n",
+        "src/app/app.component.ts": "import { Component } from '@angular/core';\n"
+                                    "@Component({ selector: 'app-root', template: '<router-outlet />' })\nexport class AppComponent {}\n",
+        "src/app/list.component.ts": """
+import { Component } from '@angular/core';
+import { ConfirmComponent } from './confirm.component';
+@Component({ selector: 'app-list', template: '<app-row />' })
+export class ListComponent { constructor(private dialog: Dialog) {} remove() { this.dialog.open(ConfirmComponent); } }
+""",
+        "src/app/row.component.ts": "import { Component } from '@angular/core';\n"
+                                    "@Component({ selector: 'app-row', template: '<i></i>' })\nexport class RowComponent {}\n",
+        "src/app/confirm.component.ts": "import { Component } from '@angular/core';\n"
+                                        "@Component({ selector: 'app-confirm', template: '' })\nexport class ConfirmComponent {}\n",
+        "src/app/orphan.component.ts": "import { Component } from '@angular/core';\n"
+                                       "@Component({ selector: 'app-orphan', template: '' })\nexport class OrphanComponent {}\n",
+    }))
+    # Declared in a module, but no route, template or code uses it.
+    assert unused_names(angular) == ["OrphanComponent"] and "unused_note" not in angular
+
+    react = build_ui_map(write(tmp_path / "react", {
+        "package.json": package(react="^18.2.0"),
+        "src/main.tsx": "import { createRoot } from 'react-dom/client';\nimport App from './App';\n"
+                        "createRoot(document.getElementById('root')).render(<App />);\n",
+        "src/App.tsx": "export default function App() { return <main />; }\n",
+        "src/Old.tsx": "export function Old() { return <p />; }\n",
+        "packages/ui/package.json": json.dumps({"name": "@shop/ui", "main": "index.ts"}),
+        "packages/ui/Button.tsx": "export function Button() { return <button />; }\n",
+    }))
+    assert unused_names(react) == ["Old"]                       # a published package's component is used by others
+
+    vue = build_ui_map(write(tmp_path / "vue", {
+        "package.json": package(vue="^3.4.0"),
+        "src/Tabs.vue": "<template><component :is=\"current\" /></template>\n<script setup>\nconst current = 'A';\n</script>\n",
+        "src/Spare.vue": "<template><p /></template>\n",
+    }))
+    assert "src/Tabs.vue" in vue["unused_note"]                 # dynamic components: unused is only a candidate list
+
+    inertia = build_ui_map(write(tmp_path / "inertia", {
+        "package.json": package(vue="^3.4.0", **{"@inertiajs/vue3": "^1.0.0"}),
+        "resources/js/Pages/Home.vue": "<template><p /></template>\n",
+        "resources/js/Components/Unused.vue": "<template><p /></template>\n",
+    }))
+    assert unused_names(inertia) == ["Unused"]                  # Inertia pages are rendered by the back end
+
+
+def layouts_of(ui_map: dict) -> dict[str, list[str]]:
+    return {c["name"]: c["layout_of"] for c in ui_map["components"] if c.get("layout")}
+
+
+def route_layouts(ui_map: dict, path: str) -> list[str]:
+    names = {c["id"]: c["name"] for c in ui_map["components"]}
+    return [names[i] for i in next(r for r in ui_map["routes"] if r["path"] == path)["layouts"]]
+
+
+def test_layout_components(tmp_path):
+    angular = build_ui_map(write(tmp_path / "angular", {
+        "package.json": package(**{"@angular/core": "^17.0.0"}),
+        "src/app/app.routes.ts": """
+import { Routes } from '@angular/router';
+import { ShellComponent } from './shell.component';
+import { OrdersComponent } from './orders.component';
+import { LoginComponent } from './login.component';
+import { AdminShellComponent } from './admin-shell.component';
+export const routes: Routes = [
+  { path: '', component: ShellComponent, children: [{ path: 'orders', component: OrdersComponent }] },
+  { path: 'admin', component: AdminShellComponent, loadChildren: () => import('./admin.routes').then(m => m.ADMIN) },
+  { path: 'login', component: LoginComponent },
+];
+""",
+        "src/app/admin.routes.ts": "import { AuditComponent } from './audit.component';\n"
+                                   "export const ADMIN = [{ path: 'audit', component: AuditComponent }];\n",
+        "src/app/shell.component.ts": "import { Component } from '@angular/core';\n"
+                                      "@Component({ selector: 'app-shell', template: '<nav></nav><router-outlet />' })\nexport class ShellComponent {}\n",
+        "src/app/admin-shell.component.ts": "import { Component } from '@angular/core';\n"
+                                            "@Component({ selector: 'app-admin', template: '<router-outlet></router-outlet>' })\nexport class AdminShellComponent {}\n",
+        "src/app/orders.component.ts": "import { Component } from '@angular/core';\n@Component({ selector: 'app-orders', template: '' })\nexport class OrdersComponent {}\n",
+        "src/app/audit.component.ts": "import { Component } from '@angular/core';\n@Component({ selector: 'app-audit', template: '' })\nexport class AuditComponent {}\n",
+        "src/app/login.component.ts": "import { Component } from '@angular/core';\n@Component({ selector: 'app-login', template: '' })\nexport class LoginComponent {}\n",
+    }))
+    assert layouts_of(angular) == {"ShellComponent": ["/orders"], "AdminShellComponent": ["/admin/audit"]}
+    assert route_layouts(angular, "/orders") == ["ShellComponent"] and route_layouts(angular, "/login") == []
+    assert route_layouts(angular, "/admin/audit") == ["AdminShellComponent"]
+
+    react = build_ui_map(write(tmp_path / "react", {
+        "package.json": package(react="^18.2.0", **{"react-router-dom": "^6.22.0"}),
+        "src/App.tsx": """
+import { Routes, Route, Outlet } from 'react-router-dom';
+export function Layout() { return <main><Outlet /></main>; }
+export function Inbox() { return <ul />; }
+export function Settings() { return <form />; }
+export default function App() {
+  return <Routes><Route path="/" element={<Layout />}><Route path="inbox" element={<Inbox />} /></Route>
+    <Route path="/settings" element={<Settings />} /></Routes>;
+}
+""",
+    }))
+    assert layouts_of(react) == {"Layout": ["/inbox"]} and route_layouts(react, "/settings") == []
+
+    vue = build_ui_map(write(tmp_path / "vue", {
+        "package.json": package(vue="^3.4.0"),
+        "src/router.ts": "import Frame from './Frame.vue';\nimport Page from './Page.vue';\n"
+                         "export const routes = [{ path: '/app', component: Frame, children: [{ path: 'page', component: Page }] }];\n",
+        "src/Frame.vue": "<template><header /><RouterView /></template>\n",
+        "src/Page.vue": "<template><p /></template>\n",
+    }))
+    assert layouts_of(vue) == {"Frame": ["/app/page"]}
+
+    rooted = build_ui_map(write(tmp_path / "rooted", {
+        "package.json": package(**{"@angular/core": "^17.0.0"}),
+        "src/main.ts": "import { bootstrapApplication } from '@angular/platform-browser';\n"
+                       "import { AppComponent } from './app/app.component';\nbootstrapApplication(AppComponent);\n",
+        "src/app/app.component.ts": "import { Component } from '@angular/core';\n"
+                                    "@Component({ selector: 'app-root', template: '<app-frame />' })\nexport class AppComponent {}\n",
+        "src/app/frame.component.ts": "import { Component } from '@angular/core';\n"
+                                      "@Component({ selector: 'app-frame', template: '<router-outlet />' })\nexport class FrameComponent {}\n",
+        "src/app/app.routes.ts": "import { HomeComponent } from './home.component';\n"
+                                 "export const routes = [{ path: 'home', component: HomeComponent }];\n",
+        "src/app/home.component.ts": "import { Component } from '@angular/core';\n"
+                                     "@Component({ selector: 'app-home', template: '' })\nexport class HomeComponent {}\n",
+    }))
+    # The root embeds the frame that holds the outlet: the frame wraps every route.
+    assert layouts_of(rooted) == {"FrameComponent": ["/home"]}
+
+
+SVELTEKIT = {
+    "package.json": package(svelte="^5.0.0", **{"@sveltejs/kit": "^2.0.0"}),
+    "src/routes/+layout.svelte": "<script>\n  let { children } = $props();\n</script>\n<nav />\n{@render children()}\n<slot />\n",
+    "src/routes/+page.svelte": "<script>\n  import Card from '$lib/Card.svelte';\n</script>\n<Card title=\"Home\" />\n",
+    "src/routes/orders/[id]/+page.svelte": """<script lang="ts">
+  import { onMount } from 'svelte';
+  let order = $state(null);
+  onMount(async () => { order = await (await fetch('/api/orders/1')).json(); });
+</script>
+{#if order}
+  <h1>{order.number}</h1>
+  {#each order.lines as line}<p>{line.sku}</p>{/each}
+{/if}
+""",
+    "src/routes/(shop)/cart/+page.svelte": "<p>cart</p>\n",
+    "src/lib/Card.svelte": """<script>
+  import { createEventDispatcher } from 'svelte';
+  export let title;
+  export let tone = 'light';
+  const dispatch = createEventDispatcher();
+  function pick() { dispatch('picked', title); }
+</script>
+<div on:click={pick}><slot name="footer" /></div>
+""",
+    "src/lib/Badge.svelte": "<script lang=\"ts\">\n  let { count, label = '' }: { count: number; label?: string } = $props();\n</script>\n<b>{count}</b>\n",
+    "src/lib/Broken.svelte": "<script>\n  let = = ;\n</script>\n<p>\n",
+}
+
+
+def test_svelte_and_sveltekit_ui_map(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, SVELTEKIT))
+    assert ui_map["framework"] == "svelte" and ui_map["meta_framework"] == "sveltekit"
+    routes = {route["path"]: route for route in ui_map["routes"]}
+    assert sorted(routes) == ["/", "/cart", "/orders/:id"]
+    names = {c["id"]: c["name"] for c in ui_map["components"]}
+    home = next(c for c in ui_map["components"] if c["id"] == routes["/"]["component_id"])
+    assert [names[i] for i in home["uses"]] == ["Card"]
+    layout = next(c for c in ui_map["components"] if c["file"] == "src/routes/+layout.svelte")
+    assert layout["layout"] and sorted(layout["layout_of"]) == ["/", "/cart", "/orders/:id"]
+    assert interface_of(ui_map, "Card") == ([("title", True), ("tone", False)], ["picked"], ["footer"], True)
+    assert interface_of(ui_map, "Badge") == ([("count", True), ("label", False)], [], [], True)
+    detail = next(c for c in ui_map["components"] if c["id"] == routes["/orders/:id"]["component_id"])
+    assert sorted({r["path"] for r in detail["field_reads"]}) == ["lines", "lines[].sku", "number"]
+    assert any(c["file"] == "src/lib/Broken.svelte" for c in ui_map["components"])   # kept even when unparsable
+
+
+def test_existing_implementations(tmp_path):
+    from projects.frontend.service import existing_implementations
+    ui_map = {"project_id": "web", "revision_id": "rev_1", **build_ui_map(write(tmp_path, VUE))}
+    operations = [{"operation": "GET /orders/{id}", "summary": "Show one order", "contract": "Shop"},
+                  {"operation": "POST /payments", "summary": "Pay an invoice", "contract": "Shop"}]
+    found = existing_implementations("web", "show the order detail page", ui_map_loader=lambda p, r=None: ui_map,
+                                     operations_loader=lambda p: operations)
+    assert found["query_words"] == ["detail", "order", "page", "show"]
+    # The screen that renders it first, then the component itself.
+    assert [(m["kind"], m["name"]) for m in found["matches"][:2]] == [("route", "/orders/:id"), ("component", "OrderDetail")]
+    component = found["matches"][1]
+    assert component["file"] == "src/views/OrderDetail.vue" and component["matched"] == ["detail", "order"]
+    kinds = {(m["kind"], m["name"]) for m in found["matches"]}
+    assert ("route", "/orders/:id") in kinds and ("operation", "GET /orders/{id}") in kinds
+    assert ("operation", "POST /payments") not in kinds
+    scores = [m["score"] for m in found["matches"]]
+    assert scores == sorted(scores, reverse=True) and len(found["matches"]) <= 20
+    # A word found only in a file path counts less than the same word in a name.
+    in_paths = existing_implementations("web", "src", ui_map_loader=lambda p, r=None: ui_map, operations_loader=lambda p: [])
+    assert in_paths["matches"] and all(m["score"] == 1 for m in in_paths["matches"])
+    with pytest.raises(ValueError):
+        existing_implementations("web", "a b", ui_map_loader=lambda p, r=None: ui_map, operations_loader=lambda p: [])
+
+
+class RecordingStore:
+    """A Neo4j store that records statements and answers with row counts."""
+
+    def __init__(self):
+        self.statements = []
+
+    def structured_query(self, cypher, param_map=None):
+        self.statements.append((cypher, param_map or {}))
+        return [{"count": len((param_map or {}).get("data") or [])}]
+
+
+def RecordingGraph(down: bool = False):                     # noqa: N802 — reads like the class it stands in for
+    from inspection.graph import InspectionGraph
+    graph = InspectionGraph()
+    graph._store, graph._store_failed = (None, True) if down else (RecordingStore(), False)
+    graph.statements = graph._store.statements if graph._store else []
+    return graph
+
+
+def test_ui_map_in_graph(tmp_path):
+    from types import SimpleNamespace
+
+    from projects.frontend.service import ui_map_for_revision, write_ui_graph
+
+    ui_map = build_ui_map(write(tmp_path / "react", {
+        "package.json": package(react="^18.2.0", axios="^1.0.0", **{"react-router-dom": "^6.22.0"}),
+        "src/Row.tsx": "import axios from 'axios';\nexport function Row() { axios.get('/api/orders'); return <li />; }\n",
+        "src/App.tsx": """
+import { Routes, Route, Outlet } from 'react-router-dom';
+import { Row } from './Row';
+export function Layout() { return <main><Outlet /></main>; }
+export function Orders() { return <ul><Row /></ul>; }
+export default function App() {
+  return <Routes><Route path="/" element={<Layout />}><Route path="orders" element={<Orders />} /></Route></Routes>;
+}
+""",
+    }))
+    graph = RecordingGraph()
+    counts = write_ui_graph("ui:web:rev_1", ui_map, graph=graph)
+    assert "DETACH DELETE" in graph.statements[0][0] and graph.statements[0][1]["collection"] == "ui:web:rev_1"
+    import re as regex
+    rows = {regex.search(r"MERGE \(\w+:(\w+)|\[e:(\w+)\]", cypher).group(1) or regex.search(r"\[e:(\w+)\]", cypher).group(1):
+            params["data"] for cypher, params in graph.statements[1:]}
+    ids = {row["name"]: row["id"] for row in rows["UiComponent"]}
+    assert ids["Row"] == "ui:web:rev_1|c|src/Row.tsx#Row"
+    edges = {kind: {(r["source"], r["target"]) for r in rows[kind]} for kind in ("RENDERS", "USES", "REQUESTS", "WRAPS")}
+    route = {row["path"]: row["id"] for row in rows["UiRoute"]}
+    assert (route["/orders"], ids["Orders"]) in edges["RENDERS"] and (ids["Orders"], ids["Row"]) in edges["USES"]
+    assert (ids["Layout"], route["/orders"]) in edges["WRAPS"]
+    assert [r["target"].rsplit("|", 1)[1] for r in rows["REQUESTS"]] == ["0"] and counts["components"] == 4
+
+    # Neo4j down: the map is still built and served.
+    revision = {"revision_id": "rev_" + "c" * 32, "state": "ready", "source_archive_sha256": "d" * 64, "source_kind": "git"}
+    (tmp_path / "cache").mkdir()
+    served = ui_map_for_revision("web", registry=FakeRegistry(revision), cache_dir=tmp_path / "cache",
+                                 source_resolver=lambda c: SimpleNamespace(path=tmp_path / "react", archive_sha256="d" * 64),
+                                 graph=RecordingGraph(down=True))
+    assert served["framework"] == "react" and write_ui_graph("x", ui_map, graph=RecordingGraph(down=True)) == {}
+
+
+def test_module_coupling(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(react="^18.2.0"),
+        "src/a.ts": "import { b } from './b';\nexport const a = () => b();\n",
+        "src/b.ts": "import { c } from './c';\nexport const b = () => c();\n",
+        "src/c.ts": "import { a } from './a';\nexport const c = () => a();\n",
+        "src/d.tsx": "import { a } from './a';\nimport { b } from './b';\nexport function D() { a(); b(); return <p />; }\n",
+        "src/e.ts": "export const e = 1;\n",
+    }))
+    coupling = ui_map["coupling"]
+    assert coupling["modules"] == 5
+    assert coupling["fan_in"][:2] == [{"file": "src/a.ts", "count": 2}, {"file": "src/b.ts", "count": 2}]
+    assert coupling["fan_out"][0] == {"file": "src/d.tsx", "count": 2}
+    assert coupling["cycles"] == [["src/a.ts", "src/b.ts", "src/c.ts"]] and coupling["cycles_total"] == 1
+
+
+def test_component_tests(tmp_path):
+    """frontend-tests-and-vitals clauses 1-2: test files that import a component's file, through barrels."""
+    files = {**VUE,
+             "src/components/index.ts": "export { default as OrderCard } from './OrderCard.vue';\n",
+             "src/components/OrderCard.spec.ts": "import { mount } from '@vue/test-utils';\n"
+                                                 "import OrderCard from './OrderCard.vue';\nmount(OrderCard);\n",
+             "src/__tests__/cards.ts": "import { OrderCard } from '@/components';\nfetch('/api/from-test');\n",
+             "src/views/HomeView.test.tsx": "import Home from '../views/HomeView.vue';\n"}
+    ui_map = build_ui_map(write(tmp_path, files))
+    assert by_name(ui_map["components"], "OrderCard")["tests"] == ["src/__tests__/cards.ts", "src/components/OrderCard.spec.ts"]
+    assert by_name(ui_map["components"], "HomeView")["tests"] == ["src/views/HomeView.test.tsx"]
+    assert by_name(ui_map["components"], "OrdersView")["tests"] == []
+    # A test file never becomes a component, route or request of the map.
+    assert not any("spec" in c["file"] or "__tests__" in c["file"] for c in ui_map["components"])
+    assert all("from-test" not in (call["url"] or "") for call in ui_map["http_calls"])

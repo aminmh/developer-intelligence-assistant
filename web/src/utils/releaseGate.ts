@@ -210,6 +210,9 @@ export function openLegacyGateLink(): boolean {
  * Release gate gap handling (@.archcore/release/release-gate-gap-handling.spec.md): findings inferred from code
  * because the project has no contract file or rule pack, and the drafts and suggestions a person may save.
  */
+/** A finding category or check name as people read it: `static_rules` -> "static rules", `frontend` -> "front end". */
+export const categoryLabel = (name: string): string => (name === 'frontend' ? 'front end' : name.replace(/_/g, ' '));
+
 export const isInferred = (finding: Pick<GateFinding, 'origin'>) => finding.origin === 'inferred';
 
 /** How an inferred finding was derived, for its badge; null for a finding from a saved contract or rule. */

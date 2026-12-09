@@ -49,8 +49,31 @@ def split_vue(source: bytes) -> tuple[list[tuple[bytes, str, int]], bytes]:
     return scripts, template
 
 
+_STYLE_BLOCK = re.compile(rb"<style\b[^>]*>.*?</style\s*>", re.DOTALL | re.IGNORECASE)
+
+
+def split_svelte(source: bytes) -> tuple[list[tuple[bytes, str, int]], bytes]:
+    """A Svelte component -> ([(script, grammar, line offset)], markup). The markup is the file with its script
+    and style blocks blanked out, so offsets and line numbers stay those of the file."""
+    scripts, markup = [], bytearray(source)
+    for match in _SCRIPT_BLOCK.finditer(source):
+        lang = _LANG.search(match.group(1))
+        name = lang.group(1).decode().lower() if lang else "js"
+        scripts.append((match.group(2), "typescript" if name == "ts" else "javascript",
+                        source.count(b"\n", 0, match.start(2))))
+    for match in [*_SCRIPT_BLOCK.finditer(source), *_STYLE_BLOCK.finditer(source)]:
+        for index in range(match.start(), match.end()):
+            if markup[index] != 0x0A:
+                markup[index] = 0x20
+    return scripts, bytes(markup)
+
+
 def parse_file(suffix: str, source: bytes) -> tuple[list[Parsed], bytes]:
     """Parse a source file into script blocks, plus its markup template when it has one."""
+    if suffix == ".svelte":
+        scripts, template = split_svelte(source)
+        return [Parsed(get_parser(grammar).parse(script).root_node, script, offset)
+                for script, grammar, offset in scripts], template
     if suffix == ".vue":
         scripts, template = split_vue(source)
         return [Parsed(get_parser(grammar).parse(script).root_node, script, offset)

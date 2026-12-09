@@ -222,3 +222,52 @@ class ReleaseGateStepTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ToolReportUploadTest(ReleaseGateStepTest):
+    """Front-end tool reports uploaded by the CI step (.archcore/frontend-assist/frontend-tool-reports.spec.md, 11)."""
+
+    def uploads(self):
+        return [r for r in self.stub.requests if r["path"].endswith("/tool-reports")]
+
+    def test_reports_are_uploaded_for_the_commit_and_missing_ones_skipped(self):
+        folder = Path(tempfile.mkdtemp())
+        (folder / "eslint.json").write_text(json.dumps([{"filePath": "src/a.ts", "messages": []}]))
+        (folder / "tsc.txt").write_text("src/a.ts(1,1): error TS2304: Cannot find name 'x'.\n")
+        done = self.run_step(DIA_PROJECT="web", CANDIDATE_SHA=SHA, DIA_MODE="upload-reports",
+                             DIA_ESLINT_REPORT=str(folder / "eslint.json"), DIA_TSC_REPORT=str(folder / "tsc.txt"),
+                             DIA_BUNDLE_STATS=str(folder / "missing-stats.json"))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        sent = {r["body"]["kind"]: r for r in self.uploads()}
+        self.assertEqual(sorted(sent), ["eslint", "tsc"])
+        self.assertEqual(sent["eslint"]["path"], "/api/ide/projects/web/tool-reports")
+        self.assertEqual(sent["eslint"]["body"]["commit"], SHA)
+        self.assertEqual(sent["eslint"]["body"]["report"], [{"filePath": "src/a.ts", "messages": []}])
+        self.assertIn("TS2304", sent["tsc"]["body"]["report"])                   # text reports go as text
+        self.assertIn("missing-stats.json", done.stdout + done.stderr)            # named as skipped
+        self.assertFalse(self.stub.gate_requests())                               # upload-reports reads no gate
+
+    def test_coverage_goes_as_json_or_as_text(self):
+        for name, content, expected in (("coverage-summary.json", json.dumps({"src/a.ts": {"lines": {"total": 2, "covered": 1}}}),
+                                         {"src/a.ts": {"lines": {"total": 2, "covered": 1}}}),
+                                        ("lcov.info", "SF:src/a.ts\nLF:2\nLH:1\nend_of_record\n",
+                                         "SF:src/a.ts\nLF:2\nLH:1\nend_of_record\n")):
+            self.stub.requests.clear()
+            folder = Path(tempfile.mkdtemp())
+            (folder / name).write_text(content)
+            done = self.run_step(DIA_PROJECT="web", CANDIDATE_SHA=SHA, DIA_MODE="upload-reports",
+                                 DIA_COVERAGE_REPORT=str(folder / name))
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertEqual([(r["body"]["kind"], r["body"]["report"]) for r in self.uploads()], [("coverage", expected)])
+
+    def test_the_gate_mode_uploads_first_then_reads_the_gate(self):
+        folder = Path(tempfile.mkdtemp())
+        (folder / "audit.json").write_text(json.dumps({"vulnerabilities": {}}))
+        (folder / "broken.json").write_text("{not json")
+        done = self.run_step(DIA_PROJECT="web", CANDIDATE_SHA=SHA, DIA_AUDIT_REPORT=str(folder / "audit.json"),
+                             DIA_AXE_REPORT=str(folder / "broken.json"))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)            # a bad report never fails the gate
+        self.assertEqual([r["body"]["kind"] for r in self.uploads()], ["npm-audit"])
+        self.assertIn("broken.json", done.stderr)
+        upload_at = self.stub.requests.index(self.uploads()[0])
+        self.assertLess(upload_at, self.stub.requests.index(self.stub.gate_requests()[0]))

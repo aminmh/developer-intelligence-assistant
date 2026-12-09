@@ -21,12 +21,16 @@ import re
 from pathlib import Path
 from typing import Any
 
+from projects.frontend.component_interface import angular_interface, react_interface, slots, svelte_interface, vue_interface
+from projects.frontend.field_reads import (
+    FieldFlow, function_key, path_text, response_type, template_reads, type_shape, wrapper_of,
+)
 from projects.frontend.parsing import (
     GRAMMARS, Parsed, build_address, build_url, call_arguments, call_name, enclosing_symbol, field, object_keys, object_pairs,
     parse_file, string_value, text, unwrap, url_parts, walk,
 )
 
-EXTRACTOR_VERSION = 12
+EXTRACTOR_VERSION = 18
 MAX_FILES = 5000
 MAX_FILE_BYTES = 1_000_000
 MAX_ITEMS = 5000
@@ -35,7 +39,7 @@ _REACH_DEPTH = 6
 SKIP_DIRS = {".git", "node_modules", "vendor", "dist", "build", "coverage", ".next", ".nuxt", ".output", ".angular",
              ".cache", "tmp", "temp", "out", "storybook-static", "__tests__", "__mocks__", "e2e", "cypress"}
 _SKIP_FILE = re.compile(r"\.(spec|test|stories|d)\.[cm]?[jt]sx?$|\.config\.[cm]?[jt]s$")
-_SOURCE_SUFFIXES = (*GRAMMARS, ".vue")
+_SOURCE_SUFFIXES = (*GRAMMARS, ".vue", ".svelte")
 _RESOLVE_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".vue", ".mjs", ".mts")
 
 HTTP_METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
@@ -66,7 +70,9 @@ _STORE_CLASSES = {("@tanstack/react-query", "QueryClient"): "query-client", ("@t
 _ROUTE_HOOKS = ("resolve", "canActivate", "canActivateChild", "canMatch", "canLoad", "canDeactivate", "loader", "action",
                 "beforeEnter")
 _TEMPLATE_TAG = re.compile(r"<([A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*)[\s/>]")
-_FRAMEWORK_PACKAGES = (("angular", "@angular/core"), ("vue", "nuxt"), ("vue", "vue"), ("react", "next"), ("react", "react"))
+_FRAMEWORK_PACKAGES = (("angular", "@angular/core"), ("vue", "nuxt"), ("vue", "vue"), ("react", "next"), ("react", "react"),
+                       ("svelte", "@sveltejs/kit"), ("svelte", "svelte"))
+_META_FRAMEWORKS = {"nuxt": "nuxt", "next": "next", "@sveltejs/kit": "sveltekit"}
 
 
 def _pascal(tag: str) -> str:
@@ -104,8 +110,8 @@ def detect_framework(package_dir: Path) -> dict[str, Any] | None:
                     **(data.get("peerDependencies") or {})} if data else {}
     for framework, package in _FRAMEWORK_PACKAGES:
         if package in dependencies:
-            core = {"angular": "@angular/core", "vue": "vue", "react": "react"}[framework]
-            return {"framework": framework, "meta_framework": package if package in ("nuxt", "next") else None,
+            core = {"angular": "@angular/core", "vue": "vue", "react": "react", "svelte": "svelte"}[framework]
+            return {"framework": framework, "meta_framework": _META_FRAMEWORKS.get(package),
                     "version": str(dependencies.get(core) or dependencies[package])[:40],
                     "inertia": any(name.startswith("@inertiajs/") for name in dependencies)}
     return None
@@ -153,6 +159,8 @@ class _File:
         self.units: dict[str, _Unit] = {}
         self.module_refs: set[tuple[str, str | None]] = set()   # statements outside any declaration
         self.default_export: str | None = None                  # `export default Name`
+        self.bootstrap: list[str] = []                          # NgModule `bootstrap: [AppComponent]`
+        self.env_vars: set[str] = set()                         # `process.env.X`, `import.meta.env.X`
 
 
 class _Unit:
@@ -752,6 +760,10 @@ def _http_call(node: Any, parsed: Parsed, facts: _File) -> None:
         # What the checker may rely on: names are trusted as complete only when every part was visible.
         "query": query, "query_complete": bool(query_complete and options_seen and url is not None),
         "has_body": body_node is not None, "body_keys": body_keys, "body_complete": bool(body_keys is not None and body_complete),
+        "response_type": response_type(node, parsed.source)[0],
+        # Kept until field reads are traced (see `_FieldTrace`), then removed.
+        "_node": node, "_parsed": parsed, "_angular": _is_angular_client(target, facts),
+        "_response_array": response_type(node, parsed.source)[1],
     })
 
 
@@ -797,7 +809,521 @@ def _request_builder(node: Any, parsed: Parsed, facts: _File) -> None:
         # Parameters and the body are added later through rb.query()/rb.body(); they are not read here.
         "query": query, "query_complete": False,
         "has_body": method.lower() in ("post", "put", "patch"), "body_keys": None, "body_complete": False,
+        "response_type": None, "_node": _request_of_builder(node, parsed), "_parsed": parsed, "_angular": False,
     })
+
+
+def _request_of_builder(node: Any, parsed: Parsed) -> Any:
+    """The `this.http.request(rb.build(...))` call a request builder feeds, in the same method."""
+    method = node.parent
+    while method is not None and method.type not in ("method_definition", "function_declaration", "arrow_function"):
+        method = method.parent
+    for item in walk(method) if method is not None else ():
+        if item.type == "call_expression" and call_name(item, parsed.source)[1] == "request" \
+                and "build" in text(item, parsed.source):
+            return item
+    return node
+
+
+def _is_angular_client(target: str, facts: _File) -> bool:
+    """`this.http.get(...)` on an injected Angular `HttpClient`: its result is the body itself."""
+    parts = target.split(".")
+    origin = facts.field_origins.get(parts[1]) if parts[0] == "this" and len(parts) == 2 else facts.bindings.get(parts[0])
+    return origin == ("@angular/common/http", "HttpClient")
+
+
+class _FieldTrace:
+    """Field reads of every request: in the file that makes it, then in the callers of each function that
+    returns its result, repeated until no new caller turns up (a service method returning another's result)."""
+
+    MAX_ROUNDS = 6
+
+    def __init__(self, facts: dict[str, "_File"], parsed_blocks: dict[str, list[Parsed]], resolver: "_Resolver",
+                 defining_files: Any) -> None:
+        self.facts, self.parsed_blocks, self.resolver, self.defining_files = facts, parsed_blocks, resolver, defining_files
+        self.reads: dict[int, list[dict[str, Any]]] = {}
+        self.incomplete: set[tuple[str, int]] = set()
+        # (file, property or top-level name) -> (request id, state) it holds, for template reads
+        self.assigned: dict[tuple[str, str], set[tuple[int, tuple]]] = {}
+        # (file, owner, member) -> request id -> states of the value that function returns
+        self.returns: dict[tuple[str, str, str | None], dict[int, set]] = {}
+
+    def run(self, http_calls: list[dict[str, Any]]) -> None:
+        for call in http_calls:
+            node, parsed, angular = call.pop("_node", None), call.pop("_parsed", None), call.pop("_angular", False)
+            if node is not None and parsed is not None:
+                self._flow(call["id"], call["file"], parsed).follow(node, (), wrapper_of(call, angular))
+        if not self.returns:
+            return
+        callers = [(path, parsed, node, keys) for path, blocks in self.parsed_blocks.items() for parsed in blocks
+                   for node in walk(parsed.root) if node.type == "call_expression"
+                   for keys in [self._callee_keys(node, parsed, self.facts[path])] if keys]
+        done: set[tuple[int, int, tuple]] = set()
+        for _round in range(self.MAX_ROUNDS):
+            fresh = False
+            for index, (path, parsed, node, keys) in enumerate(callers):
+                for key in keys:
+                    for call_id, states in list(self.returns.get(key, {}).items()):
+                        for state in list(states):
+                            if (index, call_id, state) in done:
+                                continue
+                            done.add((index, call_id, state))
+                            fresh = True
+                            self._flow(call_id, path, parsed).follow(node, *state)
+            if not fresh:
+                break
+
+    def _flow(self, call_id: int, file: str, parsed: Parsed, source: str = "code", owner: str | None = None) -> FieldFlow:
+        found = self.reads.setdefault(call_id, [])
+
+        def record(path: tuple[str, ...], at: Any) -> None:
+            found.append({"call": call_id, "path": path_text(path), "file": file, "line": parsed.line(at), "source": source,
+                          **({"_owner": owner} if owner else {})})
+
+        def assigned(name: str, state: tuple) -> None:
+            self.assigned.setdefault((file, name), set()).add((call_id, state))
+
+        def returned(function: Any, state: tuple) -> None:
+            named = function_key(function, parsed.source)
+            if named is not None:
+                self.returns.setdefault((file, *named), {}).setdefault(call_id, set()).add(state)
+
+        return FieldFlow(parsed, record, lambda: self.incomplete.add((file, call_id)), returned, assigned)
+
+    def type_reads(self, component: dict[str, Any], reached: list[int], http_calls: list[dict[str, Any]]) -> None:
+        """Reads of values the component's code types with a request's generic type: `(user: User) => user.name`."""
+        file = component["file"]
+        for call_id in dict.fromkeys(reached):
+            name, array = http_calls[call_id].get("response_type"), http_calls[call_id].get("_response_array", False)
+            if not name:
+                continue
+            for parsed in self.parsed_blocks.get(file, []):
+                flow = self._flow(call_id, file, parsed, "type", component["id"])
+                for node in walk(parsed.root):
+                    annotation = field(node, "type") if node.type in (
+                        "public_field_definition", "required_parameter", "optional_parameter", "variable_declarator") else None
+                    shape = type_shape(text(annotation, parsed.source), name, array) if annotation is not None else None
+                    if shape is None:
+                        continue
+                    if node.type == "public_field_definition":
+                        flow._bind_field(text(field(node, "name"), parsed.source), shape, None, node, 0)
+                        continue
+                    pattern = field(node, "pattern") if node.type != "variable_declarator" else field(node, "name")
+                    if pattern is None or pattern.type != "identifier":
+                        continue
+                    function = node.parent.parent if node.type != "variable_declarator" and node.parent is not None else None
+                    scope = field(function, "body") if function is not None else FieldFlow._scope_of(node)
+                    flow._bind_name(text(pattern, parsed.source), shape, None, scope, pattern.end_byte, 0)
+
+    def template_reads(self, component: dict[str, Any], reached: list[int], markup: str, file: str, first_line: int) -> None:
+        """Reads in the component's template of the properties and top-level names that hold a request's result."""
+        reached_set = set(reached)
+        for (owner_file, name), entries in list(self.assigned.items()):
+            if owner_file != component["file"]:
+                continue
+            for call_id, state in entries:
+                if call_id not in reached_set:
+                    continue
+                found = self.reads.setdefault(call_id, [])
+
+                def record(path: tuple[str, ...], offset: int, call_id: int = call_id, found: list = found) -> None:
+                    found.append({"call": call_id, "path": path_text(path), "file": file, "source": "template",
+                                  "line": first_line + markup.count("\n", 0, offset), "_owner": component["id"]})
+
+                template_reads(markup, name, state, record)
+
+    # ── which function a call site calls ─────────────────────────────────────
+
+    def _callee_keys(self, node: Any, parsed: Parsed, entry: "_File") -> list[tuple[str, str, str | None]]:
+        function = field(node, "function")
+        source = parsed.source
+        if function is None:
+            return []
+        if function.type == "identifier":
+            name = text(function, source)
+            if name in entry.units:
+                return [(entry.path, name, None)]
+            binding = entry.bindings.get(name)
+            return self._imported(entry, binding, None) if binding else []
+        if function.type != "member_expression":
+            return []
+        target, member = field(function, "object"), text(field(function, "property"), source)
+        if target is None:
+            return []
+        if target.type == "this":
+            owner = node.parent
+            while owner is not None and owner.type not in ("class_declaration", "abstract_class_declaration"):
+                owner = owner.parent
+            name = field(owner, "name") if owner is not None else None
+            return self._class_keys(entry.path, text(name, source), member) if name is not None else []
+        if target.type == "member_expression" and field(target, "object") is not None \
+                and field(target, "object").type == "this":
+            binding = entry.field_origins.get(text(field(target, "property"), source))
+            return self._imported(entry, binding, member) if binding else []
+        if target.type == "identifier":
+            name = text(target, source)
+            if name in entry.units:
+                return self._class_keys(entry.path, name, member)
+            binding = entry.bindings.get(name)
+            if binding is None:
+                return []
+            if binding[1] == "*":                                # `import * as api`; `api.listOrders()`
+                return self._imported(entry, (binding[0], member), None)
+            return self._imported(entry, binding, member)
+        if target.type == "call_expression" and text(field(target, "function"), source) == "inject":
+            arguments = call_arguments(target)                   # `inject(OrdersService).list()`
+            if arguments and arguments[0].type == "identifier":
+                binding = entry.bindings.get(text(arguments[0], source))
+                return self._imported(entry, binding, member) if binding else []
+        return []
+
+    def _imported(self, entry: "_File", binding: tuple[str, str], member: str | None) -> list[tuple[str, str, str | None]]:
+        target = self.resolver.resolve(binding[0], entry.path)
+        if target is None or target not in self.facts:
+            return []
+        name = self.facts[target].default_export if binding[1] == "default" else binding[1]
+        if not name:
+            return []
+        return [key for file in self.defining_files(target, name) for key in self._class_keys(file, name, member)]
+
+    def _class_keys(self, file: str, owner: str, member: str | None, depth: int = 0) -> list[tuple[str, str, str | None]]:
+        """The function itself, and for a method, the same method in the classes it extends."""
+        keys = [(file, owner, member)]
+        entry = self.facts.get(file)
+        unit = entry.units.get(owner) if entry is not None else None
+        if member is None or unit is None or depth >= 3:
+            return keys
+        for base in unit.bases:
+            if base in entry.units:
+                keys += self._class_keys(file, base, member, depth + 1)
+            elif base in entry.bindings:
+                binding = entry.bindings[base]
+                target = self.resolver.resolve(binding[0], file)
+                if target is not None and target in self.facts:
+                    for defining in self.defining_files(target, binding[1]):
+                        keys += self._class_keys(defining, binding[1], member, depth + 1)
+        return keys
+
+
+def _unique_reads(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    seen, result = set(), []
+    for read in sorted(found, key=lambda r: (r["call"], r["path"], r["file"], r["line"], r["source"])):
+        key = (read["call"], read["path"], read["file"], read["line"], read["source"])
+        if key not in seen and read["path"]:
+            seen.add(key)
+            result.append({k: v for k, v in read.items() if k != "_owner"})
+    return result
+
+
+_FRAMEWORK_FILES = re.compile(
+    r"(^|/)(app|pages)/(.*/)?(layout|template|loading|error|global-error|not-found|default|page)\.[jt]sx?$"
+    r"|(^|/)pages/_(app|document)\.[jt]sx?$|(^|/)layouts/[^/]+\.vue$|(^|/)(app|error)\.vue$")
+_DYNAMIC_TEMPLATE = re.compile(r"<component\b[^>]*\s(?::is|v-bind:is)\s*=|ngComponentOutlet|<svelte:component\b")
+_DYNAMIC_CALLS = {"resolveComponent", "resolveDynamicComponent", "createComponent"}
+_INERTIA_PAGE = re.compile(r"(^|/)[Pp]ages/")
+
+
+_OUTLET_TAGS = {"router-outlet", "RouterView", "router-view", "Outlet", "NuxtPage", "nuxt-page"}
+_LAYOUT_FILES = re.compile(r"(^|/)app/(.*/)?layout\.[jt]sx?$|(^|/)layouts/[^/]+\.vue$|(^|/)\+layout\.svelte$")
+
+
+def _root_components(facts: dict[str, "_File"], by_file: dict[str, list[dict[str, Any]]], resolver: "_Resolver",
+                     defining_files: Any) -> list[str]:
+    """Ids of the bootstrapped root components: NgModule `bootstrap`, `bootstrapApplication(X)`, `createApp(X)`."""
+    roots: list[str] = []
+    for path, entry in facts.items():
+        for name in entry.bootstrap:
+            files = [path]
+            binding = entry.bindings.get(name)
+            if binding is not None:
+                target = resolver.resolve(binding[0], path)
+                files = (defining_files(target, binding[1]) or [target]) if target else []
+            for file in files:
+                for component in by_file.get(file, []):
+                    wanted = name if binding is None or binding[1] in ("*", "default") else binding[1]
+                    if (component["name"] == wanted or (binding is not None and binding[1] == "default")) \
+                            and component["id"] not in roots:
+                        roots.append(component["id"])
+    return roots
+
+
+def _link_layouts(components: list[dict[str, Any]], routes: list[dict[str, Any]], container_components: dict[tuple, str],
+                  route_parents: dict[tuple, tuple | None], roots: list[str]) -> None:
+    """`layout_of` on each layout component and `layouts` on each route, from the routes nested under it. A
+    bootstrapped root with an outlet wraps every route; a layout inside another component's template wraps
+    the routes of the components that embed it."""
+    by_id = {component["id"]: component for component in components}
+    component_of = dict(container_components)
+    parent_of = dict(route_parents)
+    for route in routes:
+        if route.get("_key") is not None:
+            component_of.setdefault(route["_key"], route.get("component_id"))
+            parent_of[route["_key"]] = route.get("_parent")
+    for component in components:
+        component["layout_of"] = []
+    root_layouts = [root for root in roots if by_id.get(root, {}).get("layout")]
+    for route in routes:
+        layouts: list[str] = []
+        for root in root_layouts:
+            layouts.append(root)
+            by_id[root]["layout_of"].append(route["path"])
+        key, seen = route.get("_parent"), set()
+        while key is not None and key not in seen:
+            seen.add(key)
+            owner = by_id.get(component_of.get(key) or "")
+            if owner is not None and owner.get("layout") and owner["id"] not in layouts:
+                layouts.append(owner["id"])
+                if route["path"] not in owner["layout_of"]:
+                    owner["layout_of"].append(route["path"])
+            key = parent_of.get(key)
+        # File-based layouts wrap the routes in their directory (Next.js `app/**/layout`, SvelteKit `+layout`).
+        for component in components:
+            if component.get("layout") and _LAYOUT_FILES.search(component["file"]) and route.get("kind") == "file" \
+                    and (route.get("file") or "").startswith(posixpath.dirname(component["file"]) + "/") \
+                    and component["id"] not in layouts:
+                layouts.append(component["id"])
+                component["layout_of"].append(route["path"])
+        route["layouts"] = layouts
+        route.pop("_key", None)
+        route.pop("_parent", None)
+    # A layout embedded in another component (`<app-sidebar>` holding the outlet) wraps what its embedders wrap,
+    # or the routes they render.
+    routes_by_component: dict[str, list[dict[str, Any]]] = {}
+    for route in routes:
+        routes_by_component.setdefault(route.get("component_id") or "", []).append(route)
+    embedders: dict[str, list[str]] = {}
+    for component in components:
+        for child in component.get("uses") or []:
+            embedders.setdefault(child, []).append(component["id"])
+    def wrapped_by(owner: str, depth: int = 0) -> list[str]:
+        """The routes a component's content wraps: all of them for a root, else its routes or its embedders'."""
+        if owner in roots:
+            return [route["path"] for route in routes]
+        found = [route["path"] for route in routes if owner in route["layouts"]] \
+            or [route["path"] for route in routes_by_component.get(owner, [])]
+        if not found and depth < 4:
+            found = [path for parent in embedders.get(owner, []) for path in wrapped_by(parent, depth + 1)]
+        return found
+
+    for component in components:
+        if not component.get("layout") or component["layout_of"]:
+            continue
+        for owner in embedders.get(component["id"], []):
+            wrapped = wrapped_by(owner)
+            for route in routes:
+                if route["path"] in wrapped and component["id"] not in route["layouts"]:
+                    route["layouts"].append(component["id"])
+                    component["layout_of"].append(route["path"])
+    for component in components:
+        component["layout_of"] = list(dict.fromkeys(component["layout_of"]))
+
+
+def _mark_unused(components: list[dict[str, Any]], routes: list[dict[str, Any]], facts: dict[str, "_File"],
+                 parsed_blocks: dict[str, list[Parsed]], templates: dict[str, str], resolver: "_Resolver",
+                 defining_files: Any, app_root: Path, meta_framework: str | None, dynamic_inline: set[str],
+                 template_tags: set[str], inertia: bool) -> str | None:
+    """Set `unused` on components nothing reaches; return a note when dynamic loading makes that a candidate list."""
+    used: set[str] = {route.get("component_id") for route in routes} | {route.get("redirect_component_id") for route in routes}
+    used |= {child for component in components for child in component.get("uses") or []}
+    # Code references (decorator metadata excluded), resolved to the (file, exported name) they import.
+    referenced: set[tuple[str, str]] = set()
+    for path, entry in facts.items():
+        roots = {root for root, _member in entry.module_refs}
+        for unit in entry.units.values():
+            roots |= {root for root, _member in unit.refs}
+            for member_refs in (unit.members or {}).values():
+                roots |= {root for root, _member in member_refs}
+        for name in entry.bootstrap:
+            roots.add(name)
+        for local in roots:
+            if local in entry.units:
+                referenced.add((path, local))
+            binding = entry.bindings.get(local)
+            if binding is None:
+                continue
+            target = resolver.resolve(binding[0], path)
+            if target is None:
+                continue
+            if binding[1] == "default":
+                referenced.add((target, "default"))
+            elif binding[1] != "*":
+                for file in defining_files(target, binding[1]) or [target]:
+                    referenced.add((file, binding[1]))
+    published: dict[str, bool | None] = {}                    # directory -> its package is published; None: no package.json
+
+    def in_published_package(file: str) -> bool:
+        """Whether the nearest package.json above ``file`` is a published package (not private, with an entry)."""
+        directory = posixpath.dirname(file)
+        while True:
+            if directory not in published:
+                manifest = app_root / directory / "package.json"
+                data = _read_json(manifest) if manifest.exists() else None
+                published[directory] = None if data is None else (
+                    not data.get("private") and any(key in data for key in ("main", "module", "exports")))
+            if published[directory] is not None:
+                return bool(published[directory])
+            if not directory:
+                return False
+            directory = posixpath.dirname(directory)
+
+    for component in components:
+        entry = facts.get(component["file"])
+        name, file = component["name"], component["file"]
+        reached = (component["id"] in used or (file, name) in referenced
+                   or (component.get("selector") or "") in template_tags     # two components may share a selector
+                   or (inertia and _INERTIA_PAGE.search(file) is not None)    # the back end renders pages by name
+                   or ((file, "default") in referenced and (entry is None or entry.default_export in (None, name)
+                                                           or component["kind"] == "vue"))
+                   or bool(meta_framework and _FRAMEWORK_FILES.search(file))
+                   or in_published_package(file))
+        component["unused"] = not reached
+    dynamic = sorted({path for path, entry in facts.items() if _DYNAMIC_TEMPLATE.search(entry.template or "")}
+                     | {path for path, text_ in templates.items() if _DYNAMIC_TEMPLATE.search(text_)}
+                     | dynamic_inline
+                     | {path for path, blocks in parsed_blocks.items() for parsed in blocks for node in walk(parsed.root)
+                        if node.type == "call_expression" and call_name(node, parsed.source)[1] in _DYNAMIC_CALLS})
+    if dynamic and any(component["unused"] for component in components):
+        shown = ", ".join(dynamic[:5]) + (f" and {len(dynamic) - 5} more" if len(dynamic) > 5 else "")
+        return (f"Components are loaded dynamically in {shown}, so a component marked unused may still be "
+                "loaded there. Treat unused as a list to check, not to delete.")
+    return None
+
+
+def _type_lookup(entry: "_File", facts: dict[str, "_File"], resolver: "_Resolver", defining_files: Any) -> Any:
+    """Finds the properties of an interface or type alias by name: in the file, then through its imports
+    (type-only imports included)."""
+    def lookup(name: str) -> list[tuple[str, bool]] | None:
+        for model in entry.models:
+            if model["name"] == name:
+                return [(p["name"], p["optional"]) for p in model["properties"]]
+        for specifier, names in entry.imports.items():
+            if name not in names:
+                continue
+            target = resolver.resolve(specifier, entry.path)
+            for file in (defining_files(target, name) if target else []):
+                for model in facts[file].models if file in facts else []:
+                    if model["name"] == name:
+                        return [(p["name"], p["optional"]) for p in model["properties"]]
+        return None
+    return lookup
+
+
+def _env_vars(facts: dict[str, "_File"]) -> list[dict[str, Any]]:
+    """Environment variables the code reads, with up to 5 files reading each."""
+    files: dict[str, list[str]] = {}
+    for path, entry in facts.items():
+        for name in entry.env_vars:
+            files.setdefault(name, []).append(path)
+    return [{"name": name, "files": sorted(paths)[:5]} for name, paths in sorted(files.items())]
+
+
+MAX_COUPLING_ROWS = 20
+MAX_CYCLES = 50
+
+
+def module_coupling(imports: dict[str, list[str]], files: list[str]) -> dict[str, Any]:
+    """Fan-in and fan-out over resolved project imports (the 20 highest of each) and the import cycles, each in import
+    order from its first file. Spec: @.archcore/frontend-assist/frontend-tool-reports.spec.md"""
+    known = set(files)
+    edges = {file: [target for target in imports.get(file, []) if target in known and target != file] for file in files}
+    fan_in: dict[str, int] = {}
+    for targets in edges.values():
+        for target in targets:
+            fan_in[target] = fan_in.get(target, 0) + 1
+
+    def top(counts: dict[str, int]) -> list[dict[str, Any]]:
+        ranked = sorted(((file, count) for file, count in counts.items() if count), key=lambda item: (-item[1], item[0]))
+        return [{"file": file, "count": count} for file, count in ranked[:MAX_COUPLING_ROWS]]
+
+    # Strongly connected components (iterative Tarjan): every component of two or more files holds a cycle.
+    index_of: dict[str, int] = {}
+    low: dict[str, int] = {}
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    components: list[list[str]] = []
+    counter = 0
+    for start in sorted(files):
+        if start in index_of:
+            continue
+        work = [(start, 0)]
+        while work:
+            node, position = work.pop()
+            if position == 0:
+                index_of[node] = low[node] = counter
+                counter += 1
+                stack.append(node)
+                on_stack.add(node)
+            children = edges[node]
+            if position < len(children):
+                work.append((node, position + 1))
+                child = children[position]
+                if child not in index_of:
+                    work.append((child, 0))
+                elif child in on_stack:
+                    low[node] = min(low[node], index_of[child])
+                continue
+            if low[node] == index_of[node]:
+                component = []
+                while True:
+                    member = stack.pop()
+                    on_stack.discard(member)
+                    component.append(member)
+                    if member == node:
+                        break
+                if len(component) > 1:
+                    components.append(component)
+            if work:
+                parent = work[-1][0]
+                low[parent] = min(low[parent], low[node])
+    cycles = []
+    for component in components:
+        members, first = set(component), min(component)
+        ordered, current = [first], first
+        while True:                                            # follow imports inside the component, in import order
+            following = next((t for t in edges[current] if t in members and t not in ordered), None)
+            if following is None:
+                break
+            ordered.append(following)
+            current = following
+        ordered += sorted(members - set(ordered))
+        cycles.append(ordered)
+    cycles.sort(key=lambda cycle: (len(cycle), cycle))
+    return {"modules": len(files), "fan_in": top(fan_in), "fan_out": top({f: len(t) for f, t in edges.items()}),
+            "cycles": cycles[:MAX_CYCLES], "cycles_total": len(cycles)}
+
+
+def _modules_reached(path: str, imports: dict[str, list[str]], imported_files: Any, component_files: set[str]) -> set[str]:
+    """The non-component modules a file imports, directly or through other modules."""
+    reached, frontier = set(), [path]
+    for _depth in range(_REACH_DEPTH):
+        following = []
+        for current in frontier:
+            for edge in imports.get(current, []):
+                for target in imported_files(current, edge):
+                    if target not in reached and target not in component_files and target != path:
+                        reached.add(target)
+                        following.append(target)
+        frontier = following
+    return reached
+
+
+def _templates_of(component: dict[str, Any], entry: "_File", templates: dict[str, str],
+                  app_root: Path) -> list[tuple[str, str, int]]:
+    """(markup, file, line of its first character) for each template of a component."""
+    found: list[tuple[str, str, int]] = []
+    inline = component.get("inline_template") or (entry.template if component["kind"] in ("vue", "svelte") else "")
+    if inline:
+        try:
+            source = (app_root / component["file"]).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            source = ""
+        index = source.find(inline)
+        found.append((inline, component["file"], source.count("\n", 0, index) + 1 if index >= 0 else 1))
+    if component.get("template_url"):
+        url = posixpath.normpath(posixpath.join(posixpath.dirname(component["file"]), component["template_url"]))
+        if url in templates:
+            found.append((templates[url], url, 1))
+    return found
 
 
 def _model(node: Any, parsed: Parsed, facts: _File) -> None:
@@ -856,7 +1382,7 @@ def _route_hooks(pairs: dict[str, Any], source: bytes, file: str) -> list[tuple[
 
 def _route_objects(array: Any, parsed: Parsed, prefix: str, seen: set[int], facts: "_File",
                    depth: int = 0, list_file: "_File | None" = None,
-                   inherited: tuple = ()) -> list[dict[str, Any]]:
+                   inherited: tuple = (), parent: tuple | None = None) -> list[dict[str, Any]]:
     """Routes of one route array; elements and `children` may be route objects declared in other files.
     ``list_file`` is the file whose route list this is; a route declared elsewhere records its own file.
     ``inherited`` are the resolvers and guards of the parent routes, which run for every child too."""
@@ -883,6 +1409,7 @@ def _route_objects(array: Any, parsed: Parsed, prefix: str, seen: set[int], fact
         if owner is not list_file:
             route["defined_in"] = owner.path              # modules in this route resolve from the file that declares it
         route["hooks"] = (*inherited, *_route_hooks(pairs, where.source, owner.path))
+        route["_key"], route["_parent"] = (owner.path, obj.id), parent
         if "loadChildren" in pairs:
             route["children_module"] = _import_specifier(pairs["loadChildren"], where.source)
             route["lazy"] = True
@@ -891,7 +1418,7 @@ def _route_objects(array: Any, parsed: Parsed, prefix: str, seen: set[int], fact
         children, child_where, child_owner = _value_of(pairs.get("children"), where, owner)
         if children is not None and children.type == "array":
             routes.extend(_route_objects(children, child_where, full, seen, child_owner, depth + 1, list_file,
-                                         route["hooks"]))
+                                         route["hooks"], route["_key"]))
     return routes
 
 
@@ -925,10 +1452,10 @@ def _jsx_attributes(element: Any, parsed: Parsed) -> dict[str, Any]:
 
 
 def _jsx_routes(node: Any, parsed: Parsed, prefix: str, routes: list[dict[str, Any]], file: str = "",
-                inherited: tuple = ()) -> None:
+                inherited: tuple = (), parent: tuple | None = None) -> None:
     """``<Route path="..." element={<X/>}>`` trees (React Router), with nested paths joined."""
     for child in node.named_children:
-        hooks = inherited
+        hooks, key = inherited, parent
         opening = child if child.type == "jsx_self_closing_element" else (
             field(child, "open_tag") or next((c for c in child.named_children if c.type == "jsx_opening_element"), None)
         ) if child.type == "jsx_element" else None
@@ -942,10 +1469,12 @@ def _jsx_routes(node: Any, parsed: Parsed, prefix: str, routes: list[dict[str, A
             values = {key: next((c for c in value.named_children), value) if value.type == "jsx_expression" else value
                       for key, value in values.items()}
             hooks = (*inherited, *_route_hooks(values, parsed.source, file))
+            key = (file, opening.id)
             if path is not None or target is not None:
                 routes.append({"path": next_prefix, "line": parsed.line(opening), "kind": "config",
-                               "children_module": None, "redirect": None, "hooks": hooks, **_route_component(target, parsed)})
-        _jsx_routes(child, parsed, next_prefix, routes, file, hooks)
+                               "children_module": None, "redirect": None, "hooks": hooks, "_key": key, "_parent": parent,
+                               **_route_component(target, parsed)})
+        _jsx_routes(child, parsed, next_prefix, routes, file, hooks, key)
 
 
 def _decorator_class(decorator: Any) -> Any:
@@ -987,6 +1516,12 @@ def _scan(parsed: Parsed, facts: _File, framework: str, imports_collected: bool 
         kind = node.type
         if kind in ("identifier", "type_identifier"):
             facts.identifiers.add(text(node, parsed.source))
+        elif kind in ("member_expression", "subscript_expression") and field(node, "object") is not None \
+                and text(field(node, "object"), parsed.source) in ("process.env", "import.meta.env"):
+            name = text(field(node, "property"), parsed.source) if kind == "member_expression" \
+                else string_value(field(node, "index"), parsed.source)
+            if name and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+                facts.env_vars.add(name)
         elif kind in ("interface_declaration", "type_alias_declaration"):
             _model(node, parsed, facts)
         elif kind == "call_expression":
@@ -999,6 +1534,10 @@ def _scan(parsed: Parsed, facts: _File, framework: str, imports_collected: bool 
                 continue
             _http_call(node, parsed, facts)
             target, name = call_name(node, parsed.source)
+            if name in ("bootstrapApplication", "createApp"):          # the application's root component
+                first = call_arguments(node)[:1]
+                if first and first[0].type == "identifier":
+                    facts.bootstrap.append(text(first[0], parsed.source))
             store_kind, store_origin = _store_call(target, name, facts, uses_zustand)
             if store_kind:
                 owner = enclosing_symbol(node, parsed.source).split(".")[0]
@@ -1038,7 +1577,10 @@ def _scan(parsed: Parsed, facts: _File, framework: str, imports_collected: bool 
                     "selector": string_value(unwrap(options.get("selector")), parsed.source),
                     "template_url": string_value(unwrap(options.get("templateUrl")), parsed.source),
                     "inline_template": string_value(unwrap(options.get("template")), parsed.source) or "",
-                    "tags": [], "identifiers": None})
+                    "tags": [], "identifiers": None, **angular_interface(decorated, parsed, options)})
+            elif decorator_name == "NgModule" and options.get("bootstrap") is not None:
+                facts.bootstrap += [text(item, parsed.source) for item in options["bootstrap"].named_children
+                                    if item.type == "identifier"]
             elif decorator_name == "Injectable":
                 injectable = facts.bindings.get("Injectable")
                 facts.stores.append({"name": class_name, "kind": "service", "file": facts.path, "line": parsed.line(decorated),
@@ -1060,17 +1602,25 @@ def _scan(parsed: Parsed, facts: _File, framework: str, imports_collected: bool 
                 for name, body in candidates:
                     if name[:1].isupper() and _has_jsx(body):
                         facts.components.append({"name": name, "kind": "react", "file": facts.path,
-                                                 "line": parsed.line(body), "tags": _jsx_names(body, parsed)})
+                                                 "line": parsed.line(body), "tags": _jsx_names(body, parsed),
+                                                 "_function": body, "_parsed": parsed})
 
 
 def _file_routes(files: list[str], app: dict[str, Any]) -> list[dict[str, Any]]:
-    """File-based routes of Next.js (pages/ and app/) and Nuxt (pages/)."""
+    """File-based routes of Next.js (pages/ and app/), Nuxt (pages/) and SvelteKit (routes/**/+page.svelte)."""
     routes = []
     for path in files:
-        match = re.match(r"^(?:src/)?(pages|app)/(.+)\.(vue|tsx|jsx|ts|js)$", path)
-        if not match:
-            continue
-        folder, rest, suffix = match.groups()
+        if app["meta_framework"] == "sveltekit":
+            match = re.match(r"^(?:src/)?routes/(?:(.+)/)?\+page\.svelte$", path)
+            if not match:
+                continue
+            # The same shape as a Next.js app route, `<folders>/page`, so the segment rules below apply.
+            folder, rest, suffix = "app", ((match.group(1) or "") + "/page").lstrip("/"), "svelte"
+        else:
+            match = re.match(r"^(?:src/)?(pages|app)/(.+)\.(vue|tsx|jsx|ts|js)$", path)
+            if not match:
+                continue
+            folder, rest, suffix = match.groups()
         if app["meta_framework"] == "nuxt":
             if folder != "pages" or suffix != "vue":
                 continue
@@ -1212,6 +1762,70 @@ def _list_files(app_root: Path) -> tuple[list[str], bool]:
                 break
             files.append((Path(directory) / name).relative_to(app_root).as_posix())
     return files, truncated
+
+
+_TEST_FILE = re.compile(r"\.(spec|test)\.[cm]?[jt]sx?$")
+MAX_TEST_FILES, MAX_COMPONENT_TESTS = 2000, 20
+
+
+def _list_tests(app_root: Path) -> list[str]:
+    """Test files: `*.spec.*` / `*.test.*`, or any script under `__tests__` (frontend-tests-and-vitals clause 2)."""
+    skip = SKIP_DIRS - {"__tests__"}
+    found: list[str] = []
+    for directory, dirs, names in os.walk(app_root):
+        dirs[:] = sorted(name for name in dirs if name.lower() not in skip)
+        in_tests = "__tests__" in Path(directory).relative_to(app_root).parts
+        for name in sorted(names):
+            if _TEST_FILE.search(name) or (in_tests and re.search(r"\.[cm]?[jt]sx?$", name)):
+                found.append((Path(directory) / name).relative_to(app_root).as_posix())
+                if len(found) >= MAX_TEST_FILES:
+                    return found
+    return found
+
+
+def _component_tests(app_root: Path, components: list[dict[str, Any]], resolver: "_Resolver", defining_files) -> None:
+    """Set ``component["tests"]``: test files importing the component's file, followed through barrels. Test files
+    are read for their imports only, so they never add components, routes or requests to the map."""
+    by_file: dict[str, list[dict[str, Any]]] = {}
+    for component in components:
+        component["tests"] = []
+        by_file.setdefault(component["file"], []).append(component)
+    for path in _list_tests(app_root):
+        full = app_root / path
+        try:
+            if full.stat().st_size > MAX_FILE_BYTES:
+                continue
+            blocks, _template = parse_file(Path(path).suffix.lower(), full.read_bytes())
+        except (OSError, ValueError, RuntimeError):
+            continue
+        entry = _File(path)
+        for parsed in blocks:
+            _collect_imports(parsed, entry)
+        reached: set[str] = set()
+        for specifier, names in [*entry.imports.items(), *((s, []) for s in entry.lazy_imports)]:
+            target = resolver.resolve(specifier, path)
+            if not target:
+                continue
+            reached.add(target)
+            for name in names or ():
+                reached.update(defining_files(target, name))
+        for file in reached:
+            for component in by_file.get(file, []):
+                if path not in component["tests"]:
+                    component["tests"].append(path)
+    for component in components:
+        component["tests"] = sorted(component["tests"])[:MAX_COMPONENT_TESTS]
+
+
+def _svelte_component_name(path: str) -> str:
+    """`Card.svelte` -> `Card`; SvelteKit `routes/orders/[id]/+page.svelte` -> `OrdersIdPage`."""
+    stem = Path(path).stem
+    if not stem.startswith("+"):
+        return _vue_component_name(path)
+    parts = Path(path).parts
+    folders = parts[parts.index("routes") + 1:-1] if "routes" in parts else parts[:-1]
+    words = [re.sub(r"[^A-Za-z0-9]", "", folder) for folder in folders if not folder.startswith("(")]
+    return "".join(word[:1].upper() + word[1:] for word in words if word) + stem[1:].capitalize()
 
 
 def _vue_component_name(path: str) -> str:
@@ -1504,7 +2118,7 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
     app = app or (apps[0] if apps else None)
     if app is None:
         return {"extractor_version": EXTRACTOR_VERSION, "framework": None, "apps": [], "routes": [], "components": [],
-                "stores": [], "http_calls": [], "models": [], "notes": ["No Angular, React, or Vue application was found."],
+                "stores": [], "http_calls": [], "models": [], "notes": ["No Angular, React, Vue, or Svelte application was found."],
                 "files_scanned": 0}
     framework = app["framework"]
     app_root = root / app["root"] if app["root"] else root
@@ -1553,6 +2167,9 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
             _scan(parsed, entry, framework, imports_collected=True)
         if path.endswith(".vue"):
             entry.components.append({"name": _vue_component_name(path), "kind": "vue", "file": path, "line": 1, "tags": []})
+        elif path.endswith(".svelte"):
+            entry.components.append({"name": _svelte_component_name(path), "kind": "svelte", "file": path, "line": 1,
+                                     "tags": []})
     imports: dict[str, list[str]] = {}
     imported_names: dict[str, dict[str, set[str]]] = {}
     for path, entry in facts.items():
@@ -1641,6 +2258,11 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
                     found.append(file)
         return found
 
+    trace = _FieldTrace(facts, parsed_blocks, resolver, defining_files)
+    trace.run(http_calls)
+    field_reads, reads_incomplete = trace.reads, trace.incomplete
+    dynamic_inline: set[str] = set()
+    template_tags: set[str] = set()                          # every tag any template uses, for unused components
     reach = _CallReach(facts, resolver, imports, imported_files, defining_files, http_calls,
                        {(c["file"], c["name"]) for c in components}, component_files)
     for component in components:
@@ -1649,8 +2271,10 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
         used: list[str] = []
         if component["kind"] == "react":
             used = [found["id"] for tag in component["tags"] if (found := pick(tag, path))]
-        elif component["kind"] == "vue":
+        elif component["kind"] in ("vue", "svelte"):
             tags = {_pascal(tag) for tag in _TEMPLATE_TAG.findall(entry.template)}
+            if component["kind"] == "svelte":
+                tags = {tag for tag in tags if tag[:1].isupper()}
             used = [found["id"] for tag in sorted(tags) if (found := pick(tag, path))]
         else:
             markup = component.get("inline_template") or ""
@@ -1670,8 +2294,43 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
         own = set(component["http_calls"])
         component["via_imports"] = sorted((resolved | unresolved) - own)
         component["via_imports_unresolved"] = sorted(unresolved - resolved - own)
+        reached_calls = [*component["http_calls"], *component["via_imports"]]
+        trace.type_reads(component, reached_calls, http_calls)
+        lookup = _type_lookup(entry, facts, resolver, defining_files)
+        if component["kind"] == "react" and component.get("_function") is not None:
+            component.update(react_interface(component.pop("_function"), component.pop("_parsed"), lookup))
+        elif component["kind"] == "vue":
+            component.update(vue_interface(parsed_blocks.get(path, []), entry.template, lookup))
+        elif component["kind"] == "svelte":
+            component.update(svelte_interface(parsed_blocks.get(path, []), lookup))
+        component.setdefault("inputs", [])
+        component.setdefault("outputs", [])
+        component.setdefault("inputs_complete", True)
+        component["layout"] = bool(_OUTLET_TAGS & set(component.get("tags") or [])) or bool(_LAYOUT_FILES.search(path))
+        react_slots = component.pop("slots", [])
+        component["slots"] = list(react_slots)
+        for markup_text, markup_file, first_line in _templates_of(component, entry, templates, app_root):
+            trace.template_reads(component, reached_calls, markup_text, markup_file, first_line)
+            component["slots"] += [name for name in slots(markup_text) if name not in component["slots"]]
+            if _DYNAMIC_TEMPLATE.search(markup_text):
+                dynamic_inline.add(markup_file)
+            template_tags.update(_TEMPLATE_TAG.findall(markup_text))
+            if _OUTLET_TAGS & set(_TEMPLATE_TAG.findall(markup_text)):
+                component["layout"] = True
+        # Reads in its own file and template, and in the services, hooks and API modules it imports on the way to
+        # the request; a shared service's reads do not count for components that never import that service.
+        imported_modules = _modules_reached(path, imports, imported_files, component_files)
+        component["field_reads"] = _unique_reads([
+            read for call_id in reached_calls for read in field_reads.get(call_id, [])
+            if read.get("_owner", component["id"]) == component["id"]
+            and (read["file"] == path or read.get("_owner") or read["file"] in imported_modules)])
+        component["field_reads_incomplete"] = sorted(
+            call_id for call_id in set(reached_calls)
+            if (path, call_id) in reads_incomplete or (http_calls[call_id]["file"], call_id) in reads_incomplete)
         for key in ("tags", "identifiers", "inline_template", "template_url"):
             component.pop(key, None)
+    for call in http_calls:
+        call.pop("_response_array", None)
 
     # Routes: configured lists first, then file-based ones.
     routes: list[dict[str, Any]] = []
@@ -1700,6 +2359,8 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
                 break
         return found
 
+    container_components: dict[tuple, str] = {}            # a lazy-loading route's key -> its component id
+    route_parents: dict[tuple, tuple | None] = {}           # a lazy-loading route's key -> its parent route's key
     # Every path prefix each route file is mounted under. A lazily loaded module's routes are relative to the
     # route that loads it, and that route may itself sit under another lazy module.
     # Each prefix also carries the resolvers and guards of the routes above it, which run for the module's routes.
@@ -1711,21 +2372,23 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
                 target = resolver.resolve(route["children_module"], path)
                 if target:
                     lazy_targets.update(routing_files(target))
-    work = [(path, "", ()) for path in route_files if path not in lazy_targets]
+    work = [(path, "", (), None) for path in route_files if path not in lazy_targets]
     visited: set[tuple[str, str]] = set()
+    mount_parent: dict[tuple[str, str], tuple | None] = {}   # (route file, prefix) -> the route that loads it
     while work and len(visited) < 5000:
-        path, prefix, hooks = work.pop()
+        path, prefix, hooks, parent_key = work.pop()
         if (path, prefix) in visited:
             continue
         visited.add((path, prefix))
         mounted.setdefault(path, {}).setdefault(prefix, hooks)
+        mount_parent.setdefault((path, prefix), parent_key)
         for _p, _pf, route_list in (item for item in pending if item[0] == path):
             for route in route_list:
                 if route.get("children_module"):
                     target = resolver.resolve(route["children_module"], path)
                     for child_file in (routing_files(target) if target else []):
                         work.append((child_file, _join_route(prefix, route["path"].lstrip("/")) if prefix else route["path"],
-                                     (*hooks, *route.get("hooks", ()))))
+                                     (*hooks, *route.get("hooks", ())), route.get("_key")))
     for path in route_files:
         mounted.setdefault(path, {"": ()})
 
@@ -1734,16 +2397,19 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
             for route in route_list:
                 origin = route.get("defined_in") or path   # a route object imported from another file resolves from there
                 target_file = resolver.resolve(route["module"], origin) if route.get("module") else None
-                if route.get("children_module"):
-                    loaded = resolver.resolve(route["children_module"], origin)
-                    if loaded and routing_files(loaded):
-                        continue                         # a container: its own routes are listed with this path as prefix
                 component = None
                 if route.get("component"):
                     component = next((c for c in by_file.get(target_file or "", []) if c["name"] == route["component"]), None) \
                         or pick(route["component"], origin)
                 elif target_file and len(by_file.get(target_file, [])) == 1:
                     component = by_file[target_file][0]
+                if route.get("children_module"):
+                    loaded = resolver.resolve(route["children_module"], origin)
+                    if loaded and routing_files(loaded):
+                        if component is not None and route.get("_key") is not None:
+                            container_components[route["_key"]] = component["id"]
+                            route_parents[route["_key"]] = route.get("_parent") or mount_parent.get((path, prefix))
+                        continue                         # a container: its own routes are listed with this path as prefix
                 routes.append({
                     "path": _join_route(prefix, route["path"].lstrip("/")) if prefix else route["path"],
                     "component": component["name"] if component else route.get("component"),
@@ -1753,6 +2419,7 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
                     "redirect": route.get("redirect"), "segment": route.get("segment") or "",
                     "group": f"{path}:{route['group']}" if route.get("group") is not None else None,
                     "_hooks": (*mounted[path][prefix], *route.get("hooks", ())),
+                    "_key": route.get("_key"), "_parent": route.get("_parent") or mount_parent.get((path, prefix)),
                 })
     if app.get("meta_framework"):
         for route in _file_routes(paths, app):
@@ -1762,6 +2429,11 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
                            "component_id": page[0]["id"] if page else None})
     routes.sort(key=lambda route: (route["path"], route["source_file"], route["line"]))
     _resolve_redirects(routes)
+    _link_layouts(components, routes, container_components, route_parents,
+                  _root_components(facts, by_file, resolver, defining_files))
+    _component_tests(app_root, components, resolver, defining_files)
+    unused_note = _mark_unused(components, routes, facts, parsed_blocks, templates, resolver, defining_files, app_root,
+                               app.get("meta_framework"), dynamic_inline, template_tags, bool(app.get("inertia")))
     # Requests the route's resolvers, guards, and data functions make before (or when leaving) its screen.
     traced_hooks: dict[tuple[str, frozenset], tuple[set[int], set[int]]] = {}
     for route in routes:
@@ -1775,6 +2447,8 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
             resolved |= traced_hooks[(file, refs)][0]
             unresolved |= traced_hooks[(file, refs)][1]
         route["hooks"] = sorted({kind for kind, _file, _refs in hooks})
+        route["guards"] = sorted({root for _kind, _file, refs in hooks for root, _member in refs
+                                  if root not in ("this", "inject") and not root.startswith("this.")})
         route["http_calls"] = sorted(resolved | unresolved)
         route["http_calls_unresolved"] = sorted(unresolved - resolved)
 
@@ -1792,4 +2466,7 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
         "version": app.get("version"), "app_root": app["root"], "apps": apps, "files_scanned": len(facts),
         "routes": routes[:MAX_ITEMS], "components": components, "stores": stores, "http_calls": http_calls,
         "models": models, "imports": {path: targets for path, targets in imports.items() if targets}, "notes": notes,
+        **({"unused_note": unused_note} if unused_note else {}),
+        "coupling": module_coupling(imports, list(facts)),
+        "env_vars": _env_vars(facts),
     }

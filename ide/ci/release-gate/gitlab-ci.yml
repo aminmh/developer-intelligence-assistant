@@ -14,6 +14,18 @@
 #     needs: [deploy]
 #     environment: production
 #
+#   upload-reports:           # front-end tool reports your pipeline produced, for this commit
+#     extends: .dia-upload-reports
+#     stage: test
+#     needs: [lint]
+#     variables:
+#       DIA_ESLINT_REPORT: eslint.json
+#       DIA_AUDIT_REPORT: npm-audit.json
+#
+# The report variables (DIA_ESLINT_REPORT, DIA_TSC_REPORT, DIA_AXE_REPORT, DIA_AUDIT_REPORT,
+# DIA_OUTDATED_REPORT, DIA_BUNDLE_STATS, DIA_COVERAGE_REPORT) also work on .dia-release-gate, which uploads them before
+# reading the gate. A missing file is skipped. Developer Assistant never runs these tools.
+#
 # Set DIA_URL and DIA_TOKEN (a project CI token) as masked CI/CD variables. The project comes from
 # CI_PROJECT_URL, the commit from CI_COMMIT_SHA and the environment from CI_ENVIRONMENT_NAME, else
 # production. Set DIA_GITLAB_TOKEN (api scope) to publish the outcome as a commit status.
@@ -31,3 +43,8 @@
   extends: .dia-release-gate
   variables:
     DIA_MODE: record-baseline
+
+.dia-upload-reports:
+  extends: .dia-release-gate
+  variables:
+    DIA_MODE: upload-reports

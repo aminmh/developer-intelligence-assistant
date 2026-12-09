@@ -385,6 +385,37 @@ def finish_static(report: dict[str, Any], collections: dict[Any, Any], files: di
     report["baseline_checklist"] = baseline_checklist(files, hints)
 
 
+def frontend_facts(project_id: str, base_row: dict[str, Any], candidate_row: dict[str, Any], *,
+                   ui_map_loader: Any = None, checks_loader: Any = None, reports_loader: Any = None) -> dict[str, Any]:
+    """Front-end release facts of the pair (spec frontend-release-checks): UI maps, front-end checks, and the tool
+    reports CI uploaded for both commits. A project without a front end, or without a map, says why."""
+    from projects.frontend.service import UiMapUnavailable, checks_for_revision, ui_map_for_revision
+    from regression.frontend_release import frontend_release_facts
+
+    ui_map_loader = ui_map_loader or ui_map_for_revision
+    checks_loader = checks_loader or checks_for_revision
+    if reports_loader is None:
+        from code_quality.frontend_reports import ToolReportStore
+        store = ToolReportStore()
+        reports_loader = lambda project, commit: store.get(project, commit) if commit else {}  # noqa: E731
+    try:
+        base_map = ui_map_loader(project_id, base_row["revision_id"])
+        head_map = ui_map_loader(project_id, candidate_row["revision_id"])
+    except (UiMapUnavailable, ValueError) as exc:
+        return {"available": False, "reason": str(exc)}
+    if not head_map.get("framework"):
+        return {"available": False, "reason": "The project has no Angular, React, Vue or Svelte application."}
+
+    def checks(revision_id: str) -> dict[str, Any] | None:
+        try:
+            return checks_loader(project_id, revision_id)
+        except (UiMapUnavailable, ValueError):
+            return None
+    return frontend_release_facts(base_map, head_map, reports_loader(project_id, base_row.get("commit_sha")),
+                                  reports_loader(project_id, candidate_row.get("commit_sha")),
+                                  checks(base_row["revision_id"]), checks(candidate_row["revision_id"]))
+
+
 def run_static(project_id: str, check_id: str, *, store: RegressionStore | None = None, registry: Any = None,
                impact: Callable[[str, str, dict[str, Any]], dict[str, Any]] = _run_impact,
                contracts: Any = None, revisions: Callable[[str, str], Any] = _load_revision,
@@ -395,6 +426,7 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
                structure: Callable[..., dict[str, Any]] | None = None,
                routes: Callable[[Any], list[Any]] | None = None,
                drafted: Callable[..., dict[str, Any]] | None = None,
+               frontend: Callable[[str, dict[str, Any], dict[str, Any]], dict[str, Any]] | None = None,
                ) -> dict[str, Any]:
     """Run the static part of a check and save the report."""
     store = store or RegressionStore()
@@ -436,6 +468,11 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
             logger.warning("regression_rule_scan_failed error_type=%s", type(exc).__name__)
             report["static_rule_changes"] = {"state": "unavailable", "reason": "The Semgrep diff scan could not run."}
         report["drafted_rules"] = _drafted_rules(project_id, report, base, candidate, drafted)
+        try:
+            report["frontend"] = (frontend or frontend_facts)(project_id, base_row, candidate_row)
+        except Exception as exc:  # noqa: BLE001 — the rest of the report stands; the gap is stated
+            logger.warning("regression_frontend_facts_failed error_type=%s", type(exc).__name__)
+            report["frontend"] = {"available": False, "reason": "The front-end facts could not be computed."}
         finish_static(report, collections, files)
         _structure_evidence(project_id, report, base_row, candidate_row, collections, prefix,
                             store.boundary_rules(project_id)["rules"], structure)

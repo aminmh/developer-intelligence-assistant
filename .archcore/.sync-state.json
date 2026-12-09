@@ -1016,6 +1016,111 @@
       "source": "check-in-calendar/roadmap-progress-is-set-by-developers-and-verified-by-evidence.adr.md",
       "target": "check-in-calendar/improvement-plan-priority-is-computed-and-tasks-close-on-evidence.adr.md",
       "type": "extends"
+    },
+    {
+      "source": "frontend-assist/response-field-reads.spec.md",
+      "target": "frontend-assist/close-front-end-assistance-gaps.prd.md",
+      "type": "implements"
+    },
+    {
+      "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
+      "target": "frontend-assist/response-field-reads.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
+      "target": "frontend-assist/frontend-tool-results-come-from-ci-uploads.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "frontend-assist/frontend-tool-results-come-from-ci-uploads.adr.md",
+      "target": "release/projects-have-ci-tokens-that-never-accept.adr.md",
+      "type": "extends"
+    },
+    {
+      "source": "frontend-assist/response-field-reads.spec.md",
+      "target": "frontend-assist/contract-conformance-findings.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "frontend-assist/response-field-reads.spec.md",
+      "target": "frontend-assist/ui-map-js-ts-facts.spec.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
+      "target": "frontend-assist/frontend-developer-assistance.plan.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "frontend-assist/component-intelligence.spec.md",
+      "target": "frontend-assist/close-front-end-assistance-gaps.prd.md",
+      "type": "implements"
+    },
+    {
+      "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
+      "target": "frontend-assist/component-intelligence.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "frontend-assist/component-intelligence.spec.md",
+      "target": "frontend-assist/ui-map-js-ts-facts.spec.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "frontend-assist/agent-project-reads.spec.md",
+      "target": "frontend-assist/close-front-end-assistance-gaps.prd.md",
+      "type": "implements"
+    },
+    {
+      "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
+      "target": "frontend-assist/agent-project-reads.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "frontend-assist/agent-project-reads.spec.md",
+      "target": "frontend-assist/ide-tokens-are-personal-read-only-bearer-tokens.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "frontend-assist/frontend-tool-reports.spec.md",
+      "target": "frontend-assist/close-front-end-assistance-gaps.prd.md",
+      "type": "implements"
+    },
+    {
+      "source": "frontend-assist/frontend-tool-reports.spec.md",
+      "target": "frontend-assist/frontend-tool-results-come-from-ci-uploads.adr.md",
+      "type": "implements"
+    },
+    {
+      "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
+      "target": "frontend-assist/frontend-tool-reports.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "frontend-assist/frontend-release-checks.spec.md",
+      "target": "frontend-assist/close-front-end-assistance-gaps.prd.md",
+      "type": "implements"
+    },
+    {
+      "source": "frontend-assist/frontend-release-checks.spec.md",
+      "target": "release/release-gate-blocks-only-on-confirmed-findings.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "frontend-assist/frontend-release-checks.spec.md",
+      "target": "release/release-readiness-gate.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
+      "target": "frontend-assist/frontend-release-checks.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
+      "target": "frontend-assist/frontend-tests-and-vitals.spec.md",
+      "type": "implements"
     }
   ]
 }

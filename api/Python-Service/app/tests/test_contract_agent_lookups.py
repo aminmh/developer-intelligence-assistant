@@ -114,6 +114,79 @@ def test_reach_counts_a_traced_import_as_a_call_and_an_untraced_one_apart():
     assert listing["routes_from_direct_calls"] == ["/summary"] and listing["routes"] == ["/", "/legacy", "/summary"]
 
 
+def read(call_id: int, path: str, line: int = 30) -> dict:
+    return {"call": call_id, "path": path, "file": "src/Detail.vue", "line": line, "source": "code"}
+
+
+def test_field_paths_resolve_against_the_response_schema():
+    from api_contracts.conformance import consumer_report
+    model = model_of(document())
+    ui_map = {**UI_MAP, "http_calls": [*UI_MAP["http_calls"], call(4, "GET", "/api/orders/export")], "components": [
+        {**UI_MAP["components"][3], "field_reads": [
+            read(2, "id"), read(2, "lines[].sku"), read(2, "lines[].product.title"),
+            read(2, "customer.email", 31), read(2, "total", 32), read(2, "total", 33)]},
+        {"id": "e#Exports", "name": "Exports", "file": "src/Exports.vue", "uses": [], "http_calls": [4], "via_imports": [],
+         "field_reads": [{**read(4, "url"), "file": "src/Exports.vue"}]},
+        {**UI_MAP["components"][0], "field_reads": [{**read(0, "[].customer.name"), "file": "src/OrdersPage.vue"}]},
+    ]}
+    report = consumer_report(ui_map, model)
+    unknown = sorted((f["evidence"]["field"], f["location"]["line"]) for f in report["findings"] if f["code"] == "field-unknown")
+    assert unknown == [("customer.email", 31), ("total", 32)]                       # once per request and field
+    finding = next(f for f in report["findings"] if f["code"] == "field-unknown")
+    assert finding["severity"] == "warning" and finding["operation"] == "GET /orders/{orderId}"
+    coverage = report["coverage"]
+    assert coverage["fields_read"] == 6 and coverage["fields_unknown"] == 2
+    assert coverage["requests_without_response_schema"] == 1                       # /orders/export declares no body
+
+
+def fielded_map() -> dict:
+    """UI_MAP with field reads: Detail reads the customer's name, OrderRow only the id, Legacy cannot be traced."""
+    components = [dict(component, field_reads=[], field_reads_incomplete=[]) for component in UI_MAP["components"]]
+    components[1]["field_reads"] = [{**read(1, "id"), "file": "src/OrderRow.vue"}]
+    components[3]["field_reads"] = [read(2, "customer.name"), read(2, "lines[].sku")]
+    components.append({"id": "f#Legacy", "name": "Legacy", "file": "src/Legacy.vue", "uses": [], "http_calls": [2],
+                       "via_imports": [], "field_reads": [], "field_reads_incomplete": [2]})
+    return {**UI_MAP, "components": components}
+
+
+def test_consumers_and_impact_by_field(service):
+    from api_contracts.conformance import impact_report
+    model = model_of(document())
+    detail_calls = calls_of_operation(UI_MAP, model, "GET /orders/{orderId}")
+    found = Reach(fielded_map()).of(detail_calls, field="customer")              # a field and everything below it
+    assert [(c["name"], c.get("fields_unknown", False)) for c in found["components"]] == [("Detail", False), ("Legacy", True)]
+    assert found["components"][0]["fields_read"] == ["customer.name"] and found["field"] == "customer"
+    assert found["routes_from_direct_calls"] == ["/orders/:id"]                    # not "/": OrderRow reads only the id
+    assert [c["name"] for c in Reach(fielded_map()).of(detail_calls, field="lines.sku")["components"]] == ["Detail", "Legacy"]
+
+    renamed = document()
+    renamed["components"]["schemas"]["Customer"] = {"type": "object", "properties": {"full_name": {"type": "string"}}}
+    report = impact_report(fielded_map(), model, model_of(renamed))
+    entry = next(e for e in report["entries"] if e["operation"] == "GET /orders/{orderId}")
+    assert entry["field_readers"] == [{"id": "d#Detail", "name": "Detail", "file": "src/Detail.vue", "fields": ["customer.name"]}]
+    assert entry["fields_unknown"] == ["f#Legacy"]                                 # OrderRow reads nothing that changed
+
+    source = service.store.create_source("backend", "upload", "Shop", {})
+    service.ingest_upload(source["source_id"], json.dumps(document()).encode())
+    service.store.attach(source["source_id"], "web", "consumer")
+    row = service.consumers_of("backend", "GET", "/orders/{orderId}", field="customer.name",
+                               ui_map_loader=maps({"web": fielded_map()}))["consumers"][0]
+    assert [c["name"] for c in row["components"]] == ["Detail", "Legacy"] and row["field"] == "customer.name"
+
+
+def test_field_queries_keep_unknown_readers(service):
+    source = service.store.create_source("backend", "upload", "Shop", {})
+    service.ingest_upload(source["source_id"], json.dumps(document()).encode())
+    service.store.attach(source["source_id"], "web", "consumer")
+    # A map built before field reads existed: every consumer stays, marked unknown, with a note.
+    row = service.consumers_of("backend", "GET", "/orders/{orderId}", field="customer.name",
+                               ui_map_loader=maps({"web": UI_MAP}))["consumers"][0]
+    assert [(c["name"], c.get("fields_unknown")) for c in row["components"]] == [("OrderRow", True), ("Detail", True)]
+    assert "field reads" in row["note"]
+    with pytest.raises(ContractInputError):
+        service.consumers_of("backend", "GET", "/orders/{orderId}", field="bad field!", ui_map_loader=maps({"web": UI_MAP}))
+
+
 @pytest.fixture
 def service(tmp_path):
     return ContractService(ContractStore(tmp_path / "contracts"))
@@ -198,3 +271,36 @@ def test_routes_need_the_internal_secret_and_map_errors(service, monkeypatch):
     assert consumers.status_code == 200 and consumers.json()["consumers"][0]["components"][0]["name"] == "OrderRow"
     assert client.get("/contracts/projects/nobody/consumers", params={"method": "GET", "path": "/x"}).status_code == 400
     assert client.get("/contracts/projects/../consumers", params={"method": "GET", "path": "/x"}).status_code in (400, 404)
+
+
+class ImpactGraph:
+    """Answers the component impact read, or nothing when ``rows`` is None (Neo4j down)."""
+
+    def __init__(self, rows):
+        self.rows, self.params = rows, None
+
+    def ui_query(self, cypher, params):
+        self.params = params
+        return self.rows
+
+
+def test_component_impact(service):
+    source = service.store.create_source("backend", "upload", "Shop", {})
+    service.ingest_upload(source["source_id"], json.dumps(document()).encode())
+    service.store.attach(source["source_id"], "web", "consumer")
+    loader = maps({"web": UI_MAP})
+
+    fallback = service.component_impact("web", "OrderRow", ui_map_loader=loader, graph=ImpactGraph(None))
+    assert fallback["source"] == "ui_map" and fallback["component"]["id"] == "b#OrderRow"
+    assert fallback["screens"] == ["/"]                                              # OrderRow -> OrdersPage -> Shell
+    assert [r["request"] for r in fallback["requests"]] == ["GET /api/orders/{id}"]
+    assert fallback["operations"] == [{"operation": "GET /orders/{orderId}", "contract": "Shop", "requests": ["GET /api/orders/{id}"]}]
+
+    graph = ImpactGraph([{"screens": ["/", "/orders"], "requests": [
+        {"id": "ui:web:rev_web|q|1", "method": "GET", "url": "/api/orders/{id}", "traced": True}]}])
+    answered = service.component_impact("web", "src/OrderRow.vue", ui_map_loader=loader, graph=graph)
+    assert answered["source"] == "graph" and answered["screens"] == ["/", "/orders"]
+    assert graph.params["id"] == "ui:web:rev_web|c|b#OrderRow"
+    assert answered["operations"][0]["operation"] == "GET /orders/{orderId}"
+    with pytest.raises(ContractNotFound):
+        service.component_impact("web", "Nope", ui_map_loader=loader, graph=graph)

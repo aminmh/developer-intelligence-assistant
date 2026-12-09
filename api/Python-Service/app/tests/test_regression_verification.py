@@ -97,7 +97,7 @@ def test_verdict_rules(env):
     clean = verdict()
     assert (clean["verdict"], clean["reasons"]) == ("pass", ["no_blocking_findings"])
     # Clause 8: a pass still names what was not verified (no replay, no Sentry).
-    assert {row["name"] for row in clean["unverified"]} == {"boundaries", "replay", "runtime", "tests"}
+    assert {row["name"] for row in clean["unverified"]} == {"boundaries", "replay", "runtime", "tests", "frontend"}
     assert clean["tests"]["state"] == "not_run" and clean["provenance"]["fingerprint"] == "f" * 64
 
     breaking = verdict(contract_changes=[{"severity": "breaking", "code": "removed", "operation": "GET /a",

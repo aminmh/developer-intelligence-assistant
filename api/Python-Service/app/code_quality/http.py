@@ -41,6 +41,7 @@ from code_quality.source_view import (
     read_source_window,
 )
 from code_quality.business_rules import BusinessRuleStore
+from code_quality.frontend_reports import ToolReportStore, parse_report
 from code_quality.outline import OutlineConnectionStore, OutlineError, discover_collections, fetch_business_rule_documents
 from code_quality.external_analyzers import (
     ExternalAnalyzerError,
@@ -893,6 +894,36 @@ async def put_project_public_routes(project_id: str, request: Request) -> dict:
         raise
     except (ValueError, TypeError, json.JSONDecodeError) as exc:
         raise HTTPException(422, str(exc) or "Public route settings are invalid.") from exc
+
+
+MAX_TOOL_REPORT_BYTES = 21 * 1024 * 1024    # the web server caps the report itself at 20 MB
+_COMMIT_SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+
+
+@router.post("/projects/{project_id}/tool-reports")
+async def post_tool_report(project_id: str, request: Request) -> dict:
+    """Store a front-end tool report the project's CI produced for a commit (spec frontend-tool-reports)."""
+    uploader = _authorize(request)
+    try:
+        validate_project_id(project_id)
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid project identity.") from exc
+    raw = await request.body()
+    if len(raw) > MAX_TOOL_REPORT_BYTES:
+        raise HTTPException(413, "The tool report exceeds the size limit.")
+    try:
+        payload = json.loads(raw)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(400, "The tool report request must be JSON.") from exc
+    commit, kind = payload.get("commit") if isinstance(payload, dict) else None, payload.get("kind") if isinstance(payload, dict) else None
+    if not isinstance(commit, str) or not _COMMIT_SHA.match(commit):
+        raise HTTPException(400, "Name the full commit SHA.")
+    try:
+        rows = parse_report(str(kind), payload.get("report"))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    await run_in_threadpool(ToolReportStore().put, project_id, commit, str(kind), rows, uploader)
+    return {"stored": True, "kind": kind, "commit": commit, "rows": len(rows)}
 
 
 @router.get("/projects/{project_id}/reports")

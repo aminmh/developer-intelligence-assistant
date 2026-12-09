@@ -10,7 +10,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Header, HTTPException
 
 from infra.settings import settings
-from projects.frontend.service import UiMapUnavailable, checks_for_revision, ui_map_for_revision
+from projects.frontend.service import UiMapUnavailable, checks_for_revision, existing_implementations, ui_map_for_revision
 from telemetry.snapshot import validate_project_id, validate_revision_id
 
 router = APIRouter(prefix="/frontend", tags=["Front-end"])
@@ -49,6 +49,28 @@ def read_checks(
         if revision_id:
             validate_revision_id(revision_id)
         return checks_for_revision(project_id, revision_id)
+    except UiMapUnavailable as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.get("/projects/{project_id}/existing", summary="Existing routes, components, stores, requests and operations for a feature")
+def read_existing(
+    project_id: str,
+    query: str = "",
+    revision_id: str | None = None,
+    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
+) -> dict[str, Any]:
+    if not settings.internal_secret or x_internal_secret != settings.internal_secret:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        validate_project_id(project_id)
+        if revision_id:
+            validate_revision_id(revision_id)
+        if len(query) > 500:
+            raise ValueError("Describe the feature in at most 500 characters.")
+        return existing_implementations(project_id, query, revision_id=revision_id)
     except UiMapUnavailable as exc:
         raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:

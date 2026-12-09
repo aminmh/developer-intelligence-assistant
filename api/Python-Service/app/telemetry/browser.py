@@ -64,6 +64,8 @@ def screen_views(project_id: str, *, runtime: Any = None) -> dict[str, Any]:
             "toInt32OrNull(SpanAttributes['browser.vital.lcp_ms']) AS lcp_ms, "
             "toInt32OrNull(SpanAttributes['browser.vital.inp_ms']) AS inp_ms, "
             "toFloat64OrNull(SpanAttributes['browser.vital.cls']) AS cls, "
+            "toInt32OrNull(SpanAttributes['browser.vital.fcp_ms']) AS fcp_ms, "
+            "toInt32OrNull(SpanAttributes['browser.vital.ttfb_ms']) AS ttfb_ms, "
             "SpanAttributes['browser.frontend.project_id'] AS frontend_project_id "
             f"FROM {table} WHERE {_PROJECT}{window} AND SpanName = 'browser.page' "
             f"ORDER BY Timestamp DESC LIMIT {MAX_VIEWS}", project_id, "")
@@ -95,7 +97,8 @@ def screen_views(project_id: str, *, runtime: Any = None) -> dict[str, Any]:
             "trace_id": row["trace_id"], "span_id": row["span_id"], "timestamp": row.get("timestamp"),
             "revision_id": row.get("revision_id") or None, "route": str(row.get("route") or "(unknown)"),
             "duration_ms": row.get("duration_ms"), "lcp_ms": row.get("lcp_ms"), "inp_ms": row.get("inp_ms"),
-            "cls": row.get("cls"), "frontend_project_id": row.get("frontend_project_id") or None,
+            "cls": row.get("cls"), "fcp_ms": row.get("fcp_ms"), "ttfb_ms": row.get("ttfb_ms"),
+            "frontend_project_id": row.get("frontend_project_id") or None,
             **(children.get(row["trace_id"]) or {"errors": 0, "slow_interactions": 0}),
             "requests": int(linked.get("requests") or 0), "failed_requests": int(linked.get("failed") or 0),
             "request_ms": round(float(linked.get("request_ms") or 0), 1),
@@ -111,6 +114,8 @@ def screen_views(project_id: str, *, runtime: Any = None) -> dict[str, Any]:
             "lcp_p75_ms": _percentile([float(v["lcp_ms"]) for v in items if v["lcp_ms"] is not None], 0.75),
             "inp_p75_ms": _percentile([float(v["inp_ms"]) for v in items if v["inp_ms"] is not None], 0.75),
             "cls_p75": _percentile([float(v["cls"]) for v in items if v["cls"] is not None], 0.75),
+            "fcp_p75_ms": _percentile([float(v["fcp_ms"]) for v in items if v["fcp_ms"] is not None], 0.75),
+            "ttfb_p75_ms": _percentile([float(v["ttfb_ms"]) for v in items if v["ttfb_ms"] is not None], 0.75),
             "errors": sum(v["errors"] for v in items), "slow_interactions": sum(v["slow_interactions"] for v in items),
             "requests_per_view": round(sum(v["requests"] for v in items) / len(items), 1),
         })
@@ -135,7 +140,9 @@ def screen_view(project_id: str, trace_id: str, *, runtime: Any = None) -> dict[
             "toFloat64(Duration) / 1000000 AS duration_ms, SpanAttributes['browser.route'] AS route, "
             "toInt32OrNull(SpanAttributes['browser.vital.lcp_ms']) AS lcp_ms, "
             "toInt32OrNull(SpanAttributes['browser.vital.inp_ms']) AS inp_ms, "
-            "toFloat64OrNull(SpanAttributes['browser.vital.cls']) AS cls, SpanAttributes['error.type'] AS error_type "
+            "toFloat64OrNull(SpanAttributes['browser.vital.cls']) AS cls, "
+            "toInt32OrNull(SpanAttributes['browser.vital.fcp_ms']) AS fcp_ms, "
+            "toInt32OrNull(SpanAttributes['browser.vital.ttfb_ms']) AS ttfb_ms, SpanAttributes['error.type'] AS error_type "
             f"FROM {table} WHERE {_PROJECT}{window} AND TraceId = '{trace_id}' "
             "AND SpanName IN ('browser.page', 'browser.error', 'browser.interaction') ORDER BY Timestamp LIMIT 100",
             project_id, "")
@@ -157,7 +164,7 @@ def screen_view(project_id: str, trace_id: str, *, runtime: Any = None) -> dict[
         "view": {"trace_id": trace_id, "span_id": page.get("span_id"), "timestamp": page.get("timestamp"),
                  "revision_id": page.get("revision_id") or None, "route": str(page.get("route") or "(unknown)"),
                  "duration_ms": page.get("duration_ms"), "lcp_ms": page.get("lcp_ms"), "inp_ms": page.get("inp_ms"),
-                 "cls": page.get("cls")},
+                 "cls": page.get("cls"), "fcp_ms": page.get("fcp_ms"), "ttfb_ms": page.get("ttfb_ms")},
         "errors": [{"timestamp": span.get("timestamp"), "error_type": str(span.get("error_type") or "Error")}
                    for span in spans if span.get("name") == "browser.error"],
         "slow_interactions": [{"timestamp": span.get("timestamp"), "duration_ms": span.get("duration_ms")}
