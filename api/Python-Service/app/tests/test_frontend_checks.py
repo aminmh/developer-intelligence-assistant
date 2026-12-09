@@ -263,3 +263,9 @@ def test_deprecations_follow_the_declared_version(tmp_path):
                        "apps/new/package.json": json.dumps({"dependencies": {"@angular/core": "17.1.0"}}),
                        "apps/new/src/auth.guard.ts": guard}) == ["deprecated/angular-class-guard", "deprecated/rxjs-to-promise"]
     assert deprecated({"src/app/auth.guard.ts": guard}) == ["deprecated/angular-class-guard", "deprecated/rxjs-to-promise"]
+
+
+def test_deprecation_messages_read_for_one_api_or_several():
+    guard = "export class AuthGuard implements CanActivate {}\n"
+    message = next(f["message"] for f in check_file("src/auth.guard.ts", guard.encode()) if f["rule"] == "deprecated/angular-class-guard")
+    assert message == "Class-based route guards: deprecated since Angular 15.2. Use functional guards (CanActivateFn)."

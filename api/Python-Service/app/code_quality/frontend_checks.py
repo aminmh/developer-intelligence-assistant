@@ -311,7 +311,7 @@ DEPRECATED: dict[str, tuple[re.Pattern, str, str, str]] = {
                             "emits, so native listeners fall through"),
 }
 for _api, (_pattern, _what, _since, _instead) in DEPRECATED.items():
-    RULES[f"deprecated/{_api}"] = ("maintainability", "WARNING", f"{_what} is deprecated since {_since}. Use {_instead}.")
+    RULES[f"deprecated/{_api}"] = ("maintainability", "WARNING", f"{_what}: deprecated since {_since}. Use {_instead}.")
 
 
 # The package and version that deprecated each API: a project whose declared version is older is not told to move off
