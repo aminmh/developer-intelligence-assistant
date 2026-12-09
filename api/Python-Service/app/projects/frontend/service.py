@@ -74,12 +74,18 @@ def ui_map_for_revision(project_id: str, revision_id: str | None = None, app_roo
             ui_map = None
     if ui_map is None:
         ui_map = build_ui_map(source.path, app)
-        write_ui_graph(ui_graph_collection(project_id, revision["revision_id"], app["root"] if app else ""), ui_map,
-                       graph=graph)
         if checksum:
             temporary = cache.with_suffix(f".{os.getpid()}.tmp")
             temporary.write_text(json.dumps(ui_map, separators=(",", ":")))
             os.replace(temporary, cache)
+    # The graph holds one collection per revision, while the map cache is keyed by source: a revision whose source
+    # matches a cached map still needs its own collection. A marker beside the cache records each collection written,
+    # and is left unset when the write fails (graph down), so the next read retries.
+    collection = ui_graph_collection(project_id, revision["revision_id"], app["root"] if app else "")
+    marker = cache.parent / "graph-written" / f"{cache.stem}-{hashlib.sha256(collection.encode()).hexdigest()[:16]}"
+    if not (checksum and marker.exists()) and write_ui_graph(collection, ui_map, graph=graph) and checksum:
+        marker.parent.mkdir(exist_ok=True)
+        marker.touch()
     return {"project_id": project_id, "revision_id": revision["revision_id"],
             "revision": {key: revision.get(key) for key in ("revision_id", "commit_sha", "source_kind", "created_at")},
             **ui_map, "components": _with_coverage(ui_map.get("components") or [], project_id, revision.get("commit_sha"),

@@ -326,13 +326,14 @@ def test_revision_map_is_cached_and_reports_missing_source(tmp_path):
         resolved.append(context.revision_id)
         return SimpleNamespace(path=root, archive_sha256="b" * 64)
 
-    options = {"registry": FakeRegistry(revision), "source_resolver": resolver, "cache_dir": tmp_path / "cache"}
+    options = {"registry": FakeRegistry(revision), "source_resolver": resolver, "cache_dir": tmp_path / "cache",
+               "graph": RecordingGraph()}
     (tmp_path / "cache").mkdir()
     first = ui_map_for_revision("web", **options)
     assert first["framework"] == "vue" and first["revision_id"] == revision["revision_id"]
     (root / "src/views/HomeView.vue").unlink()  # a cached map does not re-read the source
     second = ui_map_for_revision("web", revision["revision_id"], **options)
-    assert second["components"] == first["components"] and len(list((tmp_path / "cache").iterdir())) == 1
+    assert second["components"] == first["components"] and len(list((tmp_path / "cache").glob("*.json"))) == 1
 
     with pytest.raises(ValueError):
         ui_map_for_revision("web", app_root="../etc", **options)
@@ -1770,3 +1771,36 @@ def test_component_tests(tmp_path):
     # A test file never becomes a component, route or request of the map.
     assert not any("spec" in c["file"] or "__tests__" in c["file"] for c in ui_map["components"])
     assert all("from-test" not in (call["url"] or "") for call in ui_map["http_calls"])
+
+
+def test_ui_graph_written_for_every_revision_of_cached_source(tmp_path):
+    """A revision whose source matches a cached map still gets its own graph collection, written once; a write that
+    failed while the graph was down is retried on the next read."""
+    from types import SimpleNamespace
+
+    from projects.frontend.service import ui_map_for_revision
+
+    write(tmp_path / "react", {"package.json": package(react="^18.2.0"),
+                               "src/App.tsx": "export default function App() { return <main />; }\n"})
+    (tmp_path / "cache").mkdir()
+
+    def serve(revision_id, graph):
+        revision = {"revision_id": revision_id, "state": "ready", "source_archive_sha256": "d" * 64, "source_kind": "git"}
+        return ui_map_for_revision("web", revision_id, registry=FakeRegistry(revision), cache_dir=tmp_path / "cache",
+                                   source_resolver=lambda c: SimpleNamespace(path=tmp_path / "react", archive_sha256="d" * 64),
+                                   graph=graph)
+
+    def written(graph):
+        return [params["collection"] for cypher, params in graph.statements if "DETACH DELETE" in cypher]
+
+    first, second, again = RecordingGraph(), RecordingGraph(), RecordingGraph()
+    serve("rev_" + "1" * 32, first)
+    serve("rev_" + "2" * 32, second)                      # same source: the cached map, but its own collection
+    serve("rev_" + "2" * 32, again)                       # already written: no second write
+    assert written(first) == ["ui:web:rev_" + "1" * 32] and written(second) == ["ui:web:rev_" + "2" * 32]
+    assert written(again) == []
+
+    serve("rev_" + "3" * 32, RecordingGraph(down=True))   # graph down: nothing recorded as written
+    retried = RecordingGraph()
+    serve("rev_" + "3" * 32, retried)
+    assert written(retried) == ["ui:web:rev_" + "3" * 32]
