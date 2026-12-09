@@ -92,30 +92,51 @@ Expanded 2026-12-09 at 59325a3, after Phase 1 was proven. Each framework keeps P
 
 Expanded 2026-12-09 at 895a47d, after Phase 2 was proven. The agent works in the developer's checkout, so it applies the diffs, runs the commands and writes the local `.env` lines itself, then confirms with the setup check.
 
-10. [ ] T10 Expose the setup changes and the setup status to IDE tokens
+10. [x] T10 Expose the setup changes and the setup status to IDE tokens
 
-   - files: @web/src/server/ideRoutes.ts @web/tests/ideLiveSetupRoutes.test.ts
+   - files: @web/src/server/ideRoutes.ts @web/src/server/liveSetupAccess.ts @web/src/server/frontendRoutes.ts @web/tests/ideLiveSetupRoutes.test.ts
    - covers: live-screens-setup-patch#11
    - done when: `cd web && npx tsx --test tests/ideLiveSetupRoutes.test.ts` passes (a new file, so the check fails before the change)
-   - proof: —
+   - proof: `cd web && npx tsx --test tests/ideLiveSetupRoutes.test.ts` @ 414ea87
 
-11. [ ] T11 Add the MCP tool setup_live_screens with diffs, commands, .env lines and next check
+11. [x] T11 Add the MCP tool setup_live_screens with diffs, commands, .env lines and next check
 
    - files: @ide/mcp/dia_mcp.py @ide/mcp/test_dia_mcp.py
    - covers: live-screens-setup-patch#12
    - done when: `cd ide/mcp && python3 -m unittest test_dia_mcp.SetupLiveScreensTest` passes
-   - proof: —
+   - proof: `cd ide/mcp && python3 -m unittest test_dia_mcp.SetupLiveScreensTest` @ 7c0545f
 
-12. [ ] T12 Add the MCP tool get_live_screens_status reporting which setup step is missing
+12. [x] T12 Add the MCP tool get_live_screens_status reporting which setup step is missing
 
    - files: @ide/mcp/dia_mcp.py @ide/mcp/test_dia_mcp.py @ide/mcp/README.md
    - covers: live-screens-setup-patch#12
    - done when: `cd ide/mcp && python3 -m unittest test_dia_mcp.LiveScreensStatusTest` passes
-   - proof: —
+   - proof: `cd ide/mcp && python3 -m unittest test_dia_mcp.LiveScreensStatusTest` @ 85184d6
 
 ### Phase 4: Apply on this computer
 
-Covers: live-screens-setup-patch#13-14, live-screens-setup-patch#F3; expand when Phase 3 is proven.
+Expanded 2026-12-09 at 85184d6, after Phase 3 was proven. The desktop helper (`api/telemetry-dev/runtime_setup.py helper`, started by `just up`) already plans and applies Compose edits behind an origin-bound token and a native approval dialog; front-end setup reuses that token, the approval dialog and the single-use plan.
+
+13. [ ] T13 Plan a setup patch against a checkout folder the developer names, without changing it
+
+   - files: @api/telemetry-dev/runtime_setup.py @api/telemetry-dev/test_runtime_setup_flows.py
+   - covers: live-screens-setup-patch#13
+   - done when: `cd api/telemetry-dev && python3 -m unittest test_runtime_setup_flows.LiveSetupApplyTest.test_plan_reads_the_named_checkout` passes
+   - proof: —
+
+14. [ ] T14 Apply a planned patch after the desktop approval, refusing when files changed since
+
+   - files: @api/telemetry-dev/runtime_setup.py @api/telemetry-dev/test_runtime_setup_flows.py
+   - covers: live-screens-setup-patch#14, live-screens-setup-patch#F3
+   - done when: `cd api/telemetry-dev && python3 -m unittest test_runtime_setup_flows.LiveSetupApplyTest` passes
+   - proof: —
+
+15. [ ] T15 Offer "Apply on this computer" in the Live tab when the helper is running
+
+   - files: @web/src/components/LiveSetup.vue @web/src/utils/liveSetup.ts @web/tests/liveSetupLocal.test.ts
+   - covers: live-screens-setup-patch#13-14
+   - done when: `cd web && npx tsx --test tests/liveSetupLocal.test.ts` passes (a new file, so the check fails before the change)
+   - proof: —
 
 ## Waiting on
 
