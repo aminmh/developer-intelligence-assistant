@@ -117,26 +117,26 @@ Expanded 2026-12-09 at 895a47d, after Phase 2 was proven. The agent works in the
 
 Expanded 2026-12-09 at 85184d6, after Phase 3 was proven. The desktop helper (`api/telemetry-dev/runtime_setup.py helper`, started by `just up`) already plans and applies Compose edits behind an origin-bound token and a native approval dialog; front-end setup reuses that token, the approval dialog and the single-use plan.
 
-13. [ ] T13 Plan a setup patch against a checkout folder the developer names, without changing it
+13. [x] T13 Plan a setup patch against a checkout folder the developer names, without changing it
 
-   - files: @api/telemetry-dev/runtime_setup.py @api/telemetry-dev/test_runtime_setup_flows.py
+   - files: @api/telemetry-dev/live_setup_local.py @api/telemetry-dev/runtime_setup.py @api/telemetry-dev/test_runtime_setup_flows.py @justfile
    - covers: live-screens-setup-patch#13
    - done when: `cd api/telemetry-dev && python3 -m unittest test_runtime_setup_flows.LiveSetupApplyTest.test_plan_reads_the_named_checkout` passes
-   - proof: —
+   - proof: `cd api/telemetry-dev && python3 -m unittest test_runtime_setup_flows.LiveSetupApplyTest.test_plan_reads_the_named_checkout` @ 40b1fd6
 
-14. [ ] T14 Apply a planned patch after the desktop approval, refusing when files changed since
+14. [x] T14 Apply a planned patch after the desktop approval, refusing when files changed since
 
-   - files: @api/telemetry-dev/runtime_setup.py @api/telemetry-dev/test_runtime_setup_flows.py
+   - files: @api/telemetry-dev/live_setup_local.py @api/telemetry-dev/runtime_setup.py @api/telemetry-dev/test_runtime_setup_flows.py
    - covers: live-screens-setup-patch#14, live-screens-setup-patch#F3
    - done when: `cd api/telemetry-dev && python3 -m unittest test_runtime_setup_flows.LiveSetupApplyTest` passes
-   - proof: —
+   - proof: `cd api/telemetry-dev && python3 -m unittest test_runtime_setup_flows.LiveSetupApplyTest` @ 89b54d4
 
-15. [ ] T15 Offer "Apply on this computer" in the Live tab when the helper is running
+15. [x] T15 Offer "Apply on this computer" in the Live tab when the helper is running
 
    - files: @web/src/components/LiveSetup.vue @web/src/utils/liveSetup.ts @web/tests/liveSetupLocal.test.ts
    - covers: live-screens-setup-patch#13-14
    - done when: `cd web && npx tsx --test tests/liveSetupLocal.test.ts` passes (a new file, so the check fails before the change)
-   - proof: —
+   - proof: `cd web && npx tsx --test tests/liveSetupLocal.test.ts` @ 0a7effe
 
 ## Waiting on
 
