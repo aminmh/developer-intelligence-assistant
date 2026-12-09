@@ -26,6 +26,7 @@ import {
   Bug,
   WandSparkles,
   Boxes,
+  Download,
 } from 'lucide-vue-next';
 import { SearchMatch, UploadedFile, LLMUsage, ContextUsage, type ChatBusinessRuleSource, type ToolCallView, type ToolAvailability, type ApprovalView } from '../types';
 import { linkCitations } from '../utils/agentTools';
@@ -41,6 +42,7 @@ import BrandLogo from './BrandLogo.vue';
 import { useProjectScope } from '../composables/useProjectScope';
 import type { PipelineStep } from './PipelineProgress.vue';
 import { describeRevision, type RevisionView } from '../utils/chatRevisions';
+import { downloadChatHtml, exportableMessages } from '../utils/chatExport';
 
 interface CodeValidation {
   language?: string;
@@ -267,6 +269,14 @@ const formatDuration = (ms?: number) => {
 const projectName = computed(() => props.activeFileName || scope.projectId.value || 'your codebase');
 const hasConversation = computed(() => props.messages.length > 0 || !!props.gatePreview || props.loading);
 
+// ---- Export ---------------------------------------------------------------
+// A half-written streaming answer would be saved cut off, so export waits for it.
+const canExport = computed(() => exportableMessages(props.messages).length > 0 && !props.messages.some((m) => m.streaming));
+const exportChat = () => {
+  if (!canExport.value) return;
+  downloadChatHtml(props.messages, { title: props.activeFileName || scope.projectId.value || undefined });
+};
+
 // ---- Scrolling and composer ----------------------------------------------
 const scrollToBottom = () => {
   setTimeout(() => {
@@ -367,7 +377,12 @@ const answerSource = computed(() => {
 
         <div v-if="messages.length" class="chat-convo-bar">
           <span class="chat-convo-hint">Follow-up questions use the last few questions and answers of this chat.</span>
-          <button type="button" class="chat-btn" :disabled="loading" @click="emit('newConversation')">New conversation</button>
+          <div class="chat-convo-actions">
+            <button type="button" class="chat-btn" :disabled="!canExport" title="Save this conversation as an HTML file" @click="exportChat">
+              <Download aria-hidden="true" />Export HTML
+            </button>
+            <button type="button" class="chat-btn" :disabled="loading" @click="emit('newConversation')">New conversation</button>
+          </div>
         </div>
 
         <!-- Conversation -->
