@@ -261,12 +261,12 @@ Expanded 2026-12-09 at commit f1a9510, after Phase 5 was proven. It covers PRD r
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k coverage_reports` passes
    - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k coverage_reports` @ 2aa68d3
 
-32. [ ] T32 Show each component's tests and line coverage in the UI map service and MCP `get_component`
+32. [x] T32 Show each component's tests and line coverage in the UI map service and MCP `get_component`
 
    - files: @api/Python-Service/app/projects/frontend/service.py @ide/mcp/dia_mcp.py @ide/mcp/test_dia_mcp.py @api/Python-Service/app/tests/test_frontend_reports.py
    - covers: frontend-tests-and-vitals#4-6
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k component_coverage` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k component_coverage` @ 245800c
 
 33. [ ] T33 Store FCP and TTFB from browser page spans and report their p75 per screen
 

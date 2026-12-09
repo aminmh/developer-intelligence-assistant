@@ -75,3 +75,23 @@ def test_one_view_lists_its_errors_interactions_and_requests():
     assert screen_view("shop", A, runtime=Runtime([[], []]))["available"] is False
     with pytest.raises(ValueError):
         screen_view("shop", "'; DROP TABLE x; --", runtime=Runtime([]))
+
+
+def test_fcp_and_ttfb():
+    """frontend-tests-and-vitals clause 7 and F2: FCP and TTFB per view, p75 per screen, null when missing."""
+    runtime = Runtime([
+        [page(A, "Orders", 900, fcp_ms=600, ttfb_ms=120), page(B, "Orders", 2100, fcp_ms=1900, ttfb_ms=None),
+         page("c" * 32, "Cart", None)],
+        [], [],
+    ])
+    result = screen_views("shop", runtime=runtime)
+    assert [(v["fcp_ms"], v["ttfb_ms"]) for v in result["views"]] == [(600, 120), (1900, None), (None, None)]
+    orders, cart = result["screens"]
+    assert (orders["fcp_p75_ms"], orders["ttfb_p75_ms"]) == (1900.0, 120.0)
+    assert (cart["fcp_p75_ms"], cart["ttfb_p75_ms"]) == (None, None)
+    assert "browser.vital.fcp_ms" in runtime.queries[0][0] and "browser.vital.ttfb_ms" in runtime.queries[0][0]
+
+    one = screen_view("shop", A, runtime=Runtime([[{"name": "browser.page", "span_id": "1" * 16, "route": "Orders",
+                                                     "fcp_ms": 600, "ttfb_ms": 120}], []]))
+    assert (one["view"]["fcp_ms"], one["view"]["ttfb_ms"]) == (600, 120)
+
