@@ -248,3 +248,51 @@ def test_backend_changes(tmp_path):
                                                          "aminmh/developer-assistant-otel-laravel": "^0.1"}})},
     })
     assert "composer.json" not in setup_changes("web", store=store, source_for=source_for)["projects"][1]["files"]
+
+
+VUE_ROUTER = """import { createRouter, createWebHistory } from 'vue-router';
+import HomeView from '../views/HomeView.vue';
+
+const router = createRouter({
+  history: createWebHistory(import.meta.env.BASE_URL),
+  routes: [{ path: '/', component: HomeView }, { path: '/orders/:id', component: () => import('../views/Order.vue') }],
+});
+
+export default router;
+"""
+VITE_PAGE = '<!DOCTYPE html>\n<html lang="en">\n  <head>\n    <meta charset="UTF-8" />\n  </head>\n  <body><div id="app"></div></body>\n</html>\n'
+
+
+def frontend_only(tmp_path, files: dict[str, str]):
+    store = Store(("cs_1", "web", "consumer"), ("cs_1", "api", "provider"))
+    source_for, roots = sources(tmp_path, {"web": files, "api": {"package.json": "{}"}})
+    return setup_changes("web", store=store, source_for=source_for), roots["web"], store, source_for
+
+
+def test_vue_changes(tmp_path):
+    """Vue Router: a screen-names file beside the router, one hook line after createRouter, the tag in index.html."""
+    result, root, store, source_for = frontend_only(tmp_path, {
+        "package.json": json.dumps({"dependencies": {"vue": "^3.4.0", "vue-router": "^4.3.0"}}),
+        "index.html": VITE_PAGE, "src/router/index.ts": VUE_ROUTER, "src/main.ts": "createApp(App).use(router).mount('#app');\n",
+    })
+    frontend = result["projects"][0]
+    assert frontend["framework"] == "vue"
+    assert {"src/router/indexr-screens.ts", "src/router/index.ts", "index.html"} <= set(frontend["files"])
+    added, removed = changed_lines(frontend["diff"], "src/router/index.ts")
+    assert len(added) == 1 and not removed and "import('./indexr-screens')" in added[0] and "nameScreens(router)" in added[0]
+    code = "\n".join(changed_lines(frontend["diff"], "src/router/indexr-screens.ts")[0])
+    assert "afterEach" in code and "to.matched.at(-1)?.path" in code and "fullPath" not in code
+    applies(root, frontend["diff"])
+    subprocess.run(["git", "apply", str(root.parent / "web.patch")], cwd=root, check=True)
+    router = (root / "src/router/index.ts").read_text()
+    assert router.index("nameScreens(router)") < router.index("export default router")
+    assert '<script src="/_indexer/browser/script" defer></script>' in (root / "index.html").read_text()
+    assert setup_changes("web", store=store, source_for=source_for)["projects"][0]["files"] == []
+
+    # A JavaScript router gets a JavaScript screen-names file.
+    js, _root, _store, _source = frontend_only(tmp_path / "js", {
+        "package.json": json.dumps({"dependencies": {"vue": "^3.4.0", "vue-router": "^4.3.0"}}),
+        "index.html": VITE_PAGE, "src/router.js": VUE_ROUTER,
+    })
+    assert "src/indexr-screens.js" in js["projects"][0]["files"]
+    assert ": Router" not in js["projects"][0]["diff"]

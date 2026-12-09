@@ -354,16 +354,108 @@ def _angular_changes(tree: _Tree, out: dict[str, Any]) -> None:
                              f"({PROXY_TARGET} is assumed).")
 
 
+_SCRIPT_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mts", ".mjs")
+_HEADER = ("// Names each screen for Developer Assistant's Live tab by its route template, never by its address.\n"
+           "// Added by the Live screens setup; the browser snippet loaded in the page reports the screen views.\n")
+
+VUE_SCREENS = {
+    "ts": _HEADER + """import type { Router } from 'vue-router';
+
+export function nameScreens(router: Router): void {
+  router.afterEach((to) => (window as any).indexrBrowser?.setRoute(to.matched.at(-1)?.path ?? '(unknown)'));
+}
+""",
+    "js": _HEADER + """export function nameScreens(router) {
+  router.afterEach((to) => window.indexrBrowser?.setRoute(to.matched.at(-1)?.path ?? '(unknown)'));
+}
+""",
+}
+
+
+def _scripts_matching(tree: _Tree, pattern: re.Pattern) -> list[tuple[str, str, re.Match]]:
+    """(path, text, first match) of the application's script files that match ``pattern``."""
+    import os
+
+    found: list[tuple[str, str, re.Match]] = []
+    for directory, dirs, files in os.walk(tree.root):
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not d.startswith("."))
+        for name in sorted(files):
+            if not name.endswith(_SCRIPT_SUFFIXES) or re.search(r"\.(spec|test|stories|d)\.", name) or name.startswith("indexr-screens"):
+                continue
+            path = (Path(directory) / name).relative_to(tree.root).as_posix()
+            text = tree.current(path) or ""
+            match = pattern.search(text)
+            if match:
+                found.append((path, text, match))
+    return found
+
+
+def _statement_end(text: str, call: re.Match) -> int | None:
+    """The index just past the statement holding ``call`` (its closing parenthesis and an optional semicolon)."""
+    close = _closing_paren(text, call.end() - 1)
+    if close is None:
+        return None
+    end = close + 1
+    while end < len(text) and text[end] in " \t":
+        end += 1
+    return end + 1 if end < len(text) and text[end] == ";" else close + 1
+
+
+def _add_snippet(tree: _Tree, page: str, out: dict[str, Any]) -> None:
+    html = tree.current(page)
+    if html is None:
+        out["manual"].append(f"Add {SNIPPET_TAG} to the <head> of the page that loads the app ({page} was not found).")
+    elif f"{RELAY}/script" not in html:
+        changed = _insert_line_before(html, "</head>", SNIPPET_TAG)
+        if changed is None:
+            out["manual"].append(f"Add {SNIPPET_TAG} to the <head> of {page}.")
+        else:
+            tree.write(page, changed)
+
+
+def _hooked_router(tree: _Tree, out: dict[str, Any], creates: re.Pattern, screens: dict[str, str], what: str) -> bool:
+    """A screen-names file beside the file that creates the router, and one line after it loading the file with the
+    router. False when no such file exists."""
+    found = _scripts_matching(tree, creates)
+    if not found:
+        return False
+    path, text, match = found[0]
+    folder = path.rsplit("/", 1)[0] + "/" if "/" in path else ""
+    language = "ts" if path.endswith((".ts", ".tsx", ".mts")) else "js"
+    screens_path = f"{folder}indexr-screens.{language}"
+    if tree.current(screens_path) is None:
+        tree.write(screens_path, screens[language])
+    if "indexr-screens" not in text:
+        end = _statement_end(text, match)
+        if end is None:
+            out["manual"].append(f"In {path}, call nameScreens({match.group(1)}) from {screens_path} after {what}.")
+        else:
+            hook = f"\nimport('./indexr-screens').then((screens) => screens.nameScreens({match.group(1)}));"
+            tree.write(path, text[:end] + hook + text[end:])
+    return True
+
+
+def _vue_changes(tree: _Tree, out: dict[str, Any]) -> None:
+    creates = re.compile(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*createRouter\s*\(")
+    if not _hooked_router(tree, out, creates, VUE_SCREENS, "createRouter"):
+        out["manual"].append("No createRouter call was found: name each screen with setRoute on every navigation "
+                             "(see the steps in the Live tab).")
+    _add_snippet(tree, "index.html", out)
+
+
 def _frontend_changes(tree: _Tree, frontend: str, backend: str | None, out: dict[str, Any]) -> str | None:
     """Plan the front end's edits; returns its framework."""
     dependencies = _package_dependencies(tree)
     if "@angular/core" in dependencies:
         _angular_changes(tree, out)
         return "angular"
-    framework = next((name for package, name in (("vue", "vue"), ("react", "react"), ("svelte", "svelte"))
-                      if package in dependencies), None)
-    out["manual"].append("Automatic front-end changes cover Angular for now. Follow the steps in the Live tab for "
-                         + (f"this {framework} front end." if framework else "this front end."))
+    if "vue" in dependencies:
+        _vue_changes(tree, out)
+        return "vue"
+    framework = next((name for package, name in (("react", "react"), ("svelte", "svelte")) if package in dependencies), None)
+    out["manual"].append("Automatic front-end changes do not cover "
+                         + (f"this {framework} front end" if framework else "this front end")
+                         + " yet. Follow the steps in the Live tab.")
     return framework
 
 
