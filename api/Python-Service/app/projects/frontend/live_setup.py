@@ -386,8 +386,99 @@ def backend_kind(tree: _Tree) -> str | None:
     return "php"
 
 
+PACKAGES = {"laravel": "aminmh/developer-assistant-otel-laravel", "symfony": "aminmh/developer-assistant-otel-core",
+            "php": "aminmh/developer-assistant-otel-core"}
+PACKAGE_VERSION = "^0.1.4"                         # the first release whose snippet reports FCP and TTFB
+ENV_EXAMPLES = (".env.example", ".env.dist", ".env.template")
+BROWSER_HOOK = "config/indexr_browser.php"
+_COOKIE = re.compile(r"\$_COOKIE\[\s*['\"]([A-Za-z0-9_.-]{1,100})['\"]\s*\]")
+_FRONT_CONTROLLER_REQUIRE = re.compile(r"^[ \t]*require(?:_once)?\b[^\n]*vendor/autoload(?:_runtime)?\.php[^\n]*$", re.MULTILINE)
+
+PHP_HOOK = """<?php
+
+// Serves Developer Assistant's browser snippet and relays its screen views (Live tab) before the framework boots.
+// Added by the Live screens setup. It reads INDEXER_OTEL_BROWSER* from the environment and, for Symfony, the .env
+// files, and does nothing for any request outside /_indexer/. A function, so nothing it defines leaks into the
+// front controller.
+return (static function (): bool {
+    $path = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
+    if (!str_starts_with($path, '/_indexer/')) {
+        return false;
+    }
+    require_once dirname(__DIR__).'/vendor/autoload.php';
+    if (class_exists(Symfony\\Component\\Dotenv\\Dotenv::class) && is_file(dirname(__DIR__).'/.env')) {
+        (new Symfony\\Component\\Dotenv\\Dotenv())->bootEnv(dirname(__DIR__).'/.env');
+    }
+
+    return Indexr\\Otel\\Core\\BrowserEndpoint::fromEnvironment()?->serve() ?? false;
+})();
+"""
+
+
+def _session_cookie(tree: _Tree) -> str | None:
+    """The cookie a signed-in page carries, when the back end signs in with one other than PHP's session cookie
+    (a JWT cookie read in the front controller)."""
+    match = _COOKIE.search(tree.read("public/index.php") or "")
+    return match.group(1) if match else None
+
+
+def _env_lines(frontend: str, sample_rate: str, cookie: str | None) -> list[str]:
+    return ["###> developer-assistant-otel: browser screen views for the Live tab ###", "INDEXER_OTEL_BROWSER=true",
+            f"INDEXER_OTEL_BROWSER_PROJECT_ID={frontend}", f"INDEXER_OTEL_BROWSER_SAMPLE_RATE={sample_rate}",
+            *([f"INDEXER_OTEL_BROWSER_SESSION_COOKIE={cookie}"] if cookie else []),
+            "###< developer-assistant-otel ###"]
+
+
 def _backend_changes(tree: _Tree, kind: str, frontend: str, out: dict[str, Any]) -> None:
-    """Plan the back end's edits. Filled in per framework."""
+    """The package, the framework's hook, and the browser settings in the env example file; never .env."""
+    package = PACKAGES[kind]
+    composer = tree.read("composer.json") or ""
+    try:
+        required = (json.loads(composer).get("require") or {})
+    except (ValueError, AttributeError):
+        required = {}
+    if package not in required:
+        block = re.search(r'"require"\s*:\s*\{', composer)
+        if block is None:
+            out["manual"].append(f"Require {package} {PACKAGE_VERSION} in composer.json.")
+        else:
+            tree.write("composer.json", _insert_after_brace(composer, block.end() - 1, f'"{package}": "{PACKAGE_VERSION}",'))
+    out["commands"].append(f"composer update {package}")
+
+    cookie = None
+    if kind in ("symfony", "php"):
+        cookie = _session_cookie(tree)
+        if tree.read(BROWSER_HOOK) is None:
+            tree.write(BROWSER_HOOK, PHP_HOOK)
+        index = tree.read("public/index.php")
+        if index is None:
+            out["manual"].append(f"Add `if (require dirname(__DIR__).'/{BROWSER_HOOK}') {{ return; }}` to the front controller, "
+                                 "before it requires vendor/autoload.php.")
+        elif BROWSER_HOOK not in index:
+            found = _FRONT_CONTROLLER_REQUIRE.search(index)
+            if found is None:
+                out["manual"].append(f"In public/index.php, add `if (require dirname(__DIR__).'/{BROWSER_HOOK}') {{ return; }}` "
+                                     "before the autoloader is required.")
+            else:
+                indent = re.match(r"[ \t]*", found.group(0)).group(0)
+                line = f"{indent}if (require dirname(__DIR__).'/{BROWSER_HOOK}') {{ return; }}  // Live screens relay\n"
+                tree.write("public/index.php", index[:found.start()] + line + index[found.start():])
+    else:
+        out["commands"].append("php artisan config:clear")
+
+    example = next((name for name in ENV_EXAMPLES if tree.read(name) is not None), ".env.example")
+    current = tree.read(example) or ""
+    if "INDEXER_OTEL_BROWSER=" not in current:
+        lines = _env_lines(frontend, "0.1", cookie)
+        tree.write(example, current + ("" if not current or current.endswith("\n") else "\n")
+                   + ("\n" if current.strip() else "") + "\n".join(lines) + "\n")
+    local = ".env.local" if kind == "symfony" else ".env"
+    out["env"] = {"file": local, "lines": _env_lines(frontend, "1", cookie)}
+    if cookie:
+        out["notes"].append(f"Signed-in pages carry the {cookie} cookie, so the relay accepts views that carry it "
+                            "(INDEXER_OTEL_BROWSER_SESSION_COOKIE). Change it if your sign-in uses another cookie.")
+    out["notes"].append("The relay sends views to the collector and project the back end already uses for runtime "
+                        "telemetry (OTEL_EXPORTER_OTLP_ENDPOINT, INDEXER_PROJECT_ID). Set those up on the Runtime page first.")
 
 
 # ── entry point ──────────────────────────────────────────────────────────────
@@ -398,7 +489,7 @@ def setup_changes(frontend: str, backend: str | None = None, *, store: Any = Non
     source_for = source_for or _default_source_for
     backend_id, how_found = find_backend(frontend, backend, store=store)
     out: dict[str, Any] = {"frontend": frontend, "backend": {"project_id": backend_id, "how_found": how_found, "kind": None},
-                           "projects": [], "commands": [], "env": [], "manual": [], "notes": []}
+                           "projects": [], "commands": [], "env": None, "manual": [], "notes": []}
 
     revision, root = source_for(frontend)
     tree = _Tree(root)

@@ -170,3 +170,81 @@ def test_frontend_changes(tmp_path):
     # Built again from the patched source: nothing left to change.
     again = setup_changes("web", store=store, source_for=source_for)
     assert again["projects"][0]["files"] == []
+
+
+SYMFONY_INDEX = """<?php
+
+use App\\Kernel;
+
+if (isset($_SERVER['HTTP_X_SWITCH_USER']) && empty($_COOKIE['jwt'])) {
+    http_response_code(401);
+    exit;
+}
+
+require_once dirname(__DIR__).'/vendor/autoload_runtime.php';
+
+return function (array $context) {
+    return new Kernel($context['APP_ENV'], (bool) $context['APP_DEBUG']);
+};
+"""
+ANGULAR_APP = {"package.json": json.dumps({"dependencies": {"@angular/core": "15.0.4"}}), "src/main.ts": ANGULAR_MAIN,
+               "src/index.html": PAGE, "src/app/app.module.ts": ""}
+
+
+def test_backend_changes(tmp_path):
+    """Clauses 7-9: the package, the framework's hook and the browser settings in the env example file; never .env."""
+    composer = lambda framework: json.dumps({"require": {"php": ">=8.2", framework: "^10.0"}}, indent=4) + "\n"  # noqa: E731
+    store = Store(("cs_1", "web", "consumer"), ("cs_1", "api", "provider"))
+
+    # Symfony with the runtime component, a committed .env, a .env.template, and sign-in by a "jwt" cookie.
+    source_for, roots = sources(tmp_path / "symfony", {
+        "web": ANGULAR_APP,
+        "api": {"composer.json": composer("symfony/framework-bundle"), "public/index.php": SYMFONY_INDEX,
+                "config/bundles.php": "<?php\nreturn [];\n", ".env": "APP_ENV=dev\n", ".env.template": "APP_ENV=\n"},
+    })
+    result = setup_changes("web", store=store, source_for=source_for)
+    backend = result["projects"][1]
+    assert (backend["role"], backend["framework"]) == ("backend", "symfony")
+    assert backend["files"] == [".env.template", "composer.json", "config/indexr_browser.php", "public/index.php"]
+    diff = backend["diff"]
+    added, removed = changed_lines(diff, "public/index.php")
+    assert len(added) == 1 and not removed and "config/indexr_browser.php" in added[0]
+    added, _ = changed_lines(diff, "composer.json")
+    assert '"aminmh/developer-assistant-otel-core": "^0.1.4"' in added[0]
+    hook = "\n".join(changed_lines(diff, "config/indexr_browser.php")[0])
+    assert "BrowserEndpoint::fromEnvironment()" in hook and "bootEnv" in hook and "/_indexer/" in hook
+    template = "\n".join(changed_lines(diff, ".env.template")[0])
+    for line in ("INDEXER_OTEL_BROWSER=true", "INDEXER_OTEL_BROWSER_PROJECT_ID=web", "INDEXER_OTEL_BROWSER_SAMPLE_RATE=0.1",
+                 "INDEXER_OTEL_BROWSER_SESSION_COOKIE=jwt"):
+        assert line in template
+    assert result["env"]["file"] == ".env.local" and "INDEXER_OTEL_BROWSER_SAMPLE_RATE=1" in result["env"]["lines"]
+    assert "composer update aminmh/developer-assistant-otel-core" in result["commands"]
+    applies(roots["api"], diff)
+    subprocess.run(["git", "apply", str(roots["api"].parent / "api.patch")], cwd=roots["api"], check=True)
+    index = (roots["api"] / "public/index.php").read_text()
+    assert index.index("indexr_browser.php") < index.index("autoload_runtime.php")
+    assert (roots["api"] / ".env").read_text() == "APP_ENV=dev\n"                             # never .env
+    assert setup_changes("web", store=store, source_for=source_for)["projects"][1]["files"] == []
+
+    # Laravel: the adapter registers the relay itself; the package and the .env.example lines are enough.
+    source_for, roots = sources(tmp_path / "laravel", {
+        "web": ANGULAR_APP,
+        "api": {"composer.json": composer("laravel/framework"), "public/index.php": "<?php\nrequire __DIR__.'/../vendor/autoload.php';\n",
+                ".env.example": "APP_NAME=Laravel\n", ".env": "APP_KEY=secret\n"},
+    })
+    result = setup_changes("web", store=store, source_for=source_for)
+    backend = result["projects"][1]
+    assert backend["files"] == [".env.example", "composer.json"]
+    assert '"aminmh/developer-assistant-otel-laravel": "^0.1.4"' in backend["diff"]
+    assert "INDEXER_OTEL_BROWSER_SESSION_COOKIE" not in backend["diff"]                     # Laravel's session cookie
+    assert result["env"]["file"] == ".env"
+    assert "php artisan config:clear" in result["commands"]
+    applies(roots["api"], backend["diff"])
+
+    # A package already required stays as it is.
+    source_for, _roots = sources(tmp_path / "present", {
+        "web": ANGULAR_APP,
+        "api": {"composer.json": json.dumps({"require": {"laravel/framework": "^10.0",
+                                                         "aminmh/developer-assistant-otel-laravel": "^0.1"}})},
+    })
+    assert "composer.json" not in setup_changes("web", store=store, source_for=source_for)["projects"][1]["files"]
