@@ -44,8 +44,9 @@ Not covered: making front-end facts block a release. The gate blocks only on the
 
 ## Failure Behavior
 
-1. IF either commit has no bundle or audit report, THEN the facts MUST name it under `not_measured`, and the check row MUST read `unavailable` for that part.
+1. IF either commit lacks a bundle or audit report, THEN the facts MUST name it under `not_measured`.
 2. IF a UI map of either commit cannot be built, THEN the service MUST store `frontend` with `available: false` and the reason.
+3. IF facts list `not_measured` and no front-end finding needs acceptance, THEN the gate MUST read the `frontend` row `unavailable`.
 
 ## Conformance
 
@@ -59,7 +60,7 @@ Check map (pytest in the `python_api` container; MCP with `python3 -m unittest`)
 - 1: `tests/test_frontend_checks.py` `deprecated_apis`
 - 2-8: `tests/test_frontend_release.py` `release_facts`
 - 9, F1-F2: `tests/test_frontend_release.py` `regression_report_has_frontend`
-- 10-11: `tests/test_release_gate.py` `frontend_findings`
+- 10-11, F3: `tests/test_release_gate.py` `frontend_findings`
 - 12: `ide/mcp/test_dia_mcp.py` `FrontendGateTest`
 
 ## Clarifications

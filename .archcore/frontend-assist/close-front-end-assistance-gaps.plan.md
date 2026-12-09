@@ -229,23 +229,58 @@ Expanded 2026-12-09 at commit 5eb9743, after Phase 4 was proven. It covers PRD r
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_release.py -k regression_report_has_frontend` passes
    - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_release.py -k regression_report_has_frontend` @ 7f1c274
 
-28. [ ] T28 Turn front-end release facts into release gate findings with their effects
+28. [x] T28 Turn front-end release facts into release gate findings with their effects
 
-   - files: @api/Python-Service/app/release/gate.py @api/Python-Service/app/tests/test_release_gate.py
-   - covers: frontend-release-checks#10-11
+   - files: @api/Python-Service/app/release/gate.py @api/Python-Service/app/tests/test_release_gate.py @api/Python-Service/app/tests/test_regression_boundaries.py @api/Python-Service/app/tests/test_regression_verification.py
+   - covers: frontend-release-checks#10-11, frontend-release-checks#F3
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_release_gate.py -k frontend_findings` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_release_gate.py -k frontend_findings` @ 5d3db62
 
-29. [ ] T29 Show front-end gate findings and deprecated APIs in the gate panel and MCP
+29. [x] T29 Show front-end gate findings and deprecated APIs in the gate panel and MCP
 
-   - files: @web/src/components/release/ReleaseGate.vue @web/src/utils/releaseGate.ts @ide/mcp/dia_mcp.py @ide/mcp/test_dia_mcp.py
+   - files: @web/src/components/release/ReleaseGate.vue @web/src/utils/releaseGate.ts @web/tests/releaseGate.test.ts @ide/mcp/dia_mcp.py @ide/mcp/test_dia_mcp.py
    - covers: frontend-release-checks#12
    - done when: `cd ide/mcp && python3 -m unittest test_dia_mcp.FrontendGateTest` passes
-   - proof: —
+   - proof: `cd ide/mcp && python3 -m unittest test_dia_mcp.FrontendGateTest` @ f1a9510
 
 ### Phase 6: Tests and browser performance
 
-Covers: close-front-end-assistance-gaps requirements 12–13 (tests and coverage per component; FCP, TTFB and a framework-neutral snippet); expand when Phase 5 is proven.
+Expanded 2026-12-09 at commit f1a9510, after Phase 5 was proven. It covers PRD requirements 12–13. Write the Phase 6 spec (tests and coverage per component, FCP and TTFB per screen) before T30 starts, then fill in each task's `covers` line from it. The snippet changes themselves live in the `indexr-otel-library` repository (see Waiting on).
+
+30. [ ] T30 Link front-end test files to the components they import or render
+
+   - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/tests/test_frontend_ui_map.py
+   - covers: none
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k component_tests` passes
+   - proof: —
+
+31. [ ] T31 Accept JavaScript coverage uploads: lcov, Istanbul `coverage-summary.json` and Cobertura XML
+
+   - files: @api/Python-Service/app/code_quality/frontend_reports.py @web/src/server/ideRoutes.ts @api/Python-Service/app/tests/test_frontend_reports.py
+   - covers: none
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k coverage_reports` passes
+   - proof: —
+
+32. [ ] T32 Show each component's tests and line coverage in the UI map service and MCP `get_component`
+
+   - files: @api/Python-Service/app/projects/frontend/service.py @ide/mcp/dia_mcp.py @ide/mcp/test_dia_mcp.py @api/Python-Service/app/tests/test_frontend_reports.py
+   - covers: none
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k component_coverage` passes
+   - proof: —
+
+33. [ ] T33 Store FCP and TTFB from browser page spans and report their p75 per screen
+
+   - files: @api/Python-Service/app/telemetry/browser.py @api/Python-Service/app/tests/test_browser_screens.py
+   - covers: none
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_browser_screens.py -k fcp_and_ttfb` passes
+   - proof: —
+
+34. [ ] T34 Show FCP and TTFB per screen in the UI map view
+
+   - files: @web/src/components/UiMapView.vue @web/src/utils/uiMap.ts @web/tests/uiMap.test.ts
+   - covers: none
+   - done when: `cd web && npx tsx --test tests/uiMap.test.ts` passes
+   - proof: —
 
 ## Waiting on
 
