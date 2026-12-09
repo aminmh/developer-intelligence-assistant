@@ -91,6 +91,20 @@ def get_plan(project_id: str) -> dict[str, Any]:
     return {**view(plans, plan, sources), "running": running, "failed": failed, "settings": plans.settings(project)}
 
 
+def _model_failure_message(exc: Exception) -> str:
+    """Say what went wrong with the model call without echoing its error text (it may include the prompt)."""
+    name = type(exc).__name__
+    if name == "APITimeoutError" or isinstance(exc, TimeoutError):
+        return "The model took too long to answer. Try a shorter evidence period, or try again."
+    if name in ("AuthenticationError", "PermissionDeniedError"):
+        return "The model rejected the saved API key. Check the remote model settings."
+    if name == "RateLimitError":
+        return "The model is rate limited right now. Wait a minute and try again."
+    if name == "APIConnectionError":
+        return "The connection to the model dropped before it answered. Try again; if it keeps happening, test the connection in settings."
+    return "The model could not complete the plan. Try again."
+
+
 def _generate_in_background(run_id: str, project_id: str, period: Any, user: str) -> None:
     from checkins.improvement_plan import PlanError
     from checkins.plan_service import NothingToPlan, create_plan
@@ -107,8 +121,9 @@ def _generate_in_background(run_id: str, project_id: str, period: Any, user: str
     except PlanError as exc:
         runs.finish(run_id, FAILED, error=str(exc), error_code="plan_unusable")
     except Exception as exc:  # noqa: BLE001 — the model's error text may echo the prompt; keep the type only
-        logger.warning("improvement_plan_failed project=%s error_type=%s", project_id, type(exc).__name__)
-        runs.finish(run_id, FAILED, error="The model could not be reached. Try again.", error_code="model_failed")
+        cause = type(exc.__cause__).__name__ if exc.__cause__ else None
+        logger.warning("improvement_plan_failed project=%s error_type=%s cause=%s", project_id, type(exc).__name__, cause)
+        runs.finish(run_id, FAILED, error=_model_failure_message(exc), error_code="model_failed")
 
 
 @router.post("/projects/{project_id}/plan", status_code=202)

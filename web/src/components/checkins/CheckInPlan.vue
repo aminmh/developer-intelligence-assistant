@@ -195,7 +195,7 @@ onBeforeUnmount(() => clearTimeout(poll));
         <label class="ci-field">To<input v-model="customTo" type="date" required /></label>
       </template>
       <button type="submit" class="rt-btn rt-btn-sm" data-variant="primary" :disabled="busy || data?.running">
-        <Sparkles aria-hidden="true" />{{ plan ? 'Write a new version' : 'Write the plan' }}</button>
+        <RefreshCw v-if="busy || data?.running" class="rt-spin" aria-hidden="true" /><Sparkles v-else aria-hidden="true" />{{ busy || data?.running ? 'Writing the plan…' : plan ? 'Write a new version' : 'Write the plan' }}</button>
       <button v-if="plan" type="button" class="rt-btn rt-btn-sm" :disabled="busy" @click="refreshProgress">
         <RefreshCw :class="{ 'rt-spin': busy }" aria-hidden="true" />Recheck progress</button>
     </form>
@@ -210,7 +210,8 @@ onBeforeUnmount(() => clearTimeout(poll));
     </div>
 
     <p v-if="error" class="rt-note" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span>{{ error }}</span></p>
-    <p v-if="data?.running" class="rt-note" data-tone="warn" role="status"><span>{{ notice || 'A plan is being written.' }}</span></p>
+    <p v-if="data?.running" class="rt-note" data-tone="warn" role="status" aria-live="polite">
+      <RefreshCw class="rt-spin" aria-hidden="true" /><span>{{ notice || 'A plan is being written. This takes a minute or two.' }}</span></p>
     <p v-else-if="notice" class="rt-hint rt-m0" role="status">{{ notice }}</p>
     <p v-if="data?.failed && !data.running" class="rt-note" data-tone="bad" role="alert"><AlertTriangle aria-hidden="true" /><span>{{ data.failed.error }}</span></p>
     <p v-if="loading && !data" class="rt-hint">Loading the plan…</p>
