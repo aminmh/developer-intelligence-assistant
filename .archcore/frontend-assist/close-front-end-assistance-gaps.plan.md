@@ -277,9 +277,9 @@ Expanded 2026-12-09 at commit f1a9510, after Phase 5 was proven. It covers PRD r
 
 34. [ ] T34 Show FCP and TTFB per screen in the UI map view
 
-   - files: @web/src/components/UiMapView.vue @web/src/utils/uiMap.ts @web/tests/uiMap.test.ts
+   - files: @web/src/components/UiMapView.vue @web/src/utils/uiMap.ts @web/tests/uiMapVitals.test.ts
    - covers: none
-   - done when: `cd web && npx tsx --test tests/uiMap.test.ts` passes
+   - done when: `cd web && npx tsx --test tests/uiMapVitals.test.ts` passes (a new file, so the check fails before the change)
    - proof: —
 
 ## Waiting on
