@@ -56,18 +56,6 @@ def matches_exclusion(path: str, patterns: list[str]) -> bool:
     return False
 
 
-def archive_wrapper(names: list[str]) -> str:
-    """The one top-level folder holding every entry of an archive (``repo-main/``), or "" when there is none.
-
-    Patterns are written against the project root, but archives made from a git source carry such a wrapper.
-    """
-    roots = {name.split("/", 1)[0] for name in names if name and not name.startswith("__MACOSX")}
-    if len(roots) != 1:
-        return ""
-    root = next(iter(roots))
-    return root if any(name.startswith(f"{root}/") for name in names) else ""
-
-
 def matches_exclusion_in_archive(path: str, patterns: list[str], wrapper: str = "") -> bool:
     """Like ``matches_exclusion``, but a pattern may name the path with or without the archive's wrapper folder."""
     if matches_exclusion(path, patterns):

@@ -154,6 +154,7 @@ const exclusionPatterns = ref<string[]>([]);
 const savedExclusionPatterns = ref<string[]>([]);
 const exclusionMessage = toastMessage('success');
 const sourceDirectories = ref<string[]>([]);
+const sourceWrapper = ref('');
 const loadingSourceDirectories = ref(false);
 const sourceDirectoryError = ref('');
 const customExclusionInput = ref('');
@@ -399,6 +400,7 @@ const loadSourceDirectories = async () => {
   sourceDirectoryError.value = '';
   if (!project?.revision_id || project.state !== 'ready') {
     sourceDirectories.value = [];
+    sourceWrapper.value = '';
     loadingSourceDirectories.value = false;
     return;
   }
@@ -408,12 +410,14 @@ const loadSourceDirectories = async () => {
     if (!response.ok) throw new Error(await readError(response, 'Project folders could not be loaded.'));
     const result = await response.json();
     if (requestId !== sourceDirectoriesRequest) return;
+    sourceWrapper.value = typeof result.wrapper === 'string' ? result.wrapper : '';
     sourceDirectories.value = Array.isArray(result.directories)
       ? result.directories.filter((item: unknown): item is string => typeof item === 'string') : [];
   } catch (cause: any) {
     if (requestId === sourceDirectoriesRequest) {
       sourceDirectoryError.value = cause?.message || 'Project folders could not be loaded.';
       sourceDirectories.value = [];
+      sourceWrapper.value = '';
     }
   } finally {
     if (requestId === sourceDirectoriesRequest) loadingSourceDirectories.value = false;
@@ -1058,7 +1062,7 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
                   {{ sourceDirectoryError }}
                   <button type="button" class="cq-link" @click="loadSourceDirectories">Retry folder loading</button>
                 </div>
-                <DirectoryExclusionTree v-else :directories="sourceDirectories" :patterns="parsedExclusionPatterns" :disabled="loadingExclusions || exclusionSettingsUnavailable || savingExclusions || assessing" class="cq-tree" @toggle="toggleFolderExclusion" />
+                <DirectoryExclusionTree v-else :directories="sourceDirectories" :wrapper="sourceWrapper" :patterns="parsedExclusionPatterns" :disabled="loadingExclusions || exclusionSettingsUnavailable || savingExclusions || assessing" class="cq-tree" @toggle="toggleFolderExclusion" />
                 <form class="cq-addrow" @submit.prevent="addCustomExclusion">
                   <label for="quality-custom-exclusion" class="sr-only">Add a file path or exclusion glob</label>
                   <input id="quality-custom-exclusion" v-model="customExclusionInput" class="cq-input" :disabled="loadingExclusions || exclusionSettingsUnavailable || savingExclusions || assessing" type="text" maxlength="300" placeholder="Add a file path or glob, e.g. src/LegacyReport.php" />

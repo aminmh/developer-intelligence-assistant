@@ -6,15 +6,10 @@ const props = defineProps<{
   directories: string[];
   patterns: string[];
   disabled?: boolean;
+  /** The wrapper folder(s) the server found above the project; patterns are written without it. */
+  wrapper?: string;
 }>();
 const emit = defineEmits<{ toggle: [value: { path: string; fullPath: string; excluded: boolean }] }>();
-
-// Archives made from a git source hold everything under one wrapper folder; patterns are written without it.
-const wrapper = computed(() => {
-  const first = new Set(props.directories.map((path) => path.split('/')[0]));
-  const [only] = [...first];
-  return first.size === 1 && props.directories.some((path) => path.startsWith(`${only}/`)) ? only : '';
-});
 
 const roots = computed(() => {
   const root: DirectoryNode = { name: '', path: '', children: [] };

@@ -29,11 +29,24 @@ def _is_archive_metadata_path(path: str) -> bool:
     return path == "__MACOSX" or path.startswith("__MACOSX/")
 
 
+def _wrapper_of(file_paths: list[str]) -> str:
+    """The wrapper folder(s) above the project, by the one rule the evidence inventory and agent tools use."""
+    from code_quality.evidence_files import wrapper_of
+
+    return wrapper_of(file_paths)
+
+
 def list_source_directories(archive_data: bytes) -> list[str]:
     """Return bounded, safe directory paths only from one immutable source archive."""
+    return list_source_tree(archive_data)[0]
+
+
+def list_source_tree(archive_data: bytes) -> tuple[list[str], str]:
+    """Directory paths of one immutable source archive and the wrapper folder that holds the project, or ""."""
     if not archive_data or len(archive_data) > MAX_DIRECTORY_ARCHIVE_BYTES:
         raise SourceViewError("The selected revision source archive is empty or exceeds the directory preview limit.")
     directories: set[str] = set()
+    file_paths: list[str] = []
     directory_bytes = 0
 
     def add_directory(path: str) -> None:
@@ -59,6 +72,8 @@ def list_source_directories(archive_data: bytes) -> list[str]:
                     if mode == 0o120000:
                         continue
                 path = PurePosixPath(relative)
+                if not entry.is_dir():
+                    file_paths.append(relative)
                 parents = path.parents if entry.is_dir() else path.parents
                 for parent in parents:
                     value = parent.as_posix()
@@ -70,14 +85,18 @@ def list_source_directories(archive_data: bytes) -> list[str]:
         raise
     except (OSError, zipfile.BadZipFile, RuntimeError) as exc:
         raise SourceViewError("The selected revision source archive is invalid.") from exc
-    return sorted(directories, key=lambda value: (value.count("/"), value.casefold(), value))
+    return sorted(directories, key=lambda value: (value.count("/"), value.casefold(), value)), _wrapper_of(file_paths)
 
 
-def list_indexed_source_directories(
+def list_indexed_source_directories(project_id: str, revision_id: str, snapshot: dict) -> list[str]:
+    return list_indexed_source_tree(project_id, revision_id, snapshot)[0]
+
+
+def list_indexed_source_tree(
     project_id: str,
     revision_id: str,
     snapshot: dict,
-) -> list[str]:
+) -> tuple[list[str], str]:
     """Return directories from the selected revision's indexed source paths.
 
     This fallback is used when a valid archive is larger than the bounded preview
@@ -151,7 +170,7 @@ def list_indexed_source_directories(
             if len(directories) >= MAX_SOURCE_DIRECTORIES or directory_bytes > MAX_SOURCE_DIRECTORY_BYTES:
                 raise SourceViewError("The source directory list exceeds the display limit.")
             directories.add(value)
-    return sorted(directories, key=lambda value: (value.count("/"), value.casefold(), value))
+    return sorted(directories, key=lambda value: (value.count("/"), value.casefold(), value)), _wrapper_of(sorted(paths))
 
 
 class SourceViewError(ValueError):

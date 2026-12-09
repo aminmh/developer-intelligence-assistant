@@ -35,8 +35,8 @@ from code_quality.analyzers import validate_semgrep_yaml
 from code_quality.service import preview_custom_rule
 from code_quality.source_view import (
     SourceViewError,
-    list_indexed_source_directories,
-    list_source_directories,
+    list_indexed_source_tree,
+    list_source_tree,
     MAX_DIRECTORY_ARCHIVE_BYTES,
     read_source_window,
 )
@@ -1709,12 +1709,12 @@ async def source_directories(project_id: str, revision_id: str, request: Request
         from index.storage import storage
         archive = await run_in_threadpool(storage.get_snapshot_archive, archive_key)
         if archive and len(archive) > MAX_DIRECTORY_ARCHIVE_BYTES:
-            directories = await run_in_threadpool(
-                list_indexed_source_directories, project_id, revision_id, snapshot,
+            directories, wrapper = await run_in_threadpool(
+                list_indexed_source_tree, project_id, revision_id, snapshot,
             )
         else:
-            directories = await run_in_threadpool(list_source_directories, archive)
-        return {"directories": directories}
+            directories, wrapper = await run_in_threadpool(list_source_tree, archive)
+        return {"directories": directories, "wrapper": wrapper}
     except HTTPException:
         raise
     except SourceViewError as exc:

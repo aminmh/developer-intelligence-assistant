@@ -190,3 +190,23 @@ def test_exclusions_apply_to_an_archive_with_a_wrapper_folder_with_or_without_na
         assert not any(path.endswith("public/index.php") for path in scanned)
     # A project-relative pattern does not reach a same-named folder deeper in the tree.
     assert any(path.endswith("src/public/Keep.php") for path in scanned)
+
+
+def test_a_lone_project_folder_is_not_taken_for_a_wrapper():
+    # `src/` is part of the project, so `Legacy/**` names a root folder that does not exist here.
+    files = {"src/Legacy/a.php": "<?php echo 1;", "src/App.php": "<?php echo 2;"}
+    _, _, scanned, stats, _ = inventory_archive(_zip_sources(files), ["Legacy/**"])
+    assert sorted(scanned) == ["src/App.php", "src/Legacy/a.php"]
+    assert stats["user_excluded_files"] == 0
+    _, _, scanned, stats, _ = inventory_archive(_zip_sources(files), ["src/Legacy/**"])
+    assert scanned == ["src/App.php"] and stats["user_excluded_files"] == 1
+
+
+def test_source_tree_reports_the_wrapper_the_assessment_uses():
+    from code_quality.source_view import list_source_tree
+
+    wrapped = _zip_sources({"repo-main/public/index.php": "x", "repo-main/src/App.php": "y"})
+    assert list_source_tree(wrapped)[1] == "repo-main"
+    assert "repo-main/public" in list_source_tree(wrapped)[0]
+    assert list_source_tree(_zip_sources({"src/App.php": "y", "src/Lib.php": "z"}))[1] == ""
+    assert list_source_tree(_zip_sources({"composer.json": "{}", "repo-main/a.php": "y"}))[1] == ""
