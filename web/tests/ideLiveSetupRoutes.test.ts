@@ -28,10 +28,12 @@ test('an agent reads the setup changes, with the back end only when its user can
     assert.equal((await front.call(CHANGES, { params: { projectId: 'other' } })).statusCode, 403);
     assert.equal((await front.call(CHANGES, { params: { projectId: 'web' }, query: { backend: 'bad id' } })).statusCode, 400);
   });
-  await withPython(() => [409, { detail: 'Name the back end.', candidates: ['api', 'secret-api'] }], async () => {
+  await withPython(() => [409, { detail: 'Name the back end that serves this front end: one of api, secret-api.',
+    candidates: ['api', 'secret-api'] }], async () => {
     const res = await ideApi(['web', 'api']).call(CHANGES, { params: { projectId: 'web' } });
     assert.equal(res.statusCode, 409);
     assert.deepEqual(res.body.candidates, ['api']);
+    assert.ok(!JSON.stringify(res.body).includes('secret-api'));                 // not in the message either
   });
 });
 

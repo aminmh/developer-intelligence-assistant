@@ -14,10 +14,13 @@ export function visibleChanges(body: any, projectId: string, canOpen: CanOpen): 
     commands: [], env: null, notes: [], backend: { project_id: backend, how_found: body.backend.how_found }, backend_hidden: true };
 }
 
-/** A 409's candidate back ends, limited to the ones the user can open. */
+/** A 409's candidate back ends, limited to the ones the user can open; the message is rebuilt from them, since the
+ * service's message names every candidate. */
 export function visibleCandidates(body: any, canOpen: CanOpen): any {
   if (!Array.isArray(body?.candidates)) return body;
-  return { ...body, candidates: body.candidates.filter((id: unknown) => typeof id === 'string' && canOpen(id)) };
+  const candidates = body.candidates.filter((id: unknown): id is string => typeof id === 'string' && canOpen(id));
+  return { ...body, candidates,
+    detail: `Name the back end that serves this front end${candidates.length ? `: one of ${candidates.join(', ')}` : ''}.` };
 }
 
 /** A setup status listing only the untagged back ends the user can open. */
