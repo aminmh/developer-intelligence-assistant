@@ -225,11 +225,21 @@ def bundle_growth(project_id: str, base_commit: str, head_commit: str, *, store:
     base, head = sides["base"][1], sides["head"][1]
     if base is None or head is None:
         return result
+    return {**result, **_growth(base, head)}
+
+
+def growth_between(base_rows: list[dict[str, Any]], head_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Bundle growth between two bundle reports' rows."""
+    base, head = _sizes(base_rows), _sizes(head_rows)
+    return {"measured": True, "base_total": sum(base.values()), "head_total": sum(head.values()), **_growth(base, head)}
+
+
+def _growth(base: dict[str, int], head: dict[str, int]) -> dict[str, Any]:
     change = sum(head.values()) - sum(base.values())
     changed = [{"name": name, "base": base[name], "head": head[name], "change": head[name] - base[name]}
                for name in base.keys() & head.keys() if head[name] != base[name]]
     changed.sort(key=lambda row: (-abs(row["change"]), row["name"]))
-    return {**result, "change": change,
+    return {"change": change,
             "change_percent": round(100 * change / sum(base.values()), 1) if sum(base.values()) else None,
             "added": sorted(({"name": n, "size": head[n]} for n in head.keys() - base.keys()), key=lambda r: (-r["size"], r["name"]))[:MAX_GROWTH_ROWS],
             "removed": sorted(({"name": n, "size": base[n]} for n in base.keys() - head.keys()), key=lambda r: (-r["size"], r["name"]))[:MAX_GROWTH_ROWS],

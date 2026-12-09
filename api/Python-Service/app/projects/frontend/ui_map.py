@@ -30,7 +30,7 @@ from projects.frontend.parsing import (
     parse_file, string_value, text, unwrap, url_parts, walk,
 )
 
-EXTRACTOR_VERSION = 16
+EXTRACTOR_VERSION = 17
 MAX_FILES = 5000
 MAX_FILE_BYTES = 1_000_000
 MAX_ITEMS = 5000
@@ -160,6 +160,7 @@ class _File:
         self.module_refs: set[tuple[str, str | None]] = set()   # statements outside any declaration
         self.default_export: str | None = None                  # `export default Name`
         self.bootstrap: list[str] = []                          # NgModule `bootstrap: [AppComponent]`
+        self.env_vars: set[str] = set()                         # `process.env.X`, `import.meta.env.X`
 
 
 class _Unit:
@@ -1207,6 +1208,15 @@ def _type_lookup(entry: "_File", facts: dict[str, "_File"], resolver: "_Resolver
     return lookup
 
 
+def _env_vars(facts: dict[str, "_File"]) -> list[dict[str, Any]]:
+    """Environment variables the code reads, with up to 5 files reading each."""
+    files: dict[str, list[str]] = {}
+    for path, entry in facts.items():
+        for name in entry.env_vars:
+            files.setdefault(name, []).append(path)
+    return [{"name": name, "files": sorted(paths)[:5]} for name, paths in sorted(files.items())]
+
+
 MAX_COUPLING_ROWS = 20
 MAX_CYCLES = 50
 
@@ -1506,6 +1516,12 @@ def _scan(parsed: Parsed, facts: _File, framework: str, imports_collected: bool 
         kind = node.type
         if kind in ("identifier", "type_identifier"):
             facts.identifiers.add(text(node, parsed.source))
+        elif kind in ("member_expression", "subscript_expression") and field(node, "object") is not None \
+                and text(field(node, "object"), parsed.source) in ("process.env", "import.meta.env"):
+            name = text(field(node, "property"), parsed.source) if kind == "member_expression" \
+                else string_value(field(node, "index"), parsed.source)
+            if name and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+                facts.env_vars.add(name)
         elif kind in ("interface_declaration", "type_alias_declaration"):
             _model(node, parsed, facts)
         elif kind == "call_expression":
@@ -2377,6 +2393,8 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
             resolved |= traced_hooks[(file, refs)][0]
             unresolved |= traced_hooks[(file, refs)][1]
         route["hooks"] = sorted({kind for kind, _file, _refs in hooks})
+        route["guards"] = sorted({root for _kind, _file, refs in hooks for root, _member in refs
+                                  if root not in ("this", "inject") and not root.startswith("this.")})
         route["http_calls"] = sorted(resolved | unresolved)
         route["http_calls_unresolved"] = sorted(unresolved - resolved)
 
@@ -2396,4 +2414,5 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
         "models": models, "imports": {path: targets for path, targets in imports.items() if targets}, "notes": notes,
         **({"unused_note": unused_note} if unused_note else {}),
         "coupling": module_coupling(imports, list(facts)),
+        "env_vars": _env_vars(facts),
     }
