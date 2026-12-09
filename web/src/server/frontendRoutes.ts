@@ -1,4 +1,4 @@
-/** Front-end project understanding: the UI map of an Angular, React, or Vue project revision. */
+/** Front-end project understanding: the UI map of an Angular, React, Vue, or Svelte project revision. */
 import type { Express, Response } from 'express';
 
 type User = { sub: string } | null | undefined;

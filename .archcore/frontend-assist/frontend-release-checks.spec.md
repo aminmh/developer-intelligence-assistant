@@ -41,6 +41,8 @@ Not covered: making front-end facts block a release. The gate blocks only on the
 - A front-end finding MUST NOT have the effect `blocks`.
 - A fact that needs a report the commit lacks MUST read as not measured, never as no change.
 - A finding's key MUST be stable across checks of the same base, so an acceptance carries.
+- Environment variables read only in a top-level tooling folder (`tools/`, `scripts/`, `bin/`, `ci/`, `.github/`, `.gitlab/` and similar) MUST NOT be recorded: the pipeline sets them, not the deployed environment.
+- A deprecation MUST NOT be reported when the project's declared version of that framework or library predates it.
 
 ## Failure Behavior
 

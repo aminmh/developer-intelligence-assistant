@@ -30,7 +30,7 @@ from projects.frontend.parsing import (
     parse_file, string_value, text, unwrap, url_parts, walk,
 )
 
-EXTRACTOR_VERSION = 18
+EXTRACTOR_VERSION = 19
 MAX_FILES = 5000
 MAX_FILE_BYTES = 1_000_000
 MAX_ITEMS = 5000
@@ -1208,10 +1208,19 @@ def _type_lookup(entry: "_File", facts: dict[str, "_File"], resolver: "_Resolver
     return lookup
 
 
+# Top-level folders of CI and build tooling: the variables their scripts read are set by the pipeline, not by the
+# environment the application is deployed to.
+TOOLING_DIRS = {"tools", "tooling", "scripts", "script", "bin", "ci", ".ci", ".github", ".gitlab", ".circleci",
+                ".husky", ".buildkite", ".devcontainer"}
+
+
 def _env_vars(facts: dict[str, "_File"]) -> list[dict[str, Any]]:
-    """Environment variables the code reads, with up to 5 files reading each."""
+    """Environment variables the application reads, with up to 5 files reading each; scripts in top-level tooling
+    folders (`tools/`, `scripts/`, `.gitlab/`, ...) are left out."""
     files: dict[str, list[str]] = {}
     for path, entry in facts.items():
+        if path.split("/", 1)[0].lower() in TOOLING_DIRS:
+            continue
         for name in entry.env_vars:
             files.setdefault(name, []).append(path)
     return [{"name": name, "files": sorted(paths)[:5]} for name, paths in sorted(files.items())]

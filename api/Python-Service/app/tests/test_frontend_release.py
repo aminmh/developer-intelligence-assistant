@@ -145,3 +145,17 @@ def test_regression_report_has_frontend(tmp_path):
     computed = service.frontend_facts("web", rows["rev_a"], rows["rev_b"], ui_map_loader=lambda *_: empty,
                                       checks_loader=lambda *_: {"findings": []}, reports_loader=lambda *_: {})
     assert computed["available"] and "bundle: base" in computed["not_measured"]
+
+
+def test_env_vars_of_tooling_scripts_are_left_out(tmp_path):
+    """Variables read by CI and build tooling are not the application's: a new one must not ask for acceptance."""
+    from projects.frontend.ui_map import build_ui_map
+
+    root = app(tmp_path / "web", guard="AuthGuard", extra="", env="process.env.API_URL", toPromise=False)
+    write(root, {"tools/eslint-summary.mjs": "console.log(process.env.CI_COMMIT_SHA);\n",
+                 "scripts/deploy.js": "const token = process.env.DEPLOY_TOKEN;\n",
+                 ".gitlab/ci/notify.js": "fetch(process.env.CI_API_V4_URL);\n",
+                 "src/app/tools/format.ts": "export const locale = process.env.APP_LOCALE;\n",  # app code, not tooling
+                 "server.mjs": "listen(process.env.PORT);\n"})                                # SSR server at the root
+    names = [row["name"] for row in build_ui_map(root)["env_vars"]]
+    assert names == ["API_URL", "APP_LOCALE", "PORT"]

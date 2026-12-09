@@ -145,7 +145,7 @@ const ownersOf = (callId: number) => (map.value?.components || [])
       <div v-if="!projectId" class="kb-empty">
         <div class="kb-empty-icon"><LayoutPanelLeft aria-hidden="true" /></div>
         <h3>Choose a project</h3>
-        <p>Pick an Angular, React, or Vue project in the header to see its routes, components, stores, and requests.</p>
+        <p>Pick an Angular, React, Vue, or Svelte project in the header to see its routes, components, stores, and requests.</p>
       </div>
       <div v-else-if="!revisionId" class="kb-empty">
         <div class="kb-empty-icon"><LayoutPanelLeft aria-hidden="true" /></div>
@@ -156,7 +156,7 @@ const ownersOf = (callId: number) => (map.value?.components || [])
       <div v-else-if="map && !map.framework" class="kb-empty">
         <div class="kb-empty-icon"><LayoutPanelLeft aria-hidden="true" /></div>
         <h3>No front-end application found</h3>
-        <p>This revision has no package.json that depends on Angular, React, or Vue.</p>
+        <p>This revision has no package.json that depends on Angular, React, Vue, or Svelte.</p>
       </div>
 
       <template v-else-if="map">
