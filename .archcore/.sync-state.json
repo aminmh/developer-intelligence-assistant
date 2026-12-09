@@ -1096,6 +1096,26 @@
       "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
       "target": "frontend-assist/frontend-tool-reports.spec.md",
       "type": "implements"
+    },
+    {
+      "source": "frontend-assist/frontend-release-checks.spec.md",
+      "target": "frontend-assist/close-front-end-assistance-gaps.prd.md",
+      "type": "implements"
+    },
+    {
+      "source": "frontend-assist/frontend-release-checks.spec.md",
+      "target": "release/release-gate-blocks-only-on-confirmed-findings.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "frontend-assist/frontend-release-checks.spec.md",
+      "target": "release/release-readiness-gate.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
+      "target": "frontend-assist/frontend-release-checks.spec.md",
+      "type": "implements"
     }
   ]
 }
