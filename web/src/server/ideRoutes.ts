@@ -70,10 +70,13 @@ const CI_ROUTES: Array<[string, RegExp]> = [
   ['GET', /^\/projects\/match$/],
   ['GET', /^\/projects\/[^/]+\/release-gate$/],
   ['PUT', /^\/projects\/[^/]+\/release-baselines\/[^/]+$/],
+  ['POST', /^\/projects\/[^/]+\/tool-reports$/],
 ];
 export const MAX_STREAM_PROJECTS = 20;
 export const MAX_DRAFT_BYTES = 2 * 1024 * 1024;
 export const MAX_JUNIT_BYTES = 5 * 1024 * 1024;
+export const MAX_TOOL_REPORT_BYTES = 20 * 1024 * 1024;
+const TOOL_REPORT_KINDS = new Set(['eslint', 'tsc', 'axe', 'npm-audit', 'npm-outdated', 'bundle']);
 
 /** A git remote URL → GitHub `owner/name`, the form project Git sources are stored in; null otherwise. */
 export function githubRepository(remote: string): string | null {
@@ -474,6 +477,28 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     const { response, data } = await python(
       `/projects/${encodeURIComponent(projectId)}/verifications/${req.params.verificationId}`,
       { headers: { 'X-User-Id': userOf(res).sub } });
+    return res.status(response.status).json(data);
+  }));
+
+  // Reports the project's own CI produced for a commit: ESLint, tsc, axe, npm audit/outdated, bundle stats.
+  // A project CI token or an operator's personal token may upload; Developer Assistant never runs these tools.
+  app.post('/api/ide/projects/:projectId/tool-reports', guard('The tool report could not be stored.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const user = userOf(res);
+    const allowed = user.ci || (!user.issued_by && deps.canOperateProject(user, projectId));
+    if (!allowed) return res.status(403).json({ detail: 'Uploading tool reports needs the project CI token or operator access.' });
+    const { commit, kind, report } = req.body || {};
+    if (typeof commit !== 'string' || !COMMIT_SHA.test(commit)) return res.status(400).json({ detail: 'Name the full commit SHA.' });
+    if (typeof kind !== 'string' || !TOOL_REPORT_KINDS.has(kind)) {
+      return res.status(400).json({ detail: `kind must be one of ${[...TOOL_REPORT_KINDS].join(', ')}.` });
+    }
+    if (report === undefined || report === null || report === '') return res.status(400).json({ detail: 'report is required.' });
+    const body = JSON.stringify({ commit, kind, report });
+    if (Buffer.byteLength(body) > MAX_TOOL_REPORT_BYTES) return res.status(413).json({ detail: 'The report exceeds the 20 MB limit.' });
+    const uploader = user.ci ? `${user.sub} via ${user.issued_by?.sub}` : user.sub;
+    const { response, data } = await python(`/code-quality/projects/${encodeURIComponent(projectId)}/tool-reports`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-User-Id': uploader }, body }, 60_000);
     return res.status(response.status).json(data);
   }));
 
