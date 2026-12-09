@@ -27,11 +27,35 @@ inputs:
     required: false
     default: "1800"
   mode:
-    description: "`gate` reads the gate; `record-baseline` records the deployed commit after a deploy (CI token)"
+    description: "`gate` uploads any reports, then reads the gate; `record-baseline` records the deployed commit after a deploy (CI token); `upload-reports` only uploads"
     required: false
     default: gate
   app-url:
     description: Address people open Developer Assistant at, for the commit status link; defaults to url
+    required: false
+    default: ""
+  eslint-report:
+    description: Path to ESLint `--format json` output; uploaded for the commit when the file exists
+    required: false
+    default: ""
+  tsc-report:
+    description: Path to `tsc --noEmit` text output
+    required: false
+    default: ""
+  axe-report:
+    description: Path to axe-core results JSON
+    required: false
+    default: ""
+  npm-audit-report:
+    description: Path to `npm audit --json` output
+    required: false
+    default: ""
+  npm-outdated-report:
+    description: Path to `npm outdated --json` output
+    required: false
+    default: ""
+  bundle-stats:
+    description: Path to webpack stats.json, or {"assets":[{"name","size"}]}
     required: false
     default: ""
   github-token:
@@ -61,3 +85,9 @@ runs:
         DIA_MODE: ${{ inputs.mode }}
         DIA_APP_URL: ${{ inputs.app-url }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
+        DIA_ESLINT_REPORT: ${{ inputs.eslint-report }}
+        DIA_TSC_REPORT: ${{ inputs.tsc-report }}
+        DIA_AXE_REPORT: ${{ inputs.axe-report }}
+        DIA_AUDIT_REPORT: ${{ inputs.npm-audit-report }}
+        DIA_OUTDATED_REPORT: ${{ inputs.npm-outdated-report }}
+        DIA_BUNDLE_STATS: ${{ inputs.bundle-stats }}

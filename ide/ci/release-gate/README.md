@@ -55,6 +55,32 @@ record-deploy:
 
 Set `DIA_URL` and `DIA_TOKEN` as masked CI/CD variables. Add `DIA_GITLAB_TOKEN` (a token with `api` scope) to show the outcome as a commit status.
 
+## Front-end tool reports
+
+Developer Assistant never runs ESLint, `tsc`, axe or npm for a project. Your pipeline runs them and the step uploads the reports for the commit; they then appear in the project's front-end checks, and each tool shows as measured or not measured.
+
+```yaml
+      - run: npx eslint . --format json --output-file eslint.json || true
+      - run: npm audit --json > npm-audit.json || true
+      - uses: aminmh/developer-intelligence-assistant/ide/ci/release-gate@release.1.3.3
+        with:
+          url: ${{ vars.DIA_URL }}
+          token: ${{ secrets.DIA_TOKEN }}
+          eslint-report: eslint.json
+          npm-audit-report: npm-audit.json
+```
+
+| Input | Variable | File |
+|---|---|---|
+| `eslint-report` | `DIA_ESLINT_REPORT` | `eslint --format json` |
+| `tsc-report` | `DIA_TSC_REPORT` | `tsc --noEmit` text output |
+| `axe-report` | `DIA_AXE_REPORT` | axe-core results JSON |
+| `npm-audit-report` | `DIA_AUDIT_REPORT` | `npm audit --json` |
+| `npm-outdated-report` | `DIA_OUTDATED_REPORT` | `npm outdated --json` |
+| `bundle-stats` | `DIA_BUNDLE_STATS` | webpack `stats.json`, or `{"assets": [{"name", "size"}]}` |
+
+With `mode: upload-reports` the step only uploads. A file that does not exist is skipped; a report that is not valid JSON or cannot be uploaded is reported and never fails the job. Reports are kept as normalized rows, not as the uploaded files.
+
 ## Any other CI
 
 ```bash
