@@ -1737,3 +1737,19 @@ export default function App() {
                                  source_resolver=lambda c: SimpleNamespace(path=tmp_path / "react", archive_sha256="d" * 64),
                                  graph=RecordingGraph(down=True))
     assert served["framework"] == "react" and write_ui_graph("x", ui_map, graph=RecordingGraph(down=True)) == {}
+
+
+def test_module_coupling(tmp_path):
+    ui_map = build_ui_map(write(tmp_path, {
+        "package.json": package(react="^18.2.0"),
+        "src/a.ts": "import { b } from './b';\nexport const a = () => b();\n",
+        "src/b.ts": "import { c } from './c';\nexport const b = () => c();\n",
+        "src/c.ts": "import { a } from './a';\nexport const c = () => a();\n",
+        "src/d.tsx": "import { a } from './a';\nimport { b } from './b';\nexport function D() { a(); b(); return <p />; }\n",
+        "src/e.ts": "export const e = 1;\n",
+    }))
+    coupling = ui_map["coupling"]
+    assert coupling["modules"] == 5
+    assert coupling["fan_in"][:2] == [{"file": "src/a.ts", "count": 2}, {"file": "src/b.ts", "count": 2}]
+    assert coupling["fan_out"][0] == {"file": "src/d.tsx", "count": 2}
+    assert coupling["cycles"] == [["src/a.ts", "src/b.ts", "src/c.ts"]] and coupling["cycles_total"] == 1

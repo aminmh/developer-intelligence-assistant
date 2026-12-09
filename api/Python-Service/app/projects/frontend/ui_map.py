@@ -30,7 +30,7 @@ from projects.frontend.parsing import (
     parse_file, string_value, text, unwrap, url_parts, walk,
 )
 
-EXTRACTOR_VERSION = 15
+EXTRACTOR_VERSION = 16
 MAX_FILES = 5000
 MAX_FILE_BYTES = 1_000_000
 MAX_ITEMS = 5000
@@ -1207,6 +1207,81 @@ def _type_lookup(entry: "_File", facts: dict[str, "_File"], resolver: "_Resolver
     return lookup
 
 
+MAX_COUPLING_ROWS = 20
+MAX_CYCLES = 50
+
+
+def module_coupling(imports: dict[str, list[str]], files: list[str]) -> dict[str, Any]:
+    """Fan-in and fan-out over resolved project imports (the 20 highest of each) and the import cycles, each in import
+    order from its first file. Spec: @.archcore/frontend-assist/frontend-tool-reports.spec.md"""
+    known = set(files)
+    edges = {file: [target for target in imports.get(file, []) if target in known and target != file] for file in files}
+    fan_in: dict[str, int] = {}
+    for targets in edges.values():
+        for target in targets:
+            fan_in[target] = fan_in.get(target, 0) + 1
+
+    def top(counts: dict[str, int]) -> list[dict[str, Any]]:
+        ranked = sorted(((file, count) for file, count in counts.items() if count), key=lambda item: (-item[1], item[0]))
+        return [{"file": file, "count": count} for file, count in ranked[:MAX_COUPLING_ROWS]]
+
+    # Strongly connected components (iterative Tarjan): every component of two or more files holds a cycle.
+    index_of: dict[str, int] = {}
+    low: dict[str, int] = {}
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    components: list[list[str]] = []
+    counter = 0
+    for start in sorted(files):
+        if start in index_of:
+            continue
+        work = [(start, 0)]
+        while work:
+            node, position = work.pop()
+            if position == 0:
+                index_of[node] = low[node] = counter
+                counter += 1
+                stack.append(node)
+                on_stack.add(node)
+            children = edges[node]
+            if position < len(children):
+                work.append((node, position + 1))
+                child = children[position]
+                if child not in index_of:
+                    work.append((child, 0))
+                elif child in on_stack:
+                    low[node] = min(low[node], index_of[child])
+                continue
+            if low[node] == index_of[node]:
+                component = []
+                while True:
+                    member = stack.pop()
+                    on_stack.discard(member)
+                    component.append(member)
+                    if member == node:
+                        break
+                if len(component) > 1:
+                    components.append(component)
+            if work:
+                parent = work[-1][0]
+                low[parent] = min(low[parent], low[node])
+    cycles = []
+    for component in components:
+        members, first = set(component), min(component)
+        ordered, current = [first], first
+        while True:                                            # follow imports inside the component, in import order
+            following = next((t for t in edges[current] if t in members and t not in ordered), None)
+            if following is None:
+                break
+            ordered.append(following)
+            current = following
+        ordered += sorted(members - set(ordered))
+        cycles.append(ordered)
+    cycles.sort(key=lambda cycle: (len(cycle), cycle))
+    return {"modules": len(files), "fan_in": top(fan_in), "fan_out": top({f: len(t) for f, t in edges.items()}),
+            "cycles": cycles[:MAX_CYCLES], "cycles_total": len(cycles)}
+
+
 def _modules_reached(path: str, imports: dict[str, list[str]], imported_files: Any, component_files: set[str]) -> set[str]:
     """The non-component modules a file imports, directly or through other modules."""
     reached, frontier = set(), [path]
@@ -2320,4 +2395,5 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
         "routes": routes[:MAX_ITEMS], "components": components, "stores": stores, "http_calls": http_calls,
         "models": models, "imports": {path: targets for path, targets in imports.items() if targets}, "notes": notes,
         **({"unused_note": unused_note} if unused_note else {}),
+        "coupling": module_coupling(imports, list(facts)),
     }
