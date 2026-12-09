@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { acceptanceBody, gateLinkFrom, gatePath, groupFindings, legacyGateLinkSearch, outcomeView, shouldPoll, type GateFinding } from '../src/utils/releaseGate';
+import { acceptanceBody, gateLinkFrom, gatePath, groupFindings, legacyGateLinkSearch, outcomeView, shouldPoll, type GateFinding, categoryLabel } from '../src/utils/releaseGate';
 
 const SHA = 'b'.repeat(40);
 
@@ -161,4 +161,9 @@ test('asks or fetches by picker state', async () => {
 
   assert.match(view({ outcome: 'incomplete', reason: 'branch_not_indexed' }).detail, /not indexed/i);
   assert.doesNotMatch(view({ outcome: 'incomplete', reason: 'branch_unknown' }).detail, /repository does not have/);
+});
+
+test('front-end findings and checks read as "front end"', () => {
+  assert.equal(categoryLabel('frontend'), 'front end');
+  assert.equal(categoryLabel('static_rules'), 'static rules');
 });

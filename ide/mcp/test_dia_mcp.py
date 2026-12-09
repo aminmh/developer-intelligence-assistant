@@ -448,6 +448,26 @@ class QualityAndGateTest(unittest.TestCase):
         self.assertFalse({name for name in tools if "accept" in name or "start" in name})          # reads only
 
 
+class FrontendGateTest(unittest.TestCase):
+    def test_front_end_findings_are_listed_with_their_effect(self):
+        gate = {"outcome": "conditional", "reason": "awaiting_acceptance", "check_id": "rc_1",
+                "findings": [{"finding_id": "fnd_1", "effect": "needs_acceptance", "severity": "medium", "category": "frontend",
+                              "summary": "Route /admin is removed.", "evidence": [{"type": "frontend"}]},
+                             {"finding_id": "fnd_2", "effect": "advisory", "severity": "low", "category": "frontend",
+                              "summary": "deprecated/rxjs-to-promise is newly used in src/a.ts."},
+                             {"finding_id": "fnd_3", "effect": "advisory", "severity": "low", "category": "coverage",
+                              "summary": "no test covers X"}],
+                "checks": [{"name": "frontend", "status": "failed", "reason": "Front-end changes need a person's acceptance."}]}
+        shaped = dia_mcp.shape_release_gate(gate)
+        self.assertEqual([f["finding_id"] for f in shaped["needs_acceptance"]], ["fnd_1"])
+        self.assertEqual(shaped["needs_acceptance"][0]["category"], "frontend")
+        self.assertEqual(shaped["frontend"], [{"effect": "needs_acceptance", "summary": "Route /admin is removed."},
+                                              {"effect": "advisory", "summary": "deprecated/rxjs-to-promise is newly used in src/a.ts."}])
+        self.assertEqual(shaped["checks"], [{"name": "frontend", "status": "failed",
+                                             "reason": "Front-end changes need a person's acceptance."}])
+        self.assertNotIn("frontend", dia_mcp.shape_release_gate({**gate, "findings": gate["findings"][2:]}))
+
+
 class ConsumersByFieldTest(unittest.TestCase):
     setUp, call, data = McpServerTest.setUp, McpServerTest.call, McpServerTest.data
 

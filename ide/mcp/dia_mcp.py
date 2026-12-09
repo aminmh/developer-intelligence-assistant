@@ -317,6 +317,10 @@ def shape_release_gate(gate: dict[str, Any]) -> dict[str, Any]:
             "blocking": [row(f) for f in findings if f.get("effect") == "blocks"][:MAX_FINDINGS],
             "needs_acceptance": [row(f) for f in findings if f.get("effect") == "needs_acceptance"][:MAX_FINDINGS],
             "advisory_total": sum(1 for f in findings if f.get("effect") == "advisory"),
+            # Front-end release facts, advisory ones included (deprecated APIs, added routes), with their effect.
+            **({"frontend": [{"effect": f.get("effect"), "summary": f.get("summary")}
+                             for f in findings if f.get("category") == "frontend"][:MAX_FINDINGS]}
+               if any(f.get("category") == "frontend" for f in findings) else {}),
             "checks": [{key: c.get(key) for key in ("name", "status", "reason") if c.get(key) is not None}
                        for c in gate.get("checks") or [] if isinstance(c, dict)],
             "note": ("Fix 'blocking' findings. Findings that need acceptance are the user's call; an agent cannot "
