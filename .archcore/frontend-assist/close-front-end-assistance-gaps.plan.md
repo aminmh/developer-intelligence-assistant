@@ -160,47 +160,47 @@ Expanded 2026-12-08 at commit 2da4549, after Phase 2 was proven. It covers PRD r
 
 ### Phase 4: CI-uploaded front-end tool reports
 
-Expanded 2026-12-08 at commit 588a40a, after Phase 3 was proven. It covers PRD requirements 7–9 under the CI-upload decision. Write the Phase 4 spec (report upload and storage, the front-end checks and quality category they feed, coupling, bundle size) before T19 starts, then fill in each task's `covers` line from it.
+Expanded 2026-12-08 at commit 588a40a, after Phase 3 was proven. It covers PRD requirements 7–9 under the CI-upload decision, through the front-end tool reports spec.
 
 19. [ ] T19 Accept CI uploads of ESLint, `tsc`, axe, `npm audit`, `npm outdated` and bundle-stats reports per commit
 
    - files: @web/src/server/ideRoutes.ts @web/tests/ideToolReportRoutes.test.ts
-   - covers: none
+   - covers: frontend-tool-reports#1, frontend-tool-reports#F2, frontend-tool-reports#F4
    - done when: `cd web && npx tsx --test tests/ideToolReportRoutes.test.ts` passes
    - proof: —
 
 20. [ ] T20 Parse each report kind and store it beside the revision of its commit
 
    - files: @api/Python-Service/app/code_quality/frontend_reports.py @api/Python-Service/app/code_quality/http.py @api/Python-Service/app/tests/test_frontend_reports.py
-   - covers: none
+   - covers: frontend-tool-reports#2-3, frontend-tool-reports#8, frontend-tool-reports#F1
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k parse_and_store` passes
    - proof: —
 
 21. [ ] T21 Add uploaded lint, type, accessibility and dependency findings to the front-end checks
 
    - files: @api/Python-Service/app/code_quality/frontend_checks.py @api/Python-Service/app/projects/frontend/service.py @api/Python-Service/app/tests/test_frontend_reports.py
-   - covers: none
+   - covers: frontend-tool-reports#4-6
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k checks_include_uploads` passes
    - proof: —
 
 22. [ ] T22 Measure front-end module coupling: fan-in, fan-out and import cycles from the UI map
 
    - files: @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/tests/test_frontend_ui_map.py
-   - covers: none
+   - covers: frontend-tool-reports#7
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_ui_map.py -k module_coupling` passes
    - proof: —
 
 23. [ ] T23 Report bundle size per chunk and its growth between two revisions
 
    - files: @api/Python-Service/app/code_quality/frontend_reports.py @api/Python-Service/app/tests/test_frontend_reports.py
-   - covers: none
+   - covers: frontend-tool-reports#9-10, frontend-tool-reports#F3
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_frontend_reports.py -k bundle_growth` passes
    - proof: —
 
 24. [ ] T24 Add the report upload step to the release-gate GitHub Action and GitLab template
 
    - files: @ide/ci/release-gate/action.yml @ide/ci/release-gate/gitlab-ci.yml @ide/ci/release-gate/release-gate.sh @ide/ci/release-gate/test_release_gate_step.py @ide/ci/release-gate/README.md
-   - covers: none
+   - covers: frontend-tool-reports#11
    - done when: `cd ide/ci/release-gate && python3 -m unittest test_release_gate_step.ToolReportUploadTest` passes
    - proof: —
 
