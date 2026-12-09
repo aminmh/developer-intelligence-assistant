@@ -11,7 +11,8 @@ from typing import Any, Callable
 
 from checkins.plan_priority import band, band_rank, task_score
 
-MAX_PROMPT_CHARS = 24_000
+# The model gateway drops a request that takes over ~25 s in all; about 9k characters of evidence answers in ~13 s.
+MAX_PROMPT_CHARS = 9_000
 MAX_TASKS = 12
 MAX_STEPS = 8
 MAX_IDS = 15
@@ -141,9 +142,23 @@ def candidate_owners(store: Any, project_id: str, items: list[dict[str, Any]]) -
 
 
 def _remote_model_call(prompt: str, **kwargs: Any) -> tuple[str, str, str]:
-    from runtime.llm import complete_with_model
+    """Stream the answer: a plan takes long, and a proxy in front of the model can drop a silent non-streaming request."""
+    from infra.settings import settings
+    from runtime import llm
 
-    return tuple(complete_with_model(prompt, **kwargs))  # type: ignore[return-value]
+    if not llm.remote_configured():
+        return tuple(llm.complete_with_model(prompt, **kwargs))  # type: ignore[return-value]
+    model = settings.llm_remote_model or settings.ollama_llm_model
+    messages = ([{"role": "system", "content": kwargs["system"]}] if kwargs.get("system") else []) + [
+        {"role": "user", "content": prompt}]
+    stream = llm._get_remote_client().chat.completions.create(
+        model=model, messages=messages, max_tokens=kwargs.get("max_tokens", 2048), temperature=kwargs.get("temperature"),
+        top_p=kwargs.get("top_p"), timeout=kwargs.get("timeout"), stream=True)
+    parts = [choice.delta.content for chunk in stream for choice in (chunk.choices or []) if choice.delta.content]
+    content = "".join(parts)
+    if not content:
+        raise RuntimeError("The configured remote model returned an empty completion.")
+    return content, model, "remote"
 
 
 def generate(pack: dict[str, Any], owners: list[str], period: dict[str, str], *,
