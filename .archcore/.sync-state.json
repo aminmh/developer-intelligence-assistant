@@ -1126,6 +1126,21 @@
       "source": "frontend-assist/live-screens-for-front-end-projects.spec.md",
       "target": "frontend-assist/browser-telemetry-through-a-same-origin-relay.rfc.md",
       "type": "extends"
+    },
+    {
+      "source": "frontend-assist/automate-live-screens-setup.plan.md",
+      "target": "frontend-assist/live-screens-setup-patch.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "frontend-assist/live-screens-setup-patch.spec.md",
+      "target": "frontend-assist/live-screens-for-front-end-projects.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "frontend-assist/live-screens-setup-patch.spec.md",
+      "target": "runtime-telemetry/runtime-setup-in-browser-with-desktop-approval.adr.md",
+      "type": "depends_on"
     }
   ]
 }

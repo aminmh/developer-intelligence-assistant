@@ -1,0 +1,91 @@
+---
+title: "Automate the Live Screens Setup for a Front End and Its Back End"
+status: draft
+tags:
+  - "frontend"
+  - "runtime-telemetry"
+---
+
+## Goal
+
+A developer gets screen views into a front end's Live tab without editing files by hand. Developer Assistant builds the changes for the front end and the back end that relays its views, from their indexed source. The developer applies them by downloading a patch, through a coding agent, or with one approval on their own computer. Contract: @.archcore/frontend-assist/live-screens-setup-patch.spec.md. Builds on @.archcore/frontend-assist/live-screens-for-front-end-projects.spec.md (PR #90, merged into `release.1.4.0`). One PR into `release.1.4.0`.
+
+## Context
+
+- Grounding on 2026-12-09: skiplanner-web consumes contract `cs_e7ddb252a…`, which has no provider attached, so finding the back end through contracts fails for it today (spec clause 2: the caller names the back end).
+- Laravel is already recognised from `composer.json` in @api/Python-Service/app/projects/structure_profile.py.
+- File edits started from the browser go through the desktop helper's approval, per @.archcore/runtime-telemetry/runtime-setup-in-browser-with-desktop-approval.adr.md.
+- The setup steps and checks to reuse: @web/src/utils/liveSetup.ts, `screen_setup` in @api/Python-Service/app/telemetry/browser.py.
+
+## Tasks
+
+### Phase 1: Patches for Angular and PHP back ends
+
+1. [ ] T1 Find the serving back end through contract attachments, or require the caller to name it
+
+   - files: @api/Python-Service/app/projects/frontend/live_setup.py @api/Python-Service/app/tests/test_live_setup.py
+   - covers: live-screens-setup-patch#1-3, live-screens-setup-patch#F2
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_live_setup.py -k serving_backend` passes
+   - proof: —
+
+2. [ ] T2 Build Angular front-end changes: screen-names file, main.ts hook, index.html tag, proxy
+
+   - files: @api/Python-Service/app/projects/frontend/live_setup.py @api/Python-Service/app/tests/test_live_setup.py
+   - covers: live-screens-setup-patch#4-6, live-screens-setup-patch#10, live-screens-setup-patch#F1
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_live_setup.py -k frontend_changes` passes
+   - proof: —
+
+3. [ ] T3 Build PHP back-end changes: package requirement, framework hook, .env.example lines, finishing commands
+
+   - files: @api/Python-Service/app/projects/frontend/live_setup.py @api/Python-Service/app/tests/test_live_setup.py
+   - covers: live-screens-setup-patch#7-9
+   - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_live_setup.py -k backend_changes` passes
+   - proof: —
+
+4. [ ] T4 Serve the changes as JSON and per-repository patches, front end only without back-end access
+
+   - files: @api/Python-Service/app/telemetry/http.py @web/src/server/frontendRoutes.ts @web/tests/liveSetupPatch.test.ts
+   - covers: live-screens-setup-patch#11
+   - done when: `cd web && npx tsx --test tests/liveSetupPatch.test.ts` passes
+   - proof: —
+
+5. [ ] T5 Offer patch downloads, the git apply command and a back-end picker in the Live tab
+
+   - files: @web/src/components/LiveSetup.vue @web/src/components/UiMapView.vue @web/src/utils/liveSetup.ts @web/tests/liveSetupDownloads.test.ts
+   - covers: live-screens-setup-patch#9
+   - done when: `cd web && npx tsx --test tests/liveSetupDownloads.test.ts` passes (a new file, so the check fails before the change)
+   - proof: —
+
+### Phase 2: Vue, React and SvelteKit front ends
+
+Covers: live-screens-setup-patch#4-6, live-screens-setup-patch#10 for Vue, React Router and SvelteKit; expand when Phase 1 is proven.
+
+### Phase 3: Coding agents
+
+Covers: live-screens-setup-patch#12; expand when Phase 2 is proven.
+
+### Phase 4: Apply on this computer
+
+Covers: live-screens-setup-patch#13-14, live-screens-setup-patch#F3; expand when Phase 3 is proven.
+
+## Waiting on
+
+- A provider attachment of skiplanner's API contract, so its back end is found without asking (owner: the skiplanner project administrators).
+- Token-only sign-in support in the relay, which accepts views only with the back end's session cookie (owner: the developer-assistant-otel package maintainers).
+
+## Acceptance Criteria
+
+- Every task is checked with a proof commit.
+- On skiplanner-web, the front-end patch applies with `git apply` to its indexed commit, and the back-end patch to skiplanner's.
+- The Live tab offers the downloads for skiplanner-web, with skiplanner chosen in the back-end picker.
+
+## Dependencies
+
+- @.archcore/frontend-assist/live-screens-setup-patch.spec.md
+- @.archcore/runtime-telemetry/runtime-setup-in-browser-with-desktop-approval.adr.md
+
+## Declared Delta
+
+- add: the setup-patch capability, owned by `live-screens-setup-patch.spec.md`.
+- add: MCP tool `setup_live_screens`, owned by the same spec.
+- add: desktop helper plan and apply endpoints for front-end setup, under the runtime-setup approval ADR.
