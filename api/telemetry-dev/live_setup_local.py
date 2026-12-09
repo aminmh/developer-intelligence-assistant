@@ -105,3 +105,24 @@ def choose_checkout(project_id: str) -> Path:
     if path == Path.home() or path == Path("/"):
         raise LiveSetupError("Choose the project's folder, not your home folder or the disk root.")
     return path
+
+
+def apply_live_setup(plan: dict, *, approve: Callable[..., None]) -> dict:
+    """Apply a previewed patch after the desktop approval. Refuses, before asking, when a file it touches changed since
+    the preview; a cancelled approval (the approver raises) changes nothing."""
+    folder = Path(plan["folder"])
+    if _fingerprint(folder, plan["files"]) != plan["fingerprint"]:
+        raise LiveSetupError("Files in the checkout changed since the preview. Review the changes again.")
+    approve("Set up Live screen views",
+            [f"Folder: {folder}", f"Project: {plan['project_id']}",
+             *[f"Change {path}" for path in plan["files"]],
+             "Applied with git apply" + (" --3way, onto your current work." if plan["git"] else "."),
+             "Nothing is committed; review the changes with git diff."],
+            "Developer Assistant will change these files so the app reports its screen views to the Live tab.")
+    if _fingerprint(folder, plan["files"]) != plan["fingerprint"]:            # edited while the dialog was open
+        raise LiveSetupError("Files in the checkout changed during the approval. Review the changes again.")
+    applied = _git_apply(folder, plan["diff"], check=False, three_way=plan["git"])
+    if applied.returncode != 0:
+        reason = (applied.stderr or applied.stdout).strip().splitlines()[-1:] or ["git apply refused it"]
+        raise LiveSetupError(f"The patch could not be applied: {reason[0]}")
+    return {"project_id": plan["project_id"], "folder": str(folder), "files": plan["files"]}

@@ -377,6 +377,29 @@ def serve_helper() -> None:
             return self._json(200, {"plan_id": plan_id, "expires_in": SETUP_PLAN_TTL_SECONDS,
                                     **{key: plan[key] for key in ("project_id", "folder", "files", "git")}})
 
+        def _live_setup_apply(self) -> None:
+            """Apply the previewed Live setup patch after the native approval (single-use token and preview)."""
+            import live_setup_local
+
+            if not self._authorized(unscoped=True):
+                return self._json(403, {"detail": "Runtime setup authorization is invalid or expired."})
+            body = self._read_json(4096)
+            plan_id = body.get("plan_id") if body else None
+            if not isinstance(plan_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", plan_id):
+                return self._json(400, {"detail": "Invalid Live setup preview."})
+            if not self._consume_authorization():
+                return self._json(403, {"detail": "This authorization was already used."})
+            with HELPER_LOCK:
+                entry = LIVE_SETUP_PLANS.pop(plan_id, None)
+            if entry is None or entry["expires"] < time.time():
+                return self._json(410, {"detail": "This preview expired or was already used. Review the changes again."})
+            try:
+                return self._json(200, live_setup_local.apply_live_setup(entry["plan"], approve=helper_approval))
+            except (ApprovalCancelled, ApprovalUnavailable) as exc:
+                return self._json(409, {"detail": str(exc)})
+            except live_setup_local.LiveSetupError as exc:
+                return self._json(422, {"detail": str(exc)})
+
         def _working_tree_grant(self) -> None:
             """Choose, approve and start syncing a folder for a grant the web app created."""
             import working_tree_sync
@@ -651,6 +674,8 @@ def serve_helper() -> None:
                 return self._setup_wizard_step()
             if self.path == "/live-setup/plan":
                 return self._live_setup_plan()
+            if self.path == "/live-setup/apply":
+                return self._live_setup_apply()
             if self.path not in {"/setup/apply", "/cleanup", "/remove-project-containers", "/instrumentation/install", "/instrumentation/install-extension", "/instrumentation/install-index-hook"}:
                 return self._json(404, {"detail": "Not found."})
             if not self._authorized(): return self._json(403, {"detail": "Runtime setup authorization is invalid or expired."})

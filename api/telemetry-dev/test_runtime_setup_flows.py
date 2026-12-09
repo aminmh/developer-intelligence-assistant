@@ -1242,3 +1242,35 @@ class LiveSetupApplyTest(unittest.TestCase):
                        "diff --git a//etc/x b//etc/x\nnew file mode 100644\n--- /dev/null\n+++ b//etc/x\n@@ -0,0 +1 @@\n+x\n"):
             with self.assertRaises(self.local.LiveSetupError):
                 self.local.plan_live_setup("web", unsafe, choose=self.choose)
+
+    def test_apply_after_the_desktop_approval(self):
+        plan = self.local.plan_live_setup("web", self.diff, choose=self.choose)
+        asked = []
+        result = self.local.apply_live_setup(plan, approve=lambda title, items, summary="": asked.append((title, items)))
+        self.assertEqual(result["files"], ["index.html", "src/indexr-screens.ts"])
+        self.assertIn("/_indexer/browser/script", (self.folder / "index.html").read_text())
+        self.assertTrue((self.folder / "src/indexr-screens.ts").exists())
+        title, items = asked[0]
+        self.assertIn("Live screen views", title)
+        self.assertIn(f"Folder: {self.folder.resolve()}", items)
+        self.assertTrue(any("index.html" in item for item in items))
+
+    def test_a_file_changed_after_the_preview_is_refused(self):
+        plan = self.local.plan_live_setup("web", self.diff, choose=self.choose)
+        (self.folder / "index.html").write_text("<html>\n  <head><title>edited</title>\n  </head>\n</html>\n")
+        approve = unittest.mock.Mock()
+        with self.assertRaises(self.local.LiveSetupError) as raised:
+            self.local.apply_live_setup(plan, approve=approve)
+        self.assertIn("changed since", str(raised.exception))
+        approve.assert_not_called()                                                     # refused before asking
+        self.assertFalse((self.folder / "src/indexr-screens.ts").exists())
+
+    def test_a_cancelled_approval_changes_nothing(self):
+        plan = self.local.plan_live_setup("web", self.diff, choose=self.choose)
+
+        def cancel(*_args, **_kwargs):
+            raise runtime_setup.ApprovalCancelled("Not approved.")
+        with self.assertRaises(runtime_setup.ApprovalCancelled):
+            self.local.apply_live_setup(plan, approve=cancel)
+        self.assertNotIn("_indexer", (self.folder / "index.html").read_text())
+        self.assertFalse((self.folder / "src/indexr-screens.ts").exists())
