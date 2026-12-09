@@ -79,8 +79,8 @@ in the files you changed.</code></pre>
 <tr><td><code>get_api_consumers</code></td><td>For an operation of this project's contracts: each front end that calls it, the request sites, the components and the screens.</td></tr>
 <tr><td><code>generate_api_client</code></td><td>Typed code: <code>models</code>, <code>angular</code>, <code>react</code>, <code>vue</code> or <code>mocks</code>. Pass <code>search</code> for part of a large contract.</td></tr>
 </tbody></table></div>
-<h3 id="after-1-3-3">New after Release 1.3.3 (PR #87)</h3>
-<div class="callout"><strong>Not merged yet.</strong> These tools and answers arrive with <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/87">pull request #87</a> into <code>release.1.3.3</code>. Until it is merged, run the MCP server from the branch <code>plan/frontend-assist-gaps</code>.</div>
+<h3 id="release-1-4-0">New in Release 1.4.0</h3>
+<div class="callout"><strong>New in Release 1.4.0.</strong> These tools and answers arrived with <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/87">pull request #87</a>, merged into <code>release.1.4.0</code>. Run the MCP server from that release.</div>
 <div class="table-scroll"><table>
 <thead><tr><th>Tool</th><th>What it returns</th></tr></thead>
 <tbody>
@@ -92,7 +92,7 @@ in the files you changed.</code></pre>
 <p>Existing tools answer more:</p>
 <ul>
 <li><code>get_ui_map</code> and <code>get_component</code> include Svelte projects, each component's inputs, outputs and slots, the routes a layout wraps, and which components nothing uses.</li>
-<li><code>get_component</code> also gives the response fields the component reads, the test files that import it, and its line coverage when CI uploaded a coverage report (<a href="frontend-assistant.html#after-1-3-3">how to upload one</a>).</li>
+<li><code>get_component</code> also gives the response fields the component reads, the test files that import it, and its line coverage when CI uploaded a coverage report (<a href="frontend-assistant.html#release-1-4-0">how to upload one</a>).</li>
 <li><code>get_api_consumers</code> takes an optional <code>field</code>, such as <code>customer.name</code> or <code>items[].id</code>, and lists only the components that read that field or a field below it. Use it before renaming or removing a response field.</li>
 </ul>
 <pre><code>Before you rename "customer.name" in GET /orders/{orderId}, list the
