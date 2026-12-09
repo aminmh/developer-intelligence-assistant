@@ -34,7 +34,7 @@ export interface UiHttpCall {
   /** The type named by the request's generic argument, `get<User>`, or null. */
   response_type?: string | null;
 }
-export interface UiApp { root: string; framework: string; meta_framework: string | null; version: string | null }
+export interface UiApp { root: string; framework: string; meta_framework: string | null; version: string | null; inertia?: boolean }
 export interface UiMap {
   project_id: string; revision_id: string; framework: string | null; meta_framework: string | null;
   version: string | null; app_root: string; apps: UiApp[]; files_scanned: number;
@@ -120,6 +120,8 @@ export interface ScreenViewDetail {
   errors?: Array<{ timestamp: string; error_type: string }>;
   slow_interactions?: Array<{ timestamp: string; duration_ms: number }>;
   requests?: Array<{ trace_id: string; method: string; route: string; status_code: number | null; duration_ms: number | null; failed: boolean }>;
+  /** Requests served by a back-end project the user cannot open: how many, and why they are not listed. */
+  requests_hidden?: number; requests_hidden_reason?: string;
 }
 
 /** Google's published thresholds (web.dev): good up to the first value, poor above the second. */

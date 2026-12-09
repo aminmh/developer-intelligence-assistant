@@ -1,0 +1,150 @@
+/**
+ * Guided setup for the UI map's Live tab: the steps to send screen views from an application, written for the selected
+ * project and its framework, and checks that say which step is still missing.
+ * Spec: .archcore/frontend-assist/live-screens-for-front-end-projects.spec.md
+ */
+
+export interface ScreenSetup {
+  available: boolean; reason: string | null; window_hours?: number;
+  views: number; named: number; with_fcp: number; last_seen: string | null;
+  untagged: Array<{ backend_project_id: string; views: number; last_seen: string | null }>;
+}
+
+export interface SetupBlock { id: string; title: string; code: string }
+export interface SetupStep { id: 'backend' | 'snippet' | 'routes' | 'check'; title: string; text: string; blocks: SetupBlock[] }
+export interface SetupCheck { id: 'arriving' | 'tagged' | 'named' | 'vitals'; state: 'done' | 'todo' | 'warn'; text: string }
+
+type Framework = 'angular' | 'react' | 'vue' | 'svelte' | string | null | undefined;
+
+const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+const RELAY = '/_indexer/browser';
+/** The first core version whose snippet reports FCP and TTFB. */
+export const VITALS_VERSION = 'v0.1.4';
+
+const ROUTE_CODE: Record<string, { title: string; code: string }> = {
+  angular: {
+    title: 'src/app/app.component.ts',
+    code: `import { ActivatedRouteSnapshot, NavigationEnd, Router } from '@angular/router';
+import { filter } from 'rxjs';
+
+export class AppComponent {
+  constructor(router: Router) {
+    // Name each screen by its route template (orders/:id), never by its URL.
+    router.events.pipe(filter((event) => event instanceof NavigationEnd)).subscribe(() => {
+      const parts: string[] = [];
+      for (let route: ActivatedRouteSnapshot | null = router.routerState.snapshot.root; route; route = route.firstChild) {
+        if (route.routeConfig?.path) parts.push(route.routeConfig.path);
+      }
+      (window as any).indexrBrowser?.setRoute('/' + parts.join('/'));
+    });
+  }
+}`,
+  },
+  vue: {
+    title: 'src/router/index.ts',
+    code: `// After createRouter(...): name each screen by its route template, never by its URL.
+router.afterEach((to) => (window as any).indexrBrowser?.setRoute(to.matched.at(-1)?.path ?? '(unknown)'));`,
+  },
+  react: {
+    title: 'where you call createBrowserRouter',
+    code: `// Name each screen by its route template (/orders/:id), never by its URL.
+const screen = (state: typeof router.state) =>
+  ('/' + state.matches.map((match) => match.route.path).filter(Boolean).join('/')).replace(/\\/{2,}/g, '/');
+(window as any).indexrBrowser?.setRoute(screen(router.state));
+router.subscribe((state) => (window as any).indexrBrowser?.setRoute(screen(state)));`,
+  },
+  svelte: {
+    title: 'src/routes/+layout.svelte',
+    code: `<script>
+  import { afterNavigate } from '$app/navigation';
+  // Name each screen by its route ID (/orders/[id]), never by its URL.
+  afterNavigate(({ to }) => window.indexrBrowser?.setRoute(to?.route.id ?? '(unknown)'));
+</script>`,
+  },
+};
+
+const PAGE_FILE: Record<string, string> = { angular: 'src/index.html', svelte: 'src/app.html' };
+
+const PROXY: Record<string, SetupBlock> = {
+  angular: { id: 'proxy', title: 'proxy.conf.json (ng serve --proxy-config proxy.conf.json)',
+    code: `{\n  "/_indexer": { "target": "http://localhost:8000", "secure": false }\n}` },
+  vite: { id: 'proxy', title: 'vite.config.ts',
+    code: `export default defineConfig({\n  server: { proxy: { '/_indexer': 'http://localhost:8000' } },\n});` },
+};
+
+/** The setup steps for ``projectId``, a front end built with ``framework``. Throws for an invalid project ID, so
+ * nothing but a validated ID is ever written into the code people copy. */
+export function setupSteps(projectId: string, app: { framework: Framework; inertia?: boolean }): SetupStep[] {
+  if (!PROJECT_ID.test(projectId)) throw new Error('Invalid project ID');
+  const framework = String(app.framework || '');
+  const env = [
+    'INDEXER_OTEL_BROWSER=true',
+    `INDEXER_OTEL_BROWSER_PROJECT_ID=${projectId}`,
+    '# Every page load while you test; set 0.1 (10%) for production.',
+    'INDEXER_OTEL_BROWSER_SAMPLE_RATE=1',
+  ].join('\n');
+  const route = ROUTE_CODE[framework];
+  return [
+    {
+      id: 'backend',
+      title: 'Turn on the relay in the back end that serves this front end',
+      text: 'The browser never talks to the collector: it posts to a relay on the back end, which checks every field and '
+        + 'forwards the views. The relay needs the developer-assistant-otel packages, version ' + VITALS_VERSION + ' or later for FCP '
+        + 'and TTFB. It accepts views only from pages that carry the back end\'s session cookie.',
+      blocks: [
+        { id: 'laravel', title: 'Laravel', code: 'composer require aminmh/developer-assistant-otel-laravel' },
+        { id: 'php', title: 'Symfony or any other PHP back end: public/index.php, before the framework boots',
+          code: `// composer require aminmh/developer-assistant-otel-core\nif (Indexr\\Otel\\Core\\BrowserEndpoint::fromEnvironment()?->serve()) {\n    return;\n}` },
+        { id: 'env', title: 'The back end\'s environment (.env)', code: env },
+      ],
+    },
+    {
+      id: 'snippet',
+      title: 'Load the snippet in the front end',
+      text: 'Add the script before the application\'s own scripts. When the front end runs on its own dev server, send '
+        + `${RELAY} to the back end so the page and the relay share one origin.`,
+      blocks: [
+        { id: 'tag', title: PAGE_FILE[framework] || 'index.html', code: `<script src="${RELAY}/script" defer></script>` },
+        ...(framework === 'angular' ? [PROXY.angular] : ['react', 'vue', 'svelte'].includes(framework) ? [PROXY.vite] : []),
+      ],
+    },
+    {
+      id: 'routes',
+      title: 'Name each screen',
+      text: app.inertia
+        ? 'Nothing to add: with Inertia the snippet names each screen by its page component.'
+        : 'Screens that are never named are reported as (unknown). Call setRoute with the route template on every navigation.',
+      blocks: app.inertia || !route ? [] : [{ id: 'route', title: route.title, code: route.code }],
+    },
+    {
+      id: 'check',
+      title: 'Open a few pages, then check here',
+      text: 'Views appear within a minute. The checks below say what has arrived and which step is still missing.',
+      blocks: [],
+    },
+  ];
+}
+
+/** Which setup steps are done, from what the snippet has sent for ``projectId`` in the runtime window. */
+export function setupChecks(status: ScreenSetup, projectId: string): SetupCheck[] {
+  const checks: SetupCheck[] = [];
+  const hours = status.window_hours ?? 24;
+  checks.push(status.views > 0
+    ? { id: 'arriving', state: 'done', text: `${status.views} screen view${status.views === 1 ? '' : 's'} in the last ${hours} hours.` }
+    : { id: 'arriving', state: 'todo', text: `No screen views for ${projectId} in the last ${hours} hours.` });
+  for (const row of status.untagged) {
+    checks.push({ id: 'tagged', state: 'warn',
+      text: `${row.backend_project_id} sent ${row.views} view${row.views === 1 ? '' : 's'} without naming a front end. If they are this `
+        + `front end's, set INDEXER_OTEL_BROWSER_PROJECT_ID=${projectId} in ${row.backend_project_id}'s environment.` });
+  }
+  if (status.views > 0) {
+    const unnamed = status.views - status.named;
+    checks.push(unnamed === 0
+      ? { id: 'named', state: 'done', text: 'Every view names its screen.' }
+      : { id: 'named', state: 'warn', text: `${unnamed} of ${status.views} views have no screen name. Call setRoute on every navigation (step 3).` });
+    checks.push(status.with_fcp > 0
+      ? { id: 'vitals', state: 'done', text: 'FCP and TTFB arrive.' }
+      : { id: 'vitals', state: 'warn', text: `No view reports FCP or TTFB. Update the back end to developer-assistant-otel ${VITALS_VERSION} or later.` });
+  }
+  return checks;
+}

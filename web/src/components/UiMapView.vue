@@ -7,6 +7,8 @@ import { computed, ref, watch } from 'vue';
 import { Activity, Boxes, CircleAlert, CircleCheck, Database, LayoutPanelLeft, LoaderCircle, Route, Search, ShieldCheck, Waypoints } from 'lucide-vue-next';
 import { makeRequest } from '../ui/makeRequest';
 import { useProjectScope } from '../composables/useProjectScope';
+import LiveSetup from './LiveSetup.vue';
+import type { ScreenSetup } from '../utils/liveSetup';
 import { toastMessage } from '../composables/useToasts';
 import {
   CHECK_AREAS, componentForScreen, findingsByFile, frameworkLabel, matches, milliseconds, requestsOf, routesOf, screenLine, storeKindLabel, usedBy, vitalTone,
@@ -28,6 +30,7 @@ const checksError = toastMessage('error');
 const area = ref<CheckArea>('accessibility');
 const live = ref<ScreenViews | null>(null);
 const liveLoading = ref(false);
+const liveSetup = ref<ScreenSetup | null>(null);
 const liveRoute = ref('');
 const liveDetail = ref<ScreenViewDetail | null>(null);
 
@@ -38,7 +41,7 @@ let sequence = 0;
 const load = async () => {
   const current = ++sequence;
   map.value = null; error.value = ''; selectedId.value = ''; checks.value = null; checksError.value = '';
-  live.value = null; liveRoute.value = ''; liveDetail.value = null;
+  live.value = null; liveRoute.value = ''; liveDetail.value = null; liveSetup.value = null;
   if (!projectId.value || !revisionId.value) return;
   loading.value = true;
   try {
@@ -85,9 +88,13 @@ const loadLive = async () => {
   const current = sequence;
   liveLoading.value = true;
   try {
-    const response = await makeRequest(`/api/projects/${encodeURIComponent(projectId.value)}/screens`);
+    const base = `/api/projects/${encodeURIComponent(projectId.value)}`;
+    // The setup status says which step is missing; read beside the views, it never holds them up.
+    const setup = makeRequest(`${base}/screens-setup`).then((reply) => reply.json()).catch(() => null);
+    const response = await makeRequest(`${base}/screens`);
     const data = await response.json().catch(() => ({}));
     if (current !== sequence) return;
+    void setup.then((status) => { if (current === sequence) liveSetup.value = status && typeof status.available === 'boolean' ? status : null; });
     live.value = response.ok ? data : { available: false, reason: typeof data.detail === 'string' ? data.detail : 'Screen views could not be loaded.', views: [], screens: [] };
     if (!liveRoute.value && live.value?.screens.length) liveRoute.value = live.value.screens[0].route;
   } catch {
@@ -100,6 +107,7 @@ const openLive = () => { section.value = 'live'; liveDetail.value = null; void l
 const liveScreens = computed(() => (live.value?.screens || []).filter((screen) => matches(search.value, screen.route)));
 const liveViews = computed(() => (live.value?.views || []).filter((view) => view.route === liveRoute.value));
 const liveComponent = computed(() => componentForScreen(map.value, liveRoute.value));
+const liveInertia = computed(() => Boolean(map.value?.apps?.find((item) => item.root === map.value?.app_root)?.inertia));
 const openView = async (traceId: string) => {
   liveDetail.value = null;
   try {
@@ -232,8 +240,14 @@ const ownersOf = (callId: number) => (map.value?.components || [])
                   <span class="um-path">{{ screen.route }}</span>
                   <span class="um-sub">{{ screenLine(screen) }}</span>
                 </button>
-                <p v-if="!live.views.length" class="kb-note">No screen views in the last {{ live.window_hours }} hours. They appear once the browser snippet is installed in the application and its pages are used.</p>
-                <button v-else type="button" class="kb-btn" :disabled="liveLoading" @click="loadLive"><LoaderCircle v-if="liveLoading" class="kb-spin" aria-hidden="true" />Refresh</button>
+                <template v-if="!live.views.length">
+                  <p class="kb-note">No screen views in the last {{ live.window_hours }} hours.</p>
+                  <LiveSetup :project-id="projectId" :framework="map?.framework" :inertia="liveInertia" :status="liveSetup" @refresh="loadLive" />
+                </template>
+                <template v-else>
+                  <LiveSetup compact :project-id="projectId" :framework="map?.framework" :inertia="liveInertia" :status="liveSetup" />
+                  <button type="button" class="kb-btn" :disabled="liveLoading" @click="loadLive"><LoaderCircle v-if="liveLoading" class="kb-spin" aria-hidden="true" />Refresh</button>
+                </template>
               </template>
             </div>
 
@@ -283,6 +297,7 @@ const ownersOf = (callId: number) => (map.value?.components || [])
                       </tr>
                     </tbody>
                   </table>
+                  <p v-else-if="liveDetail.requests_hidden" class="kb-note">{{ liveDetail.requests_hidden }} request{{ liveDetail.requests_hidden === 1 ? '' : 's' }}. {{ liveDetail.requests_hidden_reason }}</p>
                   <p v-else class="kb-note">No recorded request names this view. Requests are recorded only when the back end sampled them.</p>
                   <p v-if="liveDetail.errors?.length" class="kb-note"><b>JavaScript errors:</b> {{ liveDetail.errors.map((item) => item.error_type).join(', ') }}</p>
                   <p v-if="liveDetail.slow_interactions?.length" class="kb-note"><b>Slow interactions:</b> {{ liveDetail.slow_interactions.map((item) => milliseconds(item.duration_ms)).join(', ') }}</p>

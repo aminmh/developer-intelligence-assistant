@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { setupChecks, setupSteps, type ScreenSetup } from '../src/utils/liveSetup';
+
+const empty: ScreenSetup = { available: true, reason: null, window_hours: 24, views: 0, named: 0, with_fcp: 0, last_seen: null, untagged: [] };
+
+test('setup steps are written for the project and its framework', () => {
+  const angular = setupSteps('skiplanner-web', { framework: 'angular' });
+  assert.deepEqual(angular.map((step) => step.id), ['backend', 'snippet', 'routes', 'check']);
+  const env = angular[0].blocks.find((block) => block.id === 'env')!.code;
+  assert.match(env, /INDEXER_OTEL_BROWSER=true/);
+  assert.match(env, /INDEXER_OTEL_BROWSER_PROJECT_ID=skiplanner-web/);
+  assert.match(env, /INDEXER_OTEL_BROWSER_SAMPLE_RATE=1/);
+  assert.match(angular[1].blocks.map((block) => block.title).join(' '), /src\/index\.html/);
+  assert.match(angular[1].blocks.map((block) => block.code).join('\n'), /proxy\.conf\.json|"\/_indexer"/);
+  assert.match(angular[2].blocks[0].code, /NavigationEnd/);
+  assert.match(angular[2].blocks[0].code, /routeConfig\?\.path/);
+
+  assert.match(setupSteps('web', { framework: 'vue' })[2].blocks[0].code, /router\.afterEach/);
+  assert.match(setupSteps('web', { framework: 'react' })[2].blocks[0].code, /router\.subscribe/);
+  assert.match(setupSteps('web', { framework: 'svelte' })[2].blocks[0].code, /afterNavigate/);
+  assert.match(setupSteps('web', { framework: 'vue' })[1].blocks.map((block) => block.code).join('\n'), /server: \{ proxy/);
+  // Inertia names screens by their page component: no route code to add.
+  const inertia = setupSteps('shop', { framework: 'vue', inertia: true });
+  assert.equal(inertia[2].blocks.length, 0);
+  assert.match(inertia[2].text, /Inertia/);
+  // Code is never built from anything but the validated project ID.
+  assert.throws(() => setupSteps('bad id; rm -rf', { framework: 'vue' }));
+});
+
+test('setup checks say which step is missing', () => {
+  assert.deepEqual(setupChecks(empty, 'skiplanner-web').map((check) => [check.id, check.state]), [['arriving', 'todo']]);
+
+  const untagged = setupChecks({ ...empty, untagged: [{ backend_project_id: 'skiplanner', views: 12, last_seen: 't' }] }, 'skiplanner-web');
+  const tag = untagged.find((check) => check.id === 'tagged')!;
+  assert.equal(tag.state, 'warn');
+  assert.match(tag.text, /skiplanner sent 12 views/);
+  assert.match(tag.text, /INDEXER_OTEL_BROWSER_PROJECT_ID=skiplanner-web/);
+
+  const arriving = setupChecks({ ...empty, views: 10, named: 0, with_fcp: 0, last_seen: '2026-12-09 10:00:00' }, 'web');
+  assert.deepEqual(arriving.map((check) => [check.id, check.state]), [['arriving', 'done'], ['named', 'warn'], ['vitals', 'warn']]);
+  assert.match(arriving[1].text, /setRoute/);
+  assert.match(arriving[2].text, /v0\.1\.4/);
+
+  const healthy = setupChecks({ ...empty, views: 10, named: 10, with_fcp: 10, last_seen: 't' }, 'web');
+  assert.ok(healthy.every((check) => check.state === 'done'));
+  const partly = setupChecks({ ...empty, views: 10, named: 7, with_fcp: 10, last_seen: 't' }, 'web');
+  assert.match(partly.find((check) => check.id === 'named')!.text, /3 of 10/);
+});
