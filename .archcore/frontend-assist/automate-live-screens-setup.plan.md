@@ -60,37 +60,58 @@ A developer gets screen views into a front end's Live tab without editing files 
 
 Expanded 2026-12-09 at 59325a3, after Phase 1 was proven. Each framework keeps Phase 1's shape: one new screen-names file and one hook line.
 
-6. [ ] T6 Build Vue Router changes: screen-names file and one hook after app.use(router)
+6. [x] T6 Build Vue Router changes: screen-names file and one hook after app.use(router)
 
    - files: @api/Python-Service/app/projects/frontend/live_setup.py @api/Python-Service/app/tests/test_live_setup.py
    - covers: live-screens-setup-patch#4-5, live-screens-setup-patch#10
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_live_setup.py -k vue_changes` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_live_setup.py -k vue_changes` @ 9a0dd7d
 
-7. [ ] T7 Build React Router changes: screen-names file and one hook after createBrowserRouter
+7. [x] T7 Build React Router changes: screen-names file and one hook after createBrowserRouter
 
    - files: @api/Python-Service/app/projects/frontend/live_setup.py @api/Python-Service/app/tests/test_live_setup.py
    - covers: live-screens-setup-patch#4-5, live-screens-setup-patch#10, live-screens-setup-patch#F1
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_live_setup.py -k react_changes` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_live_setup.py -k react_changes` @ 6f40b6b
 
-8. [ ] T8 Build SvelteKit changes: afterNavigate in the root layout and the app.html tag
+8. [x] T8 Build SvelteKit changes: afterNavigate in the root layout and the app.html tag
 
    - files: @api/Python-Service/app/projects/frontend/live_setup.py @api/Python-Service/app/tests/test_live_setup.py
    - covers: live-screens-setup-patch#4-5, live-screens-setup-patch#10
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_live_setup.py -k svelte_changes` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_live_setup.py -k svelte_changes` @ 6fbffce
 
-9. [ ] T9 Add the /_indexer proxy to Vite dev servers
+9. [x] T9 Add the /_indexer proxy to Vite dev servers
 
    - files: @api/Python-Service/app/projects/frontend/live_setup.py @api/Python-Service/app/tests/test_live_setup.py
    - covers: live-screens-setup-patch#6
    - done when: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_live_setup.py -k vite_proxy` passes
-   - proof: —
+   - proof: `docker exec -w /app python_api python -m pytest -q -p no:cacheprovider tests/test_live_setup.py -k vite_proxy` @ 895a47d
 
 ### Phase 3: Coding agents
 
-Covers: live-screens-setup-patch#12; expand when Phase 2 is proven.
+Expanded 2026-12-09 at 895a47d, after Phase 2 was proven. The agent works in the developer's checkout, so it applies the diffs, runs the commands and writes the local `.env` lines itself, then confirms with the setup check.
+
+10. [ ] T10 Expose the setup changes and the setup status to IDE tokens
+
+   - files: @web/src/server/ideRoutes.ts @web/tests/ideLiveSetupRoutes.test.ts
+   - covers: live-screens-setup-patch#11
+   - done when: `cd web && npx tsx --test tests/ideLiveSetupRoutes.test.ts` passes (a new file, so the check fails before the change)
+   - proof: —
+
+11. [ ] T11 Add the MCP tool setup_live_screens with diffs, commands, .env lines and next check
+
+   - files: @ide/mcp/dia_mcp.py @ide/mcp/test_dia_mcp.py
+   - covers: live-screens-setup-patch#12
+   - done when: `cd ide/mcp && python3 -m unittest test_dia_mcp.SetupLiveScreensTest` passes
+   - proof: —
+
+12. [ ] T12 Add the MCP tool get_live_screens_status reporting which setup step is missing
+
+   - files: @ide/mcp/dia_mcp.py @ide/mcp/test_dia_mcp.py @ide/mcp/README.md
+   - covers: live-screens-setup-patch#12
+   - done when: `cd ide/mcp && python3 -m unittest test_dia_mcp.LiveScreensStatusTest` passes
+   - proof: —
 
 ### Phase 4: Apply on this computer
 
