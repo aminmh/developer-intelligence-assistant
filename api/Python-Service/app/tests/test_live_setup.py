@@ -370,3 +370,32 @@ def test_svelte_changes(tmp_path):
     })
     layout = "\n".join(line[1:] for line in changed_lines(fresh["projects"][0]["diff"], "src/routes/+layout.svelte")[0])
     assert "nameScreens()" in layout and "{@render children()}" in layout
+
+
+def test_vite_proxy(tmp_path):
+    """Clause 6 for Vite: /_indexer goes to the back end, whatever the config already holds."""
+    vue = {"package.json": json.dumps({"dependencies": {"vue": "^3.4.0", "vue-router": "^4.3.0"}}),
+           "index.html": VITE_PAGE, "src/router/index.ts": VUE_ROUTER}
+    configs = {
+        "bare": "import { defineConfig } from 'vite';\nimport vue from '@vitejs/plugin-vue';\n\nexport default defineConfig({\n  plugins: [vue()],\n});\n",
+        "server": "export default defineConfig({\n  plugins: [vue()],\n  server: {\n    port: 3000,\n  },\n});\n",
+        "proxied": "export default defineConfig({\n  server: {\n    proxy: {\n      '/api': 'http://localhost:8000',\n    },\n  },\n});\n",
+    }
+    for name, config in configs.items():
+        result, root, store, source_for = frontend_only(tmp_path / name, {**vue, "vite.config.ts": config})
+        diff = result["projects"][0]["diff"]
+        added = "\n".join(changed_lines(diff, "vite.config.ts")[0])
+        assert "'/_indexer': 'http://localhost:8000'" in added, name
+        applies(root, diff)
+        subprocess.run(["git", "apply", str(root.parent / "web.patch")], cwd=root, check=True)
+        text = (root / "vite.config.ts").read_text()
+        assert text.count("server") == 1 and text.count("proxy") == 1, name                 # merged, never doubled
+        assert text.count("{") == text.count("}"), name
+        if name == "proxied":
+            assert text.index("'/_indexer'") < text.index("'/api'")
+        assert any("/_indexer" in step and "vite.config.ts" in step for step in result["manual"]), name   # check the address
+        assert "vite.config.ts" not in setup_changes("web", store=store, source_for=source_for)["projects"][0]["files"]
+
+    # No Vite config: the dev server is unknown, so routing /_indexer is a manual step.
+    result, _root, _store, _source = frontend_only(tmp_path / "none", vue)
+    assert any("/_indexer" in step and "dev server" in step for step in result["manual"])

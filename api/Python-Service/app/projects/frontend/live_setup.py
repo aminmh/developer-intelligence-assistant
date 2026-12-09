@@ -465,6 +465,7 @@ def _react_changes(tree: _Tree, out: dict[str, Any]) -> None:
                              "components): call window.indexrBrowser?.setRoute with each page's route pattern, or move "
                              "to createBrowserRouter and prepare the changes again.")
     _add_snippet(tree, "index.html", out)
+    _vite_proxy(tree, out)
 
 
 SVELTE_SCREENS = {
@@ -506,6 +507,36 @@ def _svelte_changes(tree: _Tree, dependencies: dict[str, str], out: dict[str, An
         else:
             tree.write(layout_path, layout[:script.end()] + f"\n  {_SVELTE_HOOK}" + layout[script.end():])
     _add_snippet(tree, "src/app.html", out)
+    _vite_proxy(tree, out)
+
+
+VITE_CONFIGS = ("vite.config.ts", "vite.config.js", "vite.config.mts", "vite.config.mjs", "vite.config.cjs")
+
+
+def _vite_proxy(tree: _Tree, out: dict[str, Any]) -> None:
+    """The Vite dev server sends /_indexer to the back end, so the page and the relay share one origin."""
+    config = next((name for name in VITE_CONFIGS if tree.current(name) is not None), None)
+    if config is None:
+        out["manual"].append("Route /_indexer to the back end in the dev server that serves this front end.")
+        return
+    text = tree.current(config) or ""
+    if "/_indexer" in text:
+        return
+    entry = f"'/_indexer': '{PROXY_TARGET}'"
+    proxy = re.search(r"\bproxy\s*:\s*\{", text)
+    server = re.search(r"\bserver\s*:\s*\{", text)
+    root = re.search(r"defineConfig\s*\(\s*\{|export\s+default\s*\{", text)
+    if proxy:
+        changed = _insert_after_brace(text, proxy.end() - 1, entry + ",")
+    elif server:
+        changed = _insert_after_brace(text, server.end() - 1, f"proxy: {{ {entry} }},")
+    elif root:
+        changed = _insert_after_brace(text, root.end() - 1, f"server: {{ proxy: {{ {entry} }} }},")
+    else:
+        out["manual"].append(f"Route /_indexer to the back end in {config} (server.proxy).")
+        return
+    tree.write(config, changed)
+    out["manual"].append(f"Set the /_indexer target in {config} to the back end's local address ({PROXY_TARGET} is assumed).")
 
 
 def _vue_changes(tree: _Tree, out: dict[str, Any]) -> None:
@@ -514,6 +545,7 @@ def _vue_changes(tree: _Tree, out: dict[str, Any]) -> None:
         out["manual"].append("No createRouter call was found: name each screen with setRoute on every navigation "
                              "(see the steps in the Live tab).")
     _add_snippet(tree, "index.html", out)
+    _vite_proxy(tree, out)
 
 
 def _frontend_changes(tree: _Tree, frontend: str, backend: str | None, out: dict[str, Any]) -> str | None:
