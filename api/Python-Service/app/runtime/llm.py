@@ -161,6 +161,23 @@ def normalize_usage(usage: Any) -> dict | None:
     }
 
 
+def _log_call(model: str, client: Any, messages: list[dict], *, response: str | None = None, usage: dict | None = None,
+              error: BaseException | None = None, started: float, stream: bool = False,
+              provider: str | None = None) -> None:
+    """Hand one finished model call to the prompt log (which decides, by mode, what to keep)."""
+    try:
+        from guardrails import prompt_log
+
+        if provider is None:
+            base = str(getattr(client, "base_url", "") or "")
+            provider = "local" if any(h in base for h in ("localhost", "127.0.0.1", "host.docker.internal", "ollama")) else "remote"
+        prompt = "\n\n".join(f"[{m.get('role')}] {m.get('content')}" for m in messages)
+        prompt_log.record_call(model=model, provider=provider, usage=usage, prompt=prompt, response=response,
+                               duration_ms=int((time.monotonic() - started) * 1000), error=error, stream=stream)
+    except Exception:  # noqa: BLE001 — logging must never break a model call
+        pass
+
+
 def _get_openai_client() -> OpenAI:
     """Return a lazily-created raw OpenAI client for the LOCAL chat provider.
 
@@ -208,13 +225,20 @@ def extract(response_model, prompt: str):
     client = get_client()
     model = settings.ollama_llm_model
     _cancel_local_model_unload()
+    started = time.monotonic()
+    messages = [{"role": "user", "content": prompt}]
     try:
-        return client.chat.completions.create(
+        result = client.chat.completions.create(
             model=model,
             response_model=response_model,
-            messages=[{"role": "user", "content": prompt}],
+            messages=messages,
             max_retries=1,
         )
+        _log_call(model, None, messages, response=str(result), started=started, provider="local")
+        return result
+    except Exception as exc:
+        _log_call(model, None, messages, error=exc, started=started, provider="local")
+        raise
     finally:
         _schedule_local_model_unload(model)
 
@@ -367,9 +391,16 @@ def _run_chat(
     if timeout is not None:
         kwargs["timeout"] = timeout
 
-    response = client.chat.completions.create(**kwargs)
+    started = time.monotonic()
+    try:
+        response = client.chat.completions.create(**kwargs)
+    except Exception as exc:
+        _log_call(model, client, messages, error=exc, started=started)
+        raise
     content = response.choices[0].message.content if response.choices else ""
-    return content or "", normalize_usage(getattr(response, "usage", None))
+    usage = normalize_usage(getattr(response, "usage", None))
+    _log_call(model, client, messages, response=content or "", usage=usage, started=started)
+    return content or "", usage
 
 
 # Remote (base URL, model) pairs known to answer only with reasoning_effort=low; see complete_with_model.
@@ -513,14 +544,28 @@ def _stream_chat_with_usage(
         kwargs["temperature"] = temperature
     if top_p is not None:
         kwargs["top_p"] = top_p
-    response = client.chat.completions.create(**kwargs)
-    for chunk in response:
-        usage = normalize_usage(getattr(chunk, "usage", None))
-        if not chunk.choices:
-            if usage is not None:
-                yield "", usage
-            continue
-        yield chunk.choices[0].delta.content or "", usage
+    started = time.monotonic()
+    parts: list[str] = []
+    last_usage: dict | None = None
+    failure: BaseException | None = None
+    try:
+        response = client.chat.completions.create(**kwargs)
+        for chunk in response:
+            usage = normalize_usage(getattr(chunk, "usage", None))
+            last_usage = usage or last_usage
+            if not chunk.choices:
+                if usage is not None:
+                    yield "", usage
+                continue
+            delta = chunk.choices[0].delta.content or ""
+            parts.append(delta)
+            yield delta, usage
+    except BaseException as exc:  # includes GeneratorExit when the caller stops reading
+        failure = None if isinstance(exc, GeneratorExit) else exc
+        raise
+    finally:
+        _log_call(model, client, messages, response="".join(parts), usage=last_usage, error=failure,
+                  started=started, stream=True)
 
 
 def stream_complete_with_model(

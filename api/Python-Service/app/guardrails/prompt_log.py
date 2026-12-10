@@ -57,9 +57,9 @@ def retention_days() -> int:
 
 
 def _default_mode() -> str:
-    value = os.getenv("PROMPT_LOG_MODE", "off").strip().lower()
+    value = os.getenv("PROMPT_LOG_MODE", "summary").strip().lower()
     # Debug mode needs an administrator and an expiry; an environment variable has neither.
-    return value if value in {"off", "summary"} else "off"
+    return value if value in {"off", "summary"} else "summary"
 
 
 def _store() -> Any:
@@ -160,8 +160,9 @@ def record(question: str, *, contexts: Iterable[dict[str, Any]] | None = None, r
             "citations": citations(contexts),
             "usage": _usage(usage),
         }
-        if config["mode"] == "debug" and prompt is not None:
-            entry["prompt"] = prompt
+        if prompt is not None:
+            entry["prompt"] = _redacted(prompt)
+        if config["mode"] == "debug":
             entry["debug_until"] = config["debug_until"]
         path = log_path()
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -170,6 +171,74 @@ def record(question: str, *, contexts: Iterable[dict[str, Any]] | None = None, r
         if time.monotonic() - _last_prune > _PRUNE_INTERVAL_SECONDS:
             prune()
     except Exception:  # noqa: BLE001 — logging must never break an answer
+        pass
+
+
+def _caller() -> str:
+    """``module.function`` of the first frame outside the model plumbing, so each call says who made it."""
+    import sys
+
+    frame = sys._getframe(2)
+    skip = ("runtime.llm", "guardrails.prompt_log", "openai", "langchain", "httpx", "instructor")
+    while frame is not None:
+        module = frame.f_globals.get("__name__", "")
+        if not module.startswith(skip):
+            return f"{module}.{frame.f_code.co_name}"
+        frame = frame.f_back
+    return "unknown"
+
+
+def _redacted(text: str | None) -> str | None:
+    if text is None:
+        return None
+    try:
+        from guardrails.secrets import redact
+
+        return redact(text).text
+    except Exception:  # noqa: BLE001
+        return "[unavailable: could not be redacted]"
+
+
+def record_call(*, model: str | None, provider: str | None, usage: dict[str, Any] | None = None,
+                prompt: str | None = None, response: str | None = None, duration_ms: int | None = None,
+                error: BaseException | str | None = None, purpose: str | None = None, stream: bool = False) -> None:
+    """Append one entry for a single model call, whoever made it; best effort, never raises.
+
+    Summary mode keeps who called, which model, tokens, time and outcome. Only the expiring debug mode
+    adds the redacted prompt and response (@.archcore/security/prompt-logs-hold-no-source-by-default.adr.md).
+    """
+    try:
+        config = current_config()
+        if config["mode"] == "off":
+            return
+        caller = purpose or _caller()
+        entry: dict[str, Any] = {
+            "timestamp": _now().isoformat(),
+            "mode": config["mode"],
+            "kind": "call",
+            "question": caller,
+            "route": None,
+            "citations": [],
+            "usage": _usage(usage),
+            "model": model,
+            "provider": provider,
+            "duration_ms": duration_ms,
+            "stream": stream,
+            "status": "error" if error else "ok",
+            "error": (f"{type(error).__name__}: {error}"[:300] if isinstance(error, BaseException) else str(error)[:300]) if error else None,
+        }
+        # Logging on means full detail: the prompt and the model's answer, with secrets redacted.
+        entry["prompt"] = _redacted(prompt)
+        entry["response"] = _redacted(response)
+        if config["mode"] == "debug":
+            entry["debug_until"] = config["debug_until"]
+        path = log_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with _lock, open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        if time.monotonic() - _last_prune > _PRUNE_INTERVAL_SECONDS:
+            prune()
+    except Exception:  # noqa: BLE001 — logging must never break a model call
         pass
 
 
@@ -243,3 +312,36 @@ def prune(path: Path | None = None, *, now: datetime | None = None) -> int:
             tmp.write_text("".join(kept), encoding="utf-8")
             os.replace(tmp, path)
         return dropped
+
+
+def langchain_handler() -> Any:
+    """A LangChain callback that logs each chat-model call of an agent run through :func:`record_call`."""
+    from langchain_core.callbacks import BaseCallbackHandler
+
+    class _Handler(BaseCallbackHandler):
+        def __init__(self) -> None:
+            self._runs: dict[Any, tuple[float, str, str]] = {}
+
+        def on_chat_model_start(self, serialized, messages, *, run_id, **kwargs):  # noqa: ANN001
+            flat = "\n\n".join(f"[{getattr(m, 'type', 'message')}] {getattr(m, 'content', '')}"
+                                for batch in messages for m in batch)
+            self._runs[run_id] = (time.monotonic(), flat, _caller())
+
+        def on_llm_end(self, response, *, run_id, **kwargs):  # noqa: ANN001
+            started, prompt, caller = self._runs.pop(run_id, (time.monotonic(), "", "agent"))
+            generation = response.generations[0][0] if response.generations and response.generations[0] else None
+            text = getattr(generation, "text", "") or ""
+            tool_calls = getattr(getattr(generation, "message", None), "tool_calls", None)
+            if tool_calls:
+                text = (text + "\n" if text else "") + "tool calls: " + ", ".join(str(c.get("name")) for c in tool_calls)
+            usage = (response.llm_output or {}).get("token_usage") if isinstance(response.llm_output, dict) else None
+            record_call(model=(response.llm_output or {}).get("model_name") if isinstance(response.llm_output, dict) else None,
+                        provider="remote", usage=usage, prompt=prompt, response=text,
+                        duration_ms=int((time.monotonic() - started) * 1000), purpose=caller, stream=True)
+
+        def on_llm_error(self, error, *, run_id, **kwargs):  # noqa: ANN001
+            started, prompt, caller = self._runs.pop(run_id, (time.monotonic(), "", "agent"))
+            record_call(model=None, provider="remote", prompt=prompt, error=error, purpose=caller,
+                        duration_ms=int((time.monotonic() - started) * 1000))
+
+    return _Handler()

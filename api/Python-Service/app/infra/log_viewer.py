@@ -75,11 +75,20 @@ def _prompt_entry(item: dict[str, Any], offset: int, raw: str) -> dict[str, Any]
         "citations": item.get("citations") or [],
         "usage": item.get("usage"),
     }
-    if item.get("mode") == "debug" and isinstance(item.get("prompt"), str):
+    if item.get("kind") == "call":
+        for key in ("model", "provider", "duration_ms", "stream", "status", "error"):
+            details[key] = item.get(key)
+    if isinstance(item.get("prompt"), str):
         details["prompt"] = item["prompt"]
+    if isinstance(item.get("response"), str):
+        details["response"] = item["response"]
+    if item.get("debug_until"):
         details["debugUntil"] = item.get("debug_until")
     title = "LLM prompt (debug)" if item.get("mode") == "debug" else "LLM prompt"
-    return _event("llm_prompt", _FILES["llm_prompt"], offset, item.get("timestamp"), "info", title,
+    if item.get("kind") == "call":
+        title = "LLM call" + (" (debug)" if item.get("mode") == "debug" else "")
+    return _event("llm_prompt", _FILES["llm_prompt"], offset, item.get("timestamp"),
+                  "error" if item.get("status") == "error" else "info", title,
                   query or "Prompt sent to the language model", details, raw)
 
 

@@ -157,11 +157,14 @@ const metadataText = (event: DeveloperLogEvent) => {
   return metadata && Object.keys(metadata).length ? JSON.stringify(metadata, null, 2) : '';
 };
 const detailText = (event: DeveloperLogEvent) => {
-  if (event.type === 'llm_prompt') return event.details.prompt || '';
+  if (event.type === 'llm_prompt') {
+    const { prompt, response } = event.details;
+    return [prompt, response ? `──── model answer ────\n${response}` : ''].filter(Boolean).join('\n\n');
+  }
   if (event.type === 'exception') return event.details.stackTrace || event.details.message || '';
   return metadataText(event);
 };
-const detailLabel = (event: DeveloperLogEvent) => event.type === 'llm_prompt' ? 'prompt' : event.type === 'exception' ? (event.details.stackTrace ? 'stack trace' : 'message') : 'metadata';
+const detailLabel = (event: DeveloperLogEvent) => event.type === 'llm_prompt' ? (event.details.response ? 'prompt and answer' : 'prompt') : event.type === 'exception' ? (event.details.stackTrace ? 'stack trace' : 'message') : 'metadata';
 
 // Stack traces: mark the error line and the file paths without injecting HTML.
 const traceLines = (text: string) => text.split('\n').map((line, index) => {

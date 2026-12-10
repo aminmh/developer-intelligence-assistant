@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import unittest
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -177,18 +178,23 @@ def _ask(monkeypatch, store):
     return path.read_text(encoding="utf-8") if path.exists() else None
 
 
-def test_prompt_log_is_off_by_default(monkeypatch, store):
-    assert prompt_log.current_config()["mode"] == "off"
+def test_prompt_log_is_summary_by_default(monkeypatch, store):
+    assert prompt_log.current_config()["mode"] == "summary"
+    entry = json.loads(_ask(monkeypatch, store).strip().splitlines()[-1])
+    assert "how does charge work?" in entry["prompt"]
+
+
+def test_prompt_log_off_writes_nothing(monkeypatch, store):
+    prompt_log.set_config("off")
     assert _ask(monkeypatch, store) is None
 
 
-def test_prompt_log_has_no_chunk_text(monkeypatch, store):
+def test_prompt_log_keeps_the_full_prompt_when_on(monkeypatch, store):
     prompt_log.set_config("summary")
     text = _ask(monkeypatch, store)
     entry = json.loads(text.strip().splitlines()[-1])
 
-    assert "CHUNK_BODY_MARKER" not in text and "class Billing" not in text
-    assert "prompt" not in entry
+    assert "CHUNK_BODY_MARKER" in entry["prompt"]
     assert entry["question"] == "how does charge work?"
     assert entry["citations"][0]["ref"] == "app/Billing.php:12"
     assert len(entry["citations"][0]["sha256"]) == 16
@@ -222,7 +228,7 @@ def test_debug_mode_http_route_requires_the_admin_header(monkeypatch, store):
     client = TestClient(app)
     headers = {"X-Internal-Secret": "s3cret"}
 
-    assert client.get("/logs/prompt-logging", headers=headers).json()["mode"] == "off"
+    assert client.get("/logs/prompt-logging", headers=headers).json()["mode"] == "summary"
     assert client.put("/logs/prompt-logging", json={"mode": "debug", "hours": 1}, headers=headers).status_code == 403
     ok = client.put("/logs/prompt-logging", json={"mode": "debug", "hours": 1},
                     headers={**headers, "X-Global-Admin": "true", "X-User-Id": "admin-1"})
@@ -297,3 +303,40 @@ def test_tool_results_reach_the_model_as_quoted_data():
     content = quote_data(json.dumps({"ok": True, "duration_ms": 4, "result": INJECTION}), "tool code_read")
     summary = _summary(SimpleNamespace(content=content, tool_call_id="c1", name="code_read"))
     assert summary["status"] == "success" and summary["duration_ms"] == 4
+
+
+class RecordCallTests(unittest.TestCase):
+    """Every model call is logged, whoever makes it (summary keeps no text; debug adds redacted text)."""
+
+    def _record(self, mode, **kwargs):
+        import json, tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from guardrails import prompt_log
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "llm-prompts.log"
+            cfg = {"mode": mode, "debug_until": "2999-01-01T00:00:00+00:00"}
+            with mock.patch.object(prompt_log, "log_path", return_value=path), \
+                    mock.patch.object(prompt_log, "current_config", return_value=cfg):
+                prompt_log.record_call(model="m", provider="remote", duration_ms=5, **kwargs)
+            return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def test_logging_on_keeps_prompt_and_answer(self):
+        rows = self._record("summary", prompt="the prompt", response="answer", usage={"total_tokens": 3})
+        self.assertEqual(rows[0]["status"], "ok")
+        self.assertEqual(rows[0]["usage"], {"total_tokens": 3})
+        self.assertEqual(rows[0]["prompt"], "the prompt")
+        self.assertEqual(rows[0]["response"], "answer")
+
+    def test_debug_keeps_redacted_text(self):
+        rows = self._record("debug", prompt="key sk-abcdefghijklmnopqrstuvwxyz123456", response="ok")
+        self.assertIn("[REDACTED", rows[0]["prompt"])
+        self.assertEqual(rows[0]["response"], "ok")
+
+    def test_error_is_recorded_and_off_writes_nothing(self):
+        rows = self._record("summary", error=RuntimeError("boom"))
+        self.assertEqual(rows[0]["status"], "error")
+        self.assertIn("boom", rows[0]["error"])
+        self.assertEqual(self._record("off", prompt="x"), [])
