@@ -8,8 +8,13 @@ const props = defineProps<{
   depth: number;
   patterns: string[];
   disabled?: boolean;
+  /** The archive's single top-level folder; patterns are written without it, but may name it. */
+  wrapper?: string;
 }>();
-const emit = defineEmits<{ toggle: [value: { path: string; excluded: boolean }] }>();
+const emit = defineEmits<{ toggle: [value: { path: string; fullPath: string; excluded: boolean }] }>();
+
+/** The folder as patterns name it: relative to the project root, without the archive wrapper. */
+const projectPath = (path: string) => (props.wrapper && path.startsWith(`${props.wrapper}/`) ? path.slice(props.wrapper.length + 1) : path);
 const expanded = ref(props.depth === 0);
 const checkbox = ref<HTMLInputElement | null>(null);
 const hasChildren = computed(() => props.node.children.length > 0);
@@ -45,14 +50,17 @@ const matchesSegments = (pattern: string[], path: string[]) => {
   };
   return visit(0, 0);
 };
-const patternMatchesDirectory = (pattern: string, directory: string) => {
-  const patternParts = pattern.replace(/\/$/, '').split('/');
+const matchesPath = (patternParts: string[], directory: string) => {
   const pathParts = directory.split('/');
   return pathParts.some((_, index) => matchesSegments(patternParts, pathParts.slice(0, index + 1)));
 };
+const patternMatchesDirectory = (pattern: string, directory: string) => {
+  const patternParts = pattern.replace(/\/$/, '').split('/');
+  return matchesPath(patternParts, directory) || (projectPath(directory) !== directory && matchesPath(patternParts, projectPath(directory)));
+};
 const excludedByPattern = (path: string) => props.patterns.some((pattern) => patternMatchesDirectory(pattern, path));
 const hasDirectExclusion = computed(() => props.patterns.some((pattern) =>
-  pattern === props.node.path || pattern === `${props.node.path}/**`));
+  [props.node.path, projectPath(props.node.path)].some((path) => pattern === path || pattern === `${path}/**`)));
 type NodeState = { checked: boolean; indeterminate: boolean };
 const stateFor = (node: DirectoryNode): NodeState => {
   if (props.patterns.some((pattern) => patternMatchesDirectory(pattern, node.path))) {
@@ -75,7 +83,8 @@ watchEffect(() => {
   if (checkbox.value) checkbox.value.indeterminate = indeterminate.value;
 });
 const toggle = (event: Event) => {
-  emit('toggle', { path: props.node.path, excluded: (event.target as HTMLInputElement).checked });
+  const path = projectPath(props.node.path);
+  emit('toggle', { path: path || props.node.path, fullPath: props.node.path, excluded: (event.target as HTMLInputElement).checked });
 };
 </script>
 
@@ -96,7 +105,7 @@ const toggle = (event: Event) => {
       <span v-if="inherited" class="ml-auto shrink-0 text-[10px] text-slate-500">excluded by pattern</span>
     </div>
     <ul v-if="hasChildren && expanded" role="group" class="border-l border-slate-800/80">
-      <FolderTreeBranch v-for="child in node.children" :key="child.path" :node="child" :depth="depth + 1" :patterns="patterns" :disabled="disabled" @toggle="emit('toggle', $event)" />
+      <FolderTreeBranch v-for="child in node.children" :key="child.path" :node="child" :depth="depth + 1" :patterns="patterns" :disabled="disabled" :wrapper="wrapper" @toggle="emit('toggle', $event)" />
     </ul>
   </li>
 </template>

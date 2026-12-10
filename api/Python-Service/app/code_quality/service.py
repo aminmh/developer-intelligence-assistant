@@ -258,8 +258,16 @@ def _is_excluded_source_path(relative: str) -> bool:
     return any(marker in filename for marker in GENERATED_SOURCE_NAMES)
 
 
+def _archive_wrapper(entries: list[zipfile.ZipInfo]) -> str:
+    """The wrapper folder(s) above the project, by the rule the evidence inventory and agent tools use."""
+    from code_quality.evidence_files import wrapper_of
+
+    paths = [path for entry in entries if not entry.is_dir() for path in [_safe_archive_path(entry.filename)] if path]
+    return wrapper_of(paths)
+
+
 def inventory_archive(archive_data: bytes, exclusion_patterns: list[str] | None = None) -> tuple[dict[str, int], list[dict], list[str], dict[str, int], list[dict]]:
-    from code_quality.exclusions import matches_exclusion, normalize_exclusion_patterns
+    from code_quality.exclusions import matches_exclusion_in_archive, normalize_exclusion_patterns
 
     if not archive_data or len(archive_data) > MAX_ARCHIVE_BYTES:
         raise AssessmentError("The indexed source archive is empty or exceeds the assessment limit.")
@@ -280,6 +288,7 @@ def inventory_archive(archive_data: bytes, exclusion_patterns: list[str] | None 
             entries = archive.infolist()
             if len(entries) > MAX_ARCHIVE_ENTRIES:
                 raise AssessmentError("The indexed source archive exceeds assessment limits.")
+            wrapper = _archive_wrapper(entries) if patterns else ""
             for entry in entries:
                 relative = _safe_archive_path(entry.filename.rstrip("/"))
                 if not relative or entry.is_dir():
@@ -290,7 +299,7 @@ def inventory_archive(archive_data: bytes, exclusion_patterns: list[str] | None 
                     excluded_files += 1
                     continue
                 source_like = bool(language) or bool(suffix and suffix not in NON_SOURCE_SUFFIXES)
-                if source_like and matches_exclusion(relative, patterns):
+                if source_like and matches_exclusion_in_archive(relative, patterns, wrapper):
                     user_excluded_files += 1
                     continue
                 if not language:

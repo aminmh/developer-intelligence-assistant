@@ -6,8 +6,10 @@ const props = defineProps<{
   directories: string[];
   patterns: string[];
   disabled?: boolean;
+  /** The wrapper folder(s) the server found above the project; patterns are written without it. */
+  wrapper?: string;
 }>();
-const emit = defineEmits<{ toggle: [value: { path: string; excluded: boolean }] }>();
+const emit = defineEmits<{ toggle: [value: { path: string; fullPath: string; excluded: boolean }] }>();
 
 const roots = computed(() => {
   const root: DirectoryNode = { name: '', path: '', children: [] };
@@ -40,7 +42,7 @@ const roots = computed(() => {
   <div class="max-h-80 overflow-auto rounded-lg border border-slate-800 bg-slate-950/70 p-2" aria-label="Project folder exclusions">
     <p v-if="!directories.length" class="p-3 text-sm text-slate-500">No folders were found in this revision.</p>
     <ul v-else role="tree" aria-label="Project folders" class="space-y-0.5">
-      <FolderTreeBranch v-for="node in roots" :key="node.path" :node="node" :depth="0" :patterns="patterns" :disabled="disabled" @toggle="emit('toggle', $event)" />
+      <FolderTreeBranch v-for="node in roots" :key="node.path" :node="node" :depth="0" :patterns="patterns" :disabled="disabled" :wrapper="wrapper" @toggle="emit('toggle', $event)" />
     </ul>
   </div>
 </template>

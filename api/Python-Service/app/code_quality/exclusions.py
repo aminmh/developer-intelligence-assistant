@@ -54,3 +54,10 @@ def matches_exclusion(path: str, patterns: list[str]) -> bool:
             if _matches_segments(pattern_parts, path_parts[:end]):
                 return True
     return False
+
+
+def matches_exclusion_in_archive(path: str, patterns: list[str], wrapper: str = "") -> bool:
+    """Like ``matches_exclusion``, but a pattern may name the path with or without the archive's wrapper folder."""
+    if matches_exclusion(path, patterns):
+        return True
+    return bool(wrapper) and path.startswith(f"{wrapper}/") and matches_exclusion(path[len(wrapper) + 1:], patterns)
