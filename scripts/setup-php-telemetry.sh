@@ -284,10 +284,28 @@ bash "$ROOT_DIR/scripts/wait-for-local-api.sh" "$API_DIR" >/dev/null
 repo_root="$(git -C "$target_dir" rev-parse --show-toplevel)"
 upload="$(git -C "$repo_root" archive --format=tar "$commit_sha" \
   | python3 "$ROOT_DIR/scripts/package-git-source-zip.py" \
-  | (cd "$API_DIR" && docker compose exec -T python-api python -c "$(cat "$ROOT_DIR/scripts/upload-php-source-snapshot.py")" "$project_id" "$commit_sha" --no-wait))"
+  | (cd "$API_DIR" && docker compose exec -T python-api python -c "$(cat "$ROOT_DIR/scripts/upload-php-source-snapshot.py")" "$project_id" "$commit_sha" --no-wait --skip-if-unchanged))"
 revision_id="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("revision_id") or "")' "$upload")"
 state="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("state") or "")' "$upload")"
 [[ "$revision_id" =~ ^rev_[a-f0-9]{32}$ ]] || { ui_error "The API returned no revision ID: $upload"; exit 2; }
+if [[ "$state" == unchanged ]]; then
+  # The newest ready revision was built from exactly this source (for example a commit that changed only its message),
+  # so nothing is indexed again. The containers carry that revision's commit so the host agent matches them to it.
+  reused_commit="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("commit_sha") or "")' "$upload")"
+  if [[ "$reused_commit" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+    ui_note "The source is identical to the indexed revision at ${reused_commit:0:12}; reusing it instead of indexing again."
+    commit_sha="$reused_commit"
+    state=ready
+  else
+    ui_note 'The newest revision has the same source but no usable commit; indexing this commit instead.'
+    upload="$(git -C "$repo_root" archive --format=tar "$commit_sha" \
+      | python3 "$ROOT_DIR/scripts/package-git-source-zip.py" \
+      | (cd "$API_DIR" && docker compose exec -T python-api python -c "$(cat "$ROOT_DIR/scripts/upload-php-source-snapshot.py")" "$project_id" "$commit_sha" --no-wait))"
+    revision_id="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("revision_id") or "")' "$upload")"
+    state="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("state") or "")' "$upload")"
+    [[ "$revision_id" =~ ^rev_[a-f0-9]{32}$ ]] || { ui_error "The API returned no revision ID: $upload"; exit 2; }
+  fi
+fi
 ui_note "Revision $revision_id ($state)"
 
 # The method hook manifest lists the app methods whose calls are counted per request (Method activity).
@@ -331,8 +349,33 @@ write_hook_manifest() {
   fi
 }
 
+# Method activity (calls per request) needs ext-opentelemetry in the PHP that serves the app. Setup cannot add it itself:
+# adding it recreates the service and asks for approval on this computer, which the Runtime setup wizard does.
+check_extension() {
+  local loaded
+  if [[ "$is_compose" == true ]]; then
+    loaded="$(cd "$target_dir" && docker compose exec -T "$compose_service" php -r 'echo extension_loaded("opentelemetry") ? "yes" : "no";' 2>/dev/null)" || loaded=unknown
+  elif command -v php >/dev/null 2>&1; then
+    loaded="$(php -r 'echo extension_loaded("opentelemetry") ? "yes" : "no";' 2>/dev/null)" || loaded=unknown
+  else
+    loaded=unknown
+  fi
+  case "$loaded" in
+    no)
+      printf '\n'
+      ui_error 'Method activity will stay empty: the PHP that runs the app does not load ext-opentelemetry.'
+      ui_note 'Requests are traced, but method calls are only recorded with the extension. Add it, then send a few requests:'
+      ui_note '  - Developer Assistant → Runtime → setup wizard → "Add ext-opentelemetry without rebuilding" (approve the dialog on this computer), or'
+      ui_note '  - add it to the PHP image and rebuild, for example: RUN pecl install opentelemetry && docker-php-ext-enable opentelemetry'
+      extension_missing=1 ;;
+    unknown)
+      ui_note 'Could not check for ext-opentelemetry. If Method activity stays empty, add it (Runtime setup wizard, "Add ext-opentelemetry without rebuilding").' ;;
+  esac
+}
+extension_missing=0
+
 # ---- 5. Deploy ------------------------------------------------------------------------------
-restart_command="GIT_COMMIT_SHA=\$(git rev-parse HEAD) docker compose up -d"
+restart_command="GIT_COMMIT_SHA=$commit_sha docker compose up -d"
 if [[ "$is_compose" == true ]]; then
   if [[ "$labelled" != true || ${#pending_databases[@]} -gt 0 ]]; then
     step "Labelling Compose service '$compose_service' and databases (${pending_databases[*]:-none}) for the host agent"
@@ -404,4 +447,5 @@ else
     ui_note "Restart the PHP process so it loads .env. Indexing finishes once a deployment of this commit is reported."
   fi
 fi
+check_extension
 ui_note 'After new commits, rerun this command to index the new revision and restart at it.'
