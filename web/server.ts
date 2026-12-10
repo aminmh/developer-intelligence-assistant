@@ -639,6 +639,37 @@ async function startServer() {
     }
   });
 
+  // The chat system prompt: everyone signed in can read it; only a global administrator can change it.
+  app.get('/api/chat/system-prompt', async (_req, res) => {
+    try {
+      const user = (res.locals as any).authUser;
+      const pyRes = await fetch(`${PYTHON_API_URL}/chat/system-prompt`, { headers: { 'X-Internal-Secret': INTERNAL_SECRET } });
+      const data = await pyRes.json().catch(() => ({ detail: 'Failed to load the chat instructions.' })) as any;
+      return res.status(pyRes.status).json({ ...data, can_manage: Boolean(user && authIsGlobalAdmin(user)) });
+    } catch (error: any) {
+      return res.status(500).json({ detail: error?.message || 'Failed to load the chat instructions.' });
+    }
+  });
+
+  app.put('/api/chat/system-prompt', async (req, res) => {
+    const user = (res.locals as any).authUser;
+    if (!user || !authIsGlobalAdmin(user)) {
+      return res.status(403).json({ detail: 'Only a global administrator can change the chat instructions.' });
+    }
+    try {
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const pyRes = await fetch(`${PYTHON_API_URL}/chat/system-prompt`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': INTERNAL_SECRET, 'X-Global-Admin': 'true' },
+        body: JSON.stringify({ instructions: body.instructions }),
+      });
+      const data = await pyRes.json().catch(() => ({ detail: 'Failed to save the chat instructions.' }));
+      return res.status(pyRes.status).json(data);
+    } catch (error: any) {
+      return res.status(500).json({ detail: error?.message || 'Failed to save the chat instructions.' });
+    }
+  });
+
   registerDataAdminRoutes(app, {
     apiUrl: PYTHON_API_URL,
     internalSecret: INTERNAL_SECRET,
