@@ -58,8 +58,11 @@ The indexer calls every registered chunk producer whose language has inventoried
 ### Phase 1 — Multi-language indexing
 
 8. Replace the primary-language branch with one pass that runs every registered chunk producer with inventoried files. Choose one producer per file by tier and kind, and merge symbol exports. — @api/Python-Service/app/index/indexing_service.py, @api/Python-Service/app/projects/lang_index.py
+   - [x] proof: pytest app/tests/test_producer_pass.py app/tests/test_repo_map.py app/tests/test_orchestrator_index_guard.py app/tests/test_telemetry_source.py @ 28e0bc4. One pass (`index/producer_pass.py`) replaces the branch in all four places: uploads, Git snapshots (strict for the PHP CLI), the agent code-index tool and embedding rebuilds.
 9. Stamp `language`, `producer`, `producer_version` and `tier` on chunk payloads and edge origins. Report files chunked, failed and unsupported per language in index status. — @api/Python-Service/app/index/llamaindex_layer.py, @api/Python-Service/app/index/job_status.py
+   - [x] proof: pytest app/tests/test_producer_pass.py::test_every_language_with_a_producer_is_indexed_with_provenance @ 28e0bc4. Edges keep their extractor origin names (`php-parser`, `tree-sitter`, `python-ast`). `producers/ranking.py` maps each to its producer's tier, so the preference is scip, lsp, semantic, syntax, runtime. Upload status files carry `languages`; Git snapshot results return it, but the snapshot registry does not persist it yet.
 10. Register the existing producers in language plugins: PHP CLI (php), `python-ast` (python), the Tree-sitter producer (go, java, csharp, ruby, rust) and `js_ts_index` (javascript, typescript; syntax tier until Phase 3). — @api/Python-Service/app/agent/plugins/languages/
+   - [x] proof: pytest app/tests/test_agent_registry.py app/tests/test_producer_pass.py::test_tree_sitter_plugin_extensions_match_the_producer @ 28e0bc4
 
 ### Phase 2 — PHP onto facts only
 
