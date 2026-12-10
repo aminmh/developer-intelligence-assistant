@@ -41,12 +41,19 @@ The indexer calls every registered chunk producer whose language has inventoried
 ### Phase 0 — Contract, runner and provenance
 
 1. Add capabilities `language_facts`, `code_metrics`, `design_vocabulary`, `reachability_model` and `toolchain`, and their record types. — @api/Python-Service/app/agent/core/capability.py, @api/Python-Service/app/agent/core/records.py
+   - [x] proof: pytest app/tests/test_framework_capabilities.py app/tests/test_producer_contract.py @ d2f69ca
 2. Add producer registration to the language plugin interface (identity, suffixes, schemas, metric profile, metric fields, limits). — @api/Python-Service/app/agent/interfaces/language.py
+   - [x] proof: pytest app/tests/test_php_cli.py::test_producer_spec_declares_the_php_cli app/tests/test_agent_registry.py @ d2f69ca
 3. Add the output validator: schema id, size, inventoried paths, line ranges, canonical ordering, whole-output rejection (spec rules 6–9). — `api/Python-Service/app/producers/contract.py` (new)
+   - [x] proof: pytest app/tests/test_producer_contract.py -k "record or canonical or excluded or unparsed" @ d2f69ca
 4. Generalize the Semgrep sandbox into a shared native-process runner (fixed arguments, app-owned root, empty HOME and XDG, rlimits, process-group kill, output cap) and move `PhpCli.run` onto it. — `api/Python-Service/app/producers/runner.py` (new), @api/Python-Service/app/static_rules/engine.py, @api/Python-Service/app/infra/php_cli.py
+   - [x] proof: pytest app/tests/test_producer_contract.py -k runner app/tests/test_php_cli.py app/tests/test_static_rules_engine.py @ d2f69ca. `inspection/cli.py` also runs through the runner.
 5. Advertise producers with versions in the worker's capabilities, and choose worker or local per producer on exact version match (spec rules 14–15; failure rule 4). — @api/analyzer-worker/worker.py, @api/Python-Service/app/code_quality/remote_worker.py
+   - [x] proof: pytest app/tests/test_producer_contract.py -k worker_is_used @ d2f69ca. The worker advertises `php-cli` (unavailable there: its image has no PHP CLI). The API sends no producer jobs yet; worker producer jobs arrive with `ts-facts` (task 19).
 6. Persist per-language, per-category producer provenance and rules unavailable for missing fields. Mark comparison deltas non-equivalent when producer sets or tiers differ (spec rules 39–41). — @api/Python-Service/app/code_quality/service.py, @web/src/components/CodeQualityView.vue
+   - [x] proof: pytest app/tests/test_producer_contract.py -k provenance; npx tsx --test web/tests/codeQualityReportEquivalence.test.ts @ d2f69ca. `unavailable_rules` is persisted and stays empty until task 25 adds per-field skips.
 7. Add the guard test: list the modules under `app/code_quality/` and `app/agent/plugins/` allowed to use `re` on text evidence, each with its reason, and fail on any other use. It starts with today's regex modules marked `retiring` and a task reference, and each phase removes its entries. — `api/Python-Service/app/tests/test_no_source_regex.py` (new)
+   - [x] proof: pytest app/tests/test_no_source_regex.py @ d2f69ca
 
 ### Phase 1 — Multi-language indexing
 
@@ -92,6 +99,7 @@ The indexer calls every registered chunk producer whose language has inventoried
 ### Phase 7 — Toolchain data and documentation
 
 31. Move Composer, npm, Make, test-runner and quality-tool tables into `toolchain` records of the PHP, TypeScript and Python plugins. — @api/Python-Service/app/code_quality/process_checks.py, @api/Python-Service/app/code_quality/documentation_checks.py, @api/Python-Service/app/code_quality/testing_checks.py
+33. Retire the remaining source-text regexes outside the framework plugins: excerpt hints in `category_context.py`, the high-branching signal in `service.py` (use chunk `cyclomatic`), and `_LOCALE_BLIND` in `localization_checks.py`. — @api/Python-Service/app/code_quality/category_context.py, @api/Python-Service/app/code_quality/service.py, @api/Python-Service/app/code_quality/localization_checks.py
 32. Amend the deterministic Clean Code, codebase quality, semantic flow tracing and remote worker specs as listed in the new spec's Purpose & Scope. Update @README.md as the repository rule requires.
 
 ## Acceptance Criteria
