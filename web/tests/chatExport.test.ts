@@ -44,3 +44,20 @@ test('file names are safe and dated', () => {
   assert.equal(chatExportFileName('My Project/v2!', date), 'chat-my-project-v2-2026-12-09.html');
   assert.equal(chatExportFileName(undefined, date), 'chat-2026-12-09.html');
 });
+
+test('markdown and json exports keep the real turns only', async () => {
+  const { buildChatMarkdown, buildChatJson } = await import('../src/utils/chatExport');
+  const messages = [
+    { role: 'user' as const, content: 'How does login work?', timestamp: stamp },
+    { role: 'orchestration' as const, content: 'progress', timestamp: stamp },
+    { role: 'assistant' as const, content: 'It uses **sessions**.', timestamp: stamp, routeName: 'code_explain', llmUsed: 'gpt' },
+  ];
+  const markdown = buildChatMarkdown(messages, { title: 'shop' });
+  assert.match(markdown, /^# Chat · shop/);
+  assert.ok(markdown.indexOf('## You') < markdown.indexOf('## dev.assistant · code_explain · gpt'));
+  assert.ok(!markdown.includes('progress'));
+  const parsed = JSON.parse(buildChatJson(messages, { title: 'shop' }));
+  assert.equal(parsed.title, 'shop');
+  assert.deepEqual(parsed.messages.map((m: { role: string }) => m.role), ['user', 'assistant']);
+  assert.equal(parsed.messages[1].model, 'gpt');
+});

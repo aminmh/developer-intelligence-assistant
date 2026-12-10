@@ -1151,9 +1151,25 @@ const saveConversation = () => {
     localStorage.setItem(key, json);
   } catch { /* storage full or unavailable: the conversation just is not kept */ }
 };
+// The chat is also saved on the server, so it appears in the chat history (open, download, archive, remove).
+const historyRefresh = ref(0);
+let threadSaveTimer: ReturnType<typeof setTimeout> | null = null;
+const saveThread = async () => {
+  const id = conversationId.value;
+  if (!id || !authUser.value || messages.value.some((m) => m.streaming)) return;
+  if (!messages.value.some((m) => m.role === 'user' && m.content.trim())) return;
+  try {
+    const res = await makeRequest(`/api/chat-history/${encodeURIComponent(id)}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: messages.value }),
+    });
+    if (res.ok) historyRefresh.value += 1;
+  } catch { /* history is an extra: the chat itself is kept in this browser */ }
+};
 watch(messages, () => {
   if (chatSaveTimer) clearTimeout(chatSaveTimer);
   chatSaveTimer = setTimeout(saveConversation, 400);
+  if (threadSaveTimer) clearTimeout(threadSaveTimer);
+  threadSaveTimer = setTimeout(() => { void saveThread(); }, 1500);
 }, { deep: true });
 
 // The id of this chat for follow-up memory: the service keeps the last few questions and answers under it. A new conversation
@@ -1170,11 +1186,28 @@ const ensureConversationId = () => {
 };
 const newConversation = async () => {
   if (loading.value) return;
-  const old = conversationId.value || (() => { try { return localStorage.getItem(conversationIdKey()) || ''; } catch { return ''; } })();
-  if (old) void makeRequest(`/api/conversations/${encodeURIComponent(old)}`, { method: 'DELETE' }).catch(() => {});
+  // The chat stays in the history; only the page starts over.
+  if (threadSaveTimer) clearTimeout(threadSaveTimer);
+  await saveThread();
+  resetConversation();
+};
+const resetConversation = () => {
   conversationId.value = '';
   try { localStorage.removeItem(conversationIdKey()); localStorage.removeItem(chatStoreKey()); } catch { /* nothing kept */ }
   messages.value = [];
+};
+// Continue a chat from the history: it gets its own id back, so the service's follow-up memory (if still kept) lines up.
+const openThread = async (thread: { id: string; messages: Message[] }) => {
+  if (loading.value) return;
+  if (threadSaveTimer) clearTimeout(threadSaveTimer);
+  await saveThread();
+  conversationId.value = thread.id;
+  try { localStorage.setItem(conversationIdKey(), thread.id); } catch { /* the chat still works without it */ }
+  messages.value = thread.messages;
+  scrollToBottom();
+};
+const threadRemoved = (id: string) => {
+  if (id === conversationId.value) resetConversation();
 };
 const INTERRUPTED_ANSWER = '_The page was reloaded before this answer finished. Send the question again to retry._';
 // Attach to the server-side answer job of a message and replay it from its start.
@@ -1569,6 +1602,10 @@ onUnmounted(() => narrowQuery?.removeEventListener('change', syncNarrow));
         :lowPerformanceMode="appearance.preferences.lowPerformanceMode"
         @sendMessage="sendMessage"
         @newConversation="newConversation"
+        :conversationId="conversationId"
+        :historyRefresh="historyRefresh"
+        @openThread="openThread"
+        @threadRemoved="threadRemoved"
         @attachZip="attachZip"
         @clearAttach="clearAttach"
         @feedback="submitFeedback"

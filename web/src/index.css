@@ -3264,3 +3264,22 @@ details[open] > summary > .sc-chev { transform: rotate(180deg); }
 .cq-subtabs button:focus-visible { outline: 2px solid rgb(var(--shell-grad-a-rgb) / 0.7); outline-offset: 1px; }
 .cq-tab-count { padding: 0 0.375rem; border-radius: 999px; background: var(--shell-field); font-size: 0.6875rem; }
 .cq-tab-dot { width: 0.4375rem; height: 0.4375rem; border-radius: 999px; background: rgb(var(--shell-grad-a-rgb)); }
+
+/* Chat history: saved chats with open, download, archive and remove. */
+.chat-history { width: 100%; }
+.chat-history-panel { margin-top: 0.5rem; padding: 0.625rem; border: 1px solid var(--shell-line); border-radius: 0.75rem; background: var(--shell-field); }
+.chat-history-tabs { display: flex; gap: 0.25rem; margin-bottom: 0.5rem; }
+.chat-history-tabs button { padding: 0.25rem 0.75rem; border: 0; border-radius: 0.5rem; background: transparent; color: var(--shell-text-2); font-size: 0.75rem; cursor: pointer; }
+.chat-history-tabs button[data-active="true"] { background: rgb(var(--shell-grad-a-rgb) / 0.18); color: var(--shell-text); font-weight: 600; }
+.chat-history-note { margin: 0.25rem 0; font-size: 0.8125rem; color: var(--shell-text-3); }
+.chat-history-list { display: flex; flex-direction: column; gap: 0.375rem; max-height: 22rem; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.chat-history-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.5rem 0.625rem; border: 1px solid var(--shell-line); border-radius: 0.5rem; }
+.chat-history-item[data-current="true"] { border-color: rgb(var(--shell-grad-a-rgb) / 0.5); }
+.chat-history-main { display: flex; flex-direction: column; min-width: 0; flex: 1 1 14rem; }
+.chat-history-main b { overflow: hidden; font-size: 0.8125rem; text-overflow: ellipsis; white-space: nowrap; }
+.chat-history-main span { font-size: 0.6875rem; color: var(--shell-text-3); }
+.chat-history-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
+.chat-history-download { display: inline-flex; align-items: center; gap: 0.25rem; color: var(--shell-text-3); }
+.chat-history-download svg { width: 0.9375rem; height: 0.9375rem; }
+.chat-history-confirm { font-size: 0.75rem; color: var(--shell-text-2); }
+.chat-btn[data-variant="danger"] { border: 0; background: #ef4444; color: #fff; font-weight: 600; }
