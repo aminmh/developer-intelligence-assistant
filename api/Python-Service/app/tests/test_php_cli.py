@@ -89,5 +89,5 @@ def test_run_uses_the_sandbox_limits(monkeypatch):
 def test_producer_spec_declares_the_php_cli():
     spec = producer_spec()
     assert (spec.producer, spec.kind, spec.tier, spec.language) == ("php-cli", "native-process", "semantic", "php")
-    assert "php-facts-3" in spec.schemas and spec.metric_profile == "php-1"
+    assert "php-facts-4" in spec.schemas and spec.metric_profile == "php-1"
     assert spec.reads("app/Models/User.php") and not spec.reads("resources/js/app.ts")
