@@ -64,6 +64,26 @@ def _redact_source(source: str) -> str:
     return _PRIVATE_KEY_BLOCK.sub("[REDACTED PRIVATE KEY]", source)
 
 
+def _last_json_object(content: str) -> dict | None:
+    """The last complete JSON object in a reply that mixes reasoning prose with JSON drafts.
+
+    Some models think aloud in the answer and revise: the final object is the one they settled on.
+    """
+    decoder, found, index = json.JSONDecoder(), None, 0
+    while True:
+        index = content.find("{", index)
+        if index < 0:
+            return found
+        try:
+            value, end = decoder.raw_decode(content, index)
+        except ValueError:
+            index += 1
+            continue
+        if isinstance(value, dict):
+            found = value
+        index = end
+
+
 def _parse_model_json(content: str) -> dict:
     if not isinstance(content, str) or len(content) > MAX_MODEL_RESPONSE_CHARS:
         raise AnalysisError("The configured model returned an invalid response. Retry the analysis.")
@@ -73,7 +93,9 @@ def _parse_model_json(content: str) -> dict:
     try:
         result = json.loads(candidate)
     except (TypeError, ValueError) as exc:
-        raise AnalysisError("The configured model returned invalid structured data. Retry the analysis.") from exc
+        result = _last_json_object(content)
+        if result is None:
+            raise AnalysisError("The configured model returned invalid structured data. Retry the analysis.") from exc
     if not isinstance(result, dict):
         raise AnalysisError("The configured model returned invalid structured data. Retry the analysis.")
     return result

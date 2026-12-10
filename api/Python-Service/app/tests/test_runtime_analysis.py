@@ -207,3 +207,12 @@ def test_analysis_prompt_is_compact_json_and_states_its_layout():
     assert evidence["database"] == {"db_system": "mysql", "db_namespace": "shop"}
     assert evidence["database_calls"][0]["n"] == 1 and evidence["method_activity_source"] == "hook"
     assert all("source" not in edge for edge in evidence["method_activity"])
+
+
+def test_parse_model_json_takes_the_last_object_when_the_model_thinks_aloud():
+    from telemetry.analysis import AnalysisError, _parse_model_json
+
+    reply = '```json\n{"a": 1}\n```\n\nWait, revising {not json}.\n\n```json\n{"a": 2, "b": "x{y}"}\n```\nDone.'
+    assert _parse_model_json(reply) == {"a": 2, "b": "x{y}"}
+    with pytest.raises(AnalysisError):
+        _parse_model_json("no json here")

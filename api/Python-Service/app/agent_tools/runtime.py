@@ -233,6 +233,12 @@ def _chat_model(temperature: float | None, top_p: float | None, model: Any) -> t
         kwargs["temperature"] = temperature
     if top_p is not None:
         kwargs["top_p"] = top_p
+    try:
+        from guardrails.prompt_log import langchain_handler
+
+        kwargs["callbacks"] = [langchain_handler()]
+    except Exception:  # noqa: BLE001 — logging must never stop an agent run
+        pass
     return ChatOpenAI(**kwargs), model_name
 
 

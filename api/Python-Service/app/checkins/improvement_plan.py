@@ -151,11 +151,20 @@ def _remote_model_call(prompt: str, **kwargs: Any) -> tuple[str, str, str]:
     model = settings.llm_remote_model or settings.ollama_llm_model
     messages = ([{"role": "system", "content": kwargs["system"]}] if kwargs.get("system") else []) + [
         {"role": "user", "content": prompt}]
-    stream = llm._get_remote_client().chat.completions.create(
-        model=model, messages=messages, max_tokens=kwargs.get("max_tokens", 2048), temperature=kwargs.get("temperature"),
-        top_p=kwargs.get("top_p"), timeout=kwargs.get("timeout"), stream=True)
-    parts = [choice.delta.content for chunk in stream for choice in (chunk.choices or []) if choice.delta.content]
+    import time
+
+    started = time.monotonic()
+    client = llm._get_remote_client()
+    try:
+        stream = client.chat.completions.create(
+            model=model, messages=messages, max_tokens=kwargs.get("max_tokens", 2048), temperature=kwargs.get("temperature"),
+            top_p=kwargs.get("top_p"), timeout=kwargs.get("timeout"), stream=True)
+        parts = [choice.delta.content for chunk in stream for choice in (chunk.choices or []) if choice.delta.content]
+    except Exception as exc:
+        llm._log_call(model, client, messages, error=exc, started=started, stream=True)
+        raise
     content = "".join(parts)
+    llm._log_call(model, client, messages, response=content, started=started, stream=True)
     if not content:
         raise RuntimeError("The configured remote model returned an empty completion.")
     return content, model, "remote"

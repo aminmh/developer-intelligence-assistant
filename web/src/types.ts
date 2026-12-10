@@ -545,6 +545,7 @@ export interface DeveloperLogEvent {
   details: {
     query?: string;
     prompt?: string;
+    response?: string;
     message?: string;
     thread?: string;
     stackTrace?: string;
