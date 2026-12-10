@@ -538,9 +538,16 @@ const copyPlan = async (plan: AiPlan) => {
   try { await navigator.clipboard.writeText(planMarkdown(plan)); planCopied.value = true; setTimeout(() => { planCopied.value = false; }, 1800); }
   catch { aiError.value = 'Clipboard access is unavailable. Select the plan text and copy it manually.'; }
 };
+// The agent's tools only read the project, so these prompts ask for a reviewed diff, never a write.
+const fixRequest = (what: string, finding: { rule: string; file: string; line: number; message: string }, suggestion: string) =>
+  `Prepare ${what} for \`${finding.file}\` near line ${finding.line} (rule ${finding.rule}: ${finding.message}).\n\n`
+  + 'How to answer:\n'
+  + `- Read \`${finding.file}\` yourself with the code tools (in consecutive windows if it is long) and read any file you need to move code into or update callers. Do not ask me to paste code; the suggestion below was written from a short excerpt, so check it against the real file.\n`
+  + '- Reply with the change as one unified diff per file in a ```diff block, plus a two-line summary. You cannot write files, so I will apply the diff myself.\n'
+  + '- Do not ask for confirmation first; if something is genuinely ambiguous, state the assumption you made and go on.\n\n'
+  + suggestion;
 const askAgentToApplyAiFix = (finding: ReportFinding, fix: AiFix) => {
-  emit('askAgent', `Apply this suggested fix in ${finding.file}:${finding.line} (rule ${finding.rule}: ${finding.message}). `
-    + `Show me the change as a preview before writing it.\n\n${fix.fix}\n\n${fix.patch ? `\`\`\`diff\n${fix.patch}\n\`\`\`` : ''}`);
+  emit('askAgent', fixRequest('the suggested fix', finding, `Suggested fix:\n${fix.fix}\n\n${fix.patch ? `\`\`\`diff\n${fix.patch}\n\`\`\`` : ''}`));
 };
 const jumpToEvidence = (evidenceId: string) => { reportSection.value = 'findings'; findingFilter.value = 'all'; void nextTick(() => document.getElementById(evidenceId)?.scrollIntoView({ block: 'center' })); };
 
@@ -1010,10 +1017,9 @@ const severityColor = (row: ReportEvidenceRow) => {
   const category = rowCategory(row);
   return category in categoryMeta ? categoryMeta[category as CategoryId].color : '#8591a8';
 };
-// Semgrep's autofix is a suggestion; the agent's refactor preview shows the change before anything is written.
+// Semgrep's autofix is a suggestion; the agent checks it against the real file and returns a diff to review.
 const askAgentToApplyFix = (finding: { rule: string; file: string; line: number; message: string; fix_diff?: string }) => {
-  emit('askAgent', `Apply this Semgrep autofix in ${finding.file}:${finding.line} (rule ${finding.rule}: ${finding.message}). `
-    + `Show me the change as a preview before writing it.\n\n\`\`\`diff\n${finding.fix_diff || ''}\n\`\`\``);
+  emit('askAgent', fixRequest('the Semgrep autofix', finding, `Semgrep's autofix:\n\`\`\`diff\n${finding.fix_diff || ''}\n\`\`\``));
 };
 const severityTone = (severity?: string) => {
   const value = (severity || '').toLowerCase();
