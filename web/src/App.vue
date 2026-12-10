@@ -877,8 +877,14 @@ const cancelGateSend = () => {
 };
 
 // Another view (for example a Code quality fix) hands the agent a task: open Chat and send it.
+// It always starts a new chat: an earlier conversation must not leak into the task. The old chat stays in the history.
 const askAgentFromView = async (prompt: string) => {
   activeTab.value = 'chat';
+  if (loading.value) {
+    triggerToast('Wait for the current answer to finish, then ask again.');
+    return;
+  }
+  await newConversation();
   await nextTick();
   await sendMessage(prompt);
 };
