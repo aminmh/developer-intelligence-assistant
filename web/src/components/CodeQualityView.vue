@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import {
   AlertCircle, Copy, Flag, ArrowDownRight, ArrowRight, ArrowUpRight, Boxes, Bug, Calendar, ChevronDown, ChevronsUpDown, CircleCheck, Code, Cpu,
-  Eye, Files, FileSearch, FlaskConical, Gauge, GitBranch, GitCommitHorizontal, GitCompareArrows, Library, LifeBuoy, ListChecks,
+  Download, Eye, Files, FileSearch, FlaskConical, Gauge, GitBranch, GitCommitHorizontal, GitCompareArrows, Library, LifeBuoy, ListChecks,
   LoaderCircle, Play, Plug, Radar, RefreshCw, Save, SearchCode, ShieldAlert, SlidersHorizontal, Sparkles, Trash2, TriangleAlert,
   Waypoints, Wrench, X, Zap, Workflow, BookOpen, Languages, Accessibility, ShieldCheck, Rocket,
 } from 'lucide-vue-next';
@@ -22,6 +22,7 @@ import { useUrlTab } from '../composables/useUrlTab';
 import { useProjectScope } from '../composables/useProjectScope';
 import type { UploadedFile } from '../types';
 import { openLegacyGateLink } from '../utils/releaseGate';
+import { captureHtml, documentHtml, downloadHtml } from '../utils/exportRenderedHtml';
 import { commitSubject } from '../utils/chatRevisions';
 import { assessmentRevisions, isWorkingTreeRevision, revisionKey, type ProjectRevision } from '../code-quality/projectRevisions';
 
@@ -885,6 +886,79 @@ const revisionLabel = (project: ProjectRevision) => {
   return `${project.project_id} · ${identity}${isWorkingTreeRevision(project) ? ' · working tree (can’t assess uncommitted edits)' : ''}`;
 };
 
+const reportEl = ref<HTMLElement | null>(null);
+const exportReportHtml = async () => {
+  const report = currentReport.value;
+  const root = reportEl.value;
+  if (!report || !root) return;
+  // Save every finding and every report section; the saved file has its own tabs and filter chips.
+  // What was open on screen comes back afterwards.
+  const shownFilter = findingFilter.value;
+  const shownSection = reportSection.value;
+  const sections: ReportSection[] = ['diagnostics', 'plan', 'findings'];
+  const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+  const name = ['code-quality', slug(report.project_id), slug(report.commit_sha?.slice(0, 12) || report.revision_id), report.created_at.slice(0, 10)].filter(Boolean).join('-');
+  const wrap = (kind: 'panel' | 'nav', id: ReportSection, html: string) =>
+    `<div data-export-${kind}="${id}" style="display:${id === shownSection ? 'block' : 'none'}">${html}</div>`;
+  try {
+    findingFilter.value = 'all';
+    const parts: string[] = [];
+    const navs: string[] = [];
+    const panels: string[] = [];
+    let panelSlot = -1;
+    for (const section of sections) {
+      reportSection.value = section;
+      await nextTick();
+      const children = Array.from(root.children);
+      children.forEach((child, index) => {
+        if (child.matches('[role="tabpanel"]')) {
+          panelSlot = index;
+          panels.push(wrap('panel', section, captureHtml([child])));
+        } else if (child.matches('nav[role="tablist"]')) {
+          navs.push(wrap('nav', section, captureHtml([child])));
+        } else if (section === sections[0]) {
+          parts[index] = captureHtml([child]);
+        }
+      });
+    }
+    // Tell each tab which section it opens, then lay out: everything before the tabs, the tab rows, the panels, the rest.
+    const tabbed = navs.map((html, i) => {
+      let n = 0;
+      return html.replace(/<button /g, () => `<button data-export-tab="${sections[n++] ?? sections[i]}" `);
+    });
+    const children = Array.from(root.children);
+    const navIndex = children.findIndex((child) => child.matches('nav[role="tablist"]'));
+    const body = children.map((_, index) => {
+      if (index === navIndex) return tabbed.join('\n');
+      if (index === panelSlot) return panels.join('\n');
+      return parts[index] ?? '';
+    }).join('\n');
+    downloadHtml(documentHtml(body, {
+      title: `Code quality assessment · ${report.project_id}`,
+      subtitle: `Code quality assessment · ${report.project_id} · exported ${new Date().toLocaleString()}`,
+      theme: root.firstElementChild ?? root,
+    }), `${name}.html`);
+  } finally {
+    reportSection.value = shownSection;
+    findingFilter.value = shownFilter;
+  }
+};
+
+const exportingReportId = ref('');
+// Opens the chosen report, lets its entrance animation finish so the colours are final, then saves it.
+const exportHistoryReport = async (reportId: string) => {
+  if (exportingReportId.value) return;
+  exportingReportId.value = reportId;
+  try {
+    if (selectedReportId.value !== reportId || !currentReport.value) await chooseReport(reportId);
+    if (currentReport.value?.report_id !== reportId) return;
+    await nextTick();
+    await exportReportHtml();
+  } finally {
+    exportingReportId.value = '';
+  }
+};
+
 const indexState = computed<'checking' | 'ready' | 'blocked' | 'loading'>(() => {
   if (loadingProjects.value) return 'loading';
   if (checkingIndex.value) return 'checking';
@@ -987,6 +1061,9 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
         <div class="cq-bar-actions">
           <button v-if="selectedProject?.revision_id" type="button" class="cq-btn cq-btn-sm" data-variant="danger" :disabled="assessing || deletingRevision" @click="revisionDeleteTarget = selectedProject; revisionDeleteError = ''">
             <Trash2 aria-hidden="true" />Remove revision
+          </button>
+          <button v-if="currentReport" type="button" class="cq-btn cq-btn-sm" title="Save this report as an HTML file that looks like the screen" @click="exportReportHtml">
+            <Download aria-hidden="true" />Export HTML
           </button>
           <button type="button" class="cq-btn cq-btn-lg" data-variant="primary" :disabled="!canAssess" @click="startAssessment">
             <LoaderCircle v-if="assessing" class="cq-spin" aria-hidden="true" /><Play v-else aria-hidden="true" />
@@ -1093,7 +1170,7 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
           </div>
 
           <!-- Report -->
-          <template v-if="currentReport">
+          <div v-if="currentReport" ref="reportEl" style="display: contents">
             <section class="cq-card cq-hero" aria-labelledby="cq-report-title">
               <div class="cq-ring" :aria-label="currentReport.overall_score == null ? 'Overall score unavailable' : `Overall score ${currentReport.overall_score} out of 100`" role="img">
                 <svg viewBox="0 0 120 120" aria-hidden="true">
@@ -1290,14 +1367,14 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
                 <h3 id="cq-findings-title" class="cq-sec-title"><Bug aria-hidden="true" />Findings and evidence</h3>
                 <span class="cq-tag">{{ reportEvidenceRows.length }}</span>
                 <div v-if="findingFilters.length > 2" class="cq-filters cq-push" role="group" aria-label="Filter findings">
-                  <button v-for="item in findingFilters" :key="item.id" type="button" class="cq-fchip" :aria-pressed="findingFilter === item.id" @click="findingFilter = item.id">{{ item.label }} <span>{{ item.count }}</span></button>
+                  <button v-for="item in findingFilters" :key="item.id" type="button" class="cq-fchip" :data-export-filter="item.id" :aria-pressed="findingFilter === item.id" @click="findingFilter = item.id">{{ item.label }} <span>{{ item.count }}</span></button>
                 </div>
               </div>
               <p v-if="reportEvidenceRows.length" class="cq-hint">Each finding appears once with its source evidence and any available trace.</p>
               <p v-if="cleanCodeReviewWithoutFinding" class="cq-note">The AI reviewed revision-matched Clean Code excerpts but didn't substantiate a specific Clean Code problem. The excerpts are review context, not findings.</p>
               <p v-if="!reportEvidenceRows.length" class="cq-note">No findings or source-level evidence were emitted. This doesn't establish that the code has no issues.</p>
 
-              <article v-for="(row, evidenceIndex) in visibleEvidenceRows" :id="row.evidenceId" :key="row.evidenceId" class="cq-finding" :style="{ '--s': severityColor(row) }">
+              <article v-for="(row, evidenceIndex) in visibleEvidenceRows" :id="row.evidenceId" :key="row.evidenceId" :data-export-tags="rowIsAi(row) ? `ai ${rowCategory(row)}` : rowCategory(row)" class="cq-finding" :style="{ '--s': severityColor(row) }">
                 <span class="cq-finding-bar" aria-hidden="true"></span>
                 <div class="min-w-0">
                   <div class="cq-finding-top">
@@ -1390,7 +1467,7 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
                 </article>
               </div>
             </section>
-          </template>
+          </div>
 
           <div v-else-if="loadingReport" class="cq-card cq-inline" role="status"><LoaderCircle class="cq-spin" aria-hidden="true" />Loading report…</div>
           <div v-else-if="!loadingHistory && !history.length" class="cq-empty">
@@ -1423,6 +1500,9 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
                     <span>{{ report.commit_sha?.slice(0, 12) || report.revision_id }} · {{ report.coverage }} files</span>
                     <span>{{ formatTokenUsage(report.token_usage, report.provider) }}</span>
                   </span>
+                </button>
+                <button type="button" class="cq-hist-del cq-hist-export" :aria-label="`Export assessment from ${formatDate(report.created_at)} as HTML`" :title="exportingReportId === report.report_id ? 'Preparing export' : 'Export as HTML'" :disabled="!!exportingReportId" @click="exportHistoryReport(report.report_id)">
+                  <LoaderCircle v-if="exportingReportId === report.report_id" class="cq-spin" aria-hidden="true" /><Download v-else aria-hidden="true" />
                 </button>
                 <button type="button" class="cq-hist-del" :aria-label="`Delete assessment from ${formatDate(report.created_at)}`" :title="deletingReportId === report.report_id ? 'Deleting report' : 'Delete report'" :disabled="!!deletingReportId" @click="deleteTarget = report; deleteReportError = ''">
                   <LoaderCircle v-if="deletingReportId === report.report_id" class="cq-spin" aria-hidden="true" /><Trash2 v-else aria-hidden="true" />
