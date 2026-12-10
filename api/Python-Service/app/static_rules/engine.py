@@ -11,6 +11,7 @@ with a wall-clock kill of its whole process group.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 import difflib
 from hashlib import sha256
 import io
@@ -18,13 +19,13 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
-import resource
 import shutil
-import signal
 import subprocess
 import tempfile
 from typing import Any, Callable, Protocol
 import zipfile
+
+from producers.runner import Limits, RunnerError, clean_env, run_to_file
 
 SEMGREP_VERSION = "1.181.0"
 TIMEOUT_SECONDS = 90
@@ -58,23 +59,20 @@ class RuleEngine(Protocol):
     def test(self, rules_yaml: str, test_files: dict[str, str]) -> dict[str, Any]: ...
 
 
-def _limits(open_files: int = 64) -> None:
-    resource.setrlimit(resource.RLIMIT_CPU, (45, 45))
-    # Semgrep needs more than 1.5 GB of virtual address space; the container memory limit
-    # still caps resident usage.
-    resource.setrlimit(resource.RLIMIT_AS, (4_000_000_000, 4_000_000_000))
-    resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_OUTPUT_BYTES, MAX_OUTPUT_BYTES))
-    resource.setrlimit(resource.RLIMIT_NOFILE, (open_files, open_files))
-
-
-def _test_limits() -> None:
-    # ``semgrep --test`` opens one handle per fixture and expectation file.
-    _limits(open_files=256)
+# CPU, memory, file-size and open-file limits for every Semgrep run, applied by the shared
+# native-process runner (@api/Python-Service/app/producers/runner.py). Semgrep needs more than
+# 1.5 GB of virtual address space; the container memory limit still caps resident usage.
+SCAN_LIMITS = Limits(timeout_seconds=TIMEOUT_SECONDS, output_bytes=MAX_OUTPUT_BYTES, cpu_seconds=45,
+                     memory_bytes=4_000_000_000, open_files=64)
+# ``semgrep --test`` opens one handle per fixture and expectation file.
+TEST_LIMITS = replace(SCAN_LIMITS, open_files=256)
+_limits = SCAN_LIMITS.preexec()
 
 
 def _env(home: Path) -> dict[str, str]:
-    return {**os.environ, "SEMGREP_SEND_METRICS": "off", "SEMGREP_ENABLE_VERSION_CHECK": "0",
-            "SEMGREP_APP_TOKEN": "", "HOME": str(home)}
+    """A from-scratch environment: nothing from the host but PATH, plus Semgrep's offline switches."""
+    return clean_env(home, {"SEMGREP_SEND_METRICS": "off", "SEMGREP_ENABLE_VERSION_CHECK": "0",
+                            "SEMGREP_APP_TOKEN": ""})
 
 
 def _base_command(executable: str) -> list[str]:
@@ -103,24 +101,13 @@ def materialize(archive_data: bytes, source_files: list[str], target: Path) -> N
 
 
 def _run(command: list[str], cwd: Path, home: Path, output_file: Path, timeout: int = TIMEOUT_SECONDS,
-         limits=None) -> int:
+         limits: Limits | None = None) -> int:
     try:
-        with output_file.open("wb") as output:
-            process = subprocess.Popen(
-                command, cwd=cwd, env=_env(home), stdin=subprocess.DEVNULL, stdout=output,
-                stderr=subprocess.DEVNULL, start_new_session=(os.name == "posix"),
-                preexec_fn=(limits or _limits) if os.name == "posix" else None,
-            )
-            try:
-                return process.wait(timeout=timeout)
-            except subprocess.TimeoutExpired as exc:
-                if os.name == "posix":
-                    os.killpg(process.pid, signal.SIGKILL)
-                else:
-                    process.kill()
-                process.wait()
-                raise EngineUnavailable(f"Semgrep exceeded its {timeout} second time limit.") from exc
-    except OSError as exc:
+        return run_to_file(command, cwd=cwd, env=_env(home), stdout_path=output_file,
+                           limits=replace(limits or SCAN_LIMITS, timeout_seconds=timeout))
+    except RunnerError as exc:
+        if exc.kind == "timeout":
+            raise EngineUnavailable(f"Semgrep exceeded its {timeout} second time limit.") from exc
         raise EngineUnavailable("Semgrep could not start the configured offline scan.") from exc
 
 
@@ -449,7 +436,7 @@ class SemgrepCE:
                     (suite / target).write_text(content, encoding="utf-8")
                 output_file = root / "out.json"
                 command = [executable, "scan", "--metrics=off", "--quiet", "--test", "--json", str(suite)]
-                return_code = _run(command, root, root, output_file, timeout=60, limits=_test_limits)
+                return_code = _run(command, root, root, output_file, timeout=60, limits=TEST_LIMITS)
                 payload = _read_json(output_file)
         except OSError as exc:
             raise EngineUnavailable("Semgrep could not prepare the rule tests.") from exc

@@ -268,6 +268,8 @@ See the [Code Quality guide](docs/code-quality-overview.md) for setup, results, 
 - **Suggest fix:** ask the AI for a proposed fix for one finding. Nothing is applied for you.
 - **Make plan:** the AI orders the whole report's findings into an improvement plan, leaving out false positives. A plan made before a later mark says so and can be remade.
 - **Report tabs:** *Coverage and diagnostics*, *Improvement plan* and *Findings and evidence*.
+- **Which parser fed each category:** a report lists, per language and category, the producer that read the source (for PHP, the bundled PHP CLI on nikic/php-parser), its version and tier (*semantic* when it resolves names across files, *syntax* when it sees one file), and where it ran. **Compare** marks a category's delta *non-equivalent* when its producers or tiers differ, and says what differs; running on the analyzer worker instead of the API never counts as a difference.
+- **Sandboxed parsers:** the PHP CLI, Semgrep and other native tools run with an environment built from scratch (no host variables, an empty home folder), and with time, memory and output limits that kill the whole process group.
 
 ### Release gate
 
@@ -297,7 +299,7 @@ Writing a plan needs a remote model and the project's permission to send its dat
 ### Analyzer worker and remote SonarQube
 
 Optional SonarQube analysis runs in an isolated remote worker over mutual TLS with explicit project
-consent; SonarQube source upload requires separate consent. There is no local worker. See the [analyzer and Git source guide](docs/analyzer-worker-and-git-source.md)
+consent; SonarQube source upload requires separate consent. There is no local worker. The worker also lists the language parsers it offers with their exact versions (`producers` in `/v1/capabilities`); the API uses a worker's parser only when its version matches the API's, so results never depend on whether a worker is configured. See the [analyzer and Git source guide](docs/analyzer-worker-and-git-source.md)
 for certificates, deployment, Git synchronization, and webhook setup.
 
 ### Configurable settings

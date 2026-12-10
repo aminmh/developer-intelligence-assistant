@@ -22,10 +22,11 @@ from __future__ import annotations
 
 import json
 import logging
-import subprocess
 from typing import Any
 
+from infra.php_cli import MEMORY_BYTES, OUTPUT_BYTES
 from infra.php_tools import php_bin
+from producers.runner import Limits, RunnerError, run_native
 
 logger = logging.getLogger(__name__)
 
@@ -46,27 +47,24 @@ def run_inspect(kind: str, *args: str, timeout: int = INSPECT_TIMEOUT_S) -> Any:
     exporter itself. Raises InspectError on non-zero exit or unparseable JSON.
     """
     cmd = [php_bin(INSPECT_BIN), kind, *args]
+    # The shared native-process sandbox (@.archcore/code-quality/language-fact-producers.spec.md, rule 10).
+    limits = Limits(timeout_seconds=timeout, output_bytes=OUTPUT_BYTES, memory_bytes=MEMORY_BYTES)
     try:
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,  # non-zero handled explicitly below
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise InspectError(f"project-inspect {kind} timed out after {timeout}s") from exc
-    except OSError as exc:
-        raise InspectError(f"project-inspect {kind} could not start: {exc}") from exc
+        proc = run_native(cmd, limits=limits)
+    except RunnerError as exc:
+        if exc.kind == "timeout":
+            raise InspectError(f"project-inspect {kind} timed out after {timeout}s") from exc
+        raise InspectError(f"project-inspect {kind} could not run: {exc}") from exc
+    stdout_text = proc.stdout.decode("utf-8", errors="replace")
 
     if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()
+        detail = (proc.stderr.decode("utf-8", errors="replace") or stdout_text).strip()
         raise InspectError(
             f"project-inspect {kind} exited {proc.returncode}"
             + (f": {detail[:500]}" if detail else "")
         )
 
-    stdout = (proc.stdout or "").strip()
+    stdout = stdout_text.strip()
     if not stdout:
         # Exporters that legitimately find nothing emit [] — tolerate empty.
         return []

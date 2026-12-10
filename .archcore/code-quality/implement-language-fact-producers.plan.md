@@ -1,0 +1,167 @@
+---
+title: "Implement Language Fact Producers"
+status: draft
+tags:
+  - "api"
+  - "code-quality"
+  - "analyzer-worker"
+  - "frontend"
+---
+
+## Declared Delta
+
+- Creates: a producer contract and validator, a shared native-process runner, `typescript` and `python` language plugins, the `ts-facts` Node package (TypeScript compiler API, Vue SFC script extraction, ESLint runner), plugin records for design vocabulary, reachability models and toolchain data, and per-language producer provenance in reports.
+- Modifies: indexing (every language with a producer, not only the primary one), the PHP facts export (`php-facts-4`), the design metrics stage and rubric (`clean-code-rubric-3`), flow tracing (`php-call-reachability-3` becomes a language-neutral tracer), frontend checks, the analyzer worker's capabilities, the API image (pinned Node), and the comparison view.
+- Retires: the Laravel regex route parser, regex sources and sinks in `flow_tracing.py`, regex parsing of PHP in Laravel `models.py`, `schema.py`, `wiring.py`, `behaviors.py` and `errors.py`, PHP vocabulary in the rubric, frontend rules with an ESLint equivalent, toolchain tables inside category checks, and the primary-language-only indexing branch.
+- Decision: @.archcore/code-quality/parse-in-the-language-runtime-decide-in-python.adr.md (accepted 2026-12-10).
+- Clarifications Q1–Q4 answered 2026-12-10; no phase is blocked.
+
+## Goal
+
+Implement @.archcore/code-quality/language-fact-producers.spec.md. Each language's source is read by its own parser or compiler (or Tree-sitter for the syntax tier). Python keeps orchestration, normalization, retrieval, model requests, scoring and reports. Architecture and design, reachability traces and frontend rules then work per language without regex parsing, and reports show which producers fed each category.
+
+## Requirement Ready Check
+
+- Approved source: the ADR and spec, accepted 2026-12-10.
+- Goals and scope: defined by the spec's Purpose & Scope.
+- Acceptance evidence: listed below, measured on the fixtures already used for Code Quality (pizza-builder `1670d9e`, skiplanner `09c17755`) plus one TypeScript and one Python fixture.
+- Open blockers: none. Q1–Q4 are answered under Clarifications.
+- Decision: Phases 0–2 and 4 are being implemented first, as stacked PRs, one per phase.
+
+## Architecture
+
+The language plugin is the unit of extension. It registers producers (identity, suffixes, schemas, metric profile, limits) and provides records through capabilities: `language_facts`, `code_metrics`, `design_vocabulary`, `reachability_model` and `toolchain` (new), next to the existing `test_conventions`, `config_risks`, `installed_packages` and `taint_model`. Framework plugins provide the framework parts of the same records.
+
+`native-process` producers (PHP CLI, `ts-facts`) run through one runner generalized from the Semgrep sandbox in @api/Python-Service/app/static_rules/engine.py. The runner works locally in the API image and on the remote worker. The worker advertises producer names and versions in `/v1/capabilities`. The API prefers the worker on an exact version match and otherwise runs locally, so output never depends on the worker.
+
+The indexer calls every registered chunk producer whose language has inventoried files, keeps one producer per file by tier and kind, and stamps producer provenance on chunks and edges. The metrics stage, tracer and checks consume normalized chunks and records only.
+
+## Tasks
+
+### Phase 0 — Contract, runner and provenance
+
+1. Add capabilities `language_facts`, `code_metrics`, `design_vocabulary`, `reachability_model` and `toolchain`, and their record types. — @api/Python-Service/app/agent/core/capability.py, @api/Python-Service/app/agent/core/records.py
+2. Add producer registration to the language plugin interface (identity, suffixes, schemas, metric profile, metric fields, limits). — @api/Python-Service/app/agent/interfaces/language.py
+3. Add the output validator: schema id, size, inventoried paths, line ranges, canonical ordering, whole-output rejection (spec rules 6–9). — `api/Python-Service/app/producers/contract.py` (new)
+4. Generalize the Semgrep sandbox into a shared native-process runner (fixed arguments, app-owned root, empty HOME and XDG, rlimits, process-group kill, output cap) and move `PhpCli.run` onto it. — `api/Python-Service/app/producers/runner.py` (new), @api/Python-Service/app/static_rules/engine.py, @api/Python-Service/app/infra/php_cli.py
+5. Advertise producers with versions in the worker's capabilities, and choose worker or local per producer on exact version match (spec rules 14–15; failure rule 4). — @api/analyzer-worker/worker.py, @api/Python-Service/app/code_quality/remote_worker.py
+6. Persist per-language, per-category producer provenance and rules unavailable for missing fields. Mark comparison deltas non-equivalent when producer sets or tiers differ (spec rules 39–41). — @api/Python-Service/app/code_quality/service.py, @web/src/components/CodeQualityView.vue
+7. Add the guard test: list the modules under `app/code_quality/` and `app/agent/plugins/` allowed to use `re` on text evidence, each with its reason, and fail on any other use. It starts with today's regex modules marked `retiring` and a task reference, and each phase removes its entries. — `api/Python-Service/app/tests/test_no_source_regex.py` (new)
+
+### Phase 1 — Multi-language indexing
+
+8. Replace the primary-language branch with one pass that runs every registered chunk producer with inventoried files. Choose one producer per file by tier and kind, and merge symbol exports. — @api/Python-Service/app/index/indexing_service.py, @api/Python-Service/app/projects/lang_index.py
+9. Stamp `language`, `producer`, `producer_version` and `tier` on chunk payloads and edge origins. Report files chunked, failed and unsupported per language in index status. — @api/Python-Service/app/index/llamaindex_layer.py, @api/Python-Service/app/index/job_status.py
+10. Register the existing producers in language plugins: PHP CLI (php), `python-ast` (python), the Tree-sitter producer (go, java, csharp, ruby, rust) and `js_ts_index` (javascript, typescript; syntax tier until Phase 3). — @api/Python-Service/app/agent/plugins/languages/
+
+### Phase 2 — PHP onto facts only
+
+11. Extend the facts export with call sites (callee name, receiver kind or type, static class, literal arguments), property types and the facts the Laravel `models`, `schema`, `wiring`, `behaviors` and `errors` modules need; bump to `php-facts-4`. — @api/Python-Service/php/src/Inspection/FactsExporter.php, @api/Python-Service/app/infra/php_cli.py
+12. Move Laravel structural analysis onto `routes_from_facts` and delete the regex route parser. — @api/Python-Service/app/agent/plugins/frameworks/laravel/plugin.py, @api/Python-Service/app/agent/plugins/frameworks/laravel/routes.py
+13. Move Laravel `models.py`, `schema.py`, `wiring.py`, `behaviors.py` and `errors.py` onto `php-facts-4`. `config.py` stays if it reads only configuration files as data. — @api/Python-Service/app/agent/plugins/frameworks/laravel/
+14. Move rubric vocabulary into `design_vocabulary` records: PHP built-ins (`pdo`, `mysqli`, `redis`, unsupported-operation exceptions) and common packages (`aws\`, `guzzlehttp\`, `stripe\`, `predis\`) in the PHP plugin; `illuminate\database\` in Laravel; `doctrine\dbal\` and `symfony\component\httpclient\` in Symfony. Publish metric profile `php-1` and rubric `clean-code-rubric-3`. — @api/Python-Service/app/code_quality/design_metrics.py, @api/Python-Service/app/code_quality/rubrics/
+15. Replace `_SOURCE` and `_SINK` with `reachability_model` records: superglobals, `php://input` and dangerous built-ins in the PHP plugin; request readers and raw-SQL sinks in the Laravel and Symfony plugins. Make the tracer language-neutral (`call-reachability-4`). — @api/Python-Service/app/code_quality/flow_tracing.py, @api/Python-Service/app/agent/plugins/languages/php/, @api/Python-Service/app/agent/plugins/frameworks/laravel/, @api/Python-Service/app/agent/plugins/frameworks/symfony/
+16. Move `declare(strict_types=1)` coverage into the PHP language plugin as a language check emitting the same finding. — @api/Python-Service/app/code_quality/php_strict_types.py, @api/Python-Service/app/agent/plugins/languages/php/plugin.py
+17. Acceptance for this phase: on pizza-builder and skiplanner, route tables, route authorization summaries, design metric scores and trace counts match the pre-change reports, or each difference is explained as a fixed false result.
+
+### Phase 3 — `ts-facts` Node producer
+
+18. Create the `ts-facts` package with a lock file: `typescript` and `@vue/compiler-sfc`, installed with `npm ci --ignore-scripts`. Record every package and licence. — `api/Python-Service/node/ts-facts/` (new), @api/THIRD_PARTY_NOTICES.md
+19. Install the worker's pinned, checksum-verified Node 24.22.1 and `ts-facts` in the API image; install `ts-facts` in the worker image. — @api/Python-Service/Dockerfile, @api/analyzer-worker/Dockerfile
+20. Build one program from the inventoried JS/TS files and Vue script blocks, with allowlisted compiler options (spec rule 12), no `node_modules` resolution, and `.vue` line mapping. Emit chunks in the shape `js_ts_index` emits, `code-metrics-1` with profile `typescript-1`, facts, and call edges with origin `ts-facts`. — `api/Python-Service/node/ts-facts/src/`
+21. Run Node under its permission model where supported (spec rule 13). — `api/Python-Service/app/producers/runner.py`
+22. Add the `typescript` language plugin registering `ts-facts` (semantic tier). Keep `js_ts_index` as the producer for templates and the frontend UI map, and as the syntax-tier fallback. — `api/Python-Service/app/agent/plugins/languages/typescript/` (new), @api/Python-Service/app/projects/js_ts_index.py
+23. Insert `ts-facts` into edge preference after `scip` and `lsp`. — @api/Python-Service/app/agent_tools/navigation.py, @api/Python-Service/app/code_quality/flow_tracing.py
+24. Add `design_vocabulary` for TypeScript (for example Node `fs`, `child_process`, common HTTP and database clients). Add `reachability_model` records in the frontend plugin for browser inputs and DOM or `eval` sinks, where the facts support them.
+
+### Phase 4 — Python metrics
+
+25. Emit `code-metrics-1` with profile `python-1` (syntax tier) from the `ast` producer. `concrete_dependencies` and `unsupported_overrides` stay unsupplied unless SCIP edges resolve them. — @api/Python-Service/app/projects/lang_index.py
+26. Add the `python` language plugin with its producer, vocabulary and toolchain records (pip, Poetry, uv, pytest, Ruff). — `api/Python-Service/app/agent/plugins/languages/python/` (new)
+
+### Phase 5 — Frontend rules in ESLint
+
+27. Map each rule in `frontend_checks.py` to a bundled ESLint rule (for example `eslint-plugin-jsx-a11y`, `eslint-plugin-vuejs-accessibility`, `@angular-eslint/template`) or mark it in-house. Check each plugin's licence under spec rule 37.
+28. Add the ESLint runner to `ts-facts`: app-owned flat configuration, no configuration lookup, no inline configuration, app-side disable-comment detection counted as suppressed. Add the category and severity mapping table. — `api/Python-Service/node/ts-facts/src/eslint/`, @api/Python-Service/app/code_quality/frontend_checks.py
+29. Remove migrated rules from `frontend_checks.py`; keep the rest under the guard test until replaced.
+
+### Phase 6 — Syntax metrics for Tree-sitter languages (Go first)
+
+30. Extend the `_Lang` records with decision-point, nesting and type-check node types, and emit the `code-metrics-1` syntax fields with one metric profile per language. — @api/Python-Service/app/projects/ts_index.py
+
+### Phase 7 — Toolchain data and documentation
+
+31. Move Composer, npm, Make, test-runner and quality-tool tables into `toolchain` records of the PHP, TypeScript and Python plugins. — @api/Python-Service/app/code_quality/process_checks.py, @api/Python-Service/app/code_quality/documentation_checks.py, @api/Python-Service/app/code_quality/testing_checks.py
+32. Amend the deterministic Clean Code, codebase quality, semantic flow tracing and remote worker specs as listed in the new spec's Purpose & Scope. Update @README.md as the repository rule requires.
+
+## Acceptance Criteria
+
+- A Laravel and Vue revision indexes both PHP and TypeScript, each with producer provenance. Index status reports per-language coverage.
+- No module under `app/code_quality/` or `app/agent/plugins/` applies regular expressions to source text, and the guard test enforces it.
+- Architecture and design produces a design metric score for PHP, TypeScript and Python units. Rules that need missing fields are reported unavailable per language.
+- Rubric `clean-code-rubric-3` names no language or framework vocabulary. The vocabulary comes from plugins.
+- Flow tracing reads sources and sinks only from plugin models, and reports a missing model as unavailable.
+- Assessing the same revision with and without a remote worker gives identical producer output and scores.
+- Reports list producers per language and category. Comparing reports with different producer sets marks those categories non-equivalent.
+- Pre-change reports stay readable.
+
+## Verification
+
+- API: producer validator (bad schema, path outside inventory, line out of range, oversize output) rejects the whole output; determinism test runs each producer twice and compares canonical output.
+- Isolation: run each `native-process` producer against fixtures with a planted autoloader, a `node_modules` package, a tsconfig `plugins` entry and a postinstall script, and assert none executes.
+- Worker parity: one fixture assessed via worker and locally gives byte-identical producer output and identical scores.
+- Indexing: a mixed PHP, TypeScript and Python fixture indexes all three, with one producer per file.
+- Regression: pizza-builder and skiplanner reports before and after Phase 2 (task 17).
+- Metrics: hand-computed `code-metrics-1` values for small fixtures in each metric profile.
+- ESLint: each migrated rule fires on the in-house rule's existing fixtures. Inline configuration cannot enable a plugin.
+- Web: `npm run lint` and `npm run build` from `web/`.
+
+## Dependencies
+
+- @.archcore/code-quality/parse-in-the-language-runtime-decide-in-python.adr.md
+- @.archcore/code-quality/language-fact-producers.spec.md
+- @.archcore/code-quality/framework-knowledge-lives-in-plugins-over-language-facts.adr.md
+- @.archcore/code-quality/deterministic-clean-code-assessment.spec.md
+- @.archcore/code-quality/semantic-flow-tracing.spec.md
+- @.archcore/code-quality/remote-analyzer-worker.spec.md
+- Re-indexing revisions to be assessed with the new producers.
+
+## Risks
+
+- **Image size.** Node and `ts-facts` enlarge the API image. Mitigation: production dependencies only, one pinned Node shared with the worker.
+- **Missing dependencies.** Without `node_modules`, many TypeScript imports stay unresolved and DIP metrics for TS are weaker. The report states this, as Psalm does without `vendor/`.
+- **Score shifts.** Removing regex parsing, adding languages to Architecture and design, and moving rules to ESLint all change scores. Mitigation: provenance-based non-equivalence and the Phase 2 regression check.
+- **Calibration.** Thresholds tuned on PHP may not suit TypeScript or Python. Mitigation: per-profile overrides in the rubric, calibrated on labelled fixtures before relying on them.
+- **Indexing cost.** Multi-language indexing increases indexing time and collection size.
+- **Vue line mapping.** Errors would misplace evidence. Mitigation: fixture tests on `.vue` files with offsets.
+
+## Retirement
+
+- Delete @api/Python-Service/app/agent/plugins/frameworks/laravel/routes.py after task 12.
+- Delete `_SOURCE`, `_SINK` and `_FLOW_TYPES` from `flow_tracing.py` after task 15.
+- Remove the `infrastructure` and `unsupported_exceptions` blocks from the rubric with `clean-code-rubric-3`. Rubric 2 stays for earlier reports.
+- Remove migrated rules from `frontend_checks.py` after task 29.
+- Remove the primary-language branch from `indexing_service.py` after task 8.
+- Remove guard-test `retiring` entries as each task lands. The test ends with text-evidence modules only.
+
+## Clarifications
+
+All answered by the user on 2026-12-10.
+
+- Q1: yes. The API image ships the worker's pinned, checksum-verified Node 24.22.1, so `ts-facts` gives the same results with and without a worker.
+- Q2: migrate frontend rules to ESLint with bundled, redistributable plugins, and remove each in-house rule an ESLint rule replaces.
+- Q3: Go gets syntax metrics first.
+- Q4: read `tsconfig.json` through the spec rule 12 allowlist.
+
+## Discovered While Planning (2026-12-10)
+
+- The "any PHP wins" branch exists in four places: `index/indexing_service.py`, `telemetry/source.py`, `pipelines/orchestrator.py` (`_non_php_index`) and `index/embedding_rebuild.py`. Task 8 covers all four.
+- Python and `js_ts_index` chunks carry no `language` key, so `_payload` labels them `php`. `js_ts_index` returns no `symbol_index`.
+- `PhpCli.run` has no sandbox, and Semgrep's `_env` copies `os.environ`. The task 4 runner builds its environment from scratch.
+- The web comparison compares the whole `coverage` JSON, including `worker_identity`, so worker and local runs are non-equivalent today, against spec rule 15. Task 6 fixes this.
+- More PHP regex parsers than listed: Laravel `config.py` reads `config/*.php` source, the controller scan in `plugin.py`, `frontend.py`, Pest in `languages/php/testing.py`, `php_design.py` keyword counts, and `projects/backend_routes.py`, which imports the regex route parser. Phase 2 covers them.
+- `php-facts-3` gaps for task 11: `worthKeeping()` drops variable-receiver calls; anonymous classes (migrations) are skipped; there are no throw or catch facts, no body-has-code flag and no superglobal or `eval` inputs; and `new X` inside an argument is not linked to its call.
+- Rubric task 14 also needs `symfony\contracts\httpclient\`, `app\infrastructure\` and `app\infra\`.
+- Python chunks lack the shape fields `build_units` needs (`node_type`, `fq_symbol_name`, `parent_symbol`, `method_name`, `visibility`, `loc`). Task 25 adds them.
+- Task 33 (new): retire source-text regexes in `category_context.py`, `service.py` (high-branching) and `localization_checks.py` (`_LOCALE_BLIND`).
+- skiplanner `09c17755` source is not available locally. Task 17 compares it against the recorded baseline numbers unless it is provided.

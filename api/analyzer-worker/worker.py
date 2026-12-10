@@ -262,7 +262,20 @@ async def capabilities() -> dict[str, Any]:
                                "status": "ready" if history_ready else "unavailable",
                                "reason": None if history_ready else "The pinned Betterleaks scanner or Git is not installed.",
                                "version": history_secrets.VERSION, "endpoint": "/v1/history-scan"}
-    return {"schema_version": 1, "analyzers": snapshot}
+    # Additive key (schema_version stays 1): producers this worker runs, at exact versions, so the API
+    # uses the worker only on a version match (@.archcore/code-quality/language-fact-producers.spec.md, rule 14).
+    return {"schema_version": 1, "analyzers": snapshot, "producers": _producer_capabilities()}
+
+
+def _producer_capabilities() -> dict[str, Any]:
+    from pathlib import Path
+
+    from infra.php_cli import PHP_CLI_PRODUCER, PHP_CLI_VERSION, PhpCli
+
+    installed = Path(PhpCli().binary("code-parse")).is_file()
+    return {PHP_CLI_PRODUCER: {"version": PHP_CLI_VERSION, "languages": ["php"],
+                               "status": "ready" if installed else "unavailable",
+                               "reason": None if installed else "The PHP CLI is not installed on this worker."}}
 
 
 def _lsp_capability() -> dict[str, Any]:

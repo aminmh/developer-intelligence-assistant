@@ -148,6 +148,8 @@ COPY Python-Service/app/code_quality/scip_index.py /app/code_quality/scip_index.
 COPY Python-Service/app/code_quality/taint_analysis.py /app/code_quality/taint_analysis.py
 COPY Python-Service/app/code_quality/history_secrets.py /app/code_quality/history_secrets.py
 COPY Python-Service/app/infra/settings.py /app/infra/settings.py
+COPY Python-Service/app/infra/php_cli.py /app/infra/php_cli.py
+COPY Python-Service/app/producers/ /app/producers/
 COPY Python-Service/app/infra/settings_store.py /app/infra/settings_store.py
 COPY Python-Service/app/infra/log_paths.py /app/infra/log_paths.py
 COPY Python-Service/app/infra/exception_logger.py /app/infra/exception_logger.py

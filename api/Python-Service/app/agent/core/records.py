@@ -272,5 +272,86 @@ class DocSourceRecord:
     topics: tuple[tuple[str, str], ...] = ()
 
 
+# -- Language plugin records (@.archcore/code-quality/language-fact-producers.spec.md) ---------------
+
+
+@dataclass(frozen=True)
+class ProducerRecord:
+    """Capability ``language_facts``: one registered producer of a language plugin (spec rule 5).
+
+    ``spec`` is a ``producers.contract.ProducerSpec``; kept as ``Any`` so this module stays free of
+    producer imports.
+    """
+
+    language: str
+    spec: Any
+
+
+@dataclass(frozen=True)
+class MetricProfileRecord:
+    """Capability ``code_metrics``: how one producer maps ``code-metrics-1`` onto a language (rule 26)."""
+
+    language: str
+    profile: str                       # "php-1", "python-1"
+    producer: str
+    unit_kinds: tuple[str, ...]        # declaration kinds that form design units
+    decision_points: tuple[str, ...]   # constructs counted for ``cyclomatic``
+    nesting: tuple[str, ...]           # constructs counted for ``max_nesting``
+    type_checks: tuple[str, ...]       # expressions counted as ``type_checks``
+    fields: tuple[str, ...]            # ``code-metrics-1`` fields the producer supplies
+
+
+@dataclass(frozen=True)
+class DesignVocabularyRecord:
+    """Capability ``design_vocabulary``: one language or framework term the design rules use (rule 29).
+
+    ``kind`` is ``infrastructure_prefix`` (a lower-case namespace or module prefix such as
+    ``illuminate\\database\\``), ``infrastructure_name`` (a lower-case type name such as ``pdo``) or
+    ``unsupported_exception`` (an exception type that signals an unsupported override).
+    """
+
+    language: str
+    kind: str
+    value: str
+    framework: str | None = None
+
+
+@dataclass(frozen=True)
+class ReachabilityModelRecord:
+    """Capability ``reachability_model``: one source or sink for call-reachability traces (rules 32-33).
+
+    ``match`` is a tagged mapping over producer facts, never a regex over source text:
+    ``{"callee_symbol": "Fqn::method"}``; ``{"call": {"name": ..., "static_class": ...}}`` (or
+    ``receiver_kind`` / ``receiver_type`` instead of ``static_class``); or
+    ``{"language_input": {"kind": "superglobal" | "stream" | "builtin", "name": ...}}``.
+    Stored as a tuple of pairs so the record stays hashable.
+    """
+
+    language: str
+    flow_type: str
+    role: str                          # "source" | "sink"
+    match: tuple[tuple[str, Any], ...]
+    cwe: str | None = None
+    framework: str | None = None
+
+    def match_dict(self) -> dict[str, Any]:
+        return {key: dict(value) if isinstance(value, tuple) else value for key, value in self.match}
+
+
+@dataclass(frozen=True)
+class ToolchainRecord:
+    """Capability ``toolchain``: one build tool, script source, test runner or quality tool (rule 38).
+
+    ``kind`` is ``build_tool``, ``script_source``, ``test_runner``, ``quality_tool`` or
+    ``version_source``; ``evidence`` names the files that show it (``composer.json``, ``vendor/bin/phpunit``).
+    """
+
+    language: str
+    kind: str
+    name: str
+    evidence: tuple[str, ...] = ()
+    framework: str | None = None
+
+
 def record_dict(record: Any) -> dict[str, Any]:
     return asdict(record)

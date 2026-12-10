@@ -4,12 +4,37 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
 
 from infra.settings import settings
+from producers.contract import ProducerLimits, ProducerSpec
+from producers.runner import Limits, RunnerError, run_native
+
+# Producer identity of the PHP CLI (@.archcore/code-quality/language-fact-producers.spec.md, rule 5).
+# Bump PHP_CLI_VERSION whenever any output of the CLI changes, so worker and API outputs stay comparable.
+PHP_CLI_PRODUCER = "php-cli"
+PHP_CLI_VERSION = "php-cli-3"
+PHP_FACTS_SCHEMA = "php-facts-3"
+PHP_CHUNK_SCHEMA = "ast-chunk-v1"
+CODE_METRICS_SCHEMA = "code-metrics-1"
+PHP_METRIC_PROFILE = "php-1"
+PHP_METRIC_FIELDS = ("cyclomatic", "max_nesting", "param_count", "reads_properties", "writes_properties",
+                     "type_checks", "instantiates", "throws", "constructor_dependencies", "loc")
+PHP_SUFFIXES = (".php", ".php3", ".php4", ".php5", ".phtml")
+# Address space for one CLI run; the container memory limit still caps resident usage.
+MEMORY_BYTES = 8_000_000_000
+OUTPUT_BYTES = 1024 * 1024 * 1024
+
+
+def producer_spec() -> ProducerSpec:
+    return ProducerSpec(
+        producer=PHP_CLI_PRODUCER, version=PHP_CLI_VERSION, kind="native-process", tier="semantic",
+        language="php", schemas=(PHP_CHUNK_SCHEMA, PHP_FACTS_SCHEMA, CODE_METRICS_SCHEMA), suffixes=PHP_SUFFIXES,
+        metric_profile=PHP_METRIC_PROFILE, metric_fields=PHP_METRIC_FIELDS,
+        limits=ProducerLimits(timeout_seconds=900, memory_bytes=MEMORY_BYTES, output_bytes=OUTPUT_BYTES),
+    )
 
 
 @dataclass(frozen=True)
@@ -44,20 +69,22 @@ class PhpCli:
         return str(self.root / "bin" / name)
 
     def run(self, name: str, args: Sequence[str], *, timeout: float) -> PhpCommandResult:
+        """Run one CLI command in the shared native-process sandbox (spec rules 10-11)."""
         command = (self.binary(name), *args)
+        limits = Limits(timeout_seconds=timeout, output_bytes=OUTPUT_BYTES, memory_bytes=MEMORY_BYTES)
         try:
-            process = subprocess.run(
-                list(command), capture_output=True, text=True, timeout=timeout
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise PhpCliError(f"{name} timed out after {timeout:g}s") from exc
-        except OSError as exc:
+            process = run_native(command, limits=limits)
+        except RunnerError as exc:
+            if exc.kind == "timeout":
+                raise PhpCliError(f"{name} timed out after {timeout:g}s") from exc
+            if exc.kind == "output_limit":
+                raise PhpCliError(f"{name} output exceeded {OUTPUT_BYTES} bytes") from exc
             raise PhpCliError(f"{name} could not start: {exc}") from exc
         return PhpCommandResult(
             command=command,
             returncode=process.returncode,
-            stdout=process.stdout or "",
-            stderr=process.stderr or "",
+            stdout=process.stdout.decode("utf-8", errors="replace"),
+            stderr=process.stderr.decode("utf-8", errors="replace"),
         )
 
     def code_parse(self, project_path: str) -> list[dict[str, Any]]:
@@ -125,7 +152,7 @@ class PhpCli:
                 result,
             )
         payload = _decode_json_object(result.stdout)
-        if not isinstance(payload, dict) or payload.get("schema") != "php-facts-3" \
+        if not isinstance(payload, dict) or payload.get("schema") != PHP_FACTS_SCHEMA \
                 or not isinstance(payload.get("files"), list):
             raise PhpCliError("project-inspect facts produced unparseable output", result)
         return payload
