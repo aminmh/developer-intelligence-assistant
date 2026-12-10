@@ -346,3 +346,18 @@ def test_rest_does_not_follow_redirects(monkeypatch):
     result = tool_executor.execute_tool(_rest_record(), arguments={"id": "1"})
 
     assert result["success"] is False and "redirect" in result["error"]
+
+
+def test_thought_marker_is_not_part_of_the_answer():
+    from agent_tools.runtime import _content_text
+
+    assert _content_text("<thought >\nI will read the file.") == "I will read the file."
+    assert _content_text([{"type": "text", "text": "<thought"}]) == ""
+    assert _content_text("Use a `<thoughtful>` name") == "Use a `<thoughtful>` name"
+
+
+def test_guidance_covers_read_only_tools_whole_files_and_short_replies():
+    from agent_tools.runtime import AGENT_GUIDANCE
+
+    for phrase in ("cannot create, edit or write files", "consecutive windows", "paste or provide", '"yes"'):
+        assert phrase in AGENT_GUIDANCE

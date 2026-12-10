@@ -48,7 +48,15 @@ AGENT_GUIDANCE = (
     "(for example routes/*.php or app/Http/**) when you know where to look.\n"
     "- When you need several independent lookups, request them together in one step.\n"
     "- Read only the lines you need with code_read; use code_outline first for large files.\n"
-    "- Stop calling tools as soon as you can answer; most questions need three calls or fewer.\n"
+    "- Stop calling tools as soon as you can answer; most questions need three calls or fewer. "
+    "Reviewing or refactoring a whole file is the exception: code_read returns at most 200 lines per call, "
+    "so read the file in consecutive windows until you have seen all of it.\n"
+    "- The tools only read; you cannot create, edit or write files. When asked to apply a change, show it as a "
+    "unified diff in a diff code block and say the user applies it; never say you will write or have written it.\n"
+    "- Never ask the user to paste or provide a file or code you can read with the tools, and never say you "
+    "lack a file before trying to read it. Tool results from earlier turns are not kept, so read again when needed.\n"
+    "- A short reply such as \"yes\", \"go ahead\" or \"continue\" answers your previous message: carry on "
+    "with the task from the conversation so far instead of treating it as a new question.\n"
     "Name what the code names: write the exact class, method, route, constant, and "
     "config or setting key in backticks instead of paraphrasing it (say "
     "`SettingKey::MaxItems`, not \"a configurable setting\"). When a value comes from "
@@ -131,10 +139,14 @@ def tool_context(body: dict, workflow: str) -> ToolContext:
     )
 
 
+# Some reasoning models print their thought marker as text (`<thought >`); it is not part of the answer.
+_THOUGHT_MARKER = re.compile(r"</?thought\b[^>\n]{0,24}>?[ \t]*\n?", re.I)
+
+
 def _content_text(content: Any) -> str:
     """Text of a message chunk whose content may be a string or content blocks."""
     if isinstance(content, str):
-        return content
+        return _THOUGHT_MARKER.sub("", content)
     if isinstance(content, list):
         parts: list[str] = []
         for block in content:
@@ -142,7 +154,7 @@ def _content_text(content: Any) -> str:
                 parts.append(block)
             elif isinstance(block, dict) and block.get("type") == "text":
                 parts.append(str(block.get("text") or ""))
-        return "".join(parts)
+        return _THOUGHT_MARKER.sub("", "".join(parts))
     return ""
 
 
