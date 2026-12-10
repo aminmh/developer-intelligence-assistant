@@ -105,7 +105,7 @@ def test_symfony_routes_from_attributes_annotations_and_yaml(tmp_path):
                            ("POST", "/api/invoices/{id}/pay"), ("GET", "/api/legacy/ping"), ("ANY", "/status"),
                            ("GET", "/api/health")}                     # vendor code is not read
     pay = routes[("POST", "/api/invoices/{id}/pay")]
-    assert pay["action"] == "InvoiceController::pay" and pay["file"] == "src/Controller/InvoiceController.php" and pay["line"] == 14
+    assert pay["action"] == "InvoiceController::pay" and pay["file"] == "src/Controller/InvoiceController.php" and pay["line"] == 15  # the handler method's line
     assert routes[("GET", "/api/health")]["file"] == "config/routes.yaml"
 
 
@@ -306,6 +306,7 @@ Route::prefix('v1/admin')->group(function () {
 
 
 # A layout like skiplanner-api: controllers imported per folder with a prefix, and paths in constants.
+# Controllers import Symfony's Route attribute, so the PHP parser resolves `#[Route]` to it.
 SYMFONY_IMPORTS = {
     "composer.json": json.dumps({"require": {"symfony/framework-bundle": "^7.0"}}),
     "config/routes.yaml": (
@@ -319,6 +320,7 @@ SYMFONY_IMPORTS = {
         "    protected const API_ID_ROUTE = '/{id<\\d+>}';\n    public const string LIST = '/';\n}\n"),
     "src/Controller/Landlord/AdminController.php": (
         "<?php\nnamespace App\\Controller\\Landlord;\nuse App\\Controller\\BaseController;\n"
+        "use Symfony\\Component\\Routing\\Attribute\\Route;\n"
         "#[Route('/admins')]\nclass AdminController extends BaseController\n{\n"
         "    #[Route(self::LIST, name: 'index', methods: ['GET'])]\n    public function index() {}\n"
         "    #[Route(self::API_ID_ROUTE, name: 'delete', methods: ['DELETE'])]\n    public function delete() {}\n"
@@ -327,7 +329,8 @@ SYMFONY_IMPORTS = {
         "    #[Route($this->dynamic(), methods: ['GET'])]\n    public function dynamic() {}\n"
         "    #[Route(self::MISSING, methods: ['GET'])]\n    public function missing() {}\n}\n"),
     "src/Controller/Share/LanguageController.php": (
-        "<?php\nnamespace App\\Controller\\Share;\n#[Route(name: 'languages_')]\nclass LanguageController\n{\n"
+        "<?php\nnamespace App\\Controller\\Share;\nuse Symfony\\Component\\Routing\\Attribute\\Route;\n"
+        "#[Route(name: 'languages_')]\nclass LanguageController\n{\n"
         "    #[Route('/languages/{code<[a-z]{2}>}', methods: ['GET'])]\n    public function show() {}\n}\n"),
 }
 
@@ -356,3 +359,12 @@ def test_import_prefixes_let_contract_operations_find_their_routes(tmp_path):
     found = handlers_by_operation(document, contract)
     assert set(found) == {"DELETE /api/landlord/admins/{id}", "GET /api/landlord/admins/"}
     assert found["DELETE /api/landlord/admins/{id}"]["file"] == "src/Controller/Landlord/AdminController.php"
+
+
+def test_symfony_annotation_arguments_are_read_without_regexes():
+    from agent.plugins.frameworks.symfony.routes import annotation_arguments
+
+    assert annotation_arguments('"/api/ping", name="ping", methods={"GET", "POST"}') == (
+        ["/api/ping"], {"name": "ping", "methods": ["GET", "POST"]})
+    assert annotation_arguments('path="/a,b", methods="PUT"') == ([], {"path": "/a,b", "methods": "PUT"})
+    assert annotation_arguments("") == ([], {})

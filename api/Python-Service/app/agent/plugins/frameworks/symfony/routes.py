@@ -11,7 +11,6 @@ handler method's line.
 from __future__ import annotations
 
 import posixpath
-import re
 from typing import Any
 
 import yaml
@@ -28,9 +27,6 @@ _ROUTE_ATTRIBUTES = {
     "Symfony\\Component\\Routing\\Annotation\\Route",
     "Sensio\\Bundle\\FrameworkExtraBundle\\Configuration\\Route",
 }
-# Doctrine-style annotation arguments: "first", key="value", key={"a", "b"}.
-_ANNOTATION_FIRST = re.compile(r'^\s*"([^"]*)"')
-_ANNOTATION_KEY = re.compile(r'\b(path|name|methods)\s*=\s*(?:"([^"]*)"|\{([^}]*)\})')
 
 
 def join(*parts: str) -> str:
@@ -66,7 +62,7 @@ def _route_config(documents: dict[str, Any]) -> tuple[list[dict[str, Any]], list
             if "resource" in entry:
                 resource = entry["resource"]
                 path = resource.get("path") if isinstance(resource, dict) else resource
-                prefix = entry.get("prefix") if isinstance(entry.get("prefix"), str) else ""
+                prefix = _prefix(entry.get("prefix"))
                 if isinstance(path, str) and not path.startswith("@") and "*" not in path:
                     resources.append({"path": posixpath.normpath(posixpath.join(directory, path)), "prefix": prefix})
                 continue
@@ -76,6 +72,79 @@ def _route_config(documents: dict[str, Any]) -> tuple[list[dict[str, Any]], list
                 routes.append({"methods": tuple(str(m).upper() for m in methods), "path": join(entry["path"]),
                                "controller": str(entry.get("controller") or ""), "name": str(name), "file": relative})
     return resources, routes
+
+
+def _prefix(value: Any) -> str:
+    """A routing import's ``prefix``: a string, or one per locale (the first is used)."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        return next((item for item in value.values() if isinstance(item, str)), "")
+    return ""
+
+
+def annotation_arguments(text: str) -> tuple[list[str], dict[str, str | list[str]]]:
+    """Doctrine-style annotation arguments (docblock text, not PHP): ``"first", key="value", key={"a", "b"}``.
+
+    Returns ``(positional strings, {key: string or list of strings})``; anything else is skipped.
+    """
+    positional: list[str] = []
+    named: dict[str, str | list[str]] = {}
+    i, n = 0, len(text)
+
+    def skip_space(at: int) -> int:
+        while at < n and text[at] in " \t\r\n*":
+            at += 1
+        return at
+
+    def quoted(at: int) -> tuple[str, int]:
+        quote, at, out = text[at], at + 1, []
+        while at < n and text[at] != quote:
+            if text[at] == "\\" and at + 1 < n:
+                at += 1
+            out.append(text[at])
+            at += 1
+        return "".join(out), at + 1
+
+    def value(at: int) -> tuple[str | list[str] | None, int]:
+        at = skip_space(at)
+        if at < n and text[at] in "\"'":
+            return quoted(at)
+        if at < n and text[at] == "{":
+            items: list[str] = []
+            at += 1
+            while at < n and text[at] != "}":
+                if text[at] in "\"'":
+                    item, at = quoted(at)
+                    items.append(item)
+                else:
+                    at += 1
+            return items, at + 1
+        while at < n and text[at] not in ",)":
+            at += 1
+        return None, at
+
+    while i < n:
+        i = skip_space(i)
+        if i >= n:
+            break
+        start = i
+        while i < n and (text[i].isalnum() or text[i] == "_"):
+            i += 1
+        key = text[start:i]
+        after = skip_space(i)
+        if key and after < n and text[after] in "=:":
+            found, i = value(after + 1)
+            if found is not None:
+                named[key] = found
+        else:
+            found, i = value(start)
+            if isinstance(found, str):
+                positional.append(found)
+        while i < n and text[i] != ",":
+            i += 1
+        i += 1
+    return positional, named
 
 
 def _resource_for(relative: str, resources: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -102,13 +171,13 @@ def _route_annotations(items: list[dict[str, Any]], facts: PhpFacts) -> list[dic
                       "methods": tuple(m.upper() for m in literal_strings(argument(args, 99, "methods"), facts)),
                       "name": literal_str(argument(args, 99, "name"), facts)})
     for annotation in [a for a in items if a.get("kind") == "annotation"]:
-        raw = annotation.get("args") or ""
-        first = _ANNOTATION_FIRST.match(raw)
-        values = {key: (one if one is not None else many) for key, one, many in _ANNOTATION_KEY.findall(raw)}
-        methods = values.get("methods") or ""
-        found.append({"path": values.get("path") or (first.group(1) if first else ""),
-                      "methods": tuple(m.strip().strip('"').upper() for m in methods.split(",") if m.strip().strip('"')),
-                      "name": values.get("name")})
+        positional, named = annotation_arguments(str(annotation.get("args") or ""))
+        path = named.get("path")
+        methods = named.get("methods") or []
+        name = named.get("name")
+        found.append({"path": path if isinstance(path, str) else (positional[0] if positional else ""),
+                      "methods": tuple(m.upper() for m in ([methods] if isinstance(methods, str) else methods) if m),
+                      "name": name if isinstance(name, str) else None})
     return found
 
 

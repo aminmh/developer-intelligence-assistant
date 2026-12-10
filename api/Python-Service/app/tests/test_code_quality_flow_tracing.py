@@ -1,7 +1,31 @@
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
+
+from agent.plugins.frameworks.laravel import models_data as laravel_models
+from agent.plugins.frameworks.symfony import models_data as symfony_models
+from agent.plugins.languages.php import models as php_models
 from code_quality.flow_tracing import build_call_traces
 from telemetry.snapshot import Snapshot
+
+# Reachability models the PHP, Laravel and Symfony plugins provide (language-fact-producers spec rules 32-34).
+MODELS = [*php_models.reachability_models(), *laravel_models.reachability_models(),
+          *symfony_models.reachability_models()]
+# Facts for the two-method fixture: $_POST read in the controller, a PDO query in the service.
+SITES = [
+    {"language": "php", "file": "src/Controller.php", "line": 10, "scope": "App\\Controller::create",
+     "input": {"kind": "superglobal", "name": "$_POST"}},
+    {"language": "php", "file": "src/Service.php", "line": 20, "scope": "App\\Service::save",
+     "call": {"kind": "method", "name": "query", "receiver": "var:db", "receiver_type": "PDO", "class": None}},
+]
+
+
+def traces(*args, **kwargs):
+    kwargs.setdefault("sites", SITES)
+    kwargs.setdefault("models", MODELS)
+    return build_call_traces(*args, **kwargs)
 
 
 PROJECT = "pizza"
@@ -57,8 +81,8 @@ def test_call_trace_is_deterministic_revision_scoped_and_cited():
     ]
 
     edges = [{"caller": "App\\Controller::create", "callee": "App\\Service::save", "origin": "lsp"}]
-    summary, evidence = build_call_traces(PROJECT, REVISION, _snapshot(), chunks, BUSINESS_FILES, graph_edges=edges)
-    repeated_summary, repeated_evidence = build_call_traces(PROJECT, REVISION, _snapshot(), chunks, BUSINESS_FILES,
+    summary, evidence = traces(PROJECT, REVISION, _snapshot(), chunks, BUSINESS_FILES, graph_edges=edges)
+    repeated_summary, repeated_evidence = traces(PROJECT, REVISION, _snapshot(), chunks, BUSINESS_FILES,
                                                             graph_edges=edges)
 
     assert summary["status"] == "complete"
@@ -85,7 +109,7 @@ def test_unknown_edges_and_graph_limits_mark_trace_partial():
         _chunk("App\\Service::save", "src/Service.php", 20, "$db->query($value);"),
     ]
 
-    summary, evidence = build_call_traces(PROJECT, REVISION, _snapshot(), chunks, BUSINESS_FILES)
+    summary, evidence = traces(PROJECT, REVISION, _snapshot(), chunks, BUSINESS_FILES)
 
     assert summary["status"] == "partial"
     assert summary["unresolved_edge_count"] >= 2
@@ -96,23 +120,23 @@ def test_unknown_edges_and_graph_limits_mark_trace_partial():
 
 
 def test_wrong_snapshot_and_missing_business_files_are_unavailable():
-    summary, evidence = build_call_traces(
+    summary, evidence = traces(
         PROJECT, REVISION, _snapshot(state="indexing"), [], BUSINESS_FILES,
     )
     assert summary["status"] == "unavailable"
     assert evidence == []
 
 
-def test_non_php_revision_reports_flow_tracing_unavailable():
-    summary, evidence = build_call_traces(
-        PROJECT, REVISION, _snapshot(), [], ["app/main.py", "web/src/App.tsx"],
-    )
-
+def test_without_models_or_facts_flow_tracing_is_unavailable():
+    summary, evidence = traces(PROJECT, REVISION, _snapshot(), [], ["app/main.py", "web/src/App.tsx"], models=[])
     assert summary["status"] == "unavailable"
-    assert "supports PHP only" in summary["reason"]
+    assert "reachability model" in summary["reason"]
     assert evidence == []
 
-    summary, evidence = build_call_traces(PROJECT, REVISION, _snapshot(), [], [])
+    summary, evidence = traces(PROJECT, REVISION, _snapshot(), [], BUSINESS_FILES, sites=None)
+    assert summary["status"] == "unavailable" and "facts" in summary["reason"]
+
+    summary, evidence = traces(PROJECT, REVISION, _snapshot(), [], [])
     assert summary["status"] == "unavailable"
     assert evidence == []
 
@@ -175,7 +199,7 @@ def test_assessment_sends_trace_excerpts_but_persists_only_citations(monkeypatch
                              "context_snippet": "<?php class Controller { public function save() { return true; } }"}]
     monkeypatch.setattr(php_design, "build_php_assessment_evidence_from_archive",
                         lambda *_args: (local_design_summary, local_design_evidence, local_review_context))
-    monkeypatch.setattr(flow_tracing, "retrieve_revision_call_traces", lambda *_args: (trace_summary, trace_evidence))
+    monkeypatch.setattr(flow_tracing, "retrieve_revision_call_traces", lambda *_args, **_kw: (trace_summary, trace_evidence))
     model_input = {}
 
     def score(evidence, *_args):
@@ -237,32 +261,69 @@ PIZZA_FALSE_POSITIVES = [
 ]
 
 
-def test_eloquent_queries_are_neither_request_input_nor_sinks():
-    for code in PIZZA_FALSE_POSITIVES:
+def _php_sites(tmp_path, methods):
+    """Fact sites from the PHP CLI for ``{"App\\Class::method": (parameters, body)}``."""
+    from agent.core.facts import PhpFacts
+    from infra.php_cli import PhpCli
+    from infra.settings import settings
+
+    if not (Path(settings.php_cli_root or "/app/php") / "bin" / "project-inspect").is_file():
+        pytest.skip("PHP CLI not installed")
+    classes: dict[str, list[str]] = {}
+    for symbol, (parameters, body) in methods.items():
+        owner, method = symbol.split("::")
+        classes.setdefault(owner, []).append(f"    public function {method}({parameters})\n    {{\n        {body}\n    }}")
+    for owner, bodies in classes.items():
+        namespace, name = owner.rsplit("\\", 1)
+        path = tmp_path / "src" / f"{name}.php"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"<?php\nnamespace {namespace};\n\nclass {name}\n{{\n" + "\n".join(bodies) + "\n}\n")
+    return PhpFacts(PhpCli().inspect_facts(str(tmp_path))).sites()
+
+
+def test_eloquent_queries_are_neither_request_input_nor_sinks(tmp_path):
+    for index, code in enumerate(PIZZA_FALSE_POSITIVES):
+        root = tmp_path / str(index)
+        sites = _php_sites(root, {"App\\Controller::create": ("$pizza, $data, $optionIds, $sorts, $pizzaOptionId, "
+                                                               "$descending", code)})
         chunks = [_chunk("App\\Controller::create", "src/Controller.php", 10, code)]
-        summary, evidence = build_call_traces(PROJECT, REVISION, _snapshot(), chunks, BUSINESS_FILES)
+        summary, evidence = traces(PROJECT, REVISION, _snapshot(), chunks, BUSINESS_FILES, sites=sites)
         assert evidence == [], code
         assert summary["trace_count"] == 0
 
 
-def test_request_input_reaching_raw_sql_or_commands_is_still_traced():
+def test_request_input_reaching_raw_sql_or_commands_is_still_traced(tmp_path):
     risky = [
         ("$sort = $request->input('sort');", "$query->orderByRaw($sort);"),
-        ("$term = request('q');", "return DB::select(\"select * from pizzas where name like '%$term%'\");"),
+        ("$term = request('q');", "return \\Illuminate\\Support\\Facades\\DB::select(\"select * from pizzas where name like '%$term%'\");"),
         ("$id = $request->query->get('id');", "$this->connection->executeQuery('select ' . $id);"),
         ("$name = $_GET['name'];", "exec('convert ' . $name);"),
         ("$data = $request->getContent();", "return unserialize($data);"),
         ("$value = request()->input('v');", "$pdo->query(\"delete from t where id = $value\");"),
     ]
-    for source, sink in risky:
+    for index, (source, sink) in enumerate(risky):
+        sites = _php_sites(tmp_path / str(index), {
+            "App\\Controller::create": ("\\Illuminate\\Http\\Request $request", source + " $this->save($x);"),
+            "App\\Service::save": ("\\PDO $pdo, $query", sink),
+        })
         chunks = [
             _chunk("App\\Controller::create", "src/Controller.php", 10, source + " $this->save($x);",
                    ["App\\Service::save"]),
             _chunk("App\\Service::save", "src/Service.php", 20, sink),
         ]
-        _, evidence = build_call_traces(PROJECT, REVISION, _snapshot(), chunks, BUSINESS_FILES)
+        _, evidence = traces(PROJECT, REVISION, _snapshot(), chunks, BUSINESS_FILES, sites=sites)
         assert len(evidence) == 1, (source, sink)
         assert [node["symbol"] for node in evidence[0]["trace"]["nodes"]] == ["App\\Controller::create", "App\\Service::save"]
+
+
+def test_a_language_without_a_model_for_a_flow_is_reported_unavailable_for_it():
+    chunks = [*_two_chunks(["App\\Service::save"]),
+              _chunk("app.main::run", "app/main.py", 1, "def run(): pass", language="python")]
+    summary, _ = traces(PROJECT, REVISION, _snapshot(), chunks, [*BUSINESS_FILES, "app/main.py"])
+    assert {"language": "python", "flow_type": "request_input_to_sensitive_sink", "missing": "source"} \
+        in summary["model_gaps"]
+    assert summary["status"] == "partial" and "unavailable for python" in summary["reason"]
+    assert summary["languages"] == ["php"]
 
 
 # ─── Phase 3a of the LSP-first plan: edges from the symbol graph ────────────
@@ -276,11 +337,11 @@ def _two_chunks(calls=()):
 
 
 def test_without_graph_edges_chunk_calls_are_used_and_coverage_is_partial():
-    summary, evidence = build_call_traces(PROJECT, REVISION, _snapshot(), _two_chunks(["App\\Service::save"]),
+    summary, evidence = traces(PROJECT, REVISION, _snapshot(), _two_chunks(["App\\Service::save"]),
                                           BUSINESS_FILES)
     assert summary["edge_source"] == "chunk_calls"
     assert summary["status"] == "partial" and "graph_edges_unavailable" in summary["limits_reached"]
-    assert summary["tracer_version"] == "php-call-reachability-3"
+    assert summary["tracer_version"] == "call-reachability-4"
     assert evidence and evidence[0]["trace"]["edges"][0]["origin"] == "php-parser"
 
 
@@ -288,7 +349,7 @@ def test_graph_edge_found_by_lsp_traces_a_call_the_parser_left_dynamic():
     # The parser saw `$this->repo->save()` as `__unknown::save`; the language server resolved it.
     chunks = _two_chunks(["__unknown::save"])
     edges = [{"caller": "App\\Controller::create", "callee": "App\\Service::save", "origin": "lsp"}]
-    summary, evidence = build_call_traces(PROJECT, REVISION, _snapshot(), chunks, BUSINESS_FILES, graph_edges=edges)
+    summary, evidence = traces(PROJECT, REVISION, _snapshot(), chunks, BUSINESS_FILES, graph_edges=edges)
     assert summary["trace_count"] == 1
     # The chunk's dynamic call still counts as unresolved: completeness is never overstated.
     assert summary["status"] == "partial"
@@ -299,7 +360,7 @@ def test_most_precise_origin_wins_per_call():
     edges = [{"caller": "App\\Controller::create", "callee": "App\\Service::save", "origin": "php-parser"},
              {"caller": "App\\Controller::create", "callee": "App\\Service::save", "origin": "lsp"},
              {"caller": "App\\Controller::create", "callee": "App\\Service::save", "origin": "tree-sitter"}]
-    summary, evidence = build_call_traces(PROJECT, REVISION, _snapshot(), _two_chunks(), BUSINESS_FILES,
+    summary, evidence = traces(PROJECT, REVISION, _snapshot(), _two_chunks(), BUSINESS_FILES,
                                           graph_edges=edges)
     assert summary["edge_count"] == 1 and summary["edge_origins"] == ["lsp"]
     assert evidence[0]["trace"]["edges"][0]["origin"] == "lsp"
@@ -308,7 +369,7 @@ def test_most_precise_origin_wins_per_call():
 def test_graph_edges_to_symbols_outside_the_index_are_unresolved():
     edges = [{"caller": "App\\Controller::create", "callee": "App\\Missing::run", "origin": "lsp"},
              {"caller": "Vendor\\Lib::x", "callee": "App\\Service::save", "origin": "lsp"}]
-    summary, _ = build_call_traces(PROJECT, REVISION, _snapshot(), _two_chunks(), BUSINESS_FILES, graph_edges=edges)
+    summary, _ = traces(PROJECT, REVISION, _snapshot(), _two_chunks(), BUSINESS_FILES, graph_edges=edges)
     assert summary["edge_count"] == 0
     assert [(e["target_symbol"], e["reason"]) for e in summary["unresolved_edges"]] == [
         ("App\\Missing::run", "target_not_indexed")]

@@ -21,7 +21,9 @@ PHP_CHUNK_SCHEMA = "ast-chunk-v1"
 CODE_METRICS_SCHEMA = "code-metrics-1"
 PHP_METRIC_PROFILE = "php-1"
 PHP_METRIC_FIELDS = ("cyclomatic", "max_nesting", "param_count", "reads_properties", "writes_properties",
-                     "type_checks", "instantiates", "throws", "constructor_dependencies", "loc")
+                     "type_checks", "instantiates", "throws", "constructor_dependencies", "loc",
+                     # The PHP CLI resolves names across files (semantic tier).
+                     "resolved_types")
 PHP_SUFFIXES = (".php", ".php3", ".php4", ".php5", ".phtml")
 # Address space for one CLI run; the container memory limit still caps resident usage.
 MEMORY_BYTES = 8_000_000_000

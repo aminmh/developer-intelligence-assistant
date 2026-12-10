@@ -337,6 +337,17 @@ class ReachabilityModelRecord:
     def match_dict(self) -> dict[str, Any]:
         return {key: dict(value) if isinstance(value, tuple) else value for key, value in self.match}
 
+    @classmethod
+    def of(cls, language: str, flow_type: str, role: str, *, cwe: str | None = None,
+           framework: str | None = None, **match: Any) -> "ReachabilityModelRecord":
+        """``ReachabilityModelRecord.of("php", flow, "sink", call={"kind": "function", "name": "exec"})``."""
+        if len(match) != 1 or next(iter(match)) not in ("callee_symbol", "call", "language_input"):
+            raise ValueError("a reachability model names exactly one of callee_symbol, call or language_input")
+        key, value = next(iter(match.items()))
+        frozen = tuple(sorted(value.items())) if isinstance(value, dict) else value
+        return cls(language=language, flow_type=flow_type, role=role, match=((key, frozen),), cwe=cwe,
+                   framework=framework)
+
 
 @dataclass(frozen=True)
 class ToolchainRecord:

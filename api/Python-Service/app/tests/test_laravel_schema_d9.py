@@ -6,12 +6,46 @@ tables created only in down(), duplicate columns across update migrations,
 constrained() FKs, and quoted numeric defaults.
 """
 
+import shutil
+from pathlib import Path
+
 import pytest
 
 from agent.plugins.frameworks.laravel.schema import (
     collapse_migrations,
-    parse_migration,
+    parse_migrations,
 )
+
+
+def _php_cli_available() -> bool:
+    from infra.settings import settings
+
+    return shutil.which("php") is not None and Path(settings.php_cli_root, "bin", "project-inspect").is_file()
+
+
+needs_php = pytest.mark.skipif(not _php_cli_available(), reason="PHP CLI tools are not installed here")
+
+
+@pytest.fixture
+def migrations(tmp_path):
+    """``migrations(source, ...)`` → parsed migrations, exported as PHP facts in file order."""
+    from agent.core.facts import PhpFacts
+    from infra.php_cli import PhpCli
+
+    counter = iter(range(1000))
+
+    def parse(*sources: str) -> list[dict]:
+        root = tmp_path / f"project{next(counter)}"
+        directory = root / "database" / "migrations"
+        directory.mkdir(parents=True)
+        for index, source in enumerate(sources):
+            text = source if source.lstrip().startswith("<?php") else "<?php\n" + source
+            (directory / f"{index:03d}_migration.php").write_text(text, encoding="utf-8")
+        return parse_migrations(PhpFacts(PhpCli().inspect_facts(str(root))))
+
+    return parse
+
+pytestmark = needs_php
 
 _CREATE_USERS = """<?php
 return new class extends Migration {
@@ -109,36 +143,31 @@ def _cols(schema: list[dict], table: str) -> dict[str, dict]:
 
 
 class TestParseScoping:
-    def test_up_only_state_down_ignored(self):
-        parsed = parse_migration(_DOWN_ONLY_PHANTOM, "x")
+    def test_up_only_state_down_ignored(self, migrations):
+        parsed = migrations(_DOWN_ONLY_PHANTOM)[0]
         assert "posts" not in parsed["created"]
         assert parsed["renames"] == [("users", "avatar", "media_id")]
         assert parsed["drops"] == []
 
-    def test_rename_and_redeclare_in_up(self):
-        parsed = parse_migration(_RENAME_ACTIVE, "x")
+    def test_rename_and_redeclare_in_up(self, migrations):
+        parsed = migrations(_RENAME_ACTIVE)[0]
         assert ("users", "active", "status") in parsed["renames"]
         assert "users" in parsed["created"]
         names = {c["name"] for c in parsed["created"]["users"]["columns"]}
         assert names == {"status"}  # down() enum ignored
 
-    def test_drop_column_reported(self):
-        parsed = parse_migration(_DROP_STATUS, "x")
+    def test_drop_column_reported(self, migrations):
+        parsed = migrations(_DROP_STATUS)[0]
         assert ("users", "status") in parsed["drop_columns"]
 
-    def test_legacy_flat_migration_no_up(self):
+    def test_legacy_flat_migration_no_up(self, migrations):
         flat = "Schema::create('x', function (Blueprint $table) { $table->id(); });"
-        assert "x" in parse_migration(flat)["created"]
+        assert "x" in migrations(flat)[0]["created"]
 
 
 class TestCollapseSemantics:
-    def test_sequence_rename_dedupe_last_wins(self):
-        schema = collapse_migrations(
-            [
-                parse_migration(_CREATE_USERS, "1"),
-                parse_migration(_RENAME_ACTIVE, "2"),
-            ]
-        )
+    def test_sequence_rename_dedupe_last_wins(self, migrations):
+        schema = collapse_migrations(migrations(_CREATE_USERS, _RENAME_ACTIVE))
         users = _cols(schema, "users")
         assert "active" not in users  # renamed away, never duplicated
         assert "status" in users
@@ -146,39 +175,28 @@ class TestCollapseSemantics:
         assert users["status"]["default"] == "pending"
         assert users["status"]["type"] == "enum"
 
-    def test_down_phantom_table_absent(self):
-        schema = collapse_migrations(
-            [
-                parse_migration(_CREATE_USERS, "1"),
-                parse_migration(_DOWN_ONLY_PHANTOM, "2"),
-            ]
-        )
+    def test_down_phantom_table_absent(self, migrations):
+        schema = collapse_migrations(migrations(_CREATE_USERS, _DOWN_ONLY_PHANTOM))
         tables = {t["table"] for t in schema}
         assert "posts" not in tables  # was only ever touched in down()
 
-    def test_drop_column_removes_state(self):
-        schema = collapse_migrations(
-            [
-                parse_migration(_CREATE_USERS, "1"),
-                parse_migration(_RENAME_ACTIVE, "2"),
-                parse_migration(_DROP_STATUS, "3"),
-            ]
-        )
+    def test_drop_column_removes_state(self, migrations):
+        schema = collapse_migrations(migrations(_CREATE_USERS, _RENAME_ACTIVE, _DROP_STATUS))
         assert "status" not in _cols(schema, "users")
 
-    def test_constrained_fk_defaults_to_id(self):
-        schema = collapse_migrations([parse_migration(_CREATE_POSTS, "1")])
+    def test_constrained_fk_defaults_to_id(self, migrations):
+        schema = collapse_migrations(migrations(_CREATE_POSTS))
         user_id = _cols(schema, "posts")["user_id"]
         assert user_id["type"] == "bigint unsigned"
         assert user_id["foreign"] == {"table": "users", "column": "id"}
 
-    def test_numeric_default_coercion(self):
-        schema = collapse_migrations([parse_migration(_CREATE_USERS, "1")])
+    def test_numeric_default_coercion(self, migrations):
+        schema = collapse_migrations(migrations(_CREATE_USERS))
         users = _cols(schema, "users")
         assert users["experience_amount"]["default"] == 0  # int, not "0"
         assert isinstance(users["experience_amount"]["default"], int)
 
-    def test_no_duplicate_columns_across_updates(self):
+    def test_no_duplicate_columns_across_updates(self, migrations):
         # Two update migrations re-adding the same column must not duplicate.
         second = """<?php
 return new class extends Migration {
@@ -189,9 +207,7 @@ return new class extends Migration {
     }
 };
 """
-        schema = collapse_migrations(
-            [parse_migration(_CREATE_USERS, "1"), parse_migration(second, "2")]
-        )
+        schema = collapse_migrations(migrations(_CREATE_USERS, second))
         users = _cols(schema, "users")
         assert users["is_verified"]["default"] is False  # boolean coercion
         assert [c["name"] for c in schema[0]["columns"]].count("is_verified") == 1

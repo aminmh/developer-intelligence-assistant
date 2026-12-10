@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from code_quality import php_strict_types
+from agent.plugins.languages.php import strict_types as php_strict_types
 
 
 def _php_cli_available() -> bool:

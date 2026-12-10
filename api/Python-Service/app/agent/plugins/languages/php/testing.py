@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ElementTree
 from pathlib import PurePosixPath
 from typing import Any
 
-from agent.core.facts import literal_str
+from agent.core.facts import argument, literal_str
 from agent.core.records import ConfigRiskRecord, TestRecord
 from agent.core.revision import RevisionContext
 
@@ -95,30 +95,65 @@ def _references(facts: Any, calls_by_class: dict[str, list[dict[str, Any]]], fqn
     return tuple(dict.fromkeys(found))[:300]
 
 
-_PEST_TEST = re.compile(r"""^[ \t]*(?:it|test)\(\s*(['"])(.+?)\1""", re.M)
-_PEST_CALL = re.compile(r"""->\s*(?:get|post|put|patch|delete|options|getJson|postJson|putJson|patchJson|deleteJson|json)\(\s*(?:['"](?:GET|POST|PUT|PATCH|DELETE)['"]\s*,\s*)?['"](/[^'"?]*)""")
-_PEST_CLASS = re.compile(r"\\?([A-Z][A-Za-z0-9_\\]*)::class")
-_PEST_USE = re.compile(r"^use\s+([A-Za-z0-9_\\]+)(?:\s+as\s+(\w+))?;", re.M)
+_PEST_TEST_FUNCTIONS = {"it", "test"}
+_PEST_REQUESTS = {"get", "post", "put", "patch", "delete", "options", "getJson", "postJson", "putJson",
+                  "patchJson", "deleteJson", "json"}
+_HTTP_VERBS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
 MAX_PEST_FILES = 400
 
 
-def provide_pest_tests(context: RevisionContext, known: set[str]) -> list[TestRecord]:
+def _class_references(value: Any) -> list[str]:
+    """Classes named with ``X::class`` anywhere inside one encoded argument value."""
+    if isinstance(value, list):
+        return [found for item in value for found in _class_references(item)]
+    if not isinstance(value, dict):
+        return []
+    if isinstance(value.get("class"), str) and len(value) == 1:
+        return [value["class"].lstrip("\\")]
+    nested: list[Any] = []
+    if isinstance(value.get("array"), list):
+        nested += [part for item in value["array"] if isinstance(item, dict) for part in (item.get("key"), item.get("value"))]
+    if isinstance(value.get("concat"), list):
+        nested += value["concat"]
+    if isinstance(value.get("call"), dict):
+        nested += [arg.get("value") for arg in value["call"].get("args") or [] if isinstance(arg, dict)]
+    return _class_references(nested)
+
+
+def _request_path(args: list[dict[str, Any]]) -> str | None:
+    """The path of ``->get('/x')`` or ``->json('POST', '/x')``, without its query string."""
+    values = [literal_str(arg.get("value")) for arg in args if isinstance(arg, dict)]
+    if values and values[0] in _HTTP_VERBS:
+        values = values[1:]
+    path = values[0] if values else None
+    return path.split("?", 1)[0] if isinstance(path, str) and path.startswith("/") else None
+
+
+def provide_pest_tests(facts: Any, known: set[str]) -> list[TestRecord]:
     """Pest tests are ``it('...')``/``test('...')`` calls in plain PHP files, not classes with methods, so
-    they are read from the file text: test names, route paths the file requests, and classes it names."""
+    they are read from each file's call facts: test names, route paths the file requests, and classes it
+    names with ``::class`` (resolved through the file's imports by the PHP parser)."""
     records = []
-    candidates = [p for p in sorted(context.files) if p.endswith(".php") and p.startswith(_TEST_DIRS)
-                  and p not in known and PurePosixPath(p).name not in ("Pest.php", "TestCase.php", "bootstrap.php")]
-    for path in candidates[:MAX_PEST_FILES]:
-        text = context.read_text(path, 512_000)
-        if not text:
-            continue
-        names = tuple(match.group(2) for match in _PEST_TEST.finditer(text))
+    candidates = [file for file in sorted(facts.files(), key=lambda f: str(f.get("path") or ""))
+                  if (path := str(file.get("path") or "")).endswith(".php") and path.startswith(_TEST_DIRS)
+                  and path not in known and PurePosixPath(path).name not in ("Pest.php", "TestCase.php", "bootstrap.php")]
+    for file in candidates[:MAX_PEST_FILES]:
+        calls = sorted(file.get("calls") or [], key=lambda c: (c.get("line") or 0, c.get("id") or 0))
+        names = tuple(name for call in calls if call.get("kind") == "function" and call.get("name") in _PEST_TEST_FUNCTIONS
+                      and (name := literal_str(argument(call.get("args") or [], 0))))
         if not names:
             continue
-        imports = {(alias or fqn.rsplit("\\", 1)[-1]): fqn for fqn, alias in _PEST_USE.findall(text)}
-        classes = [imports.get(name, name).lstrip("\\") for name in _PEST_CLASS.findall(text)]
-        paths = [value for value in _PEST_CALL.findall(text) if _path_like(value)]
-        records.append(TestRecord(framework="pest", file=path, test_class=path, methods=names,
+        classes: list[str] = []
+        paths: list[str] = []
+        for call in calls:
+            for step in [call, *(call.get("chain") or [])]:
+                args = step.get("args") or []
+                classes += _class_references([arg.get("value") for arg in args if isinstance(arg, dict)])
+                if (step is not call or call.get("kind") == "method") and step.get("name") in _PEST_REQUESTS:
+                    path = _request_path(args)
+                    if _path_like(path):
+                        paths.append(path)
+        records.append(TestRecord(framework="pest", file=str(file["path"]), test_class=str(file["path"]), methods=names,
                                   references=tuple(dict.fromkeys([*classes, *paths]))[:300]))
     return records
 
@@ -140,7 +175,7 @@ def provide_tests(context: RevisionContext, facts: Any) -> list[TestRecord]:
             methods = tuple(m["name"] for m in cls.get("methods") or [] if _is_test_method(m))
             records.append(TestRecord(framework=LANGUAGE, file=path, test_class=fqn, methods=methods,
                                       references=_references(facts, calls_by_class, fqn)))
-    return [*records, *provide_pest_tests(context, {r.file for r in records})]
+    return [*records, *provide_pest_tests(facts, {r.file for r in records})]
 
 
 # ── config_risks: PHPUnit configuration against the installed PHPUnit ───────

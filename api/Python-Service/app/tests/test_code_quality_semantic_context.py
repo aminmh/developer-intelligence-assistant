@@ -295,7 +295,7 @@ def test_assessment_scores_overall_only_when_all_ten_categories_are_assessed(mon
     monkeypatch.setattr(external, "effective_worker_target", lambda _settings: None)
     monkeypatch.setattr(rules, "CustomRuleStore", lambda: type("Store", (), {"enabled": lambda *_args: []})())
     monkeypatch.setattr(service, "_run_static_rules", lambda *_args: ([], [], None))
-    monkeypatch.setattr(flow_tracing, "retrieve_revision_call_traces", lambda *_args: (
+    monkeypatch.setattr(flow_tracing, "retrieve_revision_call_traces", lambda *_args, **_kw: (
         {"status": "unavailable", "revision_id": REVISION, "tracer_version": "test",
          "flow_types": [], "node_count": 0, "edge_count": 0, "trace_count": 0,
          "unresolved_edge_count": 0, "reason": "No trace fixture."}, []

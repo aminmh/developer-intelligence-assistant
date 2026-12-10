@@ -99,7 +99,7 @@ def test_assessment_shares_filtered_inventory_and_persists_exclusion_provenance(
         return ({"status": "available_no_matches", "revision_id": "rev_0123456789abcdef0123456789abcdef",
                  "retriever_version": "test", "query_count": 0, "evidence_count": 0, "reason": "No matches."}, [])
 
-    def retrieve_flow(_project, _revision, _snapshot, files):
+    def retrieve_flow(_project, _revision, _snapshot, files, **_kw):
         seen["flow"] = list(files)
         return ({"status": "unavailable", "revision_id": "rev_0123456789abcdef0123456789abcdef",
                  "tracer_version": "test", "flow_types": [], "limits": {}, "edge_types": [], "reason": "Unavailable."}, [])

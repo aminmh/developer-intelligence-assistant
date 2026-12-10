@@ -11,7 +11,30 @@ import yaml
 
 from telemetry.snapshot import Snapshot, validate_project_id, validate_revision_id
 
-RUBRIC_PATH = Path(__file__).parent / "rubrics" / "clean-code-rubric-2.yml"
+RUBRIC_PATH = Path(__file__).parent / "rubrics" / "clean-code-rubric-3.yml"
+RUBRIC_VERSIONS = ("clean-code-rubric-2", "clean-code-rubric-3")
+
+# The ``code-metrics-1`` fields each design metric needs (@.archcore/code-quality/language-fact-producers.spec.md,
+# rule 28). ``resolved_types`` stands for cross-file type resolution, which only semantic producers supply.
+METRIC_FIELDS: dict[str, tuple[str, ...]] = {
+    "lcom4": ("reads_properties", "writes_properties"),
+    "fan_out": ("constructor_dependencies", "instantiates"),
+    "method_count": (),
+    "public_interface_size": (),
+    "type_switch": ("type_checks",),
+    "concrete_dependencies": ("constructor_dependencies", "resolved_types"),
+    "unsupported_overrides": ("throws", "resolved_types"),
+    "infrastructure_instantiations": ("instantiates",),
+    "max_cyclomatic": ("cyclomatic",),
+    "max_nesting": ("max_nesting",),
+    "max_params": ("param_count",),
+    "max_method_loc": ("loc",),
+    "loc": ("loc",),
+}
+# Chunks indexed before producers stamped ``metric_fields`` came from the PHP CLI (metric profile php-1).
+LEGACY_PHP_FIELDS = ("cyclomatic", "max_nesting", "param_count", "reads_properties", "writes_properties",
+                     "type_checks", "instantiates", "throws", "constructor_dependencies", "loc", "resolved_types")
+VOCABULARY_KINDS = ("infrastructure_prefix", "infrastructure_name", "unsupported_exception")
 
 
 def canonical(value: Any) -> str:
@@ -26,7 +49,7 @@ def load_rubric(path: Path = RUBRIC_PATH) -> tuple[dict, str]:
     try:
         data = path.read_bytes()
         rubric = yaml.safe_load(data)
-        if not isinstance(rubric, dict) or rubric.get("version") != "clean-code-rubric-2" or rubric.get("metric_schema") != "code-metrics-1" or rubric.get("score_method") != "design-metrics-2":
+        if not isinstance(rubric, dict) or rubric.get("version") not in RUBRIC_VERSIONS or rubric.get("metric_schema") != "code-metrics-1" or rubric.get("score_method") != "design-metrics-2":
             raise ValueError("invalid rubric identity")
         limits = rubric["limits"]
         for key in ("min_candidates_per_principle", "max_candidates", "judge_input_tokens", "body_chars", "reason_chars",
@@ -53,11 +76,27 @@ def load_rubric(path: Path = RUBRIC_PATH) -> tuple[dict, str]:
                     or (rule["judge"] == "model" and (not isinstance(rule.get("question"), str) or not rule["question"].strip()))):
                 raise ValueError("invalid rule")
             ids.add(rule["id"])
-        if (not isinstance(rubric["unsupported_exceptions"], list) or not all(isinstance(x, str) for x in rubric["unsupported_exceptions"])
-                or not isinstance(rubric["infrastructure"], dict)
-                or any(not isinstance(rubric["infrastructure"].get(k), list)
-                       or not all(isinstance(x, str) for x in rubric["infrastructure"][k]) for k in ("names", "prefixes"))):
-            raise ValueError("invalid rubric configuration")
+        if rubric["version"] == "clean-code-rubric-2":
+            # Rubric 2 carried PHP vocabulary; kept only to read and re-score earlier reports.
+            if (not isinstance(rubric["unsupported_exceptions"], list) or not all(isinstance(x, str) for x in rubric["unsupported_exceptions"])
+                    or not isinstance(rubric["infrastructure"], dict)
+                    or any(not isinstance(rubric["infrastructure"].get(k), list)
+                           or not all(isinstance(x, str) for x in rubric["infrastructure"][k]) for k in ("names", "prefixes"))):
+                raise ValueError("invalid rubric configuration")
+        else:
+            # Rubric 3 names no language: vocabulary comes from plugins (rule 29); thresholds may be
+            # overridden per metric profile (rule 30), and the overrides are part of the file's hash.
+            if "unsupported_exceptions" in rubric or "infrastructure" in rubric:
+                raise ValueError("rubric 3 must not carry language vocabulary")
+            profiles = rubric.get("profiles") or {}
+            if not isinstance(profiles, dict):
+                raise ValueError("invalid rubric profiles")
+            for overrides in profiles.values():
+                if not isinstance(overrides, dict) or any(
+                        rule_id not in ids or not isinstance(value, dict) or set(value) - {"threshold"}
+                        or type(value.get("threshold")) not in (int, float) or value["threshold"] < 0
+                        for rule_id, value in overrides.items()):
+                    raise ValueError("invalid rubric profile override")
         return rubric, hashlib.sha256(data).hexdigest()
     except (OSError, ValueError, TypeError, KeyError, yaml.YAMLError) as exc:
         raise ValueError("The Clean Code rubric is missing or invalid; restore it and retry the assessment.") from exc
@@ -132,8 +171,61 @@ def _component_groups(methods: list[dict], owner: str) -> list[list[dict]]:
     return sorted(groups.values(), key=lambda group: (-len(group), group[0].get("start_line", 0)))
 
 
-def build_units(chunks: list[dict], rubric: dict) -> list[dict]:
+def vocabulary_from_records(records: list[Any]) -> dict[str, dict[str, set[str]]]:
+    """``{language: {kind: {lower-case values}}}`` from ``design_vocabulary`` records (rule 29)."""
+    out: dict[str, dict[str, set[str]]] = {}
+    for record in records:
+        kind = getattr(record, "kind", None)
+        if kind in VOCABULARY_KINDS:
+            out.setdefault(str(record.language), {k: set() for k in VOCABULARY_KINDS})[kind].add(_name(record.value))
+    return out
+
+
+def _unit_vocabulary(rubric: dict, vocabulary: dict | None, language: str) -> dict[str, set[str]]:
+    if rubric["version"] == "clean-code-rubric-2":
+        return {"infrastructure_prefix": {_name(p) for p in rubric["infrastructure"]["prefixes"]},
+                "infrastructure_name": {_name(n) for n in rubric["infrastructure"]["names"]},
+                "unsupported_exception": {_name(x) for x in rubric["unsupported_exceptions"]}}
+    return (vocabulary or {}).get(language) or {kind: set() for kind in VOCABULARY_KINDS}
+
+
+def _metric_fields(chunk: dict) -> tuple[str, ...]:
+    fields = chunk.get("metric_fields")
+    if isinstance(fields, (list, tuple)):
+        return tuple(str(field) for field in fields)
+    return LEGACY_PHP_FIELDS if str(chunk.get("language") or "php") == "php" else ()
+
+
+def missing_field(unit: dict, rule: dict) -> str | None:
+    """The first field ``rule`` needs that the unit's producer does not supply (rule 28)."""
+    if "metric_fields" not in unit:
+        return None   # units built without producer provenance: every field is assumed present
+    supplied = set(unit.get("metric_fields") or ())
+    return next((field for field in METRIC_FIELDS.get(rule["metric"], ()) if field not in supplied), None)
+
+
+def threshold(unit: dict, rule: dict) -> float:
+    """The rule's threshold, overridden for the unit's metric profile when the rubric says so (rule 30)."""
+    override = (unit.get("overrides") or {}).get(rule["id"]) or {}
+    return override.get("threshold", rule["threshold"])
+
+
+def unavailable_rules(units: list[dict], rubric: dict) -> list[dict]:
+    """Rules skipped per language because the producer lacks a field: ``{language, rule, missing_field}``."""
+    seen: dict[tuple[str, str], str] = {}
+    for unit in units:
+        for rule in rubric["rules"]:
+            field = missing_field(unit, rule)
+            if field and unit["declaration"].get("node_type") in rule["applies_to"]:
+                seen.setdefault((unit.get("language", "php"), rule["id"]), field)
+    return [{"language": language, "rule": rule_id, "missing_field": field}
+            for (language, rule_id), field in sorted(seen.items())]
+
+
+def build_units(chunks: list[dict], rubric: dict, vocabulary: dict | None = None) -> list[dict]:
+    """Design units with metrics. ``vocabulary`` comes from :func:`vocabulary_from_records` (rubric 3)."""
     schema = rubric["metric_schema"]
+    profiles = rubric.get("profiles") or {}
     declarations = { _name(c.get("fq_symbol_name")): c for c in chunks
                     if c.get("metric_schema") == schema and c.get("node_type") in {"class", "trait", "enum", "interface"} and _name(c.get("fq_symbol_name")) }
     methods: dict[str, list[dict]] = {}
@@ -160,10 +252,11 @@ def build_units(chunks: list[dict], rubric: dict) -> list[dict]:
         concrete = [d for d in dependencies if isinstance(d, dict) and (target := declarations.get(resolve(d.get("type"))))
                     and target.get("node_type") == "class" and "abstract" not in (target.get("modifiers") or [])]
         contracts = {_name(m.get("method_name")) for item in related for m in methods.get(_name(item.get("fq_symbol_name")), [])}
-        unsupported = {_name(x).rsplit("\\", 1)[-1] for x in rubric["unsupported_exceptions"]}
+        language = str(declaration.get("language") or "php")
+        vocab = _unit_vocabulary(rubric, vocabulary, language)
+        unsupported = {x.rsplit("\\", 1)[-1] for x in vocab["unsupported_exception"]}
         override = [m for m in ms if _name(m.get("method_name")) in contracts and any(_name(x).rsplit("\\", 1)[-1] in unsupported for x in m.get("throws") or [])]
-        infrastructure = rubric["infrastructure"]
-        infra = [m for m in ms if any(_name(x) in infrastructure["names"] or any(_name(x).startswith(_name(p)) for p in infrastructure["prefixes"]) for x in m.get("instantiates") or [])]
+        infra = [m for m in ms if any(_name(x) in vocab["infrastructure_name"] or any(_name(x).startswith(p) for p in vocab["infrastructure_prefix"]) for x in m.get("instantiates") or [])]
         classes = {_name(d.get("type")) for d in dependencies if isinstance(d, dict)}
         for m in ms:
             classes.update(_name(x) for x in m.get("instantiates") or [])
@@ -177,7 +270,10 @@ def build_units(chunks: list[dict], rubric: dict) -> list[dict]:
                    "unsupported_overrides": len(override), "infrastructure_instantiations": len(infra),
                    "max_cyclomatic": maximum("cyclomatic"), "max_nesting": maximum("max_nesting"),
                    "max_params": maximum("param_count"), "max_method_loc": maximum("loc"), "loc": int(declaration.get("loc") or 1)}
+        profile = declaration.get("metric_profile") or ("php-1" if language == "php" else None)
         units.append({"declaration": declaration, "methods": ms, "related": related, "metrics": metrics, "groups": groups,
+                      "language": language, "metric_profile": profile, "metric_fields": _metric_fields(declaration),
+                      "overrides": profiles.get(profile) or {},
                       "properties": sorted(properties.get(owner, [])),
                       "flagged": {"type_switch": max(ms, key=lambda m: m.get("type_checks") or 0, default=None),
                                   "unsupported_overrides": override[0] if override else None,
@@ -188,12 +284,14 @@ def build_units(chunks: list[dict], rubric: dict) -> list[dict]:
 def severity(unit: dict, rule: dict) -> float:
     """How far a unit exceeds a rule's threshold, weighted by the rule's penalty (the ranking key)."""
     value = unit["metrics"].get(rule["metric"], 0)
-    ratio = value / rule["threshold"] if rule["threshold"] else value + 1
+    limit = threshold(unit, rule)
+    ratio = value / limit if limit else value + 1
     return ratio * rule["penalty"]
 
 
 def exceeds(unit: dict, rule: dict) -> bool:
-    return (unit["declaration"]["node_type"] in rule["applies_to"] and unit["metrics"].get(rule["metric"], 0) > rule["threshold"]
+    return (unit["declaration"]["node_type"] in rule["applies_to"] and missing_field(unit, rule) is None
+            and unit["metrics"].get(rule["metric"], 0) > threshold(unit, rule)
             and unit["metrics"]["method_count"] >= rule.get("min_method_count", 0))
 
 
@@ -207,7 +305,7 @@ def _candidate(project_id: str, revision_id: str, units: list[dict], rule: dict,
             "methods": [m.get("signature", "") for m in unit["methods"]],
             "properties": unit["properties"],
             "constructor_dependencies": dec.get("constructor_dependencies") or [],
-            "metric": rule["metric"], "value": unit["metrics"][rule["metric"]], "threshold": rule["threshold"],
+            "metric": rule["metric"], "value": unit["metrics"][rule["metric"]], "threshold": threshold(unit, rule),
             "flagged_method": (flagged or {}).get("signature"), "body": body[:rubric["limits"]["body_chars"]],
             "body_truncated": len(body) > rubric["limits"]["body_chars"],
             "related": [{"symbol": item.get("fq_symbol_name"), "signature": item.get("signature"),
@@ -326,11 +424,22 @@ def score_design(units: list[dict], candidates: list[dict], verdicts: dict, coun
                 estimated.append(rule["id"])
                 counts[rule["principle"]]["estimated"] = counts[rule["principle"]].get("estimated", 0) + 1
         unit_scores.append({"symbol": declaration["fq_symbol_name"], "file": declaration.get("file_path"),
+                            "language": unit.get("language", "php"),
                             "line": declaration.get("start_line"), "loc": max(1, metrics["loc"]),
                             "score": round(max(0.0, score), 2), "metrics": metrics,
                             **({"estimated_rules": estimated} if estimated else {})})
     total_loc = sum(u["loc"] for u in unit_scores)
     score = int(sum(u["score"] * u["loc"] for u in unit_scores) / total_loc + 0.5)
+    # Per language as well as combined (@.archcore/code-quality/language-fact-producers.spec.md, rule 31).
+    languages: dict[str, dict] = {}
+    for row in unit_scores:
+        entry = languages.setdefault(row["language"], {"unit_count": 0, "total_loc": 0, "weighted": 0.0})
+        entry["unit_count"] += 1
+        entry["total_loc"] += row["loc"]
+        entry["weighted"] += row["score"] * row["loc"]
+    by_language = {language: {"unit_count": entry["unit_count"], "total_loc": entry["total_loc"],
+                              "score": int(entry["weighted"] / entry["total_loc"] + 0.5)}
+                   for language, entry in sorted(languages.items())}
     observations = []
     persisted_candidates = []
     for candidate in candidates:
@@ -354,6 +463,7 @@ def score_design(units: list[dict], candidates: list[dict], verdicts: dict, coun
                   "rules": [{k: r[k] for k in ("id", "principle", "metric", "threshold", "penalty", "judge")} for r in rubric["rules"]],
                   "limits": rubric["limits"], "candidates": persisted_candidates, "principles": counts,
                   "unit_count": len(unit_scores), "total_loc": total_loc, "unit_scores": unit_scores,
+                  "languages": by_language, "unavailable_rules": unavailable_rules(units, rubric),
                   "unjudged_estimate": {"method": "judged-violation-rate", "rates": rates,
                                         "units": sum(1 for u in unit_scores if u.get("estimated_rules")),
                                         "default_rate": rubric["unjudged_default_rate"]},

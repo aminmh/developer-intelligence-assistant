@@ -1,6 +1,6 @@
-"""Static Laravel migration parser — database/schema knowledge.
+"""Laravel migrations from PHP facts — database/schema knowledge.
 
-Converts ``database/migrations/*.php`` Blueprint code into a normalized table
+Converts ``database/migrations/*.php`` Blueprint calls into a normalized table
 schema so answers know the *real* storage shape:
 
     {"table": "users", "columns": [
@@ -10,6 +10,9 @@ schema so answers know the *real* storage shape:
         ...
     ]}
 
+Reads the ``php-facts-4`` call sites (spec: language-fact-producers, rule 1):
+``Schema::create/table('t', function (Blueprint $table) {...})`` and every
+``$table->type('col')->modifier()`` call whose ``parent`` is that Schema call.
 Handles the everyday Blueprint DSL:
     $table->id();  increments/bigIncrements, string(col, len), text,
     integer/bigInteger/unsignedBigInteger, boolean, decimal, float,
@@ -17,43 +20,26 @@ Handles the everyday Blueprint DSL:
     enum(col, [...]), softDeletes(), timestamps()
 plus chain modifiers: nullable(), default(x), unique(), index(), after().
 
-Reversible operations (dropIfExists/drop/Schema::drop) are reported but do not
-contribute columns; migrations that are purely reversible are tracked by name.
+Only ``up()`` contributes state (``down()`` reverses it). Reversible
+operations (dropIfExists/drop) are reported but do not contribute columns.
+
+``parse_migration(facts, path)`` returns
+``{"migration", "created": {table: {"columns": [...]}}, "drops", "renames":
+[(table, old, new)], "drop_columns": [(table, column)]}``.
 """
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
-_CREATE_RE = re.compile(
-    r"Schema::create\s*\(\s*['\"](?P<table>[A-Za-z0-9_.]+)['\"]\s*,\s*function\s*\([^)]*\)[^{]*\{",
-)
-_DROP_RE = re.compile(
-    r"Schema::(?:dropIfExists|drop)\s*\(\s*['\"](?P<table>[A-Za-z0-9_.]+)['\"]\s*\)"
-)
-# Schema::create OR Schema::table in source order (one alternation → ordered
-# matches). Table-additions extend an existing table; body ops are captured by
-# table so renames/drops apply to the right state.
-_BLOCK_RE = re.compile(
-    r"Schema::(?P<kind>create|table)\s*\(\s*['\"](?P<table>[A-Za-z0-9_.]+)['\"]"
-    r"\s*,\s*function\s*\([^)]*\)[^{]*\{"
-)
-_RENAME_COL_RE = re.compile(
-    r"->\s*renameColumn\s*\(\s*['\"]([^'\"]+)['\"]\s*,\s*['\"]([^'\"]+)['\"]\s*\)"
-)
-_DROP_COL_RE = re.compile(
-    r"->\s*dropColumn\s*\(\s*(?P<body>.*?)\)", re.DOTALL
-)
-_UP_METHOD_RE = re.compile(r"function\s+up\s*\(")
+from agent.core.facts import PhpFacts, argument, literal_str, literal_strings, short_name
+
+MIGRATIONS_DIR = "database/migrations/"
 _NUMERIC_TYPES = {
     "int", "mediumint", "smallint", "tinyint", "bigint",
     "int unsigned", "bigint unsigned", "tinyint unsigned",
     "decimal", "float", "double",
 }
-_COLUMN_CALL_RE = re.compile(
-    r"\$table\s*->\s*(?P<col>[_A-Za-z][_A-Za-z0-9]*)\s*\((?P<body>[^;]*?)\)",
-)
 _TYPED_COLUMN_TYPES = {
     "id": "bigint",
     "increments": "int",
@@ -90,11 +76,6 @@ _TYPED_COLUMN_TYPES = {
     "foreignId": "bigint unsigned",
     "foreignUuid": "uuid",
     "rememberToken": "varchar",
-    "softDeletes": None,  # marker column, expanded below
-    "softDeletesTz": None,
-    "timestamps": None,  # marker
-    "timestampsTz": None,
-    "nullableTimestamps": None,
     "enum": "enum",
     "set": "set",
     "ipAddress": "varchar",
@@ -102,38 +83,7 @@ _TYPED_COLUMN_TYPES = {
     "geometry": "geometry",
 }
 
-_CONSTRAINED_RE = re.compile(r"->\s*constrained\s*(?:\(\s*['\"]([^'\"]+)['\"]\s*\))?")
-_REFERENCES_RE = re.compile(r"->\s*references\s*\(\s*['\"]([^'\"]+)['\"]\s*\)")
-_ON_RE = re.compile(r"->\s*on\s*\(\s*['\"]([^'\"]+)['\"]\s*\)")
-_INDEX_RE = re.compile(r"->\s*(?:unique|index|fullText|spatialIndex)\s*\(")
-_PRIMARY_RE = re.compile(r"->\s*primary\s*\(")
-_NULLABLE_RE = re.compile(r"->\s*nullable\s*\(")
-_DEFAULT_STR_RE = re.compile(r"->\s*default\s*\(\s*['\"]([^'\"]*)['\"]\s*\)")
-_DEFAULT_LIT_RE = re.compile(r"->\s*default\s*\(\s*(\w+)\s*\)")
-
-
-def _default_value(tail: str) -> Any:
-    m = _DEFAULT_STR_RE.search(tail)
-    if m:
-        return m.group(1)
-    m = _DEFAULT_LIT_RE.search(tail)
-    if m:
-        lit = m.group(1)
-        if lit == "true":
-            return True
-        if lit == "false":
-            return False
-        if lit == "null":
-            return None
-        try:
-            return int(lit)
-        except ValueError:
-            pass
-        try:
-            return float(lit)
-        except ValueError:
-            return lit
-    return None
+Step = tuple[str, list[dict[str, Any]]]   # (modifier name, its arguments)
 
 
 def _coerce_default(value: Any, col_type: str | None) -> Any:
@@ -159,181 +109,18 @@ def _coerce_default(value: Any, col_type: str | None) -> Any:
     return value
 
 
-def _method_up(source: str) -> str:
-    """Slice the body of ``up()`` — ``down()`` reverses migrations and its
-    ``Schema::table`` calls must never contribute schema state."""
-    m = _UP_METHOD_RE.search(source)
-    if not m:
-        return source  # legacy flat migration (pre-8 closure style)
-    brace = source.find("{", m.end())
-    if brace == -1:
-        return source
-    close = _match_brace(source, brace)
-    return source[brace + 1 : close] if close > brace else source
+def _step(chain: list[Step], *names: str) -> Step | None:
+    return next((step for step in chain if step[0] in names), None)
 
 
-def _match_brace(code: str, open_idx: int) -> int:
-    """Balanced ``{ }`` scanner (parens too, both at depth)."""
-    depth = 0
-    in_s = in_d = False
-    i = open_idx
-    while i < len(code):
-        ch = code[i]
-        if in_d and ch == "\\":
-            i += 2
-            continue
-        if in_s and ch == "\\":
-            i += 2
-            continue
-        if ch == "'" and not in_d:
-            in_s = not in_s
-        elif ch == '"' and not in_s:
-            in_d = not in_d
-        elif not in_s and not in_d:
-            if ch in "{(":
-                depth += 1
-            elif ch in "})":
-                depth -= 1
-                if depth == 0:
-                    return i
-        i += 1
-    return -1
+def _first_string(step: Step | None) -> str | None:
+    return literal_str(argument(step[1], 0)) if step else None
 
 
-def _drop_column_names(args_raw: str) -> list[str]:
-    """``dropColumn(['a', 'b'])`` / ``dropColumn('a')`` → names."""
-    return re.findall(r"['\"]([^'\"]+)['\"]", args_raw)
-
-
-def _block_ops(body: str, table: str) -> tuple[list[tuple[str, str]], list[str]]:
-    """Column renames/drops declared in one Schema block (scoped to table)."""
-    renames = [(table, old, new) for old, new in _RENAME_COL_RE.findall(body)]
-    drops = []
-    for dm in _DROP_COL_RE.finditer(body):
-        drops.extend(_drop_column_names(dm.group("body")))
-    return renames, drops
-
-
-def parse_migration(source: str, name: str = "") -> dict[str, Any]:
-    """Parse a single migration file's source into schema intent.
-
-    Only the ``up()`` method contributes state (``down()`` reverses it). Column
-    renames/drops inside Schema blocks are reported so the collapser can apply
-    them against earlier state — a renamed column is never a new column.
-    """
-    up_src = _method_up(source)
-    created: dict[str, Any] = {}
-    drops: list[str] = []
-    renames: list[tuple[str, str, str]] = []
-    drop_columns: list[tuple[str, str]] = []
-    for m in _DROP_RE.finditer(up_src):
-        drops.append(m.group("table"))
-    for m in _BLOCK_RE.finditer(up_src):
-        table = m.group("table")
-        body = up_src[m.end() :]
-        end = body.find("});")
-        body = body[: end if end != -1 else 1200]
-        renames += _block_ops(body, table)[0]
-        drop_columns += [(table, col) for col in _block_ops(body, table)[1]]
-        if m.group("kind") == "create":
-            cols = _parse_create_body(body, table)["columns"]
-            if cols:
-                created[table] = {"columns": cols}
-        else:
-            created.setdefault(table, {"columns": []})
-            cols = _parse_create_body(body, table)["columns"]
-            created[table]["columns"].extend(cols)
-
-    return {
-        "migration": name,
-        "created": created,
-        "drops": drops,
-        "renames": renames,
-        "drop_columns": drop_columns,
-    }
-
-
-def _parse_create_body(body: str, table: str) -> dict[str, Any]:
-    """Scan Blueprint closure: each ``$table->method(...)`` statement is a
-    segment that may include chained modifiers (``->nullable()`` etc.)."""
-    columns: list[dict[str, Any]] = []
-    stmt_re = re.compile(r"\$table\s*->\s*[_A-Za-z][_A-Za-z0-9]*\s*\(")
-    for sm in stmt_re.finditer(body):
-        # segment start → end: next $table->, else till ';' (then stop at closing brace/comment)
-        seg_end = stmt_re.search(body, sm.end())
-        if seg_end:
-            segment = body[sm.start() : seg_end.start()]
-        else:
-            semi = body.find(";", sm.end())
-            segment = body[sm.start() : (semi + 1 if semi != -1 else len(body))]
-
-        head = re.match(r"\$table\s*->\s*(?P<col>[_A-Za-z][_A-Za-z0-9]*)\s*\(", segment)
-        if not head:
-            continue
-        col_method = head.group("col")
-        open_p = segment.find("(", head.end() - 1)
-        close = _match_balanced(segment, open_p)
-        args_raw = segment[open_p + 1 : close]
-        tail = segment[close:]  # everything after the call: ->unique() etc.
-
-        if col_method in ("timestamps", "timestampsTz"):
-            columns.append(_mk("created_at", "timestamp", tail, True, None, True))
-            columns.append(_mk("updated_at", "timestamp", tail, True, None, True))
-            continue
-        if col_method == "nullableTimestamps":
-            continue
-        if col_method == "softDeletes":
-            columns.append(_mk("deleted_at", "timestamp", tail, True, None, True))
-            continue
-        if col_method == "rememberToken":
-            columns.append(_mk("remember_token", "varchar", tail, True, None, True))
-            continue
-        if col_method == "foreign":
-            _attach_foreign(columns, args_raw, tail)
-            continue
-
-        base_type = _TYPED_COLUMN_TYPES.get(col_method)
-        if base_type is None:
-            continue
-
-        args = _split_args(args_raw)
-        if col_method == "id":
-            name = "id"
-        else:
-            name = args[0].strip().strip("'\"") if args else None
-            if not name:
-                continue
-        # The DB column name is exactly what the Blueprint call declares
-        # (foreignId('user_id') → user_id). Only the default FK *table* guess
-        # strips the trailing suffix (handled inside _default_fk_table).
-
-        # foreign key resolution
-        foreign = None
-        constrained = _CONSTRAINED_RE.search(tail)
-        fk_refs = constrained or _REFERENCES_RE.search(tail)
-        if fk_refs:
-            arg_table = _CONSTRAINED_RE.search(tail)
-            ftable = arg_table.group(1) if arg_table and arg_table.group(1) else _default_fk_table(name)
-            fcol = None
-            refs = _REFERENCES_RE.search(tail)
-            if refs:
-                fcol = refs.group(1)
-            elif constrained:
-                # constrained() references the primary key by convention.
-                fcol = "id"
-            on = _ON_RE.search(tail)
-            # ``references(...)->on(...)`` is explicit migration truth.  The
-            # convention-based table guess is only a fallback for
-            # ``constrained()`` without an argument.
-            if on:
-                ftable = on.group(1)
-            if not fcol and on:
-                fcol = "id"
-            foreign = {"table": ftable, "column": fcol}
-
-        columns.append(_mk(name, base_type, tail, foreign=foreign))
-
-    return {"table": table, "columns": columns}
+def _default_value(chain: list[Step]) -> Any:
+    step = _step(chain, "default")
+    value = argument(step[1], 0) if step else None
+    return value if isinstance(value, (str, int, float, bool)) else None
 
 
 def _default_fk_table(column_name: str) -> str:
@@ -349,110 +136,166 @@ def _default_fk_table(column_name: str) -> str:
 def _mk(
     name: str,
     col_type: str,
-    tail: str,
+    chain: list[Step],
     nullable: bool = False,
     default: Any = None,
     force_ts: bool = False,
     foreign: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if not force_ts:
-        nullable = bool(_NULLABLE_RE.search(tail)) or nullable
-        default = _coerce_default(_default_value(tail), col_type)
+        nullable = _step(chain, "nullable") is not None or nullable
+        default = _coerce_default(_default_value(chain), col_type)
     return {
         "name": name,
         "type": col_type,
         "nullable": nullable,
         "default": default,
-        "unique": bool(re.search(r"->\s*unique\s*\(", tail)),
-        "indexed": bool(re.search(r"->\s*(?:index|fullText|spatialIndex)\s*\(", tail)),
-        "primary": bool(_PRIMARY_RE.search(tail)) or name == "id",
+        "unique": _step(chain, "unique") is not None,
+        "indexed": _step(chain, "index", "fullText", "spatialIndex") is not None,
+        "primary": _step(chain, "primary") is not None or name == "id",
         "foreign": foreign,
     }
 
 
-def _attach_foreign(columns: list[dict[str, Any]], args_raw: str, tail: str) -> None:
-    """Handle ``$table->foreign('user_id')->references('id')->on('users')`` —
-    attach the FK to the matching column by name."""
-    args = _split_args(args_raw)
-    if not args:
+def _foreign(name: str, chain: list[Step]) -> dict[str, Any] | None:
+    """``->constrained('t')`` / ``->references('c')->on('t')`` on a column definition."""
+    constrained = _step(chain, "constrained")
+    references = _step(chain, "references")
+    if constrained is None and references is None:
+        return None
+    table = _first_string(constrained) or _default_fk_table(name)
+    column = _first_string(references) if references else ("id" if constrained else None)
+    on = _first_string(_step(chain, "on"))
+    # ``references(...)->on(...)`` is explicit migration truth; the convention-based
+    # table guess is only a fallback for ``constrained()`` without an argument.
+    if on:
+        table = on
+    if not column and on:
+        column = "id"
+    return {"table": table, "column": column}
+
+
+def _attach_foreign(columns: list[dict[str, Any]], col_name: str | None, chain: list[Step]) -> None:
+    """``$table->foreign('user_id')->references('id')->on('users')`` — attach the FK by column name."""
+    if not col_name:
         return
-    col_name = args[0].strip().strip("'\"")
-    refs = _REFERENCES_RE.search(tail)
-    on = _ON_RE.search(tail)
-    foreign = {
-        "table": on.group(1) if on else None,
-        "column": refs.group(1) if refs else ("id" if on else None),
-    }
-    for c in columns:
-        if c["name"] == col_name:
-            c["foreign"] = foreign
+    on = _first_string(_step(chain, "on"))
+    references = _first_string(_step(chain, "references"))
+    foreign = {"table": on, "column": references or ("id" if on else None)}
+    for column in columns:
+        if column["name"] == col_name:
+            column["foreign"] = foreign
             return
-    columns.append(_mk(col_name, "bigint unsigned", tail, foreign=foreign))
+    columns.append(_mk(col_name, "bigint unsigned", chain, foreign=foreign))
 
 
-def _match_balanced(code: str, open_idx: int) -> int:
-    depth = 0
-    in_s = in_d = False
-    i = open_idx
-    while i < len(code):
-        ch = code[i]
-        if in_d and ch == "\\":
-            i += 2
+def _columns(calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Columns declared by the Blueprint calls of one Schema block, in source order."""
+    columns: list[dict[str, Any]] = []
+    for call in calls:
+        method = str(call.get("name") or "")
+        args = call.get("args") or []
+        chain: list[Step] = [(str(s.get("name") or ""), s.get("args") or []) for s in call.get("chain") or []]
+        if method in ("timestamps", "timestampsTz"):
+            columns.append(_mk("created_at", "timestamp", chain, True, None, True))
+            columns.append(_mk("updated_at", "timestamp", chain, True, None, True))
+        elif method in ("softDeletes", "softDeletesTz"):
+            columns.append(_mk("deleted_at", "timestamp", chain, True, None, True))
+        elif method == "rememberToken":
+            columns.append(_mk("remember_token", "varchar", chain, True, None, True))
+        elif method == "foreign":
+            _attach_foreign(columns, literal_str(argument(args, 0)), chain)
+        elif method in _TYPED_COLUMN_TYPES:
+            name = "id" if method == "id" else literal_str(argument(args, 0))
+            if name:
+                columns.append(_mk(name, _TYPED_COLUMN_TYPES[method], chain, foreign=_foreign(name, chain)))
+    return columns
+
+
+def _descendants(calls: list[dict[str, Any]], root_id: int) -> list[dict[str, Any]]:
+    """Calls inside the closure argument of call ``root_id`` (at any depth), in source order."""
+    by_id = {call.get("id"): call for call in calls}
+
+    def inside(call: dict[str, Any]) -> bool:
+        seen: set[Any] = set()
+        parent = call.get("parent")
+        while parent is not None and parent not in seen:
+            if parent == root_id:
+                return True
+            seen.add(parent)
+            parent = (by_id.get(parent) or {}).get("parent")
+        return False
+
+    return [call for call in calls if inside(call)]
+
+
+def _up_calls(file: dict[str, Any]) -> list[dict[str, Any]]:
+    """Calls of ``up()``; a legacy migration without classes contributes its top-level calls."""
+    calls = sorted((c for c in file.get("calls") or [] if isinstance(c.get("id"), int)), key=lambda c: c["id"])
+    has_up = any(m.get("name") == "up" for cls in file.get("classes") or [] for m in cls.get("methods") or [])
+    if has_up:
+        return [c for c in calls if str(c.get("scope") or "").endswith("::up")]
+    return [c for c in calls if c.get("scope") is None] if not file.get("classes") else []
+
+
+def parse_migration(facts: PhpFacts, path: str, name: str | None = None) -> dict[str, Any]:
+    """One migration file's schema intent, from its facts.
+
+    Only the ``up()`` method contributes state (``down()`` reverses it). Column
+    renames/drops inside Schema blocks are reported so the collapser can apply
+    them against earlier state — a renamed column is never a new column.
+    """
+    file = facts.file(path) or {}
+    calls = _up_calls(file)
+    created: dict[str, Any] = {}
+    drops: list[str] = []
+    renames: list[tuple[str, str, str]] = []
+    drop_columns: list[tuple[str, str]] = []
+    for call in calls:
+        if call.get("kind") != "static" or short_name(call.get("class")) != "Schema":
             continue
-        if in_s and ch == "\\":
-            i += 2
+        kind = call.get("name")
+        table = literal_str(argument(call.get("args") or [], 0))
+        if not table:
             continue
-        if ch == "'" and not in_d:
-            in_s = not in_s
-        elif ch == '"' and not in_s:
-            in_d = not in_d
-        elif not in_s and not in_d:
-            if ch == "(":
-                depth += 1
-            elif ch == ")":
-                depth -= 1
-                if depth == 0:
-                    return i
-        i += 1
-    return len(code) - 1
-
-
-def _split_args(body: str) -> list[str]:
-    args: list[str] = []
-    depth = 0
-    start = 0
-    in_s = in_d = False
-    i = 0
-    while i < len(body):
-        ch = body[i]
-        if in_d and ch == "\\":
-            i += 2
+        if kind in ("dropIfExists", "drop"):
+            drops.append(table)
             continue
-        if in_s and ch == "\\":
-            i += 2
+        if kind not in ("create", "table"):
             continue
-        if ch == "'" and not in_d:
-            in_s = not in_s
-        elif ch == '"' and not in_s:
-            in_d = not in_d
-        elif not in_s and not in_d:
-            if ch in "([":
-                depth += 1
-            elif ch in ")]":
-                depth = max(0, depth - 1)
-            elif ch == "," and depth == 0:
-                args.append(body[start:i])
-                start = i + 1
-        i += 1
-    tail = body[start:].strip()
-    if tail:
-        args.append(tail)
-    return args
+        body = [c for c in _descendants(calls, call["id"])
+                if c.get("kind") == "method" and str(c.get("receiver") or "").startswith("var:")]
+        for op in body:
+            args = op.get("args") or []
+            if op.get("name") == "renameColumn":
+                old, new = literal_str(argument(args, 0)), literal_str(argument(args, 1))
+                if old and new:
+                    renames.append((table, old, new))
+            elif op.get("name") == "dropColumn":
+                values = [literal_strings(arg.get("value")) for arg in args]
+                drop_columns += [(table, column) for found in values for column in found]
+        columns = _columns(body)
+        if kind == "create":
+            if columns:
+                created[table] = {"columns": columns}
+        else:
+            created.setdefault(table, {"columns": []})
+            created[table]["columns"].extend(columns)
+    return {
+        "migration": name if name is not None else path.rsplit("/", 1)[-1],
+        "created": created,
+        "drops": drops,
+        "renames": renames,
+        "drop_columns": drop_columns,
+    }
 
 
-def parse_migrations_directory(files: list[tuple[str, str]]) -> list[dict[str, Any]]:
-    """Parse several migration files into a list of schema-intent dicts."""
-    return [parse_migration(src, name) for name, src in files]
+def parse_migrations(facts: PhpFacts, directory: str = MIGRATIONS_DIR) -> list[dict[str, Any]]:
+    """Every migration directly in ``database/migrations``, in file-name order."""
+    paths = sorted(str(f.get("path")) for f in facts.files()
+                   if str(f.get("path") or "").startswith(directory)
+                   and "/" not in str(f.get("path"))[len(directory):] and str(f.get("path")).endswith(".php"))
+    return [parse_migration(facts, path) for path in paths]
 
 
 # Eloquent-convention boilerplate columns (timestamps, soft deletes, tokens).

@@ -121,7 +121,7 @@ def test_runtime_reference_names_the_revisions_own_snapshot():
 
 def test_flow_tracing_uses_runtime_edges_only_where_no_static_edge_exists():
     from tests.test_code_quality_flow_tracing import BUSINESS_FILES, PROJECT, REVISION, _chunk, _snapshot
-    from code_quality.flow_tracing import build_call_traces
+    from tests.test_code_quality_flow_tracing import traces as build_call_traces
 
     chunks = [
         _chunk("App\\Controller::create", "src/Controller.php", 10,

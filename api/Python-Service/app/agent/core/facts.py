@@ -163,6 +163,31 @@ class PhpFacts:
         files = [f for f in self.files() if str(f.get("path", "")).startswith(prefix) and "parse_error" not in f]
         return sum(1 for f in files if f.get("strict_types")), len(files)
 
+    def sites(self) -> list[dict[str, Any]]:
+        """Calls and request inputs as language-neutral sites for call-reachability traces.
+
+        ``{language, file, line, scope, call: {kind, name, class, receiver, receiver_type}}`` or
+        ``{language, file, line, scope, input: {kind, name}}``; ``reachability_model`` records match
+        them (@.archcore/code-quality/language-fact-producers.spec.md, rules 32-33).
+        """
+        out: list[dict[str, Any]] = []
+        for file in self.files():
+            for call in file.get("calls") or []:
+                steps = [{"kind": call.get("kind"), "name": call.get("name"), "class": call.get("class"),
+                          "receiver": call.get("receiver"), "receiver_type": call.get("receiver_type")}]
+                # A fluent chain's later steps are method calls on the previous result; ``chain_root``
+                # names the call that started the chain (``DB::connection`` in DB::connection()->select()).
+                root = f"{call.get('class')}::{call.get('name')}" if call.get("class") else call.get("name")
+                steps += [{"kind": "method", "name": step.get("name"), "class": None, "receiver": "expr",
+                           "receiver_type": None, "chain_root": root} for step in call.get("chain") or []]
+                for step in steps:
+                    out.append({"language": self.language, "file": file.get("path"), "line": call.get("line"),
+                                "scope": call.get("scope"), "call": step})
+            for item in file.get("inputs") or []:
+                out.append({"language": self.language, "file": file.get("path"), "line": item.get("line"),
+                            "scope": item.get("scope"), "input": {"kind": item.get("kind"), "name": item.get("name")}})
+        return out
+
 
 # ── per-revision store ────────────────────────────────────────────────────────
 

@@ -334,3 +334,18 @@ def test_archive_runner_extracts_inventoried_source_and_config_but_not_secrets(t
     run_on_archive(buffer.getvalue(), ["app/src/A.php"],
                    checks=[FrameworkCheck("spy", "1", (Capability.TEMPLATES,), run)], registry=Spy())
     assert seen["files"] == ("composer.json", "config/packages/security.yaml", "src/A.php")
+
+
+def test_framework_plugins_provide_vocabulary_and_reachability_models():
+    from agent.core.capability import Capability
+    from agent.core.records import DesignVocabularyRecord, ReachabilityModelRecord
+    from agent.plugins.frameworks.laravel import LaravelFrameworkPlugin
+    from agent.plugins.frameworks.symfony import SymfonyFrameworkPlugin
+
+    for plugin, prefix in ((LaravelFrameworkPlugin(), "illuminate\\database\\"), (SymfonyFrameworkPlugin(), "doctrine\\dbal\\")):
+        vocabulary = plugin.provide(Capability.DESIGN_VOCABULARY, None)
+        models = plugin.provide(Capability.REACHABILITY_MODEL, None)
+        assert all(isinstance(r, DesignVocabularyRecord) and r.framework == plugin.name for r in vocabulary)
+        assert prefix in {r.value for r in vocabulary}
+        assert all(isinstance(r, ReachabilityModelRecord) and r.framework == plugin.name for r in models)
+        assert {r.role for r in models} == {"source", "sink"}

@@ -389,7 +389,8 @@ final class FactsVisitor extends NodeVisitorAbstract
             'annotations' => $this->annotations($node),
             'params' => $params,
             'return_type' => $node->returnType === null ? null : $this->printer->prettyPrint([$node->returnType]),
-            'statements' => count($node->stmts ?? []),
+            // Comment-only bodies parse to a no-op node; it is not a statement.
+            'statements' => count(array_filter($node->stmts ?? [], static fn($stmt) => !$stmt instanceof Stmt\Nop)),
         ];
         $this->scopeStack[] = $class['fqn'] . '::' . $node->name->toString();
         $this->pushVarTypes($node->params);
@@ -533,6 +534,11 @@ final class FactsVisitor extends NodeVisitorAbstract
         if (($var instanceof Expr\PropertyFetch || $var instanceof Expr\NullsafePropertyFetch)
             && $var->var instanceof Expr\Variable && $var->var->name === 'this') {
             return 'prop:' . $this->identifier($var->name);
+        }
+        if (($var instanceof Expr\PropertyFetch || $var instanceof Expr\NullsafePropertyFetch)
+            && $var->var instanceof Expr\Variable && is_string($var->var->name)) {
+            // A property of a variable, e.g. Symfony's $request->query bag: var:request->query.
+            return 'var:' . $var->var->name . '->' . $this->identifier($var->name);
         }
         if ($var instanceof Expr\StaticPropertyFetch) {
             return 'static_prop:' . $this->className($var->class);
