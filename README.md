@@ -254,6 +254,7 @@ Setup for Claude Code and Codex: [`ide/mcp/README.md`](ide/mcp/README.md).
 
 ### Indexing and revisions
 
+- **Every language is indexed:** a revision's PHP, Python, JavaScript/TypeScript (including Vue and Angular templates), Go, Java, C#, Ruby and Rust are all indexed, not only the most common language, so a Laravel app with a Vue frontend is searchable on both sides. Each language is read by its own parser: the PHP CLI (semantic: resolves names across files), Python's `ast`, and Tree-sitter for the rest (syntax: one file at a time). Every chunk records its language, parser, parser version and tier. The index status lists, per language, the parser used and the files chunked, failed and unsupported; a language with no parser (C, C++) is reported as unsupported rather than skipped silently.
 - **Cancel:** an indexing run shows live progress and a **Cancel** button; a cancelled revision reads "Cancelled".
 - **One revision per update:** a Git webhook or hook re-indexes the project and replaces the old revision only when the new one finishes successfully. Failed or cancelled revisions that a newer revision replaced are removed automatically.
 - **Long-running work stays running** when you leave a page or reload: assessments, data deletion, the Runtime helper and embedding rebuilds report their state when you return.

@@ -68,14 +68,14 @@ _FLOW_TYPES = {
     "sink": _SINK,
 }
 _CALLABLE_TYPES = {"method", "function", "class_method", "classmethod"}
-# Most precise producer first (external-analyzer spec clause 36). Runtime edges (indexr-otel)
-# rank last: they fill in calls no static producer resolved (facades, magic methods,
-# container resolution) and never replace a static edge.
-_ORIGIN_RANK = {"scip": 0, "lsp": 1, "runtime": 3}
-
-
 def _origin_rank(origin: Any) -> int:
-    return _ORIGIN_RANK.get(str(origin or ""), 2)
+    """Most precise producer first: scip, lsp, semantic, syntax, then runtime
+    (@.archcore/code-quality/language-fact-producers.spec.md, rule 21). Runtime edges (indexr-otel)
+    rank last: they fill in calls no static producer resolved (facades, magic methods, container
+    resolution) and never replace a static edge."""
+    from producers.ranking import origin_rank
+
+    return origin_rank(origin)
 
 
 def _unavailable(revision_id: str, reason: str) -> dict[str, Any]:

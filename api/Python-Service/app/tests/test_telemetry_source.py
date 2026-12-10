@@ -146,7 +146,9 @@ def test_git_snapshots_index_non_php_languages_with_the_shared_pipeline(tmp_path
 
     result = index_source(str(tmp_path), Snapshot("one", SHA, "b" * 64))
 
+    languages = result.pop("languages")
     assert result == {"chunk_count": 2, "ingested": 2, "graph_nodes": 2}
+    assert languages["python"]["producer"] == "python-ast" and languages["python"]["chunked"] == 1
     assert {c["name"] for c in ingested["chunks"]} == {"main", "helper"}
     assert {d["fqn"] for d in ingested["definitions"]} == {"app\\main\\main", "app\\main\\helper"}
     assert graphed["definitions"] == ingested["definitions"] and maps == [("b" * 64, 2)]

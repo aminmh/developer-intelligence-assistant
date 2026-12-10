@@ -15,6 +15,7 @@ import time
 from typing import Any, Callable
 import zipfile
 
+from infra.php_cli import PhpCliError
 from infra.php_tools import extract_zip_safely
 from telemetry.registry import SnapshotRegistry, default_registry
 from telemetry.snapshot import Snapshot
@@ -89,22 +90,6 @@ def _workspace_archive(workspace: str) -> bytes:
     return buffer.getvalue()
 
 
-def _php_exact_index(workspace: str) -> tuple[list, dict]:
-    """PHP chunks and symbol export. Git snapshots reject partial parses (the CLI's exit 2)."""
-    import json
-
-    from infra.php_cli import PhpCli
-
-    cli = PhpCli()
-    result = cli.run("code-parse", ["--path", workspace, "--output", "json"], timeout=600)
-    if result.returncode != 0:
-        raise ValueError("Source parsing failed or was incomplete")
-    chunks = json.loads(result.stdout)
-    if not isinstance(chunks, list) or not chunks:
-        raise ValueError("Source archive contains no indexable PHP")
-    return chunks, cli.inspect_index(workspace)
-
-
 @contextlib.contextmanager
 def _heartbeat(report, stage: str, start: int, end: int, interval: float = 5.0, cancelled=None):
     """Keep a long stage that has no inner count visibly alive: elapsed time, and a bar that creeps toward ``end``."""
@@ -134,10 +119,10 @@ def _heartbeat(report, stage: str, start: int, end: int, interval: float = 5.0, 
 def index_source(workspace: str, snapshot: Snapshot, force_reindex: bool = False) -> dict:
     """Index a Git or CI snapshot with the same pipeline as uploads, for every supported language.
 
-    PHP keeps the exact parser (no partial parses). Other languages use the shared language
-    dispatch (Tree-sitter, Python AST); SCIP adds TS/JS/Python references when the project has
-    a consented analyzer worker; the repo map is stored for code_repo_map. Languages with no
-    indexer publish the snapshot with semantic indexing marked unavailable, as before.
+    Every language with a registered producer is indexed (PHP CLI, Python AST, Tree-sitter); the
+    PHP CLI stays strict (no partial parses). SCIP adds TS/JS/Python references when the project
+    has a consented analyzer worker; the repo map is stored for code_repo_map. A revision with no
+    producer-readable source is published with semantic indexing marked unavailable.
     """
     from index.indexing_service import IndexingService
     from index.llamaindex_layer import CodePropertyGraph
@@ -150,16 +135,17 @@ def index_source(workspace: str, snapshot: Snapshot, force_reindex: bool = False
         registry.set_progress(snapshot.project_id, snapshot.reference, stage, percent, detail)
 
     report("Parsing source", 2)
-    has_php = any(path.is_file() and path.suffix.lower() == ".php" for path in Path(workspace).rglob("*"))
-    if has_php:
-        chunks, exported = _php_exact_index(workspace)
-    else:
-        try:
-            chunks, exported, error = IndexingService._parse_source(workspace, snapshot.project_id)
-        except Exception as exc:  # no recognizable language falls through to the PHP parser
-            chunks, exported, error = [], {}, f"No supported language indexer could parse this source ({type(exc).__name__})."
-        if not chunks:
-            return _unavailable_semantic_index(error or "No supported language indexer found source to index.")
+    # Every language with a registered producer (@.archcore/code-quality/language-fact-producers.spec.md,
+    # rule 17). Strict: a native producer that cannot parse completely (the PHP CLI's exit 2) fails
+    # the snapshot, as before; other producers report partial coverage.
+    try:
+        chunks, exported, error = IndexingService._parse_source(workspace, snapshot.project_id, strict=True)
+    except PhpCliError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — no producer could read this source
+        chunks, exported, error = [], {}, f"No supported language indexer could parse this source ({type(exc).__name__})."
+    if not chunks:
+        return _unavailable_semantic_index(error or "No supported language indexer found source to index.")
     _normalize_exported_paths(exported, workspace)
     registered = resolve_registered_revision(snapshot)
     # Overall share per stage; the language-server stage has no inner count and is the slowest on large projects.
@@ -218,7 +204,8 @@ def index_source(workspace: str, snapshot: Snapshot, force_reindex: bool = False
     progress()
     report("Finalizing", 96)
     InspectionService().index(workspace, snapshot.key, exported=exported, snapshot=snapshot)
-    return result
+    # Per-language producer status (@.archcore/code-quality/language-fact-producers.spec.md, rule 20).
+    return {**result, "languages": exported.get("languages") or {}}
 
 
 class SourceService:

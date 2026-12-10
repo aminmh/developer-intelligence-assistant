@@ -40,7 +40,8 @@ class TestRegistration:
 
     def test_builtins_registered(self):
         registry = make_registry()
-        assert set(registry.languages) == {"php"}
+        # Every language with a registered producer has a plugin (language-fact-producers spec).
+        assert set(registry.languages) == {"php", "python", "typescript", "go", "java", "csharp", "ruby", "rust"}
         assert set(registry.frameworks) == {"laravel", "symfony", "testframework", "angular", "react", "vue"}
         assert isinstance(registry.language("php"), PhpLanguagePlugin)
         assert isinstance(registry.framework("laravel"), LaravelFrameworkPlugin)

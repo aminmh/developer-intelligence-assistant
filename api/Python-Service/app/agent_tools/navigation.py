@@ -294,18 +294,18 @@ def _language_of(path: str | None) -> str | None:
 _MAX_LOOKUP_DEFINITIONS = 5
 
 
-# Edge preference when producers report the same site (external-analyzer spec clause 36):
-# SCIP indexers, then language servers, then parsers (php-parser, tree-sitter, python-ast).
-_ORIGIN_RANK = {"scip": 0, "lsp": 1}
-
-
 def _prefer_precise(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One row per site: the most precise producer's row (`scip` > `lsp` > parser)."""
+    """One row per site: the most precise producer's row.
+
+    `scip` > `lsp` > semantic producers > syntax producers > runtime
+    (@.archcore/code-quality/language-fact-producers.spec.md, rule 21).
+    """
+    from producers.ranking import origin_rank
+
     chosen: dict[tuple, dict[str, Any]] = {}
     for item in items:
         key = (item.get("path"), item.get("line"), item.get("symbol"))
-        rank = _ORIGIN_RANK.get(str(item.get("origin")), 2)
-        if key not in chosen or rank < _ORIGIN_RANK.get(str(chosen[key].get("origin")), 2):
+        if key not in chosen or origin_rank(item.get("origin")) < origin_rank(chosen[key].get("origin")):
             chosen[key] = item
     return list(chosen.values())
 
