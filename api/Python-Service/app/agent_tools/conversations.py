@@ -10,6 +10,7 @@ mid-tool-call, and the next question could not safely continue it. Paused runs k
 """
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import threading
@@ -22,6 +23,10 @@ MAX_QUESTION_CHARS = 600
 MAX_ANSWER_CHARS = 1_400
 MAX_HISTORY_CHARS = 6_000
 RETENTION = timedelta(days=30)
+MAX_THREAD_BYTES = 2_000_000
+MAX_THREAD_MESSAGES = 200
+MAX_THREADS_PER_OWNER = 500
+TITLE_CHARS = 80
 FOLLOW_UP_WORDS = 14
 _ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _FOLLOW_UP = re.compile(r"^\s*(and|also|why|how come|what about|which|what else|then|so|but|can you|could you|explain|show|more|that|this|those|these|it|they)\b", re.I)
@@ -51,6 +56,11 @@ class ConversationStore:
                 owner TEXT NOT NULL, conversation_id TEXT NOT NULL, seq INTEGER NOT NULL, question TEXT NOT NULL,
                 answer TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(owner, conversation_id, seq))""")
             db.execute("CREATE INDEX IF NOT EXISTS chat_turns_created ON chat_turns(created_at)")
+            # Saved chats (the history list). Kept until the user removes them, unlike the follow-up memory above.
+            db.execute("""CREATE TABLE IF NOT EXISTS chat_threads (
+                owner TEXT NOT NULL, conversation_id TEXT NOT NULL, title TEXT NOT NULL, messages TEXT NOT NULL,
+                message_count INTEGER NOT NULL, archived INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL, PRIMARY KEY(owner, conversation_id))""")
 
     def _connect(self):
         db = sqlite3.connect(self.path, timeout=30)
@@ -85,6 +95,80 @@ class ConversationStore:
             return 0
         with self._connect() as db:
             return db.execute("DELETE FROM chat_turns WHERE owner=? AND conversation_id=?", (owner, conversation_id)).rowcount
+
+    # ---- saved chats -------------------------------------------------------------------------------------------------
+
+    def save_thread(self, owner: str | None, conversation_id: Any, messages: Any) -> dict[str, Any] | None:
+        """Create or replace the saved chat; user text is stored after secret redaction. Returns its summary."""
+        if not owner or not valid_id(conversation_id) or not isinstance(messages, list):
+            return None
+        from guardrails.secrets import redact
+
+        kept: list[dict[str, Any]] = []
+        for item in messages[-MAX_THREAD_MESSAGES:]:
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str) or item.get("role") not in {"user", "assistant", "orchestration"}:
+                continue
+            row = dict(item)
+            row["streaming"] = False
+            if row["role"] == "user" and isinstance(row.get("content"), str):
+                row["content"] = redact(row["content"]).text
+            kept.append(row)
+        if not any(m["role"] == "user" and str(m.get("content", "")).strip() for m in kept):
+            return None
+        payload = json.dumps(kept, ensure_ascii=False)
+        while len(payload.encode("utf-8")) > MAX_THREAD_BYTES and len(kept) > 1:
+            kept = kept[max(1, len(kept) // 4):]
+            payload = json.dumps(kept, ensure_ascii=False)
+        first = next(m for m in kept if m["role"] == "user" and str(m.get("content", "")).strip())
+        title = " ".join(str(first["content"]).split())[:TITLE_CHARS]
+        now = _now().isoformat()
+        with _lock, self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute("SELECT created_at, archived FROM chat_threads WHERE owner=? AND conversation_id=?",
+                                  (owner, conversation_id)).fetchone()
+            if existing is None and db.execute("SELECT COUNT(*) FROM chat_threads WHERE owner=?", (owner,)).fetchone()[0] >= MAX_THREADS_PER_OWNER:
+                return None
+            db.execute("INSERT OR REPLACE INTO chat_threads(owner,conversation_id,title,messages,message_count,archived,created_at,updated_at) "
+                       "VALUES(?,?,?,?,?,?,?,?)",
+                       (owner, conversation_id, title, payload, len(kept), existing["archived"] if existing else 0,
+                        existing["created_at"] if existing else now, now))
+        return {"id": conversation_id, "title": title, "message_count": len(kept), "archived": bool(existing and existing["archived"]),
+                "updated_at": now}
+
+    def list_threads(self, owner: str | None, archived: bool = False) -> list[dict[str, Any]]:
+        if not owner:
+            return []
+        with self._connect() as db:
+            rows = db.execute("SELECT conversation_id, title, message_count, archived, created_at, updated_at FROM chat_threads "
+                              "WHERE owner=? AND archived=? ORDER BY updated_at DESC", (owner, 1 if archived else 0)).fetchall()
+        return [{"id": r["conversation_id"], "title": r["title"], "message_count": r["message_count"], "archived": bool(r["archived"]),
+                 "created_at": r["created_at"], "updated_at": r["updated_at"]} for r in rows]
+
+    def get_thread(self, owner: str | None, conversation_id: Any) -> dict[str, Any] | None:
+        if not owner or not valid_id(conversation_id):
+            return None
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM chat_threads WHERE owner=? AND conversation_id=?", (owner, conversation_id)).fetchone()
+        if row is None:
+            return None
+        return {"id": row["conversation_id"], "title": row["title"], "archived": bool(row["archived"]),
+                "created_at": row["created_at"], "updated_at": row["updated_at"], "messages": json.loads(row["messages"])}
+
+    def set_archived(self, owner: str | None, conversation_id: Any, archived: bool) -> bool:
+        if not owner or not valid_id(conversation_id):
+            return False
+        with self._connect() as db:
+            return db.execute("UPDATE chat_threads SET archived=? WHERE owner=? AND conversation_id=?",
+                              (1 if archived else 0, owner, conversation_id)).rowcount > 0
+
+    def delete_thread(self, owner: str | None, conversation_id: Any) -> bool:
+        """Remove a saved chat and the follow-up memory of it."""
+        if not owner or not valid_id(conversation_id):
+            return False
+        with self._connect() as db:
+            removed = db.execute("DELETE FROM chat_threads WHERE owner=? AND conversation_id=?", (owner, conversation_id)).rowcount
+        self.delete(owner, conversation_id)
+        return removed > 0
 
     def prune(self) -> int:
         cutoff = (_now() - RETENTION).isoformat()

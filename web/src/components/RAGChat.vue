@@ -43,6 +43,7 @@ import { useProjectScope } from '../composables/useProjectScope';
 import type { PipelineStep } from './PipelineProgress.vue';
 import { describeRevision, type RevisionView } from '../utils/chatRevisions';
 import { downloadChatHtml, exportableMessages } from '../utils/chatExport';
+import ChatHistory from './ChatHistory.vue';
 
 interface CodeValidation {
   language?: string;
@@ -91,6 +92,8 @@ const props = defineProps<{
   useRemote: boolean;
   previewMode: 'off' | 'inline' | 'gate';
   gatePreview: { text: string; markdown: string } | null;
+  conversationId?: string;
+  historyRefresh?: number;
 }>();
 
 const emit = defineEmits<{
@@ -105,6 +108,8 @@ const emit = defineEmits<{
   (e: 'decideApproval', messageId: string, decision: 'approve' | 'deny'): void;
   (e: 'openKnowledgeBase'): void;
   (e: 'newConversation'): void;
+  (e: 'openThread', thread: { id: string; messages: any[] }): void;
+  (e: 'threadRemoved', id: string): void;
 }>();
 
 const ROUTES = ['code_explain', 'code_refactor', 'debug', 'search', 'knowledge', 'chat'];
@@ -374,6 +379,9 @@ const answerSource = computed(() => {
           <span v-else><b>{{ scope.projectId.value }}</b> has no indexed revision yet. Index it before asking about its code.</span>
           <button type="button" class="chat-btn" @click="emit('openKnowledgeBase')">Open knowledge base</button>
         </div>
+
+        <ChatHistory :currentId="conversationId ?? ''" :busy="loading || messages.some((m) => m.streaming)" :refreshKey="historyRefresh ?? 0"
+          @open="emit('openThread', $event)" @removed="emit('threadRemoved', $event)" />
 
         <div v-if="messages.length" class="chat-convo-bar">
           <span class="chat-convo-hint">Follow-up questions use the last few questions and answers of this chat.</span>

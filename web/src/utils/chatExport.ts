@@ -129,3 +129,41 @@ export function downloadChatHtml(messages: ExportableMessage[], meta: ChatExport
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
+
+export type ChatExportFormat = 'html' | 'md' | 'json';
+
+/** The conversation as Markdown: one heading per message. */
+export function buildChatMarkdown(messages: ExportableMessage[], meta: ChatExportMeta = {}): string {
+  const turns = exportableMessages(messages);
+  const lines = [`# ${meta.title ? `Chat · ${meta.title}` : 'Chat conversation'}`, '',
+    `Exported ${(meta.exportedAt ?? new Date()).toLocaleString()} · ${turns.length} message${turns.length === 1 ? '' : 's'}`, ''];
+  for (const message of turns) {
+    const who = message.role === 'user' ? 'You' : AI_NAME;
+    const details = [message.role === 'user' ? '' : message.routeName, message.role === 'user' ? '' : message.llmUsed, message.timestamp].filter(Boolean).join(' · ');
+    lines.push(`## ${who}${details ? ` · ${details}` : ''}`, '', message.content.trim(), '');
+  }
+  return lines.join('\n');
+}
+
+/** The conversation as JSON: the real turns only, with the fields a person or a script would want. */
+export function buildChatJson(messages: ExportableMessage[], meta: ChatExportMeta = {}): string {
+  const turns = exportableMessages(messages).map((m) => ({
+    role: m.role, content: m.content, timestamp: m.timestamp,
+    ...(m.routeName ? { route: m.routeName } : {}), ...(m.llmUsed ? { model: m.llmUsed } : {}),
+  }));
+  return JSON.stringify({ title: meta.title ?? null, exportedAt: (meta.exportedAt ?? new Date()).toISOString(), messages: turns }, null, 2);
+}
+
+/** Saves the conversation in the chosen format through the browser's download. */
+export function downloadChat(messages: ExportableMessage[], format: ChatExportFormat, meta: ChatExportMeta = {}): void {
+  if (format === 'html') return downloadChatHtml(messages, meta);
+  const exportedAt = meta.exportedAt ?? new Date();
+  const text = format === 'md' ? buildChatMarkdown(messages, { ...meta, exportedAt }) : buildChatJson(messages, { ...meta, exportedAt });
+  const type = format === 'md' ? 'text/markdown;charset=utf-8' : 'application/json;charset=utf-8';
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = chatExportFileName(meta.title, exportedAt).replace(/\.html$/, `.${format}`);
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}

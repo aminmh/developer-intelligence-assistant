@@ -1717,6 +1717,92 @@ def forget_conversation(
     return {"deleted": ConversationStore().delete(owner, conversation_id)}
 
 
+def _thread_owner(secret: str | None, user_id: str | None) -> str:
+    owner = _request_owner(secret, user_id)
+    if not owner:
+        raise HTTPException(status_code=401, detail="Authenticated user identity required")
+    return owner
+
+
+def _thread_id(conversation_id: str) -> str:
+    from agent_tools.conversations import valid_id
+
+    if not valid_id(conversation_id):
+        raise HTTPException(status_code=422, detail="Invalid conversation identity.")
+    return conversation_id
+
+
+@app.get("/answer/threads", tags=["Code Intelligence"], summary="List saved chats",
+         description="The calling user's saved chats, newest first; archived=true lists the archived ones.")
+def list_chat_threads(
+    archived: bool = False,
+    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
+    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
+):
+    from agent_tools.conversations import ConversationStore
+
+    return {"threads": ConversationStore().list_threads(_thread_owner(x_internal_secret, x_user_id), archived)}
+
+
+@app.get("/answer/threads/{conversation_id}", tags=["Code Intelligence"], summary="Read a saved chat")
+def get_chat_thread(
+    conversation_id: str,
+    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
+    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
+):
+    from agent_tools.conversations import ConversationStore
+
+    thread = ConversationStore().get_thread(_thread_owner(x_internal_secret, x_user_id), _thread_id(conversation_id))
+    if thread is None:
+        raise HTTPException(status_code=404, detail="This chat was not found.")
+    return thread
+
+
+@app.put("/answer/threads/{conversation_id}", tags=["Code Intelligence"], summary="Save a chat",
+         description="Creates or replaces the saved transcript of one chat of the calling user.")
+def save_chat_thread(
+    conversation_id: str,
+    body: dict,
+    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
+    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
+):
+    from agent_tools.conversations import ConversationStore
+
+    saved = ConversationStore().save_thread(_thread_owner(x_internal_secret, x_user_id), _thread_id(conversation_id), body.get("messages"))
+    if saved is None:
+        raise HTTPException(status_code=422, detail="This chat could not be saved.")
+    return saved
+
+
+@app.post("/answer/threads/{conversation_id}/archive", tags=["Code Intelligence"], summary="Archive or restore a saved chat")
+def archive_chat_thread(
+    conversation_id: str,
+    body: dict,
+    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
+    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
+):
+    from agent_tools.conversations import ConversationStore
+
+    archived = body.get("archived", True) is not False
+    if not ConversationStore().set_archived(_thread_owner(x_internal_secret, x_user_id), _thread_id(conversation_id), archived):
+        raise HTTPException(status_code=404, detail="This chat was not found.")
+    return {"archived": archived}
+
+
+@app.delete("/answer/threads/{conversation_id}", tags=["Code Intelligence"], summary="Remove a saved chat",
+            description="Deletes a saved chat and the follow-up memory of it.")
+def delete_chat_thread(
+    conversation_id: str,
+    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
+    x_user_id: Annotated[str | None, Header(alias="X-User-Id")] = None,
+):
+    from agent_tools.conversations import ConversationStore
+
+    if not ConversationStore().delete_thread(_thread_owner(x_internal_secret, x_user_id), _thread_id(conversation_id)):
+        raise HTTPException(status_code=404, detail="This chat was not found.")
+    return {"deleted": True}
+
+
 @app.post(
     "/feedback",
     tags=["Code Intelligence"],

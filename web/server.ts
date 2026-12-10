@@ -2058,6 +2058,26 @@ async function startServer() {
     }
   });
 
+  // Saved chats (the history list): per signed-in user, kept by the Python service until the user removes them.
+  const chatThread = (method: string, path: string) => async (req: express.Request, res: express.Response) => {
+    try {
+      const target = path.replace(':id', encodeURIComponent(req.params.id ?? '')) + (method === 'GET' && req.query.archived === 'true' ? '?archived=true' : '');
+      const response = await fetch(`${PYTHON_API_URL}${target}`, {
+        method,
+        headers: { 'Content-Type': 'application/json', ...answerOwnerHeaders(res) },
+        body: method === 'PUT' || method === 'POST' ? JSON.stringify(req.body ?? {}) : undefined,
+      });
+      res.status(response.status).json(await response.json().catch(() => ({})));
+    } catch (error: any) {
+      res.status(502).json({ success: false, error: error?.message || 'Chat history is unavailable.' });
+    }
+  };
+  app.get('/api/chat-history', chatThread('GET', '/answer/threads'));
+  app.get('/api/chat-history/:id', chatThread('GET', '/answer/threads/:id'));
+  app.put('/api/chat-history/:id', chatThread('PUT', '/answer/threads/:id'));
+  app.post('/api/chat-history/:id/archive', chatThread('POST', '/answer/threads/:id/archive'));
+  app.delete('/api/chat-history/:id', chatThread('DELETE', '/answer/threads/:id'));
+
   // Attach again to an answer that is generating (or finished): the page was reloaded or left meanwhile.
   app.get('/api/query/stream/:jobId', (req, res) => {
     const job = answerJobs.get(req.params.jobId);
