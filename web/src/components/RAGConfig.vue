@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Activity, Check, Database, KeyRound, Layers3, Palette, Save, Wrench } from 'lucide-vue-next';
+import { Activity, Check, Database, KeyRound, Layers3, MessageSquareText, Palette, Save, Wrench } from 'lucide-vue-next';
 import type { AppearancePreferences, RAGConfig } from '../types';
 import { useUrlTab } from '../composables/useUrlTab';
 import AppearanceCard from './config/AppearanceCard.vue';
@@ -14,14 +14,15 @@ import LlmToolsCard from './config/LlmToolsCard.vue';
 import RuntimeTelemetryCard from './config/RuntimeTelemetryCard.vue';
 import IdeTokensCard from './config/IdeTokensCard.vue';
 import BugReportingCard from './config/BugReportingCard.vue';
+import ChatPromptCard from './config/ChatPromptCard.vue';
 
 const props = defineProps<{
   config: RAGConfig;
   appearance: AppearancePreferences;
 }>();
 
-type ConfigSection = 'appearance' | 'models' | 'retrieval' | 'tools' | 'runtime' | 'ide' | 'reporting';
-const activeSection = useUrlTab<ConfigSection>({ values: ['appearance', 'models', 'retrieval', 'tools', 'runtime', 'ide', 'reporting'], fallback: 'appearance' });
+type ConfigSection = 'appearance' | 'models' | 'prompt' | 'retrieval' | 'tools' | 'runtime' | 'ide' | 'reporting';
+const activeSection = useUrlTab<ConfigSection>({ values: ['appearance', 'models', 'prompt', 'retrieval', 'tools', 'runtime', 'ide', 'reporting'], fallback: 'appearance' });
 
 const emit = defineEmits<{
   (e: 'saveConfig'): void;
@@ -31,6 +32,7 @@ const emit = defineEmits<{
 const sections: Array<{ value: ConfigSection; label: string; description: string; summary: string; icon: typeof Palette }> = [
   { value: 'appearance', label: 'Appearance', description: 'Theme, colours, fonts, panels', summary: 'Changes apply instantly and are saved in this browser only.', icon: Palette },
   { value: 'models', label: 'Models and providers', description: 'Chat, embedding and external models', summary: 'Local providers, sampling, and the external OpenAI-compatible model.', icon: Layers3 },
+  { value: 'prompt', label: 'Chat instructions', description: 'The system prompt for chat answers', summary: 'The instructions every chat answer starts from. Security rules are always added after them.', icon: MessageSquareText },
   { value: 'retrieval', label: 'Retrieval and context', description: 'Vector store, reranker, preview', summary: 'Where code is stored and how context is found, ranked and previewed.', icon: Database },
   { value: 'tools', label: 'LLM tools', description: 'Tool access and approvals', summary: '', icon: Wrench },
   { value: 'runtime', label: 'Runtime telemetry', description: 'ClickHouse and collectors', summary: '', icon: Activity },
@@ -96,6 +98,8 @@ const updateAppearance = <K extends keyof AppearancePreferences>(
             <LlmProvidersCard :config="config" :update-field="updateField" />
             <ExternalModelCard :config="config" :update-field="updateField" />
           </div>
+
+          <ChatPromptCard v-else-if="activeSection === 'prompt'" />
 
           <div v-else-if="activeSection === 'retrieval'" class="st-legacy">
             <VectorStoreCard :config="config" :update-field="updateField" />

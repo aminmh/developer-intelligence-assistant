@@ -23,21 +23,11 @@ from runtime.llm import complete_with_model, stream_complete_with_model
 from projects.project_knowledge import build_grounding
 from infra.settings import settings
 from guardrails import prompt_log
-from guardrails.injection import DATA_INSTRUCTION, quote_data
-from guardrails.secrets import REDACTION_INSTRUCTION
+from guardrails.injection import quote_data
+from rag.system_prompt import DEFAULT_INSTRUCTIONS, GUARDRAILS, current_system_prompt
 
-SYSTEM_PROMPT = (
-    "You are an expert developer assistant RAG system. Answer the user's coding "
-    "query strictly using the retrieved code snippets and file context. If the "
-    "retrieved context does not contain enough information to solve the request, "
-    "state clearly what is missing and then use your broad pre-trained software "
-    "development knowledge to give a comprehensive, helpful solution. Always "
-    "output Markdown with complete type declarations and clear syntax-highlighted "
-    "code blocks where appropriate.\n\n"
-    "CRITICAL: Answer the user's question directly. Never restate, quote, or "
-    "reproduce the retrieved context verbatim in your answer. The retrieved code "
-    "is source material only — cite or summarize from it, do not dump it."
-) + DATA_INSTRUCTION + REDACTION_INSTRUCTION
+# The default prompt; what is actually sent is current_system_prompt(), which an administrator can customize in Settings.
+SYSTEM_PROMPT = DEFAULT_INSTRUCTIONS + GUARDRAILS
 
 # Cap retrieved context so the model answers instead of echoing the dump.
 MAX_CONTEXT_BLOCKS = 8
@@ -63,9 +53,9 @@ def _usage_metadata(prompt: str, answer: str, provider_usage: dict | None) -> tu
         usage = dict(provider_usage)
     else:
         usage = {
-            "prompt_tokens": _estimate_tokens(SYSTEM_PROMPT + "\n" + prompt),
+            "prompt_tokens": _estimate_tokens(current_system_prompt() + "\n" + prompt),
             "completion_tokens": _estimate_tokens(answer),
-            "total_tokens": _estimate_tokens(SYSTEM_PROMPT + "\n" + prompt) + _estimate_tokens(answer),
+            "total_tokens": _estimate_tokens(current_system_prompt() + "\n" + prompt) + _estimate_tokens(answer),
             "estimated": True,
             "source": "estimate",
         }
@@ -164,7 +154,7 @@ def _log_prompt(question: str, prompt: str, contexts: Optional[List[Dict[str, An
     (@.archcore/security/prompt-logs-hold-no-source-by-default.adr.md).
     """
     prompt_log.record(question, contexts=(contexts or [])[:MAX_CONTEXT_BLOCKS], route=route, usage=usage,
-                      prompt=render_context_window(SYSTEM_PROMPT, prompt))
+                      prompt=render_context_window(current_system_prompt(), prompt))
 
 
 def _start_agent(prompt: str, tool_context: Any, temperature: float, top_p: float,
@@ -178,7 +168,7 @@ def _start_agent(prompt: str, tool_context: Any, temperature: float, top_p: floa
         return None
     from agent_tools.runtime import AgentUnavailable, stream_agent_answer
 
-    events = stream_agent_answer(prompt, SYSTEM_PROMPT, tool_context, temperature=temperature, top_p=top_p,
+    events = stream_agent_answer(prompt, current_system_prompt(), tool_context, temperature=temperature, top_p=top_p,
                                  run_meta=run_meta)
     try:
         return next(events), events
@@ -296,7 +286,7 @@ def generate_answer(
     window = (
         preview_window
         if preview_window is not None
-        else render_context_window(SYSTEM_PROMPT, prompt)
+        else render_context_window(current_system_prompt(), prompt)
     )
 
     if preview_only:
@@ -332,7 +322,7 @@ def generate_answer(
     try:
         completion = complete_with_model(
             prompt,
-            system=SYSTEM_PROMPT,
+            system=current_system_prompt(),
             temperature=temp,
             top_p=topp,
             provider="remote" if use_remote else "local",
@@ -401,7 +391,7 @@ def generate_answer_stream(
     window = (
         preview_window
         if preview_window is not None
-        else render_context_window(SYSTEM_PROMPT, prompt)
+        else render_context_window(current_system_prompt(), prompt)
     )
 
     if preview_only:
@@ -456,7 +446,7 @@ def generate_answer_stream(
     try:
         for chunk in stream_complete_with_model(
             prompt,
-            system=SYSTEM_PROMPT,
+            system=current_system_prompt(),
             temperature=temp,
             top_p=topp,
             provider="remote" if use_remote else "local",

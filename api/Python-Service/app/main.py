@@ -359,6 +359,7 @@ app.include_router(telemetry_working_tree_router)
 
 from inspection.http import router as inspection_router  # noqa: E402 — after app exists
 from routers.developer_logs import router as developer_logs_router  # noqa: E402 — after app exists
+from routers.chat_prompt import router as chat_prompt_router  # noqa: E402 — after app exists
 from routers.system import router as system_router  # noqa: E402 — after app exists
 from routers.evaluator import router as evaluator_router  # noqa: E402 — after app exists
 from routers.embedding_jobs import router as embedding_jobs_router  # noqa: E402 — after app exists
@@ -367,6 +368,7 @@ from analysis.schema_draft_routes import router as schema_draft_router  # noqa: 
 
 app.include_router(inspection_router)
 app.include_router(developer_logs_router)
+app.include_router(chat_prompt_router)
 app.include_router(system_router)
 app.include_router(evaluator_router)
 app.include_router(embedding_jobs_router)
