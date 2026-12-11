@@ -1,14 +1,17 @@
 """Static checks for Angular, React, and Vue source: accessibility, security, reliability, performance.
 
-Plan: @.archcore/frontend-assist/frontend-developer-assistance.plan.md (Phase 6, task 32).
+Plan: @.archcore/frontend-assist/frontend-developer-assistance.plan.md (Phase 6, task 32), and
+@.archcore/code-quality/implement-language-fact-producers.plan.md (Phase 5).
 
-These run in-process on source text, with no Node toolchain and no project
-dependencies installed, so they work on any uploaded revision. They are not a
-replacement for ESLint or the TypeScript compiler: each rule looks for one
-pattern that is wrong in almost every codebase and reports it with file and
-line. Markup is read tag by tag (Vue templates, Angular templates, and JSX
-through its syntax tree), so a rule sees an element's attributes, not a regex
-guess over the whole file.
+Rules with a bundled ESLint equivalent run in ESLint (spec
+@.archcore/code-quality/language-fact-producers.spec.md, rules 35-37): the pinned ESLint and plugins
+of the ``ts-facts`` package, the application's own flat configuration, no project configuration and
+no inline configuration. ``ESLINT_RULES`` maps each to its area and severity. Disable comments are
+detected by the application; their findings are counted as suppressed, not reported.
+
+The in-house rules below have no bundled equivalent yet and still read source text. No project
+dependency is installed and no project code runs. Markup is read tag by tag (Vue templates, Angular
+templates, and JSX through its syntax tree), so a rule sees an element's attributes.
 
 Areas: ``accessibility`` is reported on its own. The other areas map onto the
 Code Quality categories (security, reliability, performance, maintainability),
@@ -27,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-CHECKS_VERSION = "frontend-checks-3"
+CHECKS_VERSION = "frontend-checks-4"   # 4: migrated rules run in ESLint
 MAX_FILES = 4000
 MAX_FILE_BYTES = 1_000_000
 MAX_MANIFEST_BYTES = 30_000_000              # package-lock.json files of large workspaces
@@ -42,30 +45,49 @@ _SUFFIXES = (".vue", ".jsx", ".tsx", ".ts", ".js", ".mjs", ".html")
 
 # rule id -> (area, severity, message)
 RULES: dict[str, tuple[str, str, str]] = {
-    "a11y-img-alt": ("accessibility", "WARNING", "Image has no alt text. Add alt, or alt=\"\" if it is decorative."),
-    "a11y-click-on-noninteractive": ("accessibility", "WARNING", "A click handler on a {tag} cannot be reached by keyboard. "
-                                     "Use a button, or add role and tabindex with a key handler."),
     "a11y-control-no-name": ("accessibility", "WARNING", "This {tag} has no accessible name: it shows no text and has no aria-label."),
     "a11y-input-no-label": ("accessibility", "WARNING", "Form field has no label. Wrap it in a label, or add aria-label or a matching label for=."),
-    "a11y-positive-tabindex": ("accessibility", "WARNING", "A positive tabindex breaks the natural keyboard order. Use 0 or -1."),
     "a11y-link-no-href": ("accessibility", "WARNING", "Link has a click handler but no destination, so it is not a link to keyboards and "
                           "screen readers. Use a button, or give it an href."),
     "frontend-raw-html": ("security", "WARNING", "Raw HTML is rendered ({how}). If any part of it comes from a user or an API, this allows "
                           "script injection. Render text, or sanitize the HTML first."),
     "frontend-token-in-web-storage": ("security", "WARNING", "A credential is written to browser storage, where any script on the page "
                                       "can read it. Prefer an HttpOnly cookie."),
-    "frontend-eval": ("security", "ERROR", "Code is built from a string and executed ({how})."),
-    "frontend-list-without-key": ("reliability", "WARNING", "List items are rendered without a key, so the framework can mix up their state "
-                                  "when the list changes."),
     "frontend-index-as-key": ("reliability", "INFO", "The list index is used as the key. Reordering or removing items will reuse the wrong "
                               "element state. Use a stable ID."),
     "frontend-timer-not-cleared": ("reliability", "WARNING", "This file starts an interval but never clears one, so it keeps running after "
                                    "the component is gone."),
     "frontend-listener-not-removed": ("reliability", "WARNING", "This file adds a window or document listener but never removes one."),
-    "frontend-ngfor-without-trackby": ("performance", "INFO", "*ngFor without trackBy re-creates every row when the list changes."),
     "frontend-large-component": ("maintainability", "INFO", "This component file has {lines} lines. Files this long are hard to review and "
                                  "test; consider splitting it."),
 }
+# Frontend rules that run in ESLint (spec rule 36): ESLint rule -> (area, severity, the in-house rule it
+# replaced). The runner's configuration (ts-facts src/eslint/config.mjs) enables exactly these rules.
+ESLINT_RULES: dict[str, tuple[str, str, str]] = {
+    "jsx-a11y/alt-text": ("accessibility", "WARNING", "a11y-img-alt"),
+    "vuejs-accessibility/alt-text": ("accessibility", "WARNING", "a11y-img-alt"),
+    "@angular-eslint/template/alt-text": ("accessibility", "WARNING", "a11y-img-alt"),
+    "jsx-a11y/click-events-have-key-events": ("accessibility", "WARNING", "a11y-click-on-noninteractive"),
+    "jsx-a11y/no-static-element-interactions": ("accessibility", "WARNING", "a11y-click-on-noninteractive"),
+    "vuejs-accessibility/click-events-have-key-events": ("accessibility", "WARNING", "a11y-click-on-noninteractive"),
+    "@angular-eslint/template/click-events-have-key-events": ("accessibility", "WARNING", "a11y-click-on-noninteractive"),
+    "@angular-eslint/template/interactive-supports-focus": ("accessibility", "WARNING", "a11y-click-on-noninteractive"),
+    "jsx-a11y/tabindex-no-positive": ("accessibility", "WARNING", "a11y-positive-tabindex"),
+    "vuejs-accessibility/tabindex-no-positive": ("accessibility", "WARNING", "a11y-positive-tabindex"),
+    "@angular-eslint/template/no-positive-tabindex": ("accessibility", "WARNING", "a11y-positive-tabindex"),
+    "no-eval": ("security", "ERROR", "frontend-eval"),
+    "no-new-func": ("security", "ERROR", "frontend-eval"),
+    "vue/no-v-html": ("security", "WARNING", "frontend-raw-html"),
+    "react/no-danger": ("security", "WARNING", "frontend-raw-html"),
+    "vue/require-v-for-key": ("reliability", "WARNING", "frontend-list-without-key"),
+    "react/jsx-key": ("reliability", "WARNING", "frontend-list-without-key"),
+    "react/no-array-index-key": ("reliability", "INFO", "frontend-index-as-key"),
+    "@angular-eslint/template/use-track-by-function": ("performance", "INFO", "frontend-ngfor-without-trackby"),
+}
+# In-house rules that no longer run in Python: unavailable, not clean, when ESLint cannot run (failure rule 6).
+MIGRATED_RULES = ("a11y-click-on-noninteractive", "a11y-img-alt", "a11y-positive-tabindex", "frontend-eval",
+                  "frontend-list-without-key", "frontend-ngfor-without-trackby")
+
 _INTERACTIVE = {"button", "a", "input", "select", "textarea", "summary", "label", "option", "details"}
 _NAME_ATTRIBUTES = ("aria-label", "aria-labelledby", "title", ":aria-label", "[attr.aria-label]", "[aria-label]",
                     ":title", "[title]", "v-bind:aria-label", "v-tooltip", "matTooltip", "[matTooltip]")
@@ -233,11 +255,6 @@ def _markup_findings(elements: list[Element], framework: str) -> Iterator[tuple[
         spread = element.has("{...spread}", "v-bind")          # attributes may arrive at run time
         clicks = element.has(*_CLICK) if framework != "jsx" else element.has("onClick")
         named = element.has_text or any(element.has(name) for name in _NAME_ATTRIBUTES) or spread
-        if tag == "img" and not (element.bound("alt") or element.bound("aria-hidden") or element.has("role") or spread):
-            yield "a11y-img-alt", element.line, {}
-        if clicks and tag in ("div", "span", "li", "td", "tr", "p", "img", "section", "article") \
-                and not (element.bound("role") and element.bound("tabindex")) and not spread:
-            yield "a11y-click-on-noninteractive", element.line, {"tag": tag}
         if tag == "button" and not named and not element.has("v-text", "v-html", "[innerText]", "[textContent]", "children"):
             yield "a11y-control-no-name", element.line, {"tag": "button"}
         if tag == "a":
@@ -254,28 +271,16 @@ def _markup_findings(elements: list[Element], framework: str) -> Iterator[tuple[
                         or element.bound("id") and not identifier)             # a bound id may match a label at run time
             if kind not in ("hidden", "submit", "button", "reset", "image") and not labelled:
                 yield "a11y-input-no-label", element.line, {}
-        index = element.value("tabindex") or element.value("tabIndex")
-        if index and re.fullmatch(r"\{?\s*[1-9]\d*\s*\}?", index):
-            yield "a11y-positive-tabindex", element.line, {}
-        if element.has("v-html"):
-            yield "frontend-raw-html", element.line, {"how": "v-html"}
+        # v-html and dangerouslySetInnerHTML run in ESLint (vue/no-v-html, react/no-danger).
         if element.has("[innerHTML]"):
             yield "frontend-raw-html", element.line, {"how": "[innerHTML]"}
-        if element.has("dangerouslySetInnerHTML"):
-            yield "frontend-raw-html", element.line, {"how": "dangerouslySetInnerHTML"}
+        # Missing keys run in ESLint (vue/require-v-for-key, react/jsx-key), and so do JSX index keys
+        # (react/no-array-index-key); Vue has no bundled index-key rule.
         loop = element.value("v-for")
         if loop is not None and tag != "template":
             key = element.value(":key") or element.value("v-bind:key")
-            if key is None and not element.has("key"):
-                yield "frontend-list-without-key", element.line, {}
-            elif key and re.fullmatch(r"\s*(index|idx|i)\s*", key) and re.search(r",\s*(index|idx|i)\s*\)", loop):
+            if key and re.fullmatch(r"\s*(index|idx|i)\s*", key) and re.search(r",\s*(index|idx|i)\s*\)", loop):
                 yield "frontend-index-as-key", element.line, {}
-        ng_for = element.value("*ngFor")
-        if ng_for is not None and "trackBy" not in ng_for:
-            yield "frontend-ngfor-without-trackby", element.line, {}
-        jsx_key = element.value("key") if framework == "jsx" else None
-        if jsx_key and re.fullmatch(r"\s*(index|idx|i)\s*", jsx_key):
-            yield "frontend-index-as-key", element.line, {}
 
 
 # Deprecated framework and library APIs (spec frontend-release-checks, clause 1):
@@ -397,8 +402,6 @@ def _deprecated_findings(text: str) -> Iterator[tuple[str, int, dict[str, Any]]]
 
 
 _SCRIPT_RULES = (
-    ("frontend-eval", re.compile(r"(?<![\w.$])eval\s*\("), {"how": "eval"}),
-    ("frontend-eval", re.compile(r"\bnew\s+Function\s*\("), {"how": "new Function"}),
     ("frontend-raw-html", re.compile(r"\bbypassSecurityTrust(Html|Script|Url|ResourceUrl|Style)\s*\("), {"how": "bypassSecurityTrust"}),
     ("frontend-raw-html", re.compile(r"\.innerHTML\s*=(?!=)"), {"how": "innerHTML"}),
 )
@@ -478,29 +481,81 @@ def _wanted(path: str) -> bool:
     return not any(part in _SKIP_DIRS for part in lowered.split("/")[:-1])
 
 
+def eslint_findings(sources: list[tuple[str, bytes]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Findings of the ESLint-backed rules for ``(path, content)`` pairs, and the run's status.
+
+    The files are written to a temporary root that holds nothing else, so ESLint sees exactly the
+    checked files and no project configuration. Never raises: a failed run is reported in the status.
+    """
+    import tempfile
+
+    from infra import ts_facts
+
+    if not ts_facts.installed():
+        return [], {"status": "unavailable", "reason": "Node or ts-facts is not installed, so the ESLint rules did not run."}
+    with tempfile.TemporaryDirectory(prefix="frontend-eslint-") as scratch:
+        root = Path(scratch).resolve()
+        for path, data in sources:
+            target = (root / path).resolve()
+            if not target.is_relative_to(root):
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        try:
+            output = ts_facts.lint(root)
+        except ts_facts.TsFactsError as exc:
+            return [], {"status": "failed", "reason": f"ESLint could not run: {str(exc)[:240]}"}
+    findings: list[dict[str, Any]] = []
+    suppressed: dict[str, int] = {}
+    for row in output.get("findings") or []:
+        rule = row.get("rule")
+        if rule not in ESLINT_RULES:
+            continue
+        if row.get("suppressed"):
+            suppressed[rule] = suppressed.get(rule, 0) + 1
+            continue
+        area, severity, _replaced = ESLINT_RULES[rule]
+        findings.append({"file": row["file"], "line": int(row.get("line") or 1), "rule": rule, "area": area,
+                         "severity": severity, "message": str(row.get("message") or rule)[:600], "tool": "eslint"})
+    unparsed = output.get("unparsed") or {}
+    status = {"status": "partial" if unparsed.get("count") else "complete", "version": output.get("version"),
+              "eslint": output.get("eslint"), "files": output.get("files"),
+              "suppressed": sum(suppressed.values()), "suppressed_by_rule": dict(sorted(suppressed.items())),
+              "unparsed": unparsed}
+    return findings, status
+
+
 def check_sources(sources: Iterable[tuple[str, bytes]],
                   versions: dict[str, dict[str, tuple[int, int, int]]] | None = None) -> dict[str, Any]:
     """Run every rule over ``(path, content)`` pairs. ``versions`` (from :func:`declared_versions`) drops deprecations
     that the project's declared framework version predates."""
+    sources = list(sources)
+    raw: list[dict[str, Any]] = []
+    for path, source in sources:
+        raw.extend(finding for finding in check_file(path, source) if not _predates(finding["rule"], path, versions))
+    linted, eslint_status = eslint_findings(sources)
     findings: list[dict[str, Any]] = []
     per_rule: dict[str, int] = {}
-    files_checked = 0
     cut = 0
-    for path, source in sources:
-        files_checked += 1
-        for finding in check_file(path, source):
-            if _predates(finding["rule"], path, versions):
-                continue
-            per_rule[finding["rule"]] = per_rule.get(finding["rule"], 0) + 1
-            if per_rule[finding["rule"]] > MAX_PER_RULE or len(findings) >= MAX_FINDINGS:
-                cut += 1
-                continue
-            findings.append(finding)
-    findings.sort(key=lambda f: (AREAS.index(f["area"]), {"ERROR": 0, "WARNING": 1, "INFO": 2}[f["severity"]], f["file"], f["line"]))
+    for finding in [*raw, *linted]:
+        per_rule[finding["rule"]] = per_rule.get(finding["rule"], 0) + 1
+        if per_rule[finding["rule"]] > MAX_PER_RULE or len(findings) >= MAX_FINDINGS:
+            cut += 1
+            continue
+        findings.append(finding)
+    findings.sort(key=lambda f: (AREAS.index(f["area"]), {"ERROR": 0, "WARNING": 1, "INFO": 2}[f["severity"]],
+                                 f["file"], f["line"], f["rule"]))
     by_area = {area: sum(1 for finding in findings if finding["area"] == area) for area in AREAS}
     notes = [f"{cut} more finding(s) were left out; the most frequent rules are capped at {MAX_PER_RULE}."] if cut else []
-    return {"version": CHECKS_VERSION, "files_checked": files_checked, "findings": findings, "by_area": by_area,
-            "rule_counts": dict(sorted(per_rule.items())), "notes": notes}
+    unavailable: list[str] = []
+    if eslint_status["status"] in ("unavailable", "failed"):
+        unavailable = list(MIGRATED_RULES)
+        notes.append(f"{eslint_status['reason']} These rules are not measured: {', '.join(unavailable)}.")
+    elif eslint_status.get("suppressed"):
+        notes.append(f"{eslint_status['suppressed']} ESLint finding(s) are suppressed by disable comments in the source.")
+    return {"version": CHECKS_VERSION, "files_checked": len(sources), "findings": findings, "by_area": by_area,
+            "rule_counts": dict(sorted(per_rule.items())), "notes": notes, "eslint": eslint_status,
+            "unavailable_rules": unavailable}
 
 
 _MANIFESTS = ("package.json", "package-lock.json")

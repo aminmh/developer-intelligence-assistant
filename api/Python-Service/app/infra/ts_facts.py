@@ -81,8 +81,12 @@ def _node_major(binary: str) -> int:
         return 0
 
 
-def command(root: Path, binary: str, package: Path, major: int) -> list[str]:
-    """Fixed, application-owned arguments (rule 10) with the permission model where supported (rule 13)."""
+def command(root: Path, binary: str, package: Path, major: int, *, eslint: bool = False) -> list[str]:
+    """Fixed, application-owned arguments (rule 10) with the permission model where supported (rule 13).
+
+    ``eslint`` runs the frontend rules (rule 35) instead of chunks and facts. ESLint compiles rule
+    option schemas with Ajv, which generates code from strings, so only that mode allows it.
+    """
     flags: list[str] = []
     if major >= _PERMISSION_FLAG_FROM:
         flags = ["--permission"]
@@ -91,12 +95,12 @@ def command(root: Path, binary: str, package: Path, major: int) -> list[str]:
     if flags:
         # No --allow-child-process, --allow-worker, --allow-addons or --allow-fs-write: all denied.
         flags += [f"--allow-fs-read={root}", f"--allow-fs-read={package}"]
-    return [binary, *flags, f"--max-old-space-size={HEAP_MEGABYTES}", "--disallow-code-generation-from-strings",
-            str(package / "src" / "cli.mjs"), "--root", str(root)]
+    hardening = [] if eslint else ["--disallow-code-generation-from-strings"]
+    return [binary, *flags, f"--max-old-space-size={HEAP_MEGABYTES}", *hardening,
+            str(package / "src" / "cli.mjs"), "--root", str(root), *(["--eslint"] if eslint else [])]
 
 
-def run(root: str | Path) -> dict[str, Any]:
-    """The producer's JSON for one extracted revision root."""
+def _invoke(root: str | Path, *, eslint: bool, schema: str, version: str) -> dict[str, Any]:
     binary = node_binary()
     package = package_root()
     if binary is None or not installed():
@@ -104,8 +108,8 @@ def run(root: str | Path) -> dict[str, Any]:
     resolved = Path(root).resolve()
     limits = Limits(timeout_seconds=TIMEOUT_SECONDS, output_bytes=OUTPUT_BYTES, open_files=1024)
     try:
-        result = run_native(command(resolved, binary, package.resolve(), _node_major(binary)), limits=limits,
-                            cwd=package)
+        result = run_native(command(resolved, binary, package.resolve(), _node_major(binary), eslint=eslint),
+                            limits=limits, cwd=package)
     except RunnerError as exc:
         raise TsFactsError(f"ts-facts {exc.kind}: {exc}") from exc
     if result.returncode != 0:
@@ -115,10 +119,23 @@ def run(root: str | Path) -> dict[str, Any]:
         payload = json.loads(result.stdout)
     except ValueError as exc:
         raise TsFactsError("ts-facts returned invalid JSON") from exc
-    if not isinstance(payload, dict) or payload.get("schema") != TS_FACTS_SCHEMA \
-            or payload.get("version") != TS_FACTS_VERSION:
+    if not isinstance(payload, dict) or payload.get("schema") != schema or payload.get("version") != version:
         raise TsFactsError(f"ts-facts returned schema {payload.get('schema') if isinstance(payload, dict) else None!r}")
     return payload
+
+
+def run(root: str | Path) -> dict[str, Any]:
+    """The producer's JSON for one extracted revision root."""
+    return _invoke(root, eslint=False, schema=TS_FACTS_SCHEMA, version=TS_FACTS_VERSION)
+
+
+ESLINT_SCHEMA = "ts-facts-eslint-1"
+ESLINT_VERSION = "ts-facts-eslint-1"
+
+
+def lint(root: str | Path) -> dict[str, Any]:
+    """ESLint findings for the frontend rules over a root holding only the files to check (rule 35)."""
+    return _invoke(root, eslint=True, schema=ESLINT_SCHEMA, version=ESLINT_VERSION)
 
 
 _LANGUAGE_BY_SUFFIX = {".ts": "typescript", ".tsx": "typescript", ".vue": "vue"}

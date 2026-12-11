@@ -52,7 +52,7 @@ ALLOWED: dict[str, tuple[str, str]] = {
     "code_quality/scip_index.py": ("validation", "SCIP symbol strings"),
     "code_quality/taint_analysis.py": ("validation", "taint stub file names"),
     # -- retiring: still regex over source text ------------------------------------------------
-    "code_quality/frontend_checks.py": ("retiring", "tasks 27-29: ESLint"),
+    "code_quality/frontend_checks.py": ("retiring", "task 29: in-house rules with no bundled ESLint equivalent yet"),
     "code_quality/category_context.py": ("retiring", "task 33: excerpt hints from producer facts"),
     "code_quality/localization_checks.py": ("retiring", "task 33: _LOCALE_BLIND over source"),
     "code_quality/service.py": ("retiring", "task 33: high-branching from chunk metrics"),
