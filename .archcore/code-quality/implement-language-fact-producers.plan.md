@@ -10,9 +10,9 @@ tags:
 
 ## Declared Delta
 
-- Creates: a producer contract and validator, a shared native-process runner, `typescript` and `python` language plugins, the `ts-facts` Node package (TypeScript compiler API, Vue SFC script extraction, ESLint runner), plugin records for design vocabulary, reachability models and toolchain data, and per-language producer provenance in reports.
+- Creates: a producer contract and validator, a shared native-process runner, `typescript`, `python` and `go` language plugins (Go metric profile `go-1` and call facts `go-facts-1`, added when Phase 6 was widened), the `ts-facts` Node package (TypeScript compiler API, Vue SFC script extraction, ESLint runner), plugin records for design vocabulary, reachability models and toolchain data, and per-language producer provenance in reports.
 - Modifies: indexing (every language with a producer, not only the primary one), the PHP facts export (`php-facts-4`), the design metrics stage and rubric (`clean-code-rubric-3`), flow tracing (`php-call-reachability-3` becomes a language-neutral tracer), frontend checks, the analyzer worker's capabilities, the API image (pinned Node), and the comparison view.
-- Retires: the Laravel regex route parser, regex sources and sinks in `flow_tracing.py`, regex parsing of PHP in Laravel `models.py`, `schema.py`, `wiring.py`, `behaviors.py` and `errors.py`, PHP vocabulary in the rubric, frontend rules with an ESLint equivalent, toolchain tables inside category checks, and the primary-language-only indexing branch.
+- Retires: the Laravel regex route parser, regex sources and sinks in `flow_tracing.py`, regex parsing of PHP in Laravel `models.py`, `schema.py`, `wiring.py`, `behaviors.py` and `errors.py`, PHP vocabulary in the rubric, frontend rules with an ESLint equivalent, toolchain tables inside category checks, keyword excerpt hints and keyword branch counting over source, the template regex for locale-blind numbers, and the primary-language-only indexing branch.
 - Decision: @.archcore/code-quality/parse-in-the-language-runtime-decide-in-python.adr.md (accepted 2026-12-10).
 - Clarifications Q1–Q4 answered 2026-12-10; no phase is blocked.
 

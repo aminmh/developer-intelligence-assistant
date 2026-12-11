@@ -25,10 +25,10 @@ This document amends:
 ## Surface
 
 - Producer contract, validator and native-process runner: `@api/Python-Service/app/producers/` (new), generalizing the sandbox in @api/Python-Service/app/static_rules/engine.py.
-- Language plugins: @api/Python-Service/app/agent/plugins/languages/ (`php` exists; `typescript` and `python` new), @api/Python-Service/app/agent/core/capability.py, @api/Python-Service/app/agent/core/records.py.
+- Language plugins: @api/Python-Service/app/agent/plugins/languages/ (`php`, `typescript`, `python` and `go`, plus generic Tree-sitter plugins), @api/Python-Service/app/agent/core/capability.py, @api/Python-Service/app/agent/core/records.py.
 - PHP producer: @api/Python-Service/php/src/CodeParser/, @api/Python-Service/php/src/Inspection/FactsExporter.php, @api/Python-Service/app/infra/php_cli.py.
 - Node/TypeScript producer and ESLint runner: `@api/Python-Service/node/ts-facts/` (new); images @api/Python-Service/Dockerfile and @api/analyzer-worker/Dockerfile.
-- Python and Tree-sitter producers: @api/Python-Service/app/projects/lang_index.py, @api/Python-Service/app/projects/ts_index.py, @api/Python-Service/app/projects/js_ts_index.py.
+- Python and Tree-sitter producers: @api/Python-Service/app/projects/lang_index.py, @api/Python-Service/app/projects/ts_index.py, @api/Python-Service/app/projects/js_ts_index.py; Go metrics (profile `go-1`) and call facts (`go-facts-1`): @api/Python-Service/app/projects/go_facts.py.
 - Indexing: @api/Python-Service/app/index/indexing_service.py, @api/Python-Service/app/index/llamaindex_layer.py.
 - Consumers: @api/Python-Service/app/code_quality/design_metrics.py, @api/Python-Service/app/code_quality/flow_tracing.py, @api/Python-Service/app/code_quality/frontend_checks.py, @api/Python-Service/app/code_quality/service.py, @api/Python-Service/app/code_quality/remote_worker.py, @api/analyzer-worker/worker.py, @web/src/components/CodeQualityView.vue.
 
@@ -91,6 +91,7 @@ This document amends:
 27. WHEN a chunk carries metrics, it MUST also carry `metric_schema`, `metric_profile` and `metric_fields`.
 28. WHEN the metrics stage evaluates a rubric rule for a unit whose `metric_fields` lack a field the rule needs, it MUST skip the rule for that unit and report the rule unavailable for that language, naming the missing field.
 29. WHEN the metrics stage needs infrastructure type prefixes, infrastructure type names or unsupported-operation exception types, it MUST take them from `design_vocabulary` records of the unit's language plugin and the detected framework plugins, not from the rubric.
+29a. WHEN the localization check reports number formatting that ignores the locale, it MUST match producer call facts against `design_vocabulary` records of kind `locale_blind_call` (`<call kind>:<name>`, such as `function:number_format`), and MUST NOT read code embedded in templates.
 30. WHEN the rubric defines thresholds, it MAY override them per metric profile. Overrides MUST be part of the rubric version and content hash.
 31. WHEN the Architecture and design stage reports its result, it MUST report unit count, LOC and design metric score per language as well as combined.
 
