@@ -28,6 +28,23 @@ if TYPE_CHECKING:
     from agent.core.revision import RevisionContext
 
 _PHP_MARKERS = ("composer.json", "artisan")
+
+# Metric profile ``php-1`` (spec rule 26): how the PHP CLI maps ``code-metrics-1`` onto PHP
+# (@api/Python-Service/php/src/CodeParser/Models/ChunkMetrics.php).
+def _metric_profile():
+    from agent.core.records import MetricProfileRecord
+    from infra.php_cli import PHP_CLI_PRODUCER, PHP_METRIC_FIELDS, PHP_METRIC_PROFILE
+
+    return MetricProfileRecord(
+        language="php", profile=PHP_METRIC_PROFILE, producer=PHP_CLI_PRODUCER,
+        unit_kinds=("class", "interface", "trait", "enum"),
+        decision_points=("if", "elseif", "for", "foreach", "while", "do", "catch", "ternary", "??", "&&", "||",
+                         "and", "or", "case with a condition", "match arm with conditions"),
+        nesting=("if", "for", "foreach", "while", "do", "switch", "try"),
+        type_checks=("instanceof",),
+        fields=PHP_METRIC_FIELDS,
+    )
+
 _PHP_EXTENSIONS = (".php", ".php3", ".php4", ".php5", ".phtml")
 
 
@@ -36,11 +53,23 @@ class PhpLanguagePlugin(LanguagePlugin):
     # Language tooling the framework-neutral Code Quality checks read (PHPUnit is PHP's test runner,
     # whatever the framework): test classes, and test configuration against the installed PHPUnit.
     capabilities = (Capability.TEST_CONVENTIONS, Capability.CONFIG_RISKS, Capability.INSTALLED_PACKAGES,
-                    Capability.PACKAGE_USAGE)
+                    Capability.PACKAGE_USAGE, Capability.LANGUAGE_FACTS, Capability.CODE_METRICS)
+
+    def producers(self) -> list:
+        """The PHP CLI (nikic/php-parser): chunks, ``code-metrics-1`` and ``php-facts`` (spec rule 5)."""
+        from infra.php_cli import producer_spec
+
+        return [producer_spec()]
 
     def provide(self, capability: Capability, context: "RevisionContext") -> list:
+        from agent.core.records import MetricProfileRecord, ProducerRecord
         from agent.interfaces.capabilities import CapabilityUnavailable
         from agent.plugins.languages.php.testing import provide_test_config_risks, provide_tests
+
+        if capability == Capability.LANGUAGE_FACTS:
+            return [ProducerRecord(language=self.name, spec=spec) for spec in self.producers()]
+        if capability == Capability.CODE_METRICS:
+            return [_metric_profile()]
 
         if capability == Capability.PACKAGE_USAGE:  # composer.lock namespaces + PHP facts
             from agent.plugins.languages.php.package_usage import provide_package_usage

@@ -1243,6 +1243,16 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
         )
     else:
         flow_summary, flow_evidence = retrieve_revision_call_traces(project_id, revision_id, snapshot, files)
+    # Producer provenance per language and category (@.archcore/code-quality/language-fact-producers.spec.md,
+    # rules 39-41); where a producer ran is recorded but never compared or hashed.
+    from producers.provenance import Provenance, registered_specs
+    provenance = Provenance(registered_specs())
+    if design_mode:
+        provenance.add_chunks("clean_code", design_chunks)
+    if flow_summary.get("status") not in {None, "unavailable"}:
+        for origin in flow_summary.get("edge_origins") or []:
+            for language in flow_summary.get("languages") or []:
+                provenance.add("security", origin, language)
     php_design_summary = flow_summary.get("php_design_signals", {
         "status": "unavailable", "analyzer_version": "php-solid-design-signals-1",
         "signal_count": 0, "reason": "PHP design signals were not available for this revision.",
@@ -1572,6 +1582,8 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
                      "languages": languages, "unsupported_extensions": scan_stats["unsupported_extensions"],
                      "categories": coverage, "analyzer_failures": analyzer_failures[:20],
                      "analyzer_policy_version": POLICY_VERSION, "analyzers": analyzers,
+                     "producers": provenance.producers(),
+                     "unavailable_rules": provenance.unavailable_rules(),
                      "semantic_context": semantic_summary,
                      "category_review_context": category_review_context,
                      "semantic_flow_tracing": flow_summary,

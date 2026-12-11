@@ -143,6 +143,16 @@ def get_worker_capabilities(target: dict[str, Any]) -> dict[str, Any]:
     return response["analyzers"]
 
 
+def get_worker_producers(target: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The producers a worker advertises with their versions; ``{}`` for workers that predate them."""
+    from producers.location import advertised_producers
+
+    response = _request(target, "GET", "/v1/capabilities")
+    if response.get("schema_version") != 1:
+        raise RemoteWorkerError("The analyzer worker returned an unsupported capability response.")
+    return advertised_producers(response)
+
+
 def check_worker(target: dict[str, Any]) -> dict[str, Any]:
     capabilities = get_worker_capabilities(target)
     return {"status": "ready", "analyzers": capabilities}

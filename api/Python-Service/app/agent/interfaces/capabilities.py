@@ -17,17 +17,22 @@ from agent.core.records import (
     CodeRoleRecord,
     ModuleRecord,
     ConfigRiskRecord,
+    DesignVocabularyRecord,
     DocSourceRecord,
     GuardRecord,
+    MetricProfileRecord,
     PackageRecord,
     PackageUsageRecord,
     ParamHintRecord,
+    ProducerRecord,
+    ReachabilityModelRecord,
     RouteRecord,
     RunHintRecord,
     TaintStubRecord,
     TemplateRecord,
     TestTemplateRecord,
     TestRecord,
+    ToolchainRecord,
     TranslationRecord,
 )
 from agent.core.revision import RevisionContext
@@ -49,6 +54,11 @@ RECORD_TYPES: dict[Capability, tuple[type, ...]] = {
     Capability.INSTALLED_PACKAGES: (PackageRecord,),
     Capability.PACKAGE_USAGE: (PackageUsageRecord,),
     Capability.DOC_SOURCES: (DocSourceRecord,),
+    Capability.LANGUAGE_FACTS: (ProducerRecord,),
+    Capability.CODE_METRICS: (MetricProfileRecord,),
+    Capability.DESIGN_VOCABULARY: (DesignVocabularyRecord,),
+    Capability.REACHABILITY_MODEL: (ReachabilityModelRecord,),
+    Capability.TOOLCHAIN: (ToolchainRecord,),
 }
 
 

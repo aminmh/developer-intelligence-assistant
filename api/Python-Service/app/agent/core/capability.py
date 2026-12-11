@@ -43,3 +43,10 @@ class Capability(str, Enum):
     # Knowledge layer (@.archcore/knowledge-layer/framework-knowledge-layer.spec.md).
     INSTALLED_PACKAGES = "installed_packages"
     DOC_SOURCES = "doc_sources"
+    # Language plugins (@.archcore/code-quality/language-fact-producers.spec.md): registered producers,
+    # metric profiles, and the language data category checks read instead of naming a language.
+    LANGUAGE_FACTS = "language_facts"
+    CODE_METRICS = "code_metrics"
+    DESIGN_VOCABULARY = "design_vocabulary"
+    REACHABILITY_MODEL = "reachability_model"
+    TOOLCHAIN = "toolchain"
