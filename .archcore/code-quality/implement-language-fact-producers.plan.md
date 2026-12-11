@@ -114,6 +114,9 @@ The indexer calls every registered chunk producer whose language has inventoried
 ### Phase 6 — Syntax metrics for Tree-sitter languages (Go first)
 
 30. Extend the `_Lang` records with decision-point, nesting and type-check node types, and emit the `code-metrics-1` syntax fields with one metric profile per language. — @api/Python-Service/app/projects/ts_index.py
+   - [x] proof: pytest app/tests/test_go_facts.py::test_go_chunks_carry_code_metrics_under_go_1 app/tests/test_go_facts.py::test_go_units_score_with_plugin_vocabulary_and_skip_type_rules @ 7de9bcd. Go only, as Q3 chose; Java, C#, Ruby and Rust stay without metrics. The metrics live in `projects/go_facts.py` (profile `go-1`) rather than in `_Lang` records, because Go units are types plus receiver methods declared anywhere in the package. `resolved_types` and `throws` are not supplied, so concrete-dependency and unsupported-override are unavailable for Go.
+30a. (Widened 2026-12-11 at the user's request.) Go call facts and security models: `go-facts-1` call and input sites from the Tree-sitter producer, and a Go language plugin with `reachability_model` records for `net/http` request input and `database/sql`, `os/exec` and `html/template` sinks, plus Go design vocabulary and toolchain records. — @api/Python-Service/app/projects/go_facts.py, `api/Python-Service/app/agent/plugins/languages/go/` (new)
+   - [x] proof: pytest app/tests/test_go_facts.py -k "sites or reaches" @ 7de9bcd. Receiver types come from receivers, parameters, `var` declarations and struct fields; values from `:=` are untyped at the syntax tier. Go web frameworks (Gin, Echo, Chi) are not modelled.
 
 ### Phase 7 — Toolchain data and documentation
 
