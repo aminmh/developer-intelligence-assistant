@@ -20,7 +20,7 @@ This specification defines bounded, revision-scoped source-to-sink traces used a
 
 1. WHEN an assessment requests a trace, the trace service MUST constrain every source node and edge to the selected project and immutable revision.
 2. WHEN a trace service reads indexed nodes, it MUST verify project ID, revision ID, commit SHA, and source archive hash.
-3. WHEN an analyzer is registered, the registry MUST declare its languages, source and sink types, edge types, version, and execution limits.
+3. WHEN an analyzer is registered, the registry MUST declare its languages, source and sink types, edge types, version, and execution limits. Sources and sinks come from the language and framework plugins' `reachability_model` records, matched against producer call facts (@.archcore/code-quality/language-fact-producers.spec.md, rules 32–34); the tracer (`call-reachability-4`) names no language.
 4. WHEN the trace service selects an analyzer, it MUST select only analyzers registered for the detected language and requested flow type.
 5. WHEN the trace service builds a trace, it MUST use deterministic graph traversal over declared edge types.
 6. WHEN a trace is emitted, the trace service MUST identify its source, sink, ordered nodes, and connecting edges.
