@@ -29,7 +29,7 @@ EXTENSIONS: dict[str, tuple[str, ...]] = {
 
 # Quality tools and test runners checks recognize in CI and build scripts (spec rule 38).
 _TOOLS: dict[str, tuple[tuple[str, str], ...]] = {
-    "go": (("quality_tool", "golangci-lint"),), "ruby": (("quality_tool", "rubocop"), ("test_runner", "rspec")),
+    "ruby": (("quality_tool", "rubocop"), ("test_runner", "rspec")),
 }
 
 
@@ -40,5 +40,6 @@ def _toolchain(language: str) -> list:
 
 
 def tree_sitter_plugins() -> list[SourceLanguagePlugin]:
+    """Plugins for the Tree-sitter languages without a plugin of their own (Go has one: languages/go)."""
     return [SourceLanguagePlugin(language, extensions, [tree_sitter_spec(language, extensions)], _toolchain(language))
-            for language, extensions in sorted(EXTENSIONS.items())]
+            for language, extensions in sorted(EXTENSIONS.items()) if language != "go"]

@@ -938,11 +938,6 @@
       "type": "depends_on"
     },
     {
-      "source": "code-quality/connect-git-sources-with-a-handshake.plan.md",
-      "target": "code-quality/git-source-handshake.spec.md",
-      "type": "implements"
-    },
-    {
       "source": "code-quality/git-webhook-secrets-are-per-source-and-set-up-by-a-handshake.adr.md",
       "target": "release/dia-posts-gate-statuses-with-the-git-source-token.adr.md",
       "type": "extends"
@@ -951,11 +946,6 @@
       "source": "code-quality/git-webhook-secrets-are-per-source-and-set-up-by-a-handshake.adr.md",
       "target": "frontend-assist/only-the-ide-api-is-exposed-through-a-gateway.adr.md",
       "type": "extends"
-    },
-    {
-      "source": "code-quality/connect-git-sources-with-a-handshake.plan.md",
-      "target": "code-quality/git-webhook-secrets-are-per-source-and-set-up-by-a-handshake.adr.md",
-      "type": "depends_on"
     },
     {
       "source": "release/release-gate-branch-input.spec.md",
@@ -968,11 +958,6 @@
       "type": "depends_on"
     },
     {
-      "source": "release/read-the-release-gate-by-branch.plan.md",
-      "target": "release/release-gate-branch-input.spec.md",
-      "type": "implements"
-    },
-    {
       "source": "agent-tools/lsp-indexing-reuses-unchanged-files-and-runs-servers-in-parallel.adr.md",
       "target": "agent-tools/language-servers-feed-the-symbol-graph-at-index-time.adr.md",
       "type": "extends"
@@ -980,16 +965,6 @@
     {
       "source": "agent-tools/lsp-indexing-reuses-unchanged-files-and-runs-servers-in-parallel.adr.md",
       "target": "installation/local-mode-fits-an-8-gb-machine-with-hosted-models.adr.md",
-      "type": "depends_on"
-    },
-    {
-      "source": "agent-tools/speed-up-lsp-indexing.plan.md",
-      "target": "code-quality/external-static-analyzer-integrations.spec.md",
-      "type": "implements"
-    },
-    {
-      "source": "agent-tools/speed-up-lsp-indexing.plan.md",
-      "target": "agent-tools/lsp-indexing-reuses-unchanged-files-and-runs-servers-in-parallel.adr.md",
       "type": "depends_on"
     },
     {
@@ -1023,16 +998,6 @@
       "type": "implements"
     },
     {
-      "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
-      "target": "frontend-assist/response-field-reads.spec.md",
-      "type": "implements"
-    },
-    {
-      "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
-      "target": "frontend-assist/frontend-tool-results-come-from-ci-uploads.adr.md",
-      "type": "depends_on"
-    },
-    {
       "source": "frontend-assist/frontend-tool-results-come-from-ci-uploads.adr.md",
       "target": "release/projects-have-ci-tokens-that-never-accept.adr.md",
       "type": "extends"
@@ -1048,18 +1013,8 @@
       "type": "depends_on"
     },
     {
-      "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
-      "target": "frontend-assist/frontend-developer-assistance.plan.md",
-      "type": "depends_on"
-    },
-    {
       "source": "frontend-assist/component-intelligence.spec.md",
       "target": "frontend-assist/close-front-end-assistance-gaps.prd.md",
-      "type": "implements"
-    },
-    {
-      "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
-      "target": "frontend-assist/component-intelligence.spec.md",
       "type": "implements"
     },
     {
@@ -1070,11 +1025,6 @@
     {
       "source": "frontend-assist/agent-project-reads.spec.md",
       "target": "frontend-assist/close-front-end-assistance-gaps.prd.md",
-      "type": "implements"
-    },
-    {
-      "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
-      "target": "frontend-assist/agent-project-reads.spec.md",
       "type": "implements"
     },
     {
@@ -1093,11 +1043,6 @@
       "type": "implements"
     },
     {
-      "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
-      "target": "frontend-assist/frontend-tool-reports.spec.md",
-      "type": "implements"
-    },
-    {
       "source": "frontend-assist/frontend-release-checks.spec.md",
       "target": "frontend-assist/close-front-end-assistance-gaps.prd.md",
       "type": "implements"
@@ -1113,24 +1058,9 @@
       "type": "extends"
     },
     {
-      "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
-      "target": "frontend-assist/frontend-release-checks.spec.md",
-      "type": "implements"
-    },
-    {
-      "source": "frontend-assist/close-front-end-assistance-gaps.plan.md",
-      "target": "frontend-assist/frontend-tests-and-vitals.spec.md",
-      "type": "implements"
-    },
-    {
       "source": "frontend-assist/live-screens-for-front-end-projects.spec.md",
       "target": "frontend-assist/browser-telemetry-through-a-same-origin-relay.rfc.md",
       "type": "extends"
-    },
-    {
-      "source": "frontend-assist/automate-live-screens-setup.plan.md",
-      "target": "frontend-assist/live-screens-setup-patch.spec.md",
-      "type": "implements"
     },
     {
       "source": "frontend-assist/live-screens-setup-patch.spec.md",
