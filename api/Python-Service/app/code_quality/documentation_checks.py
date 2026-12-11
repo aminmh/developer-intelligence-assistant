@@ -8,7 +8,9 @@ Framework-neutral and read-only (evidence spec clause 6). Reads README, agent in
 * toolchain versions (``PHP 8.3``, ``Node 20``) → they match what manifests, version files and images declare.
 
 Reports each documentation file (info), a missing README (warning), and each stale reference (warning).
-Commands are only read, never run.
+Commands are only read, never run. Script runners, their manifests and built-in subcommands, and
+toolchain names come from the language plugins' ``toolchain`` records (spec
+@.archcore/code-quality/language-fact-producers.spec.md, rule 38); ``make`` is language-neutral.
 """
 
 from __future__ import annotations
@@ -19,37 +21,37 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from agent.core.capability import Capability
-from code_quality.evidence_checks import capped, declared_versions, files_of_kind, finding, plural
+from code_quality.evidence_checks import capped, declared_versions, files_of_kind, finding, json_values, plural, toolchain_records
 
 NAME = "documentation-evidence"
 VERSION = "documentation-evidence-1"
 CATEGORY = "documentation"
 _MARKDOWN = (".md", ".mdx", ".markdown", ".rst", ".adoc", ".txt")
-_COMPOSER_BUILTIN = {"install", "update", "require", "remove", "dump-autoload", "dumpautoload", "create-project", "show",
-                     "outdated", "validate", "diagnose", "self-update", "global", "init", "config", "exec", "audit",
-                     "run", "run-script", "bump", "why", "why-not", "depends", "licenses", "check-platform-reqs",
-                     "clear-cache", "status", "search", "fund", "reinstall", "archive", "browse", "help", "list", "i", "u"}
-_NPM_BUILTIN = {"install", "i", "ci", "add", "remove", "uninstall", "update", "upgrade", "init", "create", "exec", "dlx",
-                "audit", "outdated", "publish", "link", "login", "pack", "version", "why", "list", "ls", "cache", "config",
-                "dedupe", "help", "x", "global", "set", "info", "view"}
-_COMMAND = re.compile(r"(?:^|[\s`$>;&|(])(make|composer|npm|yarn|pnpm|bun)\s+(?:(?:run|run-script)\s+)?([A-Za-z0-9:_\-.]+)")
 _INLINE = re.compile(r"`([^`\n]{3,200})`")
 _PATH = re.compile(r"^\.?/?[A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+/?$")
 # A bare file name (`CONTEXT.md`); present when any file in the revision has that name.
 _BARE_FILE = re.compile(r"^[A-Za-z0-9_\-]+(?:\.[A-Za-z0-9_\-]+)*\.(md|mdx|rst|txt|ya?ml|json|xml|toml|ini|neon|dist|sh|php|py|js|ts)$")
-_VERSION_MENTION = re.compile(r"(?i)\b(PHP|Node(?:\.js)?|Python)\s*(?:version\s*)?(?:>=|≥|v)?\s*(\d+(?:\.\d+)?)(?!\.\d)")
-_TOOLCHAIN = {"php": "php", "node": "node", "node.js": "node", "python": "python"}
 
 
-def _scripts(context: Any, path: str) -> set[str] | None:
+def _command_pattern(runners: list[str]) -> re.Pattern[str]:
+    names = "|".join(re.escape(name) for name in sorted({"make", *runners}, key=lambda n: (-len(n), n)))
+    return re.compile(r"(?:^|[\s`$>;&|(])(" + names + r")\s+(?:(?:run|run-script)\s+)?([A-Za-z0-9:_\-.]+)")
+
+
+def _version_mention(aliases: dict[str, str]) -> re.Pattern[str]:
+    names = "|".join(re.escape(alias) for alias in sorted(aliases, key=lambda a: (-len(a), a)))
+    return re.compile(r"(?i)\b(" + names + r")\s*(?:version\s*)?(?:>=|≥|v)?\s*(\d+(?:\.\d+)?)(?!\.\d)")
+
+
+def _scripts(context: Any, path: str, key: str) -> set[str] | None:
     text = context.read_text(path, 512_000)
     if text is None:
         return None
     try:
-        scripts = (json.loads(text) or {}).get("scripts")
+        data = json.loads(text) or {}
     except ValueError:
         return None
-    return set(scripts) if isinstance(scripts, dict) else set()
+    return {name for scripts in json_values(data, key) if isinstance(scripts, dict) for name in scripts}
 
 
 def _make_targets(context: Any) -> set[str] | None:
@@ -93,11 +95,19 @@ def run(collections: dict[Capability, Any], context: Any) -> tuple[list[dict[str
     files = set(getattr(context, "archive_files", None) or context.files)
     folders = {str(parent) for path in files for parent in PurePosixPath(path).parents if str(parent) != "."}
     basenames = {PurePosixPath(path).name for path in files}
-    make = _make_targets(context)
-    composer = _scripts(context, "composer.json")
-    package = _scripts(context, "package.json")
+    records = toolchain_records()
+    # runner -> (scripts it can run or None when its manifest is missing, its built-ins, manifest name)
+    runners: dict[str, tuple[set[str] | None, set[str], str]] = {"make": (_make_targets(context), set(), "Makefile")}
+    for record in (r for r in records if r.kind == "script_source"):
+        manifest = record.evidence[0] if record.evidence else ""
+        scripts = _scripts(context, manifest, record.key or "scripts") if manifest else None
+        for runner in record.runners:
+            runners.setdefault(runner, (scripts, set(record.builtins), manifest))
+    command = _command_pattern([name for name in runners if name != "make"])
+    aliases = {alias.lower(): r.name for r in records if r.kind == "version_source" for alias in (*r.aliases, r.name)}
+    mention = _version_mention(aliases)
     declared: dict[str, set[str]] = {}
-    for row in declared_versions(context):
+    for row in declared_versions(context, records):
         declared.setdefault(row.toolchain, set()).add(row.version)
     rows, checked, stale = [], 0, 0
     for doc in docs:
@@ -113,15 +123,13 @@ def run(collections: dict[Capability, Any], context: Any) -> tuple[list[dict[str
                 in_fence = not in_fence
             # In code blocks, shell comments are prose ("# run composer inside the container").
             code = re.sub(r"(^|\s)#.*$", "", row) if in_fence else " ".join(_INLINE.findall(row))
-            for tool, name in _COMMAND.findall(code):
-                known = {"make": make, "composer": composer, "npm": package, "yarn": package, "pnpm": package, "bun": package}[tool]
-                builtin = _COMPOSER_BUILTIN if tool == "composer" else set() if tool == "make" else _NPM_BUILTIN
+            for tool, name in command.findall(code):
+                known, builtin, where = runners[tool]
                 if known is None or name in builtin or name.startswith("-"):
                     continue
                 checked += 1
                 if name not in known:
                     stale += 1
-                    where = "Makefile" if tool == "make" else "composer.json" if tool == "composer" else "package.json"
                     rows.append(finding(doc, number, "documentation-stale-command", CATEGORY, "warning",
                                         f"{doc} tells readers to run '{tool} {name}', but {where} defines no '{name}'."))
             for token in ([] if in_fence else _INLINE.findall(row)):
@@ -141,8 +149,8 @@ def run(collections: dict[Capability, Any], context: Any) -> tuple[list[dict[str
                     stale += 1
                     rows.append(finding(doc, number, "documentation-missing-path", CATEGORY, "warning",
                                         f"{doc} refers to {token}, which is not in this revision."))
-            for tool, version in _VERSION_MENTION.findall(row):
-                toolchain = _TOOLCHAIN.get(tool.lower())
+            for tool, version in mention.findall(row):
+                toolchain = aliases.get(tool.lower())
                 versions = declared.get(toolchain or "")
                 if not versions or "." not in version:
                     continue

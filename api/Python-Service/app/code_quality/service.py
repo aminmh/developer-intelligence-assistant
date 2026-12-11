@@ -329,7 +329,6 @@ def inventory_archive(archive_data: bytes, exclusion_patterns: list[str] | None 
                 measures = {
                     "large-file": (len(lines) > 800, "maintainability", f"File contains {len(lines)} lines; review responsibility boundaries."),
                     "long-lines": (sum(1 for line in lines if len(line) > 160) > 10, "clean_code", "File contains more than ten lines over 160 characters."),
-                    "high-branching": (sum(1 for line in lines if re.search(r"\b(if|for|while|case|catch)\b", line)) > 100, "maintainability", "File has many branching constructs; review complexity."),
                 }
                 for rule, (matched, category, message) in measures.items():
                     if matched:
@@ -362,6 +361,23 @@ def _design_summary_finding(units: list[dict], provenance: dict, metric_category
                f"{total('uncertain')} uncertain), {estimated} estimated. They do not see layering or module boundaries.")
     return _finding(lowest.get("file") or "", int(lowest.get("line") or 1), "design-metrics-summary", "clean_code", message) | {
         "severity": "info", "kind": "finding", "tool": provenance.get("rubric_version"), "tool_version": provenance.get("metric_schema")}
+
+
+HIGH_BRANCHING_DECISIONS = 100
+
+
+def high_branching_findings(chunks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Files whose functions and methods hold more than ``HIGH_BRANCHING_DECISIONS`` decision points
+    in total (``cyclomatic - 1`` per unit, from the producers' ``code-metrics-1``)."""
+    decisions: Counter[str] = Counter()
+    for chunk in chunks:
+        if chunk.get("node_type") in ("method", "function") and isinstance(chunk.get("cyclomatic"), int):
+            path = chunk.get("file_path") or chunk.get("file")
+            if isinstance(path, str) and path:
+                decisions[path] += max(0, chunk["cyclomatic"] - 1)
+    return [_finding(path, 1, "high-branching", "maintainability",
+                     f"File has {count} decision points across its functions and methods; review complexity.")
+            for path, count in sorted(decisions.items()) if count > HIGH_BRANCHING_DECISIONS]
 
 
 def _run_category_reviews(project_id: str, revision_id: str, snapshot: dict, languages: dict[str, int],
@@ -1256,6 +1272,9 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
         if not design_units and not design_reason:
             design_reason = "This revision has no supported metric-bearing units; re-index it to enable deterministic Clean Code scoring."
     design_mode = bool(design_units)
+    # Files with many decision points, from the producers' cyclomatic complexity (spec rule 1: no
+    # keyword counting over source text). Needs indexed chunks with code-metrics-1.
+    findings = (findings + high_branching_findings(design_chunks))[:MAX_FINDINGS]
     from code_quality.semantic_context import retrieve_revision_context
     if design_mode:
         semantic_summary, semantic_evidence = retrieve_revision_context(
@@ -1336,6 +1355,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
         category_review_context, local_category_context = build_category_context(
             project_id, revision_id, archive_data, files, missing_context_categories,
             max_file_bytes=MAX_FILE_BYTES, max_scan_bytes=MAX_SCAN_BYTES,
+            chunks=design_chunks, sites=lang_records.get("sites"), models=lang_records.get("models") or (),
         )
         semantic_evidence.extend(local_category_context)
     # Findings that reviewers marked false positive (this project or all projects) stay out of the score; they are listed.
@@ -1515,8 +1535,9 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
                           "checks": framework_coverage["checks"],
                           "capabilities": framework_coverage["capabilities"]})
     if category_review_context.get("source"):
+        from code_quality.category_context import CONTEXT_RULE
         analyzers.append({"name": "revision-source-category-context",
-                          "version": "local-category-context-1",
+                          "version": CONTEXT_RULE,
                           "languages": sorted(languages),
                           "categories": [category for category, count in
                                          category_review_context.get("categories", {}).items() if count],

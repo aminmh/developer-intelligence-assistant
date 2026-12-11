@@ -308,6 +308,8 @@ class DesignVocabularyRecord:
     ``kind`` is ``infrastructure_prefix`` (a lower-case namespace or module prefix such as
     ``illuminate\\database\\``), ``infrastructure_name`` (a lower-case type name such as ``pdo``) or
     ``unsupported_exception`` (an exception type that signals an unsupported override).
+    ``locale_blind_call`` (``<call kind>:<name>``, e.g. ``function:number_format``) names a call that
+    formats numbers with fixed separators; the localization check matches it against call facts.
     """
 
     language: str
@@ -351,10 +353,24 @@ class ReachabilityModelRecord:
 
 @dataclass(frozen=True)
 class ToolchainRecord:
-    """Capability ``toolchain``: one build tool, script source, test runner or quality tool (rule 38).
+    """Capability ``toolchain``: one piece of a language's tooling that checks read as data (rule 38).
 
-    ``kind`` is ``build_tool``, ``script_source``, ``test_runner``, ``quality_tool`` or
-    ``version_source``; ``evidence`` names the files that show it (``composer.json``, ``vendor/bin/phpunit``).
+    ``kind`` and what the optional fields mean for it:
+
+    - ``build_tool``, ``test_runner``, ``quality_tool``: ``name`` is the command (``phpunit``,
+      ``eslint``); ``evidence`` names files that show it is used.
+    - ``script_source``: project scripts. ``evidence`` is the manifest (``composer.json``), ``key``
+      the JSON path of the scripts (``scripts``), ``runners`` the commands that run them
+      (``npm``, ``yarn``), ``builtins`` the runner's own subcommands, which are not scripts.
+    - ``version_source``: where the toolchain ``name`` (``php``, ``node``) version is declared.
+      ``evidence`` is the file; ``key`` a JSON path in it (``require.php``), or None when the whole
+      file is the version (``.nvmrc``); ``pinned`` an exact runtime choice rather than a range;
+      ``aliases`` how documentation names the toolchain (``Node.js``).
+    - ``version_image``: container or CI images that run the toolchain ``name``; ``evidence`` holds
+      glob patterns for the image's last path segment (``php*``, ``*-php*``), whose tag is the version.
+    - ``tool_dir``: a folder of installed tool commands (``vendor/bin``); ``evidence`` is the lock
+      file listing them and ``key`` the comma-separated JSON paths of their names
+      (``packages[].bin,packages-dev[].bin``).
     """
 
     language: str
@@ -362,6 +378,11 @@ class ToolchainRecord:
     name: str
     evidence: tuple[str, ...] = ()
     framework: str | None = None
+    key: str | None = None
+    pinned: bool = False
+    runners: tuple[str, ...] = ()
+    builtins: tuple[str, ...] = ()
+    aliases: tuple[str, ...] = ()
 
 
 def record_dict(record: Any) -> dict[str, Any]:

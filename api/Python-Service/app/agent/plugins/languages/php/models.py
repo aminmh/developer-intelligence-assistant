@@ -21,7 +21,9 @@ _UNSUPPORTED_EXCEPTIONS = ("BadMethodCallException", "UnsupportedOperationExcept
 def design_vocabulary() -> list[DesignVocabularyRecord]:
     return ([DesignVocabularyRecord("php", "infrastructure_prefix", value) for value in _INFRASTRUCTURE_PREFIXES]
             + [DesignVocabularyRecord("php", "infrastructure_name", value) for value in _INFRASTRUCTURE_NAMES]
-            + [DesignVocabularyRecord("php", "unsupported_exception", value) for value in _UNSUPPORTED_EXCEPTIONS])
+            + [DesignVocabularyRecord("php", "unsupported_exception", value) for value in _UNSUPPORTED_EXCEPTIONS]
+            # Formats with fixed separators; the localization check reads this (not a design rule).
+            + [DesignVocabularyRecord("php", "locale_blind_call", "function:number_format")])
 
 
 _SUPERGLOBALS = ("$_GET", "$_POST", "$_REQUEST", "$_COOKIE", "$_FILES", "$_SERVER")

@@ -23,10 +23,14 @@ _IGNORED_DIRS = frozenset({".git", "node_modules", "vendor", "dist", "build", "_
 class SourceLanguagePlugin:
     capabilities: tuple[Capability, ...] = (Capability.LANGUAGE_FACTS,)
 
-    def __init__(self, name: str, extensions: Iterable[str], producers: Iterable[ProducerSpec]) -> None:
+    def __init__(self, name: str, extensions: Iterable[str], producers: Iterable[ProducerSpec],
+                 toolchain: Iterable[object] = ()) -> None:
         self._name = name
         self._extensions = tuple(sorted({ext.lower() for ext in extensions}))
         self._producers = tuple(producers)
+        self._toolchain = tuple(toolchain)
+        if self._toolchain and Capability.TOOLCHAIN not in self.capabilities:
+            self.capabilities = (*self.capabilities, Capability.TOOLCHAIN)
 
     @property
     def name(self) -> str:
@@ -67,4 +71,6 @@ class SourceLanguagePlugin:
 
         if capability == Capability.LANGUAGE_FACTS:
             return [ProducerRecord(language=spec.language, spec=spec) for spec in self._producers]
+        if capability == Capability.TOOLCHAIN:
+            return list(self._toolchain)
         return []

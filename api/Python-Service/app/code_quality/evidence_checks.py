@@ -63,12 +63,46 @@ class Declared:
     file: str
     line: int
     source: str            # what declares it, e.g. "composer.json require.php"
+    from_image: bool = False   # a container or CI image tag rather than a version file or manifest
 
 
-_IMAGE = {"php": re.compile(r"(?:^|[/:\s])(?:[\w.-]*-)?php[\w.-]*:(\d+(?:\.\d+)?)"),
-          "node": re.compile(r"(?:^|[/:\s])node:(\d+(?:\.\d+)?)"),
-          "python": re.compile(r"(?:^|[/:\s])python:(\d+(?:\.\d+)?)")}
-_VERSION_FILES = {".php-version": "php", ".nvmrc": "node", ".node-version": "node", ".python-version": "python"}
+def toolchain_records(registry: Any = None) -> list[Any]:
+    """Every language plugin's ``toolchain`` records (spec rule 38).
+
+    The records are the languages' tooling, not facts about a revision, so checks read them from
+    every registered language plugin, whether or not its language was detected.
+    """
+    from agent.core.capability import Capability
+
+    if registry is None:
+        from agent import default_registry
+
+        registry = default_registry()
+    records: list[Any] = []
+    for plugin in registry.languages.values():
+        if Capability.TOOLCHAIN in tuple(getattr(plugin, "capabilities", ()) or ()):
+            try:
+                records.extend(plugin.provide(Capability.TOOLCHAIN, None) or [])
+            except Exception:  # noqa: BLE001 — a plugin without data leaves its tools unrecognized
+                continue
+    return records
+
+
+def json_values(data: Any, path: str) -> list[Any]:
+    """Values at a dotted JSON path; ``name[]`` walks every item of a list (``packages[].bin``)."""
+    values = [data]
+    for part in path.split("."):
+        many = part.endswith("[]")
+        name = part[:-2] if many else part
+        found = []
+        for value in values:
+            child = value.get(name) if isinstance(value, dict) else None
+            if many:
+                found.extend(child if isinstance(child, list) else [])
+            elif child is not None:
+                found.append(child)
+        values = found
+    return values
 
 
 def _major_minor(text: str) -> str | None:
@@ -78,31 +112,46 @@ def _major_minor(text: str) -> str | None:
     return match.group(1) + (f".{match.group(2)}" if match.group(2) else "")
 
 
-def declared_versions(context: Any) -> list[Declared]:
+def _image_version(reference: str, patterns: tuple[str, ...]) -> str | None:
+    """The version tag of an image reference (``docker.io/library/php:8.3-fpm``) whose last path
+    segment matches one of the glob patterns."""
+    from fnmatch import fnmatchcase
+
+    name, _, tag = reference.rpartition(":")
+    if not name or "/" in tag:
+        return None
+    last = name.rsplit("/", 1)[-1].lower()
+    if not any(fnmatchcase(last, pattern) for pattern in patterns):
+        return None
+    return _major_minor(tag) if re.match(r"\d", tag) else None
+
+
+def declared_versions(context: Any, records: list[Any] | None = None) -> list[Declared]:
+    """Toolchain versions the revision declares, from the language plugins' ``version_source`` and
+    ``version_image`` records."""
+    records = toolchain_records() if records is None else records
     rows: list[Declared] = []
-    composer = context.read_text("composer.json", 512_000)
-    try:
-        data = json.loads(composer) if composer else {}
-    except ValueError:
-        data = {}
-    if isinstance(data, dict):
-        constraint = (data.get("require") or {}).get("php") if isinstance(data.get("require"), dict) else None
-        if isinstance(constraint, str) and (version := _major_minor(constraint)):
-            rows.append(Declared("php", version, False, "composer.json", line_of(composer, '"php"'), "composer.json require.php"))
-        platform = ((data.get("config") or {}).get("platform") or {}).get("php") if isinstance(data.get("config"), dict) else None
-        if isinstance(platform, str) and (version := _major_minor(platform)):
-            rows.append(Declared("php", version, True, "composer.json", line_of(composer, '"platform"'), "composer.json config.platform.php"))
-    package = context.read_text("package.json", 512_000)
-    try:
-        engines = (json.loads(package) or {}).get("engines") if package else None
-    except ValueError:
-        engines = None
-    if isinstance(engines, dict) and isinstance(engines.get("node"), str) and (version := _major_minor(engines["node"])):
-        rows.append(Declared("node", version, False, "package.json", line_of(package, '"node"'), "package.json engines.node"))
-    for name, toolchain in _VERSION_FILES.items():
-        text = context.read_text(name, 1_000)
-        if text and (version := _major_minor(text.strip().lstrip("v"))):
-            rows.append(Declared(toolchain, version, True, name, 1, name))
+    for record in records:
+        if record.kind != "version_source":
+            continue
+        for path in record.evidence:
+            text = context.read_text(path, 512_000)
+            if not text:
+                continue
+            if record.key is None:
+                if (version := _major_minor(text.strip().lstrip("v"))):
+                    rows.append(Declared(record.name, version, record.pinned, path, 1, path))
+                continue
+            try:
+                data = json.loads(text)
+            except ValueError:
+                continue
+            for value in json_values(data, record.key):
+                if isinstance(value, str) and (version := _major_minor(value)):
+                    leaf = record.key.rsplit(".", 1)[-1]
+                    rows.append(Declared(record.name, version, record.pinned, path, line_of(text, f'"{leaf}"'),
+                                         f"{path} {record.key}"))
+    images = [record for record in records if record.kind == "version_image"]
     from code_quality.evidence_files import classify
 
     for path in context.files:
@@ -118,10 +167,12 @@ def declared_versions(context: Any) -> list[Declared]:
                 continue
             if kind == "ci" and not re.match(r"^-?\s*(image|name)\s*:", stripped) and "image:" not in stripped:
                 continue
-            for toolchain, pattern in _IMAGE.items():
-                if (match := pattern.search(stripped.split("#", 1)[0])):
-                    rows.append(Declared(toolchain, match.group(1), True, path, number,
-                                         f"{'base image' if kind == 'container' else 'CI image'} in {path}"))
+            for token in re.split(r"[\s\"']+", stripped.split("#", 1)[0]):
+                for record in images:
+                    if (version := _image_version(token, record.evidence)):
+                        rows.append(Declared(record.name, version, True, path, number,
+                                             f"{'base image' if kind == 'container' else 'CI image'} in {path}",
+                                             from_image=True))
     return rows
 
 
@@ -136,7 +187,8 @@ def conflicts(rows: Iterable[Declared]) -> list[tuple[Declared, Declared, str]]:
     for toolchain in sorted({row.toolchain for row in rows}):
         pins = [row for row in rows if row.toolchain == toolchain and row.pinned]
         floors = [row for row in rows if row.toolchain == toolchain and not row.pinned]
-        reference = next((row for row in pins if row.source.startswith((".", "composer.json config"))), pins[0] if pins else None)
+        # The project's own pin (a version file or manifest setting) is the reference images are compared with.
+        reference = next((row for row in pins if not row.from_image), pins[0] if pins else None)
         for pin in pins:
             if reference is not None and pin is not reference and "." in pin.version and "." in reference.version \
                     and pin.version != reference.version:

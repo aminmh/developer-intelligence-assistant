@@ -179,8 +179,7 @@ def test_localization_parity_placeholders_identical_values_and_hardcoded_text(tm
         ("localization-missing-keys", "translations/messages.nl.yml", 1, "warning"),
         ("localization-identical-messages", "translations/messages.nl.yml", 2, "info"),
         ("localization-inventory", "translations/messages.en.yml", 1, "info"),
-        ("localization-locale-blind-number", "templates/home.html.twig", 5, "info"),
-    }
+    }  # `price|number_format` is template code, which is not read (spec rule 2); see test_toolchain_records.py
     assert summary["hardcoded_texts"] == 2 and summary["locales"] == ["en", "nl"]
 
 

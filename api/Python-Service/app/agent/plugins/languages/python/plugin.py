@@ -38,7 +38,9 @@ _UNSUPPORTED_EXCEPTIONS = ("NotImplementedError",)
 # Toolchain (rule 38): build tools, script sources, test runners and quality tools, with their evidence files.
 _TOOLCHAIN = (("build_tool", "pip", ("requirements.txt",)), ("build_tool", "poetry", ("poetry.lock", "pyproject.toml")),
               ("build_tool", "uv", ("uv.lock", "pyproject.toml")), ("test_runner", "pytest", ("pytest.ini", "pyproject.toml")),
-              ("quality_tool", "ruff", ("ruff.toml", ".ruff.toml", "pyproject.toml")))
+              ("quality_tool", "ruff", ("ruff.toml", ".ruff.toml", "pyproject.toml")),
+              ("quality_tool", "mypy", ("mypy.ini", "pyproject.toml")), ("quality_tool", "flake8", (".flake8", "setup.cfg")),
+              ("quality_tool", "pylint", (".pylintrc", "pyproject.toml")))
 
 
 class PythonLanguagePlugin(SourceLanguagePlugin):
@@ -62,5 +64,8 @@ class PythonLanguagePlugin(SourceLanguagePlugin):
             return ([DesignVocabularyRecord("python", "infrastructure_prefix", value) for value in _INFRASTRUCTURE_PREFIXES]
                     + [DesignVocabularyRecord("python", "unsupported_exception", value) for value in _UNSUPPORTED_EXCEPTIONS])
         if capability == Capability.TOOLCHAIN:
-            return [ToolchainRecord("python", kind, name, evidence) for kind, name, evidence in _TOOLCHAIN]
+            return [*(ToolchainRecord("python", kind, name, evidence) for kind, name, evidence in _TOOLCHAIN),
+                    ToolchainRecord("python", "version_source", "python", (".python-version",), pinned=True,
+                                    aliases=("Python",)),
+                    ToolchainRecord("python", "version_image", "python", ("python",))]
         return super().provide(capability, context)

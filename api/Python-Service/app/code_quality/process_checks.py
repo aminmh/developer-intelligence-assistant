@@ -10,7 +10,10 @@ Framework-neutral and read-only (evidence spec clause 3). Reports:
 * container builds that copy secret-bearing files, or copy the whole build context while
   ``.dockerignore`` does not exclude ``.env`` files;
 * the same ignored failures in build and analysis scripts (``*.sh``, Makefile);
-* ``vendor/bin/<tool>`` calls for tools no package in ``composer.lock`` installs.
+* calls into a language's tool folder (``vendor/bin/<tool>``) for tools its lock file does not install.
+
+Tool names, tool folders and version sources come from the language plugins' ``toolchain`` records
+(spec @.archcore/code-quality/language-fact-producers.spec.md, rule 38); this check names no language.
 """
 
 from __future__ import annotations
@@ -21,15 +24,20 @@ from fnmatch import fnmatchcase
 from typing import Any
 
 from agent.core.capability import Capability  # noqa: F401 — kept for symmetry with other checks
-from code_quality.evidence_checks import capped, conflicts, declared_versions, files_of_kind, finding, line_of, plural
+from code_quality.evidence_checks import (capped, conflicts, declared_versions, files_of_kind, finding, json_values, line_of,
+                                          plural, toolchain_records)
 
 NAME = "process-evidence"
 VERSION = "process-evidence-1"
 CATEGORY = "process"
-# Steps whose ignored failure hides a quality signal (analysis, tests, audits).
-_QUALITY_STEP = re.compile(r"(?i)\b(phpstan|psalm|phpcs|php-cs-fixer|phpmd|rector|phpunit|pest|paratest|eslint|stylelint|"
-                           r"prettier|tsc|jest|vitest|mocha|cypress|playwright|pytest|mypy|ruff|flake8|pylint|rubocop|"
-                           r"golangci-lint|semgrep|sonar|trivy|audit|lint|test)\b")
+# Language-neutral words for steps whose ignored failure hides a quality signal; each language's
+# test runners and quality tools come from its plugin's toolchain records.
+_NEUTRAL_STEPS = ("semgrep", "sonar", "trivy", "audit", "lint", "test")
+
+
+def _quality_step(records: list[Any]) -> re.Pattern[str]:
+    names = {r.name for r in records if r.kind in ("test_runner", "quality_tool")} | set(_NEUTRAL_STEPS)
+    return re.compile(r"(?i)\b(" + "|".join(re.escape(name) for name in sorted(names, key=lambda n: (-len(n), n))) + r")\b")
 _GITLAB_RESERVED = {"stages", "variables", "include", "default", "workflow", "image", "services", "before_script",
                     "after_script", "cache", "pages"}
 _SECRET_COPY = re.compile(r"(?i)^(COPY|ADD)\b.*?(\s|/)(\.env(\.[\w.-]+)?|auth\.json|\.npmrc|\.pypirc|id_[a-z0-9]+|[\w.-]+\.(pem|key|p12|pfx))(\s|$)")
@@ -55,7 +63,7 @@ def _jobs(path: str, data: Any) -> dict[str, Any]:
             if isinstance(value, dict) and not str(key).startswith(".") and key not in _GITLAB_RESERVED}
 
 
-def _ci(context: Any) -> tuple[list[dict[str, Any]], int]:
+def _ci(context: Any, quality: re.Pattern[str]) -> tuple[list[dict[str, Any]], int]:
     rows, pipelines = [], 0
     for path in sorted(files_of_kind(context, "ci")):
         text = context.read_text(path, 512_000) or ""
@@ -69,58 +77,64 @@ def _ci(context: Any) -> tuple[list[dict[str, Any]], int]:
         for name, job in jobs.items():
             ignored = job.get("allow_failure") is True or job.get("continue-on-error") is True
             body = str(job.get("script") or "") + str(job.get("steps") or "")
-            if ignored and _QUALITY_STEP.search(f"{name} {body}"):
+            if ignored and quality.search(f"{name} {body}"):
                 key = "allow_failure" if "allow_failure" in job else "continue-on-error"
                 rows.append(finding(path, line_of(text, re.compile(rf"^\s*{re.escape(str(name))}\s*:")), "process-ignored-check-failure",
                                     CATEGORY, "warning", f"CI job '{name}' runs a quality check but sets {key}: true, so its failure never blocks the pipeline."))
         for number, row in enumerate(text.splitlines(), 1):
-            if re.search(r"\|\|\s*(true|exit 0|:)\s*$", row.strip().strip("'\"")) and _QUALITY_STEP.search(row):
+            if re.search(r"\|\|\s*(true|exit 0|:)\s*$", row.strip().strip("'\"")) and quality.search(row):
                 rows.append(finding(path, number, "process-ignored-check-failure", CATEGORY, "warning",
                                     f"A CI step ignores its own failure ('{row.strip()[:120]}'), so analysis or test failures never fail the build."))
     return rows, pipelines
 
 
-def _ignored_failures(path: str, text: str) -> list[dict[str, Any]]:
+def _ignored_failures(path: str, text: str, quality: re.Pattern[str]) -> list[dict[str, Any]]:
     rows = []
     for number, row in enumerate(text.splitlines(), 1):
         stripped = row.strip().strip("'\"")
         if stripped.startswith("#"):
             continue
-        if re.search(r"\|\|\s*(true|exit 0|:)\s*;?\s*$", stripped) and _QUALITY_STEP.search(row):
+        if re.search(r"\|\|\s*(true|exit 0|:)\s*;?\s*$", stripped) and quality.search(row):
             rows.append(finding(path, number, "process-ignored-check-failure", CATEGORY, "warning",
                                 f"{path} ignores a check's failure ('{row.strip()[:120]}'), so analysis or test failures never fail the run."))
     return rows
 
 
-def _scripts(context: Any) -> list[dict[str, Any]]:
+def _scripts(context: Any, quality: re.Pattern[str]) -> list[dict[str, Any]]:
     """Ignored check failures in build and analysis scripts (CI files are checked in _ci)."""
     rows = []
     for path in sorted(files_of_kind(context, "build")):
         if path.lower().endswith((".sh", ".bash")) or path.rsplit("/", 1)[-1].lower() in ("makefile", "gnumakefile"):
-            rows += _ignored_failures(path, context.read_text(path, 256_000) or "")
+            rows += _ignored_failures(path, context.read_text(path, 256_000) or "", quality)
     return rows
 
 
-def _missing_tools(context: Any) -> list[dict[str, Any]]:
-    """``vendor/bin/<tool>`` calls in scripts, Makefiles, CI and composer scripts that no locked package installs."""
-    text = context.read_text("composer.lock", 8_000_000)
-    try:
-        lock = json.loads(text) if text else None
-    except ValueError:
-        lock = None
-    if not isinstance(lock, dict):
-        return []
-    installed = {str(b).rsplit("/", 1)[-1] for row in [*lock.get("packages", []), *lock.get("packages-dev", [])]
-                 if isinstance(row, dict) for b in (row.get("bin") or [])}
+def _missing_tools(context: Any, records: list[Any]) -> list[dict[str, Any]]:
+    """Calls into a tool folder (``vendor/bin/<tool>``) in scripts, Makefiles, CI and script manifests
+    for tools the folder's lock file does not install."""
+    script_files = {path for r in records if r.kind == "script_source" for path in r.evidence if context.exists(path)}
     rows, seen = [], set()
-    paths = sorted({*files_of_kind(context, "build", "ci"), *(["composer.json"] if context.exists("composer.json") else [])})
-    for path in paths:
-        for number, row in enumerate((context.read_text(path, 256_000) or "").splitlines(), 1):
-            for tool in re.findall(r"vendor/bin/([A-Za-z0-9_.\-]+)", row):
-                if tool not in installed and (path, tool) not in seen:
-                    seen.add((path, tool))
-                    rows.append(finding(path, number, "process-missing-tool", CATEGORY, "warning",
-                                        f"{path} runs vendor/bin/{tool}, but no package in composer.lock installs it, so the step fails."))
+    for record in (r for r in records if r.kind == "tool_dir"):
+        lock_path = next((path for path in record.evidence if context.exists(path)), None)
+        text = context.read_text(lock_path, 8_000_000) if lock_path else None
+        try:
+            lock = json.loads(text) if text else None
+        except ValueError:
+            lock = None
+        if not isinstance(lock, dict):
+            continue
+        installed = {str(name).rsplit("/", 1)[-1] for key in (record.key or "").split(",") if key
+                     for value in json_values(lock, key.strip())
+                     for name in (value if isinstance(value, list) else [value]) if isinstance(name, str)}
+        call = re.compile(re.escape(record.name.rstrip("/")) + r"/([A-Za-z0-9_.\-]+)")
+        for path in sorted({*files_of_kind(context, "build", "ci"), *script_files}):
+            for number, row in enumerate((context.read_text(path, 256_000) or "").splitlines(), 1):
+                for tool in call.findall(row):
+                    if tool not in installed and (path, tool) not in seen:
+                        seen.add((path, tool))
+                        rows.append(finding(path, number, "process-missing-tool", CATEGORY, "warning",
+                                            f"{path} runs {record.name}/{tool}, but no package in {lock_path} installs it, "
+                                            "so the step fails."))
     return rows
 
 
@@ -163,11 +177,13 @@ def _containers(context: Any) -> list[dict[str, Any]]:
 
 
 def run(collections: dict[Capability, Any], context: Any) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    rows, pipelines = _ci(context)
+    records = toolchain_records()
+    quality = _quality_step(records)
+    rows, pipelines = _ci(context, quality)
     rows += _containers(context)
-    rows += _scripts(context)
-    rows += _missing_tools(context)
-    declared = declared_versions(context)
+    rows += _scripts(context, quality)
+    rows += _missing_tools(context, records)
+    declared = declared_versions(context, records)
     for left, right, text in conflicts(declared):
         rows.append(finding(right.file, right.line, "process-toolchain-version-conflict", CATEGORY, "warning",
                             f"Toolchain versions disagree: {text} ({left.file}:{left.line})."))

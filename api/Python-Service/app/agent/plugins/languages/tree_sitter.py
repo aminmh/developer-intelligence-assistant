@@ -27,6 +27,18 @@ EXTENSIONS: dict[str, tuple[str, ...]] = {
 }
 
 
+# Quality tools and test runners checks recognize in CI and build scripts (spec rule 38).
+_TOOLS: dict[str, tuple[tuple[str, str], ...]] = {
+    "go": (("quality_tool", "golangci-lint"),), "ruby": (("quality_tool", "rubocop"), ("test_runner", "rspec")),
+}
+
+
+def _toolchain(language: str) -> list:
+    from agent.core.records import ToolchainRecord
+
+    return [ToolchainRecord(language, kind, name) for kind, name in _TOOLS.get(language, ())]
+
+
 def tree_sitter_plugins() -> list[SourceLanguagePlugin]:
-    return [SourceLanguagePlugin(language, extensions, [tree_sitter_spec(language, extensions)])
+    return [SourceLanguagePlugin(language, extensions, [tree_sitter_spec(language, extensions)], _toolchain(language))
             for language, extensions in sorted(EXTENSIONS.items())]

@@ -6,6 +6,11 @@ catalogue domain it reports keys missing in a locale, placeholders that differ b
 and messages identical across locales (likely untranslated). When the project has catalogues,
 it also reports user-facing text hardcoded in templates and number formatting that ignores the
 locale. Without catalogues, localization is left unassessed with a reason.
+
+Locale-blind number formatting is found in the producers' call facts (spec
+@.archcore/code-quality/language-fact-producers.spec.md, rule 1), matched against the calls each
+language plugin lists as ``locale_blind_call`` vocabulary (PHP ``number_format``, JavaScript
+``toFixed``). Code embedded in templates is not read (rule 2).
 """
 
 from __future__ import annotations
@@ -27,7 +32,6 @@ _SKIP_BLOCKS = re.compile(r"<(script|style|pre|code)\b.*?</\1>", re.S | re.I)
 _TEXT = re.compile(r">([^<>]+)<")
 _ATTRIBUTE_TEXT = re.compile(r"""\b(placeholder|title|alt|aria-label)\s*=\s*["']([^"'{}<>@]+)["']""", re.I)
 _DIRECTIVE = re.compile(r"^\s*@\w+")
-_LOCALE_BLIND = re.compile(r"\bnumber_format\s*\(|\|\s*number_format\b|\.toFixed\s*\(")
 MIN_WORD_LETTERS = 3
 
 
@@ -110,12 +114,36 @@ def _templates(templates: list[TemplateRecord], context: Any) -> tuple[list[dict
             rows.append(finding(template.file, line, "localization-hardcoded-text", CATEGORY, "warning",
                                 f"{template.file} shows {plural(len(found), 'text')} that bypass the translator "
                                 f"(e.g. '{sample[:60]}'), so they appear untranslated in every locale."))
-        for number, row in enumerate(text.splitlines(), 1):
-            if _LOCALE_BLIND.search(row):
-                rows.append(finding(template.file, number, "localization-locale-blind-number", CATEGORY, "info",
-                                    "Numbers are formatted with fixed separators instead of the user's locale."))
-                break
     return rows, hardcoded_total
+
+
+def _locale_blind(context: Any, registry: Any = None) -> list[dict[str, Any]]:
+    """One finding per file whose code calls a formatter its language plugin lists as locale-blind."""
+    if registry is None:
+        from agent import default_registry
+
+        registry = default_registry()
+    rows: list[dict[str, Any]] = []
+    for plugin in registry.languages.values():
+        if Capability.DESIGN_VOCABULARY not in tuple(getattr(plugin, "capabilities", ()) or ()):
+            continue
+        try:
+            records = plugin.provide(Capability.DESIGN_VOCABULARY, context) or []
+        except Exception:  # noqa: BLE001 — a plugin without vocabulary contributes nothing
+            continue
+        calls = {(r.language, *str(r.value).split(":", 1)) for r in records if r.kind == "locale_blind_call"}
+        if not calls:
+            continue
+        facts = context.facts(plugin.name)
+        reported: set[str] = set()
+        for site in (facts.sites() if facts is not None and hasattr(facts, "sites") else []):
+            call = site.get("call") or {}
+            if (site.get("language"), call.get("kind"), call.get("name")) in calls and site.get("file") not in reported:
+                reported.add(site["file"])
+                rows.append(finding(site["file"], int(site.get("line") or 1), "localization-locale-blind-number", CATEGORY,
+                                    "info", f"{call['name']} formats numbers with fixed separators instead of the "
+                                            "user's locale."))
+    return sorted(rows, key=lambda row: (row["file"], row["line"]))
 
 
 def run(collections: dict[Capability, Any], context: Any) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -133,6 +161,7 @@ def run(collections: dict[Capability, Any], context: Any) -> tuple[list[dict[str
     rows += _catalogues(records, context)
     template_rows, summary["hardcoded_texts"] = _templates(templates, context)
     rows += template_rows
+    rows += _locale_blind(context)
     return capped(rows, summary)
 
 
