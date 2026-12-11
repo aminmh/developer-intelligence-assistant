@@ -15,7 +15,7 @@ import logging
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 
-from producers.contract import OutputRejected, ProducerSpec, preferred, validate_records
+from producers.contract import OutputRejected, ProducerSpec, ProducerUnavailable, preferred, validate_records
 
 logger = logging.getLogger("download_jobs")
 
@@ -90,6 +90,15 @@ def _line_counts(root: Path, paths: Iterable[str], spec: ProducerSpec) -> dict[s
     return counts
 
 
+def _owner_key(chunk: dict[str, Any]) -> tuple[str, str] | None:
+    """Ownership is per file and part: a template (markup chunk) and the script of one ``.vue`` file
+    can come from different producers, because ``ts-facts`` reads only script blocks."""
+    path = _path(chunk)
+    if path is None:
+        return None
+    return path, "markup" if chunk.get("origin") == "markup" else "code"
+
+
 def _language_of(path: str, group: list[ProducerSpec], suffixes: dict[str, str]) -> str:
     suffix = PurePosixPath(path).suffix.lower()
     language = suffixes.get(suffix)
@@ -114,7 +123,7 @@ def run_producers(workdir: str, *, strict: bool = False, registry: Any | None = 
     present = {str(row.get("language")): int(row.get("files") or 0)
                for row in census.get("languages") or [] if row.get("files")}
     result = ProducerPassResult()
-    owners: dict[str, ProducerSpec] = {}
+    owners: dict[tuple[str, str], ProducerSpec] = {}
     outputs: list[tuple[list[ProducerSpec], dict[str, Any], list[dict[str, Any]]]] = []
     covered: set[str] = set()
     for group in _groups(chunk_producers(registry)):
@@ -127,7 +136,7 @@ def run_producers(workdir: str, *, strict: bool = False, registry: Any | None = 
         try:
             output = _entry(lead)(workdir, strict=strict) or {}
         except Exception as exc:  # noqa: BLE001 — one producer's failure never stops the others
-            if strict and lead.kind == "native-process":
+            if strict and lead.kind == "native-process" and not isinstance(exc, ProducerUnavailable):
                 raise
             logger.warning("Producer %s failed: %s", lead.producer, exc)
             reason = f"{lead.producer} failed: {str(exc)[:240]}"
@@ -149,14 +158,14 @@ def run_producers(workdir: str, *, strict: bool = False, registry: Any | None = 
                                  "status": "partial" if output.get("coverage") == "partial" or output.get("error")
                                  else "complete", "chunks": len(chunks)})
         for chunk in chunks:
-            path = _path(chunk)
-            if path is not None:
-                owner = owners.get(path)
-                owners[path] = preferred([lead, owner]) if owner is not None else lead
+            key = _owner_key(chunk)
+            if key is not None:
+                owner = owners.get(key)
+                owners[key] = preferred([lead, owner]) if owner is not None else lead
 
     for group, output, chunks in outputs:
         lead = group[0]
-        kept = [chunk for chunk in chunks if owners.get(_path(chunk) or "") is lead]
+        kept = [chunk for chunk in chunks if owners.get(_owner_key(chunk) or ("", "")) is lead]
         for chunk in kept:
             chunk.setdefault("language", _language_of(_path(chunk) or "", group, _EXT_TO_LANG))
             chunk["producer"] = lead.producer
@@ -177,6 +186,11 @@ def run_producers(workdir: str, *, strict: bool = False, registry: Any | None = 
         malformed = output.get("malformed_files") or []
         unsupported = output.get("unsupported_constructs") or []
         for language in languages:
+            earlier = result.languages.get(language)
+            if earlier is not None and earlier.get("chunked"):
+                # A preferred producer (outputs are in preference order) already chunked this
+                # language; this one only filled parts of its files, such as Vue templates.
+                continue
             failed = present[language] if output.get("error") and not kept else sum(
                 1 for path in malformed if _EXT_TO_LANG.get(PurePosixPath(str(path)).suffix.lower()) == language)
             result.languages[language] = {

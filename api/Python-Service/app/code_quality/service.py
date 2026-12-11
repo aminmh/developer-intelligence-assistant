@@ -1189,6 +1189,17 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
         design_rubric, design_rubric_hash = load_rubric()
     except ValueError as exc:
         raise AssessmentError(str(exc)) from exc
+    # ts-facts call facts the worker produced at the API's version (spec rule 14) are stored under the
+    # archive hash, where the language records below read them instead of running Node here.
+    ts_facts_ran_on = "api"
+    ts_worker_result = worker_results.get("ts-facts") or {}
+    if ts_worker_result.get("status") in {"complete", "partial"} and ts_worker_result.get("facts"):
+        from agent.core.facts import store_facts
+        from infra.ts_facts import TS_FACTS_VERSION
+        if ts_worker_result.get("version") == TS_FACTS_VERSION and store_facts(
+                snapshot.get("source_archive_sha256"), "typescript",
+                {**ts_worker_result["facts"], "version": TS_FACTS_VERSION}):
+            ts_facts_ran_on = "worker"
     # Language data from plugins (@.archcore/code-quality/language-fact-producers.spec.md): design
     # vocabulary, reachability models, and fact sites. A failure leaves the dependent stages partial.
     try:
@@ -1276,6 +1287,11 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
         for origin in flow_summary.get("edge_origins") or []:
             for language in flow_summary.get("languages") or []:
                 provenance.add("security", origin, language)
+        # Sources and sinks of JS, TS and Vue come from ts-facts call facts, wherever they were produced.
+        if lang_records.get("sites"):
+            from infra.ts_facts import LANGUAGES as TS_FACTS_LANGUAGES, TS_FACTS_PRODUCER
+            for language in set(flow_summary.get("languages") or []) & set(TS_FACTS_LANGUAGES):
+                provenance.add("security", TS_FACTS_PRODUCER, language, ran_on=ts_facts_ran_on)
     php_design_summary = flow_summary.get("php_design_signals", {
         "status": "unavailable", "analyzer_version": "php-solid-design-signals-1",
         "signal_count": 0, "reason": "PHP design signals were not available for this revision.",

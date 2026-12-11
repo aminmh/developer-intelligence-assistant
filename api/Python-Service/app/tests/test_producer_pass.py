@@ -38,7 +38,10 @@ def test_every_language_with_a_producer_is_indexed_with_provenance(mixed):
     for chunk in result.chunks:
         by_language.setdefault(chunk["language"], set()).add((chunk["producer"], chunk["tier"]))
     assert by_language["php"] == {("php-cli", "semantic")}
-    assert by_language["typescript"] == {("js-ts-index", "syntax")}
+    # ts-facts (semantic) when Node and the package are installed, else the Tree-sitter fallback.
+    from infra import ts_facts
+    expected = ("ts-facts", "semantic") if ts_facts.installed() else ("js-ts-index", "syntax")
+    assert by_language["typescript"] == {expected}
     assert by_language["python"] == {("python-ast", "syntax")}
     assert all(chunk["producer_version"] for chunk in result.chunks)
     php = next(chunk for chunk in result.chunks if chunk["language"] == "php")

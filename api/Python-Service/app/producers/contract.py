@@ -83,6 +83,11 @@ class Rejection:
         return {"producer": self.producer, "reason": self.reason[:MAX_REASON]}
 
 
+class ProducerUnavailable(RuntimeError):
+    """The producer is not installed here (no runtime or package). Never fatal, even for Git
+    snapshots: the next producer for the language keeps its files (failure rule 2)."""
+
+
 class OutputRejected(ValueError):
     def __init__(self, rejection: Rejection) -> None:
         super().__init__(rejection.reason)

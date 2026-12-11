@@ -96,3 +96,37 @@ The binary statically links the Go modules listed in its `go.mod` at tag `v1.9.0
   https://github.com/hashicorp/go-version and https://github.com/hashicorp/golang-lru at those versions.
 
 Regenerate this list from the release's `go.mod` whenever `BETTERLEAKS_VERSION` changes.
+
+## ts-facts producer (API image and analyzer worker, `/opt/ts-facts`)
+
+The JS/TS/Vue fact producer (`Python-Service/node/ts-facts`, spec
+`.archcore/code-quality/language-fact-producers.spec.md`). Its dependencies are installed unmodified from npm
+with `npm ci --ignore-scripts --omit=dev` from `Python-Service/node/ts-facts/package-lock.json`; each package's
+licence text ships in `/opt/ts-facts/node_modules/<package>/`. Regenerate this table whenever the lock file changes.
+
+| Package | Version | Licence | Source |
+|---|---|---|---|
+| @babel/helper-string-parser | 7.29.17 | MIT | https://github.com/babel/babel.git |
+| @babel/helper-validator-identifier | 7.29.17 | MIT | https://github.com/babel/babel.git |
+| @babel/parser | 7.29.18 | MIT | https://github.com/babel/babel.git |
+| @babel/types | 7.29.18 | MIT | https://github.com/babel/babel.git |
+| @jridgewell/sourcemap-codec | 1.6.0 | MIT | https://github.com/jridgewell/sourcemaps.git |
+| @vue/compiler-core | 3.5.46 | MIT | https://github.com/vuejs/core.git |
+| @vue/compiler-dom | 3.5.46 | MIT | https://github.com/vuejs/core.git |
+| @vue/compiler-sfc | 3.5.46 | MIT | https://github.com/vuejs/core.git |
+| @vue/compiler-ssr | 3.5.46 | MIT | https://github.com/vuejs/core.git |
+| @vue/shared | 3.5.46 | MIT | https://github.com/vuejs/core.git |
+| entities | 7.0.1 | BSD-2-Clause | https://github.com/fb55/entities.git |
+| estree-walker | 2.0.2 | MIT | https://github.com/Rich-Harris/estree-walker |
+| magic-string | 0.30.21 | MIT | https://github.com/Rich-Harris/magic-string.git |
+| nanoid | 3.3.20 | MIT | https://github.com/ai/nanoid |
+| picocolors | 1.1.1 | ISC | https://github.com/alexeyraspopov/picocolors |
+| postcss | 8.5.34 | MIT | https://github.com/postcss/postcss |
+| source-map-js | 1.3.0 | BSD-3-Clause | https://github.com/7rulnik/source-map-js |
+| typescript | 6.0.3 | Apache-2.0 | https://github.com/microsoft/TypeScript.git |
+
+## Node.js runtime (API image and analyzer worker, `/opt/node`)
+
+Node.js 24.22.1 from https://nodejs.org/dist/, verified by SHA-256 per architecture in both Dockerfiles. MIT
+licence; the licences of the components it bundles (npm, V8, ICU, OpenSSL and others) are in
+`/opt/node/LICENSE` inside the image.

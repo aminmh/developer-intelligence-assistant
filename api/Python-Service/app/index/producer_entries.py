@@ -71,3 +71,19 @@ tree_sitter_java = _tree_sitter("java")
 tree_sitter_csharp = _tree_sitter("csharp")
 tree_sitter_ruby = _tree_sitter("ruby")
 tree_sitter_rust = _tree_sitter("rust")
+
+
+def ts_facts(workdir: str, *, strict: bool = False) -> dict[str, Any]:
+    """ts-facts chunks (``code-metrics-1``, profile ``typescript-1``); symbols come from the chunks.
+
+    Raises when Node or the package is missing, so the pass records the failure and the syntax-tier
+    ``js_ts_index`` keeps those files.
+    """
+    from infra import ts_facts as producer
+
+    output = producer.run(workdir)
+    return {"chunks": output.get("chunks") or [], "error": None,
+            "coverage": output.get("coverage") or "partial",
+            "unsupported_constructs": output.get("unsupported_constructs") or [],
+            "malformed_files": output.get("malformed_files") or [],
+            "unresolved_imports": output.get("unresolved_imports") or {}}

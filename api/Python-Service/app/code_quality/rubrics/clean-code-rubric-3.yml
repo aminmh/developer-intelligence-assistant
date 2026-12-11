@@ -27,6 +27,7 @@ unjudged_default_rate: 0.5
 profiles:
   php-1: {}
   python-1: {}
+  typescript-1: {}
 rules:
   - id: srp-lcom4
     principle: SRP

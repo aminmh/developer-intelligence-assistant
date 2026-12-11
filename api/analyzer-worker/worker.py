@@ -33,7 +33,7 @@ MAX_ARCHIVE_B64_BYTES = (MAX_ARCHIVE_BYTES * 4 // 3) + 8
 MAX_JOB_FILES = min(MAX_FILES, 20_000)
 _SHA = re.compile(r"^[a-fA-F0-9]{40,64}$")
 _REVISION_ID = re.compile(r"^rev_[0-9a-f]{32}$")
-_ANALYZERS = {"sonarqube", "scip", "lsp", "psalm"}
+_ANALYZERS = {"sonarqube", "scip", "lsp", "psalm", "ts-facts"}
 _ALLOWED_SONAR_HOSTS = {
     host.strip().lower().rstrip(".")
     for host in os.environ.get("ANALYZER_ALLOWED_SONAR_HOSTS", "sonarqube").split(",")
@@ -216,6 +216,11 @@ def _run_job(payload: dict[str, Any]) -> dict[str, Any]:
         elif name == "psalm":
             # Framework taint stubs come from the API's detected plugins; Psalm parses them, never runs them.
             analyzers[name] = run_taint_analysis(archive, files, payload.get("taint_stubs"))
+        elif name == "ts-facts":
+            # The JS/TS/Vue fact producer, in the same sandbox and Node permission model as in the API.
+            from infra.ts_facts import run_on_archive
+
+            analyzers[name] = run_on_archive(archive, files)
     return {"schema_version": 1, "job_id": job_id,
             "revision_id": payload["revision_id"],
             "commit_sha": payload.get("commit_sha"), "bundle_sha256": payload["bundle_sha256"],
@@ -272,10 +277,16 @@ def _producer_capabilities() -> dict[str, Any]:
 
     from infra.php_cli import PHP_CLI_PRODUCER, PHP_CLI_VERSION, PhpCli
 
+    from infra import ts_facts
+
     installed = Path(PhpCli().binary("code-parse")).is_file()
+    node = ts_facts.installed()
     return {PHP_CLI_PRODUCER: {"version": PHP_CLI_VERSION, "languages": ["php"],
                                "status": "ready" if installed else "unavailable",
-                               "reason": None if installed else "The PHP CLI is not installed on this worker."}}
+                               "reason": None if installed else "The PHP CLI is not installed on this worker."},
+            ts_facts.TS_FACTS_PRODUCER: {"version": ts_facts.TS_FACTS_VERSION, "languages": list(ts_facts.LANGUAGES),
+                                         "status": "ready" if node else "unavailable",
+                                         "reason": None if node else "Node or ts-facts is not installed on this worker."}}
 
 
 def _lsp_capability() -> dict[str, Any]:

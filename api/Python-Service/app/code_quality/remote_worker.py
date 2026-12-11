@@ -19,7 +19,8 @@ MAX_WORKER_ARCHIVE_BYTES = 64 * 1024 * 1024
 MAX_WORKER_RESPONSE_BYTES = 5 * 1024 * 1024
 MAX_WORKER_FINDINGS = 500
 _SHA256 = re.compile(r"^[a-f0-9]{64}$")
-_ALLOWED_ANALYZERS = {"sonarqube", "psalm"}
+_ALLOWED_ANALYZERS = {"sonarqube", "psalm", "ts-facts"}
+_TS_FACTS_LANGUAGES = {"javascript", "typescript", "vue"}
 _ALLOWED_STATUSES = {"complete", "partial", "failed", "unavailable", "disabled"}
 
 
@@ -216,8 +217,41 @@ def _filtered_source_bundle(archive_data: bytes, files: list[str]) -> tuple[byte
 
 
 def _not_selected(name: str) -> dict[str, Any]:
-    reason = "No PHP source to trace." if name == "psalm" else "The analyzer is disabled for this project."
+    reason = {"psalm": "No PHP source to trace.",
+              "ts-facts": "No JavaScript, TypeScript or Vue source, or the worker does not offer the API's "
+                          "ts-facts version; it runs in the API."}.get(name, "The analyzer is disabled for this project.")
     return _unavailable(name, reason, "disabled")
+
+
+def _ts_facts_on_worker(target: dict[str, Any]) -> bool:
+    """ts-facts runs on the worker only at exactly the API's version (spec rules 14-15)."""
+    from infra import ts_facts
+    from producers.location import choose_location
+
+    try:
+        advertised = {"producers": get_worker_producers(target)}
+    except (RemoteWorkerError, AttributeError):
+        return False
+    local = ts_facts.TS_FACTS_VERSION if ts_facts.installed() else None
+    return choose_location(ts_facts.TS_FACTS_PRODUCER, local, advertised, worker_configured=True).ran_on == "worker"
+
+
+def _archive_names(archive_data: bytes) -> list[str]:
+    from code_quality.service import _safe_archive_path
+
+    names = []
+    try:
+        with zipfile.ZipFile(io.BytesIO(archive_data)) as archive:
+            for member in archive.infolist():
+                try:
+                    path = _safe_archive_path(member.filename)
+                except (ValueError, TypeError):
+                    continue
+                if path and not member.is_dir():
+                    names.append(path)
+    except (OSError, zipfile.BadZipFile):
+        return []
+    return names
 
 
 def run_worker(target: dict[str, Any], settings: dict[str, Any], archive_data: bytes,
@@ -237,9 +271,15 @@ def run_worker(target: dict[str, Any], settings: dict[str, Any], archive_data: b
             enabled["psalm"] = get_worker_capabilities(target).get("psalm", {}).get("status") == "ready"
         except (RemoteWorkerError, AttributeError):
             enabled["psalm"] = False
+    enabled["ts-facts"] = bool(_TS_FACTS_LANGUAGES & set(languages)) and _ts_facts_on_worker(target)
     analyzers = [name for name in sorted(_ALLOWED_ANALYZERS) if enabled[name]]
     if not analyzers:
         return {name: _not_selected(name) for name in _ALLOWED_ANALYZERS}
+    if "ts-facts" in analyzers:
+        # ts-facts reads tsconfig/jsconfig (rule 12); the worker gets them so both locations see the same input.
+        from infra.ts_facts import config_files
+
+        files = sorted(set(files) | set(config_files(_archive_names(archive_data))))
     try:
         source_bundle, line_counts = _filtered_source_bundle(archive_data, files)
     except RemoteWorkerError as exc:
@@ -280,7 +320,8 @@ def run_worker(target: dict[str, Any], settings: dict[str, Any], archive_data: b
             if name not in analyzers:
                 normalized[name] = _not_selected(name)
                 continue
-            normalized[name] = _validate_result(name, output, set(files), line_counts)
+            normalized[name] = (_validate_ts_facts(output, set(files), line_counts) if name == "ts-facts"
+                                else _validate_result(name, output, set(files), line_counts))
         return normalized
     except RemoteWorkerError as exc:
         return {name: _unavailable(name, str(exc)) for name in analyzers} | {
@@ -374,6 +415,60 @@ def _validate_result(name: str, value: Any, selected_files: set[str],
         count = result.get(count_key, 0)
         if type(count) is not int or count < 0 or count > len(selected_files):
             raise RemoteWorkerError("The analyzer worker returned invalid coverage counts.")
+    return result
+
+
+MAX_TS_FACTS_SITES = 200_000
+
+
+def _validate_ts_facts(value: Any, selected_files: set[str], line_counts: dict[str, int]) -> dict[str, Any]:
+    """A worker's ts-facts result: its call and input sites, each inside the sent revision."""
+    from infra.ts_facts import MAX_SITES_PER_FILE, TS_FACTS_FACTS_SCHEMA
+
+    if not isinstance(value, dict) or value.get("name") != "ts-facts" or value.get("status") not in _ALLOWED_STATUSES:
+        raise RemoteWorkerError("The analyzer worker returned a malformed analyzer result.")
+    result = {"name": "ts-facts", "version": str(value.get("version") or "unknown")[:80], "status": value["status"],
+              "findings": [], "reason": str(value.get("reason") or "")[:300] or None}
+    if value["status"] not in {"complete", "partial"}:
+        return result
+    facts = value.get("facts")
+    if not isinstance(facts, dict) or facts.get("schema") != TS_FACTS_FACTS_SCHEMA or not isinstance(facts.get("files"), list):
+        raise RemoteWorkerError("The analyzer worker returned malformed ts-facts output.")
+
+    def text(item: Any, limit: int) -> str | None:
+        if item is None:
+            return None
+        if not isinstance(item, str) or len(item) > limit:
+            raise RemoteWorkerError("The analyzer worker returned an invalid ts-facts site.")
+        return item
+
+    clean_files, total = [], 0
+    for entry in facts["files"]:
+        if not isinstance(entry, dict) or entry.get("path") not in selected_files:
+            raise RemoteWorkerError("The analyzer worker returned ts-facts outside the sent revision.")
+        path = entry["path"]
+        calls, inputs = entry.get("calls") or [], entry.get("inputs") or []
+        if not isinstance(calls, list) or not isinstance(inputs, list) or len(calls) + len(inputs) > MAX_SITES_PER_FILE:
+            raise RemoteWorkerError("The analyzer worker returned too many ts-facts sites.")
+        total += len(calls) + len(inputs)
+        if total > MAX_TS_FACTS_SITES:
+            raise RemoteWorkerError("The analyzer worker returned too many ts-facts sites.")
+        clean_calls, clean_inputs = [], []
+        for site in [*calls, *inputs]:
+            line = site.get("line") if isinstance(site, dict) else None
+            if type(line) is not int or line < 1 or line > line_counts.get(path, 0):
+                raise RemoteWorkerError("The analyzer worker returned a ts-facts site outside its file.")
+        for call in calls:
+            clean_calls.append({"kind": text(call.get("kind"), 40), "name": text(call.get("name"), 240),
+                                "class": text(call.get("class"), 600), "receiver": text(call.get("receiver"), 240),
+                                "receiver_type": text(call.get("receiver_type"), 600),
+                                "symbol": text(call.get("symbol"), 600), "line": call["line"],
+                                "scope": text(call.get("scope"), 600)})
+        for item in inputs:
+            clean_inputs.append({"kind": text(item.get("kind"), 40), "name": text(item.get("name"), 240),
+                                 "line": item["line"], "scope": text(item.get("scope"), 600)})
+        clean_files.append({"path": path, "calls": clean_calls, "inputs": clean_inputs})
+    result["facts"] = {"schema": TS_FACTS_FACTS_SCHEMA, "language": "typescript", "files": clean_files}
     return result
 
 

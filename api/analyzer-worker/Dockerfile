@@ -103,6 +103,15 @@ RUN --mount=type=cache,target=/root/.npm set -eux; \
     scip-typescript --version; \
     scip-python --version
 
+# The ts-facts producer (spec @.archcore/code-quality/language-fact-producers.spec.md, rules 14-16):
+# the API image installs the same package from the same lock file, so both produce identical output.
+COPY Python-Service/node/ts-facts/package.json Python-Service/node/ts-facts/package-lock.json /opt/ts-facts/
+RUN --mount=type=cache,target=/root/.npm cd /opt/ts-facts \
+    && npm ci --ignore-scripts --omit=dev --no-audit --no-fund
+COPY Python-Service/node/ts-facts/src/ /opt/ts-facts/src/
+ENV TS_FACTS_ROOT=/opt/ts-facts \
+    NODE_VERSION=${NODE_VERSION}
+
 # PHP CLI for Rector and the Psalm taint analysis. Distribution
 # packages only; no Composer, so no project dependency is ever installed.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
@@ -149,6 +158,7 @@ COPY Python-Service/app/code_quality/taint_analysis.py /app/code_quality/taint_a
 COPY Python-Service/app/code_quality/history_secrets.py /app/code_quality/history_secrets.py
 COPY Python-Service/app/infra/settings.py /app/infra/settings.py
 COPY Python-Service/app/infra/php_cli.py /app/infra/php_cli.py
+COPY Python-Service/app/infra/ts_facts.py /app/infra/ts_facts.py
 COPY Python-Service/app/producers/ /app/producers/
 COPY Python-Service/app/infra/settings_store.py /app/infra/settings_store.py
 COPY Python-Service/app/infra/log_paths.py /app/infra/log_paths.py

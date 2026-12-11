@@ -108,6 +108,10 @@ class RevisionContext:
 
 def _default_loader(context: RevisionContext) -> Callable[[str], Any]:
     def load(language: str) -> Any:
+        if language == "typescript":
+            from infra.ts_facts import facts_for_workspace as ts_facts_for_workspace
+
+            return ts_facts_for_workspace(context.root, context.archive_sha256)
         if language != "php":
             return None
         from agent.core.facts import facts_for_workspace
