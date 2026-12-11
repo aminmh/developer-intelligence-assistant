@@ -74,14 +74,17 @@ def test_repo_map_tool_filters_excluded_paths_and_globs(tmp_path, monkeypatch):
     assert "code_repo_map" in names
 
 
-def test_snapshot_indexing_keeps_php_projects_on_the_php_parser(tmp_path, monkeypatch):
+def test_snapshot_indexing_indexes_php_and_go_together(tmp_path, monkeypatch):
     (tmp_path / "main.go").write_text("package main\nfunc main() {}\n")
     (tmp_path / "index.php").write_text("<?php function f() {}\n")
-    monkeypatch.setattr(indexing, "run_code_parse", lambda path: [{"name": "php"}])
-    monkeypatch.setattr("inspection.cli.inspect_index", lambda path: {"definitions": [], "references": []})
+    monkeypatch.setattr("index.producer_entries.php_cli", lambda path, strict=False: {
+        "chunks": [{"name": "php", "file_path": "index.php", "start_line": 1, "end_line": 1}],
+        "symbol_index": {"definitions": [], "references": []}})
 
-    chunks, _index, error = indexing.IndexingService._parse_source(str(tmp_path), "p.zip")
-    assert chunks == [{"name": "php"}] and error is None
+    chunks, index, error = indexing.IndexingService._parse_source(str(tmp_path), "p.zip")
+    assert error is None
+    assert {(c["name"], c["producer"]) for c in chunks} == {("php", "php-cli"), ("main", "tree-sitter-go")}
+    assert index["languages"]["php"]["producer"] == "php-cli" and index["languages"]["go"]["chunked"] == 1
 
 
 def test_snapshot_indexing_uses_tree_sitter_for_go(tmp_path):

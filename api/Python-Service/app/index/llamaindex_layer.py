@@ -734,6 +734,21 @@ def _edge_origin(chunk: Dict[str, Any]) -> str:
     return str(chunk.get("origin") or _ORIGIN_BY_LANGUAGE.get(language, "unknown"))
 
 
+def _chunk_language(chunk: Dict[str, Any]) -> str:
+    """The chunk's language. Chunks with no language and no producer predate multi-language
+    indexing and came from the PHP parser; any other chunk without one is ``unknown``."""
+    language = chunk.get("language")
+    if language:
+        return str(language)
+    return "unknown" if chunk.get("producer") or chunk.get("origin") else "php"
+
+
+def _provenance(chunk: Dict[str, Any]) -> Dict[str, Any]:
+    """Producer provenance stamped by the indexer (@.archcore/code-quality/language-fact-producers.spec.md, rules 19, 27)."""
+    return {field: chunk.get(field) for field in
+            ("producer", "producer_version", "tier", "metric_profile", "metric_fields")}
+
+
 def _strip_none(mapping: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in mapping.items() if v is not None}
 
@@ -745,7 +760,8 @@ def _graph_properties(chunk: Dict[str, Any], collection_name: str) -> Dict[str, 
             **identity_metadata(chunk),
             "schema_version": chunk.get("schema_version", "ast-chunk-v1"),
             "chunk_id": chunk.get("chunk_id"),
-            "language": chunk.get("language", "php"),
+            "language": _chunk_language(chunk),
+            **_provenance(chunk),
             "node_type": chunk.get("node_type") or chunk.get("type", ""),
             "symbol_name": chunk.get("symbol_name") or chunk.get("name", ""),
             "fq_symbol_name": chunk.get("fq_symbol_name") or chunk.get("class_fqn") or chunk.get("name", ""),
@@ -788,7 +804,8 @@ def _payload(chunk: Dict[str, Any], collection_name: str) -> Dict[str, Any]:
             **identity_metadata(chunk),
             "schema_version": chunk.get("schema_version", "ast-chunk-v1"),
             "chunk_id": chunk.get("chunk_id"),
-            "language": chunk.get("language", "php"),
+            "language": _chunk_language(chunk),
+            **_provenance(chunk),
             "node_type": chunk.get("node_type") or chunk.get("type", ""),
             "symbol_name": chunk.get("symbol_name") or chunk.get("name", ""),
             "fq_symbol_name": chunk.get("fq_symbol_name") or chunk.get("class_fqn") or chunk.get("name", ""),

@@ -43,6 +43,9 @@ class ProducerSpec:
     metric_fields: tuple[str, ...] = ()
     limits: ProducerLimits = field(default_factory=ProducerLimits)
     chunks: bool = True                      # emits index chunks
+    # "module:function" taking (workdir, *, strict=False) and returning the producer output
+    # (@api/Python-Service/app/index/producer_entries.py); empty for producers run elsewhere.
+    entry: str = ""
 
     def __post_init__(self) -> None:
         if self.kind not in KINDS:

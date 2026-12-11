@@ -243,6 +243,8 @@ def _definition_chunk(
         class_fqn = f"{module_dotted}\\{name}"
     return {
         "type": kind,
+        "language": "python",
+        "origin": "python-ast",
         "name": name[: _MAX_NAME_CHARS],
         "class": class_name if kind != "class" else name,
         "class_fqn": class_fqn,

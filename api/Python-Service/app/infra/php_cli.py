@@ -34,6 +34,7 @@ def producer_spec() -> ProducerSpec:
         language="php", schemas=(PHP_CHUNK_SCHEMA, PHP_FACTS_SCHEMA, CODE_METRICS_SCHEMA), suffixes=PHP_SUFFIXES,
         metric_profile=PHP_METRIC_PROFILE, metric_fields=PHP_METRIC_FIELDS,
         limits=ProducerLimits(timeout_seconds=900, memory_bytes=MEMORY_BYTES, output_bytes=OUTPUT_BYTES),
+        entry="index.producer_entries:php_cli",
     )
 
 

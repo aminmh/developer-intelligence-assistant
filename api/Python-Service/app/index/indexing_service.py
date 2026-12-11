@@ -80,7 +80,12 @@ def definitions_from_chunks(chunks: list[dict[str, Any]]) -> list[dict[str, Any]
 
 
 class IndexingService:
-    """Own status-file updates, PHP parsing, and graph/vector ingestion."""
+    """Own status-file updates, source parsing, and graph/vector ingestion."""
+
+    @property
+    def _languages(self) -> dict[str, dict[str, Any]]:
+        """Per-language producer status of each running job, written with every status update."""
+        return self.__dict__.setdefault("_job_languages", {})
 
     def write_status(
         self,
@@ -96,6 +101,7 @@ class IndexingService:
         graph_index_complete: bool = False,
         graph_status: str = "pending",
         vector_stats: dict[str, int] | None = None,
+        languages: dict[str, Any] | None = None,
     ) -> None:
         try:
             status_path = Path(settings.download_dir) / f"{download_id}.status.json"
@@ -113,6 +119,8 @@ class IndexingService:
                 # How many chunk vectors were embedded now vs copied from earlier revisions.
                 "embedded": (vector_stats or {}).get("embedded"),
                 "reused": (vector_stats or {}).get("reused"),
+                # Per language: producer, files chunked, failed and unsupported (spec rule 20).
+                "languages": languages if languages is not None else self._languages.get(download_id),
             }))
         except Exception:  # noqa: BLE001 — progress is best-effort
             pass
@@ -259,6 +267,8 @@ class IndexingService:
             logger.info("Parse extracted %s files: %s", file_count, collection_name)
             raise_if_cancelled(download_id)
             chunks, index, parse_error = self._parse_source(str(workdir), filename)
+            if index.get("languages"):
+                self._languages[download_id] = index["languages"]
             raise_if_cancelled(download_id)
             if chunks and identity:
                 index = self._with_scip(index, zip_data, identity)
@@ -327,6 +337,7 @@ class IndexingService:
             )
             self.write_status(download_id, "error", 0, 0, collection_name, error=error)
         finally:
+            self._languages.pop(download_id, None)
             shutil.rmtree(workdir, ignore_errors=True)
             # Drop this job's chunks and symbol export before returning freed memory to the OS.
             chunks = index = definitions = references = zip_data = None  # noqa: F841
@@ -396,44 +407,21 @@ class IndexingService:
             logger.warning("Repository map not stored: %s", exc)
 
     @staticmethod
-    def _parse_source(workdir: str, filename: str) -> tuple[list[dict[str, Any]], dict[str, Any], str | None]:
-        """Chunks, symbol export, and an error message for the project's primary language.
+    def _parse_source(workdir: str, filename: str, *, strict: bool = False
+                      ) -> tuple[list[dict[str, Any]], dict[str, Any], str | None]:
+        """Chunks, symbol export, and an error message, from every language with a producer.
 
-        Projects with any PHP keep the PHP CLI parser and inspector. Go, Java, C#, Ruby, and Rust use the
-        Tree-sitter producer, which also returns the symbol export; Python and JS/TS
-        index chunks without a symbol graph.
+        Runs every registered chunk producer whose language has files
+        (@.archcore/code-quality/language-fact-producers.spec.md, rule 17): a Laravel app with a
+        Vue frontend indexes both. The export carries ``languages``, the per-language status.
         """
-        from projects.structure_profile import language_census
+        from index.producer_pass import run_producers
 
-        census = language_census(workdir)
-        primary = census.get("primary")
-        has_php = any(lang.get("language") == "php" and lang.get("files") for lang in census.get("languages") or [])
-        # Any PHP keeps the PHP parser, as before: a Laravel app with a large frontend stays PHP.
-        if primary is None or has_php:
-            chunks = run_code_parse(workdir)
-            try:
-                from inspection.cli import inspect_index
-
-                index = inspect_index(workdir)
-            except Exception as exc:  # noqa: BLE001 — symbol graph is best-effort
-                logger.warning("Symbol export failed for %s: %s", filename, exc)
-                index = {"definitions": [], "references": []}
-            error = None if chunks else (
-                "No indexable PHP source was found. Upload a ZIP containing project PHP source "
-                "outside dependency and generated directories.")
-            return chunks, index, error
-        from projects.lang_index import produce_chunks
-
-        result = produce_chunks(workdir, primary)
-        index = result.get("symbol_index") or {"definitions": [], "references": []}
-        if not index.get("definitions"):
-            # Python and JS/TS index chunks only; derive definitions so the symbol graph is not empty.
-            index = {"definitions": definitions_from_chunks(result.get("chunks") or []),
-                     "references": index.get("references") or []}
-        logger.info("Indexed %s with %s: %s chunks, coverage %s", filename, result.get("producer"),
-                    len(result.get("chunks") or []), result.get("coverage"))
-        error = result.get("error") and f"Project indexing failed for {primary}: {result['error']}"
-        return list(result.get("chunks") or []), index, error
+        result = run_producers(workdir, strict=strict)
+        logger.info("Indexed %s: %s chunks; %s", filename, len(result.chunks),
+                    ", ".join(f"{lang}={row.get('producer')}:{row.get('status')}"
+                              for lang, row in sorted(result.languages.items())))
+        return result.chunks, result.index(), result.error
 
     def _index_symbol_graph(
         self,
