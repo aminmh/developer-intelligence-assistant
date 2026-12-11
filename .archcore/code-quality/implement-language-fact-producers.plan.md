@@ -121,8 +121,15 @@ The indexer calls every registered chunk producer whose language has inventoried
 ### Phase 7 — Toolchain data and documentation
 
 31. Move Composer, npm, Make, test-runner and quality-tool tables into `toolchain` records of the PHP, TypeScript and Python plugins. — @api/Python-Service/app/code_quality/process_checks.py, @api/Python-Service/app/code_quality/documentation_checks.py, @api/Python-Service/app/code_quality/testing_checks.py
+   - [x] proof: pytest app/tests/test_toolchain_records.py app/tests/test_evidence_categories.py @ c21c61b. `ToolchainRecord` gains `key`, `pinned`, `runners`, `builtins` and `aliases`, and the kinds `version_image` and `tool_dir`. The checks read the records from every language plugin whatever was detected, because the records describe a language's tooling, not a revision. A made-up language's records drive both checks in the tests. Make stays in the documentation check as a language-neutral runner. `testing_checks.py` held no toolchain table. Go and Ruby tools come from the Tree-sitter plugins.
 33. Retire the remaining source-text regexes outside the framework plugins: excerpt hints in `category_context.py`, the high-branching signal in `service.py` (use chunk `cyclomatic`), and `_LOCALE_BLIND` in `localization_checks.py`. — @api/Python-Service/app/code_quality/category_context.py, @api/Python-Service/app/code_quality/service.py, @api/Python-Service/app/code_quality/localization_checks.py
+   - [x] proof: pytest app/tests/test_toolchain_records.py -k "locale or branching or excerpts" app/tests/test_no_source_regex.py @ c21c61b.
+     - High-branching counts decision points (`cyclomatic - 1`) per file over method and function chunks, with the same threshold of 100.
+     - Excerpts are anchored on chunks ranked by producer signals (`local-category-context-2`); with no signal, a category falls back to the start of the first file, and the summary says so.
+     - Locale-blind formatting is matched on call facts against the plugins' `locale_blind_call` vocabulary. Template code such as Twig `|number_format` is no longer read (spec rule 2).
+     - The guard now lists `service.py` as validation (model output fences) and `localization_checks.py` as text evidence; `category_context.py` no longer imports `re`.
 32. Amend the deterministic Clean Code, codebase quality, semantic flow tracing and remote worker specs as listed in the new spec's Purpose & Scope. Update @README.md as the repository rule requires.
+   - [x] proof: archcore relations: language-fact-producers.spec.md extends the four specs and implements the ADR @ 9005100. Each amended spec now has a note pointing to the rules that apply: deterministic Clean Code indexing rules 1–3 and failure rule 2, codebase quality rule 62, semantic flow tracing rule 3, and remote worker rules 7, 8, 12, 19 and 20. The README describes the toolchain records and the replaced regexes.
 
 ## Acceptance Criteria
 

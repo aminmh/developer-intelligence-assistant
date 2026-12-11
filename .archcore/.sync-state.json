@@ -1141,6 +1141,36 @@
       "source": "frontend-assist/live-screens-setup-patch.spec.md",
       "target": "runtime-telemetry/runtime-setup-in-browser-with-desktop-approval.adr.md",
       "type": "depends_on"
+    },
+    {
+      "source": "code-quality/language-fact-producers.spec.md",
+      "target": "code-quality/parse-in-the-language-runtime-decide-in-python.adr.md",
+      "type": "implements"
+    },
+    {
+      "source": "code-quality/language-fact-producers.spec.md",
+      "target": "code-quality/deterministic-clean-code-assessment.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "code-quality/language-fact-producers.spec.md",
+      "target": "code-quality/codebase-quality-assessment.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "code-quality/language-fact-producers.spec.md",
+      "target": "code-quality/semantic-flow-tracing.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "code-quality/language-fact-producers.spec.md",
+      "target": "code-quality/remote-analyzer-worker.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "code-quality/implement-language-fact-producers.plan.md",
+      "target": "code-quality/language-fact-producers.spec.md",
+      "type": "implements"
     }
   ]
 }

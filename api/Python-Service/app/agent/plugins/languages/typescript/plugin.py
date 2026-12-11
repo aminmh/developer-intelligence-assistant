@@ -62,11 +62,36 @@ _HTML_SINKS = ({"kind": "property_write", "name": "innerHTML"}, {"kind": "proper
                {"kind": "method", "name": "insertAdjacentHTML"}, {"kind": "method", "receiver_type": "Document", "name": "write"},
                {"kind": "method", "receiver_type": "Document", "name": "writeln"})
 _COMMAND_FUNCTIONS = ("exec", "execSync", "spawn", "spawnSync", "execFile", "execFileSync")
-_TOOLCHAIN = (("build_tool", "npm", ("package-lock.json", "package.json")), ("build_tool", "pnpm", ("pnpm-lock.yaml",)),
-              ("build_tool", "yarn", ("yarn.lock",)), ("test_runner", "vitest", ("vitest.config.ts", "vitest.config.js", "package.json")),
-              ("test_runner", "jest", ("jest.config.js", "jest.config.ts", "package.json")),
-              ("quality_tool", "eslint", ("eslint.config.js", "eslint.config.mjs", ".eslintrc.json", "package.json")),
-              ("quality_tool", "typescript", ("tsconfig.json",)))
+# npm's own subcommands: `npm <name>` with one of these is not a package.json script.
+NPM_BUILTINS = ("install", "i", "ci", "add", "remove", "uninstall", "update", "upgrade", "init", "create", "exec", "dlx",
+                "audit", "outdated", "publish", "link", "login", "pack", "version", "why", "list", "ls", "cache",
+                "config", "dedupe", "help", "x", "global", "set", "info", "view")
+
+
+def toolchain() -> list:
+    """npm, test runners, linters and Node version sources (rule 38)."""
+    from agent.core.records import ToolchainRecord
+
+    ts = "typescript"
+    return [
+        ToolchainRecord(ts, "build_tool", "npm", ("package-lock.json", "package.json")),
+        ToolchainRecord(ts, "build_tool", "pnpm", ("pnpm-lock.yaml",)),
+        ToolchainRecord(ts, "build_tool", "yarn", ("yarn.lock",)),
+        ToolchainRecord(ts, "script_source", "npm", ("package.json",), key="scripts",
+                        runners=("npm", "yarn", "pnpm", "bun"), builtins=NPM_BUILTINS),
+        *[ToolchainRecord(ts, "test_runner", name, evidence) for name, evidence in (
+            ("vitest", ("vitest.config.ts", "vitest.config.js")), ("jest", ("jest.config.js", "jest.config.ts")),
+            ("mocha", (".mocharc.json", ".mocharc.js")), ("cypress", ("cypress.config.ts", "cypress.config.js")),
+            ("playwright", ("playwright.config.ts", "playwright.config.js")))],
+        *[ToolchainRecord(ts, "quality_tool", name, evidence) for name, evidence in (
+            ("eslint", ("eslint.config.js", "eslint.config.mjs", ".eslintrc.json")),
+            ("stylelint", (".stylelintrc.json", "stylelint.config.js")), ("prettier", (".prettierrc", "prettier.config.js")),
+            ("tsc", ("tsconfig.json",)))],
+        ToolchainRecord(ts, "version_source", "node", ("package.json",), key="engines.node", aliases=("Node", "Node.js")),
+        ToolchainRecord(ts, "version_source", "node", (".nvmrc",), pinned=True, aliases=("Node", "Node.js")),
+        ToolchainRecord(ts, "version_source", "node", (".node-version",), pinned=True, aliases=("Node", "Node.js")),
+        ToolchainRecord(ts, "version_image", "node", ("node",)),
+    ]
 
 
 def design_vocabulary() -> list:
@@ -74,7 +99,9 @@ def design_vocabulary() -> list:
 
     return [DesignVocabularyRecord(language, kind, value) for language in LANGUAGES
             for kind, values in (("infrastructure_prefix", _INFRASTRUCTURE_PREFIXES),
-                                 ("infrastructure_name", _INFRASTRUCTURE_NAMES)) for value in values]
+                                 ("infrastructure_name", _INFRASTRUCTURE_NAMES),
+                                 # Fixed decimal separator; the localization check reads this.
+                                 ("locale_blind_call", ("method:toFixed",))) for value in values]
 
 
 def reachability_models() -> list:
@@ -102,7 +129,7 @@ class TypeScriptLanguagePlugin(SourceLanguagePlugin):
                          [*ts_facts.producer_specs(), *js_ts_specs()])
 
     def provide(self, capability: Capability, context: "RevisionContext") -> list:
-        from agent.core.records import MetricProfileRecord, ToolchainRecord
+        from agent.core.records import MetricProfileRecord
 
         if capability == Capability.CODE_METRICS:
             return [MetricProfileRecord(
@@ -118,5 +145,5 @@ class TypeScriptLanguagePlugin(SourceLanguagePlugin):
         if capability == Capability.REACHABILITY_MODEL:
             return reachability_models()
         if capability == Capability.TOOLCHAIN:
-            return [ToolchainRecord("typescript", kind, name, evidence) for kind, name, evidence in _TOOLCHAIN]
+            return toolchain()
         return super().provide(capability, context)

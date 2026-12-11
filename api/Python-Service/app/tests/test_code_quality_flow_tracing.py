@@ -224,7 +224,7 @@ def test_assessment_sends_trace_excerpts_but_persists_only_citations(monkeypatch
     assert report["shadow_scoring"]["version"] == "deterministic-category-score-1"
     assert report["coverage"]["category_review_context"]["status"] == "available"
     local_context_categories = {row["category"] for row in model_input["evidence"]
-                                if row.get("rule") == "local-category-context-1"}
+                                if row.get("rule") == "local-category-context-2"}
     assert local_context_categories == {"maintainability", "reliability", "performance"}
     assert any(row["rule"] == "php-solid-dip-direct-infrastructure" for row in report["findings"])
     assert any(row.get("context_snippet") == "new \\PDO($dsn);" for row in model_input["evidence"])

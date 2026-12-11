@@ -43,6 +43,8 @@ This document amends @.archcore/code-quality/codebase-quality-assessment.spec.md
 1. WHEN the PHP parser emits a method or function chunk, it MUST include `content_hash` (SHA-256 of the chunk code with line endings normalized to `\n`), `cyclomatic` (1 plus each `if`, `elseif`, `for`, `foreach`, `while`, `do`, `case`, `catch`, ternary, `??`, `&&`, `||`, `and`, `or`, and non-default `match` arm), `max_nesting` (deepest nesting of control-flow blocks), `param_count`, `reads_properties`, `writes_properties`, `type_checks` (count of `instanceof` expressions), `instantiates` (resolved class names in `new` expressions), and `throws` (resolved class names in `throw new` expressions).
 2. WHEN the PHP parser emits a class, trait, enum, or interface chunk, it MUST include `content_hash` and `constructor_dependencies` (each constructor parameter's name and resolved type).
 3. WHEN chunk metrics are emitted, every chunk carrying them MUST also carry `metric_schema: "code-metrics-1"`.
+
+Rules 1–3 name the PHP parser; every producer that supplies design metrics follows them through its metric profile (`php-1`, `python-1`, `typescript-1`), as @.archcore/code-quality/language-fact-producers.spec.md rules 25–27 define.
 4. WHEN the indexer writes chunk payloads, it MUST persist every metric field from rules 1–3 unchanged.
 5. WHEN the indexer creates or reuses a revision collection, it MUST ensure keyword payload indexes on `revision_id`, `node_type`, and `file_path`; creating an index that already exists MUST NOT fail indexing.
 
@@ -107,7 +109,7 @@ This document amends @.archcore/code-quality/codebase-quality-assessment.spec.md
 ## Failure Behavior
 
 1. IF the revision has no chunks carrying `metric_schema: "code-metrics-1"`, THEN the report MUST mark the design-metrics stage unavailable with a reindex instruction, and Clean Code MUST use the prior evaluator path with `score_method` set to `model-evaluator-legacy`.
-2. IF no inventoried language has a metric producer, THEN SOLID principles MUST be reported unavailable and Clean Code MUST follow failure rule 1.
+2. IF no inventoried language has a metric producer, THEN SOLID principles MUST be reported unavailable and Clean Code MUST follow failure rule 1. This applies per language: a rule whose metric field a language's producer does not supply is skipped and reported unavailable for that language (@.archcore/code-quality/language-fact-producers.spec.md, rule 28 and Failure Behavior rule 1).
 3. IF the rubric file is missing or invalid, THEN the assessment MUST fail with a retryable error and save no report.
 4. IF the model call fails or returns invalid JSON for a batch, THEN that batch's candidates MUST be recorded `uncertain` with the failure reason and left uncached, and the score MUST still be calculated.
 5. IF a returned verdict cites an unsupplied evidence identifier or a mismatched principle, THEN the service MUST discard it and record that candidate `uncertain`.

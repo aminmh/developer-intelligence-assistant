@@ -40,6 +40,8 @@ This specification defines a remote, isolated Developer Mode analyzer worker run
 18. WHEN the application runs in Production Mode, the settings API MUST reject remote worker targets.
 19. WHEN a worker image is built, the build MUST pin analyzer versions and verify downloaded artifacts.
 20. WHILE a worker job executes, the worker MUST NOT download analyzer binaries or rules.
+
+Rules 7, 8, 12, 19 and 20 also apply to language fact producers the worker runs (`ts-facts`): the API uses the worker's producer only at exactly its own version (@.archcore/code-quality/language-fact-producers.spec.md, rules 14–16).
 21. WHEN Developer Mode has no saved global preference, the application MUST enable Developer Mode remote-analyzer features by default.
 22. WHEN a global administrator disables Developer Mode in a Developer deployment, the API MUST prevent remote-worker access for every project.
 23. WHEN a non-administrator changes the global Developer Mode setting, the API MUST reject the request.

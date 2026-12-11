@@ -54,7 +54,7 @@ class PhpLanguagePlugin(LanguagePlugin):
     # whatever the framework): test classes, and test configuration against the installed PHPUnit.
     capabilities = (Capability.TEST_CONVENTIONS, Capability.CONFIG_RISKS, Capability.INSTALLED_PACKAGES,
                     Capability.PACKAGE_USAGE, Capability.LANGUAGE_FACTS, Capability.CODE_METRICS,
-                    Capability.DESIGN_VOCABULARY, Capability.REACHABILITY_MODEL)
+                    Capability.DESIGN_VOCABULARY, Capability.REACHABILITY_MODEL, Capability.TOOLCHAIN)
 
     def language_checks(self, context: "RevisionContext", files: list[str]) -> list[tuple[dict | None, dict | None]]:
         """PHP-only checks, each ``(finding or None, analyzer summary or None)``: ``strict_types`` coverage."""
@@ -73,6 +73,10 @@ class PhpLanguagePlugin(LanguagePlugin):
         from agent.interfaces.capabilities import CapabilityUnavailable
         from agent.plugins.languages.php.testing import provide_test_config_risks, provide_tests
 
+        if capability == Capability.TOOLCHAIN:  # Composer, PHPUnit, PHPStan, version sources (rule 38)
+            from agent.plugins.languages.php.toolchain import toolchain
+
+            return toolchain()
         if capability == Capability.LANGUAGE_FACTS:
             return [ProducerRecord(language=self.name, spec=spec) for spec in self.producers()]
         if capability == Capability.CODE_METRICS:

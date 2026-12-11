@@ -32,6 +32,7 @@ ALLOWED: dict[str, tuple[str, str]] = {
     "code_quality/evidence_checks.py": ("text-evidence", "Dockerfiles, CI definitions and image tags"),
     "code_quality/process_checks.py": ("text-evidence", "CI, Dockerfiles and composer scripts"),
     "code_quality/frontend_reports.py": ("text-evidence", "tsc output and report XML"),
+    "code_quality/localization_checks.py": ("text-evidence", "translation catalogues and template markup (code removed, never read)"),
     "code_quality/rule_search.py": ("text-evidence", "rule documentation Markdown"),
     # -- validation ---------------------------------------------------------------------------
     "agent/plugins/frameworks/laravel/schema_visualization.py": ("validation", "snake_case table names"),
@@ -50,12 +51,10 @@ ALLOWED: dict[str, tuple[str, str]] = {
     "code_quality/rule_index.py": ("validation", "document identifiers"),
     "code_quality/rules.py": ("validation", "rule and project identifiers"),
     "code_quality/scip_index.py": ("validation", "SCIP symbol strings"),
+    "code_quality/service.py": ("validation", "model output fences"),
     "code_quality/taint_analysis.py": ("validation", "taint stub file names"),
     # -- retiring: still regex over source text ------------------------------------------------
     "code_quality/frontend_checks.py": ("retiring", "task 29: in-house rules with no bundled ESLint equivalent yet"),
-    "code_quality/category_context.py": ("retiring", "task 33: excerpt hints from producer facts"),
-    "code_quality/localization_checks.py": ("retiring", "task 33: _LOCALE_BLIND over source"),
-    "code_quality/service.py": ("retiring", "task 33: high-branching from chunk metrics"),
 }
 
 
