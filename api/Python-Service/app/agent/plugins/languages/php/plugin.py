@@ -53,7 +53,14 @@ class PhpLanguagePlugin(LanguagePlugin):
     # Language tooling the framework-neutral Code Quality checks read (PHPUnit is PHP's test runner,
     # whatever the framework): test classes, and test configuration against the installed PHPUnit.
     capabilities = (Capability.TEST_CONVENTIONS, Capability.CONFIG_RISKS, Capability.INSTALLED_PACKAGES,
-                    Capability.PACKAGE_USAGE, Capability.LANGUAGE_FACTS, Capability.CODE_METRICS)
+                    Capability.PACKAGE_USAGE, Capability.LANGUAGE_FACTS, Capability.CODE_METRICS,
+                    Capability.DESIGN_VOCABULARY, Capability.REACHABILITY_MODEL)
+
+    def language_checks(self, context: "RevisionContext", files: list[str]) -> list[tuple[dict | None, dict | None]]:
+        """PHP-only checks, each ``(finding or None, analyzer summary or None)``: ``strict_types`` coverage."""
+        from agent.plugins.languages.php.strict_types import check
+
+        return [check(context, files)]
 
     def producers(self) -> list:
         """The PHP CLI (nikic/php-parser): chunks, ``code-metrics-1`` and ``php-facts`` (spec rule 5)."""
@@ -70,6 +77,11 @@ class PhpLanguagePlugin(LanguagePlugin):
             return [ProducerRecord(language=self.name, spec=spec) for spec in self.producers()]
         if capability == Capability.CODE_METRICS:
             return [_metric_profile()]
+        if capability in (Capability.DESIGN_VOCABULARY, Capability.REACHABILITY_MODEL):
+            from agent.plugins.languages.php import models
+
+            return (models.design_vocabulary() if capability == Capability.DESIGN_VOCABULARY
+                    else models.reachability_models())
 
         if capability == Capability.PACKAGE_USAGE:  # composer.lock namespaces + PHP facts
             from agent.plugins.languages.php.package_usage import provide_package_usage

@@ -20,7 +20,7 @@ class SymfonyFrameworkPlugin(FrameworkPlugin):
                     Capability.ROUTE_ANALYSIS, Capability.ROUTE_AUTHORIZATION, Capability.TAINT_MODEL,
                     Capability.CONFIG_RISKS, Capability.TRANSLATIONS, Capability.TEMPLATES,
                     Capability.CHARACTERIZATION_TESTS, Capability.DOC_SOURCES, Capability.CODE_ROLES,
-                    Capability.MODULE_BOUNDARIES)
+                    Capability.MODULE_BOUNDARIES, Capability.DESIGN_VOCABULARY, Capability.REACHABILITY_MODEL)
 
     def provide(self, capability: Capability, context: "RevisionContext") -> list:
         """Routes, guards and access rules from PHP facts and Symfony configuration; the Psalm taint model.
@@ -30,6 +30,13 @@ class SymfonyFrameworkPlugin(FrameworkPlugin):
         from agent.interfaces.capabilities import CapabilityUnavailable
         from agent.plugins.frameworks.symfony.authorization import provide_access_rules, provide_guards
         from agent.plugins.frameworks.symfony.routes import provide_routes
+
+        # Language-neutral check data (@.archcore/code-quality/language-fact-producers.spec.md, rules 29, 32).
+        if capability in (Capability.DESIGN_VOCABULARY, Capability.REACHABILITY_MODEL):
+            from agent.plugins.frameworks.symfony import models_data
+
+            return (models_data.design_vocabulary() if capability == Capability.DESIGN_VOCABULARY
+                    else models_data.reachability_models())
 
         if capability == Capability.TAINT_MODEL:
             from pathlib import Path as _Path

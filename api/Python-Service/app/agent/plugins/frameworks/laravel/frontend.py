@@ -1,129 +1,124 @@
-"""Static Laravel frontend extractor (blade views + components).
+"""Laravel frontend inventory (blade views + components) and view references.
 
 Answers "where is the login page?", "which views exist?":
   * views       — resources/views/**/*.blade.php as dotted names
-                  (resources/views/dashboard/home.blade.php => dashboard.home)
-  * components  — resources/views/components/** (classic blade) and
-                  app/View/Components/*.php (anonymous + class components)
-  * renderers   — which routes/controllers reference a view:
+                  (resources/views/dashboard/home.blade.php => dashboard.home),
+                  from the file list (templates are data, not PHP source)
+  * components  — resources/views/components/** (blade) and classes declared
+                  under app/View/Components (from PHP facts)
+  * renderers   — which routes/controllers reference a view, from PHP facts:
                   - Route::view('/uri', 'view.name')
-                  - view('view.name') calls inside controllers
-                  - controller actions whose name matches a view (showLoginForm
-                    -> auth/login) when explicit view() calls are absent
+                  - view('view.name') inside a route closure
+                  - view('view.name') / ->view('view.name') calls in controllers
 
-Static cross-reference of explicit calls only — name-matching heuristics are
-left out to stay honest.
+Explicit calls only — name-matching heuristics are left out to stay honest.
+No PHP is parsed here (spec: language-fact-producers, rule 1).
+
+``extract_frontend(facts, paths)`` returns ``{"views": [{name, file}],
+"components": [{name, file, kind}], "route_view_links": [{uri, view, file}],
+"controller_view_links": [{controller, views}]}``.
 """
 
 from __future__ import annotations
 
-import re
-from typing import Any
+from typing import Any, Iterable
 
-_VIEW_CALL_RE = re.compile(r"(?:view|->view)\s*\(\s*['\"]([^'\"]+)['\"]")
-_ROUTE_VIEW_RE = re.compile(
-    r"Route::view\s*\(\s*['\"]([^'\"]+)['\"]\s*,\s*['\"]([^'\"]+)['\"]"
-)
-_CLOSURE_ROUTE_RE = re.compile(
-    r"Route::(get|post|put|patch|delete)\s*\(\s*['\"]([^'\"]+)['\"]"
-)
+from agent.core.facts import PhpFacts, argument, literal_str, short_name
 
-
-def _brace_region(src: str, open_i: int) -> str:
-    """Return text between the brace at ``open_i`` and its matching close."""
-    depth = 0
-    for i in range(open_i, len(src)):
-        if src[i] == "{":
-            depth += 1
-        elif src[i] == "}":
-            depth -= 1
-            if depth == 0:
-                return src[open_i + 1 : i]
-    return ""
-
-
-def _closure_views(src: str) -> list[dict[str, Any]]:
-    """Pair ``Route::VERB('uri', function (...) { ... view('x') ... })``."""
-    out: list[dict[str, Any]] = []
-    for cm in _CLOSURE_ROUTE_RE.finditer(src):
-        # window: until the next Route:: statement so one route's closure does
-        # not bleed into the following route's.
-        nxt = src.find("Route::", cm.end())
-        window = src[cm.end() : nxt if nxt != -1 else len(src)]
-        fi = window.find("function")
-        if fi == -1:
-            continue
-        open_i = window.find("{", fi)
-        if open_i == -1:
-            continue
-        body = _brace_region(window, open_i)
-        for vm in _VIEW_CALL_RE.finditer(body):
-            out.append({"uri": "/" + cm.group(2).strip("/"), "view": vm.group(1)})
-    return out
+VIEWS_DIR = "resources/views/"
+BLADE_COMPONENTS_DIR = "resources/views/components/"
+CLASS_COMPONENTS_DIR = "app/View/Components/"
+CONTROLLERS_DIR = "app/Http/Controllers/"
+_CLOSURE_VERBS = {"get", "post", "put", "patch", "delete"}
 
 
 def _dotted(path: str) -> str:
     """resources/views/dashboard/home.blade.php -> dashboard.home"""
-    return (
-        path.replace(".blade.php", "")
-        .replace("resources/views/", "")
-        .replace("/", ".")
-    )
+    return path.replace(".blade.php", "").replace(VIEWS_DIR, "").replace("/", ".")
 
 
-def extract_frontend(
-    files: list[tuple[str, str]],
-    routes_files: list[tuple[str, str]] = (),
-) -> dict[str, Any]:
+def _views_named(call: dict[str, Any]) -> list[tuple[int, str]]:
+    """``(line, view)`` for ``view('x')`` / ``->view('x')`` in one call record and its chain."""
+    found = []
+    if call.get("name") == "view" and call.get("kind") in ("function", "method"):
+        name = literal_str(argument(call.get("args") or [], 0))
+        if name:
+            found.append((int(call.get("line") or 0), name))
+    for step in call.get("chain") or []:
+        if step.get("name") == "view":
+            name = literal_str(argument(step.get("args") or [], 0))
+            if name:
+                found.append((int(step.get("line") or call.get("line") or 0), name))
+    return found
+
+
+def _inside(call: dict[str, Any], root_id: Any, by_id: dict[Any, dict[str, Any]]) -> bool:
+    seen: set[Any] = set()
+    parent = call.get("parent")
+    while parent is not None and parent not in seen:
+        if parent == root_id:
+            return True
+        seen.add(parent)
+        parent = (by_id.get(parent) or {}).get("parent")
+    return False
+
+
+def _route_views(facts: PhpFacts, file: dict[str, Any]) -> list[dict[str, Any]]:
+    name = str(file.get("path") or "").rsplit("/", 1)[-1]
+    calls = sorted(file.get("calls") or [], key=lambda c: c.get("id") or 0)
+    by_id = {c.get("id"): c for c in calls}
+    out = []
+    for call in calls:
+        if call.get("kind") != "static" or short_name(call.get("class")) != "Route":
+            continue
+        args = call.get("args") or []
+        if call.get("name") == "view":
+            uri, view = literal_str(argument(args, 0), facts), literal_str(argument(args, 1), facts)
+            if uri is not None and view:
+                out.append({"uri": uri, "view": view, "file": name})
+            continue
+        if call.get("name") not in _CLOSURE_VERBS:
+            continue
+        uri = literal_str(argument(args, 0), facts)
+        if uri is None or not any(isinstance(a.get("value"), dict) and a["value"].get("closure") for a in args):
+            continue
+        for inner in calls:
+            if _inside(inner, call.get("id"), by_id):
+                out += [{"uri": "/" + uri.strip("/"), "view": view, "file": name} for _line, view in _views_named(inner)]
+    return out
+
+
+def extract_frontend(facts: PhpFacts, paths: Iterable[str] = ()) -> dict[str, Any]:
     """Views + components inventory with explicit route/controller renderers.
 
-    ``files`` = [(relative_path, source)] under the framework root;
-    ``routes_files`` = [(name, source)] of routes/*.php.
+    ``paths`` = relative paths of the framework root's files (blade templates are
+    listed by name); PHP classes and calls come from ``facts``.
     """
-    views: list[dict[str, Any]] = []
-    component_dirs = ("resources/views/components/", "app/View/Components/")
-    for rel, _src in files:
-        if not rel.endswith(".blade.php"):
-            continue
-        if rel.startswith(component_dirs[0]):
-            continue  # anonymous components counted below
-        views.append({"name": _dotted(rel), "file": rel})
+    paths = sorted(paths)
+    views = [{"name": _dotted(rel), "file": rel} for rel in paths
+             if rel.endswith(".blade.php") and not rel.startswith(BLADE_COMPONENTS_DIR)]
 
+    files = sorted(facts.files(), key=lambda f: str(f.get("path") or ""))
     components: list[dict[str, Any]] = []
-    for rel, src in files:
-        if rel.startswith(component_dirs[1]) and rel.endswith(".php"):
-            cm = re.search(r"class\s+(\w+)", src)
-            components.append(
-                {
-                    "name": cm.group(1) if cm else rel.rsplit("/", 1)[-1].replace(".php", ""),
-                    "file": rel,
-                    "kind": "class",
-                }
-            )
-        elif rel.startswith(component_dirs[0]):
-            components.append(
-                {"name": _dotted(rel).rsplit(".", 1)[-1], "file": rel, "kind": "blade"}
-            )
+    for file in files:
+        rel = str(file.get("path") or "")
+        if rel.startswith(CLASS_COMPONENTS_DIR) and rel.endswith(".php"):
+            cls = next((c for c in file.get("classes") or [] if not c.get("anonymous")), None)
+            components.append({"name": cls["name"] if cls else rel.rsplit("/", 1)[-1][:-4], "file": rel, "kind": "class"})
+    components += [{"name": _dotted(rel).rsplit(".", 1)[-1], "file": rel, "kind": "blade"}
+                   for rel in paths if rel.startswith(BLADE_COMPONENTS_DIR)]
 
-    # renderers: route->view + controller view() calls
     route_views: list[dict[str, Any]] = []
     controller_views: list[dict[str, Any]] = []
-    for name, src in routes_files:
-        for rm in _ROUTE_VIEW_RE.finditer(src):
-            route_views.append({"uri": rm.group(1), "view": rm.group(2), "file": name})
-        for cv in _closure_views(src):
-            cv["file"] = name
-            route_views.append(cv)
-    for rel, src in files:
-        if not rel.startswith("app/Http/Controllers/"):
-            continue
-        calls = []
-        for cm in _VIEW_CALL_RE.finditer(src):
-            v = cm.group(1)
-            if v not in {c for c in calls}:
-                calls.append(v)
-        if calls:
-            controller_views.append({"controller": rel, "views": calls})
+    for file in files:
+        rel = str(file.get("path") or "")
+        if rel.startswith("routes/") and rel.count("/") == 1 and rel.endswith(".php"):
+            route_views += _route_views(facts, file)
+        elif rel.startswith(CONTROLLERS_DIR):
+            found = sorted(item for call in file.get("calls") or [] for item in _views_named(call))
+            names = list(dict.fromkeys(view for _line, view in found))
+            if names:
+                controller_views.append({"controller": rel, "views": names})
 
     return {
         "views": views,

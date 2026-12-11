@@ -15,7 +15,7 @@ use PhpParser\NodeVisitorAbstract;
 use PhpParser\PrettyPrinter\Standard as PrettyPrinter;
 
 /**
- * Language facts for framework plugins (schema ``php-facts-3``).
+ * Language facts for framework plugins (schema ``php-facts-4``).
  *
  * One pass over a project's PHP files with the real parser. Framework plugins
  * (Python, ``agent/plugins/frameworks``) read these facts instead of parsing
@@ -30,13 +30,20 @@ use PhpParser\PrettyPrinter\Standard as PrettyPrinter;
  * with the call whose closure contains them, and the top-level ``return`` value
  * (configuration files).
  *
+ * php-facts-4 adds: every method call (with ``receiver_type`` when a parameter, closure
+ * parameter or property type names it), anonymous classes (``class@anonymous:<line>``, so a
+ * migration's ``up`` and ``down`` are scopes), ``throws`` and ``catches``, each method's
+ * ``statements`` count, request ``inputs`` (superglobals, ``php://input``) and ``eval`` as a
+ * function call, and ``{"new": FQN}`` for ``new X(...)`` argument values
+ * (@.archcore/code-quality/language-fact-producers.spec.md).
+ *
  * Argument values are encoded as JSON scalars, ``{"array": [...]}``,
  * ``{"class": FQN}`` for ``X::class``, ``{"const": {...}}``, ``{"call": {...}}``,
  * ``{"concat": [...]}``, ``{"magic": "__DIR__"}``, ``{"closure": true}`` or a bounded ``{"expr": "..."}``. Nothing is executed.
  */
 final class FactsExporter
 {
-    public const SCHEMA = 'php-facts-3';
+    public const SCHEMA = 'php-facts-4';
     public const MAX_CALLS_PER_FILE = 3000;
 
     private PhpAstParser $parser;
@@ -112,6 +119,16 @@ final class FactsVisitor extends NodeVisitorAbstract
     private array $includes = [];
     private mixed $returns = null;
     private bool $hasReturn = false;
+    /** @var list<array<string,string>> variable name → declared type, one map per function or closure */
+    private array $varTypes = [];
+    /** @var list<array<string,mixed>> */
+    private array $throws = [];
+    /** @var list<array<string,mixed>> */
+    private array $catches = [];
+    /** @var list<array<string,mixed>> */
+    private array $inputs = [];
+
+    private const SUPERGLOBALS = ['_GET', '_POST', '_REQUEST', '_COOKIE', '_FILES', '_SERVER', '_ENV'];
 
     public function __construct(private readonly PrettyPrinter $printer)
     {
@@ -120,6 +137,7 @@ final class FactsVisitor extends NodeVisitorAbstract
     /** @return array<string,mixed> */
     public function facts(): array
     {
+        $this->resolvePropertyReceivers();
         return [
             'strict_types' => $this->strictTypes,
             'namespace' => $this->namespace,
@@ -128,7 +146,65 @@ final class FactsVisitor extends NodeVisitorAbstract
             'calls' => $this->calls,
             'calls_truncated' => $this->callsTruncated,
             'includes' => $this->includes,
+            'throws' => $this->throws,
+            'catches' => $this->catches,
+            'inputs' => $this->inputs,
         ] + ($this->hasReturn ? ['returns' => $this->returns] : []);
+    }
+
+    /** Fill ``receiver_type`` of ``$this->prop`` receivers from the class's property types. */
+    private function resolvePropertyReceivers(): void
+    {
+        $types = [];
+        foreach ($this->classes as $class) {
+            foreach ($class['properties'] as $property) {
+                if ($property['type'] !== null) {
+                    $types[$class['fqn']][substr($property['name'], 1)] = $this->bareType($property['type']);
+                }
+            }
+        }
+        foreach ($this->calls as &$call) {
+            if (($call['kind'] ?? null) !== 'method' || isset($call['receiver_type'])
+                || !str_starts_with((string) $call['receiver'], 'prop:') || $call['scope'] === null) {
+                continue;
+            }
+            $owner = explode('::', $call['scope'])[0];
+            $type = $types[$owner][substr($call['receiver'], 5)] ?? null;
+            if ($type !== null) {
+                $call['receiver_type'] = $type;
+            }
+        }
+        unset($call);
+    }
+
+    /** ``?Foo``, ``\Foo`` → ``Foo``; union and intersection types are left out. */
+    private function bareType(?string $type): ?string
+    {
+        if ($type === null) {
+            return null;
+        }
+        $type = ltrim(ltrim($type, '?'), '\\');
+        return ($type === '' || strpbrk($type, '|&()') !== false) ? null : $type;
+    }
+
+    private function scope(): ?string
+    {
+        return $this->scopeStack ? $this->scopeStack[count($this->scopeStack) - 1] : null;
+    }
+
+    /** @param Node\Param[] $params */
+    private function pushVarTypes(array $params): void
+    {
+        $types = [];
+        foreach ($params as $param) {
+            if ($param->var instanceof Expr\Variable && is_string($param->var->name) && $param->type !== null) {
+                $type = $this->bareType($this->printer->prettyPrint([$param->type]));
+                if ($type !== null) {
+                    $types[$param->var->name] = $type;
+                }
+            }
+        }
+        $this->varTypes[] = $types;
     }
 
     public function enterNode(Node $node): mixed
@@ -142,7 +218,7 @@ final class FactsVisitor extends NodeVisitorAbstract
             }
         } elseif ($node instanceof Stmt\Namespace_) {
             $this->namespace = $node->name?->toString() ?? '';
-        } elseif ($node instanceof Stmt\ClassLike && $node->name !== null) {
+        } elseif ($node instanceof Stmt\ClassLike) {
             $this->enterClass($node);
         } elseif ($node instanceof Stmt\ClassMethod && $this->classStack) {
             $this->enterMethod($node);
@@ -155,6 +231,7 @@ final class FactsVisitor extends NodeVisitorAbstract
                 'annotations' => $this->annotations($node),
             ];
             $this->scopeStack[] = $fqn;
+            $this->pushVarTypes($node->params);
         } elseif ($node instanceof Stmt\ClassConst && $this->classStack) {
             $class = &$this->currentClass();
             foreach ($node->consts as $const) {
@@ -194,7 +271,27 @@ final class FactsVisitor extends NodeVisitorAbstract
         } elseif ($node instanceof Expr\Include_) {
             $this->includes[] = ['line' => $node->getStartLine(), 'path' => $this->literal($node->expr, 0),
                                  'parent' => $this->parentStack ? $this->parentStack[count($this->parentStack) - 1] : null];
+        } elseif ($node instanceof Expr\Throw_) {
+            $this->throws[] = ['class' => $node->expr instanceof Expr\New_ ? $this->className($node->expr->class) : null,
+                               'line' => $node->getStartLine(), 'scope' => $this->scope()];
+        } elseif ($node instanceof Stmt\Catch_) {
+            $this->catches[] = ['types' => array_map(static fn($n) => $n->toString(), $node->types),
+                                'line' => $node->getStartLine(), 'scope' => $this->scope()];
+        } elseif ($node instanceof Expr\Variable && is_string($node->name) && in_array($node->name, self::SUPERGLOBALS, true)) {
+            $this->inputs[] = ['kind' => 'superglobal', 'name' => '$' . $node->name,
+                               'line' => $node->getStartLine(), 'scope' => $this->scope()];
+        } elseif ($node instanceof Scalar\String_ && strtolower($node->value) === 'php://input') {
+            $this->inputs[] = ['kind' => 'stream', 'name' => 'php://input',
+                               'line' => $node->getStartLine(), 'scope' => $this->scope()];
+        } elseif ($node instanceof Expr\Eval_) {
+            if (count($this->calls) < FactsExporter::MAX_CALLS_PER_FILE) {
+                $this->calls[] = ['id' => count($this->calls), 'scope' => $this->scope(),
+                                  'parent' => $this->parentStack ? $this->parentStack[count($this->parentStack) - 1] : null,
+                                  'line' => $node->getStartLine(), 'kind' => 'function', 'name' => 'eval',
+                                  'args' => [['name' => null, 'value' => $this->literal($node->expr, 0)]], 'chain' => []];
+            }
         } elseif ($node instanceof Expr\Closure || $node instanceof Expr\ArrowFunction) {
+            $this->pushVarTypes($node->params);
             $id = spl_object_id($node);
             if (isset($this->closureParent[$id])) {
                 $this->parentStack[] = $this->closureParent[$id];
@@ -208,14 +305,17 @@ final class FactsVisitor extends NodeVisitorAbstract
 
     public function leaveNode(Node $node): mixed
     {
-        if ($node instanceof Stmt\ClassLike && $node->name !== null && $this->classStack) {
+        if ($node instanceof Stmt\ClassLike && $this->classStack) {
             array_pop($this->classStack);
         } elseif (($node instanceof Stmt\ClassMethod && $this->classStack) || $node instanceof Stmt\Function_) {
             array_pop($this->scopeStack);
-        } elseif (($node instanceof Expr\Closure || $node instanceof Expr\ArrowFunction)
-                  && isset($this->pushed[spl_object_id($node)])) {
-            unset($this->pushed[spl_object_id($node)]);
-            array_pop($this->parentStack);
+            array_pop($this->varTypes);
+        } elseif ($node instanceof Expr\Closure || $node instanceof Expr\ArrowFunction) {
+            array_pop($this->varTypes);
+            if (isset($this->pushed[spl_object_id($node)])) {
+                unset($this->pushed[spl_object_id($node)]);
+                array_pop($this->parentStack);
+            }
         }
         return null;
     }
@@ -240,10 +340,13 @@ final class FactsVisitor extends NodeVisitorAbstract
         } elseif ($node instanceof Stmt\Enum_) {
             $implements = array_map(static fn($n) => $n->toString(), $node->implements);
         }
+        $anonymous = $node->name === null;
+        $name = $anonymous ? 'class@anonymous:' . $node->getStartLine() : $node->name->toString();
         $this->classes[] = [
             'kind' => $kind,
-            'name' => $node->name->toString(),
-            'fqn' => $node->namespacedName?->toString() ?? $node->name->toString(),
+            'name' => $name,
+            'fqn' => $anonymous ? $name : ($node->namespacedName?->toString() ?? $name),
+            'anonymous' => $anonymous,
             'line' => $node->getStartLine(), 'end_line' => $node->getEndLine(),
             'abstract' => $node instanceof Stmt\Class_ && $node->isAbstract(),
             'final' => $node instanceof Stmt\Class_ && $node->isFinal(),
@@ -286,8 +389,11 @@ final class FactsVisitor extends NodeVisitorAbstract
             'annotations' => $this->annotations($node),
             'params' => $params,
             'return_type' => $node->returnType === null ? null : $this->printer->prettyPrint([$node->returnType]),
+            // Comment-only bodies parse to a no-op node; it is not a statement.
+            'statements' => count(array_filter($node->stmts ?? [], static fn($stmt) => !$stmt instanceof Stmt\Nop)),
         ];
         $this->scopeStack[] = $class['fqn'] . '::' . $node->name->toString();
+        $this->pushVarTypes($node->params);
     }
 
     /** @return array<string,mixed> */
@@ -391,6 +497,10 @@ final class FactsVisitor extends NodeVisitorAbstract
             $record += ['kind' => 'new', 'class' => $this->className($root->class)];
         } else {
             $record += ['kind' => 'method', 'receiver' => $this->receiver($root->var), 'name' => $this->identifier($root->name)];
+            $type = $this->variableType($root->var);
+            if ($type !== null) {
+                $record['receiver_type'] = $type;
+            }
         }
         $record['args'] = $root instanceof Expr\New_ || !$root->isFirstClassCallable()
             ? $this->args($root->args ?? [], 0, $id) : [];
@@ -399,27 +509,21 @@ final class FactsVisitor extends NodeVisitorAbstract
             'args' => $call->isFirstClassCallable() ? [] : $this->args($call->args, 0, $id),
             'line' => $call->getStartLine(),
         ], $chain);
-        if ($this->worthKeeping($record)) {
-            $this->calls[] = $record;
-        }
+        $this->calls[] = $record;
     }
 
-    /** @param array<string,mixed> $record */
-    private function worthKeeping(array $record): bool
+    /** The declared type of ``$name`` in the innermost function or closure, when one names it. */
+    private function variableType(Expr $var): ?string
     {
-        if ($record['kind'] !== 'method' || $record['chain']) {
-            return true;
+        if (!$var instanceof Expr\Variable || !is_string($var->name) || $var->name === 'this') {
+            return null;
         }
-        $receiver = (string) $record['receiver'];
-        if ($receiver === 'this' || str_starts_with($receiver, 'prop:')) {
-            return true;
-        }
-        foreach ($record['args'] as $arg) {
-            if (!is_array($arg['value']) || !isset($arg['value']['expr'])) {
-                return true;
+        for ($i = count($this->varTypes) - 1; $i >= 0; $i--) {
+            if (isset($this->varTypes[$i][$var->name])) {
+                return $this->varTypes[$i][$var->name];
             }
         }
-        return false;
+        return null;
     }
 
     private function receiver(Expr $var): string
@@ -430,6 +534,11 @@ final class FactsVisitor extends NodeVisitorAbstract
         if (($var instanceof Expr\PropertyFetch || $var instanceof Expr\NullsafePropertyFetch)
             && $var->var instanceof Expr\Variable && $var->var->name === 'this') {
             return 'prop:' . $this->identifier($var->name);
+        }
+        if (($var instanceof Expr\PropertyFetch || $var instanceof Expr\NullsafePropertyFetch)
+            && $var->var instanceof Expr\Variable && is_string($var->var->name)) {
+            // A property of a variable, e.g. Symfony's $request->query bag: var:request->query.
+            return 'var:' . $var->var->name . '->' . $this->identifier($var->name);
         }
         if ($var instanceof Expr\StaticPropertyFetch) {
             return 'static_prop:' . $this->className($var->class);
@@ -491,6 +600,9 @@ final class FactsVisitor extends NodeVisitorAbstract
         }
         if ($expr instanceof Expr\Closure || $expr instanceof Expr\ArrowFunction) {
             return ['closure' => true];
+        }
+        if ($expr instanceof Expr\New_ && $expr->class instanceof Node\Name) {
+            return ['new' => $this->className($expr->class)];
         }
         if ($depth >= self::MAX_DEPTH) {
             return ['expr' => $this->printed($expr)];

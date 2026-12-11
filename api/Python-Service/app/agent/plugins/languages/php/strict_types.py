@@ -1,5 +1,9 @@
 """PHP ``declare(strict_types=1)`` coverage as a maintainability finding (plan task 10).
 
+A language check of the PHP language plugin (@.archcore/code-quality/language-fact-producers.spec.md,
+rule 4): category checks never name a language, so the assessment runs it through
+``PhpLanguagePlugin.language_checks``.
+
 Without ``strict_types``, PHP silently coerces scalar arguments and return values
 (``"5 apples"`` to ``5``), which hides type errors until runtime. The share of
 production PHP files that declare it comes from the PHP facts export (nikic/php-parser;
@@ -71,12 +75,17 @@ def finding(summary: dict[str, Any] | None) -> dict[str, Any] | None:
     return {"file": summary["missing_files"][0], "line": 1, "rule": RULE_ID, "category": "maintainability",
             "severity": "warning" if summary["ratio"] < 0.5 else "info", "message": message + "."}
 
+def check(context: Any, files: list[str]) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """``(finding, summary)`` for an open revision context; ``(None, None)`` without PHP facts."""
+    facts = context.facts("php")
+    summary = summarize(facts, files) if facts is not None else None
+    return finding(summary), summary
+
+
 def run_on_archive(archive_data: bytes, files: list[str],
                    archive_sha256: str | None = None) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """``(finding, summary)`` for a revision archive; ``(None, None)`` when PHP facts are unavailable."""
     from code_quality.framework_evidence import archive_context
 
     with archive_context(archive_data, files, archive_sha256) as context:
-        facts = context.facts("php")
-        summary = summarize(facts, files) if facts is not None else None
-    return finding(summary), summary
+        return check(context, files)

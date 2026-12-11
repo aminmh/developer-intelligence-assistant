@@ -8,7 +8,6 @@ from __future__ import annotations
 from hashlib import sha256
 import json
 from pathlib import PurePosixPath
-import re
 import tempfile
 from typing import Any
 
@@ -45,8 +44,12 @@ def build_php_design_signals(
     business_files: list[str],
     *,
     truncated: bool = False,
+    vocabulary: dict | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Produce stable, source-cited design review signals from one revision."""
+    """Produce stable, source-cited design review signals from one revision.
+
+    ``vocabulary`` is ``design_metrics.vocabulary_from_records`` of the plugins' design vocabulary.
+    """
     validate_project_id(project_id)
     validate_revision_id(revision_id)
     try:
@@ -79,7 +82,13 @@ def build_php_design_signals(
     if not matched:
         return _unavailable(revision_id, "The selected revision index contains no matching PHP AST chunks."), []
     rubric, _ = load_rubric()
-    units = build_units(matched, rubric)
+    if vocabulary is None:
+        # This analyzer reads PHP only; without plugin records it uses the PHP language plugin's vocabulary.
+        from agent.plugins.languages.php.models import design_vocabulary
+        from code_quality.design_metrics import vocabulary_from_records
+
+        vocabulary = vocabulary_from_records(design_vocabulary())
+    units = build_units(matched, rubric, vocabulary)
     if not units:
         return _unavailable(revision_id, "The selected revision has no metric-bearing PHP units; re-index it."), []
     candidates, counts = select_candidates(project_id, revision_id, units, rubric)
@@ -211,12 +220,10 @@ def _build_ai_review_context(
         if not isinstance(code, str) or len(code.strip()) < 80:
             continue
         snippet = code.strip()[:MAX_CONTEXT_CHARS]
-        # Prefer excerpts with enough implementation detail for review while
-        # keeping ordering stable and independent of parser output order.
-        complexity = sum(len(re.findall(pattern, snippet, re.IGNORECASE)) for pattern in (
-            r"\bif\b", r"\belseif\b", r"\bswitch\b", r"\bforeach\b", r"\bwhile\b",
-            r"\bcatch\b", r"\breturn\b", r"\bnew\b",
-        ))
+        # Prefer excerpts with enough implementation detail for review while keeping ordering
+        # stable and independent of parser output order. Complexity comes from the producer's
+        # metrics (cyclomatic and object creations), not from scanning source text.
+        complexity = int(payload.get("cyclomatic") or 0) + len(payload.get("instantiates") or [])
         candidates.append((complexity, file, line, snippet))
     candidates.sort(key=lambda item: (-item[0], item[1], item[2], item[3]))
     selected: list[tuple[int, str, int, str]] = []

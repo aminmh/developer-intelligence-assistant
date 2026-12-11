@@ -241,8 +241,33 @@ def _definition_chunk(
         class_fqn = f"{module_dotted}\\{class_name}"
     else:
         class_fqn = f"{module_dotted}\\{name}"
+    # The fields the design metrics stage reads, and code-metrics-1 under profile python-1
+    # (@.archcore/code-quality/language-fact-producers.spec.md, rules 25-27).
+    from projects import python_metrics
+
+    imports = import_map or {}
+    python_module = module_dotted.replace("\\", ".")
+    if kind == "class":
+        metrics = python_metrics.class_metrics(node, imports, python_module, start, end)  # type: ignore[arg-type]
+        shape = {"fq_symbol_name": class_fqn,
+                 "extends": [resolved for base in getattr(node, "bases", [])
+                             if (resolved := python_metrics.resolve(python_metrics._dotted(base), imports, python_module))]}
+    else:
+        metrics = python_metrics.method_metrics(node, imports, python_module, start, end)  # type: ignore[arg-type]
+        shape = ({"fq_symbol_name": f"{class_fqn}::{name}", "parent_symbol": class_fqn, "method_name": name,
+                  "visibility": "private" if name.startswith("_") and not name.endswith("__") else "public"}
+                 if kind == "method" else {"fq_symbol_name": class_fqn})
+    code = _source_slice(lines, start, end)
     return {
+        "node_type": kind,
+        **shape,
+        **metrics,
+        "content_hash": python_metrics.content_hash(code),
+        "imports": sorted(set(imports.values())),
+        "file_path": rel,
         "type": kind,
+        "language": "python",
+        "origin": "python-ast",
         "name": name[: _MAX_NAME_CHARS],
         "class": class_name if kind != "class" else name,
         "class_fqn": class_fqn,
@@ -257,7 +282,7 @@ def _definition_chunk(
         "callers": [],
         "has_docblock": has_doc,
         "docblock": doc,
-        "code": _source_slice(lines, start, end),
+        "code": code,
     }
 
 
@@ -298,6 +323,7 @@ def _py_file_chunks(
                     end=getattr(stmt, "end_lineno", None),
                     doc=doc,
                     has_doc=has_doc,
+                    import_map=import_map,
                 )
             )
             for child in stmt.body:

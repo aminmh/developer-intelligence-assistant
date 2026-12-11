@@ -1,12 +1,39 @@
-"""Laravel static route parser + project-profile tests."""
+"""Laravel route table from PHP facts + project-profile tests.
+
+Routes are read by ``routes_from_facts`` over the ``php-facts-4`` export (the
+regex route parser is gone; spec: language-fact-producers, rule 1).
+"""
 
 import json
+import shutil
+from pathlib import Path
+
+import pytest
 
 from agent.plugins.frameworks.laravel import LaravelFrameworkPlugin
-from agent.plugins.frameworks.laravel.routes import (
-    parse_routes_directory,
-    parse_routes_from_source,
-)
+
+
+def _php_cli_available() -> bool:
+    from infra.settings import settings
+
+    return shutil.which("php") is not None and Path(settings.php_cli_root, "bin", "project-inspect").is_file()
+
+
+needs_php = pytest.mark.skipif(not _php_cli_available(), reason="PHP CLI tools are not installed here")
+
+
+def parse_routes(tmp_path, source: str, name: str = "web.php") -> list[dict]:
+    """``route:list`` rows for one route file, through the facts export."""
+    from agent.core.facts import PhpFacts
+    from agent.core.revision import RevisionContext
+    from agent.plugins.frameworks.laravel.routes_from_facts import provide_routes, route_table
+    from infra.php_cli import PhpCli
+
+    (tmp_path / "routes").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "routes" / name).write_text(source, encoding="utf-8")
+    (tmp_path / "composer.json").write_text(json.dumps({"require": {"laravel/framework": "^12.0"}}), encoding="utf-8")
+    facts = PhpFacts(PhpCli().inspect_facts(str(tmp_path)))
+    return route_table(provide_routes(RevisionContext.from_directory(tmp_path), facts))
 
 _AUTH_FILE = """<?php
 use App\\Http\\Controllers\\Auth\\AuthenticationController;
@@ -41,9 +68,11 @@ Route::delete('/items/{id}', [ItemController::class, 'destroy'])->middleware(['a
 """
 
 
+@needs_php
 class TestParseAuthFile:
-    def setup_method(self):
-        self.routes = parse_routes_from_source(_AUTH_FILE)
+    @pytest.fixture(autouse=True)
+    def _routes(self, tmp_path):
+        self.routes = parse_routes(tmp_path, _AUTH_FILE)
 
     def test_counts_all_routes(self):
         assert len(self.routes) == 4
@@ -64,13 +93,16 @@ class TestParseAuthFile:
 
     def test_middleware_parsed(self):
         mw = {r["uri"]: r["middleware"] for r in self.routes}
-        assert mw["/logout"] == ["auth"]
-        assert mw["/register"] == []  # group-level middleware not attached
+        # routes/web.php loads under the "web" group; group middleware now applies too
+        assert mw["/logout"] == ["web", "auth"]
+        assert mw["/register"] == ["web", "guest"]
 
 
+@needs_php
 class TestParseComplexFile:
-    def setup_method(self):
-        self.routes = parse_routes_from_source(_COMPLEX_FILE)
+    @pytest.fixture(autouse=True)
+    def _routes(self, tmp_path):
+        self.routes = parse_routes(tmp_path, _COMPLEX_FILE)
 
     def test_prefix_group_applied(self):
         by_uri = {r["uri"]: r for r in self.routes}
@@ -83,13 +115,14 @@ class TestParseComplexFile:
     def test_resource_expansion(self):
         uris = {r["uri"] for r in self.routes}
         assert "/users" in uris
-        assert "/users/{id}" in uris
+        assert "/users/{user}" in uris  # Laravel names the parameter after the singular resource
         assert "/posts" in uris
 
     def test_view_redirect_match(self):
-        actions = {r["action"] for r in self.routes}
-        assert "view:pages.about" in actions
-        assert "redirect:/new" in actions
+        # Route::view / Route::redirect serve no handler code: GET routes without an action
+        by_uri = {r["uri"]: r for r in self.routes}
+        assert by_uri["/about"]["method"] == "GET" and by_uri["/about"]["name"] == "about"
+        assert by_uri["/old"]["method"] == "GET" and by_uri["/old"]["action"] == "closure"
 
     def test_match_expands_methods(self):
         multi = [r for r in self.routes if r["uri"] == "/multi"]
@@ -104,6 +137,7 @@ class TestParseComplexFile:
 
 
 class TestLaravelPluginAnalyze:
+    @needs_php
     def test_analyze_routes_data(self, tmp_path):
         (tmp_path / "routes").mkdir(parents=True)
         (tmp_path / "routes" / "web.php").write_text(_AUTH_FILE, encoding="utf-8")
@@ -117,6 +151,33 @@ class TestLaravelPluginAnalyze:
         assert result.data["routes"]
         assert len(result.data["routes"]) == 4
         assert result.to_dict()["data"]["routes"]
+
+    @needs_php
+    def test_offline_analyze_still_reads_routes_from_facts(self, tmp_path):
+        (tmp_path / "routes").mkdir(parents=True)
+        (tmp_path / "routes" / "web.php").write_text(_AUTH_FILE, encoding="utf-8")
+        (tmp_path / "composer.json").write_text(
+            json.dumps({"require": {"laravel/framework": "^12.0"}}), encoding="utf-8"
+        )
+        from agent.core.workspace import Workspace
+
+        result = LaravelFrameworkPlugin().analyze(Workspace(tmp_path), runtime_routes=False)
+        assert {r["source"] for r in result.data["routes"]} == {"facts"}
+        assert len(result.data["routes"]) == 4
+
+    def test_without_facts_the_slices_are_empty_and_a_warning_says_why(self, tmp_path, monkeypatch):
+        (tmp_path / "routes").mkdir(parents=True)
+        (tmp_path / "routes" / "web.php").write_text(_AUTH_FILE, encoding="utf-8")
+        (tmp_path / "composer.json").write_text(
+            json.dumps({"require": {"laravel/framework": "^12.0"}}), encoding="utf-8"
+        )
+        import agent.core.facts as facts_module
+        from agent.core.workspace import Workspace
+
+        monkeypatch.setattr(facts_module, "facts_for_workspace", lambda *_args, **_kw: None)
+        result = LaravelFrameworkPlugin().analyze(Workspace(tmp_path), runtime_routes=False)
+        assert result.data["routes"] == [] and result.data["models"] == [] and result.data["controllers"] == []
+        assert any(f.kind == "warning" and "PHP facts are unavailable" in f.message for f in result.findings)
 
     def test_detect_nested_root(self, tmp_path):
         inner = tmp_path / "Archive"
@@ -134,7 +195,8 @@ class TestLaravelPluginAnalyze:
         assert det.confidence == 0.99
 
 
+@needs_php
 class TestParseDirectory:
     def test_files_tagged(self, tmp_path):
-        r = parse_routes_directory([("web.php", _AUTH_FILE)])
-        assert all(x["file"] == "web.php" for x in r)
+        r = parse_routes(tmp_path, _AUTH_FILE)
+        assert all(x["file"] == "routes/web.php" for x in r)

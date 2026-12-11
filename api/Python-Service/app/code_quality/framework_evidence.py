@@ -154,6 +154,67 @@ def run_on_archive(archive_data: bytes, files: list[str], archive_sha256: str | 
         return run_framework_checks(context, checks, registry, settings)
 
 
+def language_records(archive_data: bytes, files: list[str], languages: Any, archive_sha256: str | None = None,
+                     registry: Any = None) -> dict[str, Any]:
+    """Language data for language-neutral checks (@.archcore/code-quality/language-fact-producers.spec.md).
+
+    ``design_vocabulary`` and ``reachability_model`` records from the language plugins of the
+    revision's ``languages`` and from the detected framework plugins, and the fact ``sites`` (calls
+    and request inputs) of every language whose producer exports facts (None when no language had
+    facts), and the results of each language plugin's ``language_checks``. Never names a language.
+    """
+    from agent.interfaces.capabilities import CapabilityUnavailable
+
+    if registry is None:
+        from agent import default_registry
+
+        registry = default_registry()
+    wanted = (Capability.DESIGN_VOCABULARY, Capability.REACHABILITY_MODEL)
+    records: dict[Capability, list[Any]] = {capability: [] for capability in wanted}
+    gaps: list[dict[str, str]] = []
+    checks: list[dict[str, Any]] = []
+    sites: list[dict[str, Any]] | None = None
+    present = set(languages or ())
+    with archive_context(archive_data, files, archive_sha256) as context:
+        for plugin in registry.languages.values():
+            # A plugin may read several inventoried languages (typescript: javascript, typescript, vue).
+            read = {plugin.name, *(spec.language for spec in (getattr(plugin, "producers", lambda: [])() or []))}
+            if not read & present:
+                continue
+            for capability in wanted:
+                if capability not in tuple(getattr(plugin, "capabilities", ()) or ()):
+                    continue
+                try:
+                    records[capability].extend(plugin.provide(capability, context) or [])
+                except CapabilityUnavailable as exc:
+                    gaps.append({"plugin": plugin.name, "capability": capability.value, "reason": str(exc)[:300]})
+            # Language-only checks a language plugin provides (rule 4), e.g. PHP strict_types coverage.
+            try:
+                results = list(getattr(plugin, "language_checks", lambda *_: [])(context, files) or [])
+            except Exception as exc:  # noqa: BLE001 — a failing check is reported, never fatal
+                checks.append({"language": plugin.name, "error": f"{plugin.name} language checks failed "
+                                                                 f"({type(exc).__name__})."})
+                results = []
+            for result in results:
+                try:
+                    row, summary = result
+                except (TypeError, ValueError):
+                    continue
+                checks.append({"language": plugin.name, "finding": row, "summary": summary})
+            try:
+                facts = context.facts(plugin.name)
+            except Exception as exc:  # noqa: BLE001 — a failed facts export leaves the language without sites
+                logger.warning("language facts for %s unavailable: %s", plugin.name, exc)
+                facts = None
+            if facts is not None and hasattr(facts, "sites"):
+                sites = [*(sites or []), *facts.sites()]
+        for capability, collection in collect_capabilities(context, set(wanted), registry).items():
+            # Language plugins were asked above for the revision's languages; keep framework records here.
+            records[capability].extend(record for record in collection.records if getattr(record, "framework", None))
+    return {"vocabulary": records[Capability.DESIGN_VOCABULARY], "models": records[Capability.REACHABILITY_MODEL],
+            "sites": sites, "gaps": gaps, "checks": checks}
+
+
 def taint_stubs(archive_data: bytes, files: list[str], analyzer: str = "psalm", language: str = "php",
                 registry: Any = None) -> tuple[dict[str, str], dict[str, Any]]:
     """``({file name: stub}, coverage)`` of the taint models the detected framework plugins provide.

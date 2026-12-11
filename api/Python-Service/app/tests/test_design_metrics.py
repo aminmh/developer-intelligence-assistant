@@ -5,7 +5,16 @@ from pathlib import Path
 
 import pytest
 
-from code_quality.design_metrics import build_units, load_rubric, score_design, select_candidates
+from agent.plugins.languages.php import models as php_models
+from code_quality.design_metrics import build_units as _build_units, load_rubric, score_design, select_candidates
+from code_quality.design_metrics import vocabulary_from_records
+
+# Rubric 3 carries no vocabulary: the PHP language plugin provides it (language-fact-producers spec rule 29).
+PHP_VOCABULARY = vocabulary_from_records(php_models.design_vocabulary())
+
+
+def build_units(chunks, rubric):
+    return _build_units(chunks, rubric, PHP_VOCABULARY)
 from code_quality.design_judge import judge_candidates
 from code_quality.service import ReportStore
 
@@ -389,3 +398,36 @@ def test_srp_cards_show_the_disconnected_method_groups_with_code():
     assert cards[0]["properties"] == ["amount"] and cards[0]["excerpt_of"] == "public function tax()"
     assert cards[0]["excerpt_truncated"] and len(cards[0]["excerpt"]) == rubric["limits"]["body_chars"]
     assert cards[1]["excerpt"] == "$this->mailer->send();"
+
+
+def test_rubric_3_names_no_language_and_vocabulary_comes_from_plugins():
+    rubric, _ = load_rubric()
+    assert rubric["version"] == "clean-code-rubric-3"
+    assert "infrastructure" not in rubric and "unsupported_exceptions" not in rubric
+    text = (Path(__file__).resolve().parents[1] / "code_quality/rubrics/clean-code-rubric-3.yml").read_text().lower()
+    assert "illuminate" not in text and "doctrine" not in text and "pdo" not in text
+
+
+def test_rules_needing_missing_fields_are_skipped_and_reported_per_language():
+    from code_quality.design_metrics import exceeds, unavailable_rules
+
+    rubric, _ = load_rubric()
+    chunks = [{"metric_schema": "code-metrics-1", "node_type": "class", "fq_symbol_name": "app.Big",
+               "language": "python", "metric_profile": "python-1", "loc": 400, "file_path": "app/big.py",
+               "metric_fields": ["cyclomatic", "max_nesting", "param_count", "loc", "type_checks",
+                                 "constructor_dependencies"],
+               "constructor_dependencies": [{"name": "db", "type": "Db"}]}]
+    units = _build_units(chunks, rubric, {})
+    concrete = next(rule for rule in rubric["rules"] if rule["metric"] == "concrete_dependencies")
+    assert not exceeds(units[0], concrete)
+    rows = unavailable_rules(units, rubric)
+    assert {"language": "python", "rule": concrete["id"], "missing_field": "resolved_types"} in rows
+    assert all(row["language"] == "python" for row in rows)
+
+
+def test_profile_overrides_change_a_rules_threshold():
+    from code_quality.design_metrics import threshold
+
+    rule = {"id": "clean-class-length", "threshold": 300}
+    assert threshold({"overrides": {"clean-class-length": {"threshold": 500}}}, rule) == 500
+    assert threshold({"overrides": {}}, rule) == 300

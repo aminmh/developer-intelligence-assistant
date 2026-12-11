@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from infra.settings import settings
-from infra.php_tools import extract_zip_safely, run_code_parse
+from infra.php_tools import extract_zip_safely
 
 logger = logging.getLogger(__name__)
 _locks: dict[str, threading.Lock] = {}
@@ -122,16 +122,19 @@ def _run_rebuild_locked(lock: threading.Lock, job_id: str, filename: str, archiv
     try:
         write_status(job_id, status="running", stage="extracting", collection_name=generation)
         extract_zip_safely(archive, str(workdir))
-        chunks = run_code_parse(str(workdir))
+        # Every language with a registered producer (@.archcore/code-quality/language-fact-producers.spec.md).
+        from index.producer_pass import run_producers
+
+        produced = run_producers(str(workdir))
+        chunks = produced.chunks
         if not chunks:
             raise RuntimeError("The selected revision contains no indexable code")
 
-        from inspection.cli import inspect_index
         from index.llamaindex_layer import CodePropertyGraph
         from telemetry.registry import default_registry
         from telemetry.snapshot import Snapshot
 
-        exported = inspect_index(str(workdir))
+        exported = {"definitions": produced.definitions, "references": produced.references}
         snapshot = Snapshot.from_row(identity["project_id"], identity)
         if snapshot.collection != snapshot_collection:
             raise RuntimeError("Snapshot identity changed while the rebuild was queued")

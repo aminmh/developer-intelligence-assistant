@@ -43,6 +43,9 @@ class ProducerSpec:
     metric_fields: tuple[str, ...] = ()
     limits: ProducerLimits = field(default_factory=ProducerLimits)
     chunks: bool = True                      # emits index chunks
+    # "module:function" taking (workdir, *, strict=False) and returning the producer output
+    # (@api/Python-Service/app/index/producer_entries.py); empty for producers run elsewhere.
+    entry: str = ""
 
     def __post_init__(self) -> None:
         if self.kind not in KINDS:
@@ -78,6 +81,11 @@ class Rejection:
 
     def as_dict(self) -> dict[str, str]:
         return {"producer": self.producer, "reason": self.reason[:MAX_REASON]}
+
+
+class ProducerUnavailable(RuntimeError):
+    """The producer is not installed here (no runtime or package). Never fatal, even for Git
+    snapshots: the next producer for the language keeps its files (failure rule 2)."""
 
 
 class OutputRejected(ValueError):

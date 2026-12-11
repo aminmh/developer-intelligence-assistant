@@ -37,12 +37,28 @@ def test_code_route_indexes_go_projects_without_the_php_parser(tmp_path, monkeyp
     assert payload["symbol_index"] == {"indexed": True, "definitions": 2, "references": 1}
 
 
-def test_code_route_keeps_php_projects_and_names_unindexable_languages(tmp_path):
-    (tmp_path / "index.php").write_text("<?php\n")
-    (tmp_path / "main.go").write_text("package main\n")
-    assert Orchestrator._non_php_index(str(tmp_path)) is None
+def test_code_route_indexes_php_and_go_together_and_names_unindexable_languages(tmp_path, monkeypatch):
+    import json
+
+    (tmp_path / "index.php").write_text("<?php\nfunction f() {}\n")
+    (tmp_path / "main.go").write_text("package main\nfunc main() {}\n")
+    monkeypatch.setattr("index.producer_entries.php_cli", lambda path, strict=False: {
+        "chunks": [{"name": "f", "file_path": "index.php", "start_line": 2, "end_line": 2, "language": "php",
+                    "node_type": "function"}],
+        "symbol_index": {"definitions": [], "references": []}})
+    monkeypatch.setattr("lsp.jobs.enrich_export", lambda index, path, identity=None: index)
+
+    class Inspection:
+        def index(self, path, stem, exported=None, snapshot=None):
+            return {"indexed": True}
+
+    monkeypatch.setattr("inspection.service.inspection_service", lambda: Inspection())
+    result = Orchestrator.__new__(Orchestrator)._php_code_parse(str(tmp_path), {"filename": "mixed.zip"})
+    chunks = json.loads(result["stdout"])["chunks"]
+    assert {(c["language"], c["producer"]) for c in chunks} == {("php", "php-cli"), ("go", "tree-sitter-go")}
 
     other = tmp_path / "cpp"
     other.mkdir()
     (other / "a.cpp").write_text("int main() { return 0; }\n")
-    assert Orchestrator._non_php_index(str(other))["error"].startswith("No code index for this cpp project")
+    result = Orchestrator.__new__(Orchestrator)._php_code_parse(str(other), {"filename": "cpp.zip"})
+    assert result["success"] is False and "No registered producer reads cpp" in result["error"]

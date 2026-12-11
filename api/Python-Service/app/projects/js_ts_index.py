@@ -21,6 +21,9 @@ _EXTENSIONS = {
     # Markup that belongs to a component: Vue single-file components and Angular templates.
     ".vue": "vue", ".html": "angular-template",
 }
+# Chunk language by grammar: Vue components and Angular templates keep their own names.
+_CHUNK_LANGUAGE = {"javascript": "javascript", "typescript": "typescript", "tsx": "typescript",
+                   "vue": "vue", "angular-template": "html"}
 _SKIP_DIRS = {
     ".git", "node_modules", "vendor", "dist", "build", "coverage",
     ".next", ".nuxt", ".cache", "tmp", "temp", "out",
@@ -239,6 +242,12 @@ def _vue_chunks(source: bytes, relative: str) -> tuple[list[dict[str, Any]], lis
     return definitions, unsupported, malformed
 
 
+def _stamped(chunks: list[dict[str, Any]], grammar: str) -> list[dict[str, Any]]:
+    for chunk in chunks:
+        chunk["language"] = _CHUNK_LANGUAGE.get(grammar, grammar)
+    return chunks
+
+
 def produce_chunks(workspace_path: str | Path, language: str) -> dict[str, Any]:
     """Parse bounded project sources and report partial syntax coverage honestly."""
     root = Path(workspace_path)
@@ -271,19 +280,20 @@ def produce_chunks(workspace_path: str | Path, language: str) -> dict[str, Any]:
                 relative = path.relative_to(root).as_posix()
                 if grammar == "vue":
                     found, unhandled, broken = _vue_chunks(source, relative)
-                    chunks.extend(found)
+                    chunks.extend(_stamped(found, grammar))
                     unsupported.extend(unhandled)
                     if broken:
                         malformed.append(relative)
                     continue
                 if grammar == "angular-template":
                     name = _pascal(path.name[: -len(".html")]) + "Template"
-                    chunks.append(_markup_chunk(relative, name, "function",
-                                                source.decode("utf-8", errors="replace"), source.count(b"\n") + 1))
+                    chunks.extend(_stamped([_markup_chunk(relative, name, "function",
+                                                          source.decode("utf-8", errors="replace"),
+                                                          source.count(b"\n") + 1)], grammar))
                     continue
                 tree = get_parser(grammar).parse(source)
                 found, unhandled = _declarations(tree.root_node, source, relative)
-                chunks.extend(found)
+                chunks.extend(_stamped(found, grammar))
                 unsupported.extend(unhandled)
                 if tree.root_node.has_error:
                     malformed.append(relative)

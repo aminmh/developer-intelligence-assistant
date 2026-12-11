@@ -1,85 +1,78 @@
-"""Static Laravel error/semantics extractor.
+"""Laravel error semantics from PHP facts.
 
 Answers "what can throw here?", "are custom exceptions used?":
   * custom_exceptions — app/Exceptions/**/*.php classes (custom error types)
-  * render_override   — classes overriding render() (custom HTTP handling)
-  * throw_hotspots    — per-file counts of `throw new X` in app code (top N)
-  * catch_blocks      — total try/catch occurrences per file (top N)
-  * handler_file      — bootstrap/app.php withExceptions presence or legacy
-                        app/Exceptions/Handler.php
+                        and whether they override render()/report()
+  * throw_hotspots    — per-file counts of ``throw new X`` in app code (top N)
+  * catch_hotspots    — per-file counts of catch clauses (top N)
+  * handler_configured — bootstrap/app.php ``->withExceptions(...)`` or a
+                        legacy app/Exceptions/Handler.php
 
-Static only. Honest absence: a project with no app/Exceptions and no throws
-reports empty lists.
+Reads the ``php-facts-4`` export only (``throws``/``catches`` per file; spec:
+language-fact-producers, rule 1). Honest absence: a project with no
+app/Exceptions and no throws reports empty lists.
+
+``extract_errors(facts)`` returns ``{"custom_exceptions": [{name, file, extends,
+renders, reports}], "throw_hotspots": [{file, throws}], "catch_hotspots":
+[{file, catches}], "handler_configured": bool}``.
 """
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
-_CLASS_RE = re.compile(r"class\s+(\w+)")
-_RENDER_RE = re.compile(r"function\s+render\s*\(")
-_REPORT_RE = re.compile(r"function\s+report\s*\(")
-_THROW_RE = re.compile(r"throw\s+new\s+[\w\\]+")
-_CATCH_RE = re.compile(r"catch\s*\(")
-_WITH_EXCEPTIONS_RE = re.compile(r"withExceptions")
+from agent.core.facts import PhpFacts, short_name
 
+EXCEPTIONS_DIR = "app/Exceptions/"
+BOOTSTRAP_APP = "bootstrap/app.php"
+LEGACY_HANDLER = "app/Exceptions/Handler.php"
 _MAX_HOTSPOTS = 8
 
 
-def extract_errors(
-    files: list[tuple[str, str]], bootstrap_app_src: str = ""
-) -> dict[str, Any]:
-    """Aggregate custom-exception + throw/catch facts.
+def _with_exceptions(facts: PhpFacts) -> bool:
+    for call, _file in facts.calls(BOOTSTRAP_APP):
+        if call.get("name") == "withExceptions" or any(s.get("name") == "withExceptions" for s in call.get("chain") or []):
+            return True
+    return False
 
-    ``files`` = [(relative_path, source)] under the framework root.
-    """
+
+def extract_errors(facts: PhpFacts) -> dict[str, Any]:
+    """Aggregate custom-exception and throw/catch facts of one framework root."""
+    files = sorted(facts.files(), key=lambda f: str(f.get("path") or ""))
     exceptions: list[dict[str, Any]] = []
-    for rel, src in files:
-        if not rel.startswith("app/Exceptions/"):
+    for file in files:
+        rel = str(file.get("path") or "")
+        if not rel.startswith(EXCEPTIONS_DIR) or not rel.endswith(".php"):
             continue
-        if "/" in rel[len("app/Exceptions/") :] and not rel.endswith(".php"):
-            continue
-        if not rel.endswith(".php"):
-            continue
-        cm = _CLASS_RE.search(src)
-        exceptions.append(
-            {
-                "name": cm.group(1) if cm else rel.rsplit("/", 1)[-1].replace(".php", ""),
-                "file": rel,
-                "extends": (
-                    re.search(r"extends\s+([\w\\]+)", src).group(1).split("\\")[-1]
-                    if re.search(r"extends\s+([\w\\]+)", src)
-                    else None
-                ),
-                "renders": bool(_RENDER_RE.search(src)),
-                "reports": bool(_REPORT_RE.search(src)),
-            }
-        )
+        cls = next((c for c in file.get("classes") or [] if not c.get("anonymous")), None)
+        methods = {m.get("name") for m in (cls or {}).get("methods") or []}
+        parents = (cls or {}).get("extends") or []
+        exceptions.append({
+            "name": cls["name"] if cls else rel.rsplit("/", 1)[-1][:-4],
+            "file": rel,
+            "extends": short_name(parents[0]) if parents else None,
+            "renders": "render" in methods,
+            "reports": "report" in methods,
+        })
 
     throw_hotspots: list[dict[str, Any]] = []
     catch_hotspots: list[dict[str, Any]] = []
-    for rel, src in files:
-        if not rel.startswith("app/"):
+    for file in files:
+        rel = str(file.get("path") or "")
+        if not rel.startswith("app/") or rel.endswith(".blade.php"):
             continue
-        if rel.endswith(".blade.php"):
-            continue
-        throws = len(_THROW_RE.findall(src))
-        catches = len(_CATCH_RE.findall(src))
+        throws = sum(1 for t in file.get("throws") or [] if t.get("class"))  # `throw new X`, not rethrows
+        catches = len(file.get("catches") or [])
         if throws:
             throw_hotspots.append({"file": rel, "throws": throws})
         if catches:
             catch_hotspots.append({"file": rel, "catches": catches})
-
     throw_hotspots.sort(key=lambda h: h["throws"], reverse=True)
     catch_hotspots.sort(key=lambda h: h["catches"], reverse=True)
 
     return {
         "custom_exceptions": exceptions,
-        "throw_hotspots": throw_hotspots[: _MAX_HOTSPOTS],
-        "catch_hotspots": catch_hotspots[: _MAX_HOTSPOTS],
-        "handler_configured": bool(
-            _WITH_EXCEPTIONS_RE.search(bootstrap_app_src)
-            or any(n == "app/Exceptions/Handler.php" for n, _ in files)
-        ),
+        "throw_hotspots": throw_hotspots[:_MAX_HOTSPOTS],
+        "catch_hotspots": catch_hotspots[:_MAX_HOTSPOTS],
+        "handler_configured": _with_exceptions(facts) or facts.file(LEGACY_HANDLER) is not None,
     }

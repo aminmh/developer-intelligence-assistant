@@ -1,0 +1,122 @@
+"""TypeScript and JavaScript language plugin.
+
+Spec: @.archcore/code-quality/language-fact-producers.spec.md. Two producers read JS, TS and Vue:
+
+- ``ts-facts`` (semantic tier, @api/Python-Service/node/ts-facts/): one TypeScript program over the
+  inventoried files and Vue script blocks; chunks, ``code-metrics-1`` under profile ``typescript-1``
+  and call facts. Preferred whenever Node and the package are installed.
+- ``js-ts-index`` (syntax tier, Tree-sitter, @api/Python-Service/app/projects/js_ts_index.py): Vue
+  templates and Angular component templates, which ts-facts does not read, and the fallback for
+  every file when ts-facts is unavailable. The UI map keeps its own Tree-sitter reader
+  (@.archcore/frontend-assist/tree-sitter-stays-the-js-ts-facts-parser.adr.md).
+
+One plugin covers javascript, typescript and vue; its records are given for each of them, because
+chunks and fact sites carry their file's own language.
+"""
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from agent.core.capability import Capability
+from agent.plugins.languages.base import SourceLanguagePlugin
+from infra import ts_facts
+from producers.contract import ProducerLimits, ProducerSpec
+
+if TYPE_CHECKING:
+    from agent.core.revision import RevisionContext
+
+JS_TS_PRODUCER = "js-ts-index"
+JS_TS_VERSION = "js-ts-index-1"
+JS_TS_EXTENSIONS = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".vue", ".component.html")
+_LANGUAGES = ("javascript", "typescript", "vue", "html")
+LANGUAGES = ts_facts.LANGUAGES
+FLOW = "request_input_to_sensitive_sink"
+
+
+def js_ts_specs() -> list[ProducerSpec]:
+    return [ProducerSpec(
+        producer=JS_TS_PRODUCER, version=JS_TS_VERSION, kind="tree-sitter", tier="syntax", language=language,
+        schemas=("js-ts-chunk-1",), suffixes=JS_TS_EXTENSIONS,
+        limits=ProducerLimits(timeout_seconds=600, memory_bytes=None, output_bytes=512 * 1024 * 1024, max_files=4000),
+        entry="index.producer_entries:js_ts_index",
+    ) for language in _LANGUAGES]
+
+
+# Design vocabulary (rule 29), matched against ts-facts names: `<package>.<export>` for a named
+# import, the package name for a default import, a project symbol otherwise.
+_INFRASTRUCTURE_PREFIXES = ("pg.", "mysql.", "mysql2.", "mysql2/", "ioredis.", "redis.", "mongodb.", "mongoose.",
+                            "@prisma/client.", "@aws-sdk/", "aws-sdk.", "@google-cloud/", "@azure/", "axios.",
+                            "node-fetch.", "undici.", "knex.", "typeorm.", "sequelize.", "firebase-admin.",
+                            "fs.", "node:fs.", "fs/promises.", "node:fs/promises.", "net.", "node:net.",
+                            "http.", "node:http.", "https.", "node:https.", "child_process.", "node:child_process.")
+_INFRASTRUCTURE_NAMES = ("pg", "mysql", "mysql2", "ioredis", "redis", "mongodb", "mongoose", "axios", "knex",
+                         "sequelize", "stripe", "node-fetch", "WebSocket", "XMLHttpRequest")
+
+# Reachability models (rules 32-33) over ts-facts sites, for the browser and Node built-ins.
+_BROWSER_INPUTS = ("Location.search", "Location.hash", "Location.href", "Location.pathname", "Document.cookie",
+                   "Document.referrer", "Document.URL", "Document.documentURI", "Window.name", "MessageEvent.data")
+_CODE_SINKS = ({"kind": "function", "name": "eval"}, {"kind": "new", "name": "Function"},
+               {"kind": "function", "symbol": "vm.runInNewContext"}, {"kind": "function", "symbol": "node:vm.runInNewContext"},
+               {"kind": "method", "symbol": "vm.runInNewContext"}, {"kind": "method", "symbol": "node:vm.runInNewContext"})
+_HTML_SINKS = ({"kind": "property_write", "name": "innerHTML"}, {"kind": "property_write", "name": "outerHTML"},
+               {"kind": "method", "name": "insertAdjacentHTML"}, {"kind": "method", "receiver_type": "Document", "name": "write"},
+               {"kind": "method", "receiver_type": "Document", "name": "writeln"})
+_COMMAND_FUNCTIONS = ("exec", "execSync", "spawn", "spawnSync", "execFile", "execFileSync")
+_TOOLCHAIN = (("build_tool", "npm", ("package-lock.json", "package.json")), ("build_tool", "pnpm", ("pnpm-lock.yaml",)),
+              ("build_tool", "yarn", ("yarn.lock",)), ("test_runner", "vitest", ("vitest.config.ts", "vitest.config.js", "package.json")),
+              ("test_runner", "jest", ("jest.config.js", "jest.config.ts", "package.json")),
+              ("quality_tool", "eslint", ("eslint.config.js", "eslint.config.mjs", ".eslintrc.json", "package.json")),
+              ("quality_tool", "typescript", ("tsconfig.json",)))
+
+
+def design_vocabulary() -> list:
+    from agent.core.records import DesignVocabularyRecord
+
+    return [DesignVocabularyRecord(language, kind, value) for language in LANGUAGES
+            for kind, values in (("infrastructure_prefix", _INFRASTRUCTURE_PREFIXES),
+                                 ("infrastructure_name", _INFRASTRUCTURE_NAMES)) for value in values]
+
+
+def reachability_models() -> list:
+    from agent.core.records import ReachabilityModelRecord
+
+    of = ReachabilityModelRecord.of
+    models = []
+    for language in LANGUAGES:
+        models += [of(language, FLOW, "source", language_input={"kind": "platform_property", "name": name})
+                   for name in _BROWSER_INPUTS]
+        models += [of(language, FLOW, "sink", cwe="CWE-95", call=dict(match)) for match in _CODE_SINKS]
+        models += [of(language, FLOW, "sink", cwe="CWE-79", call=dict(match)) for match in _HTML_SINKS]
+        models += [of(language, FLOW, "sink", cwe="CWE-78", call={"kind": kind, "symbol": f"{module}.{name}"})
+                   for module in ("child_process", "node:child_process") for name in _COMMAND_FUNCTIONS
+                   for kind in ("function", "method")]
+    return models
+
+
+class TypeScriptLanguagePlugin(SourceLanguagePlugin):
+    capabilities = (Capability.LANGUAGE_FACTS, Capability.CODE_METRICS, Capability.DESIGN_VOCABULARY,
+                    Capability.REACHABILITY_MODEL, Capability.TOOLCHAIN)
+
+    def __init__(self) -> None:
+        super().__init__("typescript", (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".vue"),
+                         [*ts_facts.producer_specs(), *js_ts_specs()])
+
+    def provide(self, capability: Capability, context: "RevisionContext") -> list:
+        from agent.core.records import MetricProfileRecord, ToolchainRecord
+
+        if capability == Capability.CODE_METRICS:
+            return [MetricProfileRecord(
+                language=language, profile=ts_facts.TS_METRIC_PROFILE, producer=ts_facts.TS_FACTS_PRODUCER,
+                unit_kinds=("class",),
+                decision_points=("if", "for", "for-in", "for-of", "while", "do", "case", "catch", "?:",
+                                 "&&", "||", "??", "&&=", "||=", "??="),
+                nesting=("if", "for", "for-in", "for-of", "while", "do", "switch", "try"),
+                type_checks=("instanceof", "typeof comparison"), fields=ts_facts.TS_METRIC_FIELDS)
+                for language in LANGUAGES]
+        if capability == Capability.DESIGN_VOCABULARY:
+            return design_vocabulary()
+        if capability == Capability.REACHABILITY_MODEL:
+            return reachability_models()
+        if capability == Capability.TOOLCHAIN:
+            return [ToolchainRecord("typescript", kind, name, evidence) for kind, name, evidence in _TOOLCHAIN]
+        return super().provide(capability, context)

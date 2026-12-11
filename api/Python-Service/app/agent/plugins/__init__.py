@@ -13,6 +13,9 @@ from agent.plugins.frameworks.frontend import AngularFrameworkPlugin, ReactFrame
 from agent.plugins.frameworks.laravel import LaravelFrameworkPlugin
 from agent.plugins.frameworks.symfony import SymfonyFrameworkPlugin
 from agent.plugins.languages.php import PhpLanguagePlugin
+from agent.plugins.languages.python import PythonLanguagePlugin
+from agent.plugins.languages.tree_sitter import tree_sitter_plugins
+from agent.plugins.languages.typescript import TypeScriptLanguagePlugin
 from agent.plugins.test_framework import TestFrameworkPlugin
 
 
@@ -22,6 +25,11 @@ def register_builtins(registry: PluginRegistry, container: Container | None = No
     from agent.migration.adapters import LaravelMigrationAdapter, DoctrineMigrationAdapter
     lsp_registry = container.get("lsp_registry") if container is not None else None
     registry.register_language(PhpLanguagePlugin(lsp_registry=lsp_registry))
+    # Languages read by their registered producers (@.archcore/code-quality/language-fact-producers.spec.md).
+    registry.register_language(PythonLanguagePlugin())
+    registry.register_language(TypeScriptLanguagePlugin())
+    for tree_sitter_plugin in tree_sitter_plugins():
+        registry.register_language(tree_sitter_plugin)
     registry.register_framework(LaravelFrameworkPlugin())
     registry.register_framework(SymfonyFrameworkPlugin())
     registry.register_framework(TestFrameworkPlugin())
