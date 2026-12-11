@@ -5,13 +5,28 @@
   "description": "Developer Assistant producer: JS/TS/Vue chunks, code-metrics-1 (profile typescript-1) and call facts from the TypeScript compiler API.",
   "license": "UNLICENSED",
   "type": "module",
-  "bin": { "ts-facts": "src/cli.mjs" },
-  "engines": { "node": ">=24.22.1" },
+  "bin": {
+    "ts-facts": "src/cli.mjs"
+  },
+  "engines": {
+    "node": ">=24.22.1"
+  },
   "scripts": {
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
+    "@angular-eslint/eslint-plugin-template": "22.8.0",
+    "@angular-eslint/template-parser": "22.8.0",
+    "@typescript-eslint/parser": "8.75.0",
+    "@typescript-eslint/types": "8.75.0",
+    "@typescript-eslint/utils": "8.75.0",
     "@vue/compiler-sfc": "3.5.46",
-    "typescript": "6.0.3"
+    "eslint": "9.39.5",
+    "eslint-plugin-jsx-a11y": "6.10.2",
+    "eslint-plugin-react": "7.37.5",
+    "eslint-plugin-vue": "10.13.0",
+    "eslint-plugin-vuejs-accessibility": "2.6.3",
+    "typescript": "6.0.3",
+    "vue-eslint-parser": "10.5.1"
   }
 }

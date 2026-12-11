@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ts-facts: one TypeScript program over a revision's JS/TS files and Vue script blocks.
-// Usage: node [--permission --allow-fs-read=<root> --allow-fs-read=<package>] src/cli.mjs --root <dir>
+// Usage: node [--permission --allow-fs-read=<root> --allow-fs-read=<package>] src/cli.mjs --root <dir> [--eslint]
 // Writes one JSON document (schema ts-facts-1) to stdout. It reads only files under --root and its
 // own installation, never resolves node_modules, loads no project plugins and runs nothing.
 // Spec: .archcore/code-quality/language-fact-producers.spec.md, rules 9-13 and 22-24.
@@ -100,17 +100,19 @@ export function produce(rootArgument) {
   };
 }
 
-function main(argv) {
+async function main(argv) {
   const index = argv.indexOf("--root");
   if (index < 0 || !argv[index + 1]) {
-    process.stderr.write("usage: ts-facts --root <dir>\n");
+    process.stderr.write("usage: ts-facts --root <dir> [--eslint]\n");
     return 64;
   }
-  const output = produce(argv[index + 1]);
+  const root = fs.realpathSync(path.resolve(argv[index + 1]));
+  // --eslint: the frontend rules (spec rule 35) instead of chunks and facts.
+  const output = argv.includes("--eslint") ? await (await import("./eslint/run.mjs")).lint(root) : produce(root);
   process.stdout.write(JSON.stringify(output));
   return 0;
 }
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  process.exitCode = main(process.argv.slice(2));
+  process.exitCode = await main(process.argv.slice(2));
 }
