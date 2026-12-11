@@ -126,7 +126,7 @@ The indexer calls every registered chunk producer whose language has inventoried
      - Locale-blind formatting is matched on call facts against the plugins' `locale_blind_call` vocabulary. Template code such as Twig `|number_format` is no longer read (spec rule 2).
      - The guard now lists `service.py` as validation (model output fences) and `localization_checks.py` as text evidence; `category_context.py` no longer imports `re`.
 32. Amend the deterministic Clean Code, codebase quality, semantic flow tracing and remote worker specs as listed in the new spec's Purpose & Scope. Update @README.md as the repository rule requires.
-   - [x] proof: archcore relations: language-fact-producers.spec.md extends the four specs and implements the ADR @ HEAD. Each amended spec now has a note pointing to the rules that apply: deterministic Clean Code indexing rules 1–3 and failure rule 2, codebase quality rule 62, semantic flow tracing rule 3, and remote worker rules 7, 8, 12, 19 and 20. The README describes the toolchain records and the replaced regexes.
+   - [x] proof: archcore relations: language-fact-producers.spec.md extends the four specs and implements the ADR @ 9005100. Each amended spec now has a note pointing to the rules that apply: deterministic Clean Code indexing rules 1–3 and failure rule 2, codebase quality rule 62, semantic flow tracing rule 3, and remote worker rules 7, 8, 12, 19 and 20. The README describes the toolchain records and the replaced regexes.
 
 ## Acceptance Criteria
 
