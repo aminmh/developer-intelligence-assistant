@@ -1,25 +1,30 @@
-"""Bounded PHP call-reachability traces for revision-scoped assessment evidence.
+"""Bounded call-reachability traces for revision-scoped assessment evidence.
 
 This adapter follows indexed symbol calls from request-input methods to
 sensitive-operation methods. It does not claim variable-level taint/data-flow.
 
 Call edges come from the revision's symbol graph when it has them (origins scip,
-lsp, php-parser, and runtime for calls only observed running; the most precise wins
-per call), else from the chunks' own
+lsp, semantic producers, syntax producers, and runtime for calls only observed
+running; the most precise wins per call), else from the chunks' own
 ``called_symbols`` with coverage marked partial (lsp-first-symbol-navigation plan,
-Phase 3a). Nodes, code excerpts and the source/sink patterns stay PHP-only.
+Phase 3a).
+
+Sources and sinks come only from ``reachability_model`` records of the language plugins
+and the detected framework plugins, matched against producer facts (``sites``: calls
+and request inputs with their enclosing symbol), never from regular expressions over
+source text (@.archcore/code-quality/language-fact-producers.spec.md, rules 32-34). A
+language with call edges but no model for a flow type is reported unavailable for it.
 """
 from __future__ import annotations
 
 from collections import deque
 from hashlib import sha256
-import re
 from pathlib import PurePosixPath
 from typing import Any
 
 from telemetry.snapshot import Snapshot, source_filter, validate_project_id, validate_revision_id
 
-TRACER_VERSION = "php-call-reachability-3"
+TRACER_VERSION = "call-reachability-4"
 MAX_GRAPH_NODES = 20_000
 MAX_GRAPH_EDGES = 60_000
 MAX_TRACES = 3
@@ -28,45 +33,7 @@ MAX_TRAVERSAL_STEPS = 50_000
 MAX_EXCERPT_CHARS = 900
 MAX_UNRESOLVED_DETAILS = 100
 
-# A request object: $request / $req, $this->request, or Laravel's request() helper.
-_REQUEST_OBJECT = r"(?:\$(?:request|req)\b|\$this\s*->\s*request\b|\brequest\s*\(\s*\))"
-_REQUEST_READERS = (r"(?:input|get|post|query|only|all|except|cookie|header|file|json|string|integer|float|"
-                    r"boolean|date|enum|collect|validated|safe|route|getContent)")
-# Source: values that come from the HTTP request. Method names alone (for example Eloquent's
-# ->get() that runs a query) are not request input; the receiver must be a request object.
-_SOURCE = re.compile(
-    r"\$_(?:GET|POST|REQUEST|COOKIE|FILES|SERVER)\b"
-    rf"|{_REQUEST_OBJECT}\s*->\s*{_REQUEST_READERS}\s*\("
-    # Symfony: $request->query->get(...), $request->request->all(), ...
-    rf"|{_REQUEST_OBJECT}\s*->\s*(?:query|request|attributes|cookies|files|headers)\s*->\s*\w+\s*\("
-    r"|\brequest\s*\(\s*['\"]"
-    r"|\bRequest::(?:input|get|post|query|only|all|except|cookie|header|file|json)\s*\("
-    r"|php://input",
-    re.IGNORECASE,
-)
-# Sink: operations that are dangerous when they receive request data. Query-builder calls with
-# bound values (Model::query(), ->where(), ->select('column')) are not sinks; raw SQL is.
-_SINK = re.compile(
-    # Global PHP functions only: not ->exec() / ::system() methods or "function exec(" declarations.
-    r"(?<![\w>:$])(?<!function )(?:eval|exec|shell_exec|system|passthru|proc_open|popen|pcntl_exec|"
-    r"unserialize|assert|create_function)\s*\("
-    r"|\bDB::(?:select|selectOne|selectResultSets|cursor|insert|update|delete|statement|unprepared|"
-    r"affectingStatement|raw)\s*\("
-    r"|\bDB::connection\s*\([^)]*\)\s*->\s*(?:select|selectOne|cursor|insert|update|delete|statement|"
-    r"unprepared|affectingStatement|raw)\s*\("
-    r"|->\s*(?:whereRaw|orWhereRaw|havingRaw|orHavingRaw|orderByRaw|groupByRaw|selectRaw|fromRaw|joinRaw)\s*\("
-    # PDO / mysqli handles; $this, $request and query-builder variables are excluded.
-    r"|\$(?!this\b|request\b|req\b|query\b|builder\b)\w+\s*->\s*(?:query|exec|prepare|multi_query|real_query)\s*\("
-    r"|\b(?:mysqli_query|mysqli_multi_query|mysqli_real_query|pg_query|pg_send_query)\s*\("
-    # Doctrine DBAL / ORM statements built from strings.
-    r"|->\s*(?:executeQuery|executeStatement|executeUpdate|createNativeQuery|createQuery)\s*\(",
-    re.IGNORECASE,
-)
-_FLOW_TYPES = {
-    "id": "php.request_input_to_sensitive_sink",
-    "source": _SOURCE,
-    "sink": _SINK,
-}
+FLOW_LABELS = {"request_input_to_sensitive_sink": "request-input to sensitive-operation"}
 _CALLABLE_TYPES = {"method", "function", "class_method", "classmethod"}
 def _origin_rank(origin: Any) -> int:
     """Most precise producer first: scip, lsp, semantic, syntax, then runtime
@@ -83,8 +50,8 @@ def _unavailable(revision_id: str, reason: str) -> dict[str, Any]:
         "status": "unavailable",
         "revision_id": revision_id,
         "tracer_version": TRACER_VERSION,
-        "languages": ["php"],
-        "flow_types": [_FLOW_TYPES["id"]],
+        "languages": [],
+        "flow_types": [],
         "edge_types": ["resolved_static_call"],
         "node_count": 0,
         "edge_count": 0,
@@ -93,6 +60,49 @@ def _unavailable(revision_id: str, reason: str) -> dict[str, Any]:
         "limits": _limits(),
         "reason": reason,
     }
+
+
+def _norm(value: Any) -> str:
+    return str(value or "").strip().lstrip("\\").casefold()
+
+
+def _matches(match: dict[str, Any], site: dict[str, Any]) -> bool:
+    """Whether one producer fact (a call or an input) is what a reachability model describes."""
+    if "language_input" in match:
+        wanted, found = match["language_input"], site.get("input")
+        return isinstance(found, dict) and all(_norm(found.get(key)) == _norm(value) for key, value in wanted.items())
+    call = site.get("call")
+    if not isinstance(call, dict):
+        return False
+    if "callee_symbol" in match:
+        symbol = f"{call.get('class')}::{call.get('name')}" if call.get("class") else call.get("name")
+        return _norm(symbol) == _norm(match["callee_symbol"])
+    return all(_norm(call.get(key)) == _norm(value) for key, value in match["call"].items())
+
+
+def _model_roles(models: list[Any], sites: list[dict[str, Any]], symbol_to_id: dict[str, str],
+                 nodes: dict[str, dict[str, Any]]) -> dict[tuple[str, str], set[str]]:
+    """``{(flow type, role): node ids}``: nodes holding a site that a model of their language matches."""
+    by_language: dict[str, list[tuple[Any, dict[str, Any]]]] = {}
+    for model in models:
+        by_language.setdefault(str(model.language), []).append((model, model.match_dict()))
+    roles: dict[tuple[str, str], set[str]] = {}
+    for site in sites:
+        node_id = symbol_to_id.get(_norm(site.get("scope")))
+        if node_id is None or nodes[node_id]["language"] != site.get("language"):
+            continue
+        for model, match in by_language.get(str(site.get("language")), ()):
+            if _matches(match, site):
+                roles.setdefault((str(model.flow_type), str(model.role)), set()).add(node_id)
+    return roles
+
+
+def _model_gaps(models: list[Any], languages: list[str], flow_types: list[str]) -> list[dict[str, str]]:
+    """Languages with call-graph nodes that lack a source or sink model for a flow type (rule 34)."""
+    have = {(str(m.language), str(m.flow_type), str(m.role)) for m in models}
+    return [{"language": language, "flow_type": flow_type, "missing": role}
+            for language in languages for flow_type in flow_types for role in ("source", "sink")
+            if (language, flow_type, role) not in have]
 
 
 def _limits() -> dict[str, int]:
@@ -143,11 +153,15 @@ def build_call_traces(
     *,
     truncated: bool = False,
     graph_edges: list[dict[str, Any]] | None = None,
+    sites: list[dict[str, Any]] | None = None,
+    models: list[Any] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Build deterministic request-to-sensitive-sink call paths.
+    """Build deterministic source-to-sink call paths.
 
     Nodes come from AST chunks. Edges come from ``graph_edges`` (the symbol graph's
     caller → callee calls) when given and non-empty, else from the chunks' own calls.
+    A node is a source or sink when one of its ``sites`` (producer facts with the
+    enclosing ``scope`` symbol) matches a ``reachability_model`` record in ``models``.
     """
     validate_project_id(project_id)
     validate_revision_id(revision_id)
@@ -163,11 +177,14 @@ def build_call_traces(
         return _unavailable(revision_id, "The selected revision does not have a ready matching index."), []
     if not isinstance(business_files, list) or not business_files:
         return _unavailable(revision_id, "No inventoried business source files were available to trace."), []
-    if not any(isinstance(path, str) and path.lower().endswith(".php") for path in business_files):
+    if not models:
         return _unavailable(
             revision_id,
-            "The current semantic flow analyzer supports PHP only; this revision has no inventoried PHP source.",
+            "No language or framework plugin provides a reachability model for this revision's languages.",
         ), []
+    if sites is None:
+        return _unavailable(revision_id, "Language facts for this revision were unavailable, so no source or sink "
+                                         "could be located."), []
 
     allowed_files = {item for item in business_files if isinstance(item, str)}
     nodes: dict[str, dict[str, Any]] = {}
@@ -211,6 +228,7 @@ def build_call_traces(
         nodes[node_id] = {
             "node_id": node_id,
             "symbol": symbol,
+            "language": str(payload.get("language") or "php"),
             "file": location[0],
             "start_line": location[1],
             "end_line": location[2],
@@ -304,14 +322,17 @@ def build_call_traces(
         if edge_count >= MAX_GRAPH_EDGES:
             break
 
-    source_ids = sorted(
-        (node_id for node_id, node in nodes.items() if _FLOW_TYPES["source"].search(node["code"])),
-        key=lambda value: (nodes[value]["file"], nodes[value]["start_line"], nodes[value]["symbol"].casefold()),
-    )
-    sink_ids = {node_id for node_id, node in nodes.items() if _FLOW_TYPES["sink"].search(node["code"])}
+    roles = _model_roles(models, sites, symbol_to_id, nodes)
+    flow_types = sorted({str(model.flow_type) for model in models})
+    node_languages = sorted({node["language"] for node in nodes.values()})
+    model_gaps = _model_gaps(models, node_languages, flow_types)
     traces: list[dict[str, Any]] = []
     traversal_steps = 0
-    for source_id in source_ids:
+    pairs = [(flow_type, source_id) for flow_type in flow_types for source_id in sorted(
+        roles.get((flow_type, "source"), set()),
+        key=lambda value: (nodes[value]["file"], nodes[value]["start_line"], nodes[value]["symbol"].casefold()))]
+    for flow_type, source_id in pairs:
+        sink_ids = roles.get((flow_type, "sink"), set())
         if len(traces) >= MAX_TRACES or traversal_steps >= MAX_TRAVERSAL_STEPS:
             break
         queue = deque([(source_id, [source_id])])
@@ -322,7 +343,7 @@ def build_call_traces(
             traversal_steps += 1
             if current in sink_ids:
                 found_sink = True
-                traces.append(_trace(project_id, revision_id, nodes, path, edge_origin))
+                traces.append(_trace(project_id, revision_id, nodes, path, edge_origin) | {"flow_type": flow_type})
                 if len(traces) >= MAX_TRACES:
                     break
             if len(path) >= MAX_PATH_NODES:
@@ -340,24 +361,29 @@ def build_call_traces(
             break
     if traversal_steps >= MAX_TRAVERSAL_STEPS:
         limit_reasons.append("traversal_step_limit")
-    if len(traces) >= MAX_TRACES and source_ids:
+    if len(traces) >= MAX_TRACES and pairs:
         limit_reasons.append("trace_limit")
 
-    status = "partial" if truncated or unresolved_count or limit_reasons else "complete"
+    status = "partial" if truncated or unresolved_count or limit_reasons or model_gaps else "complete"
     reason = (
-        "Call reachability is shown; variable-level data flow is not proven. "
+        ("Call reachability is shown; variable-level data flow is not proven. "
         + ("The symbol graph had no call edges for this revision, so the chunks' own calls were used. "
            if not use_graph else "")
-        + "Some graph edges are unresolved or outside the indexed PHP business-source scope."
+        + ("Some graph edges are unresolved or outside the indexed business-source scope. "
+           if truncated or unresolved_count or limit_reasons else "")
+        + "".join(f"No {gap['missing']} model for {gap['flow_type']} in {gap['language']}; that flow is unavailable "
+                  f"for {gap['language']}. " for gap in model_gaps)).rstrip()
         if status == "partial" else
-        "Call reachability is complete only for recognized request-input and sensitive-sink patterns in the indexed PHP business-source scope; variable-level data flow is not proven."
+        "Call reachability is complete only for the sources and sinks the language and framework plugins model, in "
+        "the indexed business-source scope; variable-level data flow is not proven."
     )
     summary = {
         "status": status,
         "revision_id": revision_id,
         "tracer_version": TRACER_VERSION,
-        "languages": ["php"],
-        "flow_types": [_FLOW_TYPES["id"]],
+        "languages": sorted({str(model.language) for model in models} & set(node_languages)),
+        "flow_types": flow_types,
+        "model_gaps": model_gaps,
         "edge_types": ["resolved_static_call"],
         "edge_source": "symbol_graph" if use_graph else "chunk_calls",
         "edge_origins": sorted(set(edge_origin.values())) if use_graph else ["php-parser"],
@@ -382,7 +408,7 @@ def build_call_traces(
         "file": item["nodes"][0]["file"],
         "line": item["nodes"][0]["start_line"],
         "message": (
-            f"PHP request-input to sensitive-operation call path ({len(item['nodes'])} symbols); "
+            f"{FLOW_LABELS.get(item['flow_type'], item['flow_type'])} call path ({len(item['nodes'])} symbols); "
             "call reachability only, variable-level data flow unproven."
         ),
         "context_snippet": "\n".join(
@@ -419,14 +445,19 @@ def retrieve_revision_call_traces(
     snapshot: dict[str, Any],
     business_files: list[str],
     *, include_design_signals: bool = True,
+    sites: list[dict[str, Any]] | None = None,
+    models: list[Any] | None = None,
+    vocabulary: dict | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Read only the selected ready snapshot's Qdrant payloads and trace calls."""
+    """Read only the selected ready snapshot's Qdrant payloads and trace calls.
+
+    ``sites`` and ``models`` come from the revision's language facts and the plugins'
+    ``reachability_model`` records (see ``framework_evidence.language_records``).
+    """
     validate_project_id(project_id)
     validate_revision_id(revision_id)
     if snapshot.get("state") != "ready" or snapshot.get("project_id") != project_id or snapshot.get("revision_id") != revision_id:
         return _unavailable(revision_id, "The selected revision does not have a ready matching index."), []
-    if ".php" not in {PurePosixPath(path).suffix.lower() for path in business_files if isinstance(path, str)}:
-        return _unavailable(revision_id, "The initial semantic flow adapter supports PHP business source files."), []
     try:
         from qdrant_client.models import FieldCondition, Filter, MatchValue
         from index.llamaindex_layer import CodePropertyGraph
@@ -476,7 +507,7 @@ def retrieve_revision_call_traces(
             offset = next_offset
         flow_summary, flow_evidence = build_call_traces(
             project_id, revision_id, snapshot, rows, business_files, truncated=truncated,
-            graph_edges=_graph_call_edges(expected_collection),
+            graph_edges=_graph_call_edges(expected_collection), sites=sites, models=models,
         )
         if not include_design_signals:
             return flow_summary, flow_evidence
@@ -485,6 +516,7 @@ def retrieve_revision_call_traces(
 
             design_summary, design_evidence = build_php_design_signals(
                 project_id, revision_id, snapshot, rows, business_files, truncated=truncated,
+                vocabulary=vocabulary,
             )
         except Exception:
             design_summary, design_evidence = ({

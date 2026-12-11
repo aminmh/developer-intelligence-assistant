@@ -15,13 +15,15 @@ from producers.runner import Limits, RunnerError, run_native
 # Producer identity of the PHP CLI (@.archcore/code-quality/language-fact-producers.spec.md, rule 5).
 # Bump PHP_CLI_VERSION whenever any output of the CLI changes, so worker and API outputs stay comparable.
 PHP_CLI_PRODUCER = "php-cli"
-PHP_CLI_VERSION = "php-cli-3"
-PHP_FACTS_SCHEMA = "php-facts-3"
+PHP_CLI_VERSION = "php-cli-4"
+PHP_FACTS_SCHEMA = "php-facts-4"
 PHP_CHUNK_SCHEMA = "ast-chunk-v1"
 CODE_METRICS_SCHEMA = "code-metrics-1"
 PHP_METRIC_PROFILE = "php-1"
 PHP_METRIC_FIELDS = ("cyclomatic", "max_nesting", "param_count", "reads_properties", "writes_properties",
-                     "type_checks", "instantiates", "throws", "constructor_dependencies", "loc")
+                     "type_checks", "instantiates", "throws", "constructor_dependencies", "loc",
+                     # The PHP CLI resolves names across files (semantic tier).
+                     "resolved_types")
 PHP_SUFFIXES = (".php", ".php3", ".php4", ".php5", ".phtml")
 # Address space for one CLI run; the container memory limit still caps resident usage.
 MEMORY_BYTES = 8_000_000_000
@@ -142,7 +144,7 @@ class PhpCli:
     def inspect_facts(
         self, project_path: str, exclude: Sequence[str] | None = None
     ) -> dict[str, Any]:
-        """Export language facts for framework plugins (schema ``php-facts-3``)."""
+        """Export language facts for framework plugins (schema ``php-facts-4``)."""
         args = [project_path]
         if exclude:
             args.append(",".join(item for item in exclude if item))

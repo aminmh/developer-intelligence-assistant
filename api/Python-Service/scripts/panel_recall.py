@@ -76,7 +76,7 @@ def deterministic_findings(archive: bytes, history: bytes | None = None, commit:
         return found
 
     def strict_types():
-        from code_quality.php_strict_types import run_on_archive
+        from agent.plugins.languages.php.strict_types import run_on_archive
 
         row, _ = run_on_archive(archive, files)
         return [row] if row else []

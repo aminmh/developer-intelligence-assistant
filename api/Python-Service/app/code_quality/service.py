@@ -1183,45 +1183,64 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     # Evidence categories are assessed only from their own findings, so the finding limit never drops them.
     findings = ([row for row in framework_findings if row["category"] in EVIDENCE_CATEGORIES] + findings
                 + [row for row in framework_findings if row["category"] not in EVIDENCE_CATEGORIES])[:MAX_FINDINGS]
-    # declare(strict_types=1) coverage from PHP facts: one maintainability finding per revision (plan task 10).
-    strict_types_summary = None
-    if "php" in languages:
-        try:
-            from code_quality.php_strict_types import run_on_archive as run_strict_types
-            strict_row, strict_types_summary = run_strict_types(archive_data, files, snapshot.get("source_archive_sha256"))
-        except Exception as exc:  # noqa: BLE001 — a failing check is reported, never fatal
-            strict_row = None
-            analyzer_failures.append({"name": "php-strict-types", "reason": f"strict_types coverage failed ({type(exc).__name__})."})
-        if strict_row:
-            findings = (findings + [
-                _finding(strict_row["file"], strict_row["line"], strict_row["rule"], strict_row["category"], strict_row["message"])
-                | {"severity": strict_row["severity"], "kind": "finding", "tool": "php-strict-types",
-                   "tool_version": strict_types_summary["version"]}])[:MAX_FINDINGS]
-    from code_quality.design_metrics import load_rubric, read_revision_chunks, build_units, select_candidates, score_design
+    from code_quality.design_metrics import (load_rubric, read_revision_chunks, build_units, select_candidates,
+                                             score_design, vocabulary_from_records)
     try:
         design_rubric, design_rubric_hash = load_rubric()
     except ValueError as exc:
         raise AssessmentError(str(exc)) from exc
+    # Language data from plugins (@.archcore/code-quality/language-fact-producers.spec.md): design
+    # vocabulary, reachability models, and fact sites. A failure leaves the dependent stages partial.
+    try:
+        from code_quality.framework_evidence import language_records
+        lang_records = language_records(archive_data, files, languages, snapshot.get("source_archive_sha256"))
+    except Exception as exc:  # noqa: BLE001 — reported, never fatal
+        lang_records = {"vocabulary": [], "models": [], "sites": None, "gaps": []}
+        analyzer_failures.append({"name": "language-records",
+                                  "reason": f"Language plugin data could not be collected ({type(exc).__name__})."})
+    design_vocabulary = vocabulary_from_records(lang_records["vocabulary"])
+    # Language-only checks from language plugins (rule 4), e.g. PHP strict_types coverage: one finding each.
+    language_check_summaries = []
+    for result in lang_records.get("checks") or []:
+        if result.get("error"):
+            analyzer_failures.append({"name": f"{result['language']}-language-checks", "reason": result["error"][:240]})
+            continue
+        row, summary = result.get("finding"), result.get("summary")
+        if summary:
+            language_check_summaries.append({**summary, "languages": [result["language"]],
+                                             "categories": [row["category"]] if row else ["maintainability"]})
+        if row:
+            findings = (findings + [
+                _finding(row["file"], row["line"], row["rule"], row["category"], row["message"])
+                | {"severity": row["severity"], "kind": "finding", "tool": (summary or {}).get("name"),
+                   "tool_version": (summary or {}).get("version")}])[:MAX_FINDINGS]
+    from producers.provenance import registered_specs
+    metric_languages = {spec.language for spec in registered_specs().values() if spec.metric_profile}
     design_units = []
+    design_chunks = []
     design_partial = False
     design_partial_reasons = []
-    design_reason = "No inventoried language has a Clean Code metric producer; re-index a supported PHP revision."
-    if "php" in languages:
+    design_reason = "No inventoried language has a Clean Code metric producer; re-index a supported revision."
+    if set(languages) & metric_languages:
         design_chunks, design_partial, design_reason = read_revision_chunks(
             project_id, revision_id, snapshot, files, design_rubric["limits"]["max_chunks"],
         )
-        design_units = build_units(design_chunks, design_rubric)
+        design_units = build_units(design_chunks, design_rubric, design_vocabulary)
         if design_partial:
             design_partial_reasons.append(f"The indexed chunk limit of {design_rubric['limits']['max_chunks']} was reached.")
-        missing_metrics = any(
-            chunk.get("node_type") in {"class", "trait", "enum", "interface", "method"}
-            and chunk.get("language") == "php" and chunk.get("metric_schema") != design_rubric["metric_schema"]
-            for chunk in design_chunks
-        )
+        missing_metrics = sorted({
+            str(chunk.get("language") or "php") for chunk in design_chunks
+            if chunk.get("node_type") in {"class", "trait", "enum", "interface", "method"}
+            and str(chunk.get("language") or "php") in metric_languages
+            and chunk.get("metric_schema") != design_rubric["metric_schema"]
+        })
         if missing_metrics:
-            design_partial_reasons.append("Some PHP chunks lack the required metric schema; re-index this revision.")
-        if any(language != "php" for language in languages):
-            design_partial_reasons.append("Only PHP has a design metric producer; other languages are not included in this score.")
+            design_partial_reasons.append(f"Some {', '.join(missing_metrics)} chunks lack the required metric schema; "
+                                          "re-index this revision.")
+        without_producer = sorted(set(languages) - metric_languages)
+        if without_producer:
+            design_partial_reasons.append(f"{', '.join(without_producer)} {'has' if len(without_producer) == 1 else 'have'} "
+                                          "no design metric producer and is not included in this score.")
         design_partial = bool(design_partial_reasons)
         if not design_units and not design_reason:
             design_reason = "This revision has no supported metric-bearing units; re-index it to enable deterministic Clean Code scoring."
@@ -1240,12 +1259,16 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     if design_mode:
         flow_summary, flow_evidence = retrieve_revision_call_traces(
             project_id, revision_id, snapshot, files, include_design_signals=False,
+            sites=lang_records["sites"], models=lang_records["models"],
         )
     else:
-        flow_summary, flow_evidence = retrieve_revision_call_traces(project_id, revision_id, snapshot, files)
+        flow_summary, flow_evidence = retrieve_revision_call_traces(
+            project_id, revision_id, snapshot, files, sites=lang_records["sites"], models=lang_records["models"],
+            vocabulary=design_vocabulary,
+        )
     # Producer provenance per language and category (@.archcore/code-quality/language-fact-producers.spec.md,
     # rules 39-41); where a producer ran is recorded but never compared or hashed.
-    from producers.provenance import Provenance, registered_specs
+    from producers.provenance import Provenance
     provenance = Provenance(registered_specs())
     if design_mode:
         provenance.add_chunks("clean_code", design_chunks)
@@ -1354,9 +1377,16 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
             design_provenance["partial_reasons"] = design_partial_reasons
             if design_partial_reasons:
                 clean_category["confidence_reasons"].extend(design_partial_reasons)
+            # Rule 40: say when a language's design evidence comes only from syntax-tier producers.
+            for language in sorted(design_provenance.get("languages") or {}):
+                if provenance.syntax_only("clean_code", language):
+                    clean_category["confidence_reasons"].append(
+                        f"{language} design metrics come from a syntax-tier producer (one file at a time), so rules "
+                        "that need cross-file type resolution are unavailable for it.")
             php_design_summary = {
                 "status": design_provenance["status"], "revision_id": revision_id,
-                "analyzer_version": design_rubric["score_method"], "languages": ["php"],
+                "analyzer_version": design_rubric["score_method"],
+                "languages": sorted(design_provenance.get("languages") or {}),
                 "principles_with_static_signals": sorted(principle_counts),
                 "principles_requiring_semantic_evidence": sorted(principle_counts),
                 "chunk_count": len(design_chunks), "class_count": len(design_units),
@@ -1495,8 +1525,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
                           "worker_identity": worker_identity,
                           "limits": {"timeout_seconds": 180, "memory_bytes": 2 * 1024 * 1024 * 1024,
                                      "temporary_file_bytes": 512 * 1024 * 1024, "findings": 500}})
-    if strict_types_summary:
-        analyzers.append({**strict_types_summary, "languages": ["php"], "categories": ["maintainability"]})
+    analyzers.extend(language_check_summaries)
     if psalm_result["status"] != "disabled":
         analyzers.append({"name": "psalm", "version": psalm_result.get("version", "unknown"),
                           "languages": ["php"], "selected_languages": ["php"], "categories": ["security"],
@@ -1529,13 +1558,21 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
                       else "no_context",
                       "finding_count": len(ai_clean_code_findings),
                           "source_evidence_count": clean_code_context_count})
-    if "php" in languages:
-        analyzers.append({"name": "revision-scoped-php-call-reachability",
+    if flow_summary.get("languages") or flow_summary.get("status") != "unavailable":
+        analyzers.append({"name": "revision-scoped-call-reachability",
                           "version": flow_summary["tracer_version"],
-                          "languages": ["php"], "categories": ["security"],
+                          "languages": flow_summary.get("languages") or [], "categories": ["security"],
                           "edge_types": flow_summary.get("edge_types", []),
                           "flow_types": flow_summary["flow_types"],
+                          "model_gaps": flow_summary.get("model_gaps", []),
                           "limits": flow_summary["limits"]})
+    if design_mode:
+        analyzers.append({"name": "deterministic-clean-code-design", "version": design_rubric["score_method"],
+                          "rules_version": design_rubric["version"],
+                          "languages": sorted(design_provenance.get("languages") or {}),
+                          "categories": ["clean_code"], "status": design_provenance["status"],
+                          "limits": design_rubric["limits"]})
+    if "php" in languages:
         if not design_mode:
             analyzers.append({"name": "php-solid-design-signals",
                           "version": php_design_summary.get("analyzer_version", "unknown"),
@@ -1547,11 +1584,8 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
                           "principles_requiring_semantic_evidence": php_design_summary.get("principles_requiring_semantic_evidence", []),
                           "reason": php_design_summary.get("reason"),
                               "limits": php_design_summary.get("limits", {})})
-        else:
-            analyzers.append({"name": "deterministic-clean-code-design", "version": design_rubric["score_method"],
-                              "rules_version": design_rubric["version"], "languages": ["php"],
-                              "categories": ["clean_code"], "status": design_provenance["status"],
-                              "limits": design_rubric["limits"]})
+    for row in design_provenance.get("unavailable_rules") or []:
+        provenance.unavailable_rule(row["language"], row["rule"], row["missing_field"])
     persisted_evidence = [
         {key: value for key, value in row.items() if key != "context_snippet"}
         for row in evidence

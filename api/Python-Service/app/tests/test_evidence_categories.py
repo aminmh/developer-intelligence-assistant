@@ -347,16 +347,29 @@ test("removes an item", function () {
 """
 
 
+def _php_cli_available() -> bool:
+    import shutil
+    from pathlib import Path
+
+    from infra.settings import settings
+
+    return shutil.which("php") is not None and Path(settings.php_cli_root, "bin", "project-inspect").is_file()
+
+
+@pytest.mark.skipif(not _php_cli_available(), reason="PHP CLI tools are not installed here")
 def test_pest_files_count_as_tests_with_names_routes_and_classes(tmp_path):
+    from agent.core.facts import PhpFacts
     from agent.plugins.languages.php.testing import provide_pest_tests
+    from infra.php_cli import PhpCli
 
     context = _context(tmp_path, {"tests/Feature/Cart/CartTest.php": PEST_CART, "tests/Pest.php": "<?php uses(1);",
                                   "tests/TestCase.php": "<?php", "tests/Feature/Plain.php": "<?php echo 1;"})
-    records = provide_pest_tests(context, set())
+    facts = PhpFacts(PhpCli().inspect_facts(str(context.root)))  # Pest calls are read from PHP facts
+    records = provide_pest_tests(facts, set())
     assert [(r.framework, r.file, r.methods) for r in records] == [
         ("pest", "tests/Feature/Cart/CartTest.php", ("adds a pizza to the cart", "removes an item"))]
     assert {"/api/cart/items", "/api/cart/items/{id}", "App.Http.Controllers.CartController".replace(".", "\\")} <= set(records[0].references)
-    assert provide_pest_tests(context, {"tests/Feature/Cart/CartTest.php"}) == []  # a file PHPUnit already listed
+    assert provide_pest_tests(facts, {"tests/Feature/Cart/CartTest.php"}) == []  # a file PHPUnit already listed
 
 
 def test_testing_inventory_names_pest_files_and_largest_areas(tmp_path):

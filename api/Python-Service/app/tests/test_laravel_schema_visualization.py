@@ -1,10 +1,44 @@
-from agent.plugins.frameworks.laravel.schema import collapse_migrations, parse_migration
+import shutil
+from pathlib import Path
+
+import pytest
+
+from agent.plugins.frameworks.laravel.schema import collapse_migrations, parse_migrations
+
+
+def _php_cli_available() -> bool:
+    from infra.settings import settings
+
+    return shutil.which("php") is not None and Path(settings.php_cli_root, "bin", "project-inspect").is_file()
+
+
+needs_php = pytest.mark.skipif(not _php_cli_available(), reason="PHP CLI tools are not installed here")
+
+
+@pytest.fixture
+def migrations(tmp_path):
+    """``migrations(source, ...)`` → parsed migrations, exported as PHP facts in file order."""
+    from agent.core.facts import PhpFacts
+    from infra.php_cli import PhpCli
+
+    counter = iter(range(1000))
+
+    def parse(*sources: str) -> list[dict]:
+        root = tmp_path / f"project{next(counter)}"
+        directory = root / "database" / "migrations"
+        directory.mkdir(parents=True)
+        for index, source in enumerate(sources):
+            text = source if source.lstrip().startswith("<?php") else "<?php\n" + source
+            (directory / f"{index:03d}_migration.php").write_text(text, encoding="utf-8")
+        return parse_migrations(PhpFacts(PhpCli().inspect_facts(str(root))))
+
+    return parse
 from agent.plugins.frameworks.laravel.schema_visualization import (
     build_schema_visualization,
 )
 
 
-def _schema():
+def _schema(migrations):
     users = """
     Schema::create('users', function (Blueprint $table) {
         $table->id();
@@ -25,20 +59,15 @@ def _schema():
         $table->foreignId('tag_id')->constrained('tags');
     });
     """
-    return collapse_migrations(
-        [
-            parse_migration(users, "001_users.php"),
-            parse_migration(posts, "002_posts.php"),
-            parse_migration(tags, "003_tags.php"),
-        ]
-    )
+    return collapse_migrations(migrations(users, posts, tags))
 
 
-def test_normalizer_marks_columns_and_relationships():
+@needs_php
+def test_normalizer_marks_columns_and_relationships(migrations):
     result = build_schema_visualization(
         {
             "framework": "laravel",
-            "schema": _schema(),
+            "schema": _schema(migrations),
             "models": [
                 {
                     "name": "Post",
@@ -80,7 +109,8 @@ def test_normalizer_marks_columns_and_relationships():
     )
 
 
-def test_explicit_on_target_and_unresolved_fk_are_reported():
+@needs_php
+def test_explicit_on_target_and_unresolved_fk_are_reported(migrations):
     migration = """
     Schema::create('orders', function (Blueprint $table) {
         $table->id();
@@ -88,7 +118,7 @@ def test_explicit_on_target_and_unresolved_fk_are_reported():
         $table->foreign('account_id')->references('uuid')->on('accounts');
     });
     """
-    schema = collapse_migrations([parse_migration(migration, "orders.php")])
+    schema = collapse_migrations(migrations(migration))
     result = build_schema_visualization(
         {"framework": "laravel", "schema": schema, "models": []},
         "analysis-2",

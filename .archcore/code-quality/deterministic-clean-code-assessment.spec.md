@@ -11,7 +11,7 @@ tags:
 
 This specification makes the official Clean Code category score a versioned, reproducible function of metrics computed from one immutable revision's indexed code chunks. The model never produces a numeric Clean Code score. It only returns a closed verdict (`violation`, `acceptable`, `uncertain`) for a fixed, ranked set of candidate design violations, and those verdicts are cached by content. Assessing the same revision twice must yield an identical Clean Code result. Re-assessing a later revision must reuse verdicts for unchanged code.
 
-In scope: PHP chunk metrics, Qdrant payload indexes, the metrics stage, candidate selection, compact candidate context, model-as-judge verdicts and their cache, Clean Code scoring, and report provenance. The metric format is language-neutral; PHP is the first producer.
+In scope: PHP chunk metrics, Qdrant payload indexes, the metrics stage, candidate selection, compact candidate context, model-as-judge verdicts and their cache, Clean Code scoring, and report provenance. The metric format is language-neutral; PHP is the first producer and Python (profile `python-1`, syntax tier) the second. Per-language vocabulary, metric profiles and skipped rules follow @.archcore/code-quality/language-fact-producers.spec.md.
 
 Out of scope: Security, Maintainability, Reliability, and Performance keep their current evaluator flow until each gets its own metrics stage. Business-rule review keeps vector retrieval.
 
@@ -21,7 +21,7 @@ This document amends @.archcore/code-quality/codebase-quality-assessment.spec.md
 
 - PHP chunk metrics: @api/Python-Service/php/src/CodeParser/Models/ChunkCollector.php and @api/Python-Service/php/src/CodeParser/Models/CodeChunk.php.
 - Indexed payload and payload indexes: @api/Python-Service/app/index/llamaindex_layer.py.
-- Metrics stage, rubric, candidate selection, class cards: @api/Python-Service/app/code_quality/design_metrics.py and @api/Python-Service/app/code_quality/rubrics/clean-code-rubric-2.yml (rubric 1 kept for earlier reports).
+- Metrics stage, rubric, candidate selection, class cards: @api/Python-Service/app/code_quality/design_metrics.py and @api/Python-Service/app/code_quality/rubrics/clean-code-rubric-3.yml (rubrics 1 and 2 kept for earlier reports).
 - Model judge and verdict cache: @api/Python-Service/app/code_quality/design_judge.py.
 - Scoring integration and report persistence: @api/Python-Service/app/code_quality/service.py.
 - Report display and comparison equivalence: @web/src/components/CodeQualityView.vue.
@@ -30,7 +30,7 @@ This document amends @.archcore/code-quality/codebase-quality-assessment.spec.md
 
 - **Unit**: one indexed class, trait, or enum, together with its method chunks (methods are grouped by `parent_symbol`). Interfaces are units for ISP only.
 - **Metric schema `code-metrics-1`**: the per-chunk payload fields listed in rules 1–2 and their exact computation.
-- **Rubric**: a versioned file (`clean-code-rubric-2`) holding every threshold, penalty, principle mapping, candidate limit, and context limit. Code holds no thresholds.
+- **Rubric**: a versioned file (`clean-code-rubric-3`) holding every threshold, penalty, principle mapping, candidate limit, and context limit. Code holds no thresholds.
 - **Rule**: one rubric entry. A rule is `judge: none` (penalty applies when the threshold is exceeded) or `judge: model` (penalty applies only on a `violation` verdict).
 - **Candidate**: one (unit, rule) pair exceeding a `judge: model` rule's threshold and selected for judgment.
 - **Class card**: the bounded, deterministic context sent to the model for one candidate.

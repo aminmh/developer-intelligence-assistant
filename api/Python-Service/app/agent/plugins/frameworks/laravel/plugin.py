@@ -30,6 +30,7 @@ from agent.interfaces.validator import Validator
 from agent.plugins.validators import ArtisanValidator, PhpUnitValidator
 
 if TYPE_CHECKING:
+    from agent.core.facts import PhpFacts
     from agent.core.revision import RevisionContext
 
 _LARAVEL_REQUIRE = "laravel/framework"
@@ -124,6 +125,8 @@ class LaravelFrameworkPlugin(FrameworkPlugin):
         Capability.DOC_SOURCES,
         Capability.RUNTIME_INSPECTION,
         Capability.TEST_EXECUTION,
+        Capability.DESIGN_VOCABULARY,
+        Capability.REACHABILITY_MODEL,
     )
 
     def detect(self, project: Project) -> DetectionResult:
@@ -152,35 +155,48 @@ class LaravelFrameworkPlugin(FrameworkPlugin):
     def analyze(
         self, workspace: Workspace, *, runtime_routes: bool = True
     ) -> AnalysisResult:
-        """Structural Laravel analysis: routes (static DSL parse), models.
+        """Structural Laravel analysis from PHP facts: routes, models, schema, wiring, …
 
-        Runtime ``php artisan route:list`` (= Router::getRoutes()) is attempted
-        only when vendor/ is installed AND ``runtime_routes`` is True — uploaded
-        zips usually ship without it, so the static parser is the primary source
-        here, and offline callers (structure census) pass ``runtime_routes=False``
-        to keep the analysis subprocess-free.
+        Every PHP-derived slice reads the ``php-facts-4`` export of the Laravel
+        root (the app's own sandboxed PHP CLI, exported once per analysis); no
+        PHP is parsed here (spec: language-fact-producers, rule 1). When facts
+        are unavailable the slices are empty and a warning says why. Runtime
+        ``php artisan route:list`` (= Router::getRoutes()) replaces the facts
+        route table only when ``runtime_routes`` is True and the project is
+        runnable (vendor/ installed); offline callers (structure census) pass
+        ``runtime_routes=False``.
         """
+        from agent.core.facts import PHP_FACTS_SCHEMA, PhpFacts, facts_for_workspace
+        from agent.plugins.frameworks.laravel.behaviors import extract_behaviors
+        from agent.plugins.frameworks.laravel.config import parse_config_directory
+        from agent.plugins.frameworks.laravel.errors import extract_errors
+        from agent.plugins.frameworks.laravel.frontend import extract_frontend
+        from agent.plugins.frameworks.laravel.models import parse_models
+        from agent.plugins.frameworks.laravel.schema import collapse_migrations, parse_migrations
+        from agent.plugins.frameworks.laravel.wiring import extract_wiring
+
         scope = AnalysisScope(kind="routes", detail="Laravel route/module structure")
         findings: list[AnalysisFinding] = []
         data: dict = {}
 
         root = _laravel_root(workspace) or workspace.root
+        facts = facts_for_workspace(root, None)
+        if facts is None:
+            findings.append(
+                AnalysisFinding(
+                    message="PHP facts are unavailable for this project, so routes, models, schema, "
+                    "wiring, behaviors, errors, config and controllers could not be read.",
+                    kind="warning",
+                )
+            )
+            facts = PhpFacts({"schema": PHP_FACTS_SCHEMA, "files": []})
+
         routes_dir = root / "routes"
         route_files = sorted(routes_dir.glob("*.php")) if routes_dir.is_dir() else []
 
         route_table: list[dict] = []
         if route_files:
-            # PHP facts (real parser, group middleware and route-file loading) when a
-            # subprocess is allowed; the regex DSL parser stays the offline fallback.
-            route_table = (_facts_route_table(root) if runtime_routes else None) or []
-            if not route_table:
-                from agent.plugins.frameworks.laravel.routes import (
-                    parse_routes_directory,
-                )
-
-                route_table = parse_routes_directory(
-                    [(p.name, p.read_text(encoding="utf-8", errors="replace")) for p in route_files]
-                )
+            route_table = _facts_route_table(root, facts)
             findings.append(
                 AnalysisFinding(
                     message=f"{len(route_files)} route file(s): "
@@ -201,8 +217,8 @@ class LaravelFrameworkPlugin(FrameworkPlugin):
 
             # Runtime truth when the project is runnable AND the caller wants
             # it (vendor + artisan + php): ``php artisan route:list`` ==
-            # Router::getRoutes(). Static table is kept as fallback when
-            # execution is unavailable or disabled (runtime_routes=False).
+            # Router::getRoutes(). The facts table stays when execution is
+            # unavailable or disabled (runtime_routes=False).
             live_routes = _runtime_routes(root) if runtime_routes else None
             if live_routes is not None:
                 route_table = live_routes
@@ -219,22 +235,8 @@ class LaravelFrameworkPlugin(FrameworkPlugin):
 
         data["routes"] = route_table
 
-        models: list[dict] = []
-        models_dir = root / "app" / "Models"
-        if models_dir.is_dir():
-            from agent.plugins.frameworks.laravel.models import (
-                parse_models_directory,
-            )
-
-            models = parse_models_directory(
-                [
-                    (
-                        str(p.relative_to(root)),
-                        p.read_text(encoding="utf-8", errors="replace"),
-                    )
-                    for p in sorted(models_dir.rglob("*.php"))
-                ]
-            )
+        models = parse_models(facts)
+        if models or (root / "app" / "Models").is_dir():
             findings.append(
                 AnalysisFinding(message=f"{len(models)} Eloquent model(s)", kind="info")
             )
@@ -243,20 +245,8 @@ class LaravelFrameworkPlugin(FrameworkPlugin):
         # Canonical schema slice (flat merged table list) is what profile
         # consumers render — raw migration records never leave the plugin.
         schema: list[dict] = []
-        migrations: list[dict] = []
-        mig_dir = root / "database" / "migrations"
-        if mig_dir.is_dir():
-            from agent.plugins.frameworks.laravel.schema import (
-                collapse_migrations,
-                parse_migrations_directory,
-            )
-
-            migrations = parse_migrations_directory(
-                [
-                    (p.name, p.read_text(encoding="utf-8", errors="replace"))
-                    for p in sorted(mig_dir.glob("*.php"))
-                ]
-            )
+        if (root / "database" / "migrations").is_dir():
+            migrations = parse_migrations(facts)
             schema = collapse_migrations(migrations)
             findings.append(
                 AnalysisFinding(
@@ -268,89 +258,10 @@ class LaravelFrameworkPlugin(FrameworkPlugin):
             )
         data["schema"] = schema
 
-        controllers: list[dict] = []
-        ctrl_dir = root / "app" / "Http" / "Controllers"
-        if ctrl_dir.is_dir():
-            for c in sorted(ctrl_dir.rglob("*.php")):
-                src = c.read_text(encoding="utf-8", errors="replace")
-                cls = re.search(r"class\s+(\w+)", src)
-                methods = re.findall(
-                    r"public\s+function\s+(\w+)\s*\(", src
-                )
-                cls_name = cls.group(1) if cls else c.stem
-                # Laravel's abstract base Controller carries no routes; drop
-                # the boilerplate so inventories list real endpoints only.
-                if cls_name == "Controller" and not methods:
-                    continue
-                controllers.append(
-                    {
-                        "name": cls_name,
-                        "file": str(c.relative_to(root)),
-                        "methods": methods,
-                    }
-                )
-        data["controllers"] = controllers
+        data["controllers"] = _controllers(facts)
+        data["config"] = parse_config_directory(facts)
 
-        config: dict = {}
-        config_dir = root / "config"
-        if config_dir.is_dir():
-            from agent.plugins.frameworks.laravel.config import (
-                parse_config_directory,
-            )
-
-            config = parse_config_directory(
-                [
-                    (p.name, p.read_text(encoding="utf-8", errors="replace"))
-                    for p in sorted(config_dir.glob("*.php"))
-                ]
-            )
-        data["config"] = config
-
-        # Deeper knowledge layers (wiring/behaviors/frontend/errors/packages)
-        # scan the whole app/ tree once; each extractor owns its slice.
-        code_files: list[tuple[str, str]] = []
-        app_root = root / "app"
-        if app_root.is_dir():
-            for p in sorted(app_root.rglob("*.php")):
-                code_files.append(
-                    (str(p.relative_to(root)), p.read_text(encoding="utf-8", errors="replace"))
-                )
-        # frontend inventory needs the blade tree (app/ has no views)
-        scan_files = list(code_files)
-        for sub in ("resources", "bootstrap"):
-            base = root / sub
-            if base.is_dir():
-                for p in sorted(base.rglob("*")):
-                    if p.is_file() and p.suffix in {".php", ".blade.php"}:
-                        scan_files.append(
-                            (str(p.relative_to(root)), p.read_text(encoding="utf-8", errors="replace"))
-                        )
-        bootstrap_app_src = ""
-        bootstrap_providers_src = ""
-        if (root / "bootstrap" / "app.php").is_file():
-            bootstrap_app_src = (root / "bootstrap" / "app.php").read_text(
-                encoding="utf-8", errors="replace"
-            )
-        if (root / "bootstrap" / "providers.php").is_file():
-            bootstrap_providers_src = (root / "bootstrap" / "providers.php").read_text(
-                encoding="utf-8", errors="replace"
-            )
-
-        from agent.plugins.frameworks.laravel.wiring import extract_wiring
-
-        # Legacy (pre-L11) apps register providers in config/app.php — read the
-        # raw source only when bootstrap/providers.php does not exist.
-        legacy_config_src = ""
-        if not bootstrap_providers_src and (root / "config" / "app.php").is_file():
-            legacy_config_src = (root / "config" / "app.php").read_text(
-                encoding="utf-8", errors="replace"
-            )
-        wiring = extract_wiring(
-            code_files,
-            bootstrap_providers_src=bootstrap_providers_src,
-            bootstrap_app_src=bootstrap_app_src,
-            app_config_src=legacy_config_src,
-        )
+        wiring = extract_wiring(facts)
         data["wiring"] = wiring
         findings.append(
             AnalysisFinding(
@@ -364,14 +275,7 @@ class LaravelFrameworkPlugin(FrameworkPlugin):
             )
         )
 
-        console_src = ""
-        console_file = root / "routes" / "console.php"
-        if console_file.is_file():
-            console_src = console_file.read_text(encoding="utf-8", errors="replace")
-
-        from agent.plugins.frameworks.laravel.behaviors import extract_behaviors
-
-        behaviors = extract_behaviors(code_files, console_routes_src=console_src)
+        behaviors = extract_behaviors(facts)
         data["behaviors"] = behaviors
         findings.append(
             AnalysisFinding(
@@ -385,13 +289,14 @@ class LaravelFrameworkPlugin(FrameworkPlugin):
             )
         )
 
-        from agent.plugins.frameworks.laravel.frontend import extract_frontend
-
-        route_file_tuples = [
-            (p.name, p.read_text(encoding="utf-8", errors="replace"))
-            for p in route_files
-        ]
-        frontend = extract_frontend(scan_files, routes_files=route_file_tuples)
+        # Blade templates are listed by file name; their PHP references come from facts.
+        views_dir = root / "resources" / "views"
+        template_paths = (
+            [str(p.relative_to(root).as_posix()) for p in sorted(views_dir.rglob("*.blade.php")) if p.is_file()]
+            if views_dir.is_dir()
+            else []
+        )
+        frontend = extract_frontend(facts, template_paths)
         data["frontend"] = frontend
         if frontend["views"]:
             findings.append(
@@ -405,9 +310,7 @@ class LaravelFrameworkPlugin(FrameworkPlugin):
                 )
             )
 
-        from agent.plugins.frameworks.laravel.errors import extract_errors
-
-        errors = extract_errors(code_files, bootstrap_app_src=bootstrap_app_src)
+        errors = extract_errors(facts)
         data["errors"] = errors
         if errors["custom_exceptions"] or errors["throw_hotspots"]:
             findings.append(
@@ -489,6 +392,13 @@ class LaravelFrameworkPlugin(FrameworkPlugin):
         from agent.plugins.frameworks.laravel.authorization import provide_guards
         from agent.plugins.frameworks.laravel.routes_from_facts import provide_routes
 
+        # Language-neutral check data (@.archcore/code-quality/language-fact-producers.spec.md, rules 29, 32).
+        if capability in (Capability.DESIGN_VOCABULARY, Capability.REACHABILITY_MODEL):
+            from agent.plugins.frameworks.laravel import models_data
+
+            return (models_data.design_vocabulary() if capability == Capability.DESIGN_VOCABULARY
+                    else models_data.reachability_models())
+
         if capability == Capability.TAINT_MODEL:
             from pathlib import Path as _Path
 
@@ -543,16 +453,31 @@ class LaravelFrameworkPlugin(FrameworkPlugin):
         return []
 
 
-def _facts_route_table(laravel_root: Path) -> list[dict] | None:
-    """``route:list`` shaped rows from PHP facts; None when facts cannot be exported."""
-    from agent.core.facts import facts_for_workspace
+def _facts_route_table(laravel_root: Path, facts: "PhpFacts") -> list[dict]:
+    """``route:list`` shaped rows from PHP facts."""
     from agent.core.revision import RevisionContext
     from agent.plugins.frameworks.laravel.routes_from_facts import provide_routes, route_table
 
-    facts = facts_for_workspace(laravel_root)
-    if facts is None:
-        return None
-    return route_table(provide_routes(RevisionContext.from_directory(laravel_root), facts)) or None
+    return route_table(provide_routes(RevisionContext.from_directory(laravel_root), facts))
+
+
+_CONTROLLERS_DIR = "app/Http/Controllers/"
+
+
+def _controllers(facts: "PhpFacts") -> list[dict]:
+    """Classes under ``app/Http/Controllers`` and their public method names, from PHP facts."""
+    controllers: list[dict] = []
+    for cls, file in sorted(facts.classes(), key=lambda item: (str(item[1].get("path") or ""), item[0].get("line") or 0)):
+        path = str(file.get("path") or "")
+        if not path.startswith(_CONTROLLERS_DIR) or cls.get("kind") != "class" or cls.get("anonymous"):
+            continue
+        methods = [m["name"] for m in cls.get("methods") or [] if m.get("visibility", "public") == "public"]
+        # Laravel's abstract base Controller carries no routes; drop the
+        # boilerplate so inventories list real endpoints only.
+        if cls.get("name") == "Controller" and not methods:
+            continue
+        controllers.append({"name": cls.get("name"), "file": path, "methods": methods})
+    return controllers
 
 
 def _runtime_routes(laravel_root: Path) -> list[dict] | None:
