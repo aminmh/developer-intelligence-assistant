@@ -177,7 +177,9 @@ def language_records(archive_data: bytes, files: list[str], languages: Any, arch
     present = set(languages or ())
     with archive_context(archive_data, files, archive_sha256) as context:
         for plugin in registry.languages.values():
-            if plugin.name not in present:
+            # A plugin may read several inventoried languages (typescript: javascript, typescript, vue).
+            read = {plugin.name, *(spec.language for spec in (getattr(plugin, "producers", lambda: [])() or []))}
+            if not read & present:
                 continue
             for capability in wanted:
                 if capability not in tuple(getattr(plugin, "capabilities", ()) or ()):

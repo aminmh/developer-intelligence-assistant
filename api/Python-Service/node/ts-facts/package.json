@@ -1,0 +1,17 @@
+{
+  "name": "ts-facts",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Developer Assistant producer: JS/TS/Vue chunks, code-metrics-1 (profile typescript-1) and call facts from the TypeScript compiler API.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "bin": { "ts-facts": "src/cli.mjs" },
+  "engines": { "node": ">=24.22.1" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@vue/compiler-sfc": "3.5.46",
+    "typescript": "6.0.3"
+  }
+}

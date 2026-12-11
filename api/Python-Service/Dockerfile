@@ -114,6 +114,35 @@ RUN set -eu; \
     rm -rf /tmp/betterleaks /tmp/betterleaks.tgz; \
     betterleaks version
 
+# Node and the ts-facts producer (JS/TS/Vue chunks, metrics and call facts; spec
+# @.archcore/code-quality/language-fact-producers.spec.md, rules 13, 16 and 22). The same pinned,
+# checksum-verified Node as the analyzer worker, so ts-facts output is identical in both places.
+# Dependencies come only from the package's lock file, with install scripts disabled.
+ARG NODE_VERSION=24.22.1
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    set -eu; \
+    apt-get update && apt-get install -y --no-install-recommends xz-utils; \
+    case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
+      amd64) node_arch=x64; node_sha=6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6 ;; \
+      arm64) node_arch=arm64; node_sha=dbabf7a1cbf947e6059ffad2c27b80041db97dea1e553b62afdee7f13fca336e ;; \
+      *) echo "unsupported architecture for node" >&2; exit 1 ;; \
+    esac; \
+    curl --fail --location --retry 5 --retry-all-errors --output /tmp/node.tar.xz \
+      "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${node_arch}.tar.xz"; \
+    echo "${node_sha}  /tmp/node.tar.xz" | sha256sum --check; \
+    mkdir -p /opt/node; \
+    tar -xJf /tmp/node.tar.xz --strip-components=1 -C /opt/node; \
+    ln -s /opt/node/bin/node /usr/local/bin/node; \
+    rm /tmp/node.tar.xz; \
+    node --version
+COPY node/ts-facts/package.json node/ts-facts/package-lock.json /opt/ts-facts/
+RUN --mount=type=cache,target=/root/.npm cd /opt/ts-facts \
+    && /opt/node/bin/npm ci --ignore-scripts --omit=dev --no-audit --no-fund
+COPY node/ts-facts/src/ /opt/ts-facts/src/
+ENV TS_FACTS_ROOT=/opt/ts-facts \
+    NODE_VERSION=${NODE_VERSION}
+
 COPY . .
 
 EXPOSE 9002

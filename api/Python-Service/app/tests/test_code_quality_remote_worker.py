@@ -142,3 +142,62 @@ def test_worker_rejects_uuid_revision_id_instead_of_app_revision_format(monkeypa
     payload["files"] = ["src/app.py", "vendor/hidden.py"]
     with pytest.raises(worker.HTTPException):
         worker._validate_job(payload)
+
+
+def _ts_worker(monkeypatch, advertised_version):
+    """A fake worker that advertises ts-facts at ``advertised_version`` and answers jobs with one site."""
+    from infra import ts_facts
+
+    monkeypatch.setattr(ts_facts, "installed", lambda: True)
+    sent = {}
+
+    def request(target, method, path, payload=None, timeout=None):
+        if method == "GET":
+            return {"schema_version": 1, "analyzers": {}, "producers": {
+                "ts-facts": {"version": advertised_version, "status": "ready", "languages": ["typescript"]}}}
+        sent.update(payload)
+        return {"schema_version": 1, "job_id": payload["job_id"], "revision_id": payload["revision_id"],
+                "commit_sha": payload["commit_sha"], "bundle_sha256": payload["bundle_sha256"],
+                "analyzers": {"ts-facts": {"name": "ts-facts", "version": "ts-facts-1", "status": "complete",
+                                           "findings": [], "facts": {"schema": "ts-facts-facts-1", "files": [
+                                               {"path": "src/a.ts", "inputs": [], "calls": [
+                                                   {"kind": "function", "name": "eval", "line": 2,
+                                                    "scope": "m\\f"}]}]}}}}
+
+    monkeypatch.setattr(remote_worker, "_request", request)
+    return sent
+
+
+def _run_ts(archive):
+    return remote_worker.run_worker({"source_transfer_consent": True}, {"sonarqube": {"enabled": False}}, archive,
+                                    ["src/a.ts"], {"typescript": 1}, "rev_" + "d" * 32, None, None)
+
+
+def test_ts_facts_runs_on_the_worker_at_the_api_version_with_the_tsconfig(monkeypatch):
+    sent = _ts_worker(monkeypatch, "ts-facts-1")
+    archive = _archive({"src/a.ts": "export function f() {\n  eval('1');\n}\n", "tsconfig.json": "{}",
+                        "node_modules/x/tsconfig.json": "{}"})
+    result = _run_ts(archive)
+    assert sent["analyzers"] == ["ts-facts"]
+    # tsconfig travels with the job (rule 12), so both locations read the same input; node_modules never does.
+    assert sent["files"] == ["src/a.ts", "tsconfig.json"]
+    facts = result["ts-facts"]["facts"]
+    assert facts["files"][0]["calls"][0]["name"] == "eval"
+
+
+def test_ts_facts_stays_in_the_api_when_the_worker_version_differs(monkeypatch):
+    sent = _ts_worker(monkeypatch, "ts-facts-0")
+    result = _run_ts(_archive({"src/a.ts": "export function f() {}\n"}))
+    assert sent == {}
+    assert result["ts-facts"]["status"] == "disabled"
+
+
+def test_worker_ts_facts_must_stay_inside_the_sent_files():
+    value = {"name": "ts-facts", "version": "ts-facts-1", "status": "complete", "findings": [],
+             "facts": {"schema": "ts-facts-facts-1", "files": [
+                 {"path": "src/a.ts", "inputs": [], "calls": [{"kind": "function", "name": "eval", "line": 9}]}]}}
+    with pytest.raises(remote_worker.RemoteWorkerError, match="outside its file"):
+        remote_worker._validate_ts_facts(value, {"src/a.ts"}, {"src/a.ts": 3})
+    value["facts"]["files"][0]["path"] = "elsewhere.ts"
+    with pytest.raises(remote_worker.RemoteWorkerError, match="outside the sent revision"):
+        remote_worker._validate_ts_facts(value, {"src/a.ts"}, {"src/a.ts": 3})

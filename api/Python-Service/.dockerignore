@@ -6,6 +6,8 @@ php/vendor/
 php/lsp/vendor/
 # Psalm (taint analysis) vendor is installed inside the image at /opt/psalm.
 php/psalm/vendor/
+# ts-facts dependencies are installed inside the image at /opt/ts-facts from the lock file.
+node/ts-facts/node_modules/
 
 app/__pycache__/
 *.pyc
