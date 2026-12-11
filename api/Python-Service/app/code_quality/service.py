@@ -1166,12 +1166,19 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     except Exception as exc:  # noqa: BLE001 — a failing analyzer is reported, never fatal
         analyzer_failures.append({"name": "frontend-checks", "reason": f"Front-end checks failed ({type(exc).__name__})."})
     if frontend_result:
+        eslint_status = frontend_result.get("eslint") or {}
         findings = (findings + [
             _finding(row["file"], row["line"], row["rule"], row["area"], row["message"])
-            | {"severity": row["severity"], "kind": "finding", "tool": "frontend-checks",
-               "tool_version": frontend_result["version"]}
+            | {"severity": row["severity"], "kind": "finding", "tool": row.get("tool") or "frontend-checks",
+               "tool_version": (eslint_status.get("eslint") if row.get("tool") == "eslint" else None)
+               or frontend_result["version"]}
             for row in frontend_result["findings"] if row["area"] in CATEGORIES
         ])[:MAX_FINDINGS]
+        if frontend_result.get("unavailable_rules"):
+            # Failure rule 6: rules that moved to ESLint are unavailable, not clean, when it cannot run.
+            analyzer_failures.append({"name": "frontend-eslint", "reason": (
+                f"{eslint_status.get('reason') or 'ESLint did not run.'} Not measured: "
+                + ", ".join(frontend_result["unavailable_rules"]) + ".")[:240]})
     # Framework-neutral checks over records that framework plugins provide
     # (decision: framework-knowledge-lives-in-plugins-over-language-facts).
     framework_coverage: dict[str, Any] = {"checks": [], "capabilities": []}

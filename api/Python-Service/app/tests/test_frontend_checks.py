@@ -1,4 +1,8 @@
-"""Front-end static checks (front-end assistance plan, Phase 6)."""
+"""Front-end static checks (front-end assistance plan, Phase 6): the in-house rules.
+
+The rules that moved to ESLint are tested in test_frontend_eslint.py; here ESLint is switched off
+(``no_eslint``) so these tests read only the in-house rules.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +14,13 @@ import pytest
 pytest.importorskip("tree_sitter_language_pack")
 
 from code_quality.frontend_checks import check_file, check_sources, run_on_archive, run_on_directory, template_elements
+
+
+@pytest.fixture
+def no_eslint(monkeypatch):
+    from infra import ts_facts
+
+    monkeypatch.setattr(ts_facts, "installed", lambda: False)
 
 
 def rules(path: str, source: str) -> list[tuple[str, int]]:
@@ -51,10 +62,10 @@ window.addEventListener('resize', onResize);
 
 
 def test_vue_template_and_script_rules_report_the_right_lines():
+    # Missing alt text, click handlers, positive tabindex, missing keys and v-html run in ESLint.
     assert rules("src/Page.vue", VUE) == sorted([
-        ("a11y-img-alt", 3), ("a11y-click-on-noninteractive", 6), ("a11y-control-no-name", 8),
-        ("a11y-input-no-label", 11), ("a11y-link-no-href", 15), ("frontend-list-without-key", 17),
-        ("frontend-index-as-key", 18), ("a11y-positive-tabindex", 19), ("frontend-raw-html", 20),
+        ("a11y-control-no-name", 8), ("a11y-input-no-label", 11), ("a11y-link-no-href", 15),
+        ("frontend-index-as-key", 18),
         ("frontend-token-in-web-storage", 27), ("frontend-timer-not-cleared", 29), ("frontend-listener-not-removed", 30),
     ])
 
@@ -90,10 +101,8 @@ def test_jsx_rules_use_the_syntax_tree():
   );
 }
 """
-    assert rules("src/Card.tsx", source) == sorted([
-        ("a11y-img-alt", 4), ("a11y-click-on-noninteractive", 7), ("a11y-control-no-name", 8),
-        ("frontend-index-as-key", 11), ("frontend-raw-html", 12), ("a11y-input-no-label", 13),
-    ])
+    # Alt text, click handlers, index keys and dangerouslySetInnerHTML run in ESLint.
+    assert rules("src/Card.tsx", source) == sorted([("a11y-control-no-name", 8), ("a11y-input-no-label", 13)])
 
 
 def test_angular_templates_external_and_inline():
@@ -106,8 +115,7 @@ def test_angular_templates_external_and_inline():
 <a routerLink="/home">Home</a>
 <input [(ngModel)]="q" aria-label="Search">
 """
-    assert rules("src/app/list.component.html", html) == sorted([
-        ("frontend-ngfor-without-trackby", 2), ("a11y-click-on-noninteractive", 5), ("frontend-raw-html", 6)])
+    assert rules("src/app/list.component.html", html) == [("frontend-raw-html", 6)]
     component = """import { Component } from '@angular/core';
 @Component({
   selector: 'app-x',
@@ -121,8 +129,7 @@ export class XComponent {
   run(code: string) { return new Function(code)(); }
 }
 """
-    assert rules("src/app/x.component.ts", component) == sorted([
-        ("a11y-img-alt", 5), ("frontend-raw-html", 10), ("frontend-eval", 11)])
+    assert rules("src/app/x.component.ts", component) == [("frontend-raw-html", 10)]
 
 
 def test_large_components_and_scanner_details():
@@ -135,51 +142,54 @@ def test_large_components_and_scanner_details():
     assert elements[1].inside == ("a",)
 
 
-def test_directories_and_archives_skip_tests_vendor_and_plain_html(tmp_path):
+def test_directories_and_archives_skip_tests_vendor_and_plain_html(tmp_path, no_eslint):
     files = {
-        "src/A.vue": "<template><img src='a.png'></template>\n",
-        "src/A.spec.ts": "eval('x');\n",
-        "node_modules/x/B.vue": "<template><img src='a.png'></template>\n",
-        "public/index.html": "<img src='a.png'>\n",
-        "src/api.ts": "export const run = (c: string) => eval(c);\n",
+        "src/A.vue": "<template><a @click='go'>Go</a></template>\n",
+        "src/A.spec.ts": "localStorage.setItem('token', t);\n",
+        "node_modules/x/B.vue": "<template><a @click='go'>Go</a></template>\n",
+        "public/index.html": "<span [innerHTML]='x'></span>\n",
+        "src/api.ts": "export const keep = (t: string) => localStorage.setItem('token', t);\n",
     }
     for name, content in files.items():
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
     result = run_on_directory(tmp_path)
-    assert [(f["file"], f["rule"]) for f in result["findings"]] == [("src/A.vue", "a11y-img-alt"), ("src/api.ts", "frontend-eval")]
+    assert [(f["file"], f["rule"]) for f in result["findings"]] == [("src/A.vue", "a11y-link-no-href"),
+                                                                     ("src/api.ts", "frontend-token-in-web-storage")]
     assert result["files_checked"] == 2 and result["by_area"]["accessibility"] == 1 and result["by_area"]["security"] == 1
+    # Without Node the ESLint rules are unavailable, not clean (failure rule 6).
+    assert result["eslint"]["status"] == "unavailable" and "a11y-img-alt" in result["unavailable_rules"]
 
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
         for name, content in files.items():
             archive.writestr(name, content)
     archived = run_on_archive(buffer.getvalue(), ["src/A.vue", "src/api.ts", "src/A.spec.ts"])
-    assert [f["rule"] for f in archived["findings"]] == ["a11y-img-alt", "frontend-eval"]
+    assert [f["rule"] for f in archived["findings"]] == ["a11y-link-no-href", "frontend-token-in-web-storage"]
     assert run_on_archive(buffer.getvalue(), ["src/api.ts"]) is None      # no component source: not a front-end project
 
 
-def test_frequent_rules_are_capped():
-    many = "<template>" + "<img src='a.png'>\n" * 200 + "</template>\n"
+def test_frequent_rules_are_capped(no_eslint):
+    many = "<template>" + "<a @click='go'>Go</a>\n" * 200 + "</template>\n"
     result = check_sources([("A.vue", many.encode())])
-    assert len(result["findings"]) == 150 and result["rule_counts"]["a11y-img-alt"] == 200 and result["notes"]
+    assert len(result["findings"]) == 150 and result["rule_counts"]["a11y-link-no-href"] == 200 and result["notes"]
 
 
-def test_revision_checks_are_cached_by_archive(tmp_path):
+def test_revision_checks_are_cached_by_archive(tmp_path, no_eslint):
     from types import SimpleNamespace
 
     from projects.frontend.service import UiMapUnavailable, checks_for_revision
 
     root = tmp_path / "source"
     (root / "src").mkdir(parents=True)
-    (root / "src/A.vue").write_text("<template><img src='a.png'></template>\n")
+    (root / "src/A.vue").write_text("<template><a @click='go'>Go</a></template>\n")
     revision = {"revision_id": "rev_" + "a" * 32, "state": "ready", "source_archive_sha256": "c" * 64}
     registry = SimpleNamespace(latest_ready=lambda _project: revision, get_by_revision_id=lambda _project, _id: revision)
     options = {"registry": registry, "source_resolver": lambda _context: SimpleNamespace(path=root, archive_sha256="c" * 64),
                "cache_dir": tmp_path}
     first = checks_for_revision("web", **options)
-    assert first["revision_id"] == revision["revision_id"] and [f["rule"] for f in first["findings"]] == ["a11y-img-alt"]
+    assert first["revision_id"] == revision["revision_id"] and [f["rule"] for f in first["findings"]] == ["a11y-link-no-href"]
     (root / "src/A.vue").unlink()
     assert checks_for_revision("web", **options)["findings"] == first["findings"]
     empty = SimpleNamespace(latest_ready=lambda _project: None, get_by_revision_id=lambda _project, _id: None)
@@ -228,7 +238,7 @@ export default {
     assert finding["area"] == "maintainability" and finding["severity"] == "WARNING" and "beforeUnmount" in finding["message"]
 
 
-def test_deprecations_follow_the_declared_version(tmp_path):
+def test_deprecations_follow_the_declared_version(tmp_path, no_eslint):
     """A deprecation is reported only when the project's version of the framework is at least the one that deprecated
     it: the lockfile's installed version first, else the lowest version the package.json range allows."""
     import json
