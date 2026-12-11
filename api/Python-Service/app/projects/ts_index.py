@@ -10,6 +10,9 @@ Each run returns chunks in the shape the JS/TS producer uses (Qdrant + the
 (the ``Symbol`` graph behind ``code_symbol_lookup``). Every edge it emits
 carries origin ``tree-sitter``.
 
+Go chunks also carry ``code-metrics-1`` under profile ``go-1`` and the run returns Go call facts
+(``facts``, schema ``go-facts-1``) for the reachability models; see @api/Python-Service/app/projects/go_facts.py.
+
 Symbol identities must be plain identifiers (``telemetry/symbols.py``), so a
 name such as Ruby's ``valid?`` is reported as unsupported rather than indexed,
 and duplicate identities (overloads) are merged instead of failing the index.
@@ -369,7 +372,28 @@ def _calls_of(lang: str, spec: _Lang, d: _Def, project: _Project) -> tuple[list[
 
 # --- output ------------------------------------------------------------------------------------------------
 
-def _chunk(lang: str, d: _Def, calls: list[dict[str, Any]], unresolved: int) -> dict[str, Any]:
+def _go_fields(d: _Def, calls: list[dict[str, Any]], info: Any) -> dict[str, Any]:
+    """Design-unit fields and ``code-metrics-1`` (profile ``go-1``) of one Go definition."""
+    from projects import go_facts
+
+    node = d.node
+    code = _text(node, d.source)
+    base = {"file_path": d.file, "content_hash": go_facts.content_hash(code),
+            "imports": sorted(set(info.imports.values()))}
+    if d.kind == "method":
+        targets = [f"{c['to_fqn']}::{c['to_member']}" for c in calls if c["to_member"]]
+        return {**base, "node_type": "method", "fq_symbol_name": d.fqn, "parent_symbol": d.owner,
+                "method_name": d.name, "visibility": "public" if d.name[:1].isupper() else "private",
+                "called_symbols": targets[:_MAX_CALLS],
+                **go_facts.callable_metrics(node, d.source, info, d.namespace, d.owner)}
+    if d.kind == "function":
+        return {**base, "node_type": "function", "fq_symbol_name": d.fqn,
+                **go_facts.callable_metrics(node, d.source, info, d.namespace, None)}
+    return {**base, "node_type": go_facts.node_type(node), "fq_symbol_name": d.fqn,
+            **go_facts.class_metrics(node, info, d.fqn)}
+
+
+def _chunk(lang: str, d: _Def, calls: list[dict[str, Any]], unresolved: int, extra: dict[str, Any] | None = None) -> dict[str, Any]:
     node, source = d.node, d.source
     doc = _doc(node, source)
     params = _field(node, "parameters")
@@ -397,6 +421,7 @@ def _chunk(lang: str, d: _Def, calls: list[dict[str, Any]], unresolved: int) -> 
         "has_docblock": bool(doc),
         "docblock": doc,
         "code": _text(node, source)[:_MAX_CODE_CHARS],
+        **(extra or {}),
     }
 
 
@@ -464,6 +489,8 @@ def produce_chunks(workspace_path: str | Path, language: str) -> dict[str, Any]:
     malformed: list[str] = []
     defs: list[_Def] = []
     project = _Project()
+    go_infos: dict[str, Any] = {}            # Go: file -> imports, with struct fields shared per project
+    go_fields: dict[str, dict[str, str]] = {}
     files_seen = skipped_large = 0
     parser = get_parser(spec.grammar)
     skip = _skip_dirs()
@@ -491,6 +518,14 @@ def produce_chunks(workspace_path: str | Path, language: str) -> dict[str, Any]:
                 walker.walk(tree.root_node, namespace, None)
                 if language == "go" and (package := _go_package(tree.root_node, source)):
                     project.packages.setdefault(package, set()).add(namespace)
+                if language == "go":
+                    from projects import go_facts
+
+                    info = go_facts.FileInfo(imports=go_facts.imports_of(tree.root_node, source), fields=go_fields)
+                    go_infos[relative] = info
+                    for d in walker.defs:
+                        if d.kind != "method" and d.kind != "function":
+                            go_fields[d.fqn] = go_facts.struct_fields(d.node, source, info.imports, namespace)
                 if language == "rust":
                     project.packages.setdefault(namespace.rsplit("\\", 1)[-1], set()).add(namespace)
                 defs.extend(walker.defs)
@@ -510,9 +545,22 @@ def produce_chunks(workspace_path: str | Path, language: str) -> dict[str, Any]:
     definitions: list[dict[str, Any]] = []
     references: list[dict[str, Any]] = []
     seen_defs: set[tuple[str, str]] = set()
+    go_sites: dict[str, dict[str, list[dict[str, Any]]]] = {}
     for d in defs:
         calls, unresolved = _calls_of(language, spec, d, project) if d.kind in {"method", "function"} else ([], 0)
-        chunks.append(_chunk(language, d, calls, unresolved))
+        extra = None
+        if language == "go" and d.file in go_infos:
+            from projects import go_facts
+
+            extra = _go_fields(d, calls, go_infos[d.file])
+            if d.kind in {"method", "function"}:
+                found = go_sites.setdefault(d.file, {"calls": [], "inputs": []})
+                site_calls, site_inputs = go_facts.sites(d.node, d.source, go_infos[d.file], d.namespace, d.owner,
+                                                         d.fqn, d.file)
+                room = go_facts.MAX_SITES_PER_FILE - len(found["calls"]) - len(found["inputs"])
+                found["calls"].extend(site_calls[:max(0, room)])
+                found["inputs"].extend(site_inputs[:max(0, room - len(site_calls))])
+        chunks.append(_chunk(language, d, calls, unresolved, extra))
         if (d.kind, d.fqn) in seen_defs:
             continue
         seen_defs.add((d.kind, d.fqn))
@@ -532,4 +580,7 @@ def produce_chunks(workspace_path: str | Path, language: str) -> dict[str, Any]:
         "coverage": "complete" if complete else "partial",
         "files_skipped_for_size": skipped_large,
         "symbol_index": {"definitions": definitions, "references": references},
+        **({"facts": {"schema": "go-facts-1", "language": "go",
+                      "files": [{"path": path, **found} for path, found in sorted(go_sites.items())]}}
+           if language == "go" else {}),
     }

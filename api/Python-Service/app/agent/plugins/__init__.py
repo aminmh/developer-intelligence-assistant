@@ -13,6 +13,7 @@ from agent.plugins.frameworks.frontend import AngularFrameworkPlugin, ReactFrame
 from agent.plugins.frameworks.laravel import LaravelFrameworkPlugin
 from agent.plugins.frameworks.symfony import SymfonyFrameworkPlugin
 from agent.plugins.languages.php import PhpLanguagePlugin
+from agent.plugins.languages.go import GoLanguagePlugin
 from agent.plugins.languages.python import PythonLanguagePlugin
 from agent.plugins.languages.tree_sitter import tree_sitter_plugins
 from agent.plugins.languages.typescript import TypeScriptLanguagePlugin
@@ -28,6 +29,7 @@ def register_builtins(registry: PluginRegistry, container: Container | None = No
     # Languages read by their registered producers (@.archcore/code-quality/language-fact-producers.spec.md).
     registry.register_language(PythonLanguagePlugin())
     registry.register_language(TypeScriptLanguagePlugin())
+    registry.register_language(GoLanguagePlugin())
     for tree_sitter_plugin in tree_sitter_plugins():
         registry.register_language(tree_sitter_plugin)
     registry.register_framework(LaravelFrameworkPlugin())
