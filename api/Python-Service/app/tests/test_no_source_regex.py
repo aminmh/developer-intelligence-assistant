@@ -54,7 +54,7 @@ ALLOWED: dict[str, tuple[str, str]] = {
     "code_quality/service.py": ("validation", "model output fences"),
     "code_quality/taint_analysis.py": ("validation", "taint stub file names"),
     # -- retiring: still regex over source text ------------------------------------------------
-    "code_quality/frontend_checks.py": ("retiring", "tasks 27-29: ESLint"),
+    "code_quality/frontend_checks.py": ("retiring", "task 29: in-house rules with no bundled ESLint equivalent yet"),
 }
 
 
