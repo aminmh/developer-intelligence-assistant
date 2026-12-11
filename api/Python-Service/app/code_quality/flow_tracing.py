@@ -366,13 +366,13 @@ def build_call_traces(
 
     status = "partial" if truncated or unresolved_count or limit_reasons or model_gaps else "complete"
     reason = (
-        "Call reachability is shown; variable-level data flow is not proven. "
+        ("Call reachability is shown; variable-level data flow is not proven. "
         + ("The symbol graph had no call edges for this revision, so the chunks' own calls were used. "
            if not use_graph else "")
         + ("Some graph edges are unresolved or outside the indexed business-source scope. "
            if truncated or unresolved_count or limit_reasons else "")
         + "".join(f"No {gap['missing']} model for {gap['flow_type']} in {gap['language']}; that flow is unavailable "
-                  f"for {gap['language']}. " for gap in model_gaps)
+                  f"for {gap['language']}. " for gap in model_gaps)).rstrip()
         if status == "partial" else
         "Call reachability is complete only for the sources and sinks the language and framework plugins model, in "
         "the indexed business-source scope; variable-level data flow is not proven."
