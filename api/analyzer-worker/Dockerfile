@@ -156,6 +156,10 @@ COPY Python-Service/app/code_quality/external_analyzers.py /app/code_quality/ext
 COPY Python-Service/app/code_quality/scip_index.py /app/code_quality/scip_index.py
 COPY Python-Service/app/code_quality/taint_analysis.py /app/code_quality/taint_analysis.py
 COPY Python-Service/app/code_quality/history_secrets.py /app/code_quality/history_secrets.py
+COPY Python-Service/app/code_quality/categories.py /app/code_quality/categories.py
+COPY Python-Service/app/code_quality/false_positives.py /app/code_quality/false_positives.py
+COPY Python-Service/app/infra/__init__.py /app/infra/__init__.py
+COPY Python-Service/app/infra/bug_reporting.py /app/infra/bug_reporting.py
 COPY Python-Service/app/infra/settings.py /app/infra/settings.py
 COPY Python-Service/app/infra/php_cli.py /app/infra/php_cli.py
 COPY Python-Service/app/infra/ts_facts.py /app/infra/ts_facts.py
