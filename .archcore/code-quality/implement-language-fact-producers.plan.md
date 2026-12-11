@@ -67,12 +67,19 @@ The indexer calls every registered chunk producer whose language has inventoried
 ### Phase 2 — PHP onto facts only
 
 11. Extend the facts export with call sites (callee name, receiver kind or type, static class, literal arguments), property types and the facts the Laravel `models`, `schema`, `wiring`, `behaviors` and `errors` modules need; bump to `php-facts-4`. — @api/Python-Service/php/src/Inspection/FactsExporter.php, @api/Python-Service/app/infra/php_cli.py
+   - [x] proof: pytest app/tests/test_php_cli.py app/tests/test_framework_capabilities.py @ 4462e55. The exporter landed in 68337b1; the Python readers (`PhpFacts.sites()`) followed in 4462e55. php-facts-4 keeps every call with `receiver_type`, exports anonymous classes as `class@anonymous:<line>`, and adds `throws`, `catches`, `inputs`, `{"new": FQN}` argument values and method `statements`.
 12. Move Laravel structural analysis onto `routes_from_facts` and delete the regex route parser. — @api/Python-Service/app/agent/plugins/frameworks/laravel/plugin.py, @api/Python-Service/app/agent/plugins/frameworks/laravel/routes.py
+   - [x] proof: pytest app/tests/test_laravel_routes.py app/tests/test_laravel_route_authorization.py @ 4462e55. `routes.py` is deleted; `backend_routes.py` and the structure profile read facts too.
 13. Move Laravel `models.py`, `schema.py`, `wiring.py`, `behaviors.py` and `errors.py` onto `php-facts-4`. `config.py` stays if it reads only configuration files as data. — @api/Python-Service/app/agent/plugins/frameworks/laravel/
+   - [x] proof: pytest app/tests/test_laravel_knowledge_layers.py app/tests/test_laravel_schema_d9.py app/tests/test_laravel_config_d10.py app/tests/test_laravel_schema_visualization.py app/tests/test_no_source_regex.py @ 4462e55. `config.py`, the controllers scan, the PHP parts of `frontend.py`, Pest discovery and the Symfony annotation arguments moved onto facts as well. On `laravel_valid` the regex parser had returned empty fillable/guarded/casts, a `use` line as a trait, and double-prefixed provider paths; those were false results.
 14. Move rubric vocabulary into `design_vocabulary` records: PHP built-ins (`pdo`, `mysqli`, `redis`, unsupported-operation exceptions) and common packages (`aws\`, `guzzlehttp\`, `stripe\`, `predis\`) in the PHP plugin; `illuminate\database\` in Laravel; `doctrine\dbal\` and `symfony\component\httpclient\` in Symfony. Publish metric profile `php-1` and rubric `clean-code-rubric-3`. — @api/Python-Service/app/code_quality/design_metrics.py, @api/Python-Service/app/code_quality/rubrics/
+   - [x] proof: pytest app/tests/test_design_metrics.py @ 4462e55. The PHP plugin also supplies `app\infrastructure\` and `app\infra\`; Symfony also supplies `symfony\contracts\httpclient\`. Rubric 2 still loads so old reports can be read.
 15. Replace `_SOURCE` and `_SINK` with `reachability_model` records: superglobals, `php://input` and dangerous built-ins in the PHP plugin; request readers and raw-SQL sinks in the Laravel and Symfony plugins. Make the tracer language-neutral (`call-reachability-4`). — @api/Python-Service/app/code_quality/flow_tracing.py, @api/Python-Service/app/agent/plugins/languages/php/, @api/Python-Service/app/agent/plugins/frameworks/laravel/, @api/Python-Service/app/agent/plugins/frameworks/symfony/
+   - [x] proof: pytest app/tests/test_code_quality_flow_tracing.py @ 4462e55. A flow type with no model is reported unavailable. Laravel request readers match by declared type or by the receivers `$request`, `$req` and `$this->request`; untyped readers under other names are no longer sources.
 16. Move `declare(strict_types=1)` coverage into the PHP language plugin as a language check emitting the same finding. — @api/Python-Service/app/code_quality/php_strict_types.py, @api/Python-Service/app/agent/plugins/languages/php/plugin.py
+   - [x] proof: pytest app/tests/test_php_strict_types.py @ 4462e55. The check now lives at `agent/plugins/languages/php/strict_types.py` and runs through `PhpLanguagePlugin.language_checks`.
 17. Acceptance for this phase: on pizza-builder and skiplanner, route tables, route authorization summaries, design metric scores and trace counts match the pre-change reports, or each difference is explained as a fixed false result.
+   - [ ] pizza-builder @ 1670d9e, checked on 078ef50: 96 route-method pairs; route authorization 72 protected, 2 public, 22 unprotected (matches the baseline); 14 models, 20 tables, 19 controllers; 6,054 call sites, of which the reachability models match 46 sources and 6 sinks. Still open: comparing the design score and trace counts against a pre-change report, and skiplanner `09c17755` (its source is not available locally).
 
 ### Phase 3 — `ts-facts` Node producer
 
@@ -87,7 +94,9 @@ The indexer calls every registered chunk producer whose language has inventoried
 ### Phase 4 — Python metrics
 
 25. Emit `code-metrics-1` with profile `python-1` (syntax tier) from the `ast` producer. `concrete_dependencies` and `unsupported_overrides` stay unsupplied unless SCIP edges resolve them. — @api/Python-Service/app/projects/lang_index.py
+   - [x] proof: pytest app/tests/test_python_metrics.py @ 078ef50. Metrics live in `projects/python_metrics.py`; `dip-concrete-dependencies` and `lsp-unsupported-override` are reported unavailable for Python (missing `resolved_types`).
 26. Add the `python` language plugin with its producer, vocabulary and toolchain records (pip, Poetry, uv, pytest, Ruff). — `api/Python-Service/app/agent/plugins/languages/python/` (new)
+   - [x] proof: pytest app/tests/test_python_metrics.py::test_python_units_score_with_plugin_vocabulary_and_skip_unsupplied_rules @ 078ef50. Toolchain records are published but not consumed yet (task 31).
 
 ### Phase 5 — Frontend rules in ESLint
 
