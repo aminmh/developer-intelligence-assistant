@@ -115,6 +115,56 @@ def _default_source_for(project_id: str) -> tuple[dict[str, Any], Path]:
     return revision, Path(source.path)
 
 
+# ── the back end's gateway ───────────────────────────────────────────────────
+
+_COMPOSE_FILES = ("docker-compose*.yml", "docker-compose*.yaml", "compose*.yml", "compose*.yaml")
+_TRAEFIK_RULE = re.compile(r"traefik\.http\.routers\.([\w-]+)\.rule")
+_API_PREFIX = re.compile(r"PathPrefix\(`(/api[^`]*)`\)")
+_RULE_HOST = re.compile(r"\bHost\(`([A-Za-z0-9][A-Za-z0-9.-]*)`\)")
+
+
+def _top_level_files(tree: _Tree, patterns: tuple[str, ...]) -> list[str]:
+    names: set[str] = set()
+    for pattern in patterns:
+        names.update(path.name for path in tree.root.glob(pattern) if path.is_file())
+    return sorted(names)
+
+
+def _gateway_changes(tree: _Tree, out: dict[str, Any]) -> None:
+    """Route ``/_indexer`` through the back end's gateway as it already routes ``/api`` (spec
+    live-screens-setup-adapts, clauses 3-4): Traefik rules in compose files are edited, nginx and Caddy get a manual
+    step naming the file, and a concrete Traefik host becomes the dev-server proxy default."""
+    routing: dict[str, Any] = out.setdefault("routing", {"target": None, "files": []})
+    for name in _top_level_files(tree, _COMPOSE_FILES):
+        text = tree.read(name) or ""
+        lines = text.splitlines(keepends=True)
+        changed = False
+        for index, line in enumerate(lines):
+            rule = _TRAEFIK_RULE.search(line)
+            if rule is None:
+                continue
+            host = _RULE_HOST.search(line)
+            if host and routing["target"] is None:
+                secure = any(f"routers.{rule.group(1)}.tls" in other for other in lines)
+                routing["target"] = f"{'https' if secure else 'http'}://{host.group(1)}"
+            if "/_indexer" in line or _API_PREFIX.search(line) is None:
+                continue
+            lines[index] = _API_PREFIX.sub(lambda m: f"(PathPrefix(`{m.group(1)}`) || PathPrefix(`/_indexer`))", line, count=1)
+            changed = True
+        if changed:
+            tree.write(name, "".join(lines))
+            routing["files"].append(name)
+    if routing["files"]:
+        out["notes"].append(f"{', '.join(routing['files'])}: the gateway rule that routes /api now also routes /_indexer. "
+                            "Recreate the container so the gateway reloads its labels.")
+    for pattern, kind, what in (("nginx*.conf", "nginx", "a `location /_indexer/` block that passes requests on the way `location /api` does"),
+                                ("Caddyfile*", "Caddy", "a `handle /_indexer/*` block that proxies like the `/api` one")):
+        for name in _top_level_files(tree, (pattern,)):
+            text = tree.read(name) or ""
+            if re.search(r"/api\b", text) and "/_indexer" not in text:
+                out["manual"].append(f"Route /_indexer in {name} ({kind}): add {what}.")
+
+
 # ── front end ────────────────────────────────────────────────────────────────
 
 _SKIP_DIRS = {"node_modules", ".git", "dist", "build", "coverage", ".angular", ".nx", "tmp", "e2e", "cypress", "vendor"}
@@ -123,6 +173,15 @@ SNIPPET_TAG = f'<script src="{RELAY}/script" defer></script>'
 PROXY_TARGET = "http://localhost:8000"
 SCREENS_FILE = "indexr-screens.ts"
 _PROXY_KEEP = ("target", "secure", "changeOrigin", "ws")
+
+
+def _default_proxy(out: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """The proxy entry to write when the app has no /api entry to copy, and whether its address is only assumed:
+    the back end's concrete gateway host when one was read, else the local default."""
+    target = (out.get("routing") or {}).get("target")
+    if target:
+        return {"target": target, "secure": False, "changeOrigin": True}, False
+    return {"target": PROXY_TARGET, "secure": False}, True
 
 
 def _reused_proxy_entry(current: str | None) -> dict[str, Any] | None:
@@ -362,8 +421,8 @@ def _angular_changes(tree: _Tree, out: dict[str, Any]) -> None:
             continue
         current = tree.current(proxy)
         reused = _reused_proxy_entry(current)
-        entry = reused or {"target": PROXY_TARGET, "secure": False}
-        if reused is None:
+        entry, assumed_address = (reused, False) if reused else _default_proxy(out)
+        if assumed_address:
             defaulted.append(proxy)
         if current is None:
             tree.write(proxy, json.dumps({"/_indexer": entry}, indent=2) + "\n")
@@ -550,6 +609,8 @@ def _vite_proxy(tree: _Tree, out: dict[str, Any]) -> None:
         return
     found = _VITE_API_TARGET.search(text)
     reused = (found.group(1) or found.group(2)) if found else None
+    gateway = (out.get("routing") or {}).get("target")
+    reused = reused or gateway
     entry = (f"'/_indexer': {{ target: '{reused}', changeOrigin: true, secure: false }}" if reused
              else f"'/_indexer': '{PROXY_TARGET}'")
     proxy = re.search(r"\bproxy\s*:\s*\{", text)
@@ -724,6 +785,10 @@ def setup_changes(frontend: str, backend: str | None = None, *, store: Any = Non
     out: dict[str, Any] = {"frontend": frontend, "backend": {"project_id": backend_id, "how_found": how_found, "kind": None},
                            "projects": [], "commands": [], "env": None, "manual": [], "notes": []}
 
+    backend_revision, backend_root = source_for(backend_id)
+    backend_tree = _Tree(backend_root)
+    _gateway_changes(backend_tree, out)          # the gateway host, if any, is the front end's proxy default
+
     revision, root = source_for(frontend)
     tree = _Tree(root)
     framework = _frontend_changes(tree, frontend, backend_id, out)
@@ -731,13 +796,16 @@ def setup_changes(frontend: str, backend: str | None = None, *, store: Any = Non
                             "revision_id": revision.get("revision_id"), "commit_sha": revision.get("commit_sha"),
                             "files": sorted(tree.edits), "diff": tree.diff()})
 
-    revision, root = source_for(backend_id)
-    tree = _Tree(root)
+    revision, tree = backend_revision, backend_tree
     kind = backend_kind(tree)
     out["backend"]["kind"] = kind
     if kind is None:
         out["notes"].append(f"{backend_id} is not a PHP application. The browser relay runs in a PHP back end "
                             "(Laravel, Symfony or plain PHP), so only the front end was changed.")
+        if tree.edits:                           # its gateway rule may still need the /_indexer route
+            out["projects"].append({"role": "backend", "project_id": backend_id, "framework": None,
+                                    "revision_id": revision.get("revision_id"), "commit_sha": revision.get("commit_sha"),
+                                    "files": sorted(tree.edits), "diff": tree.diff()})
         return out
     _backend_changes(tree, kind, frontend, out)
     out["projects"].append({"role": "backend", "project_id": backend_id, "framework": kind,

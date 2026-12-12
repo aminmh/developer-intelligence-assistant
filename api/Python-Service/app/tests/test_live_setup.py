@@ -434,3 +434,51 @@ def test_the_proxy_reuses_the_apps_own_api_target(tmp_path):
     assert auth["target"] == "http://localhost:8000"
     assumed = [step for step in result["manual"] if "is assumed" in step]
     assert len(assumed) == 1 and "apps/auth/proxy.conf.json" in assumed[0] and "apps/client/proxy.conf.json" not in assumed[0]
+
+
+COMPOSE_PATH_ONLY = '''services:
+    php:
+        labels:
+            - "traefik.enable=true"
+            - "traefik.http.routers.php.rule=PathPrefix(`/api`)"
+            - "traefik.http.routers.php.tls.domains[0].main=example.localhost"
+'''
+COMPOSE_HOST = '''services:
+    app:
+        labels:
+            - "traefik.http.routers.app.rule=Host(`shop.example.localhost`) && PathPrefix(`/api`)"
+            - "traefik.http.routers.app.tls=true"
+'''
+
+
+def test_the_gateway_routes_the_relay_like_the_api(tmp_path):
+    """Clauses 3-4: a Traefik rule that routes /api gains /_indexer (the wrapped form is valid with any other terms), a
+    concrete Host becomes the front end's proxy default, nginx and Caddy get a manual step naming the file, and
+    an already-routed rule is left alone."""
+    store = Store(("cs_1", "web", "consumer"), ("cs_1", "api", "provider"))
+    web = {"package.json": json.dumps({"dependencies": {"@angular/core": "15.0.4"}}), "nx.json": "{}",
+           "apps/tenant/project.json": project_json("tenant", {"proxyConfig": "apps/tenant/proxy.conf.json"}),
+           "apps/tenant/proxy.conf.json": "{}\n", "apps/tenant/src/main.ts": ANGULAR_MAIN,
+           "apps/tenant/src/index.html": PAGE, "apps/tenant/src/app/app.module.ts": ""}
+    api = {"composer.json": "{}\n", "docker-compose.yml": COMPOSE_HOST, "docker-compose.override.yml": COMPOSE_PATH_ONLY,
+           "nginx-prod.conf": "server {\n  location /api { proxy_pass http://php; }\n}\n", "Caddyfile": "example.test {\n  handle /api/* { reverse_proxy php }\n}\n"}
+    source_for, roots = sources(tmp_path, {"web": web, "api": api})
+    result = setup_changes("web", store=store, source_for=source_for)
+    backend = result["projects"][1]
+    assert set(backend["files"]) >= {"docker-compose.yml", "docker-compose.override.yml"}
+    applies(roots["api"], backend["diff"])
+    subprocess.run(["git", "apply", str(roots["api"].parent / "api.patch")], cwd=roots["api"], check=True)
+    host = (roots["api"] / "docker-compose.yml").read_text()
+    assert "Host(`shop.example.localhost`) && (PathPrefix(`/api`) || PathPrefix(`/_indexer`))" in host
+    only = (roots["api"] / "docker-compose.override.yml").read_text()
+    assert "rule=(PathPrefix(`/api`) || PathPrefix(`/_indexer`))" in only
+    # The Host and its TLS label give the dev-server proxy its default, so no address is assumed.
+    front = result["projects"][0]["diff"]
+    assert "https://shop.example.localhost" in front and "changeOrigin" in front
+    assert not any("is assumed" in step for step in result["manual"])
+    assert any("nginx-prod.conf" in step and "/_indexer" in step for step in result["manual"])
+    assert any("Caddyfile" in step and "/_indexer" in step for step in result["manual"])
+    assert result["routing"]["target"] == "https://shop.example.localhost"
+    # A second run finds the rules already routed and changes nothing in the compose files.
+    again = setup_changes("web", store=store, source_for=source_for)
+    assert not {"docker-compose.yml", "docker-compose.override.yml"} & set(again["projects"][1]["files"])
