@@ -495,3 +495,51 @@ def test_the_cookie_rule_is_always_explained(tmp_path):
     source_for, _ = sources(tmp_path, {"web": web, "api": {"composer.json": "{}\n"}})
     result = setup_changes("web", store=store, source_for=source_for)
     assert any("drops views from visitors without the session cookie" in note and "dev proxy forwards that cookie" in note for note in result["notes"])
+
+
+NEXT_LAYOUT = """import type { ReactNode } from 'react';
+
+export default function RootLayout({ children }: { children: ReactNode }) {
+  return (
+    <html lang="en">
+      <body className="app">{children}</body>
+    </html>
+  );
+}
+"""
+
+
+def _plan(tmp_path, web):
+    store = Store(("cs_1", "web", "consumer"), ("cs_1", "api", "provider"))
+    source_for, roots = sources(tmp_path, {"web": web, "api": {"composer.json": "{}\n"}})
+    return setup_changes("web", store=store, source_for=source_for), roots
+
+
+def test_next_nuxt_and_plain_html_front_ends(tmp_path):
+    """Clause 9: Next (before React, which it depends on), Nuxt (before Vue) and plain HTML get the snippet and a
+    setRoute call per navigation; the dev-server route is a manual step when it cannot be edited safely."""
+    result, _ = _plan(tmp_path / "next", {"package.json": json.dumps({"dependencies": {"next": "14.2.0", "react": "18.3.0"}}),
+                                          "src/app/layout.tsx": NEXT_LAYOUT, "next.config.mjs": "export default {};\n"})
+    front = result["projects"][0]
+    assert front["framework"] == "next"
+    assert set(front["files"]) == {"src/app/layout.tsx", "src/app/indexr-screens.tsx"}
+    diff = front["diff"]
+    assert '<script src="/_indexer/browser/script" defer />' in diff and "<IndexrScreens />" in diff
+    assert "import { IndexrScreens } from './indexr-screens';" in diff and "setRoute" in diff and "useParams" in diff
+    assert any("next.config.mjs" in step and "rewrites" in step and "/_indexer/:path*" in step for step in result["manual"])
+
+    result, _ = _plan(tmp_path / "pages", {"package.json": json.dumps({"dependencies": {"next": "14.2.0", "react": "18.3.0"}}),
+                                           "pages/_app.tsx": "export default function App() { return null; }\n"})
+    assert any("pages/_app.tsx" in step and "router.route" in step for step in result["manual"])
+
+    result, _ = _plan(tmp_path / "nuxt", {"package.json": json.dumps({"dependencies": {"nuxt": "3.12.0", "vue": "3.4.0"}}),
+                                          "nuxt.config.ts": "export default defineNuxtConfig({\n  devtools: { enabled: true },\n})\n"})
+    front = result["projects"][0]
+    assert front["framework"] == "nuxt" and set(front["files"]) == {"nuxt.config.ts", "plugins/indexr-screens.client.ts"}
+    assert "/_indexer/browser/script" in front["diff"] and "routeRules" in front["diff"] and "afterEach" in front["diff"]
+    assert any("is assumed" in step for step in result["manual"])
+
+    result, _ = _plan(tmp_path / "html", {"index.html": PAGE})
+    front = result["projects"][0]
+    assert front["framework"] == "html" and front["files"] == ["index.html"] and "/_indexer/browser/script" in front["diff"]
+    assert any("setRoute" in step for step in result["manual"])
