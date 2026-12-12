@@ -122,6 +122,27 @@ _BOOTSTRAP = re.compile(r"\b(bootstrapModule|bootstrapApplication)\s*\(")
 SNIPPET_TAG = f'<script src="{RELAY}/script" defer></script>'
 PROXY_TARGET = "http://localhost:8000"
 SCREENS_FILE = "indexr-screens.ts"
+_PROXY_KEEP = ("target", "secure", "changeOrigin", "ws")
+
+
+def _reused_proxy_entry(current: str | None) -> dict[str, Any] | None:
+    """The options of the dev-server proxy entry for the app's own API (``/api...``), so ``/_indexer`` reaches the
+    same host the same way. None when the file has no such entry (spec live-screens-setup-adapts, clause 1)."""
+    try:
+        data = json.loads(current or "")
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    for key, value in data.items():
+        if key.startswith("/api") and isinstance(value, dict) and isinstance(value.get("target"), str):
+            entry = {name: value[name] for name in _PROXY_KEEP if name in value}
+            entry.setdefault("secure", False)
+            return entry
+    return None
+
+
+_VITE_API_TARGET = re.compile(r"""['"]/api[^'"]*['"]\s*:\s*(?:['"]([^'"]+)['"]|\{[^}]*?\btarget\s*:\s*['"]([^'"]+)['"])""")
 
 ANGULAR_SCREENS = """// Names each screen for Developer Assistant's Live tab by its route template (orders/:id), never by its address.
 // Added by the Live screens setup; the browser snippet loaded in index.html reports the screen views.
@@ -287,6 +308,7 @@ def _insert_after_brace(text: str, brace: int, entry: str) -> str:
 
 def _angular_changes(tree: _Tree, out: dict[str, Any]) -> None:
     proxies: list[str] = []
+    defaulted: list[str] = []
     for main in _files_named(tree, "main.ts"):
         text = tree.current(main) or ""
         call = _BOOTSTRAP.search(text)
@@ -339,7 +361,10 @@ def _angular_changes(tree: _Tree, out: dict[str, Any]) -> None:
             out["manual"].append(f"Route /_indexer to the back end in {proxy}.")
             continue
         current = tree.current(proxy)
-        entry = {"target": PROXY_TARGET, "secure": False}
+        reused = _reused_proxy_entry(current)
+        entry = reused or {"target": PROXY_TARGET, "secure": False}
+        if reused is None:
+            defaulted.append(proxy)
         if current is None:
             tree.write(proxy, json.dumps({"/_indexer": entry}, indent=2) + "\n")
             proxies.append(proxy)
@@ -350,8 +375,9 @@ def _angular_changes(tree: _Tree, out: dict[str, Any]) -> None:
             else:
                 tree.write(proxy, changed)
                 proxies.append(proxy)
-    if proxies:
-        out["manual"].append(f"Set the /_indexer target in {', '.join(proxies)} to the back end's local address "
+    assumed = [name for name in proxies if name in defaulted]
+    if assumed:
+        out["manual"].append(f"Set the /_indexer target in {', '.join(assumed)} to the back end's local address "
                              f"({PROXY_TARGET} is assumed).")
 
 
@@ -522,7 +548,10 @@ def _vite_proxy(tree: _Tree, out: dict[str, Any]) -> None:
     text = tree.current(config) or ""
     if "/_indexer" in text:
         return
-    entry = f"'/_indexer': '{PROXY_TARGET}'"
+    found = _VITE_API_TARGET.search(text)
+    reused = (found.group(1) or found.group(2)) if found else None
+    entry = (f"'/_indexer': {{ target: '{reused}', changeOrigin: true, secure: false }}" if reused
+             else f"'/_indexer': '{PROXY_TARGET}'")
     proxy = re.search(r"\bproxy\s*:\s*\{", text)
     server = re.search(r"\bserver\s*:\s*\{", text)
     root = re.search(r"defineConfig\s*\(\s*\{|export\s+default\s*\{", text)
@@ -536,7 +565,8 @@ def _vite_proxy(tree: _Tree, out: dict[str, Any]) -> None:
         out["manual"].append(f"Route /_indexer to the back end in {config} (server.proxy).")
         return
     tree.write(config, changed)
-    out["manual"].append(f"Set the /_indexer target in {config} to the back end's local address ({PROXY_TARGET} is assumed).")
+    if not reused:
+        out["manual"].append(f"Set the /_indexer target in {config} to the back end's local address ({PROXY_TARGET} is assumed).")
 
 
 def _vue_changes(tree: _Tree, out: dict[str, Any]) -> None:

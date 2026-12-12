@@ -131,11 +131,13 @@ export function setupChecks(status: ScreenSetup, projectId: string): SetupCheck[
   const hours = status.window_hours ?? 24;
   checks.push(status.views > 0
     ? { id: 'arriving', state: 'done', text: `${status.views} screen view${status.views === 1 ? '' : 's'} in the last ${hours} hours.` }
-    : { id: 'arriving', state: 'todo', text: `No screen views for ${projectId} in the last ${hours} hours.` });
+    : { id: 'arriving', state: 'todo', text: `No screen views for ${projectId} in the last ${hours} hours. Open the back end's /_indexer/browser/script in the browser: `
+      + 'JavaScript means the relay is reachable; a "404 page not found" means the gateway or dev-server proxy does not send /_indexer to the back end.' });
   for (const row of status.untagged) {
     checks.push({ id: 'tagged', state: 'warn',
       text: `${row.backend_project_id} sent ${row.views} view${row.views === 1 ? '' : 's'} without naming a front end. If they are this `
-        + `front end's, set INDEXER_OTEL_BROWSER_PROJECT_ID=${projectId} in ${row.backend_project_id}'s environment.` });
+        + `front end's, set INDEXER_OTEL_BROWSER_PROJECT_ID=${projectId} and INDEXER_OTEL_BROWSER_REVISION_ID (the front end's revision) `
+        + `in ${row.backend_project_id}'s environment; the snippet tags its views only when it has both.` });
   }
   if (status.views > 0) {
     const unnamed = status.views - status.named;

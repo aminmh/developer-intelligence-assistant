@@ -385,7 +385,11 @@ def test_vite_proxy(tmp_path):
         result, root, store, source_for = frontend_only(tmp_path / name, {**vue, "vite.config.ts": config})
         diff = result["projects"][0]["diff"]
         added = "\n".join(changed_lines(diff, "vite.config.ts")[0])
-        assert "'/_indexer': 'http://localhost:8000'" in added, name
+        if name == "proxied":    # clause 1: the app's own API target is reused, and no address is assumed
+            assert "'/_indexer': { target: 'http://localhost:8000', changeOrigin: true, secure: false }" in added
+            assert not any("is assumed" in step for step in result["manual"])
+        else:
+            assert "'/_indexer': 'http://localhost:8000'" in added, name
         applies(root, diff)
         subprocess.run(["git", "apply", str(root.parent / "web.patch")], cwd=root, check=True)
         text = (root / "vite.config.ts").read_text()
@@ -393,9 +397,40 @@ def test_vite_proxy(tmp_path):
         assert text.count("{") == text.count("}"), name
         if name == "proxied":
             assert text.index("'/_indexer'") < text.index("'/api'")
-        assert any("/_indexer" in step and "vite.config.ts" in step for step in result["manual"]), name   # check the address
+        if name != "proxied":                                                                    # an assumed address needs a check
+            assert any("/_indexer" in step and "vite.config.ts" in step for step in result["manual"]), name
         assert "vite.config.ts" not in setup_changes("web", store=store, source_for=source_for)["projects"][0]["files"]
 
     # No Vite config: the dev server is unknown, so routing /_indexer is a manual step.
     result, _root, _store, _source = frontend_only(tmp_path / "none", vue)
     assert any("/_indexer" in step and "dev server" in step for step in result["manual"])
+
+
+def test_the_proxy_reuses_the_apps_own_api_target(tmp_path):
+    """Clause 1: /_indexer gets the options of the existing /api entry (a tenant host behind a gateway), and no
+    address is assumed; a file with no /api entry keeps the default and says so."""
+    store = Store(("cs_1", "web", "consumer"), ("cs_1", "api", "provider"))
+    tenant = ('{\n  "/api": {\n    "target": "https://shop.example.localhost",\n    "secure": false,\n'
+              '    "changeOrigin": true,\n    "pathRewrite": {"^/api": ""}\n  }\n}\n')
+    source_for, roots = sources(tmp_path, {
+        "web": {
+            "package.json": json.dumps({"dependencies": {"@angular/core": "15.0.4"}}), "nx.json": "{}",
+            "apps/client/project.json": project_json("client", {"proxyConfig": "apps/client/proxy.conf.json"}),
+            "apps/client/proxy.conf.json": tenant,
+            "apps/client/src/main.ts": ANGULAR_MAIN, "apps/client/src/index.html": PAGE, "apps/client/src/app/app.module.ts": "",
+            "apps/auth/project.json": project_json("auth", {"proxyConfig": "apps/auth/proxy.conf.json"}),
+            "apps/auth/proxy.conf.json": "{}\n",
+            "apps/auth/src/main.ts": ANGULAR_MAIN, "apps/auth/src/index.html": PAGE, "apps/auth/src/app/app.module.ts": "",
+        },
+        "api": {"composer.json": "{}\n"},
+    })
+    result = setup_changes("web", store=store, source_for=source_for)
+    diff = result["projects"][0]["diff"]
+    applies(roots["web"], diff)
+    subprocess.run(["git", "apply", str(roots["web"].parent / "web.patch")], cwd=roots["web"], check=True)
+    client = json.loads((roots["web"] / "apps/client/proxy.conf.json").read_text())["/_indexer"]
+    assert client == {"target": "https://shop.example.localhost", "secure": False, "changeOrigin": True}
+    auth = json.loads((roots["web"] / "apps/auth/proxy.conf.json").read_text())["/_indexer"]
+    assert auth["target"] == "http://localhost:8000"
+    assumed = [step for step in result["manual"] if "is assumed" in step]
+    assert len(assumed) == 1 and "apps/auth/proxy.conf.json" in assumed[0] and "apps/client/proxy.conf.json" not in assumed[0]

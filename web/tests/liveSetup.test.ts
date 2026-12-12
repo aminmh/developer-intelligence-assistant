@@ -36,6 +36,8 @@ test('setup checks say which step is missing', () => {
   assert.equal(tag.state, 'warn');
   assert.match(tag.text, /skiplanner sent 12 views/);
   assert.match(tag.text, /INDEXER_OTEL_BROWSER_PROJECT_ID=skiplanner-web/);
+  assert.match(tag.text, /INDEXER_OTEL_BROWSER_REVISION_ID/);
+  assert.match(setupChecks(empty, 'skiplanner-web')[0].text, /_indexer\/browser\/script.*404/);
 
   const arriving = setupChecks({ ...empty, views: 10, named: 0, with_fcp: 0, last_seen: '2026-12-09 10:00:00' }, 'web');
   assert.deepEqual(arriving.map((check) => [check.id, check.state]), [['arriving', 'done'], ['named', 'warn'], ['vitals', 'warn']]);
