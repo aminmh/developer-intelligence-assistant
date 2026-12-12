@@ -1101,6 +1101,16 @@
       "source": "code-quality/implement-language-fact-producers.plan.md",
       "target": "code-quality/language-fact-producers.spec.md",
       "type": "implements"
+    },
+    {
+      "source": "frontend-assist/live-screens-setup-adapts-to-the-environment.spec.md",
+      "target": "frontend-assist/live-screens-setup-patch.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "frontend-assist/live-screens-setup-adapts-to-the-environment.spec.md",
+      "target": "frontend-assist/browser-telemetry-through-a-same-origin-relay.rfc.md",
+      "type": "related"
     }
   ]
 }
