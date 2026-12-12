@@ -218,6 +218,9 @@ def test_backend_changes(tmp_path):
                  "INDEXER_OTEL_BROWSER_SESSION_COOKIE=jwt"):
         assert line in template
     assert result["env"]["file"] == ".env.local" and "INDEXER_OTEL_BROWSER_SAMPLE_RATE=1" in result["env"]["lines"]
+    # The snippet tags its views with the front end only when it knows the revision too.
+    revision_line = "INDEXER_OTEL_BROWSER_REVISION_ID=rev_" + "a" * 32
+    assert revision_line in result["env"]["lines"] and revision_line in template
     assert "composer update aminmh/developer-assistant-otel-core" in result["commands"]
     applies(roots["api"], diff)
     subprocess.run(["git", "apply", str(roots["api"].parent / "api.patch")], cwd=roots["api"], check=True)
