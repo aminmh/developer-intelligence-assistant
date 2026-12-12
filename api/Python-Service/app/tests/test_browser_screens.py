@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from telemetry.browser import screen_view, screen_views
+from telemetry.browser import TEST_ROUTE, screen_setup, screen_view, screen_views, verify_test_views
 
 A, B = "a" * 32, "b" * 32
 
@@ -149,3 +149,21 @@ def test_setup_status_says_what_arrives_and_what_is_missing():
 
     assert screen_setup("shop-web", runtime=Runtime([OSError("down")]))["available"] is False
     assert screen_setup("shop-web", runtime=type("Off", (), {"configured": False})())["available"] is False
+
+
+def test_setup_test_views_are_kept_out_of_live_and_read_back_for_the_verifier():
+    runtime = Runtime([[]])
+    screen_views("shop", runtime=runtime)
+    assert f"SpanAttributes['browser.route'] != '{TEST_ROUTE}'" in runtime.queries[0][0]
+
+    runtime = Runtime([[{"trace_id": A, "backend_project_id": "api", "frontend_project_id": "web", "frontend_revision_id": "rev_x"}]])
+    result = verify_test_views("web", A, B, runtime=runtime)
+    assert (result["stored"], result["frontend_project_id"], result["backend_project_id"], result["control_stored"]) == (True, "web", "api", False)
+    assert TEST_ROUTE in runtime.queries[0][0] and f"'{A}', '{B}'" in runtime.queries[0][0]
+
+    nothing = verify_test_views("web", A, runtime=Runtime([[]]))
+    assert nothing["stored"] is False and nothing["frontend_project_id"] is None
+    # IDs reach SQL only after a pattern check; anything else is refused without a query.
+    refused = Runtime([])
+    assert verify_test_views("web", "1' OR 1=1 --", runtime=refused)["available"] is False and not refused.queries
+    assert verify_test_views("web", A, runtime=Runtime([RuntimeError("down")]))["available"] is False

@@ -92,6 +92,29 @@ export function registerFrontendRoutes(app: Express, deps: FrontendDependencies)
     }
   });
 
+  // The setup test views as stored (spec live-screens-setup-adapts, clauses 11-15). The relay's back end is named only
+  // to users who can open it.
+  app.get('/api/projects/:projectId/screens-setup/verify', async (req, res) => {
+    const user = deps.getUser(res);
+    if (!user?.sub) return res.status(401).json({ detail: 'Sign in to test the setup.' });
+    const projectId = req.params.projectId;
+    if (!PROJECT_ID.test(projectId)) return res.status(400).json({ detail: 'Invalid project identity.' });
+    if (!deps.canAccessProject(user, projectId)) return res.status(403).json({ detail: 'Project access denied.' });
+    const trace = String(req.query.trace_id || '');
+    const control = req.query.control_trace_id === undefined ? '' : String(req.query.control_trace_id);
+    if (!/^[0-9a-f]{32}$/.test(trace) || (control && !/^[0-9a-f]{32}$/.test(control))) return res.status(400).json({ detail: 'Invalid test view.' });
+    try {
+      const query = new URLSearchParams({ trace_id: trace, ...(control ? { control_trace_id: control } : {}) });
+      const upstream = await fetch(`${deps.apiUrl}/telemetry/runtime/projects/${encodeURIComponent(projectId)}/screens-setup/verify?${query}`, {
+        headers: { 'X-Internal-Secret': deps.internalSecret }, signal: AbortSignal.timeout(20_000) });
+      const body: any = await upstream.json().catch(() => ({ detail: 'The runtime service returned an invalid response.' }));
+      if (upstream.ok && typeof body.backend_project_id === 'string' && !deps.canAccessProject(user, body.backend_project_id)) body.backend_project_id = null;
+      return res.status(upstream.status).json(body);
+    } catch {
+      return res.status(502).json({ detail: 'The test view could not be read. Retry the request.' });
+    }
+  });
+
   app.get('/api/projects/:projectId/frontend-checks', async (req, res) => {
     const user = deps.getUser(res);
     if (!user?.sub) return res.status(401).json({ detail: 'Sign in to view front-end checks.' });
