@@ -771,6 +771,10 @@ def _backend_changes(tree: _Tree, kind: str, frontend: str, out: dict[str, Any])
     if cookie:
         out["notes"].append(f"Signed-in pages carry the {cookie} cookie, so the relay accepts views that carry it "
                             "(INDEXER_OTEL_BROWSER_SESSION_COOKIE). Change it if your sign-in uses another cookie.")
+    # Clause 16: the relay keeps a view only when it comes from the back end's own pages and carries the session cookie.
+    out["notes"].append(f"The relay drops views from visitors without the session cookie ({cookie or 'the PHP session cookie, or the one named in INDEXER_OTEL_BROWSER_SESSION_COOKIE'}). "
+                        "When the front end runs on its own origin (a dev server), views arrive only if the dev proxy forwards that cookie: sign in through the proxied origin first. "
+                        "Use Test the setup on the Live tab to see which case you are in.")
     out["notes"].append("The relay sends views to the collector and project the back end already uses for runtime "
                         "telemetry (OTEL_EXPORTER_OTLP_ENDPOINT, INDEXER_PROJECT_ID). Set those up on the Runtime page first.")
 

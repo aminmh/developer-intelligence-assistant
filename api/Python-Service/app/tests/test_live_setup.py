@@ -482,3 +482,12 @@ def test_the_gateway_routes_the_relay_like_the_api(tmp_path):
     # A second run finds the rules already routed and changes nothing in the compose files.
     again = setup_changes("web", store=store, source_for=source_for)
     assert not {"docker-compose.yml", "docker-compose.override.yml"} & set(again["projects"][1]["files"])
+
+
+def test_the_cookie_rule_is_always_explained(tmp_path):
+    """Clause 16: the relay drops views without the session cookie, and the builder says so (naming the cookie when known)."""
+    store = Store(("cs_1", "web", "consumer"), ("cs_1", "api", "provider"))
+    web = {"package.json": json.dumps({"dependencies": {"vue": "3.4.0"}}), "index.html": PAGE, "src/main.ts": "createApp(App).mount('#app')\n"}
+    source_for, _ = sources(tmp_path, {"web": web, "api": {"composer.json": "{}\n"}})
+    result = setup_changes("web", store=store, source_for=source_for)
+    assert any("drops views from visitors without the session cookie" in note and "dev proxy forwards that cookie" in note for note in result["notes"])
