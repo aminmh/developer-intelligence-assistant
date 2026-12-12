@@ -716,10 +716,12 @@ def _session_cookie(tree: _Tree) -> str | None:
     return match.group(1) if match else None
 
 
-def _env_lines(frontend: str, sample_rate: str, cookie: str | None) -> list[str]:
+def _env_lines(frontend: str, sample_rate: str, cookie: str | None, *, dev_trust: bool = False) -> list[str]:
+    """The settings block. ``dev_trust`` (clause 19) is written for the developer's local env file only, never an example file."""
     return ["###> developer-assistant-otel: browser screen views for the Live tab ###", "INDEXER_OTEL_BROWSER=true",
             f"INDEXER_OTEL_BROWSER_PROJECT_ID={frontend}", f"INDEXER_OTEL_BROWSER_SAMPLE_RATE={sample_rate}",
             *([f"INDEXER_OTEL_BROWSER_SESSION_COOKIE={cookie}"] if cookie else []),
+            *(["INDEXER_OTEL_BROWSER_DEV_TRUST=true"] if dev_trust else []),
             "###< developer-assistant-otel ###"]
 
 
@@ -767,7 +769,10 @@ def _backend_changes(tree: _Tree, kind: str, frontend: str, out: dict[str, Any])
         tree.write(example, current + ("" if not current or current.endswith("\n") else "\n")
                    + ("\n" if current.strip() else "") + "\n".join(lines) + "\n")
     local = ".env.local" if kind == "symfony" else ".env"
-    out["env"] = {"file": local, "lines": _env_lines(frontend, "1", cookie)}
+    out["env"] = {"file": local, "lines": _env_lines(frontend, "1", cookie, dev_trust=True)}
+    out["notes"].append(f"{local} also sets INDEXER_OTEL_BROWSER_DEV_TRUST=true so a dev server without the session cookie still sends views. "
+                        "The relay honours it only with a release that supports it and an APP_ENV of local, dev or test; it is ignored in production. "
+                        "Keep it out of committed files.")
     if cookie:
         out["notes"].append(f"Signed-in pages carry the {cookie} cookie, so the relay accepts views that carry it "
                             "(INDEXER_OTEL_BROWSER_SESSION_COOKIE). Change it if your sign-in uses another cookie.")

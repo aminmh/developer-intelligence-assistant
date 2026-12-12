@@ -218,6 +218,10 @@ def test_backend_changes(tmp_path):
                  "INDEXER_OTEL_BROWSER_SESSION_COOKIE=jwt"):
         assert line in template
     assert result["env"]["file"] == ".env.local" and "INDEXER_OTEL_BROWSER_SAMPLE_RATE=1" in result["env"]["lines"]
+    # Clause 19: the dev trust setting goes to the local env file only, never to the committed example file.
+    assert "INDEXER_OTEL_BROWSER_DEV_TRUST=true" in result["env"]["lines"] and "DEV_TRUST" not in template
+    assert not any("DEV_TRUST" in line for project in result["projects"] for line in project["diff"].splitlines())
+    assert any("DEV_TRUST" in note and "ignored in production" in note for note in result["notes"])
     assert "composer update aminmh/developer-assistant-otel-core" in result["commands"]
     applies(roots["api"], diff)
     subprocess.run(["git", "apply", str(roots["api"].parent / "api.patch")], cwd=roots["api"], check=True)
