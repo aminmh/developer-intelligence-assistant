@@ -1116,6 +1116,16 @@
       "source": "frontend-assist/live-setup-covers-more-projects.plan.md",
       "target": "frontend-assist/live-screens-setup-adapts-to-the-environment.spec.md",
       "type": "implements"
+    },
+    {
+      "source": "frontend-assist/live-screens-without-project-setup.rfc.md",
+      "target": "frontend-assist/browser-telemetry-through-a-same-origin-relay.rfc.md",
+      "type": "extends"
+    },
+    {
+      "source": "frontend-assist/live-screens-without-project-setup.rfc.md",
+      "target": "frontend-assist/live-setup-covers-more-projects.plan.md",
+      "type": "related"
     }
   ]
 }

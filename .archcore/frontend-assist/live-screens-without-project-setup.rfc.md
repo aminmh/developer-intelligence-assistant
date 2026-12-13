@@ -39,6 +39,12 @@ The stated goal for this section is that a developer uses it easily and it does 
 - Does matching a path against `ui_map.routes[].path` name the screens of a real front end. Measure the share of visited paths that match a template for skiplanner-web and for one React and one Vue project.
 - Does a Manifest V3 content script inject the snippet early enough to catch the first view, and can it post to the helper without a CORS preflight through its service worker.
 
+## Spike Results
+
+**Route matching (answered).** @api/Python-Service/app/projects/frontend/route_match.py names a path by the UI map's templates, most specific first, with a catch-all only as a last resort. On skiplanner-web (Angular, 121 routes, 97 distinct templates, one `/**`) every one of the 96 non-catch-all templates round-trips: a path filled from a template resolves back to it. Query strings, hash and trailing slashes are ignored, and an unknown path resolves to `/**`. Two findings: routes are stored absolute, so no parent prefixes are needed; and the app serves under `<base href="/tenant/">`, so the snippet reports the path relative to the document's base, or templates never match. [assumption: React, Vue and Next templates behave the same; only the formats are covered by unit tests, in @api/Python-Service/app/tests/test_route_match.py.]
+
+**Snippet to helper over localhost (not answered).** A page on `https://example.com` in the desktop app's built-in browser could not reach `http://127.0.0.1:47899` (`ERR_BLOCKED_BY_CLIENT`, no request arrived at the server), so that pane cannot test Chrome, Firefox or Safari behavior. `sendBeacon` reported true, with no way to see delivery. The test needs the developer's own browsers; a spike server and a paste-in snippet are ready for it. [assumption: Chrome and Firefox treat `127.0.0.1` as a secure context and allow the call, possibly behind a local-network permission prompt in recent Chrome; Safari is unverified.]
+
 ## Drawbacks
 
 - Local development only; no coverage of staging or production.
