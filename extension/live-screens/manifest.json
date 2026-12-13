@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Developer Assistant: Live screens",
+  "version": "0.1.0",
+  "description": "Sends screen views of the sites you choose to Developer Assistant's local helper. Nothing is installed in the project and nothing leaves your computer.",
+  "minimum_chrome_version": "111",
+  "permissions": ["storage", "scripting", "tabs"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "optional_host_permissions": ["*://*/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Live screens", "default_popup": "popup.html" }
+}
