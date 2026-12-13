@@ -123,6 +123,8 @@ def screen_views(project_id: str, *, runtime: Any = None) -> dict[str, Any]:
     for route, items in by_route.items():
         screens.append({
             "route": route, "views": len(items),
+            # `clean` is newest first, so the first item is the screen's latest view.
+            "last_view": items[0].get("timestamp"),
             # The 75th percentile is the usual reporting point for Web Vitals.
             "lcp_p75_ms": _percentile([float(v["lcp_ms"]) for v in items if v["lcp_ms"] is not None], 0.75),
             "inp_p75_ms": _percentile([float(v["inp_ms"]) for v in items if v["inp_ms"] is not None], 0.75),
@@ -132,7 +134,8 @@ def screen_views(project_id: str, *, runtime: Any = None) -> dict[str, Any]:
             "errors": sum(v["errors"] for v in items), "slow_interactions": sum(v["slow_interactions"] for v in items),
             "requests_per_view": round(sum(v["requests"] for v in items) / len(items), 1),
         })
-    screens.sort(key=lambda screen: (-screen["views"], screen["route"]))
+    # Most recently viewed first: the screen a developer just opened is the one they look for.
+    screens.sort(key=lambda screen: (str(screen["last_view"] or ""), screen["route"]), reverse=True)
     return {"available": True, "reason": None, "window_hours": runtime.window_hours, "views": clean, "screens": screens,
             "truncated": len(views) >= MAX_VIEWS}
 

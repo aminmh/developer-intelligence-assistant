@@ -149,3 +149,13 @@ def test_setup_status_says_what_arrives_and_what_is_missing():
 
     assert screen_setup("shop-web", runtime=Runtime([OSError("down")]))["available"] is False
     assert screen_setup("shop-web", runtime=type("Off", (), {"configured": False})())["available"] is False
+
+
+def test_screens_are_listed_by_their_latest_view():
+    runtime = Runtime([
+        [page(A, "Cart", 900, timestamp="2026-11-14 10:05:00"), page(B, "Orders", 900, timestamp="2026-11-14 10:04:00"),
+         page("c" * 32, "Orders", 900, timestamp="2026-11-14 10:01:00"), page("d" * 32, "Orders", 900, timestamp="2026-11-14 10:00:00")],
+        [], [],
+    ])
+    screens = screen_views("shop", runtime=runtime)["screens"]
+    assert [(screen["route"], screen["last_view"]) for screen in screens] == [("Cart", "2026-11-14 10:05:00"), ("Orders", "2026-11-14 10:04:00")]

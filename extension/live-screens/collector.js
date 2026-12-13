@@ -86,6 +86,39 @@
     env.addEventListener('hashchange', function () { env.setTimeout(navigated, 0); });
     doc.addEventListener('visibilitychange', function () { if (doc.visibilityState === 'hidden') { endView(); flush(); startView(false); } });
     env.addEventListener('pagehide', function () { endView(); flush(); });
+    /* Join the back end's requests to the view: a same-origin request carries the view's traceparent, which the back end
+     * adapter records as indexer.browser.trace_id. Cross-origin requests are left alone: an extra header would make the
+     * browser send a CORS preflight the API may not allow. A page that sets its own traceparent keeps it. */
+    function sameOrigin(url) {
+      try { return new env.URL(String(url), env.location.href).origin === env.location.origin; } catch (error) { return false; }
+    }
+    function header() { return view ? '00-' + view.trace + '-' + view.span + '-01' : null; }
+    if (typeof env.fetch === 'function' && env.Headers) {
+      var originalFetch = env.fetch;
+      env.fetch = function (input, init) {
+        try {
+          var value = header();
+          if (value && sameOrigin(input && input.url ? input.url : input)) {
+            var headers = new env.Headers((init && init.headers) || (input && input.headers) || undefined);
+            if (!headers.has('traceparent')) { headers.set('traceparent', value); init = Object.assign({}, init, { headers: headers }); }
+          }
+        } catch (error) { /* never break the page's request */ }
+        return originalFetch.call(this, input, init);
+      };
+    }
+    var xhr = env.XMLHttpRequest && env.XMLHttpRequest.prototype;
+    if (xhr && xhr.open && xhr.send && xhr.setRequestHeader) {
+      var open = xhr.open, send = xhr.send, setHeader = xhr.setRequestHeader;
+      xhr.open = function (method, url) { this.__indexr = { same: sameOrigin(url), own: false }; return open.apply(this, arguments); };
+      xhr.setRequestHeader = function (name) {
+        if (this.__indexr && String(name).toLowerCase() === 'traceparent') this.__indexr.own = true;
+        return setHeader.apply(this, arguments);
+      };
+      xhr.send = function () {
+        try { var value = header(); if (value && this.__indexr && this.__indexr.same && !this.__indexr.own) setHeader.call(this, 'traceparent', value); } catch (error) { /* never break the request */ }
+        return send.apply(this, arguments);
+      };
+    }
     env.indexrBrowser = {
       sampled: true,
       setRoute: function (route) { if (view && typeof route === 'string' && route.length <= 200) view.route = route; },

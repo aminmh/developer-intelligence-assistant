@@ -11,7 +11,7 @@ import LiveSetup from './LiveSetup.vue';
 import type { ScreenSetup } from '../utils/liveSetup';
 import { toastMessage } from '../composables/useToasts';
 import {
-  CHECK_AREAS, componentForScreen, findingsByFile, frameworkLabel, matches, milliseconds, requestsOf, routesOf, screenLine, storeKindLabel, usedBy, vitalTone,
+  ALL_SCREENS, CHECK_AREAS, COLUMN_HELP, componentForScreen, findingsByFile, frameworkLabel, matches, milliseconds, requestsOf, routesOf, screenLine, storeKindLabel, usedBy, vitalTone,
   type CheckArea, type FrontendChecks, type ScreenViewDetail, type ScreenViews, type UiComponent, type UiMap,
 } from '../utils/uiMap';
 
@@ -96,7 +96,7 @@ const loadLive = async () => {
     if (current !== sequence) return;
     void setup.then((status) => { if (current === sequence) liveSetup.value = status && typeof status.available === 'boolean' ? status : null; });
     live.value = response.ok ? data : { available: false, reason: typeof data.detail === 'string' ? data.detail : 'Screen views could not be loaded.', views: [], screens: [] };
-    if (!liveRoute.value && live.value?.screens.length) liveRoute.value = live.value.screens[0].route;
+    if (!liveRoute.value && live.value?.screens.length) liveRoute.value = ALL_SCREENS;
   } catch {
     if (current === sequence) live.value = { available: false, reason: 'Screen views could not be loaded.', views: [], screens: [] };
   } finally {
@@ -105,7 +105,8 @@ const loadLive = async () => {
 };
 const openLive = () => { section.value = 'live'; liveDetail.value = null; void loadLive(); };
 const liveScreens = computed(() => (live.value?.screens || []).filter((screen) => matches(search.value, screen.route)));
-const liveViews = computed(() => (live.value?.views || []).filter((view) => view.route === liveRoute.value));
+const liveViews = computed(() => (live.value?.views || []).filter((view) => liveRoute.value === ALL_SCREENS || view.route === liveRoute.value));
+const allScreens = computed(() => liveRoute.value === ALL_SCREENS);
 const liveComponent = computed(() => componentForScreen(map.value, liveRoute.value));
 const scopeProjects = computed(() => scope.projects.value.map((item) => item.project_id));
 const liveInertia = computed(() => Boolean(map.value?.apps?.find((item) => item.root === map.value?.app_root)?.inertia));
@@ -238,9 +239,13 @@ const ownersOf = (callId: number) => (map.value?.components || [])
               <p v-else-if="live && !live.available" class="kb-rev-note" data-tone="warn"><CircleAlert aria-hidden="true" />{{ live.reason }}</p>
               <template v-else-if="live">
                 <div class="um-live-bar"><button type="button" class="kb-btn" :disabled="liveLoading" @click="loadLive"><LoaderCircle v-if="liveLoading" class="kb-spin" aria-hidden="true" />Refresh</button></div>
+                <button v-if="live.screens.length > 1" type="button" class="um-row" :aria-current="allScreens ? 'true' : undefined" @click="liveRoute = ALL_SCREENS; liveDetail = null">
+                  <span class="um-path">All screens</span>
+                  <span class="um-sub">{{ live.views.length }} view{{ live.views.length === 1 ? '' : 's' }} · newest first</span>
+                </button>
                 <button v-for="screen in liveScreens" :key="screen.route" type="button" class="um-row" :aria-current="liveRoute === screen.route ? 'true' : undefined" @click="liveRoute = screen.route; liveDetail = null">
                   <span class="um-path">{{ screen.route }}</span>
-                  <span class="um-sub">{{ screenLine(screen) }}</span>
+                  <span class="um-sub" title="Number of views, then the 75th percentile of LCP, FCP and TTFB: three in four views were at least this fast. Hover a column heading in the table for what each metric means.">{{ screenLine(screen) }}</span>
                 </button>
                 <template v-if="!live.views.length">
                   <p class="kb-note">No screen views in the last {{ live.window_hours }} hours.</p>
@@ -266,21 +271,28 @@ const ownersOf = (callId: number) => (map.value?.components || [])
 
           <div class="kb-panel um-detail" aria-live="polite">
             <template v-if="section === 'live'">
-              <h2 class="kb-panel-title"><Activity aria-hidden="true" />{{ liveRoute || 'Screen views' }}</h2>
+              <h2 class="kb-panel-title"><Activity aria-hidden="true" />{{ allScreens ? 'All screen views' : liveRoute || 'Screen views' }}</h2>
               <p v-if="liveComponent" class="kb-project-meta">Built in <button type="button" class="um-chip" @click="select(liveComponent.id); section = 'components'">{{ liveComponent.name }}</button> {{ liveComponent.file }}</p>
               <p class="kb-note">Timings are reported by users' browsers. A view is sampled, so counts are a share of real traffic.</p>
               <table v-if="liveViews.length" class="um-table">
-                <thead><tr><th scope="col">Time</th><th scope="col">LCP</th><th scope="col">INP</th><th scope="col">CLS</th><th scope="col">FCP</th><th scope="col">TTFB</th><th scope="col">Requests</th><th scope="col">Errors</th></tr></thead>
+                <thead><tr>
+                  <th scope="col" :title="COLUMN_HELP.time">Time</th>
+                  <th v-if="allScreens" scope="col" :title="COLUMN_HELP.screen">Screen</th>
+                  <th scope="col" :title="COLUMN_HELP.lcp">LCP</th><th scope="col" :title="COLUMN_HELP.inp">INP</th><th scope="col" :title="COLUMN_HELP.cls">CLS</th>
+                  <th scope="col" :title="COLUMN_HELP.fcp">FCP</th><th scope="col" :title="COLUMN_HELP.ttfb">TTFB</th>
+                  <th scope="col" :title="COLUMN_HELP.requests">Requests</th><th scope="col" :title="COLUMN_HELP.errors">Errors</th>
+                </tr></thead>
                 <tbody>
                   <tr v-for="view in liveViews" :key="view.trace_id" class="um-view" :aria-current="liveDetail?.view?.trace_id === view.trace_id ? 'true' : undefined" tabindex="0" role="button" @click="openView(view.trace_id)" @keydown.enter="openView(view.trace_id)">
                     <td>{{ time(view.timestamp) }}</td>
-                    <td><span class="kb-tag" :data-tone="vitalTone('lcp', view.lcp_ms)">{{ milliseconds(view.lcp_ms) }}</span></td>
-                    <td><span class="kb-tag" :data-tone="vitalTone('inp', view.inp_ms)">{{ milliseconds(view.inp_ms) }}</span></td>
-                    <td><span class="kb-tag" :data-tone="vitalTone('cls', view.cls)">{{ view.cls ?? '–' }}</span></td>
-                    <td><span class="kb-tag" :data-tone="vitalTone('fcp', view.fcp_ms)">{{ milliseconds(view.fcp_ms) }}</span></td>
-                    <td><span class="kb-tag" :data-tone="vitalTone('ttfb', view.ttfb_ms)">{{ milliseconds(view.ttfb_ms) }}</span></td>
-                    <td>{{ view.requests }}<template v-if="view.failed_requests"> ({{ view.failed_requests }} failed)</template> · {{ milliseconds(view.request_ms) }}</td>
-                    <td>{{ view.errors }}</td>
+                    <td v-if="allScreens" class="um-path">{{ view.route }}</td>
+                    <td><span class="kb-tag" :data-tone="vitalTone('lcp', view.lcp_ms)" :title="COLUMN_HELP.lcp">{{ milliseconds(view.lcp_ms) }}</span></td>
+                    <td><span class="kb-tag" :data-tone="vitalTone('inp', view.inp_ms)" :title="COLUMN_HELP.inp">{{ milliseconds(view.inp_ms) }}</span></td>
+                    <td><span class="kb-tag" :data-tone="vitalTone('cls', view.cls)" :title="COLUMN_HELP.cls">{{ view.cls ?? '–' }}</span></td>
+                    <td><span class="kb-tag" :data-tone="vitalTone('fcp', view.fcp_ms)" :title="COLUMN_HELP.fcp">{{ milliseconds(view.fcp_ms) }}</span></td>
+                    <td><span class="kb-tag" :data-tone="vitalTone('ttfb', view.ttfb_ms)" :title="COLUMN_HELP.ttfb">{{ milliseconds(view.ttfb_ms) }}</span></td>
+                    <td :title="COLUMN_HELP.requests">{{ view.requests }}<template v-if="view.failed_requests"> ({{ view.failed_requests }} failed)</template> · {{ milliseconds(view.request_ms) }}</td>
+                    <td :title="COLUMN_HELP.errors">{{ view.errors }}</td>
                   </tr>
                 </tbody>
               </table>

@@ -112,6 +112,8 @@ export interface ScreenView {
 export interface ScreenSummary {
   route: string; views: number; lcp_p75_ms: number | null; inp_p75_ms: number | null; cls_p75: number | null;
   fcp_p75_ms?: number | null; ttfb_p75_ms?: number | null;
+  /** When the screen was last viewed (newest first is the list order). */
+  last_view?: string | null;
   errors: number; slow_interactions: number; requests_per_view: number;
 }
 export interface ScreenViews { available: boolean; reason: string | null; window_hours?: number; views: ScreenView[]; screens: ScreenSummary[] }
@@ -147,3 +149,20 @@ export const componentForScreen = (map: UiMap | null, route: string): UiComponen
 export const screenLine = (screen: ScreenSummary): string =>
   `${screen.views} view${screen.views === 1 ? '' : 's'} · LCP ${milliseconds(screen.lcp_p75_ms)} · FCP ${milliseconds(screen.fcp_p75_ms)}`
   + ` · TTFB ${milliseconds(screen.ttfb_p75_ms)}${screen.errors ? ` · ${screen.errors} error${screen.errors === 1 ? '' : 's'}` : ''}`;
+
+export type LiveColumn = 'time' | 'screen' | 'lcp' | 'inp' | 'cls' | 'fcp' | 'ttfb' | 'requests' | 'errors';
+
+/** What each column of the screen-view table means, for its tooltip. Thresholds are Google's published Web Vitals ones. */
+export const COLUMN_HELP: Record<LiveColumn, string> = {
+  time: 'When the screen was opened in the browser (your local time).',
+  screen: 'The screen, named by its route template from the UI map, for example /orders/:id.',
+  lcp: 'Largest Contentful Paint: how long until the biggest visible element (hero image, heading, block of text) is drawn. Good ≤ 2.5 s, poor > 4 s.',
+  inp: 'Interaction to Next Paint: how long the page takes to respond after a click, tap or key press, worst case. Good ≤ 200 ms, poor > 500 ms. Empty when nobody interacted with the page.',
+  cls: 'Cumulative Layout Shift: how much visible content jumped around while loading. It has no unit. Good ≤ 0.1, poor > 0.25.',
+  fcp: 'First Contentful Paint: how long until the first text or image appears. Good ≤ 1.8 s, poor > 3 s. Only measured on a full page load, not on in-app navigation.',
+  ttfb: 'Time To First Byte: how long the server took to start answering the page request. Good ≤ 0.8 s, poor > 1.8 s. Only measured on a full page load.',
+  requests: 'Back-end requests this view sent that were recorded, with how many failed, and their combined server time. Only requests the back end sampled are counted.',
+  errors: 'Uncaught JavaScript errors raised while this screen was open.',
+};
+
+export const ALL_SCREENS = '*';

@@ -57,3 +57,28 @@ test('a single-page navigation ends the view and posts it; a page that names its
   install(again);                                                       // already installed by the project: left alone
   assert.deepEqual(again.indexrBrowser, {});
 });
+
+test('a same-origin request carries the view\'s traceparent; cross-origin and self-set ones are left alone', async () => {
+  const { install } = require('./collector.js');
+  const sent = [];
+  const location = { pathname: '/orders', hash: '', href: 'https://x.test/orders', origin: 'https://x.test' };
+  const env = {
+    document: { querySelector: () => null, addEventListener() {}, visibilityState: 'visible' },
+    performance: { now: () => 500, getEntriesByType: () => [], timeOrigin: 1_700_000_000_000 },
+    location, history: { pushState() {}, replaceState() {} }, crypto: webcrypto, URL, Headers, setTimeout: (fn) => fn(),
+    addEventListener() {}, postMessage() {},
+    fetch: async (input, init) => { sent.push(new Headers((init && init.headers) || undefined).get('traceparent')); },
+  };
+  env.top = env.self = env;
+  install(env);
+  const expected = env.indexrBrowser.traceparent();
+  await env.fetch('/api/orders');
+  await env.fetch('https://x.test/api/orders', { headers: { Accept: 'json' } });
+  await env.fetch('https://other.test/api');
+  await env.fetch('/api/own', { headers: { traceparent: '00-' + 'a'.repeat(32) + '-' + 'b'.repeat(16) + '-01' } });
+  assert.equal(sent[0], expected);
+  assert.equal(sent[1], expected);
+  assert.equal(sent[2], null);
+  assert.equal(sent[3], '00-' + 'a'.repeat(32) + '-' + 'b'.repeat(16) + '-01');
+  assert.match(expected, /^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
+});
