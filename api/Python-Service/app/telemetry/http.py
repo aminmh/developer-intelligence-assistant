@@ -419,6 +419,18 @@ def runtime_screen_setup(project_id: str, request: Request) -> dict:
     return screen_setup(project_id)
 
 
+@runtime_router.get("/projects/{project_id}/screens-setup/verify")
+def runtime_screen_setup_verify(project_id: str, trace_id: str, request: Request, control_trace_id: str | None = None) -> dict:
+    """The setup test views as stored, for the Live tab's "Test the setup" (spec live-screens-setup-adapts, clauses 11-15)."""
+    authorize_internal(request)
+    from telemetry.browser import verify_test_views
+    try:
+        validate_project_id(project_id)
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid project identity") from exc
+    return verify_test_views(project_id, trace_id, control_trace_id)
+
+
 @runtime_router.get("/projects/{project_id}/screens/{trace_id}")
 def runtime_screen_view(project_id: str, trace_id: str, request: Request) -> dict:
     authorize_internal(request)

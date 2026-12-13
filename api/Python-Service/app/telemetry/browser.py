@@ -30,7 +30,11 @@ _TRACE_ID = re.compile(r"^[0-9a-f]{32}$")
 _SPAN_ID = re.compile(r"^[0-9a-f]{16}$")
 _PROJECT = "ProjectId = {project_id:String} AND Eligible"
 # Screen views of a project: relayed by it, or naming it as their front end.
-_VIEWS = "(ProjectId = {project_id:String} OR SpanAttributes['browser.frontend.project_id'] = {project_id:String}) AND Eligible"
+# The setup test sends one view on this route (spec live-screens-setup-adapts, clause 11); Live never lists it.
+TEST_ROUTE = "/__live_verify__"
+_NOT_TEST = f"SpanAttributes['browser.route'] != '{TEST_ROUTE}'"
+_VIEWS = ("(ProjectId = {project_id:String} OR SpanAttributes['browser.frontend.project_id'] = {project_id:String}) "
+          f"AND Eligible AND {_NOT_TEST}")
 _PROJECT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 
 
@@ -213,7 +217,7 @@ def screen_setup(project_id: str, *, runtime: Any = None) -> dict[str, Any]:
             f"SELECT ProjectId AS backend_project_id, {frontend} AS frontend_project_id, count() AS views, "
             "countIf(SpanAttributes['browser.route'] NOT IN ('', '(unknown)')) AS named, "
             "countIf(SpanAttributes['browser.vital.fcp_ms'] != '') AS with_fcp, toString(max(Timestamp)) AS last_seen "
-            f"FROM {table} WHERE Eligible{window} AND SpanName = 'browser.page' "
+            f"FROM {table} WHERE Eligible AND {_NOT_TEST}{window} AND SpanName = 'browser.page' "
             f"AND (ProjectId = {{project_id:String}} OR {frontend} IN ({{project_id:String}}, '')) "
             "GROUP BY backend_project_id, frontend_project_id ORDER BY views DESC LIMIT 50", project_id, "")
     except Exception:  # noqa: BLE001 — network, auth, and query errors all mean "not available now"
@@ -230,3 +234,32 @@ def screen_setup(project_id: str, *, runtime: Any = None) -> dict[str, Any]:
         "untagged": [{"backend_project_id": row["backend_project_id"], "views": int(row.get("views") or 0),
                       "last_seen": row.get("last_seen")} for row in untagged[:MAX_UNTAGGED]],
     }
+
+
+def verify_test_views(project_id: str, trace_id: str, control_trace_id: str | None = None, *, runtime: Any = None) -> dict[str, Any]:
+    """What the store holds of the setup's test views: the one sent with the session cookie (``trace_id``) and the control
+    sent without it. ``stored`` is whether the relay's view reached the store; ``frontend_project_id`` is the tag it
+    carries; ``control_stored`` is whether a view without the cookie was kept too (the relay does not enforce it)."""
+    if not _PROJECT_ID.match(project_id) or not _TRACE_ID.match(trace_id) or (
+            control_trace_id is not None and not _TRACE_ID.match(control_trace_id)):
+        return _unavailable("Invalid test view.")
+    runtime = _runtime(runtime)
+    if not runtime.configured:
+        return _unavailable("Runtime telemetry is not configured.")
+    table = f"`{runtime.database}`.`{runtime.table}`"
+    ids = [trace_id] + ([control_trace_id] if control_trace_id else [])
+    try:
+        rows = runtime.rows(
+            "SELECT TraceId AS trace_id, ProjectId AS backend_project_id, "
+            "SpanAttributes['browser.frontend.project_id'] AS frontend_project_id, "
+            "SpanAttributes['browser.frontend.revision_id'] AS frontend_revision_id "
+            f"FROM {table} WHERE Eligible AND SpanName = 'browser.page' AND SpanAttributes['browser.route'] = '{TEST_ROUTE}' "
+            f"AND TraceId IN ({_quoted(ids)}) AND Timestamp >= now() - INTERVAL 1 HOUR LIMIT 10", project_id, "")
+    except Exception:  # noqa: BLE001 — network, auth, and query errors all mean "not available now"
+        return _unavailable("The test view could not be read. Check the Runtime page and retry.")
+    main = next((row for row in rows if row.get("trace_id") == trace_id), None)
+    return {"available": True, "reason": None, "stored": main is not None,
+            "backend_project_id": main.get("backend_project_id") if main else None,
+            "frontend_project_id": (main.get("frontend_project_id") or None) if main else None,
+            "frontend_revision_id": (main.get("frontend_revision_id") or None) if main else None,
+            "control_stored": any(row.get("trace_id") == control_trace_id for row in rows) if control_trace_id else False}

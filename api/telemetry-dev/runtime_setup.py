@@ -50,7 +50,7 @@ HELPER_STATE: dict = {"status": "idle", "message": "Ready", "updated": time.time
 HELPER_LOCK = threading.Lock()
 HELPER_USED_TOKENS: set[str] = set()
 # Bumped whenever helper endpoints change; the root justfile restarts an older helper.
-HELPER_API_VERSION = 44
+HELPER_API_VERSION = 45
 APPROVAL_TIMEOUT_SECONDS = 300
 SETUP_PLAN_TTL_SECONDS = 600
 # Previews created by the browser wizard, keyed by a single-use plan ID (only the latest is kept).
@@ -377,6 +377,21 @@ def serve_helper() -> None:
             return self._json(200, {"plan_id": plan_id, "expires_in": SETUP_PLAN_TTL_SECONDS,
                                     **{key: plan[key] for key in ("project_id", "folder", "files", "git")}})
 
+        def _live_setup_probe(self) -> None:
+            """Ask a back end's browser relay for its snippet and send it a test view, from this computer. Reads one
+            address the page names; changes no file and needs no approval dialog."""
+            import live_setup_probe
+
+            if not self._authorized(unscoped=True):
+                return self._json(403, {"detail": "Runtime setup authorization is invalid or expired."})
+            body = self._read_json(4096)
+            if body is None:
+                return self._json(400, {"detail": "Invalid Live setup request."})
+            try:
+                return self._json(200, live_setup_probe.probe(body.get("backend"), body.get("session_cookie") or "jwt"))
+            except live_setup_probe.ProbeError as exc:
+                return self._json(422, {"detail": str(exc)})
+
         def _live_setup_apply(self) -> None:
             """Apply the previewed Live setup patch after the native approval (single-use token and preview)."""
             import live_setup_local
@@ -676,6 +691,8 @@ def serve_helper() -> None:
                 return self._live_setup_plan()
             if self.path == "/live-setup/apply":
                 return self._live_setup_apply()
+            if self.path == "/live-setup/probe":
+                return self._live_setup_probe()
             if self.path not in {"/setup/apply", "/cleanup", "/remove-project-containers", "/instrumentation/install", "/instrumentation/install-extension", "/instrumentation/install-index-hook"}:
                 return self._json(404, {"detail": "Not found."})
             if not self._authorized(): return self._json(403, {"detail": "Runtime setup authorization is invalid or expired."})

@@ -5,7 +5,7 @@ import { CircleAlert, CircleCheck, CircleDashed, Download, LoaderCircle, Monitor
 import { makeRequest } from '../ui/makeRequest';
 import {
   LOCAL_HELPER, applyLocally, backendOptions, changesPath, finishSteps, helperSupportsLiveSetup, patchFileName, patchPath,
-  previewLocally, setupChecks, setupSteps, type HelperCalls, type ScreenSetup, type SetupChanges,
+  helperSupportsProbe, previewLocally, setupChecks, setupSteps, testSetup, type HelperCalls, type VerifyStep, type ScreenSetup, type SetupChanges,
 } from '../utils/liveSetup';
 
 const props = defineProps<{
@@ -51,11 +51,14 @@ const chooseBackend = (value: string) => { backend.value = value; changes.value 
 // Apply on this computer: only when a recent desktop helper runs here (a local install started with `just up`). The
 // helper opens a folder chooser and its own approval dialog; this page never writes files.
 const helperReady = ref(false);
+const probeReady = ref(false);
 onMounted(async () => {
   try {
     const health = await fetch(`${LOCAL_HELPER}/health`, { cache: 'no-store', signal: AbortSignal.timeout(1500) });
-    helperReady.value = helperSupportsLiveSetup(await health.json());
-  } catch { helperReady.value = false; }
+    const info = await health.json();
+    helperReady.value = helperSupportsLiveSetup(info);
+    probeReady.value = helperSupportsProbe(info);
+  } catch { helperReady.value = false; probeReady.value = false; }
 });
 const helper: HelperCalls = {
   token: async () => {
@@ -89,6 +92,26 @@ const applyHere = async (projectId: string) => {
     local.value = { ...local.value, [projectId]: { state: 'done', message: await applyLocally(helper, current.planId) } };
   } catch (cause: any) {
     local.value = { ...local.value, [projectId]: { state: 'error', message: cause?.message } };
+  }
+};
+// Test the setup: the helper asks the back end for its snippet and sends a test view from this computer; the API then
+// reports what it stored. Failures stop at the first broken step with one fix.
+const backendAddress = ref('');
+const testing = ref(false);
+const testError = ref('');
+const testSteps = ref<VerifyStep[]>([]);
+const runTest = async () => {
+  testing.value = true; testError.value = ''; testSteps.value = [];
+  try {
+    testSteps.value = await testSetup(helper, async (trace, control) => {
+      const query = new URLSearchParams({ trace_id: trace, ...(control ? { control_trace_id: control } : {}) });
+      const response = await makeRequest(`/api/projects/${encodeURIComponent(props.projectId)}/screens-setup/verify?${query}`);
+      return response.ok ? await response.json().catch(() => null) : null;
+    }, props.projectId, backendAddress.value.trim());
+  } catch (cause: any) {
+    testError.value = cause?.message || 'The setup could not be tested.';
+  } finally {
+    testing.value = false;
   }
 };
 const copied = ref('');
@@ -152,6 +175,25 @@ const copy = async (key: string, text: string) => {
         <p v-for="note in changes.notes" :key="note" class="kb-note">{{ note }}</p>
       </template>
       <p class="kb-note">Or follow the steps below by hand.</p>
+    </section>
+    <section v-if="probeReady" class="ls-auto" aria-label="Test the setup">
+      <b><MonitorCheck aria-hidden="true" /> Test the setup</b>
+      <p class="kb-note">Sends one test view through the back end's relay from this computer and reports the first step that fails. Test views never appear in Live.</p>
+      <div class="ls-row">
+        <label class="ls-label">Back end address
+          <input v-model="backendAddress" class="kb-input" type="url" placeholder="https://shop.example.localhost" aria-label="Back end address as your browser reaches it" @keydown.enter="runTest">
+        </label>
+        <button type="button" class="kb-btn" :disabled="testing || !backendAddress.trim()" @click="runTest"><LoaderCircle v-if="testing" class="kb-spin" aria-hidden="true" />Test the setup</button>
+      </div>
+      <p v-if="testError" class="kb-rev-note" data-tone="warn"><CircleAlert aria-hidden="true" />{{ testError }}</p>
+      <ul v-if="testSteps.length" class="ls-checks" aria-label="Test results">
+        <li v-for="step in testSteps.filter((item) => item.state !== 'skipped')" :key="step.id" :data-state="step.state === 'ok' ? 'done' : step.state === 'fail' ? 'warn' : 'todo'">
+          <CircleCheck v-if="step.state === 'ok'" aria-hidden="true" />
+          <CircleAlert v-else-if="step.state === 'fail'" aria-hidden="true" />
+          <CircleDashed v-else aria-hidden="true" />
+          <span>{{ step.text }}</span>
+        </li>
+      </ul>
     </section>
     <ul v-if="checks.length" class="ls-checks" aria-label="Setup checks">
       <li v-for="check in checks" :key="check.text" :data-state="check.state">
