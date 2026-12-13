@@ -388,7 +388,11 @@ def test_vite_proxy(tmp_path):
         result, root, store, source_for = frontend_only(tmp_path / name, {**vue, "vite.config.ts": config})
         diff = result["projects"][0]["diff"]
         added = "\n".join(changed_lines(diff, "vite.config.ts")[0])
-        assert "'/_indexer': 'http://localhost:8000'" in added, name
+        if name == "proxied":    # clause 1: the app's own API target is reused, and no address is assumed
+            assert "'/_indexer': { target: 'http://localhost:8000', changeOrigin: true, secure: false }" in added
+            assert not any("is assumed" in step for step in result["manual"])
+        else:
+            assert "'/_indexer': 'http://localhost:8000'" in added, name
         applies(root, diff)
         subprocess.run(["git", "apply", str(root.parent / "web.patch")], cwd=root, check=True)
         text = (root / "vite.config.ts").read_text()
@@ -396,9 +400,88 @@ def test_vite_proxy(tmp_path):
         assert text.count("{") == text.count("}"), name
         if name == "proxied":
             assert text.index("'/_indexer'") < text.index("'/api'")
-        assert any("/_indexer" in step and "vite.config.ts" in step for step in result["manual"]), name   # check the address
+        if name != "proxied":                                                                    # an assumed address needs a check
+            assert any("/_indexer" in step and "vite.config.ts" in step for step in result["manual"]), name
         assert "vite.config.ts" not in setup_changes("web", store=store, source_for=source_for)["projects"][0]["files"]
 
     # No Vite config: the dev server is unknown, so routing /_indexer is a manual step.
     result, _root, _store, _source = frontend_only(tmp_path / "none", vue)
     assert any("/_indexer" in step and "dev server" in step for step in result["manual"])
+
+
+def test_the_proxy_reuses_the_apps_own_api_target(tmp_path):
+    """Clause 1: /_indexer gets the options of the existing /api entry (a tenant host behind a gateway), and no
+    address is assumed; a file with no /api entry keeps the default and says so."""
+    store = Store(("cs_1", "web", "consumer"), ("cs_1", "api", "provider"))
+    tenant = ('{\n  "/api": {\n    "target": "https://shop.example.localhost",\n    "secure": false,\n'
+              '    "changeOrigin": true,\n    "pathRewrite": {"^/api": ""}\n  }\n}\n')
+    source_for, roots = sources(tmp_path, {
+        "web": {
+            "package.json": json.dumps({"dependencies": {"@angular/core": "15.0.4"}}), "nx.json": "{}",
+            "apps/client/project.json": project_json("client", {"proxyConfig": "apps/client/proxy.conf.json"}),
+            "apps/client/proxy.conf.json": tenant,
+            "apps/client/src/main.ts": ANGULAR_MAIN, "apps/client/src/index.html": PAGE, "apps/client/src/app/app.module.ts": "",
+            "apps/auth/project.json": project_json("auth", {"proxyConfig": "apps/auth/proxy.conf.json"}),
+            "apps/auth/proxy.conf.json": "{}\n",
+            "apps/auth/src/main.ts": ANGULAR_MAIN, "apps/auth/src/index.html": PAGE, "apps/auth/src/app/app.module.ts": "",
+        },
+        "api": {"composer.json": "{}\n"},
+    })
+    result = setup_changes("web", store=store, source_for=source_for)
+    diff = result["projects"][0]["diff"]
+    applies(roots["web"], diff)
+    subprocess.run(["git", "apply", str(roots["web"].parent / "web.patch")], cwd=roots["web"], check=True)
+    client = json.loads((roots["web"] / "apps/client/proxy.conf.json").read_text())["/_indexer"]
+    assert client == {"target": "https://shop.example.localhost", "secure": False, "changeOrigin": True}
+    auth = json.loads((roots["web"] / "apps/auth/proxy.conf.json").read_text())["/_indexer"]
+    assert auth["target"] == "http://localhost:8000"
+    assumed = [step for step in result["manual"] if "is assumed" in step]
+    assert len(assumed) == 1 and "apps/auth/proxy.conf.json" in assumed[0] and "apps/client/proxy.conf.json" not in assumed[0]
+
+
+COMPOSE_PATH_ONLY = '''services:
+    php:
+        labels:
+            - "traefik.enable=true"
+            - "traefik.http.routers.php.rule=PathPrefix(`/api`)"
+            - "traefik.http.routers.php.tls.domains[0].main=example.localhost"
+'''
+COMPOSE_HOST = '''services:
+    app:
+        labels:
+            - "traefik.http.routers.app.rule=Host(`shop.example.localhost`) && PathPrefix(`/api`)"
+            - "traefik.http.routers.app.tls=true"
+'''
+
+
+def test_the_gateway_routes_the_relay_like_the_api(tmp_path):
+    """Clauses 3-4: a Traefik rule that routes /api gains /_indexer (the wrapped form is valid with any other terms), a
+    concrete Host becomes the front end's proxy default, nginx and Caddy get a manual step naming the file, and
+    an already-routed rule is left alone."""
+    store = Store(("cs_1", "web", "consumer"), ("cs_1", "api", "provider"))
+    web = {"package.json": json.dumps({"dependencies": {"@angular/core": "15.0.4"}}), "nx.json": "{}",
+           "apps/tenant/project.json": project_json("tenant", {"proxyConfig": "apps/tenant/proxy.conf.json"}),
+           "apps/tenant/proxy.conf.json": "{}\n", "apps/tenant/src/main.ts": ANGULAR_MAIN,
+           "apps/tenant/src/index.html": PAGE, "apps/tenant/src/app/app.module.ts": ""}
+    api = {"composer.json": "{}\n", "docker-compose.yml": COMPOSE_HOST, "docker-compose.override.yml": COMPOSE_PATH_ONLY,
+           "nginx-prod.conf": "server {\n  location /api { proxy_pass http://php; }\n}\n", "Caddyfile": "example.test {\n  handle /api/* { reverse_proxy php }\n}\n"}
+    source_for, roots = sources(tmp_path, {"web": web, "api": api})
+    result = setup_changes("web", store=store, source_for=source_for)
+    backend = result["projects"][1]
+    assert set(backend["files"]) >= {"docker-compose.yml", "docker-compose.override.yml"}
+    applies(roots["api"], backend["diff"])
+    subprocess.run(["git", "apply", str(roots["api"].parent / "api.patch")], cwd=roots["api"], check=True)
+    host = (roots["api"] / "docker-compose.yml").read_text()
+    assert "Host(`shop.example.localhost`) && (PathPrefix(`/api`) || PathPrefix(`/_indexer`))" in host
+    only = (roots["api"] / "docker-compose.override.yml").read_text()
+    assert "rule=(PathPrefix(`/api`) || PathPrefix(`/_indexer`))" in only
+    # The Host and its TLS label give the dev-server proxy its default, so no address is assumed.
+    front = result["projects"][0]["diff"]
+    assert "https://shop.example.localhost" in front and "changeOrigin" in front
+    assert not any("is assumed" in step for step in result["manual"])
+    assert any("nginx-prod.conf" in step and "/_indexer" in step for step in result["manual"])
+    assert any("Caddyfile" in step and "/_indexer" in step for step in result["manual"])
+    assert result["routing"]["target"] == "https://shop.example.localhost"
+    # A second run finds the rules already routed and changes nothing in the compose files.
+    again = setup_changes("web", store=store, source_for=source_for)
+    assert not {"docker-compose.yml", "docker-compose.override.yml"} & set(again["projects"][1]["files"])
