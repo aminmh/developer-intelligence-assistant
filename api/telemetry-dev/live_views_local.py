@@ -6,7 +6,7 @@ collector on this machine. It applies the relay's rules (``BrowserTelemetry`` in
 and span count, hex IDs, bounded times and durations, and a route name made of safe characters.
 
 Who may post: a web page can send a JSON POST only after a preflight this helper does not grant, and a ``text/plain``
-POST is refused, so only an extension's background worker (Origin ``chrome-extension://...``) gets through. Hosts the
+POST is refused, so only an extension's background worker (Origin ``chrome-extension://...`` or ``moz-extension://...``) gets through. Hosts the
 developer did not register are ignored.
 """
 
@@ -245,7 +245,8 @@ def handle_views(body: bytes, origin: str, sites: LiveSites, *, send: Callable[[
 
 
 def extension_origin(origin: str) -> bool:
-    return re.fullmatch(r"chrome-extension://[a-p]{32}", origin or "") is not None
+    """Chrome gives an extension a 32-letter ID; Firefox a random UUID per install."""
+    return re.fullmatch(r"chrome-extension://[a-p]{32}|moz-extension://[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", origin or "") is not None
 
 
 def _main(argv: list[str]) -> int:

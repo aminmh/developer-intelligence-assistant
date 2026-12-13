@@ -20,7 +20,7 @@ How screen views reach the Live tab during local development without any change 
 
 ## Normative Behavior
 
-1. WHEN a post to `/live-views` carries an origin other than `chrome-extension://` followed by 32 letters a to p, the helper MUST answer 403 and store nothing.
+1. WHEN a post to `/live-views` carries an origin other than `chrome-extension://` followed by 32 letters a to p, or `moz-extension://` followed by a lowercase UUID (Firefox), the helper MUST answer 403 and store nothing.
 2. WHEN a post is accepted, the helper MUST answer 204 whether or not any span was stored.
 3. WHEN the helper stores a span, the helper MUST store the route template that matches the span's path and MUST NOT store the path.
 4. WHEN no template matches, the helper MUST store the route `(unmatched)`.

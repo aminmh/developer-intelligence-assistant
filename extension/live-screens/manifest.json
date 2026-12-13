@@ -3,7 +3,7 @@
   "name": "Developer Assistant: Live screens",
   "version": "0.1.0",
   "description": "Sends screen views of the sites you choose to Developer Assistant's local helper. Nothing is installed in the project and nothing leaves your computer.",
-  "minimum_chrome_version": "111",
+  "minimum_chrome_version": "121",
   "permissions": [
     "storage",
     "scripting",
@@ -16,7 +16,10 @@
     "*://*/*"
   ],
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "background.js",
+    "scripts": [
+      "background.js"
+    ]
   },
   "action": {
     "default_title": "Live screens",
@@ -33,5 +36,16 @@
     "32": "icons/icon-32.png",
     "48": "icons/icon-48.png",
     "128": "icons/icon-128.png"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "live-screens@developer-assistant.local",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    }
   }
 }
