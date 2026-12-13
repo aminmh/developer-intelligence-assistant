@@ -15,6 +15,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import subprocess
 import time
 import urllib.request
 from pathlib import Path
@@ -70,6 +71,22 @@ class LiveSites:
         tmp.replace(self.path)
         self._matchers.pop(host, None)
         return {"host": host, "project_id": project_id, "routes": len(clean)}
+
+    def listing(self) -> list[dict[str, Any]]:
+        """The registered sites without their templates."""
+        return [{"host": host, "project_id": site.get("project_id"), "revision_id": site.get("revision_id"), "routes": len(site.get("templates") or [])}
+                for host, site in sorted(self._read()["sites"].items())]
+
+    def remove(self, host: Any) -> bool:
+        data = self._read()
+        if not isinstance(host, str) or host not in data["sites"]:
+            return False
+        del data["sites"][host]
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        tmp.replace(self.path)
+        self._matchers.pop(host, None)
+        return True
 
     def lookup(self, host: str) -> tuple[dict[str, Any], Any] | None:
         site = self._read()["sites"].get(host)
@@ -140,19 +157,63 @@ def otlp_payload(spans: list[dict[str, Any]], project_id: str, revision_id: str)
                         "startTimeUnixNano": f"{span['start_ms']}000000",
                         "endTimeUnixNano": f"{span['start_ms'] + span['duration_ms']}000000", "attributes": attributes})
     resource = [_attribute("indexer.schema.version", SCHEMA_VERSION), _attribute("indexer.project_id", project_id),
-                _attribute("indexer.revision_id", revision_id), _attribute("service.name", f"{project_id}-browser"),
+                _attribute("indexer.revision_id", revision_id), _attribute("indexer.code_dirty", False),
+                _attribute("service.name", f"{project_id}-browser"),
                 _attribute("indexer.sampling.ratio", "1")]
     return {"resourceSpans": [{"resource": {"attributes": resource}, "scopeSpans": [{"scope": {"name": SCOPE_NAME}, "spans": entries}]}]}
 
 
-def _post(payload: dict[str, Any]) -> bool:
-    request = urllib.request.Request(COLLECTOR, data=json.dumps(payload).encode(), method="POST",
-                                     headers={"Content-Type": "application/json"})
+STATS: dict[str, Any] = {"received": 0, "forwarded": 0, "failed": 0, "last_error": None, "via": None}
+_CONTAINER: dict[str, Any] = {"id": None, "at": 0.0}
+
+
+def _post_http(body: bytes) -> bool:
+    request = urllib.request.Request(COLLECTOR, data=body, method="POST", headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=2) as response:        # noqa: S310 — a fixed loopback address
+        with urllib.request.urlopen(request, timeout=1.5) as response:      # noqa: S310 — a fixed loopback address
             return 200 <= response.status < 300
     except OSError:
         return False
+
+
+def _collector_container() -> str | None:
+    """The collector's container, for stacks whose collector sits on an internal Docker network (the runtime profile):
+    its published port never reaches the host, so the helper hands the batch to a process inside the container."""
+    if _CONTAINER["id"] and time.time() - _CONTAINER["at"] < 60:
+        return _CONTAINER["id"]
+    try:
+        found = subprocess.run(["docker", "ps", "-q", "--filter", "label=com.docker.compose.service=telemetry-collector-runtime"],
+                               capture_output=True, text=True, timeout=5, check=False).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        found = []
+    _CONTAINER.update(id=found[0] if found else None, at=time.time())
+    return _CONTAINER["id"]
+
+
+def _post_docker(body: bytes) -> bool:
+    container = _collector_container()
+    if not container:
+        return False
+    try:
+        run = subprocess.run(["docker", "exec", "-i", container, "wget", "-q", "-O", "/dev/null", "--header=Content-Type: application/json",
+                              "--post-file=/dev/stdin", "http://127.0.0.1:4318/v1/traces"],
+                             input=body, capture_output=True, timeout=8, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return run.returncode == 0
+
+
+def _post(payload: dict[str, Any]) -> bool:
+    """Forward to the collector: its published port when the host can reach it, else through its container."""
+    body = json.dumps(payload).encode()
+    if _post_http(body):
+        STATS["via"] = "port"
+        return True
+    if _post_docker(body):
+        STATS["via"] = "docker"
+        return True
+    STATS["last_error"] = "The collector is not reachable: port 24318 is closed and no collector container is running."
+    return False
 
 
 def handle_views(body: bytes, origin: str, sites: LiveSites, *, send: Callable[[dict[str, Any]], bool] = _post,
@@ -173,7 +234,12 @@ def handle_views(body: bytes, origin: str, sites: LiveSites, *, send: Callable[[
         spans = [span for span in (clean_span(raw, matcher, now) for raw in data["spans"][:MAX_SPANS]) if span]
         if not spans:
             return 0
-        return len(spans) if send(otlp_payload(spans, site["project_id"], site["revision_id"])) else 0
+        STATS["received"] += len(spans)
+        if send(otlp_payload(spans, site["project_id"], site["revision_id"])):
+            STATS["forwarded"] += len(spans)
+            return len(spans)
+        STATS["failed"] += len(spans)
+        return 0
     except Exception:  # noqa: BLE001 — telemetry must never fail the helper
         return 0
 

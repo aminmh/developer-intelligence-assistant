@@ -237,6 +237,7 @@ const ownersOf = (callId: number) => (map.value?.components || [])
               <p v-if="liveLoading && !live" class="kb-note" role="status"><LoaderCircle class="kb-spin" aria-hidden="true" /> Reading screen views…</p>
               <p v-else-if="live && !live.available" class="kb-rev-note" data-tone="warn"><CircleAlert aria-hidden="true" />{{ live.reason }}</p>
               <template v-else-if="live">
+                <div class="um-live-bar"><button type="button" class="kb-btn" :disabled="liveLoading" @click="loadLive"><LoaderCircle v-if="liveLoading" class="kb-spin" aria-hidden="true" />Refresh</button></div>
                 <button v-for="screen in liveScreens" :key="screen.route" type="button" class="um-row" :aria-current="liveRoute === screen.route ? 'true' : undefined" @click="liveRoute = screen.route; liveDetail = null">
                   <span class="um-path">{{ screen.route }}</span>
                   <span class="um-sub">{{ screenLine(screen) }}</span>
@@ -247,7 +248,6 @@ const ownersOf = (callId: number) => (map.value?.components || [])
                 </template>
                 <template v-else>
                   <LiveSetup compact :project-id="projectId" :framework="map?.framework" :inertia="liveInertia" :status="liveSetup" />
-                  <button type="button" class="kb-btn" :disabled="liveLoading" @click="loadLive"><LoaderCircle v-if="liveLoading" class="kb-spin" aria-hidden="true" />Refresh</button>
                 </template>
               </template>
             </div>
@@ -363,6 +363,7 @@ const ownersOf = (callId: number) => (map.value?.components || [])
 </template>
 
 <style scoped>
+.um-live-bar { display: flex; justify-content: flex-end; margin-bottom: 0.375rem; }
 .um-wrap { max-width: 90rem; }
 .um-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.625rem 1rem; }
 .um-search { position: relative; flex: 1 1 16rem; min-width: 12rem; margin-left: auto; }

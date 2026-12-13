@@ -45,9 +45,10 @@ class Case(unittest.TestCase):
         self.assertEqual(attributes["browser.vital.cls"], {"doubleValue": 0.012})
         self.assertEqual((span["name"], span["kind"], span["traceId"]), ("browser.page", 3, TRACE))
         self.assertEqual(span["endTimeUnixNano"], f"{NOW - 100}000000")
-        resource = {a["key"]: a["value"]["stringValue"] for a in payload["resourceSpans"][0]["resource"]["attributes"]}
+        resource = {a["key"]: next(iter(a["value"].values())) for a in payload["resourceSpans"][0]["resource"]["attributes"]}
         self.assertEqual((resource["indexer.project_id"], resource["indexer.revision_id"], resource["indexer.schema.version"]),
                          ("web", "rev_1", "indexer-telemetry-v2"))
+        self.assertIs(resource["indexer.code_dirty"], False)         # the collector's privacy filter drops spans without it
 
     def test_a_route_the_page_named_wins_and_unknown_hosts_are_ignored(self):
         self.assertEqual(self.handle(self.batch(view(route="/custom/:x", path=None))), 1)
@@ -88,3 +89,47 @@ class Case(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ForwardTest(unittest.TestCase):
+    def test_the_port_is_tried_first_then_the_collector_container(self):
+        calls = []
+        original = (lv._post_http, lv._post_docker)
+        try:
+            lv._post_http, lv._post_docker = (lambda body: calls.append("port") or False), (lambda body: calls.append("docker") or True)
+            self.assertTrue(lv._post({"resourceSpans": []}))
+            self.assertEqual((calls, lv.STATS["via"]), (["port", "docker"], "docker"))
+            calls.clear()
+            lv._post_http = lambda body: calls.append("port") or True
+            self.assertTrue(lv._post({"resourceSpans": []}))
+            self.assertEqual((calls, lv.STATS["via"]), (["port"], "port"))
+            lv._post_http, lv._post_docker = (lambda body: False), (lambda body: False)
+            self.assertFalse(lv._post({"resourceSpans": []}))
+            self.assertIn("not reachable", lv.STATS["last_error"])
+        finally:
+            lv._post_http, lv._post_docker = original
+
+    def test_counters_follow_what_was_forwarded(self):
+        directory = tempfile.TemporaryDirectory()
+        sites = lv.LiveSites(Path(directory.name) / "s.json")
+        sites.register("shop.test", "web", "rev_1", ["/**"])
+        before = dict(lv.STATS)
+        raw = json.dumps({"v": 1, "origin": "https://shop.test", "spans": [view()]}).encode()
+        lv.handle_views(raw, EXT, sites, send=lambda payload: True, now_ms=NOW)
+        lv.handle_views(raw, EXT, sites, send=lambda payload: False, now_ms=NOW)
+        self.assertEqual((lv.STATS["received"] - before["received"], lv.STATS["forwarded"] - before["forwarded"], lv.STATS["failed"] - before["failed"]), (2, 1, 1))
+        directory.cleanup()
+
+
+class ListingTest(unittest.TestCase):
+    def test_sites_can_be_listed_and_removed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sites = lv.LiveSites(Path(directory) / "s.json")
+            sites.register("b.test", "web", "rev_2", ["/", "/x"])
+            sites.register("a.test", "web", "rev_1", ["/"])
+            self.assertEqual(sites.listing(), [{"host": "a.test", "project_id": "web", "revision_id": "rev_1", "routes": 1},
+                                               {"host": "b.test", "project_id": "web", "revision_id": "rev_2", "routes": 2}])
+            self.assertTrue(sites.remove("a.test"))
+            self.assertFalse(sites.remove("a.test"))
+            self.assertIsNone(sites.lookup("a.test"))
+            self.assertEqual([s["host"] for s in lv.LiveSites(sites.path).listing()], ["b.test"])

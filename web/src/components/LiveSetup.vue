@@ -5,7 +5,7 @@ import { CircleAlert, CircleCheck, CircleDashed, Download, LoaderCircle, Monitor
 import { makeRequest } from '../ui/makeRequest';
 import {
   LOCAL_HELPER, applyLocally, backendOptions, changesPath, finishSteps, helperSupportsLiveSetup, helperSupportsLiveViews, patchFileName, patchPath,
-  previewLocally, registerSite, setupChecks, setupSteps, type HelperCalls, type ScreenSetup, type SetupChanges,
+  previewLocally, registerSite, stopTracking, trackedSites, type TrackedSite, setupChecks, setupSteps, type HelperCalls, type ScreenSetup, type SetupChanges,
 } from '../utils/liveSetup';
 
 const props = defineProps<{
@@ -58,6 +58,14 @@ onMounted(async () => {
     const info = await health.json();
     helperReady.value = helperSupportsLiveSetup(info);
     viewsReady.value = helperSupportsLiveViews(info);
+    if (viewsReady.value) {
+      try {
+        siteAddress.value = localStorage.getItem(addressKey.value) || '';
+        const open = localStorage.getItem(openKey);
+        trackOpen.value = open === null ? null : open === '1';
+      } catch { /* storage blocked */ }
+      void loadSites();
+    }
   } catch { helperReady.value = false; viewsReady.value = false; }
 });
 const helper: HelperCalls = {
@@ -96,7 +104,21 @@ const applyHere = async (projectId: string) => {
 };
 // Track on this computer: no change to the project. The helper learns which project and route templates a host belongs to;
 // the Live screens extension then sends that host's views to the helper.
+const addressKey = computed(() => `live-track-address:${props.projectId}`);
+const openKey = 'live-track-open';
 const siteAddress = ref('');
+const trackOpen = ref<boolean | null>(null);       // null: follow the default (open until views arrive)
+const sites = ref<TrackedSite[]>([]);
+const mine = computed(() => sites.value.filter((site) => site.project_id === props.projectId));
+const loadSites = async () => { try { sites.value = await trackedSites(helper); } catch { /* the list is a convenience */ } };
+const remember = () => { try { localStorage.setItem(addressKey.value, siteAddress.value.trim()); } catch { /* storage blocked */ } };
+const toggled = (event: Event) => {
+  trackOpen.value = (event.target as HTMLDetailsElement).open;
+  try { localStorage.setItem(openKey, trackOpen.value ? '1' : '0'); } catch { /* storage blocked */ }
+};
+const stop = async (host: string) => {
+  try { await stopTracking(helper, host); await loadSites(); } catch (cause: any) { siteMessage.value = { tone: 'warn', text: cause?.message || 'Tracking could not be stopped.' }; }
+};
 const registering = ref(false);
 const siteMessage = ref<{ tone: 'ok' | 'warn'; text: string } | null>(null);
 const registerHere = async () => {
@@ -106,6 +128,8 @@ const registerHere = async () => {
     const map = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(typeof map.detail === 'string' ? map.detail : 'The route templates could not be read.');
     const site = await registerSite(helper, props.projectId, siteAddress.value, map);
+    remember();
+    void loadSites();
     siteMessage.value = { tone: 'ok', text: `${site.host} is registered with ${site.routes} route${site.routes === 1 ? '' : 's'}. Open it, click the extension, and press "Track this site".` };
   } catch (cause: any) {
     siteMessage.value = { tone: 'warn', text: cause?.message || 'The site could not be registered.' };
@@ -124,8 +148,8 @@ const copy = async (key: string, text: string) => {
 </script>
 
 <template>
-  <details v-if="viewsReady" class="ls-auto ls-track" :open="!compact" aria-label="Track on this computer">
-    <summary><MonitorCheck aria-hidden="true" /> <b>Track on this computer</b> <span class="kb-note">no change to the project</span></summary>
+  <details v-if="viewsReady" class="ls-auto ls-track" :open="trackOpen ?? !compact" aria-label="Track on this computer" @toggle="toggled">
+    <summary><MonitorCheck aria-hidden="true" /> <b>Track on this computer</b> <span class="kb-note">{{ mine.length ? `tracking ${mine.map((site) => site.host).join(', ')}` : 'no change to the project' }}</span></summary>
     <p class="kb-note">Register the address you open the app at, install the Live screens extension (load <code>extension/live-screens</code> unpacked in Chrome), and press "Track this site" in it. Views reach this tab through the desktop helper; screens are named from this project's routes.</p>
     <div class="ls-row">
       <label class="ls-label">App address
@@ -133,6 +157,9 @@ const copy = async (key: string, text: string) => {
       </label>
       <button type="button" class="kb-btn" :disabled="registering || !siteAddress.trim()" @click="registerHere"><LoaderCircle v-if="registering" class="kb-spin" aria-hidden="true" />Register this site</button>
     </div>
+    <ul v-if="mine.length" class="ls-files" aria-label="Tracked sites">
+      <li v-for="site in mine" :key="site.host">{{ site.host }} · {{ site.routes }} route{{ site.routes === 1 ? '' : 's' }} · {{ site.revision_id.slice(0, 12) }} <button type="button" class="kb-btn" @click="stop(site.host)">Stop tracking</button></li>
+    </ul>
     <p v-if="siteMessage" class="kb-rev-note" :data-tone="siteMessage.tone"><CircleCheck v-if="siteMessage.tone === 'ok'" aria-hidden="true" /><CircleAlert v-else aria-hidden="true" />{{ siteMessage.text }}</p>
   </details>
   <section v-if="compact" v-show="attention.length" class="ls-setup" aria-label="Live setup check">

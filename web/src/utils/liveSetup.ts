@@ -257,3 +257,17 @@ export async function registerSite(calls: HelperCalls, projectId: string, addres
   if (!reply.ok) throw new Error(reply.body?.detail || 'The desktop helper could not register the site.');
   return { host, routes: Number(reply.body?.routes ?? templates.length) };
 }
+
+export interface TrackedSite { host: string; project_id: string; revision_id: string; routes: number }
+
+/** The sites registered with the helper, so the list survives a page reload. */
+export async function trackedSites(calls: HelperCalls): Promise<TrackedSite[]> {
+  const reply = await calls.post('/live-views/sites', {}, await helperToken(calls));
+  if (!reply.ok) throw new Error(reply.body?.detail || 'The desktop helper could not list the tracked sites.');
+  return Array.isArray(reply.body?.sites) ? reply.body.sites : [];
+}
+
+export async function stopTracking(calls: HelperCalls, host: string): Promise<void> {
+  const reply = await calls.post('/live-views/site/remove', { host }, await helperToken(calls));
+  if (!reply.ok) throw new Error(reply.body?.detail || 'The desktop helper could not stop tracking the site.');
+}

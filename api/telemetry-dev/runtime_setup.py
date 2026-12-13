@@ -470,7 +470,23 @@ def serve_helper() -> None:
             except ValueError as exc:
                 return self._json(422, {"detail": str(exc)})
 
+        def _live_view_sites(self) -> None:
+            """The registered sites, so the Live tab can show what is tracked after a page reload."""
+            if not self._authorized(unscoped=True):
+                return self._json(403, {"detail": "Runtime setup authorization is invalid or expired."})
+            return self._json(200, {"sites": LIVE_SITES.listing()})
+
+        def _live_view_site_remove(self) -> None:
+            if not self._authorized(unscoped=True):
+                return self._json(403, {"detail": "Runtime setup authorization is invalid or expired."})
+            body = self._read_json(4096) or {}
+            return self._json(200, {"removed": LIVE_SITES.remove(body.get("host"))})
+
         def do_POST(self) -> None:
+            if self.path == "/live-views/site/remove":
+                return self._live_view_site_remove()
+            if self.path == "/live-views/sites":
+                return self._live_view_sites()
             if self.path == "/live-views":
                 return self._live_views()
             if self.path == "/live-views/site":
@@ -815,6 +831,7 @@ def serve_helper() -> None:
         def do_GET(self) -> None:
             if self.path == "/health": return self._json(200, {
                 "ok": True, "api_version": HELPER_API_VERSION, "helper_bind": HELPER_HOST,
+                "live_views": {key: live_views_local.STATS[key] for key in ("received", "forwarded", "failed", "last_error", "via")},
             })
             if self.path == "/runtime-ssh-credentials":
                 if not self._authorized(unscoped=True):
