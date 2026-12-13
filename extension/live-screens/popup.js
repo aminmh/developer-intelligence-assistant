@@ -8,14 +8,19 @@ async function refresh() {
   try { const url = new URL(tab.url); host = /^https?:$/.test(url.protocol) ? url.hostname : ''; } catch (error) { host = ''; }
   hosts = (await chrome.storage.local.get({ hosts: [] })).hosts;
   const tracked = hosts.includes(host);
-  $('site').textContent = host ? (tracked ? `Tracking ${host}` : host) : 'Open a website to track it.';
+  $('site').textContent = host || 'No website open';
+  $('state').dataset.on = String(tracked);
+  $('state').textContent = !host ? 'Open a website to track it' : tracked ? 'Tracking views' : 'Not tracked';
   $('toggle').disabled = !host;
   $('toggle').textContent = tracked ? 'Stop tracking this site' : 'Track this site';
+  $('toggle').className = tracked ? 'stop' : 'primary';
   const { last } = await chrome.storage.local.get('last');
   $('last').textContent = last ? `Last batch: ${last.spans} view(s) from ${last.host}, helper answered ${last.status || 'nothing'}, ${Math.round((Date.now() - last.at) / 1000)}s ago.` : '';
   chrome.runtime.sendMessage({ type: 'ping' }, (reply) => {
     $('helper').dataset.ok = String(Boolean(reply?.ok));
-    $('helper').textContent = reply?.ok ? 'Helper is running.' : 'Helper not reachable (start it with just up).';
+    $('helper').textContent = reply?.ok ? 'Helper running' : 'Helper offline';
+    $('hint').hidden = Boolean(reply?.ok);
+    $('hint').textContent = reply?.ok ? '' : 'The local helper is not reachable. Start the stack with just up-dev.';
   });
 }
 

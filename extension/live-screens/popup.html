@@ -1,16 +1,39 @@
 <!doctype html>
-<meta charset="utf-8">
-<style>
-  body { width: 280px; margin: 0; padding: 12px; font: 13px system-ui, sans-serif; }
-  h1 { font-size: 14px; margin: 0 0 8px; }
-  button { padding: 6px 10px; margin: 6px 0; }
-  .muted { color: #666; font-size: 12px; }
-  #helper[data-ok="true"]::before { content: "● "; color: #1a7f37; }
-  #helper[data-ok="false"]::before { content: "● "; color: #b42318; }
-</style>
-<h1>Live screens</h1>
-<div id="site" class="muted"></div>
-<button id="toggle" disabled>Track this site</button>
-<div id="helper" class="muted">Checking the helper…</div>
-<div id="last" class="muted"></div>
-<script src="popup.js"></script>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live screens</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <svg class="logo" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="g" x1="6" y1="6" x2="42" y2="42" gradientUnits="userSpaceOnUse">
+          <stop stop-color="#22d3ee"/><stop offset="1" stop-color="#a78bfa"/>
+        </linearGradient>
+      </defs>
+      <rect x="1.5" y="1.5" width="45" height="45" rx="13" fill="#0d1226" stroke="url(#g)" stroke-opacity=".55"/>
+      <path d="M17 14 8.5 24 17 34M31 14 39.5 24 31 34" stroke="url(#g)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M24 15.5c.9 4.6 2.9 6.6 7.5 7.5-4.6.9-6.6 2.9-7.5 7.5-.9-4.6-2.9-6.6-7.5-7.5 4.6-.9 6.6-2.9 7.5-7.5Z" fill="url(#g)"/>
+    </svg>
+    <div class="title">
+      <h1>Live screens</h1>
+      <p>Developer Assistant</p>
+    </div>
+    <span id="helper" class="pill" data-ok="pending">Checking…</span>
+  </header>
+
+  <section class="card">
+    <span class="label">This site</span>
+    <div id="site" class="host">–</div>
+    <div id="state" class="state" data-on="false">Not tracked</div>
+    <button id="toggle" class="primary" disabled>Track this site</button>
+  </section>
+
+  <p id="hint" class="hint" hidden></p>
+  <p id="last" class="hint"></p>
+  <script src="popup.js"></script>
+</body>
+</html>
