@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { setupChecks, setupSteps, type ScreenSetup } from '../src/utils/liveSetup';
+import { helperSupportsLiveViews, registerSite, stopTracking, trackedSites, setupChecks, setupSteps, siteHost, type ScreenSetup } from '../src/utils/liveSetup';
 
 const empty: ScreenSetup = { available: true, reason: null, window_hours: 24, views: 0, named: 0, with_fcp: 0, last_seen: null, untagged: [] };
 
@@ -48,4 +48,30 @@ test('setup checks say which step is missing', () => {
   assert.ok(healthy.every((check) => check.state === 'done'));
   const partly = setupChecks({ ...empty, views: 10, named: 7, with_fcp: 10, last_seen: 't' }, 'web');
   assert.match(partly.find((check) => check.id === 'named')!.text, /3 of 10/);
+});
+
+test('a site is registered with its host and the map routes', async () => {
+  assert.equal(siteHost('https://Shop.Example.localhost:4200/tenant/'), 'shop.example.localhost');
+  assert.equal(siteHost('localhost:3000'), 'localhost');
+  assert.throws(() => siteHost('not a host'), /Enter the address/);
+  assert.throws(() => siteHost(''), /Enter the address/);
+  assert.equal(helperSupportsLiveViews({ ok: true, api_version: 46 }), true);
+  assert.equal(helperSupportsLiveViews({ ok: true, api_version: 45 }), false);
+
+  const sent: any[] = [];
+  const calls = { token: async () => 't', post: async (path: string, body: unknown) => { sent.push([path, body]); return { ok: true, status: 200, body: { routes: 2 } }; } };
+  const result = await registerSite(calls, 'web', 'https://shop.example.localhost:4200', { revision_id: 'rev_1', routes: [{ path: '/' }, { path: '/orders/:id' }, { path: '/' }, { path: 'x' }, {}] });
+  assert.deepEqual(result, { host: 'shop.example.localhost', routes: 2 });
+  assert.deepEqual(sent, [['/live-views/site', { host: 'shop.example.localhost', project_id: 'web', revision_id: 'rev_1', templates: ['/', '/orders/:id'] }]]);
+  await assert.rejects(registerSite(calls, 'web', 'shop.test', { routes: [] }), /no indexed revision/);
+});
+
+test('tracked sites are listed and removed through the helper', async () => {
+  const sent: any[] = [];
+  const calls = { token: async () => 't', post: async (path: string, body: unknown) => { sent.push([path, body]); return { ok: true, status: 200, body: path.endsWith('/sites') ? { sites: [{ host: 'a.test', project_id: 'web', revision_id: 'rev_1', routes: 3 }] } : { removed: true } }; } };
+  assert.deepEqual(await trackedSites(calls), [{ host: 'a.test', project_id: 'web', revision_id: 'rev_1', routes: 3 }]);
+  await stopTracking(calls, 'a.test');
+  assert.deepEqual(sent.map((entry) => entry[0]), ['/live-views/sites', '/live-views/site/remove']);
+  const broken = { token: async () => 't', post: async () => ({ ok: false, status: 403, body: {} }) };
+  await assert.rejects(trackedSites(broken), /could not list/);
 });

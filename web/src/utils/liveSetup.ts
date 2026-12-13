@@ -230,3 +230,46 @@ export async function applyLocally(calls: HelperCalls, planId: string): Promise<
   const files = (reply.body.files || []) as string[];
   return `Changed ${files.length} file${files.length === 1 ? '' : 's'} in ${reply.body.folder}. Nothing is committed: review them with git diff.`;
 }
+
+
+/** The first helper that receives views from the Live screens extension (POST /live-views, POST /live-views/site). */
+export const LIVE_VIEWS_HELPER_VERSION = 46;
+
+export const helperSupportsLiveViews = (health: { ok?: boolean; api_version?: number } | null | undefined): boolean =>
+  Boolean(health?.ok) && Number(health?.api_version) >= LIVE_VIEWS_HELPER_VERSION;
+
+/** The host the extension tracks, from what the developer typed: an address or a bare host, without port or path. */
+export function siteHost(value: string): string {
+  const text = value.trim();
+  let host = '';
+  try { host = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `http://${text}`).hostname.toLowerCase(); } catch { host = ''; }
+  if (!/^[a-z0-9][a-z0-9.-]{0,252}$/.test(host)) throw new Error('Enter the address of the app, for example https://shop.example.localhost:4200.');
+  return host;
+}
+
+/** The part of the UI map that registering a site needs. */
+export interface MapForSite { revision_id?: string; routes?: Array<{ path?: string }> }
+
+/** Tell the helper which project and route templates a host belongs to; the extension then reports that host's views. */
+export async function registerSite(calls: HelperCalls, projectId: string, address: string, map: MapForSite) {
+  const host = siteHost(address);
+  if (!map.revision_id) throw new Error('This project has no indexed revision yet. Index it first.');
+  const templates = [...new Set((map.routes || []).map((route) => route.path).filter((path): path is string => typeof path === 'string' && path.startsWith('/')))];
+  const reply = await calls.post('/live-views/site', { host, project_id: projectId, revision_id: map.revision_id, templates }, await helperToken(calls));
+  if (!reply.ok) throw new Error(reply.body?.detail || 'The desktop helper could not register the site.');
+  return { host, routes: Number(reply.body?.routes ?? templates.length) };
+}
+
+export interface TrackedSite { host: string; project_id: string; revision_id: string; routes: number }
+
+/** The sites registered with the helper, so the list survives a page reload. */
+export async function trackedSites(calls: HelperCalls): Promise<TrackedSite[]> {
+  const reply = await calls.post('/live-views/sites', {}, await helperToken(calls));
+  if (!reply.ok) throw new Error(reply.body?.detail || 'The desktop helper could not list the tracked sites.');
+  return Array.isArray(reply.body?.sites) ? reply.body.sites : [];
+}
+
+export async function stopTracking(calls: HelperCalls, host: string): Promise<void> {
+  const reply = await calls.post('/live-views/site/remove', { host }, await helperToken(calls));
+  if (!reply.ok) throw new Error(reply.body?.detail || 'The desktop helper could not stop tracking the site.');
+}

@@ -149,3 +149,62 @@ def test_setup_status_says_what_arrives_and_what_is_missing():
 
     assert screen_setup("shop-web", runtime=Runtime([OSError("down")]))["available"] is False
     assert screen_setup("shop-web", runtime=type("Off", (), {"configured": False})())["available"] is False
+
+
+def test_screens_are_listed_by_their_latest_view():
+    runtime = Runtime([
+        [page(A, "Cart", 900, timestamp="2026-11-14 10:05:00"), page(B, "Orders", 900, timestamp="2026-11-14 10:04:00"),
+         page("c" * 32, "Orders", 900, timestamp="2026-11-14 10:01:00"), page("d" * 32, "Orders", 900, timestamp="2026-11-14 10:00:00")],
+        [], [],
+    ])
+    screens = screen_views("shop", runtime=runtime)["screens"]
+    assert [(screen["route"], screen["last_view"]) for screen in screens] == [("Cart", "2026-11-14 10:05:00"), ("Orders", "2026-11-14 10:04:00")]
+
+
+def _server(ts, ms=20.0, status=200, **extra):
+    return {"timestamp": ts, "duration_ms": ms, "status_code": status, "span_status": "Unset", **extra}
+
+
+def test_a_view_without_linked_requests_gets_the_requests_that_arrived_while_it_was_open():
+    runtime = Runtime([
+        [page(A, "Orders", 900, timestamp="2026-11-14 10:00:10.000", duration_ms=5000.0),
+         page(B, "Cart", 900, timestamp="2026-11-14 10:00:20.000", duration_ms=2000.0),
+         page("c" * 32, "Home", 900, timestamp="2026-11-14 10:00:30.000", duration_ms=1000.0)],
+        [],
+        [{"view": "c" * 32, "requests": 1, "request_ms": 12.0, "failed": 0}],      # Home is linked by trace ID
+        [_server("2026-11-14 10:00:09.800"), _server("2026-11-14 10:00:12.5", ms=30.0, status=500),
+         _server("2026-11-14 10:00:15.4"),                                                 # after Orders ended (10:00:15.0), before Cart
+         _server("2026-11-14 10:00:21.9", ms=50.0), _server("2026-11-14 10:00:40.0")],
+    ])
+    result = screen_views("shop", runtime=runtime)
+    by_route = {v["route"]: v for v in result["views"]}
+    assert (by_route["Orders"]["requests"], by_route["Orders"]["failed_requests"], by_route["Orders"]["requests_match"]) == (2, 1, "time")
+    assert (by_route["Cart"]["requests"], by_route["Cart"]["request_ms"], by_route["Cart"]["requests_match"]) == (1, 50.0, "time")
+    assert (by_route["Home"]["requests"], by_route["Home"]["requests_match"]) == (1, "trace")
+    sql = runtime.queries[3][0]
+    assert "indexer.browser.trace_id'] = ''" in sql and "NOT LIKE '/_indexer%'" in sql and "ProjectId IN ('shop')" in sql
+
+
+def test_time_matching_is_skipped_when_every_view_is_linked_and_never_breaks_the_list():
+    linked = Runtime([[page(A, "Orders", 900)], [], [{"view": A, "requests": 1, "request_ms": 5.0, "failed": 0}]])
+    assert len(screen_views("shop", runtime=linked).get("views")) == 1 and len(linked.queries) == 3
+    broken = Runtime([[page(A, "Orders", 900)], [], [], OSError("down")])
+    result = screen_views("shop", runtime=broken)
+    assert result["available"] and result["views"][0]["requests"] == 0 and result["views"][0]["requests_match"] is None
+
+
+def test_one_view_falls_back_to_requests_in_its_time_window():
+    runtime = Runtime([
+        [{"name": "browser.page", "span_id": "1" * 16, "route": "Orders", "duration_ms": 4000.0, "timestamp": "2026-11-14 10:00:10.250",
+          "backend_project_id": "shop"}],
+        [],
+        [{"trace_id": "d" * 32, "method": "GET", "route": "/api/orders", "status_code": 200, "duration_ms": 35.0, "span_status": "Unset"}],
+    ])
+    result = screen_view("shop", A, runtime=runtime)
+    assert result["requests_match"] == "time" and [r["route"] for r in result["requests"]] == ["/api/orders"]
+    sql = runtime.queries[2][0]
+    assert "toDateTime64('2026-11-14 10:00:10.250', 3)" in sql and "toIntervalMillisecond(4000)" in sql
+    assert "indexer.browser.trace_id'] = ''" in sql
+    # A timestamp that is not a plain ClickHouse stamp never reaches SQL.
+    odd = Runtime([[{"name": "browser.page", "span_id": "1" * 16, "route": "Orders", "timestamp": "x'); --", "backend_project_id": "shop"}], []])
+    assert screen_view("shop", A, runtime=odd)["requests_match"] is None and len(odd.queries) == 2

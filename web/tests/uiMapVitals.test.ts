@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { screenLine, vitalTone, type ScreenSummary } from '../src/utils/uiMap';
+import { COLUMN_HELP, screenLine, vitalTone, type ScreenSummary } from '../src/utils/uiMap';
 
 // frontend-tests-and-vitals clause 8: FCP and TTFB shown with web.dev's good / poor thresholds.
 test('FCP and TTFB tones follow the published thresholds', () => {
@@ -15,4 +15,9 @@ test('a screen line names LCP, FCP and TTFB at p75', () => {
   assert.equal(screenLine(screen), '2 views · LCP 2.1 s · FCP 1.9 s · TTFB 120 ms · 2 errors');
   assert.equal(screenLine({ ...screen, views: 1, errors: 0, fcp_p75_ms: null, ttfb_p75_ms: undefined }),
     '1 view · LCP 2.1 s · FCP – · TTFB –');
+});
+
+test('every column of the screen-view table explains itself', () => {
+  assert.deepEqual(Object.keys(COLUMN_HELP).sort(), ['cls', 'errors', 'fcp', 'inp', 'lcp', 'requests', 'screen', 'time', 'ttfb']);
+  for (const text of Object.values(COLUMN_HELP)) assert.ok(text.length > 30);
 });

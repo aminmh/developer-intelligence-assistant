@@ -1,0 +1,37 @@
+'use strict';
+const $ = (id) => document.getElementById(id);
+let host = '';
+let hosts = [];
+
+async function refresh() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  try { const url = new URL(tab.url); host = /^https?:$/.test(url.protocol) ? url.hostname : ''; } catch (error) { host = ''; }
+  hosts = (await chrome.storage.local.get({ hosts: [] })).hosts;
+  const tracked = hosts.includes(host);
+  $('site').textContent = host ? (tracked ? `Tracking ${host}` : host) : 'Open a website to track it.';
+  $('toggle').disabled = !host;
+  $('toggle').textContent = tracked ? 'Stop tracking this site' : 'Track this site';
+  const { last } = await chrome.storage.local.get('last');
+  $('last').textContent = last ? `Last batch: ${last.spans} view(s) from ${last.host}, helper answered ${last.status || 'nothing'}, ${Math.round((Date.now() - last.at) / 1000)}s ago.` : '';
+  chrome.runtime.sendMessage({ type: 'ping' }, (reply) => {
+    $('helper').dataset.ok = String(Boolean(reply?.ok));
+    $('helper').textContent = reply?.ok ? 'Helper is running.' : 'Helper not reachable (start it with just up).';
+  });
+}
+
+$('toggle').addEventListener('click', async () => {
+  const tracked = hosts.includes(host);
+  if (!tracked) {
+    const granted = await chrome.permissions.request({ origins: [`*://${host}/*`] });   // a prompt, from this click
+    if (!granted) return;
+  } else {
+    await chrome.permissions.remove({ origins: [`*://${host}/*`] });
+  }
+  const next = tracked ? hosts.filter((item) => item !== host) : [...hosts, host];
+  await chrome.runtime.sendMessage({ type: 'hosts', hosts: next });
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (tab?.id) chrome.tabs.reload(tab.id);                             // scripts attach at document start
+  window.close();
+});
+
+refresh();
