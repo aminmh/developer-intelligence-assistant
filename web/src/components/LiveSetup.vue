@@ -124,6 +124,17 @@ const copy = async (key: string, text: string) => {
 </script>
 
 <template>
+  <details v-if="viewsReady" class="ls-auto ls-track" :open="!compact" aria-label="Track on this computer">
+    <summary><MonitorCheck aria-hidden="true" /> <b>Track on this computer</b> <span class="kb-note">no change to the project</span></summary>
+    <p class="kb-note">Register the address you open the app at, install the Live screens extension (load <code>extension/live-screens</code> unpacked in Chrome), and press "Track this site" in it. Views reach this tab through the desktop helper; screens are named from this project's routes.</p>
+    <div class="ls-row">
+      <label class="ls-label">App address
+        <input v-model="siteAddress" class="kb-input" type="url" placeholder="https://shop.example.localhost:4200" aria-label="Address you open the app at" @keydown.enter="registerHere">
+      </label>
+      <button type="button" class="kb-btn" :disabled="registering || !siteAddress.trim()" @click="registerHere"><LoaderCircle v-if="registering" class="kb-spin" aria-hidden="true" />Register this site</button>
+    </div>
+    <p v-if="siteMessage" class="kb-rev-note" :data-tone="siteMessage.tone"><CircleCheck v-if="siteMessage.tone === 'ok'" aria-hidden="true" /><CircleAlert v-else aria-hidden="true" />{{ siteMessage.text }}</p>
+  </details>
   <section v-if="compact" v-show="attention.length" class="ls-setup" aria-label="Live setup check">
     <p v-for="check in attention" :key="check.text" class="kb-rev-note" data-tone="warn"><CircleAlert aria-hidden="true" />{{ check.text }}</p>
   </section>
@@ -175,17 +186,6 @@ const copy = async (key: string, text: string) => {
       </template>
       <p class="kb-note">Or follow the steps below by hand.</p>
     </section>
-    <section v-if="viewsReady" class="ls-auto" aria-label="Track on this computer">
-      <b><MonitorCheck aria-hidden="true" /> Track on this computer</b>
-      <p class="kb-note">No change to the project. Register the address you open the app at, install the Live screens extension (load <code>extension/live-screens</code> unpacked in Chrome), and press "Track this site" in it. Views reach this tab through the desktop helper; screens are named from this project's routes.</p>
-      <div class="ls-row">
-        <label class="ls-label">App address
-          <input v-model="siteAddress" class="kb-input" type="url" placeholder="https://shop.example.localhost:4200" aria-label="Address you open the app at" @keydown.enter="registerHere">
-        </label>
-        <button type="button" class="kb-btn" :disabled="registering || !siteAddress.trim()" @click="registerHere"><LoaderCircle v-if="registering" class="kb-spin" aria-hidden="true" />Register this site</button>
-      </div>
-      <p v-if="siteMessage" class="kb-rev-note" :data-tone="siteMessage.tone"><CircleCheck v-if="siteMessage.tone === 'ok'" aria-hidden="true" /><CircleAlert v-else aria-hidden="true" />{{ siteMessage.text }}</p>
-    </section>
     <ul v-if="checks.length" class="ls-checks" aria-label="Setup checks">
       <li v-for="check in checks" :key="check.text" :data-state="check.state">
         <CircleCheck v-if="check.state === 'done'" aria-hidden="true" />
@@ -228,6 +228,10 @@ const copy = async (key: string, text: string) => {
 .ls-auto > b svg, .ls-repos .kb-btn svg { width: 0.875rem; height: 0.875rem; vertical-align: -0.125rem; }
 .ls-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: flex-end; }
 .ls-label { display: grid; gap: 0.25rem; font-size: 0.75rem; }
+.ls-track { margin-top: 0.5rem; }
+.ls-track > summary { cursor: pointer; display: flex; gap: 0.375rem; align-items: center; flex-wrap: wrap; }
+.ls-track > summary svg { width: 0.875rem; height: 0.875rem; }
+.ls-track > :not(summary) { margin-top: 0.5rem; }
 .ls-repos { display: grid; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
 .ls-repos > li { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; justify-content: space-between; min-width: 0; }
 .ls-repos details, .ls-local { flex-basis: 100%; }
