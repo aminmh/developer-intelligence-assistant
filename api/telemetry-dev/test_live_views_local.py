@@ -73,8 +73,9 @@ class Case(unittest.TestCase):
 
     def test_only_a_well_formed_extension_origin_is_trusted(self):
         self.assertTrue(lv.extension_origin(EXT))
+        self.assertTrue(lv.extension_origin("moz-extension://0a1b2c3d-4e5f-6789-abcd-ef0123456789"))
         for origin in ("", "https://shop.example.localhost", "http://localhost:3000", "chrome-extension://short", "chrome-extension://" + "A" * 32,
-                       "moz-extension://" + "a" * 32):
+                       "moz-extension://" + "a" * 32, "moz-extension://0A1B2C3D-4e5f-6789-abcd-ef0123456789", "moz-extension://0a1b2c3d-4e5f-6789-abcd-ef0123456789/x"):
             self.assertFalse(lv.extension_origin(origin), origin)
 
     def test_registration_checks_its_input_and_survives_a_new_instance(self):

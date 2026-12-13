@@ -14,14 +14,18 @@ change to the project under test. Design: the RFC `live-screens-without-project-
   not bound by the page's mixed-content rules, which block a page-to-helper post in Safari.
 - Nothing is injected anywhere until you press "Track this site" in the popup (a permission prompt for that host).
 
-The helper accepts posts only from `chrome-extension://` origins, names each screen with the front end's route
+The helper accepts posts only from `chrome-extension://` and `moz-extension://` origins, names each screen with the front end's route
 templates from the UI map (the path itself is never stored) and forwards it to the local collector.
 
 ## Use it
 
-1. Start the stack with `just up-dev` (the helper must report API version 46 or higher at
+1. Start the stack with `just up-dev` (the helper must report API version 47 or higher at
    `http://127.0.0.1:47831/health`).
-2. Chrome → `chrome://extensions` → Developer mode → Load unpacked → this folder. Reload it after pulling changes.
+2. Load the extension. Reload it after pulling changes.
+   - **Chrome, Edge, Brave, Opera, Arc:** open the extensions page → Developer mode → Load unpacked → this folder.
+   - **Firefox 140 or newer:** open `about:debugging#/runtime/this-firefox` → Load Temporary Add-on → pick `manifest.json`
+     in this folder. A temporary add-on is removed when Firefox quits, so load it again after a restart. When you press
+     "Track this site", Firefox asks for the site and for the helper address (`127.0.0.1`).
 3. In Developer Assistant: UI map → Live → Track on this computer → enter the address you open your app at → Register.
 4. Open your app, click the extension, press "Track this site", and click around.
 5. In Live, press Refresh. Views appear as route templates (`/orders/:id`), newest first.
@@ -40,7 +44,8 @@ A view lists its back-end requests in two ways:
 
 ## Not done
 
-- Safari packaging and Firefox; this is Chrome (Manifest V3) only.
+- Safari packaging. Firefox works from a temporary load; a signed, installable Firefox add-on is not published. Firefox
+  may not report INP (it needs the Event Timing API), in which case that column shows a dash.
 - Pairing between the extension and the helper; the helper binds all interfaces and trusts the extension origin pattern.
 - Apps of a monorepo beyond the first one in the UI map.
 - An exact request join for cross-origin APIs.

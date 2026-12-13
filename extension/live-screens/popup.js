@@ -27,7 +27,8 @@ async function refresh() {
 $('toggle').addEventListener('click', async () => {
   const tracked = hosts.includes(host);
   if (!tracked) {
-    const granted = await chrome.permissions.request({ origins: [`*://${host}/*`] });   // a prompt, from this click
+    // A prompt, from this click. Firefox does not grant the helper address at install, so ask for it with the site.
+    const granted = await chrome.permissions.request({ origins: [`*://${host}/*`, 'http://127.0.0.1/*'] });
     if (!granted) return;
   } else {
     await chrome.permissions.remove({ origins: [`*://${host}/*`] });
