@@ -299,7 +299,7 @@ const ownersOf = (callId: number) => (map.value?.components || [])
               <template v-if="liveDetail">
                 <p v-if="!liveDetail.available" class="kb-rev-note" data-tone="warn"><CircleAlert aria-hidden="true" />{{ liveDetail.reason }}</p>
                 <template v-else>
-                  <h3 class="um-heading"><Waypoints aria-hidden="true" />{{ liveDetail.requests_match === 'time' ? 'Requests while this view was open' : 'Requests this view sent' }}</h3>
+                  <h3 class="um-heading"><Waypoints aria-hidden="true" />{{ liveDetail.requests_match === 'time' ? 'Requests while this view was open' : liveDetail.requests_match === 'trace' ? 'Requests this view sent' : 'Back-end requests' }}</h3>
                   <p v-if="liveDetail.requests_match === 'time'" class="kb-note">{{ TIME_MATCH_NOTE }}</p>
                   <table v-if="liveDetail.requests?.length" class="um-table">
                     <thead><tr><th scope="col">Method</th><th scope="col">Route</th><th scope="col">Status</th><th scope="col">Time</th></tr></thead>
@@ -312,7 +312,7 @@ const ownersOf = (callId: number) => (map.value?.components || [])
                     </tbody>
                   </table>
                   <p v-else-if="liveDetail.requests_hidden" class="kb-note">{{ liveDetail.requests_hidden }} request{{ liveDetail.requests_hidden === 1 ? '' : 's' }}. {{ liveDetail.requests_hidden_reason }}</p>
-                  <p v-else class="kb-note">No recorded request names this view. Requests are recorded only when the back end sampled them.</p>
+                  <p v-else class="kb-note">No back-end request was recorded for this view, by trace ID or by time. Usually the screen made no API call while it was open (a redirect, a cached page, or a screen that only shows data it already had). If you expect calls, check that the back end records requests for this project in Runtime, and that the view's open time covers them: very short views, such as a redirect, end before their calls arrive.</p>
                   <p v-if="liveDetail.errors?.length" class="kb-note"><b>JavaScript errors:</b> {{ liveDetail.errors.map((item) => item.error_type).join(', ') }}</p>
                   <p v-if="liveDetail.slow_interactions?.length" class="kb-note"><b>Slow interactions:</b> {{ liveDetail.slow_interactions.map((item) => milliseconds(item.duration_ms)).join(', ') }}</p>
                 </template>
