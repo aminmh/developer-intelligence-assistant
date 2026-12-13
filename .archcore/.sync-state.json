@@ -1126,6 +1126,11 @@
       "source": "frontend-assist/live-screens-without-project-setup.rfc.md",
       "target": "frontend-assist/live-setup-covers-more-projects.plan.md",
       "type": "related"
+    },
+    {
+      "source": "frontend-assist/live-screens-through-the-local-helper.spec.md",
+      "target": "frontend-assist/live-screens-without-project-setup.rfc.md",
+      "type": "implements"
     }
   ]
 }

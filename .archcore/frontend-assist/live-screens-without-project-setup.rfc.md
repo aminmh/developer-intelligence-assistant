@@ -51,6 +51,18 @@ The stated goal for this section is that a developer uses it easily and it does 
 
 A Safari block means a plain page-to-helper post cannot be the only path. A browser extension posts from its background context, which is not bound by the page's mixed-content rule [assumption, to verify], and that is one more reason the extension is the default delivery. Without an extension, Safari developers would need an `https` helper endpoint with a local certificate, or the existing same-origin relay.
 
+## Implementation Outcome
+
+Built as PRs #116 (route matcher and extension), #117 (helper endpoint) and #118 (Live tab). The behavior is specified in @.archcore/frontend-assist/live-screens-through-the-local-helper.spec.md. Findings from the first real run on skiplanner:
+
+- **The extension posts from its background context.** Safari remains unsupported; Chrome works from `http` and `https` pages because the page never calls the helper.
+- **The collector's published port is not reachable on the runtime profile.** Its network is `internal: true`, so the helper falls back to posting from inside the collector's container. Without that, every view was dropped while the helper still answered 204.
+- **The collector's privacy filter drops spans without `indexer.code_dirty=false`.** The helper sets it on every batch.
+- **Requests join to views by `traceparent` only when the API is same-origin.** skiplanner's front end calls its API on another origin whose CORS list does not allow `traceparent`, and an added header would block the call. The Symfony adapter also never called `tagBrowserView`. The reader therefore falls back to matching requests by the time the screen was open, marked as approximate.
+- **INP, FCP and TTFB are partial by nature.** FCP, LCP and TTFB exist only on a full page load; INP exists only after an interaction and not in every browser. A missing value is shown as a dash, never as zero.
+
+Still open: pairing between the extension and the helper (the helper binds `0.0.0.0` and trusts the extension origin pattern), Firefox, Safari, apps of a monorepo beyond the first in the UI map, and an exact request join for cross-origin APIs.
+
 ## Drawbacks
 
 - Local development only; no coverage of staging or production.
