@@ -4,8 +4,9 @@ import { computed, onMounted, ref } from 'vue';
 import { CircleAlert, CircleCheck, CircleDashed, Download, LoaderCircle, MonitorCheck, Wand2 } from 'lucide-vue-next';
 import { makeRequest } from '../ui/makeRequest';
 import {
-  LOCAL_HELPER, applyLocally, backendOptions, changesPath, finishSteps, helperSupportsLiveSetup, patchFileName, patchPath,
-  helperSupportsProbe, previewLocally, setupChecks, setupSteps, testSetup, type HelperCalls, type VerifyStep, type ScreenSetup, type SetupChanges,
+  LOCAL_HELPER, applyLocally, backendOptions, changesPath, finishSteps, helperSupportsLiveSetup, helperSupportsLiveViews, patchFileName, patchPath,
+  helperSupportsProbe, previewLocally, registerSite, stopTracking, trackedSites, type TrackedSite, setupChecks, setupSteps, testSetup,
+  type HelperCalls, type VerifyStep, type ScreenSetup, type SetupChanges,
 } from '../utils/liveSetup';
 
 const props = defineProps<{
@@ -52,13 +53,23 @@ const chooseBackend = (value: string) => { backend.value = value; changes.value 
 // helper opens a folder chooser and its own approval dialog; this page never writes files.
 const helperReady = ref(false);
 const probeReady = ref(false);
+const viewsReady = ref(false);
 onMounted(async () => {
   try {
     const health = await fetch(`${LOCAL_HELPER}/health`, { cache: 'no-store', signal: AbortSignal.timeout(1500) });
     const info = await health.json();
     helperReady.value = helperSupportsLiveSetup(info);
+    viewsReady.value = helperSupportsLiveViews(info);
     probeReady.value = helperSupportsProbe(info);
-  } catch { helperReady.value = false; probeReady.value = false; }
+    if (viewsReady.value) {
+      try {
+        siteAddress.value = localStorage.getItem(addressKey.value) || '';
+        const open = localStorage.getItem(openKey);
+        trackOpen.value = open === null ? null : open === '1';
+      } catch { /* storage blocked */ }
+      void loadSites();
+    }
+  } catch { helperReady.value = false; viewsReady.value = false; probeReady.value = false; }
 });
 const helper: HelperCalls = {
   token: async () => {
@@ -114,6 +125,41 @@ const runTest = async () => {
     testing.value = false;
   }
 };
+// Track on this computer: no change to the project. The helper learns which project and route templates a host belongs to;
+// the Live screens extension then sends that host's views to the helper.
+const addressKey = computed(() => `live-track-address:${props.projectId}`);
+const openKey = 'live-track-open';
+const siteAddress = ref('');
+const trackOpen = ref<boolean | null>(null);       // null: follow the default (open until views arrive)
+const sites = ref<TrackedSite[]>([]);
+const mine = computed(() => sites.value.filter((site) => site.project_id === props.projectId));
+const loadSites = async () => { try { sites.value = await trackedSites(helper); } catch { /* the list is a convenience */ } };
+const remember = () => { try { localStorage.setItem(addressKey.value, siteAddress.value.trim()); } catch { /* storage blocked */ } };
+const toggled = (event: Event) => {
+  trackOpen.value = (event.target as HTMLDetailsElement).open;
+  try { localStorage.setItem(openKey, trackOpen.value ? '1' : '0'); } catch { /* storage blocked */ }
+};
+const stop = async (host: string) => {
+  try { await stopTracking(helper, host); await loadSites(); } catch (cause: any) { siteMessage.value = { tone: 'warn', text: cause?.message || 'Tracking could not be stopped.' }; }
+};
+const registering = ref(false);
+const siteMessage = ref<{ tone: 'ok' | 'warn'; text: string } | null>(null);
+const registerHere = async () => {
+  registering.value = true; siteMessage.value = null;
+  try {
+    const response = await makeRequest(`/api/projects/${encodeURIComponent(props.projectId)}/ui-map`);
+    const map = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(typeof map.detail === 'string' ? map.detail : 'The route templates could not be read.');
+    const site = await registerSite(helper, props.projectId, siteAddress.value, map);
+    remember();
+    void loadSites();
+    siteMessage.value = { tone: 'ok', text: `${site.host} is registered with ${site.routes} route${site.routes === 1 ? '' : 's'}. Open it, click the extension, and press "Track this site".` };
+  } catch (cause: any) {
+    siteMessage.value = { tone: 'warn', text: cause?.message || 'The site could not be registered.' };
+  } finally {
+    registering.value = false;
+  }
+};
 const copied = ref('');
 const copy = async (key: string, text: string) => {
   try {
@@ -125,6 +171,20 @@ const copy = async (key: string, text: string) => {
 </script>
 
 <template>
+  <details v-if="viewsReady" class="ls-auto ls-track" :open="trackOpen ?? !compact" aria-label="Track on this computer" @toggle="toggled">
+    <summary><MonitorCheck aria-hidden="true" /> <b>Track on this computer</b> <span class="kb-note">{{ mine.length ? `tracking ${mine.map((site) => site.host).join(', ')}` : 'no change to the project' }}</span></summary>
+    <p class="kb-note">Register the address you open the app at, install the Live screens extension (load <code>extension/live-screens</code> unpacked in Chrome), and press "Track this site" in it. Views reach this tab through the desktop helper; screens are named from this project's routes.</p>
+    <div class="ls-row">
+      <label class="ls-label">App address
+        <input v-model="siteAddress" class="kb-input" type="url" placeholder="https://shop.example.localhost:4200" aria-label="Address you open the app at" @keydown.enter="registerHere">
+      </label>
+      <button type="button" class="kb-btn" :disabled="registering || !siteAddress.trim()" @click="registerHere"><LoaderCircle v-if="registering" class="kb-spin" aria-hidden="true" />Register this site</button>
+    </div>
+    <ul v-if="mine.length" class="ls-files" aria-label="Tracked sites">
+      <li v-for="site in mine" :key="site.host">{{ site.host }} · {{ site.routes }} route{{ site.routes === 1 ? '' : 's' }} · {{ site.revision_id.slice(0, 12) }} <button type="button" class="kb-btn" @click="stop(site.host)">Stop tracking</button></li>
+    </ul>
+    <p v-if="siteMessage" class="kb-rev-note" :data-tone="siteMessage.tone"><CircleCheck v-if="siteMessage.tone === 'ok'" aria-hidden="true" /><CircleAlert v-else aria-hidden="true" />{{ siteMessage.text }}</p>
+  </details>
   <section v-if="compact" v-show="attention.length" class="ls-setup" aria-label="Live setup check">
     <p v-for="check in attention" :key="check.text" class="kb-rev-note" data-tone="warn"><CircleAlert aria-hidden="true" />{{ check.text }}</p>
   </section>
@@ -237,6 +297,10 @@ const copy = async (key: string, text: string) => {
 .ls-auto > b svg, .ls-repos .kb-btn svg { width: 0.875rem; height: 0.875rem; vertical-align: -0.125rem; }
 .ls-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: flex-end; }
 .ls-label { display: grid; gap: 0.25rem; font-size: 0.75rem; }
+.ls-track { margin-top: 0.5rem; }
+.ls-track > summary { cursor: pointer; display: flex; gap: 0.375rem; align-items: center; flex-wrap: wrap; }
+.ls-track > summary svg { width: 0.875rem; height: 0.875rem; }
+.ls-track > :not(summary) { margin-top: 0.5rem; }
 .ls-repos { display: grid; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
 .ls-repos > li { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; justify-content: space-between; min-width: 0; }
 .ls-repos details, .ls-local { flex-basis: 100%; }

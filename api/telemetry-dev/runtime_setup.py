@@ -46,11 +46,14 @@ HELPER_COMMAND_TIMEOUT_SECONDS = 600
 TERMINAL_OPERATION_START_TIMEOUT_SECONDS = 30
 TERMINAL_OPERATION_TIMEOUT_SECONDS = 3600
 LOCAL_DOCKER_COMMAND_TIMEOUT_SECONDS = 120
+import live_views_local
+
+LIVE_SITES = live_views_local.LiveSites(Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / "devassistant" / "runtime" / "live-sites.json")
 HELPER_STATE: dict = {"status": "idle", "message": "Ready", "updated": time.time()}
 HELPER_LOCK = threading.Lock()
 HELPER_USED_TOKENS: set[str] = set()
 # Bumped whenever helper endpoints change; the root justfile restarts an older helper.
-HELPER_API_VERSION = 45
+HELPER_API_VERSION = 47
 APPROVAL_TIMEOUT_SECONDS = 300
 SETUP_PLAN_TTL_SECONDS = 600
 # Previews created by the browser wizard, keyed by a single-use plan ID (only the latest is kept).
@@ -274,6 +277,9 @@ def serve_helper() -> None:
             if origin == allowed:
                 self.send_header("Access-Control-Allow-Origin", allowed)
                 self.send_header("Vary", "Origin")
+            elif self.path in {"/health", "/live-views"} and live_views_local.extension_origin(origin):
+                self.send_header("Access-Control-Allow-Origin", origin)      # the Live screens extension checks the helper is up
+                self.send_header("Vary", "Origin")
             self.end_headers()
             self.wfile.write(payload)
 
@@ -439,6 +445,13 @@ def serve_helper() -> None:
 
         def do_OPTIONS(self) -> None:
             origin = self.headers.get("Origin", "")
+            if self.path in {"/live-views", "/health"} and live_views_local.extension_origin(origin):
+                self.send_response(204)                                       # only an extension's worker is granted a preflight
+                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Access-Control-Allow-Headers", "Content-Type")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                self.send_header("Access-Control-Max-Age", "600")
+                return self.end_headers()
             if origin != helper_origin():
                 return self._json(403, {"detail": "Invalid browser origin."})
             self.send_response(204)
@@ -448,7 +461,51 @@ def serve_helper() -> None:
             self.send_header("Access-Control-Max-Age", "60")
             self.end_headers()
 
+        def _live_views(self) -> None:
+            """Views from the Live screens extension. Always 204: a caller learns nothing about why a batch was dropped."""
+            origin = self.headers.get("Origin", "")
+            length = self.headers.get("Content-Length", "0")
+            if not live_views_local.extension_origin(origin) or not self.headers.get("Content-Type", "").lower().startswith("application/json"):
+                return self._json(403, {"detail": "Only the Live screens extension may send views."})
+            body = self.rfile.read(int(length)) if length.isdigit() and int(length) <= live_views_local.MAX_BODY_BYTES else b""
+            live_views_local.handle_views(body, origin, LIVE_SITES)
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.end_headers()
+
+        def _live_view_site(self) -> None:
+            """Register a site for the extension: its host, the front end's project and revision, and route templates."""
+            if not self._authorized(unscoped=True):
+                return self._json(403, {"detail": "Runtime setup authorization is invalid or expired."})
+            body = self._read_json(400_000)
+            try:
+                return self._json(200, LIVE_SITES.register((body or {}).get("host"), (body or {}).get("project_id"),
+                                                           (body or {}).get("revision_id"), (body or {}).get("templates")))
+            except ValueError as exc:
+                return self._json(422, {"detail": str(exc)})
+
+        def _live_view_sites(self) -> None:
+            """The registered sites, so the Live tab can show what is tracked after a page reload."""
+            if not self._authorized(unscoped=True):
+                return self._json(403, {"detail": "Runtime setup authorization is invalid or expired."})
+            return self._json(200, {"sites": LIVE_SITES.listing()})
+
+        def _live_view_site_remove(self) -> None:
+            if not self._authorized(unscoped=True):
+                return self._json(403, {"detail": "Runtime setup authorization is invalid or expired."})
+            body = self._read_json(4096) or {}
+            return self._json(200, {"removed": LIVE_SITES.remove(body.get("host"))})
+
         def do_POST(self) -> None:
+            if self.path == "/live-views/site/remove":
+                return self._live_view_site_remove()
+            if self.path == "/live-views/sites":
+                return self._live_view_sites()
+            if self.path == "/live-views":
+                return self._live_views()
+            if self.path == "/live-views/site":
+                return self._live_view_site()
             if self.path in {"/runtime-schema/discover", "/runtime-schema/extract", "/runtime-schema/associate", "/runtime-schema/ssh-scan"}:
                 import runtime_schema
                 body = self._read_json(16384)
@@ -791,6 +848,7 @@ def serve_helper() -> None:
         def do_GET(self) -> None:
             if self.path == "/health": return self._json(200, {
                 "ok": True, "api_version": HELPER_API_VERSION, "helper_bind": HELPER_HOST,
+                "live_views": {key: live_views_local.STATS[key] for key in ("received", "forwarded", "failed", "last_error", "via")},
             })
             if self.path == "/runtime-ssh-credentials":
                 if not self._authorized(unscoped=True):

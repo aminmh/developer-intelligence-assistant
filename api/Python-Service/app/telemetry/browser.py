@@ -22,6 +22,7 @@ end. Spec: @.archcore/frontend-assist/live-screens-for-front-end-projects.spec.m
 from __future__ import annotations
 
 import re
+from datetime import datetime, timezone
 from typing import Any
 
 MAX_VIEWS = 200
@@ -55,6 +56,49 @@ def _quoted(ids: list[str]) -> str:
     return ", ".join(f"'{value}'" for value in ids)
 
 
+# A view with no request linked by trace ID (the browser could not add a traceparent, for instance a cross-origin API
+# that does not allow the header) is matched by time: back-end requests that arrived while the screen was open.
+TIME_SLACK_S = 0.5
+MAX_TIMED = 5000
+_STAMP = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d{1,9})?$")
+
+
+def _seconds(value: Any) -> float | None:
+    """A ClickHouse timestamp as seconds; only the differences between two of them are used."""
+    if isinstance(value, datetime):
+        return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).timestamp()
+    if not isinstance(value, str) or not _STAMP.match(value):
+        return None
+    whole, _, fraction = value.partition(".")
+    return datetime.strptime(whole, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp() + (float("0." + fraction) if fraction else 0.0)
+
+
+def _failed(row: dict[str, Any]) -> bool:
+    status = row.get("status_code")
+    return row.get("span_status") == "Error" or (isinstance(status, int) and status >= 400)
+
+
+def _timed_requests(runtime: Any, table: str, window: str, backends: list[str], project_id: str) -> list[dict[str, Any]]:
+    """Back-end requests that no view claimed by trace ID, oldest first. A failed read means no time matching."""
+    if not backends:
+        return []
+    try:
+        rows = runtime.rows(
+            "SELECT Timestamp AS timestamp, toFloat64(Duration) / 1000000 AS duration_ms, "
+            "toInt32OrNull(SpanAttributes['http.response.status_code']) AS status_code, StatusCode AS span_status "
+            f"FROM {table} WHERE ProjectId IN ({_quoted(backends)}) AND Eligible{window} AND SpanKind = 'Server' "
+            "AND SpanAttributes['indexer.browser.trace_id'] = '' AND HttpRoute NOT LIKE '/_indexer%' "
+            f"ORDER BY Timestamp LIMIT {MAX_TIMED}", project_id, "")
+    except Exception:  # noqa: BLE001 — matching by time is a convenience; the views still list
+        return []
+    timed = []
+    for row in rows:
+        at = _seconds(row.get("timestamp"))
+        if at is not None:
+            timed.append({**row, "at": at})
+    return timed
+
+
 def _runtime(runtime: Any) -> Any:
     if runtime is not None:
         return runtime
@@ -85,6 +129,7 @@ def screen_views(project_id: str, *, runtime: Any = None) -> dict[str, Any]:
         views = [row for row in rows if _TRACE_ID.match(str(row.get("trace_id", ""))) and _SPAN_ID.match(str(row.get("span_id", "")))]
         children: dict[str, dict[str, int]] = {}
         requests: dict[str, dict[str, Any]] = {}
+        backends: list[str] = []
         if views:
             traces = _quoted([row["trace_id"] for row in views])
             for row in runtime.rows(
@@ -106,9 +151,21 @@ def screen_views(project_id: str, *, runtime: Any = None) -> dict[str, Any]:
     except Exception:  # noqa: BLE001 — network, auth, and query errors all mean "not available now"
         return _unavailable("Screen views could not be read. Check the Runtime page and retry.", views=[], screens=[])
 
+    timed = _timed_requests(runtime, table, window, backends, project_id) if any(row["trace_id"] not in requests for row in views) else []
     clean = []
     for row in views:
-        linked = requests.get(row["trace_id"]) or {}
+        linked = requests.get(row["trace_id"])
+        match = "trace" if linked else None
+        if not linked:
+            start = _seconds(row.get("timestamp"))
+            if start is not None and timed:
+                end = start + min(float(row.get("duration_ms") or 0), 1_800_000) / 1000
+                inside = [r for r in timed if start - TIME_SLACK_S <= r["at"] <= end]
+                if inside:
+                    linked = {"requests": len(inside), "failed": sum(1 for r in inside if _failed(r)),
+                              "request_ms": sum(float(r.get("duration_ms") or 0) for r in inside)}
+                    match = "time"
+        linked = linked or {}
         clean.append({
             "trace_id": row["trace_id"], "span_id": row["span_id"], "timestamp": row.get("timestamp"),
             "revision_id": row.get("revision_id") or None, "route": str(row.get("route") or "(unknown)"),
@@ -117,7 +174,7 @@ def screen_views(project_id: str, *, runtime: Any = None) -> dict[str, Any]:
             "frontend_project_id": row.get("frontend_project_id") or None,
             "backend_project_id": str(row.get("backend_project_id") or project_id),
             **(children.get(row["trace_id"]) or {"errors": 0, "slow_interactions": 0}),
-            "requests": int(linked.get("requests") or 0), "failed_requests": int(linked.get("failed") or 0),
+            "requests": int(linked.get("requests") or 0), "failed_requests": int(linked.get("failed") or 0), "requests_match": match,
             "request_ms": round(float(linked.get("request_ms") or 0), 1),
         })
     by_route: dict[str, list[dict[str, Any]]] = {}
@@ -127,6 +184,8 @@ def screen_views(project_id: str, *, runtime: Any = None) -> dict[str, Any]:
     for route, items in by_route.items():
         screens.append({
             "route": route, "views": len(items),
+            # `clean` is newest first, so the first item is the screen's latest view.
+            "last_view": items[0].get("timestamp"),
             # The 75th percentile is the usual reporting point for Web Vitals.
             "lcp_p75_ms": _percentile([float(v["lcp_ms"]) for v in items if v["lcp_ms"] is not None], 0.75),
             "inp_p75_ms": _percentile([float(v["inp_ms"]) for v in items if v["inp_ms"] is not None], 0.75),
@@ -136,7 +195,8 @@ def screen_views(project_id: str, *, runtime: Any = None) -> dict[str, Any]:
             "errors": sum(v["errors"] for v in items), "slow_interactions": sum(v["slow_interactions"] for v in items),
             "requests_per_view": round(sum(v["requests"] for v in items) / len(items), 1),
         })
-    screens.sort(key=lambda screen: (-screen["views"], screen["route"]))
+    # Most recently viewed first: the screen a developer just opened is the one they look for.
+    screens.sort(key=lambda screen: (str(screen["last_view"] or ""), screen["route"]), reverse=True)
     return {"available": True, "reason": None, "window_hours": runtime.window_hours, "views": clean, "screens": screens,
             "truncated": len(views) >= MAX_VIEWS}
 
@@ -178,8 +238,26 @@ def screen_view(project_id: str, trace_id: str, *, runtime: Any = None) -> dict[
             project_id, "")
     except Exception:  # noqa: BLE001
         return _unavailable("The screen view could not be read. Check the Runtime page and retry.")
+    match = "trace" if requests else None
+    stamp = page.get("timestamp")
+    if not requests and _PROJECT_ID.match(backend) and isinstance(stamp, str) and _STAMP.match(stamp):
+        span = int(min(float(page.get("duration_ms") or 0), 1_800_000))
+        try:
+            requests = runtime.rows(
+                "SELECT TraceId AS trace_id, Timestamp AS timestamp, RevisionId AS revision_id, "
+                "upper(SpanAttributes['http.request.method']) AS method, HttpRoute AS route, "
+                "toInt32OrNull(SpanAttributes['http.response.status_code']) AS status_code, "
+                "toFloat64(Duration) / 1000000 AS duration_ms, StatusCode AS span_status "
+                f"FROM {table} WHERE ProjectId = '{backend}' AND Eligible{window} AND SpanKind = 'Server' "
+                "AND SpanAttributes['indexer.browser.trace_id'] = '' AND HttpRoute NOT LIKE '/_indexer%' "
+                f"AND Timestamp >= toDateTime64('{stamp}', 3) - toIntervalMillisecond({int(TIME_SLACK_S * 1000)}) "
+                f"AND Timestamp <= toDateTime64('{stamp}', 3) + toIntervalMillisecond({span}) "
+                f"ORDER BY Timestamp LIMIT {MAX_REQUESTS}", project_id, "")
+            match = "time" if requests else None
+        except Exception:  # noqa: BLE001 — matching by time is a convenience
+            requests, match = [], None
     return {
-        "available": True, "reason": None,
+        "available": True, "reason": None, "requests_match": match,
         "view": {"trace_id": trace_id, "span_id": page.get("span_id"), "timestamp": page.get("timestamp"),
                  "revision_id": page.get("revision_id") or None, "route": str(page.get("route") or "(unknown)"),
                  "duration_ms": page.get("duration_ms"), "lcp_ms": page.get("lcp_ms"), "inp_ms": page.get("inp_ms"),

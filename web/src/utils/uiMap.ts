@@ -106,12 +106,16 @@ export const findingsByFile = (checks: FrontendChecks, area: CheckArea, needle =
 export interface ScreenView {
   trace_id: string; timestamp: string; route: string; duration_ms: number | null; lcp_ms: number | null; inp_ms: number | null;
   cls: number | null; errors: number; slow_interactions: number; requests: number; failed_requests: number; request_ms: number;
+  /** How the requests were joined to the view: by trace ID (exact) or by the time the screen was open (approximate). */
+  requests_match?: 'trace' | 'time' | null;
   /** First Contentful Paint and Time to First Byte; absent before the snippet reported them. */
   fcp_ms?: number | null; ttfb_ms?: number | null;
 }
 export interface ScreenSummary {
   route: string; views: number; lcp_p75_ms: number | null; inp_p75_ms: number | null; cls_p75: number | null;
   fcp_p75_ms?: number | null; ttfb_p75_ms?: number | null;
+  /** When the screen was last viewed (newest first is the list order). */
+  last_view?: string | null;
   errors: number; slow_interactions: number; requests_per_view: number;
 }
 export interface ScreenViews { available: boolean; reason: string | null; window_hours?: number; views: ScreenView[]; screens: ScreenSummary[] }
@@ -122,6 +126,7 @@ export interface ScreenViewDetail {
   requests?: Array<{ trace_id: string; method: string; route: string; status_code: number | null; duration_ms: number | null; failed: boolean }>;
   /** Requests served by a back-end project the user cannot open: how many, and why they are not listed. */
   requests_hidden?: number; requests_hidden_reason?: string;
+  requests_match?: 'trace' | 'time' | null;
 }
 
 /** Google's published thresholds (web.dev): good up to the first value, poor above the second. */
@@ -147,3 +152,22 @@ export const componentForScreen = (map: UiMap | null, route: string): UiComponen
 export const screenLine = (screen: ScreenSummary): string =>
   `${screen.views} view${screen.views === 1 ? '' : 's'} · LCP ${milliseconds(screen.lcp_p75_ms)} · FCP ${milliseconds(screen.fcp_p75_ms)}`
   + ` · TTFB ${milliseconds(screen.ttfb_p75_ms)}${screen.errors ? ` · ${screen.errors} error${screen.errors === 1 ? '' : 's'}` : ''}`;
+
+export type LiveColumn = 'time' | 'screen' | 'lcp' | 'inp' | 'cls' | 'fcp' | 'ttfb' | 'requests' | 'errors';
+
+/** What each column of the screen-view table means, for its tooltip. Thresholds are Google's published Web Vitals ones. */
+export const COLUMN_HELP: Record<LiveColumn, string> = {
+  time: 'When the screen was opened in the browser (your local time).',
+  screen: 'The screen, named by its route template from the UI map, for example /orders/:id.',
+  lcp: 'Largest Contentful Paint: how long until the biggest visible element (hero image, heading, block of text) is drawn. Good ≤ 2.5 s, poor > 4 s.',
+  inp: 'Interaction to Next Paint: how long the page takes to respond after a click, tap or key press, worst case. Good ≤ 200 ms, poor > 500 ms. Empty when nobody interacted with the page, or when the browser does not report it (Safari and Firefox).',
+  cls: 'Cumulative Layout Shift: how much visible content jumped around while loading. It has no unit. Good ≤ 0.1, poor > 0.25.',
+  fcp: 'First Contentful Paint: how long until the first text or image appears. Good ≤ 1.8 s, poor > 3 s. Only measured on a full page load, not on in-app navigation (empty is not zero).',
+  ttfb: 'Time To First Byte: how long the server took to start answering the page request. Good ≤ 0.8 s, poor > 1.8 s. Only measured on a full page load.',
+  requests: 'Back-end requests this view sent that were recorded, with how many failed, and their combined server time. A dash means no recorded request is linked to this view. A leading ≈ means the requests were matched by time: they reached the back end while this screen was open, so another tab or user could be included.',
+  errors: 'Uncaught JavaScript errors raised while this screen was open.',
+};
+
+export const ALL_SCREENS = '*';
+
+export const TIME_MATCH_NOTE = 'Matched by time: these requests reached the back end while this screen was open. The browser could not tag them with the view, for example because the API is on another origin that does not allow the traceparent header. Requests from another tab or user at the same moment can be included.';

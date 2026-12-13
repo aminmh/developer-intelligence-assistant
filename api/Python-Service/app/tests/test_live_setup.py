@@ -222,6 +222,9 @@ def test_backend_changes(tmp_path):
     assert "INDEXER_OTEL_BROWSER_DEV_TRUST=true" in result["env"]["lines"] and "DEV_TRUST" not in template
     assert not any("DEV_TRUST" in line for project in result["projects"] for line in project["diff"].splitlines())
     assert any("DEV_TRUST" in note and "ignored in production" in note for note in result["notes"])
+    # The snippet tags its views with the front end only when it knows the revision too.
+    revision_line = "INDEXER_OTEL_BROWSER_REVISION_ID=rev_" + "a" * 32
+    assert revision_line in result["env"]["lines"] and revision_line in template
     assert "composer update aminmh/developer-assistant-otel-core" in result["commands"]
     applies(roots["api"], diff)
     subprocess.run(["git", "apply", str(roots["api"].parent / "api.patch")], cwd=roots["api"], check=True)
