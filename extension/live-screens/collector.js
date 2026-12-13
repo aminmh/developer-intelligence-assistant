@@ -29,7 +29,7 @@
     var span = { type: 'page', trace_id: view.trace, span_id: view.span, start_ms: view.start,
                  duration_ms: Math.min(Math.max(0, Math.round(endedAt - view.t0)), 1800000) };
     if (view.route) span.route = view.route; else span.path = view.path;
-    ['fcp_ms', 'lcp_ms', 'ttfb_ms'].forEach(function (key) { var value = int(view[key]); if (value !== undefined) span[key] = value; });
+    ['fcp_ms', 'lcp_ms', 'inp_ms', 'ttfb_ms'].forEach(function (key) { var value = int(view[key]); if (value !== undefined) span[key] = value; });
     if (typeof view.cls === 'number' && view.cls >= 0 && view.cls <= 100) span.cls = Math.round(view.cls * 1000) / 1000;
     return span;
   }
@@ -46,7 +46,7 @@
     }
     function currentPath() { return viewPath(env.location.pathname, env.location.hash, basePath()); }
     function startView(initial) {
-      view = { trace: randomHex(32, env.crypto), span: randomHex(16, env.crypto), start: Date.now(), t0: perf.now(), path: currentPath(), initial: initial };
+      view = { trace: randomHex(32, env.crypto), span: randomHex(16, env.crypto), start: Date.now(), t0: perf.now(), path: currentPath(), initial: initial, cls: 0 };      // 0 until a shift is seen: a page that never moved is a good page
       if (initial) {
         var nav = perf.getEntriesByType && perf.getEntriesByType('navigation')[0];
         if (nav) { view.ttfb_ms = nav.responseStart; view.t0 = 0; view.start = Math.round(perf.timeOrigin); }
@@ -76,6 +76,10 @@
       };
       observe('paint', function (entry) { if (entry.name === 'first-contentful-paint' && view && view.initial) view.fcp_ms = entry.startTime; });
       observe('largest-contentful-paint', function (entry) { if (view && view.initial) view.lcp_ms = entry.startTime; });
+      // INP: the slowest interaction (click, tap, key press) of the view. Real INP takes the 98th percentile, which is the worst one up to 50 interactions.
+      try { new env.PerformanceObserver(function (list) { list.getEntries().forEach(function (entry) {
+        if (view && entry.interactionId > 0 && (view.inp_ms === undefined || entry.duration > view.inp_ms)) view.inp_ms = entry.duration;
+      }); }).observe({ type: 'event', buffered: false, durationThreshold: 40 }); } catch (error) { /* unsupported entry type */ }
       observe('layout-shift', function (entry) { if (view && !entry.hadRecentInput) view.cls = (view.cls || 0) + entry.value; });
     }
     ['pushState', 'replaceState'].forEach(function (name) {

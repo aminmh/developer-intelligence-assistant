@@ -291,7 +291,7 @@ const ownersOf = (callId: number) => (map.value?.components || [])
                     <td><span class="kb-tag" :data-tone="vitalTone('cls', view.cls)" :title="COLUMN_HELP.cls">{{ view.cls ?? '–' }}</span></td>
                     <td><span class="kb-tag" :data-tone="vitalTone('fcp', view.fcp_ms)" :title="COLUMN_HELP.fcp">{{ milliseconds(view.fcp_ms) }}</span></td>
                     <td><span class="kb-tag" :data-tone="vitalTone('ttfb', view.ttfb_ms)" :title="COLUMN_HELP.ttfb">{{ milliseconds(view.ttfb_ms) }}</span></td>
-                    <td :title="COLUMN_HELP.requests">{{ view.requests }}<template v-if="view.failed_requests"> ({{ view.failed_requests }} failed)</template> · {{ milliseconds(view.request_ms) }}</td>
+                    <td :title="COLUMN_HELP.requests"><template v-if="view.requests">{{ view.requests }}<template v-if="view.failed_requests"> ({{ view.failed_requests }} failed)</template> · {{ milliseconds(view.request_ms) }}</template><template v-else>–</template></td>
                     <td :title="COLUMN_HELP.errors">{{ view.errors }}</td>
                   </tr>
                 </tbody>

@@ -20,7 +20,8 @@ test('a span has the shape the relay validates, and carries the path or the name
   assert.match(span.trace_id, /^[0-9a-f]{32}$/);
   assert.match(span.span_id, /^[0-9a-f]{16}$/);
   assert.deepEqual([span.type, span.path, span.duration_ms, span.fcp_ms, span.cls], ['page', '/orders/42', 1251, 812, 0.123]);
-  assert.equal('lcp_ms' in span, false);                               // an invalid vital is left out
+  assert.equal('lcp_ms' in span, false);
+  assert.equal(buildSpan({ ...view, inp_ms: 215.4 }, 1350).inp_ms, 215);                               // an invalid vital is left out
   assert.equal('route' in span, false);
   const named = buildSpan({ ...view, route: '/orders/:id' }, 1350);
   assert.equal(named.route, '/orders/:id');

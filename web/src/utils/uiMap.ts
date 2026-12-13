@@ -157,11 +157,11 @@ export const COLUMN_HELP: Record<LiveColumn, string> = {
   time: 'When the screen was opened in the browser (your local time).',
   screen: 'The screen, named by its route template from the UI map, for example /orders/:id.',
   lcp: 'Largest Contentful Paint: how long until the biggest visible element (hero image, heading, block of text) is drawn. Good ≤ 2.5 s, poor > 4 s.',
-  inp: 'Interaction to Next Paint: how long the page takes to respond after a click, tap or key press, worst case. Good ≤ 200 ms, poor > 500 ms. Empty when nobody interacted with the page.',
+  inp: 'Interaction to Next Paint: how long the page takes to respond after a click, tap or key press, worst case. Good ≤ 200 ms, poor > 500 ms. Empty when nobody interacted with the page, or when the browser does not report it (Safari and Firefox).',
   cls: 'Cumulative Layout Shift: how much visible content jumped around while loading. It has no unit. Good ≤ 0.1, poor > 0.25.',
-  fcp: 'First Contentful Paint: how long until the first text or image appears. Good ≤ 1.8 s, poor > 3 s. Only measured on a full page load, not on in-app navigation.',
+  fcp: 'First Contentful Paint: how long until the first text or image appears. Good ≤ 1.8 s, poor > 3 s. Only measured on a full page load, not on in-app navigation (empty is not zero).',
   ttfb: 'Time To First Byte: how long the server took to start answering the page request. Good ≤ 0.8 s, poor > 1.8 s. Only measured on a full page load.',
-  requests: 'Back-end requests this view sent that were recorded, with how many failed, and their combined server time. Only requests the back end sampled are counted.',
+  requests: 'Back-end requests this view sent that were recorded, with how many failed, and their combined server time. A dash means no recorded request is linked to this view.',
   errors: 'Uncaught JavaScript errors raised while this screen was open.',
 };
 
