@@ -43,7 +43,13 @@ The stated goal for this section is that a developer uses it easily and it does 
 
 **Route matching (answered).** @api/Python-Service/app/projects/frontend/route_match.py names a path by the UI map's templates, most specific first, with a catch-all only as a last resort. On skiplanner-web (Angular, 121 routes, 97 distinct templates, one `/**`) every one of the 96 non-catch-all templates round-trips: a path filled from a template resolves back to it. Query strings, hash and trailing slashes are ignored, and an unknown path resolves to `/**`. Two findings: routes are stored absolute, so no parent prefixes are needed; and the app serves under `<base href="/tenant/">`, so the snippet reports the path relative to the document's base, or templates never match. [assumption: React, Vue and Next templates behave the same; only the formats are covered by unit tests, in @api/Python-Service/app/tests/test_route_match.py.]
 
-**Snippet to helper over localhost (not answered).** A page on `https://example.com` in the desktop app's built-in browser could not reach `http://127.0.0.1:47899` (`ERR_BLOCKED_BY_CLIENT`, no request arrived at the server), so that pane cannot test Chrome, Firefox or Safari behavior. `sendBeacon` reported true, with no way to see delivery. The test needs the developer's own browsers; a spike server and a paste-in snippet are ready for it. [assumption: Chrome and Firefox treat `127.0.0.1` as a secure context and allow the call, possibly behind a local-network permission prompt in recent Chrome; Safari is unverified.]
+**Snippet to helper over localhost (partly answered).** The desktop app's built-in browser blocks any page from reaching `127.0.0.1` (`ERR_BLOCKED_BY_CLIENT`), so the test ran in the developer's own browsers against a spike server that answers CORS preflights.
+
+- Chrome 158: a JSON POST from a page at `http://localhost:3000` reached the server after one preflight (`OPTIONS`) and returned 204. That is an `http` page, not an `https` one, so it does not yet show that an `https` page such as a tenant host may call `http://127.0.0.1`; no private-network preflight header was sent because the page itself was local.
+- Safari: the same call was blocked. The page origin was not recorded; [assumption: an `https` page, blocked as mixed content].
+- Firefox: not tested.
+
+A Safari block means a plain page-to-helper post cannot be the only path. A browser extension posts from its background context, which is not bound by the page's mixed-content rule [assumption, to verify], and that is one more reason the extension is the default delivery. Without an extension, Safari developers would need an `https` helper endpoint with a local certificate, or the existing same-origin relay.
 
 ## Drawbacks
 
