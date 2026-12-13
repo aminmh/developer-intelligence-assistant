@@ -4,8 +4,8 @@ import { computed, onMounted, ref } from 'vue';
 import { CircleAlert, CircleCheck, CircleDashed, Download, LoaderCircle, MonitorCheck, Wand2 } from 'lucide-vue-next';
 import { makeRequest } from '../ui/makeRequest';
 import {
-  LOCAL_HELPER, applyLocally, backendOptions, changesPath, finishSteps, helperSupportsLiveSetup, patchFileName, patchPath,
-  previewLocally, setupChecks, setupSteps, type HelperCalls, type ScreenSetup, type SetupChanges,
+  LOCAL_HELPER, applyLocally, backendOptions, changesPath, finishSteps, helperSupportsLiveSetup, helperSupportsLiveViews, patchFileName, patchPath,
+  previewLocally, registerSite, setupChecks, setupSteps, type HelperCalls, type ScreenSetup, type SetupChanges,
 } from '../utils/liveSetup';
 
 const props = defineProps<{
@@ -51,11 +51,14 @@ const chooseBackend = (value: string) => { backend.value = value; changes.value 
 // Apply on this computer: only when a recent desktop helper runs here (a local install started with `just up`). The
 // helper opens a folder chooser and its own approval dialog; this page never writes files.
 const helperReady = ref(false);
+const viewsReady = ref(false);
 onMounted(async () => {
   try {
     const health = await fetch(`${LOCAL_HELPER}/health`, { cache: 'no-store', signal: AbortSignal.timeout(1500) });
-    helperReady.value = helperSupportsLiveSetup(await health.json());
-  } catch { helperReady.value = false; }
+    const info = await health.json();
+    helperReady.value = helperSupportsLiveSetup(info);
+    viewsReady.value = helperSupportsLiveViews(info);
+  } catch { helperReady.value = false; viewsReady.value = false; }
 });
 const helper: HelperCalls = {
   token: async () => {
@@ -89,6 +92,25 @@ const applyHere = async (projectId: string) => {
     local.value = { ...local.value, [projectId]: { state: 'done', message: await applyLocally(helper, current.planId) } };
   } catch (cause: any) {
     local.value = { ...local.value, [projectId]: { state: 'error', message: cause?.message } };
+  }
+};
+// Track on this computer: no change to the project. The helper learns which project and route templates a host belongs to;
+// the Live screens extension then sends that host's views to the helper.
+const siteAddress = ref('');
+const registering = ref(false);
+const siteMessage = ref<{ tone: 'ok' | 'warn'; text: string } | null>(null);
+const registerHere = async () => {
+  registering.value = true; siteMessage.value = null;
+  try {
+    const response = await makeRequest(`/api/projects/${encodeURIComponent(props.projectId)}/ui-map`);
+    const map = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(typeof map.detail === 'string' ? map.detail : 'The route templates could not be read.');
+    const site = await registerSite(helper, props.projectId, siteAddress.value, map);
+    siteMessage.value = { tone: 'ok', text: `${site.host} is registered with ${site.routes} route${site.routes === 1 ? '' : 's'}. Open it, click the extension, and press "Track this site".` };
+  } catch (cause: any) {
+    siteMessage.value = { tone: 'warn', text: cause?.message || 'The site could not be registered.' };
+  } finally {
+    registering.value = false;
   }
 };
 const copied = ref('');
@@ -152,6 +174,17 @@ const copy = async (key: string, text: string) => {
         <p v-for="note in changes.notes" :key="note" class="kb-note">{{ note }}</p>
       </template>
       <p class="kb-note">Or follow the steps below by hand.</p>
+    </section>
+    <section v-if="viewsReady" class="ls-auto" aria-label="Track on this computer">
+      <b><MonitorCheck aria-hidden="true" /> Track on this computer</b>
+      <p class="kb-note">No change to the project. Register the address you open the app at, install the Live screens extension (load <code>extension/live-screens</code> unpacked in Chrome), and press "Track this site" in it. Views reach this tab through the desktop helper; screens are named from this project's routes.</p>
+      <div class="ls-row">
+        <label class="ls-label">App address
+          <input v-model="siteAddress" class="kb-input" type="url" placeholder="https://shop.example.localhost:4200" aria-label="Address you open the app at" @keydown.enter="registerHere">
+        </label>
+        <button type="button" class="kb-btn" :disabled="registering || !siteAddress.trim()" @click="registerHere"><LoaderCircle v-if="registering" class="kb-spin" aria-hidden="true" />Register this site</button>
+      </div>
+      <p v-if="siteMessage" class="kb-rev-note" :data-tone="siteMessage.tone"><CircleCheck v-if="siteMessage.tone === 'ok'" aria-hidden="true" /><CircleAlert v-else aria-hidden="true" />{{ siteMessage.text }}</p>
     </section>
     <ul v-if="checks.length" class="ls-checks" aria-label="Setup checks">
       <li v-for="check in checks" :key="check.text" :data-state="check.state">
