@@ -716,10 +716,12 @@ def _session_cookie(tree: _Tree) -> str | None:
     return match.group(1) if match else None
 
 
-def _env_lines(frontend: str, sample_rate: str, cookie: str | None) -> list[str]:
+def _env_lines(frontend: str, sample_rate: str, cookie: str | None, *, dev_trust: bool = False) -> list[str]:
+    """The settings block. ``dev_trust`` (clause 19) is written for the developer's local env file only, never an example file."""
     return ["###> developer-assistant-otel: browser screen views for the Live tab ###", "INDEXER_OTEL_BROWSER=true",
             f"INDEXER_OTEL_BROWSER_PROJECT_ID={frontend}", f"INDEXER_OTEL_BROWSER_SAMPLE_RATE={sample_rate}",
             *([f"INDEXER_OTEL_BROWSER_SESSION_COOKIE={cookie}"] if cookie else []),
+            *(["INDEXER_OTEL_BROWSER_DEV_TRUST=true"] if dev_trust else []),
             "###< developer-assistant-otel ###"]
 
 
@@ -767,10 +769,17 @@ def _backend_changes(tree: _Tree, kind: str, frontend: str, out: dict[str, Any])
         tree.write(example, current + ("" if not current or current.endswith("\n") else "\n")
                    + ("\n" if current.strip() else "") + "\n".join(lines) + "\n")
     local = ".env.local" if kind == "symfony" else ".env"
-    out["env"] = {"file": local, "lines": _env_lines(frontend, "1", cookie)}
+    out["env"] = {"file": local, "lines": _env_lines(frontend, "1", cookie, dev_trust=True)}
+    out["notes"].append(f"{local} also sets INDEXER_OTEL_BROWSER_DEV_TRUST=true so a dev server without the session cookie still sends views. "
+                        "The relay honours it only with a release that supports it and an APP_ENV of local, dev or test; it is ignored in production. "
+                        "Keep it out of committed files.")
     if cookie:
         out["notes"].append(f"Signed-in pages carry the {cookie} cookie, so the relay accepts views that carry it "
                             "(INDEXER_OTEL_BROWSER_SESSION_COOKIE). Change it if your sign-in uses another cookie.")
+    # Clause 16: the relay keeps a view only when it comes from the back end's own pages and carries the session cookie.
+    out["notes"].append(f"The relay drops views from visitors without the session cookie ({cookie or 'the PHP session cookie, or the one named in INDEXER_OTEL_BROWSER_SESSION_COOKIE'}). "
+                        "When the front end runs on its own origin (a dev server), views arrive only if the dev proxy forwards that cookie: sign in through the proxied origin first. "
+                        "Use Test the setup on the Live tab to see which case you are in.")
     out["notes"].append("The relay sends views to the collector and project the back end already uses for runtime "
                         "telemetry (OTEL_EXPORTER_OTLP_ENDPOINT, INDEXER_PROJECT_ID). Set those up on the Runtime page first.")
 
