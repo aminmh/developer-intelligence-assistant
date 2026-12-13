@@ -106,6 +106,8 @@ export const findingsByFile = (checks: FrontendChecks, area: CheckArea, needle =
 export interface ScreenView {
   trace_id: string; timestamp: string; route: string; duration_ms: number | null; lcp_ms: number | null; inp_ms: number | null;
   cls: number | null; errors: number; slow_interactions: number; requests: number; failed_requests: number; request_ms: number;
+  /** How the requests were joined to the view: by trace ID (exact) or by the time the screen was open (approximate). */
+  requests_match?: 'trace' | 'time' | null;
   /** First Contentful Paint and Time to First Byte; absent before the snippet reported them. */
   fcp_ms?: number | null; ttfb_ms?: number | null;
 }
@@ -124,6 +126,7 @@ export interface ScreenViewDetail {
   requests?: Array<{ trace_id: string; method: string; route: string; status_code: number | null; duration_ms: number | null; failed: boolean }>;
   /** Requests served by a back-end project the user cannot open: how many, and why they are not listed. */
   requests_hidden?: number; requests_hidden_reason?: string;
+  requests_match?: 'trace' | 'time' | null;
 }
 
 /** Google's published thresholds (web.dev): good up to the first value, poor above the second. */
@@ -161,8 +164,10 @@ export const COLUMN_HELP: Record<LiveColumn, string> = {
   cls: 'Cumulative Layout Shift: how much visible content jumped around while loading. It has no unit. Good ≤ 0.1, poor > 0.25.',
   fcp: 'First Contentful Paint: how long until the first text or image appears. Good ≤ 1.8 s, poor > 3 s. Only measured on a full page load, not on in-app navigation (empty is not zero).',
   ttfb: 'Time To First Byte: how long the server took to start answering the page request. Good ≤ 0.8 s, poor > 1.8 s. Only measured on a full page load.',
-  requests: 'Back-end requests this view sent that were recorded, with how many failed, and their combined server time. A dash means no recorded request is linked to this view.',
+  requests: 'Back-end requests this view sent that were recorded, with how many failed, and their combined server time. A dash means no recorded request is linked to this view. A leading ≈ means the requests were matched by time: they reached the back end while this screen was open, so another tab or user could be included.',
   errors: 'Uncaught JavaScript errors raised while this screen was open.',
 };
 
 export const ALL_SCREENS = '*';
+
+export const TIME_MATCH_NOTE = 'Matched by time: these requests reached the back end while this screen was open. The browser could not tag them with the view, for example because the API is on another origin that does not allow the traceparent header. Requests from another tab or user at the same moment can be included.';

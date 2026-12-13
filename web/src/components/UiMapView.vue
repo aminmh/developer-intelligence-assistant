@@ -11,7 +11,7 @@ import LiveSetup from './LiveSetup.vue';
 import type { ScreenSetup } from '../utils/liveSetup';
 import { toastMessage } from '../composables/useToasts';
 import {
-  ALL_SCREENS, CHECK_AREAS, COLUMN_HELP, componentForScreen, findingsByFile, frameworkLabel, matches, milliseconds, requestsOf, routesOf, screenLine, storeKindLabel, usedBy, vitalTone,
+  ALL_SCREENS, CHECK_AREAS, COLUMN_HELP, TIME_MATCH_NOTE, componentForScreen, findingsByFile, frameworkLabel, matches, milliseconds, requestsOf, routesOf, screenLine, storeKindLabel, usedBy, vitalTone,
   type CheckArea, type FrontendChecks, type ScreenViewDetail, type ScreenViews, type UiComponent, type UiMap,
 } from '../utils/uiMap';
 
@@ -291,7 +291,7 @@ const ownersOf = (callId: number) => (map.value?.components || [])
                     <td><span class="kb-tag" :data-tone="vitalTone('cls', view.cls)" :title="COLUMN_HELP.cls">{{ view.cls ?? '–' }}</span></td>
                     <td><span class="kb-tag" :data-tone="vitalTone('fcp', view.fcp_ms)" :title="COLUMN_HELP.fcp">{{ milliseconds(view.fcp_ms) }}</span></td>
                     <td><span class="kb-tag" :data-tone="vitalTone('ttfb', view.ttfb_ms)" :title="COLUMN_HELP.ttfb">{{ milliseconds(view.ttfb_ms) }}</span></td>
-                    <td :title="COLUMN_HELP.requests"><template v-if="view.requests">{{ view.requests }}<template v-if="view.failed_requests"> ({{ view.failed_requests }} failed)</template> · {{ milliseconds(view.request_ms) }}</template><template v-else>–</template></td>
+                    <td :title="COLUMN_HELP.requests"><template v-if="view.requests"><span v-if="view.requests_match === 'time'" :title="TIME_MATCH_NOTE">≈ </span>{{ view.requests }}<template v-if="view.failed_requests"> ({{ view.failed_requests }} failed)</template> · {{ milliseconds(view.request_ms) }}</template><template v-else>–</template></td>
                     <td :title="COLUMN_HELP.errors">{{ view.errors }}</td>
                   </tr>
                 </tbody>
@@ -299,7 +299,8 @@ const ownersOf = (callId: number) => (map.value?.components || [])
               <template v-if="liveDetail">
                 <p v-if="!liveDetail.available" class="kb-rev-note" data-tone="warn"><CircleAlert aria-hidden="true" />{{ liveDetail.reason }}</p>
                 <template v-else>
-                  <h3 class="um-heading"><Waypoints aria-hidden="true" />Requests this view sent</h3>
+                  <h3 class="um-heading"><Waypoints aria-hidden="true" />{{ liveDetail.requests_match === 'time' ? 'Requests while this view was open' : 'Requests this view sent' }}</h3>
+                  <p v-if="liveDetail.requests_match === 'time'" class="kb-note">{{ TIME_MATCH_NOTE }}</p>
                   <table v-if="liveDetail.requests?.length" class="um-table">
                     <thead><tr><th scope="col">Method</th><th scope="col">Route</th><th scope="col">Status</th><th scope="col">Time</th></tr></thead>
                     <tbody>
