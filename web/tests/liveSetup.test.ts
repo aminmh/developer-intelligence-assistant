@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { helperSupportsLiveViews, registerSite, stopTracking, trackedSites, setupChecks, setupSteps, siteHost, type ScreenSetup } from '../src/utils/liveSetup';
+import { helperSupportsLiveViews, registerSite, stopTracking, trackedSites, setupChecks, setupSteps, siteHost, testSetup, verifySteps, type ProbeResult, type ScreenSetup } from '../src/utils/liveSetup';
 
 const empty: ScreenSetup = { available: true, reason: null, window_hours: 24, views: 0, named: 0, with_fcp: 0, last_seen: null, untagged: [] };
 
@@ -48,6 +48,40 @@ test('setup checks say which step is missing', () => {
   assert.ok(healthy.every((check) => check.state === 'done'));
   const partly = setupChecks({ ...empty, views: 10, named: 7, with_fcp: 10, last_seen: 't' }, 'web');
   assert.match(partly.find((check) => check.id === 'named')!.text, /3 of 10/);
+});
+
+const probeOk: ProbeResult = { script: { state: 'ok', reason: '' }, relay: { state: 'ok', reason: '' }, frontend: null, trace_id: 'a'.repeat(32), control_trace_id: 'b'.repeat(32), session_cookie: 'jwt' };
+
+test('verifying stops at the first failing step with one fix', () => {
+  const gateway = verifySteps('web', { ...probeOk, script: { state: 'fail', reason: 'A plain 404 page not found comes from a gateway.', kind: 'gateway' }, relay: { state: 'skipped', reason: '' } }, null);
+  assert.deepEqual(gateway.map((step) => step.state), ['fail', 'skipped', 'skipped', 'skipped', 'skipped']);
+  assert.match(gateway[0].text, /gateway/);
+
+  const lost = verifySteps('web', probeOk, { available: true, stored: false });
+  assert.equal(lost[2].state, 'fail');
+  assert.match(lost[2].text, /collector/);
+
+  const untagged = verifySteps('web', probeOk, { available: true, stored: true, backend_project_id: 'api', frontend_project_id: null });
+  assert.equal(untagged[3].state, 'fail');
+  assert.match(untagged[3].text, /INDEXER_OTEL_BROWSER_PROJECT_ID=web.*INDEXER_OTEL_BROWSER_REVISION_ID/);
+  assert.match(verifySteps('web', probeOk, { available: true, stored: true, frontend_project_id: 'other' })[3].text, /names other as its front end, not web/);
+
+  const good = verifySteps('web', probeOk, { available: true, stored: true, backend_project_id: 'api', frontend_project_id: 'web', control_stored: false });
+  assert.deepEqual(good.map((step) => step.state), ['ok', 'ok', 'ok', 'ok', 'info']);
+  assert.match(good[4].text, /jwt cookie/);
+});
+
+test('testing the setup probes from the helper, then waits for the stored view', async () => {
+  const sent: any[] = [];
+  const calls = { token: async () => 't', post: async (path: string, body: unknown) => { sent.push([path, body]); return { ok: true, status: 200, body: probeOk }; } };
+  let reads = 0;
+  const steps = await testSetup(calls, async () => (++reads < 3 ? { available: true, stored: false } : { available: true, stored: true, frontend_project_id: 'web', control_stored: true }),
+    'web', 'https://shop.example.localhost', 'jwt', async () => {});
+  assert.deepEqual(sent, [['/live-setup/probe', { backend: 'https://shop.example.localhost', session_cookie: 'jwt' }]]);
+  assert.equal(reads, 3);
+  assert.deepEqual(steps.map((step) => step.state), ['ok', 'ok', 'ok', 'ok', 'ok']);
+  const refused = { token: async () => 't', post: async () => ({ ok: false, status: 422, body: { detail: 'Enter the back end address.' } }) };
+  await assert.rejects(testSetup(refused, async () => null, 'web', 'x'), /Enter the back end address/);
 });
 
 test('a site is registered with its host and the map routes', async () => {

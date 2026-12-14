@@ -218,6 +218,10 @@ def test_backend_changes(tmp_path):
                  "INDEXER_OTEL_BROWSER_SESSION_COOKIE=jwt"):
         assert line in template
     assert result["env"]["file"] == ".env.local" and "INDEXER_OTEL_BROWSER_SAMPLE_RATE=1" in result["env"]["lines"]
+    # Clause 19: the dev trust setting goes to the local env file only, never to the committed example file.
+    assert "INDEXER_OTEL_BROWSER_DEV_TRUST=true" in result["env"]["lines"] and "DEV_TRUST" not in template
+    assert not any("DEV_TRUST" in line for project in result["projects"] for line in project["diff"].splitlines())
+    assert any("DEV_TRUST" in note and "ignored in production" in note for note in result["notes"])
     # The snippet tags its views with the front end only when it knows the revision too.
     revision_line = "INDEXER_OTEL_BROWSER_REVISION_ID=rev_" + "a" * 32
     assert revision_line in result["env"]["lines"] and revision_line in template
@@ -485,3 +489,60 @@ def test_the_gateway_routes_the_relay_like_the_api(tmp_path):
     # A second run finds the rules already routed and changes nothing in the compose files.
     again = setup_changes("web", store=store, source_for=source_for)
     assert not {"docker-compose.yml", "docker-compose.override.yml"} & set(again["projects"][1]["files"])
+
+
+def test_the_cookie_rule_is_always_explained(tmp_path):
+    """Clause 16: the relay drops views without the session cookie, and the builder says so (naming the cookie when known)."""
+    store = Store(("cs_1", "web", "consumer"), ("cs_1", "api", "provider"))
+    web = {"package.json": json.dumps({"dependencies": {"vue": "3.4.0"}}), "index.html": PAGE, "src/main.ts": "createApp(App).mount('#app')\n"}
+    source_for, _ = sources(tmp_path, {"web": web, "api": {"composer.json": "{}\n"}})
+    result = setup_changes("web", store=store, source_for=source_for)
+    assert any("drops views from visitors without the session cookie" in note and "dev proxy forwards that cookie" in note for note in result["notes"])
+
+
+NEXT_LAYOUT = """import type { ReactNode } from 'react';
+
+export default function RootLayout({ children }: { children: ReactNode }) {
+  return (
+    <html lang="en">
+      <body className="app">{children}</body>
+    </html>
+  );
+}
+"""
+
+
+def _plan(tmp_path, web):
+    store = Store(("cs_1", "web", "consumer"), ("cs_1", "api", "provider"))
+    source_for, roots = sources(tmp_path, {"web": web, "api": {"composer.json": "{}\n"}})
+    return setup_changes("web", store=store, source_for=source_for), roots
+
+
+def test_next_nuxt_and_plain_html_front_ends(tmp_path):
+    """Clause 9: Next (before React, which it depends on), Nuxt (before Vue) and plain HTML get the snippet and a
+    setRoute call per navigation; the dev-server route is a manual step when it cannot be edited safely."""
+    result, _ = _plan(tmp_path / "next", {"package.json": json.dumps({"dependencies": {"next": "14.2.0", "react": "18.3.0"}}),
+                                          "src/app/layout.tsx": NEXT_LAYOUT, "next.config.mjs": "export default {};\n"})
+    front = result["projects"][0]
+    assert front["framework"] == "next"
+    assert set(front["files"]) == {"src/app/layout.tsx", "src/app/indexr-screens.tsx"}
+    diff = front["diff"]
+    assert '<script src="/_indexer/browser/script" defer />' in diff and "<IndexrScreens />" in diff
+    assert "import { IndexrScreens } from './indexr-screens';" in diff and "setRoute" in diff and "useParams" in diff
+    assert any("next.config.mjs" in step and "rewrites" in step and "/_indexer/:path*" in step for step in result["manual"])
+
+    result, _ = _plan(tmp_path / "pages", {"package.json": json.dumps({"dependencies": {"next": "14.2.0", "react": "18.3.0"}}),
+                                           "pages/_app.tsx": "export default function App() { return null; }\n"})
+    assert any("pages/_app.tsx" in step and "router.route" in step for step in result["manual"])
+
+    result, _ = _plan(tmp_path / "nuxt", {"package.json": json.dumps({"dependencies": {"nuxt": "3.12.0", "vue": "3.4.0"}}),
+                                          "nuxt.config.ts": "export default defineNuxtConfig({\n  devtools: { enabled: true },\n})\n"})
+    front = result["projects"][0]
+    assert front["framework"] == "nuxt" and set(front["files"]) == {"nuxt.config.ts", "plugins/indexr-screens.client.ts"}
+    assert "/_indexer/browser/script" in front["diff"] and "routeRules" in front["diff"] and "afterEach" in front["diff"]
+    assert any("is assumed" in step for step in result["manual"])
+
+    result, _ = _plan(tmp_path / "html", {"index.html": PAGE})
+    front = result["projects"][0]
+    assert front["framework"] == "html" and front["files"] == ["index.html"] and "/_indexer/browser/script" in front["diff"]
+    assert any("setRoute" in step for step in result["manual"])

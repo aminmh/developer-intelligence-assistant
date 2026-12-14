@@ -639,12 +639,122 @@ def _vue_changes(tree: _Tree, out: dict[str, Any]) -> None:
     _vite_proxy(tree, out)
 
 
+# ── Next, Nuxt and plain HTML (spec live-screens-setup-adapts, clause 9) ──────
+
+NEXT_SCREENS = {
+    "ts": _HEADER + """'use client';
+
+import { useParams, usePathname } from 'next/navigation';
+import { useEffect } from 'react';
+
+/** The route template of the current address: each dynamic segment's value is put back as [name]. */
+export function IndexrScreens() {
+  const pathname = usePathname();
+  const params = useParams() as Record<string, string | string[] | undefined>;
+  useEffect(() => {
+    let route = pathname || '/';
+    for (const [name, value] of Object.entries(params || {})) {
+      const text = Array.isArray(value) ? value.join('/') : value;
+      if (text) route = route.replace(text, Array.isArray(value) ? `[...${name}]` : `[${name}]`);
+    }
+    (window as any).indexrBrowser?.setRoute(route);
+  }, [pathname, params]);
+  return null;
+}
+""",
+}
+NUXT_SCREENS = _HEADER + """export default defineNuxtPlugin(() => {
+  useRouter().afterEach((to) => {
+    (window as any).indexrBrowser?.setRoute(to.matched.at(-1)?.path ?? to.path);
+  });
+});
+"""
+
+
+def _next_changes(tree: _Tree, out: dict[str, Any]) -> None:
+    layout_path = next((path for path in ("app/layout.tsx", "src/app/layout.tsx", "app/layout.jsx", "src/app/layout.jsx")
+                        if tree.current(path) is not None), None)
+    if layout_path is None:
+        app_path = next((path for path in ("pages/_app.tsx", "src/pages/_app.tsx", "pages/_app.jsx", "src/pages/_app.jsx")
+                         if tree.current(path) is not None), None)
+        out["manual"].append(
+            (f"In {app_path}, call window.indexrBrowser?.setRoute(router.route) from a useEffect on router.asPath (useRouter), "
+             if app_path else "Name each screen with window.indexrBrowser?.setRoute(<route template>) on every navigation, ")
+            + f"and load {RELAY}/script with <Script strategy=\"afterInteractive\" /> from next/script (no app/layout file was found).")
+    else:
+        folder = layout_path.rsplit("/", 1)[0]
+        component = f"{folder}/indexr-screens.tsx"
+        if tree.current(component) is None:
+            tree.write(component, NEXT_SCREENS["ts"])
+        text = tree.current(layout_path) or ""
+        body = re.search(r"<body\b[^>]*>", text)
+        if "IndexrScreens" in text:
+            pass
+        elif body is None:
+            out["manual"].append(f"In {layout_path}, render <IndexrScreens /> (from ./indexr-screens) and a <script src=\"{RELAY}/script\" defer /> inside <body>.")
+        else:
+            line_start = text.rfind("\n", 0, body.start()) + 1
+            pad = re.match(r"[ \t]*", text[line_start:]).group(0) + "  "
+            changed = (text[:body.end()] + f'\n{pad}<script src="{RELAY}/script" defer />\n{pad}<IndexrScreens />' + text[body.end():])
+            first_import = re.search(r"^import .*$", changed, re.MULTILINE)
+            statement = "import { IndexrScreens } from './indexr-screens';"
+            changed = (changed[:first_import.start()] + statement + "\n" + changed[first_import.start():]) if first_import else statement + "\n" + changed
+            tree.write(layout_path, changed)
+    config = next((name for name in ("next.config.mjs", "next.config.js", "next.config.ts", "next.config.cjs") if tree.current(name) is not None), None)
+    target = (out.get("routing") or {}).get("target") or PROXY_TARGET
+    if config is None or "/_indexer" not in (tree.current(config) or ""):
+        out["manual"].append(f"Route /_indexer to the back end in {config or 'next.config.js'}: add "
+                             f"async rewrites() {{ return [{{ source: '/_indexer/:path*', destination: '{target}/_indexer/:path*' }}]; }}"
+                             + ("" if (out.get("routing") or {}).get("target") else f" ({PROXY_TARGET} is assumed; use the back end's address)") + ".")
+
+
+def _nuxt_changes(tree: _Tree, out: dict[str, Any]) -> None:
+    folder = "app/plugins" if tree.root.joinpath("app").is_dir() and not tree.root.joinpath("plugins").is_dir() else "plugins"
+    plugin = f"{folder}/indexr-screens.client.ts"
+    if tree.current(plugin) is None:
+        tree.write(plugin, NUXT_SCREENS)
+    config = next((name for name in ("nuxt.config.ts", "nuxt.config.js", "nuxt.config.mjs") if tree.current(name) is not None), None)
+    if config is None:
+        out["manual"].append(f"Load {RELAY}/script (app.head.script) and route /_indexer to the back end (routeRules) in nuxt.config.")
+        return
+    text = tree.current(config) or ""
+    target = (out.get("routing") or {}).get("target")
+    root = re.search(r"defineNuxtConfig\s*\(\s*\{|export\s+default\s*\{", text)
+    if "/_indexer" in text:
+        return
+    if root is None or re.search(r"\bapp\s*:|\brouteRules\s*:", text):
+        out["manual"].append(f"In {config}, add app.head.script [{{ src: '{RELAY}/script', defer: true }}] and "
+                             f"routeRules {{ '/_indexer/**': {{ proxy: '{target or PROXY_TARGET}/_indexer/**' }} }}.")
+    else:
+        entry = (f"app: {{ head: {{ script: [{{ src: '{RELAY}/script', defer: true }}] }} }},\n  "
+                 f"routeRules: {{ '/_indexer/**': {{ proxy: '{target or PROXY_TARGET}/_indexer/**' }} }},")
+        tree.write(config, _insert_after_brace(text, root.end() - 1, entry))
+    if not target:
+        out["manual"].append(f"Set the /_indexer target in {config} to the back end's local address ({PROXY_TARGET} is assumed).")
+
+
+def _plain_html_changes(tree: _Tree, out: dict[str, Any]) -> bool:
+    """A page with no framework: the snippet reports each page load under its own path. False when there is no index.html."""
+    if tree.current("index.html") is None:
+        return False
+    _add_snippet(tree, "index.html", out)
+    out["manual"].append("Route /_indexer to the back end in the server that serves these pages, and add window.indexrBrowser?.setRoute(<route>) "
+                         "to any client-side navigation (a single-page app inside plain HTML).")
+    return True
+
+
 def _frontend_changes(tree: _Tree, frontend: str, backend: str | None, out: dict[str, Any]) -> str | None:
     """Plan the front end's edits; returns its framework."""
     dependencies = _package_dependencies(tree)
     if "@angular/core" in dependencies:
         _angular_changes(tree, out)
         return "angular"
+    if "next" in dependencies:
+        _next_changes(tree, out)
+        return "next"
+    if "nuxt" in dependencies:
+        _nuxt_changes(tree, out)
+        return "nuxt"
     if "vue" in dependencies:
         _vue_changes(tree, out)
         return "vue"
@@ -654,6 +764,8 @@ def _frontend_changes(tree: _Tree, frontend: str, backend: str | None, out: dict
     if "@sveltejs/kit" in dependencies:
         _svelte_changes(tree, dependencies, out)
         return "svelte"
+    if not any(name in dependencies for name in ("svelte", "solid-js", "preact", "lit")) and _plain_html_changes(tree, out):
+        return "html"
     framework = "svelte" if "svelte" in dependencies else None
     out["manual"].append("Automatic front-end changes do not cover "
                          + (f"this {framework} front end" if framework else "this front end")
@@ -716,13 +828,17 @@ def _session_cookie(tree: _Tree) -> str | None:
     return match.group(1) if match else None
 
 
-def _env_lines(frontend: str, sample_rate: str, cookie: str | None, frontend_revision: str | None = None) -> list[str]:
-    # The snippet tags its views with the front end only when it knows both the project and the revision.
+def _env_lines(frontend: str, sample_rate: str, cookie: str | None, frontend_revision: str | None = None, *, dev_trust: bool = False) -> list[str]:
+    """The settings block. ``dev_trust`` (clause 19) is written for the developer's local env file only, never an example file.
+
+    The snippet tags its views with the front end only when it knows both the project and the revision.
+    """
     return ["###> developer-assistant-otel: browser screen views for the Live tab ###", "INDEXER_OTEL_BROWSER=true",
             f"INDEXER_OTEL_BROWSER_PROJECT_ID={frontend}",
             *([f"INDEXER_OTEL_BROWSER_REVISION_ID={frontend_revision}"] if frontend_revision else []),
             f"INDEXER_OTEL_BROWSER_SAMPLE_RATE={sample_rate}",
             *([f"INDEXER_OTEL_BROWSER_SESSION_COOKIE={cookie}"] if cookie else []),
+            *(["INDEXER_OTEL_BROWSER_DEV_TRUST=true"] if dev_trust else []),
             "###< developer-assistant-otel ###"]
 
 
@@ -771,13 +887,20 @@ def _backend_changes(tree: _Tree, kind: str, frontend: str, out: dict[str, Any],
         tree.write(example, current + ("" if not current or current.endswith("\n") else "\n")
                    + ("\n" if current.strip() else "") + "\n".join(lines) + "\n")
     local = ".env.local" if kind == "symfony" else ".env"
-    out["env"] = {"file": local, "lines": _env_lines(frontend, "1", cookie, frontend_revision)}
+    out["env"] = {"file": local, "lines": _env_lines(frontend, "1", cookie, frontend_revision, dev_trust=True)}
+    out["notes"].append(f"{local} also sets INDEXER_OTEL_BROWSER_DEV_TRUST=true so a dev server without the session cookie still sends views. "
+                        "The relay honours it only with a release that supports it and an APP_ENV of local, dev or test; it is ignored in production. "
+                        "Keep it out of committed files.")
     if cookie:
         out["notes"].append(f"Signed-in pages carry the {cookie} cookie, so the relay accepts views that carry it "
                             "(INDEXER_OTEL_BROWSER_SESSION_COOKIE). Change it if your sign-in uses another cookie.")
     if frontend_revision:
         out["notes"].append("INDEXER_OTEL_BROWSER_REVISION_ID names the front-end revision the views belong to. "
                             "Update it when you index a new front-end revision.")
+    # Clause 16: the relay keeps a view only when it comes from the back end's own pages and carries the session cookie.
+    out["notes"].append(f"The relay drops views from visitors without the session cookie ({cookie or 'the PHP session cookie, or the one named in INDEXER_OTEL_BROWSER_SESSION_COOKIE'}). "
+                        "When the front end runs on its own origin (a dev server), views arrive only if the dev proxy forwards that cookie: sign in through the proxied origin first. "
+                        "Use Test the setup on the Live tab to see which case you are in.")
     out["notes"].append("The relay sends views to the collector and project the back end already uses for runtime "
                         "telemetry (OTEL_EXPORTER_OTLP_ENDPOINT, INDEXER_PROJECT_ID). Set those up on the Runtime page first.")
 

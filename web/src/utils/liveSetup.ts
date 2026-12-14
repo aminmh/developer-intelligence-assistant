@@ -200,6 +200,8 @@ export const backendOptions = (candidates: string[], projects: string[], fronten
 /** The local desktop helper (started by `just up`) and the first API version that applies Live setup patches. */
 export const LOCAL_HELPER = 'http://127.0.0.1:47831';
 export const LIVE_SETUP_HELPER_VERSION = 44;
+/** The first helper that can probe a back end's relay from this computer (POST /live-setup/probe). */
+export const LIVE_SETUP_PROBE_VERSION = 45;
 
 export const helperSupportsLiveSetup = (health: { ok?: boolean; api_version?: number } | null | undefined): boolean =>
   Boolean(health?.ok) && Number(health?.api_version) >= LIVE_SETUP_HELPER_VERSION;
@@ -231,6 +233,79 @@ export async function applyLocally(calls: HelperCalls, planId: string): Promise<
   return `Changed ${files.length} file${files.length === 1 ? '' : 's'} in ${reply.body.folder}. Nothing is committed: review them with git diff.`;
 }
 
+
+export const helperSupportsProbe = (health: { ok?: boolean; api_version?: number } | null | undefined): boolean =>
+  Boolean(health?.ok) && Number(health?.api_version) >= LIVE_SETUP_PROBE_VERSION;
+
+export interface VerifyStep { id: 'script' | 'relay' | 'stored' | 'tagged' | 'cookie'; state: 'ok' | 'fail' | 'skipped' | 'info'; text: string }
+
+/** What the desktop helper reports from probing the back end (see telemetry-dev/live_setup_probe.py). */
+export interface ProbeResult {
+  script: { state: string; reason: string; kind?: string };
+  relay: { state: string; reason: string };
+  frontend: { project_id: string; revision_id: string } | null;
+  trace_id: string | null; control_trace_id: string | null; session_cookie: string;
+}
+/** What the API has stored of the test views. */
+export interface StoredTest {
+  available?: boolean; reason?: string | null; stored?: boolean; backend_project_id?: string | null;
+  frontend_project_id?: string | null; control_stored?: boolean;
+}
+
+/** The five checks in order, each with the one thing to fix when it fails; later checks are skipped after the first failure. */
+export function verifySteps(projectId: string, probe: ProbeResult, stored: StoredTest | null): VerifyStep[] {
+  const out: VerifyStep[] = [];
+  const stop = (id: VerifyStep['id'], text: string) => { out.push({ id, state: 'fail', text }); };
+  if (probe.script.state !== 'ok') {
+    stop('script', probe.script.reason || "The back end's browser snippet is not served.");
+    return pad(out);
+  }
+  out.push({ id: 'script', state: 'ok', text: 'The back end serves the browser snippet.' });
+  if (probe.relay.state !== 'ok') { stop('relay', probe.relay.reason || 'The relay did not accept the test view.'); return pad(out); }
+  out.push({ id: 'relay', state: 'ok', text: 'The relay accepted a test view.' });
+  if (!stored || stored.available === false) {
+    stop('stored', stored?.reason || 'The stored views could not be read, so the rest could not be checked. Retry in a moment.');
+    return pad(out);
+  }
+  if (!stored.stored) {
+    stop('stored', 'The relay accepted the view but nothing was stored. The back end cannot reach the telemetry collector (check its OTLP endpoint), or the collector is not running.');
+    return pad(out);
+  }
+  out.push({ id: 'stored', state: 'ok', text: `The view was stored under ${stored.backend_project_id || 'the back end'}.` });
+  if (stored.frontend_project_id !== projectId) {
+    stop('tagged', stored.frontend_project_id
+      ? `The view names ${stored.frontend_project_id} as its front end, not ${projectId}. Set INDEXER_OTEL_BROWSER_PROJECT_ID=${projectId} in the back end's environment.`
+      : `The view names no front end. Set INDEXER_OTEL_BROWSER_PROJECT_ID=${projectId} and INDEXER_OTEL_BROWSER_REVISION_ID (the front end's revision) in the back end's environment; the snippet tags its views only when it has both.`);
+    return pad(out);
+  }
+  out.push({ id: 'tagged', state: 'ok', text: `The view is tagged with ${projectId}.` });
+  out.push(stored.control_stored
+    ? { id: 'cookie', state: 'ok', text: 'The relay keeps views from visitors without a session cookie.' }
+    : { id: 'cookie', state: 'info', text: `The relay keeps views only from visitors who have the ${probe.session_cookie} cookie. Sign in to the app (or add a ${probe.session_cookie} cookie to the dev proxy) before you click around, or no real view will arrive.` });
+  return out;
+}
+
+const ORDER: VerifyStep['id'][] = ['script', 'relay', 'stored', 'tagged', 'cookie'];
+const pad = (steps: VerifyStep[]): VerifyStep[] =>
+  [...steps, ...ORDER.slice(steps.length).map((id): VerifyStep => ({ id, state: 'skipped', text: '' }))];
+
+/** Probe from this computer (the helper), then read what the API stored. Both calls are injected so the page and tests share this. */
+export async function testSetup(
+  calls: HelperCalls, readStored: (traceId: string, controlTraceId: string | null) => Promise<StoredTest | null>,
+  projectId: string, backendAddress: string, sessionCookie = 'jwt', wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+): Promise<VerifyStep[]> {
+  const reply = await calls.post('/live-setup/probe', { backend: backendAddress, session_cookie: sessionCookie }, await helperToken(calls));
+  if (!reply.ok) throw new Error(reply.body?.detail || 'The desktop helper could not test the back end.');
+  const probe = reply.body as ProbeResult;
+  if (probe.relay.state !== 'ok' || !probe.trace_id) return verifySteps(projectId, probe, null);
+  let stored: StoredTest | null = null;
+  for (let attempt = 0; attempt < 6; attempt += 1) {      // the collector batches; give the view a few seconds to land
+    await wait(attempt === 0 ? 1500 : 2000);
+    stored = await readStored(probe.trace_id, probe.control_trace_id);
+    if (stored?.stored || stored?.available === false) break;
+  }
+  return verifySteps(projectId, probe, stored);
+}
 
 /** The first helper that receives views from the Live screens extension (POST /live-views, POST /live-views/site). */
 export const LIVE_VIEWS_HELPER_VERSION = 46;
