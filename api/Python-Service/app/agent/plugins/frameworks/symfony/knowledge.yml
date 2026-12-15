@@ -16,10 +16,14 @@ packages:
 # inside that range; every entry applies when the installed version is unknown.
 lists:
   # routes.py: route attributes on controller classes and actions (#[Route], and the older classes).
+  # Annotation\Route is gone from symfony/routing 8.0; sensio/framework-extra-bundle's last release
+  # (v6.2.10) requires Symfony ^4.4|^5.0|^6.0, so its classes apply only below 7.0.
   route_attributes:
     - value: Symfony\Component\Routing\Attribute\Route
     - value: Symfony\Component\Routing\Annotation\Route
+      versions: "<8.0"
     - value: Sensio\Bundle\FrameworkExtraBundle\Configuration\Route
+      versions: "<7.0"
   # routes.py: docblock annotations by short name (@Route), or any name ending in \<value>.
   route_annotations:
     - value: Route
@@ -28,15 +32,17 @@ lists:
     - value: config/routes.yaml
     - value: config/routes.yml
   # authorization.py: guard attributes and annotations; `label` is also the annotation short name.
+  # Symfony's own #[IsGranted] (6.2+); the Sensio attributes apply only below 7.0 (see route_attributes).
+  # @IsGranted / @Security docblock annotations are matched by these labels.
   guard_attributes:
     - value: Symfony\Component\Security\Http\Attribute\IsGranted
       label: IsGranted
-    - value: Symfony\Component\Security\Http\Attribute\Security
-      label: Security
     - value: Sensio\Bundle\FrameworkExtraBundle\Configuration\IsGranted
       label: IsGranted
+      versions: "<7.0"
     - value: Sensio\Bundle\FrameworkExtraBundle\Configuration\Security
       label: Security
+      versions: "<7.0"
   # authorization.py: `$this-><value>(role)` calls that deny on their own.
   guard_calls:
     - value: denyAccessUnlessGranted
@@ -49,9 +55,11 @@ lists:
   access_denied_exceptions:
     - value: AccessDeniedException
   # authorization.py: roles that allow anonymous access.
+  # IS_AUTHENTICATED_ANONYMOUSLY is gone from AuthenticatedVoter in 6.0: from then on no voter grants it.
   public_roles:
     - value: PUBLIC_ACCESS
     - value: IS_AUTHENTICATED_ANONYMOUSLY
+      versions: "<6.0"
   # authorization.py: security configuration files, first existing wins.
   security_files:
     - value: config/packages/security.yaml
@@ -78,7 +86,8 @@ lists:
   # config_risks.py: security sections that hold password hashers, and algorithms too weak for passwords.
   password_hasher_sections:
     - value: password_hashers
-    - value: encoders
+    - value: encoders          # removed from the security bundle's configuration in 6.0
+      versions: "<6.0"
   weak_password_hashers:
     - value: plaintext
     - value: md5

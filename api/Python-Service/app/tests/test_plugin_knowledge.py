@@ -214,3 +214,45 @@ def test_no_list_constants_in_plugins(framework):
                 if values == strings or (len(values) > 1 and values <= strings):
                     offenders.append(f"{module.name}:{constant} repeats list {name}")
     assert offenders == []
+
+
+# -- T12: version-scoped entries of the built-in files, each on both sides of its range ------------------
+
+SENSIO = "Sensio\\Bundle\\FrameworkExtraBundle\\Configuration\\"
+
+
+@pytest.mark.parametrize("list_name, value, inside, outside", [
+    ("route_attributes", SENSIO + "Route", "6.4.3", "7.0.0"),
+    ("guard_attributes", SENSIO + "IsGranted", "6.4.3", "7.0.0"),
+    ("guard_attributes", SENSIO + "Security", "6.4.3", "7.0.0"),
+    ("route_attributes", "Symfony\\Component\\Routing\\Annotation\\Route", "7.4.0", "8.0.0"),
+    ("public_roles", "IS_AUTHENTICATED_ANONYMOUSLY", "5.4.40", "6.0.0"),
+    ("password_hasher_sections", "encoders", "5.4.40", "6.0.0"),
+])
+def test_entries_by_version_symfony_scoped_entries(list_name, value, inside, outside):
+    knowledge = load_plugin_knowledge(PLUGINS / "symfony")
+    assert value in knowledge.values(list_name, inside)
+    assert value not in knowledge.values(list_name, outside)
+    assert value in knowledge.values(list_name, None)          # unknown version: every entry
+
+
+def test_entries_by_version_symfony_unscoped_entries_stay():
+    knowledge = load_plugin_knowledge(PLUGINS / "symfony")
+    for version in ("5.4.0", "6.4.0", "7.2.0", "8.0.0"):
+        assert "Symfony\\Component\\Security\\Http\\Attribute\\IsGranted" in knowledge.values("guard_attributes", version)
+        assert "PUBLIC_ACCESS" in knowledge.values("public_roles", version)
+        assert "password_hashers" in knowledge.values("password_hasher_sections", version)
+
+
+def test_entries_by_version_anonymous_role_is_public_only_before_symfony_6(tmp_path):
+    from agent.plugins.frameworks.symfony.authorization import provide_access_rules
+
+    security = tmp_path / "config" / "packages" / "security.yaml"
+    security.parent.mkdir(parents=True)
+    security.write_text("security:\n  access_control:\n    - { path: ^/login, roles: IS_AUTHENTICATED_ANONYMOUSLY }\n")
+    context = RevisionContext(root=tmp_path, files=("config/packages/security.yaml",))
+    knowledge = load_plugin_knowledge(PLUGINS / "symfony")
+    [old] = provide_access_rules(context, knowledge.at("5.4.40"))
+    [new] = provide_access_rules(context, knowledge.at("6.3.5"))
+    assert old.public is True and old.requirements == ()
+    assert new.public is False and new.requirements == ("IS_AUTHENTICATED_ANONYMOUSLY",)
