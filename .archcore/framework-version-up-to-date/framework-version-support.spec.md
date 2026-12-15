@@ -86,7 +86,8 @@ Not covered: choosing upgrade targets; changing project code; executing project 
 - A range's upper bound is exclusive and never above the next major after the highest fixture line.
 - Fixtures contain no `vendor/`, `node_modules/`, lockfile secrets or `.env`; each stays under 200 files. [assumption]
 - `knowledge.yml` is validated against `plugin-knowledge-1` at load and in the unit suite.
-- Until plan task T14 commits fixtures, ranges cover only the lines the reference projects run: Laravel `>=12.0 <13.0` (pizza-builder), Symfony `>=6.0 <7.0` (skiplanner-api locks 6.3.5), Vue `>=3.0 <4.0` (pizza-builder), Angular `>=15.0 <16.0` (skiplanner-web). React has no verified line (`supported: null`). At T14 the ranges become the major lines that have passing fixtures. [assumption: the targets proposed earlier (Laravel 10–12, Symfony 6.4–7.x, React 18–19, Angular 17–19) are confirmed against current releases at T14]
+- Since 2026-12-15 the ranges are the lines with passing fixtures: Laravel `>=12.0 <14.0` (12, 13), Symfony `>=6.0 <9.0` (6.4, 7.4, 8.x), Vue `>=3.0 <4.0`, Angular `>=15.0 <16.0`; React has none. Fixture records about files the scenario did not write are compared without their line, since skeletons shift lines between releases.
+- Before that, until plan task T14 committed fixtures, ranges covered only the lines the reference projects run: Laravel `>=12.0 <13.0` (pizza-builder), Symfony `>=6.0 <7.0` (skiplanner-api locks 6.3.5), Vue `>=3.0 <4.0` (pizza-builder), Angular `>=15.0 <16.0` (skiplanner-web). React has no verified line (`supported: null`). At T14 the ranges become the major lines that have passing fixtures. [assumption: the targets proposed earlier (Laravel 10–12, Symfony 6.4–7.x, React 18–19, Angular 17–19) are confirmed against current releases at T14]
 - The PHP language plugin's `php` range is `>=7.0 <8.6`: the pinned nikic/php-parser v5.8.0 reads up to PHP 8.5.
 
 ## Failure Behavior
