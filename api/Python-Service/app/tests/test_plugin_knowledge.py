@@ -125,3 +125,51 @@ def test_load_validate_and_failed_gap_missing_file_is_a_failed_gap(tmp_path):
     assert [gap["kind"] for gap in collection.gaps] == ["failed"]
     assert "missing" in collection.gaps[0]["reason"]
     assert collection.status == "unavailable"
+
+
+# -- rules 13-14: list entries by version --------------------------------------------------------------
+
+LISTS = VALID + """
+lists:
+  guard_attributes:
+    - value: Symfony\\Component\\Security\\Http\\Attribute\\IsGranted
+      label: IsGranted
+    - value: Sensio\\Bundle\\FrameworkExtraBundle\\Configuration\\IsGranted
+      label: IsGranted
+      versions: "<7.0"
+  security_files:
+    - value: config/packages/security.yaml
+  topics:
+    - value: test
+      paths: [testing.rst, testing/index.rst]
+"""
+
+
+def test_entries_by_version(tmp_path):
+    (tmp_path / "knowledge.yml").write_text(LISTS)
+    knowledge = load_plugin_knowledge(tmp_path)
+    sensio = "Sensio\\Bundle\\FrameworkExtraBundle\\Configuration\\IsGranted"
+    assert sensio in knowledge.values("guard_attributes", "6.4.3")
+    assert sensio not in knowledge.values("guard_attributes", "7.1.0")                 # rule 13
+    assert sensio in knowledge.values("guard_attributes", None)                         # rule 14: unknown → every entry
+    assert sensio in knowledge.values("guard_attributes", "dev-main")
+    assert knowledge.values("security_files", "7.1.0") == ("config/packages/security.yaml",)   # no range: always
+    assert knowledge.entries("guard_attributes", "7.1.0") == [
+        {"value": "Symfony\\Component\\Security\\Http\\Attribute\\IsGranted", "label": "IsGranted"}]
+    assert knowledge.entries("topics")[0]["paths"] == ("testing.rst", "testing/index.rst")
+    view = knowledge.at("7.1.0")
+    assert view.mapping("guard_attributes", "label") == {"Symfony\\Component\\Security\\Http\\Attribute\\IsGranted": "IsGranted"}
+    with pytest.raises(KeyError, match="defines no list 'route_files'"):
+        view.values("route_files")
+
+
+@pytest.mark.parametrize("lists, reason", [
+    ("lists: [a]", "lists is not a mapping"),
+    ("lists:\n  a: b", "list a is not a list"),
+    ("lists:\n  a: [b]", "every entry of a needs a value"),
+    ("lists:\n  a: [{value: b, versions: '>=seven'}]", "invalid range"),
+])
+def test_entries_by_version_rejects_invalid_lists(tmp_path, lists, reason):
+    (tmp_path / "knowledge.yml").write_text(VALID + lists)
+    with pytest.raises(KnowledgeDataError, match=reason):
+        load_plugin_knowledge(tmp_path)

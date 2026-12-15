@@ -1,10 +1,11 @@
 """Plugin knowledge data: ``knowledge.yml`` files, schema ``plugin-knowledge-1``.
 
-Spec: @.archcore/framework-version-up-to-date/framework-version-support.spec.md (rule 1, F1-F2).
+Spec: @.archcore/framework-version-up-to-date/framework-version-support.spec.md (rules 1, 12-14, F1-F2).
 
-A framework plugin keeps the knowledge that is a list (packages and verified ranges here; names,
-aliases and file locations as the lists move in) in one data file beside its code. Structural
-parsing stays in Python. The file is read as data with ``yaml.safe_load`` and validated here; an
+A framework plugin keeps the knowledge that is a list in one data file beside its code: its own
+packages and verified ranges, and ``lists`` of names, aliases, file locations, rule tables and doc
+sources. Any list entry may carry a ``versions`` range and then applies only inside it. Structural
+parsing (how routes are registered, how a closure groups middleware) stays in Python. The file is read as data with ``yaml.safe_load`` and validated here; an
 invalid file raises ``KnowledgeDataError`` so the registry can report the plugin as failed instead
 of guessing.
 """
@@ -12,15 +13,16 @@ of guessing.
 from __future__ import annotations
 
 import inspect
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
-from agent.core.versions import VersionRange
+from agent.core.versions import VersionRange, parse_version
 
 SCHEMA = "plugin-knowledge-1"
 DEFAULT_FILE = "knowledge.yml"
-_TOP_KEYS = {"schema", "framework", "language", "packages"}
+_TOP_KEYS = {"schema", "framework", "language", "packages", "lists"}
 _PACKAGE_KEYS = {"name", "supported"}
 
 
@@ -43,10 +45,48 @@ class PackageRange:
 
 
 @dataclass(frozen=True)
+class ListEntry:
+    """One entry of a named list: ``value``, other keys as written, and the range it applies to."""
+
+    value: Any
+    versions: VersionRange | None = None
+    data: tuple[tuple[str, Any], ...] = ()
+
+    def applies(self, installed: str | None) -> bool:
+        """Rules 13-14: inside its range; every entry applies when the installed version is unknown."""
+        if self.versions is None or parse_version(installed) is None:
+            return True
+        return self.versions.contains(installed)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"value": self.value, **dict(self.data)}
+
+
+@dataclass(frozen=True)
 class PluginKnowledge:
     path: Path
     subject: str                         # the framework (or language) the file describes
     packages: tuple[PackageRange, ...]
+    lists: dict[str, tuple[ListEntry, ...]] = field(default_factory=dict)
+
+    def entries(self, list_name: str, installed: str | None = None) -> list[dict[str, Any]]:
+        """The list's entries that apply at ``installed``, each as ``{"value": ..., other keys}``.
+
+        Raises ``KeyError`` for a list the file does not define, so a misspelt name fails loudly.
+        """
+        return [entry.as_dict() for entry in self._list(list_name) if entry.applies(installed)]
+
+    def values(self, list_name: str, installed: str | None = None) -> tuple[Any, ...]:
+        return tuple(entry.value for entry in self._list(list_name) if entry.applies(installed))
+
+    def at(self, installed: str | None) -> "KnowledgeView":
+        return KnowledgeView(self, installed)
+
+    def _list(self, list_name: str) -> tuple[ListEntry, ...]:
+        try:
+            return self.lists[list_name]
+        except KeyError:
+            raise KeyError(f"{self.path.name} defines no list {list_name!r}") from None
 
     @property
     def package_names(self) -> tuple[str, ...]:
@@ -58,6 +98,40 @@ class PluginKnowledge:
     def supported(self, name: str) -> VersionRange | None:
         package = self.package(name)
         return package.supported if package else None
+
+
+@dataclass(frozen=True)
+class KnowledgeView:
+    """A plugin's lists at one installed version (None: unknown, so every entry applies)."""
+
+    knowledge: PluginKnowledge
+    installed: str | None
+
+    def entries(self, list_name: str) -> list[dict[str, Any]]:
+        return self.knowledge.entries(list_name, self.installed)
+
+    def values(self, list_name: str) -> tuple[Any, ...]:
+        return self.knowledge.values(list_name, self.installed)
+
+    def mapping(self, list_name: str, key: str) -> dict[Any, Any]:
+        """``{value: entry[key]}`` for the applicable entries."""
+        return {entry["value"]: entry.get(key) for entry in self.entries(list_name)}
+
+
+def lists_for(plugin_class: type, context: Any = None) -> KnowledgeView:
+    """A framework plugin's lists for the revision in ``context`` (every entry when ``context`` is None).
+
+    The installed version comes from the plugin's own ``installed_version(root)``. Raises
+    ``KnowledgeDataError`` when the plugin's file is missing or invalid; collect reports that as failed.
+    """
+    plugin = plugin_class()
+    knowledge = knowledge_for(plugin)
+    if knowledge is None:
+        raise KnowledgeDataError(f"{plugin_class.__name__} declares no knowledge_file")
+    installed = None
+    if context is not None and callable(getattr(plugin, "installed_version", None)):
+        installed = plugin.installed_version(Path(context.root)).version
+    return knowledge.at(installed)
 
 
 def knowledge_for(plugin: object) -> PluginKnowledge | None:
@@ -118,7 +192,41 @@ def parse_plugin_knowledge(data: object, path: Path) -> PluginKnowledge:
         if set(row) - _PACKAGE_KEYS:
             raise KnowledgeDataError(f"{name}: package {row['name']} has unknown keys")
         packages.append(_package(row["name"], row["supported"]))
-    return PluginKnowledge(path=path, subject=subject, packages=tuple(packages))
+    return PluginKnowledge(path=path, subject=subject, packages=tuple(packages), lists=_lists(data.get("lists"), name))
+
+
+def _lists(raw: object, name: str) -> dict[str, tuple[ListEntry, ...]]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise KnowledgeDataError(f"{name}: lists is not a mapping")
+    lists: dict[str, tuple[ListEntry, ...]] = {}
+    for list_name, rows in raw.items():
+        if not isinstance(rows, list):
+            raise KnowledgeDataError(f"{name}: list {list_name} is not a list")
+        entries = []
+        for row in rows:
+            if not isinstance(row, dict) or "value" not in row:
+                raise KnowledgeDataError(f"{name}: every entry of {list_name} needs a value")
+            versions = None
+            if row.get("versions") is not None:
+                try:
+                    versions = VersionRange.parse(str(row["versions"]))
+                except ValueError as exc:
+                    raise KnowledgeDataError(f"{name}: {list_name} entry {row['value']!r} has an invalid range: {exc}") from exc
+            data = tuple((str(key), _frozen(value)) for key, value in row.items() if key not in ("value", "versions"))
+            entries.append(ListEntry(_frozen(row["value"]), versions, data))
+        lists[str(list_name)] = tuple(entries)
+    return lists
+
+
+def _frozen(value: Any) -> Any:
+    """Lists become tuples so entries stay hashable and cannot be changed by a caller."""
+    if isinstance(value, list):
+        return tuple(_frozen(item) for item in value)
+    if isinstance(value, dict):
+        return {key: _frozen(item) for key, item in value.items()}
+    return value
 
 
 def _package(name: str, supported: object) -> PackageRange:
