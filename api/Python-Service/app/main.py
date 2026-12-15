@@ -165,6 +165,7 @@ async def lifespan(app: FastAPI):
         next_contract_refresh = 0.0
         next_checkin_digest = 0.0
         next_checkin_plan_refresh = 0.0
+        next_framework_check = 0.0
         schema_ready = False
         while True:
             try:
@@ -224,6 +225,16 @@ async def lifespan(app: FastAPI):
                     except Exception as exc:
                         logging.getLogger(__name__).warning("Improvement plan round failed: %s", type(exc).__name__)
                     next_checkin_plan_refresh = now + 3600
+                if now >= next_framework_check:
+                    # Framework release check on the administrator's schedule (off by default); the check
+                    # decides whether it is due from its last run (decision: framework-plugins-declare-
+                    # verified-version-ranges, decision 6).
+                    try:
+                        from framework_updates.service import run_if_due
+                        await asyncio.to_thread(run_if_due)
+                    except Exception as exc:
+                        logging.getLogger(__name__).warning("Framework release check round failed: %s", type(exc).__name__)
+                    next_framework_check = now + 600
                 if schema_ready and now >= next_policy_refresh:
                     try:
                         from telemetry.policy import refresh_sampling_policy
@@ -400,6 +411,8 @@ from data_admin.http import router as data_admin_router  # noqa: E402 — after 
 app.include_router(data_admin_router)
 from routers.bug_reporting import router as bug_reporting_router
 app.include_router(bug_reporting_router)
+from routers.framework_updates import router as framework_updates_router  # noqa: E402 — after app exists
+app.include_router(framework_updates_router)
 
 app.add_middleware(
     CORSMiddleware,

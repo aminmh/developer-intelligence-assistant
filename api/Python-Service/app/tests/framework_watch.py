@@ -27,14 +27,12 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from framework_updates import check as shared   # release lookup and notes filter, shared with the product check
+
 APP = Path(__file__).resolve().parents[1]
 PLUGINS = APP / "agent" / "plugins" / "frameworks"
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "frameworks"
-STABLE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 ISSUE_PREFIX = "framework-watch:"
-MAX_SECTIONS = 8
-# Lists that say where to read, not what the plugin relies on: their values are not searched for.
-NOT_SEARCHED = frozenset({"upgrade_note_packages", "doc_sources"})
 
 FetchJson = Callable[[str], Any]
 
@@ -54,17 +52,9 @@ class Release:
     reason: Optional[str] = None
 
 
-def registry_of(package: str) -> str:
-    return "packagist" if "/" in package and not package.startswith("@") else "npm"
-
-
-def _version(text: str) -> Optional[tuple]:
-    match = STABLE.match(text or "")
-    return tuple(int(part) for part in match.groups()) if match else None
-
-
-def _text(version: tuple) -> str:
-    return ".".join(str(part) for part in version)
+registry_of = shared.registry_of
+_version = shared.stable
+_text = shared.text_of
 
 
 def watched_packages(plugins: Path = PLUGINS) -> list[dict[str, Any]]:
@@ -93,16 +83,7 @@ def newest_fixture(framework: str, fixtures: Path = FIXTURES) -> Optional[str]:
 
 def newest_stable(registry: str, package: str, fetch_json: FetchJson) -> str:
     """The newest stable release; raises with the reason when the registry cannot say."""
-    if registry == "packagist":
-        data = fetch_json(f"https://repo.packagist.org/p2/{package}.json")
-        names = [row.get("version", "") for row in (data.get("packages") or {}).get(package) or []]
-    else:
-        data = fetch_json(f"https://registry.npmjs.org/{package.replace('/', '%2F')}")
-        names = list((data.get("versions") or {}).keys())
-    versions = [version for version in map(_version, names) if version]
-    if not versions:
-        raise LookupError(f"{registry} lists no stable release of {package}")
-    return _text(max(versions))
+    return shared.newest_stable(registry, package, fetch_json)[0]
 
 
 def _versions_module():
@@ -167,37 +148,29 @@ def builds_needed(releases: list[Release], fixtures: Path = FIXTURES) -> list[tu
 
 # -- 3. analysis, inside the API image (rules 18-19) ----------------------------------------------
 
-def mentionable(value: Any) -> bool:
-    """List values that read as names: a class, file, key or identifier, not an English word.
+mentionable = shared.mentionable
+mentions = shared.mentions
+full_text = shared.full_text
 
-    Plain lowercase words (``update``, ``response``, ``attributes``) match ordinary prose in upgrade guides,
-    so a value counts only with punctuation (``\\ / $ . _ @ -``) or an inner capital (``isGranted``).
-    """
-    return isinstance(value, str) and len(value) >= 4 and bool(re.search(r"[\\/$._@-]|.[A-Z]", value))
+
+def _knowledge(framework: str) -> Any:
+    from agent.core.knowledge_data import load_plugin_knowledge
+
+    frontend = framework in ("vue", "react", "angular")
+    return load_plugin_knowledge(PLUGINS / ("frontend" if frontend else framework),
+                                 f"{framework}.knowledge.yml" if frontend else "knowledge.yml")
 
 
 def list_values(framework: str) -> list[str]:
-    from agent.core.knowledge_data import load_plugin_knowledge
-
-    plugin_dir = PLUGINS / ("frontend" if framework in ("vue", "react", "angular") else framework)
-    name = f"{framework}.knowledge.yml" if framework in ("vue", "react", "angular") else "knowledge.yml"
-    knowledge = load_plugin_knowledge(plugin_dir, name)
-    skipped = NOT_SEARCHED | set(knowledge.package_names)
-    values = {value for list_name in knowledge.lists if list_name not in NOT_SEARCHED
-              for value in knowledge.values(list_name) if mentionable(value) and value not in skipped}
-    return sorted(values)
+    return shared.searched_values(_knowledge(framework))
 
 
-def mentions(text: str, values: list[str]) -> list[str]:
-    """Values a text names: whole names, and the last two segments of a class name (``Annotation\\Route``)."""
-    found = []
-    for value in values:
-        needles = {value}
-        if "\\" in value.strip("\\"):
-            needles.add("\\".join(value.strip("\\").split("\\")[-2:]))
-        if any(re.search(rf"(?<![\w\\]){re.escape(needle)}(?![\w])", text) for needle in needles):
-            found.append(value)
-    return found
+def note_packages(framework: str, fallback: list[str]) -> list[str]:
+    """The plugin's ``upgrade_note_packages`` list, else its own packages (``fallback`` when it has no file)."""
+    try:
+        return shared.note_packages(_knowledge(framework))
+    except Exception:  # noqa: BLE001
+        return fallback
 
 
 def _zip(folder: Path) -> bytes:
@@ -211,50 +184,6 @@ def _zip(folder: Path) -> bytes:
     return buffer.getvalue()
 
 
-def note_packages(framework: str, fallback: list[str]) -> list[str]:
-    """The plugin's ``upgrade_note_packages`` list, else its own packages."""
-    from agent.core.knowledge_data import load_plugin_knowledge
-
-    frontend = framework in ("vue", "react", "angular")
-    knowledge = load_plugin_knowledge(PLUGINS / ("frontend" if frontend else framework),
-                                      f"{framework}.knowledge.yml" if frontend else "knowledge.yml")
-    return list(knowledge.values("upgrade_note_packages")) if "upgrade_note_packages" in knowledge.lists else fallback
-
-
-_BLOB = re.compile(r"^https://github\.com/([^/]+/[^/]+)/blob/([^/]+)/(.+)$")
-
-
-def _default_fetch_text(url: str) -> Optional[str]:
-    from knowledge.http import Fetcher
-
-    body = Fetcher().get(url, accept="text/plain")
-    return None if body is None else body.decode("utf-8", errors="replace")
-
-
-def full_text(excerpt: dict[str, Any], fetch_text: Callable[[str], Optional[str]], documents: dict[str, Any]) -> str:
-    """An excerpt's whole section: the knowledge service caps excerpts for a model's context, so a mention
-    late in a long changelog section is cut off. The cited document is fetched once and split the same way."""
-    text = excerpt.get("text") or ""
-    match = _BLOB.match(excerpt.get("path_or_url") or "")
-    if not excerpt.get("truncated") or not match:
-        return text
-    repository, ref, path = match.groups()
-    raw = f"https://raw.githubusercontent.com/{repository}/{ref}/{path}"
-    if raw not in documents:
-        try:
-            documents[raw] = fetch_text(raw)
-        except Exception:  # noqa: BLE001 — the capped excerpt still counts
-            documents[raw] = None
-    if not documents[raw]:
-        return text
-    from knowledge.providers.vendor import sections
-
-    for section in sections(path, documents[raw]):
-        if section.line == excerpt.get("line"):
-            return f"{section.heading}\n\n{section.text}"
-    return text
-
-
 def upgrade_sections(framework: str, packages: list[str], fixture: Path, target: str,
                      lookup: Optional[Callable[..., dict]] = None,
                      fetch_text: Optional[Callable[[str], Optional[str]]] = None) -> dict[str, Any]:
@@ -264,27 +193,9 @@ def upgrade_sections(framework: str, packages: list[str], fixture: Path, target:
 
         def lookup(archive, library, target_version):
             return knowledge_lookup(archive, library, target_version=target_version, remote_allowed=True)
-    fetch_text = fetch_text or _default_fetch_text
-    values = list_values(framework)
     archive = _zip(fixture)
-    sections, reasons, read, documents = [], [], 0, {}
-    for package in packages:
-        try:
-            found = lookup(archive, package, target)
-        except Exception as exc:  # noqa: BLE001 — the rest of the report stands; the gap is stated
-            reasons.append(f"{package}: knowledge lookup failed: {type(exc).__name__}: {str(exc)[:200]}")
-            continue
-        reasons += [f"{package}: {reason}" for reason in found.get("reasons") or []]
-        for excerpt in found.get("excerpts") or []:
-            read += 1
-            named = mentions(full_text(excerpt, fetch_text, documents), values)
-            if named:
-                url, line = excerpt.get("path_or_url") or "", excerpt.get("line")
-                sections.append({"package": package, "section": excerpt.get("section") or "", "mentions": named,
-                                 "citation": f"{url}#L{line}" if line and url.startswith("http") else url,
-                                 "version_or_ref": excerpt.get("version_or_ref") or ""})
-    return {"sections": sections[:MAX_SECTIONS], "omitted": max(0, len(sections) - MAX_SECTIONS),
-            "excerpts_read": read, "reasons": reasons}
+    return shared.upgrade_notes(list_values(framework), packages, lambda package: lookup(archive, package, target),
+                                fetch_text)
 
 
 def analyze(manifest: dict[str, Any], lookup: Optional[Callable[..., dict]] = None,
