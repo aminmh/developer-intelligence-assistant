@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from agent.core.capability import Capability
@@ -11,6 +12,7 @@ from agent.interfaces.validator import Validator
 
 if TYPE_CHECKING:
     from agent.core.revision import RevisionContext
+    from agent.core.versions import InstalledVersion
 
 
 class SymfonyFrameworkPlugin(FrameworkPlugin):
@@ -92,12 +94,15 @@ class SymfonyFrameworkPlugin(FrameworkPlugin):
         marker = any(str(name).startswith("symfony/") for name in requirements) or "doctrine/orm" in requirements
         if not marker:
             return DetectionResult(name=self.name, confidence=0.0)
-        version = None
-        for package in ("symfony/framework-bundle", "symfony/symfony", "doctrine/orm"):
-            if package in requirements:
-                version = str(requirements[package])
-                break
+        # Only Symfony's own packages (knowledge.yml) give the version; doctrine/orm never does.
+        version = self.installed_version(project.root).version
         return DetectionResult(name=self.name, confidence=0.9, version=version)
+
+    def installed_version(self, root: Path) -> "InstalledVersion":
+        """Installed version of the framework's own packages under ``root`` (spec: framework-version-support)."""
+        from agent.plugins.languages.php.packages import installed_framework_version
+
+        return installed_framework_version(self, root)
 
     def analyze(self, workspace: Workspace) -> AnalysisResult:
         scope = AnalysisScope(kind="schema", detail="Symfony Doctrine metadata and migrations")

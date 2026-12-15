@@ -19,7 +19,6 @@ STATUSES = ("text-evidence", "validation", "retiring")
 ALLOWED: dict[str, tuple[str, str]] = {
     # -- text evidence ------------------------------------------------------------------------
     "agent/plugins/frameworks/composer_roles.py": ("text-evidence", "PHPUnit XML configuration"),
-    "agent/plugins/frameworks/laravel/plugin.py": ("text-evidence", "composer.json version constraints"),
     "agent/plugins/frameworks/laravel/localization.py": ("text-evidence", "translation catalogue paths"),
     "agent/plugins/frameworks/laravel/packages.py": ("text-evidence", "composer.json and composer.lock"),
     "agent/plugins/frameworks/laravel/probe_hints.py": ("text-evidence", "file names"),
@@ -27,6 +26,7 @@ ALLOWED: dict[str, tuple[str, str]] = {
     "agent/plugins/frameworks/symfony/localization.py": ("text-evidence", "catalogue and template paths"),
     "agent/plugins/languages/php/testing.py": ("text-evidence", "phpunit.xml, composer.lock versions and route-like literal values"),
     "agent/plugins/languages/php/packages.py": ("text-evidence", "composer.lock URLs and tags"),
+    "agent/plugins/languages/typescript/packages.py": ("text-evidence", "yarn.lock entries and pnpm-lock.yaml versions"),
     "code_quality/accessibility_checks.py": ("text-evidence", "HTML templates"),
     "code_quality/documentation_checks.py": ("text-evidence", "Markdown and documentation"),
     "code_quality/evidence_checks.py": ("text-evidence", "Dockerfiles, CI definitions and image tags"),

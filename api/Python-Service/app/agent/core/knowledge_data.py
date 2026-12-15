@@ -11,7 +11,9 @@ of guessing.
 
 from __future__ import annotations
 
+import inspect
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from agent.core.versions import VersionRange
@@ -56,6 +58,28 @@ class PluginKnowledge:
     def supported(self, name: str) -> VersionRange | None:
         package = self.package(name)
         return package.supported if package else None
+
+
+def knowledge_for(plugin: object) -> PluginKnowledge | None:
+    """The ``knowledge.yml`` a plugin declares through ``knowledge_file``, beside the plugin's module.
+
+    None when the plugin declares none; raises ``KnowledgeDataError`` when the file is missing or
+    invalid. Loaded once per file version, so detection and collection may call it freely.
+    """
+    file_name = getattr(plugin, "knowledge_file", None)
+    if not file_name:
+        return None
+    path = Path(inspect.getfile(type(plugin))).parent / file_name
+    try:
+        stamp = path.stat().st_mtime_ns
+    except OSError:
+        stamp = None
+    return _load_cached(str(path), stamp)
+
+
+@lru_cache(maxsize=64)
+def _load_cached(path: str, stamp: int | None) -> PluginKnowledge:
+    return load_plugin_knowledge(Path(path).parent, Path(path).name)
 
 
 def load_plugin_knowledge(plugin_dir: str | Path, file_name: str = DEFAULT_FILE) -> PluginKnowledge:

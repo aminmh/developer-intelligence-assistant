@@ -84,3 +84,157 @@ def test_installed_version_resolution_parse_version():
     assert parse_version("1.2.3.4") == (1, 2, 3)
     assert parse_version("dev-main") is None
     assert lowest_allowed(None) is None
+
+
+# -- rule 5 and detection: plugins resolve their version through resolve_installed ----------------
+
+import json as _json
+
+from agent.core.types import Project
+from agent.plugins.frameworks.laravel.plugin import LaravelFrameworkPlugin
+from agent.plugins.frameworks.symfony.plugin import SymfonyFrameworkPlugin
+
+
+def _composer(root, require, locked=None):
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "composer.json").write_text(_json.dumps({"require": require}))
+    if locked is not None:
+        (root / "composer.lock").write_text(_json.dumps(
+            {"packages": [{"name": name, "version": version} for name, version in locked.items()]}))
+
+
+def test_installed_version_resolution_laravel_detection_reads_the_lockfile(tmp_path):
+    _composer(tmp_path, {"laravel/framework": "^12.0"}, {"laravel/framework": "v12.69.1"})
+    detection = LaravelFrameworkPlugin().detect(Project.from_path(tmp_path))
+    assert detection.version == "12.69.1"
+    installed = LaravelFrameworkPlugin().installed_version(tmp_path)
+    assert (installed.package, installed.source) == ("laravel/framework", "lockfile")
+
+
+def test_installed_version_resolution_laravel_detection_in_a_wrapped_archive(tmp_path):
+    _composer(tmp_path / "Archive", {"laravel/framework": "^11.2"})
+    assert LaravelFrameworkPlugin().detect(Project.from_path(tmp_path)).version == "11.2.0"
+
+
+def test_installed_version_resolution_unreadable_lockfile_falls_back_to_constraint(tmp_path):
+    _composer(tmp_path, {"laravel/framework": "^12.3"})
+    (tmp_path / "composer.lock").write_text("{not json")
+    installed = LaravelFrameworkPlugin().installed_version(tmp_path)
+    assert (installed.version, installed.source) == ("12.3.0", "constraint")
+    assert "composer.lock is unreadable" in installed.reason
+
+
+def test_installed_version_resolution_symfony_uses_its_own_packages_never_doctrine(tmp_path):
+    _composer(tmp_path, {"symfony/framework-bundle": "6.3.*", "doctrine/orm": "^2.16"},
+              {"symfony/framework-bundle": "v6.3.5", "symfony/http-kernel": "v6.3.12", "doctrine/orm": "2.16.2"})
+    assert SymfonyFrameworkPlugin().detect(Project.from_path(tmp_path)).version == "6.3.5"
+
+    only_doctrine = tmp_path / "doctrine-only"
+    _composer(only_doctrine, {"doctrine/orm": "^2.16", "symfony/console": "^6.3"}, {"doctrine/orm": "2.16.2"})
+    detection = SymfonyFrameworkPlugin().detect(Project.from_path(only_doctrine))
+    assert detection.confidence > 0 and detection.version is None
+
+
+def test_installed_version_resolution_symfony_lockfile_without_framework_bundle(tmp_path):
+    _composer(tmp_path, {"symfony/http-kernel": "^7.1"}, {"symfony/http-kernel": "v7.1.4"})
+    installed = SymfonyFrameworkPlugin().installed_version(tmp_path)
+    assert (installed.package, installed.version, installed.source) == ("symfony/http-kernel", "7.1.4", "lockfile")
+
+
+# -- T4: npm, pnpm and Yarn lockfiles ----------------------------------------------------------------
+
+from agent.core.revision import RevisionContext
+from agent.plugins.frameworks.frontend.plugin import AngularFrameworkPlugin, ReactFrameworkPlugin, VueFrameworkPlugin
+from agent.plugins.languages.typescript.packages import provide_installed_packages
+
+
+def _package_json(root, dependencies=None, dev=None):
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "package.json").write_text(_json.dumps({"dependencies": dependencies or {}, "devDependencies": dev or {}}))
+
+
+def test_lockfile_npm_v3_gives_the_installed_vue(tmp_path):
+    _package_json(tmp_path, {"vue": "^3.4.21"}, {"vite": "^5.0.0"})
+    (tmp_path / "package-lock.json").write_text(_json.dumps({"lockfileVersion": 3, "packages": {
+        "": {"dependencies": {"vue": "^3.4.21"}},
+        "node_modules/vue": {"version": "3.4.38"},
+        "node_modules/vite": {"version": "5.4.1", "dev": True},
+        "node_modules/vite/node_modules/esbuild": {"version": "0.21.5"}}}))
+    detection = VueFrameworkPlugin().detect(Project.from_path(tmp_path))
+    assert detection.version == "3.4.38"
+    installed = VueFrameworkPlugin().installed_version(tmp_path)
+    assert (installed.package, installed.source) == ("vue", "lockfile")
+
+    records = provide_installed_packages(RevisionContext(root=tmp_path, files=("package.json", "package-lock.json")))
+    assert [(r.ecosystem, r.name, r.version, r.dev, r.lockfile) for r in records] == [
+        ("npm", "vite", "5.4.1", True, "package-lock.json"), ("npm", "vue", "3.4.38", False, "package-lock.json")]
+
+
+def test_lockfile_npm_v1(tmp_path):
+    _package_json(tmp_path, {"@angular/core": "15.0.4"})
+    (tmp_path / "package-lock.json").write_text(_json.dumps({"lockfileVersion": 1, "dependencies": {
+        "@angular/core": {"version": "15.0.4"}}}))
+    assert AngularFrameworkPlugin().detect(Project.from_path(tmp_path)).version == "15.0.4"
+
+
+def test_lockfile_monorepo_app_uses_the_root_lockfile_and_its_own_entry(tmp_path):
+    (tmp_path / "package.json").write_text(_json.dumps({"workspaces": ["apps/*"]}))
+    _package_json(tmp_path / "apps" / "web", {"react": "^18.2.0"})
+    (tmp_path / "package-lock.json").write_text(_json.dumps({"lockfileVersion": 3, "packages": {
+        "node_modules/react": {"version": "19.0.0"},
+        "apps/web/node_modules/react": {"version": "18.3.1"}}}))
+    assert ReactFrameworkPlugin().detect(Project.from_path(tmp_path)).version == "18.3.1"
+
+
+def test_lockfile_pnpm_importers(tmp_path):
+    _package_json(tmp_path / "web", {"vue": "^3.4.0"})
+    (tmp_path / "pnpm-lock.yaml").write_text(
+        "lockfileVersion: '9.0'\n"
+        "importers:\n"
+        "  .: {}\n"
+        "  web:\n"
+        "    dependencies:\n"
+        "      vue:\n"
+        "        specifier: ^3.4.0\n"
+        "        version: 3.5.13(typescript@5.6.3)\n")
+    assert VueFrameworkPlugin().detect(Project.from_path(tmp_path)).version == "3.5.13"
+
+
+def test_lockfile_pnpm_v5_flat(tmp_path):
+    _package_json(tmp_path, {"react": "^18.2.0"})
+    (tmp_path / "pnpm-lock.yaml").write_text("lockfileVersion: 5.4\ndependencies:\n  react: 18.2.0\n")
+    assert ReactFrameworkPlugin().detect(Project.from_path(tmp_path)).version == "18.2.0"
+
+
+def test_lockfile_yarn_classic_picks_the_entry_matching_the_constraint(tmp_path):
+    _package_json(tmp_path, {"react": "^18.2.0"})
+    (tmp_path / "yarn.lock").write_text(
+        "# yarn lockfile v1\n\n"
+        'react@^17.0.0:\n  version "17.0.2"\n\n'
+        'react@^18.0.0, react@^18.2.0:\n  version "18.3.1"\n  resolved "https://registry.yarnpkg.com/react/-/react-18.3.1.tgz"\n')
+    assert ReactFrameworkPlugin().detect(Project.from_path(tmp_path)).version == "18.3.1"
+
+
+def test_lockfile_yarn_berry(tmp_path):
+    _package_json(tmp_path, {"@angular/core": "^17.3.0"})
+    (tmp_path / "yarn.lock").write_text(
+        '__metadata:\n  version: 8\n\n'
+        '"@angular/core@npm:^17.3.0":\n  version: 17.3.12\n  resolution: "@angular/core@npm:17.3.12"\n')
+    assert AngularFrameworkPlugin().detect(Project.from_path(tmp_path)).version == "17.3.12"
+
+
+def test_lockfile_unreadable_falls_back_to_constraint_with_reason(tmp_path):
+    _package_json(tmp_path, {"vue": "^3.4.21"})
+    (tmp_path / "package-lock.json").write_text("{broken")
+    installed = VueFrameworkPlugin().installed_version(tmp_path)
+    assert (installed.version, installed.source) == ("3.4.21", "constraint")
+    assert "package-lock.json is unreadable" in installed.reason
+    from agent.interfaces.capabilities import CapabilityUnavailable
+    with pytest.raises(CapabilityUnavailable):
+        provide_installed_packages(RevisionContext(root=tmp_path, files=("package.json", "package-lock.json")))
+
+
+def test_lockfile_absent_gives_no_installed_packages(tmp_path):
+    _package_json(tmp_path, {"vue": "^3.4.21"})
+    assert provide_installed_packages(RevisionContext(root=tmp_path, files=("package.json",))) == []
+    assert VueFrameworkPlugin().detect(Project.from_path(tmp_path)).version == "3.4.21"

@@ -35,7 +35,22 @@ class _FrontendFrameworkPlugin:
             app = None
         if app is None:
             return DetectionResult(name=self.name, confidence=0.0)
-        return DetectionResult(name=self.name, confidence=FRONTEND_CONFIDENCE, version=app.get("version"))
+        version = self.installed_version(project.root, app).version
+        return DetectionResult(name=self.name, confidence=FRONTEND_CONFIDENCE, version=version)
+
+    def installed_version(self, root, app: dict | None = None):
+        """Installed version of the framework's own package for its app under ``root``, lockfile first."""
+        from agent.core.versions import InstalledVersion
+        from agent.plugins.languages.typescript.packages import installed_framework_version
+
+        if app is None:
+            try:
+                app = self._app(root)
+            except OSError:
+                app = None
+        if app is None:
+            return InstalledVersion(None, None, "unknown")
+        return installed_framework_version(self, root, app["root"])
 
     def analyze(self, workspace: Workspace, runtime_routes: bool = False) -> AnalysisResult:
         """Static only; ``runtime_routes`` exists so offline callers can state that no runtime is used."""

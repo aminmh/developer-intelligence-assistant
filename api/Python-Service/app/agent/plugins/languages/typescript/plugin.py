@@ -122,7 +122,7 @@ def reachability_models() -> list:
 
 class TypeScriptLanguagePlugin(SourceLanguagePlugin):
     capabilities = (Capability.LANGUAGE_FACTS, Capability.CODE_METRICS, Capability.DESIGN_VOCABULARY,
-                    Capability.REACHABILITY_MODEL, Capability.TOOLCHAIN)
+                    Capability.REACHABILITY_MODEL, Capability.TOOLCHAIN, Capability.INSTALLED_PACKAGES)
 
     def __init__(self) -> None:
         super().__init__("typescript", (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".vue"),
@@ -146,4 +146,8 @@ class TypeScriptLanguagePlugin(SourceLanguagePlugin):
             return reachability_models()
         if capability == Capability.TOOLCHAIN:
             return toolchain()
+        if capability == Capability.INSTALLED_PACKAGES:  # npm, pnpm and Yarn lockfiles, read as data
+            from agent.plugins.languages.typescript.packages import provide_installed_packages
+
+            return provide_installed_packages(context)
         return super().provide(capability, context)

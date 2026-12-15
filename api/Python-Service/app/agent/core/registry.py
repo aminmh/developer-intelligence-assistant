@@ -12,13 +12,11 @@ core code.
 from __future__ import annotations
 
 import importlib.metadata as metadata
-import inspect
 import logging
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agent.core.knowledge_data import KnowledgeDataError, PluginKnowledge, load_plugin_knowledge
+from agent.core.knowledge_data import KnowledgeDataError, PluginKnowledge, knowledge_for
 from agent.core.profile import (
     FrameworkProfile,
     LanguageProfile,
@@ -86,15 +84,16 @@ class PluginRegistry:
             )
         self._frameworks[plugin.name] = plugin
         self._knowledge.pop(plugin.name, None)
-        file_name = getattr(plugin, "knowledge_file", None)
-        if file_name:
-            # Spec framework-version-support rule 1 and F1: a missing or invalid file keeps the
-            # plugin registered; collect reports its capabilities as failed.
-            try:
-                self._knowledge[plugin.name] = load_plugin_knowledge(Path(inspect.getfile(type(plugin))).parent, file_name)
-            except KnowledgeDataError as exc:
-                logger.warning("plugin %s: %s", plugin.name, exc)
-                self._knowledge[plugin.name] = exc
+        # Spec framework-version-support rule 1 and F1: a missing or invalid file keeps the
+        # plugin registered; collect reports its capabilities as failed.
+        try:
+            knowledge = knowledge_for(plugin)
+        except KnowledgeDataError as exc:
+            logger.warning("plugin %s: %s", plugin.name, exc)
+            self._knowledge[plugin.name] = exc
+        else:
+            if knowledge is not None:
+                self._knowledge[plugin.name] = knowledge
 
     def knowledge(self, name: str) -> PluginKnowledge | None:
         """The plugin's loaded ``knowledge.yml``; None when it declares none or the file failed to load."""

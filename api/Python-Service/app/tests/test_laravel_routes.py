@@ -191,7 +191,7 @@ class TestLaravelPluginAnalyze:
 
         det = plugin.detect(Project.from_path(tmp_path))
         assert det.name == "laravel"
-        assert det.version == "11"
+        assert det.version == "11.0.0"          # lowest version ^11.0 allows; no composer.lock
         assert det.confidence == 0.99
 
 
