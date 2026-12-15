@@ -213,8 +213,10 @@ def installed(app: Path, package: str) -> str | None:
 
 
 def drop_git_ignored(target: Path) -> int:
-    """Remove files the repository ignores, so the committed fixture is the built one."""
-    files = [str(p.relative_to(REPO)) for p in target.rglob("*") if p.is_file()]
+    """Remove files the repository ignores, so the committed fixture is the built one (inside the repository only)."""
+    if REPO not in target.resolve().parents:
+        return 0
+    files = [str(p.resolve().relative_to(REPO)) for p in target.rglob("*") if p.is_file()]
     if not files:
         return 0
     result = subprocess.run(["git", "-C", str(REPO), "check-ignore", "--stdin"], input="\n".join(files),
