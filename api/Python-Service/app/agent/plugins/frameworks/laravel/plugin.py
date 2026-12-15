@@ -442,17 +442,19 @@ class LaravelFrameworkPlugin(FrameworkPlugin):
             from agent.plugins.frameworks.laravel.localization import provide_translations
 
             return provide_translations(context, context.facts("php"))
+        from agent.plugins.frameworks.laravel.knowledge import lists
+
         facts = context.facts("php")
         if facts is None:
             raise CapabilityUnavailable("PHP facts are unavailable for this revision, so Laravel routes cannot be read.")
         if capability == Capability.ROUTE_ANALYSIS:
             return provide_routes(context, facts)
         if capability == Capability.ROUTE_AUTHORIZATION:
-            return provide_guards(facts, provide_routes(context, facts))
+            return provide_guards(facts, provide_routes(context, facts), lists(context))
         if capability == Capability.CONFIG_RISKS:
             from agent.plugins.frameworks.laravel.config_risks import provide_config_risks
 
-            return provide_config_risks(context, facts)
+            return provide_config_risks(context, facts, lists(context))
         return []
 
 

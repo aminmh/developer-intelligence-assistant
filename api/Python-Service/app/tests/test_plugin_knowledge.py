@@ -199,7 +199,7 @@ def _module_constants(path: Path) -> list[tuple[str, set[str]]]:
     return found
 
 
-@pytest.mark.parametrize("framework", ["symfony"])
+@pytest.mark.parametrize("framework", ["symfony", "laravel"])
 def test_no_list_constants_in_plugins(framework):
     """A module constant repeating a list (all of a list's values, or a single-value list exactly) fails."""
     folder = PLUGINS / framework

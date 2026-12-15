@@ -24,15 +24,17 @@ from typing import Any
 from agent.core.facts import PhpFacts, short_name
 
 EXCEPTIONS_DIR = "app/Exceptions/"
-BOOTSTRAP_APP = "bootstrap/app.php"
 LEGACY_HANDLER = "app/Exceptions/Handler.php"
 _MAX_HOTSPOTS = 8
 
 
 def _with_exceptions(facts: PhpFacts) -> bool:
-    for call, _file in facts.calls(BOOTSTRAP_APP):
-        if call.get("name") == "withExceptions" or any(s.get("name") == "withExceptions" for s in call.get("chain") or []):
-            return True
+    from agent.plugins.frameworks.laravel.knowledge import lists
+
+    for path in lists().values("bootstrap_files"):
+        for call, _file in facts.calls(path):
+            if call.get("name") == "withExceptions" or any(s.get("name") == "withExceptions" for s in call.get("chain") or []):
+                return True
     return False
 
 
