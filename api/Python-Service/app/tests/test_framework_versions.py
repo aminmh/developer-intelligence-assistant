@@ -238,3 +238,121 @@ def test_lockfile_absent_gives_no_installed_packages(tmp_path):
     _package_json(tmp_path, {"vue": "^3.4.21"})
     assert provide_installed_packages(RevisionContext(root=tmp_path, files=("package.json",))) == []
     assert VueFrameworkPlugin().detect(Project.from_path(tmp_path)).version == "3.4.21"
+
+
+# -- rules 6-9: collect keeps records of unverified versions and marks them ------------------------
+
+from agent.core.capability import Capability
+from agent.core.records import GuardRecord
+from agent.core.registry import PluginRegistry
+from agent.core.versions import InstalledVersion
+
+
+class _VersionedPlugin:
+    language = "php"
+    capabilities = (Capability.ROUTE_AUTHORIZATION,)
+
+    def __init__(self, name, knowledge_file, installed, records=()):
+        self.name = name
+        self.knowledge_file = knowledge_file
+        self._installed = installed
+        self._records = list(records)
+
+    def detect(self, project):
+        from agent.core.types import DetectionResult
+        return DetectionResult(name=self.name, confidence=0.9, version=self._installed.version)
+
+    def installed_version(self, root):
+        return self._installed
+
+    def analyze(self, workspace):
+        raise NotImplementedError
+
+    def inspect_runtime(self, runtime):
+        from agent.core.types import RuntimeInspection
+        return RuntimeInspection(name=self.name, version=None, capabilities=self.capabilities, detail="")
+
+    def get_tools(self):
+        return []
+
+    def get_validators(self):
+        return []
+
+    def provide(self, capability, context):
+        return list(self._records)
+
+
+def _knowledge(tmp_path, supported='">=10.0 <13.0"'):
+    path = tmp_path / f"k{abs(hash(supported))}.yml"
+    path.write_text(f"schema: plugin-knowledge-1\nframework: laravel\npackages:\n"
+                    f"  - name: laravel/framework\n    supported: {supported}\n")
+    return str(path)
+
+
+def _guard():
+    return GuardRecord(framework="laravel", handler="App\\Http\\Controllers\\X::y", route=None, kind="middleware",
+                       requirement="auth", public=False, file="routes/web.php", line=3)
+
+
+def _collect(tmp_path, installed, supported='">=10.0 <13.0"', records=None):
+    registry = PluginRegistry()
+    registry.register_framework(_VersionedPlugin("laravel", _knowledge(tmp_path, supported), installed,
+                                                 [_guard()] if records is None else records))
+    return registry.collect(Capability.ROUTE_AUTHORIZATION, RevisionContext(root=tmp_path, files=()))
+
+
+def test_collect_marks_unverified_and_unknown_inside_range_is_unchanged(tmp_path):
+    collection = _collect(tmp_path, InstalledVersion("laravel/framework", "12.69.1", "lockfile"))
+    assert collection.status == "complete" and collection.gaps == [] and collection.unverified == {}
+    assert len(collection.records) == 1
+    assert collection.coverage()["framework_versions"] == [{
+        "framework": "laravel", "package": "laravel/framework", "installed": "12.69.1", "source": "lockfile",
+        "supported": ">=10.0 <13.0", "verified": True}]
+
+
+def test_collect_marks_unverified_and_unknown_outside_range_keeps_records(tmp_path):
+    collection = _collect(tmp_path, InstalledVersion("laravel/framework", "13.0.2", "lockfile"))
+    assert len(collection.records) == 1 and collection.providers == ["laravel"]
+    assert collection.status == "partial"
+    assert collection.unverified == {"laravel": {"installed": "13.0.2", "source": "lockfile", "supported": ">=10.0 <13.0"}}
+    [gap] = collection.gaps
+    assert gap["kind"] == "version_unverified"
+    assert "13.0.2 (lockfile)" in gap["reason"] and ">=10.0 <13.0" in gap["reason"]
+    assert collection.coverage()["framework_versions"][0]["verified"] is False
+
+
+def test_collect_marks_unverified_and_unknown_unknown_version(tmp_path):
+    collection = _collect(tmp_path, InstalledVersion(None, None, "unknown", "composer.lock is unreadable"))
+    [gap] = collection.gaps
+    assert gap["kind"] == "version_unknown" and "composer.lock is unreadable" in gap["reason"]
+    assert collection.unverified["laravel"]["installed"] is None
+    assert collection.status == "partial" and len(collection.records) == 1
+
+
+def test_collect_marks_unverified_and_unknown_even_without_records(tmp_path):
+    collection = _collect(tmp_path, InstalledVersion("laravel/framework", "13.0.0", "lockfile"), records=[])
+    assert [gap["kind"] for gap in collection.gaps] == ["version_unverified"]
+    assert collection.status == "partial"          # a provider ran, its version is unverified
+
+
+def test_collect_marks_unverified_and_unknown_no_verified_line_and_bad_range(tmp_path):
+    collection = _collect(tmp_path, InstalledVersion("laravel/framework", "12.0.0", "lockfile"), supported="null")
+    assert collection.gaps[0]["kind"] == "version_unverified" and "no laravel version is verified yet" in collection.gaps[0]["reason"]
+    collection = _collect(tmp_path, InstalledVersion("laravel/framework", "12.0.0", "lockfile"), supported='">=twelve"')
+    assert collection.gaps[0]["kind"] == "version_unverified"
+    assert "unparsable supported range '>=twelve'" in collection.gaps[0]["reason"]          # F2 names the bad range
+
+
+def test_collect_marks_unverified_and_unknown_gap_kinds_on_other_gaps(tmp_path):
+    from tests.test_plugin_knowledge import _Plugin as _Bare
+
+    class _Failing(_Bare):
+        def provide(self, capability, context):
+            raise RuntimeError("boom")
+
+    registry = PluginRegistry()
+    registry.register_framework(_Bare("quiet", capabilities=()))
+    registry.register_framework(_Failing("loud"))
+    collection = registry.collect(Capability.ROUTE_AUTHORIZATION, RevisionContext(root=tmp_path, files=()))
+    assert sorted(gap["kind"] for gap in collection.gaps) == ["failed", "not_provided"]
+    assert collection.coverage()["framework_versions"] == []      # neither declares knowledge data
