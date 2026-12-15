@@ -48,9 +48,9 @@ def test_every_allowed_line_has_a_fixture(framework):
 
 def test_every_allowed_line_has_a_fixture_fails_when_a_range_is_widened():
     assert fx.missing_lines("laravel", VersionRange.parse(">=11.0 <13.0")) == [11]
-    assert fx.missing_lines("laravel", VersionRange.parse(">=12.0 <14.0")) == [13]
-    assert fx.missing_lines("symfony", VersionRange.parse(">=6.0 <8.0")) == [7]
-    assert fx.missing_lines("laravel", VersionRange.parse(">=12.0 <13.0")) == []
+    assert fx.missing_lines("laravel", VersionRange.parse(">=12.0 <15.0")) == [14]
+    assert fx.missing_lines("symfony", VersionRange.parse(">=6.0 <10.0")) == [9]
+    assert fx.missing_lines("laravel", VersionRange.parse(">=12.0 <14.0")) == []
     assert fx.allowed_majors(VersionRange.parse(">=6.4 <8.0")) == [6, 7]
     assert fx.allowed_majors(VersionRange.parse(">=10.0 <=12.5")) == [10, 11, 12]
     assert fx.allowed_majors(VersionRange.parse(">=3.0 <3.6")) == [3]

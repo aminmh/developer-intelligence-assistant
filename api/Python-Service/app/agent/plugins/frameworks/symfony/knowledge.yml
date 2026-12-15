@@ -2,16 +2,16 @@
 # Spec: .archcore/framework-version-up-to-date/framework-version-support.spec.md
 # The framework's own packages, first listed first for version resolution; a related package such
 # as doctrine/orm never stands in for Symfony.
-# Initial range: the line skiplanner runs (6.x), until fixtures cover more lines (plan T14).
+# Fixture lines: 6 (6.4), 7 (7.4) and 8 (tests/fixtures/frameworks/symfony/). Widen only with a passing fixture.
 schema: plugin-knowledge-1
 framework: symfony
 packages:
   - name: symfony/framework-bundle
-    supported: ">=6.0 <7.0"
+    supported: ">=6.0 <9.0"
   - name: symfony/symfony
-    supported: ">=6.0 <7.0"
+    supported: ">=6.0 <9.0"
   - name: symfony/http-kernel
-    supported: ">=6.0 <7.0"
+    supported: ">=6.0 <9.0"
 # Lists the plugin reads through PluginKnowledge (spec rule 12). An entry with `versions` applies only
 # inside that range; every entry applies when the installed version is unknown.
 lists:

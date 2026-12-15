@@ -453,7 +453,7 @@ def test_coverage_shows_framework_versions_in_the_regression_report(tmp_path):
 
 
 def test_coverage_shows_framework_versions_for_the_reference_lines():
-    """Initial ranges are the lines pizza-builder (Laravel 12, Vue 3) and skiplanner (Symfony 6, Angular 15) run."""
+    """Ranges cover the reference projects (Laravel 12, Symfony 6.3, Vue 3, Angular 15) and the fixture lines."""
     from agent.plugins import register_builtins
 
     registry = PluginRegistry()
@@ -462,7 +462,10 @@ def test_coverage_shows_framework_versions_for_the_reference_lines():
              "vue": ("vue", "3.5.42"), "angular": ("@angular/core", "15.0.4")}
     for name, (package, version) in cases.items():
         assert registry.knowledge(name).supported(package).contains(version), name
-    assert not registry.knowledge("laravel").supported("laravel/framework").contains("13.0.0")
+    assert registry.knowledge("laravel").supported("laravel/framework").contains("13.46.0")
+    assert not registry.knowledge("laravel").supported("laravel/framework").contains("14.0.0")
+    assert registry.knowledge("symfony").supported("symfony/framework-bundle").contains("8.2.1")
+    assert not registry.knowledge("symfony").supported("symfony/framework-bundle").contains("9.0.0")
     assert registry.knowledge("react").supported("react") is None
 
 
