@@ -6,3 +6,4 @@ framework: angular
 packages:
   - name: "@angular/core"
     supported: ">=15.0 <16.0"
+    verified: "15.2.10"

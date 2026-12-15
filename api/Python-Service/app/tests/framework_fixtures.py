@@ -47,7 +47,9 @@ def frameworks() -> list[str]:
 
 
 def lines(framework: str) -> list[Path]:
-    """Committed major-line fixtures, oldest first."""
+    """Committed major-line fixtures, oldest first; none when the framework has no fixture folder."""
+    if not (FIXTURES / framework).is_dir():
+        return []
     found = [path for path in (FIXTURES / framework).iterdir() if path.name.isdigit() and (path / "fixture.json").is_file()]
     return sorted(found, key=lambda path: int(path.name))
 

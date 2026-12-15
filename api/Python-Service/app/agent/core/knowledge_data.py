@@ -23,7 +23,7 @@ from agent.core.versions import VersionRange, parse_version
 SCHEMA = "plugin-knowledge-1"
 DEFAULT_FILE = "knowledge.yml"
 _TOP_KEYS = {"schema", "framework", "language", "packages", "lists"}
-_PACKAGE_KEYS = {"name", "supported"}
+_PACKAGE_KEYS = {"name", "supported", "verified"}
 
 
 class KnowledgeDataError(ValueError):
@@ -42,6 +42,7 @@ class PackageRange:
     text: str | None
     supported: VersionRange | None
     error: str | None = None
+    verified: str | None = None        # newest release a committed fixture proves (the release check compares to it)
 
 
 @dataclass(frozen=True)
@@ -191,7 +192,12 @@ def parse_plugin_knowledge(data: object, path: Path) -> PluginKnowledge:
             raise KnowledgeDataError(f"{name}: every package needs a name and a supported range")
         if set(row) - _PACKAGE_KEYS:
             raise KnowledgeDataError(f"{name}: package {row['name']} has unknown keys")
-        packages.append(_package(row["name"], row["supported"]))
+        package = _package(row["name"], row["supported"])
+        if row.get("verified") is not None:
+            if parse_version(str(row["verified"])) is None:
+                raise KnowledgeDataError(f"{name}: package {row['name']} has an invalid verified release")
+            package = PackageRange(package.name, package.text, package.supported, package.error, str(row["verified"]))
+        packages.append(package)
     return PluginKnowledge(path=path, subject=subject, packages=tuple(packages), lists=_lists(data.get("lists"), name))
 
 

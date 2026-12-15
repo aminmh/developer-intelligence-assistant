@@ -46,6 +46,17 @@ def test_every_allowed_line_has_a_fixture(framework):
     assert fx.missing_lines(framework) == []
 
 
+@pytest.mark.parametrize("framework", ["laravel", "symfony", "vue", "angular", "react"])
+def test_every_allowed_line_has_a_fixture_verified_names_the_newest_fixture(framework):
+    """The release check compares new releases with ``verified``; it must be the newest committed fixture."""
+    from agent.core.knowledge_data import knowledge_for
+
+    knowledge = knowledge_for(fx.plugin_class(framework)())
+    lines = fx.lines(framework)
+    newest = fx.fixture_info(lines[-1])["version"] if lines else None
+    assert knowledge.packages[0].verified == newest
+
+
 def test_every_allowed_line_has_a_fixture_fails_when_a_range_is_widened():
     assert fx.missing_lines("laravel", VersionRange.parse(">=11.0 <13.0")) == [11]
     assert fx.missing_lines("laravel", VersionRange.parse(">=12.0 <15.0")) == [14]

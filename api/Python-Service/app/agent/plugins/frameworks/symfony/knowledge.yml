@@ -8,6 +8,7 @@ framework: symfony
 packages:
   - name: symfony/framework-bundle
     supported: ">=6.0 <9.0"
+    verified: "8.2.1"            # the newest committed fixture (tests/fixtures/frameworks/symfony/8)
   - name: symfony/symfony
     supported: ">=6.0 <9.0"
   - name: symfony/http-kernel
