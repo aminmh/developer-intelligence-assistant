@@ -87,29 +87,37 @@ Baseline (re-checked 2026-12-15 on `release.1.6.0` at e931bac; work on branch `f
 
 ### Phase 2: List-like knowledge in data files
 
-9. [ ] T9 Extend `plugin-knowledge-1` with `lists` and versioned entries; add `PluginKnowledge.entries`
+9. [x] T9 Extend `plugin-knowledge-1` with `lists` and versioned entries; add `PluginKnowledge.entries`
 
    - files: @api/Python-Service/app/agent/core/knowledge_data.py @api/Python-Service/app/tests/test_plugin_knowledge.py
    - covers: framework-version-support#13-14
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_plugin_knowledge.py -k entries_by_version` passes
+   - note: also `PluginKnowledge.values` and `at(installed)`, a `KnowledgeView`, and `lists_for(plugin_class, context)`; each framework plugin has a `knowledge.py` whose `lists(context)` gives its lists at the installed version, and providers take an optional `knowledge` view
+   - proof: `pytest tests/test_plugin_knowledge.py -k entries_by_version` @ 9a7d8cd
 
-10. [ ] T10 Move Symfony lists into `knowledge.yml`: guard and route attributes, route and security files, config-risk tables, doc sources
+10. [x] T10 Move Symfony lists into `knowledge.yml`: guard and route attributes, route and security files, config-risk tables, doc sources
 
     - files: @api/Python-Service/app/agent/plugins/frameworks/symfony/authorization.py @api/Python-Service/app/agent/plugins/frameworks/symfony/routes.py @api/Python-Service/app/agent/plugins/frameworks/symfony/config_risks.py @api/Python-Service/app/agent/plugins/frameworks/symfony/doc_sources.py @api/Python-Service/app/agent/plugins/frameworks/symfony/knowledge.yml
     - covers: framework-version-support#12
     - done when: the Symfony route-authorization result on skiplanner `09c17755` is unchanged (373 route-method pairs, 336 protected, 1 public, 36 unprotected) and `docker compose run --rm --no-deps python-api python -m pytest tests/test_plugin_knowledge.py -k no_list_constants_in_plugins` passes for Symfony
+    - note: the local skiplanner-api copy is at `08a64b53`, not `09c17755`; there it gives 375 route-method pairs (339 protected, 1 public, 35 unprotected). Checked instead as a byte-identical snapshot of every capability record and framework finding before and after. Also moved: guard and denial calls, public roles, access-rule and firewall condition keys, profiler bundles, password-hasher sections, weak hashers, test environments, route annotations
+    - proof: snapshot of skiplanner-api `08a64b53` and pizza-builder unchanged, and `pytest tests/test_plugin_knowledge.py -k "no_list_constants_in_plugins and symfony"` @ 63a1a17
 
-11. [ ] T11 Move Laravel lists into `knowledge.yml`: default middleware aliases, protecting and public classes, provider files, debug tools, translation roots, doc sources
+11. [x] T11 Move Laravel lists into `knowledge.yml`: default middleware aliases, protecting and public classes, provider files, debug tools, translation roots, doc sources
 
     - files: @api/Python-Service/app/agent/plugins/frameworks/laravel/authorization.py @api/Python-Service/app/agent/plugins/frameworks/laravel/config_risks.py @api/Python-Service/app/agent/plugins/frameworks/laravel/localization.py @api/Python-Service/app/agent/plugins/frameworks/laravel/doc_sources.py @api/Python-Service/app/agent/plugins/frameworks/laravel/knowledge.yml
     - covers: framework-version-support#12
     - done when: pizza-builder `1670d9e` Code Quality findings are unchanged and the T10 test passes for Laravel
+    - note: also moved the middleware groups, Kernel class and properties, denial statuses, exceptions and functions, authorize and Gate methods, and controller middleware classes. The guard test found the bootstrap file in `errors.py` and `wiring.py` and the resource route table in `routes_from_facts.py`; they now read `bootstrap_files` and `resource_routes`, which authorizeResource() shares. Not moved: `wiring.py`'s legacy provider files and Kernel property names (its own constants, not caught by the guard)
+    - proof: snapshot of pizza-builder (working copy) and skiplanner-api unchanged, and `pytest tests/test_plugin_knowledge.py -k no_list_constants_in_plugins` @ dd0e962
 
-12. [ ] T12 Mark version-scoped entries found while moving (for example Sensio `IsGranted`/`Security` only below Symfony 7, Kernel middleware arrays only below Laravel 11)
+12. [x] T12 Mark version-scoped entries found while moving (for example Sensio `IsGranted`/`Security` only below Symfony 7, Kernel middleware arrays only below Laravel 11)
 
     - files: the two `knowledge.yml` files @api/Python-Service/app/tests/test_plugin_knowledge.py
     - covers: framework-version-support#13
     - done when: each scoped entry has a test case on both sides of its range [assumption: confirm the Sensio bundle's Symfony constraint before scoping]
+    - note: confirmed 2026-12-15 against Packagist and the Symfony repositories: sensio/framework-extra-bundle v6.2.10 (last release) requires `^4.4|^5.0|^6.0`, so its attributes are `<7.0`; `Routing\Annotation\Route` is in 7.4 and gone in 8.0 (`<8.0`); `IS_AUTHENTICATED_ANONYMOUSLY` and the `encoders` section are gone in 6.0 (`<6.0`). `Security\Http\Attribute\Security` never existed and was removed. Laravel entries stay unscoped: an app upgraded to 11 or later may keep `app/Http/Kernel.php`, and `resources/lang` is still read when present
+    - proof: `pytest tests/test_plugin_knowledge.py -k entries_by_version` @ 4aaecac
 
 ### Phase 3: Fixtures per supported major line
 
@@ -180,6 +188,7 @@ Baseline (re-checked 2026-12-15 on `release.1.6.0` at e931bac; work on branch `f
 
 ## Clarifications
 
+- 2026-12-15: Phase 2 built on `feature/framework-version-ranges`. Full suite: no failures beyond those `release.1.6.0` already has. Every capability record and framework finding on the pizza-builder and skiplanner-api working copies is byte-identical before and after the move.
 - 2026-12-15: Phase 1 built on `feature/framework-version-ranges` (from `release.1.6.0`). Full suite: no failures beyond the 24 failures and 5 errors `release.1.6.0` already has (`tests/test_runtime_storage.py` fails to collect on both). Code Quality framework findings on pizza-builder and skiplanner-api working copies are identical to `release.1.6.0`; with `laravel/framework` locked at 13.0.2, pizza-builder keeps all 43 findings, its 6 route errors become warnings and `route_authorization` gains a `version_unverified` gap.
 - 2026-12-15: links corrected to the `framework-version-up-to-date` folder; baseline re-checked on `release.1.6.0`; T4 extends the existing TypeScript/JavaScript language plugin instead of adding a new one.
 - 2026-12-14: created at the user's request from the discussion of 2026-12-10 to 2026-12-14. The user asked why the release watch was not first; the order is ranges, data, fixtures, watch, because the watch needs fixtures to report anything beyond "a release exists". Draft until the user accepts it.

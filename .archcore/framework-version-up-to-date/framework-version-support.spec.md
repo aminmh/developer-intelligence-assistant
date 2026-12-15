@@ -25,7 +25,7 @@ Not covered: choosing upgrade targets; changing project code; executing project 
   - `resolve_installed(packages, locked, constraints, lockfile_problem=None) -> InstalledVersion`: ecosystem-neutral; the caller passes the lockfile versions and manifest constraints it read.
   - `VersionRange.below(version)`: true when the version is newer than the range allows.
   - Each framework plugin provides `installed_version(root) -> InstalledVersion`, built on its language's reader (`languages/php/packages.py` for Composer, `languages/typescript/packages.py` for npm, pnpm and Yarn).
-- Module @api/Python-Service/app/agent/core/knowledge_data.py: `load_plugin_knowledge(plugin_dir) -> PluginKnowledge`; `knowledge_for(plugin)`, cached per file version; `PluginKnowledge.supported(package) -> VersionRange | None` (None for `supported: null`, meaning no line is verified yet, or for an unparsable range); `PluginKnowledge.entries(list_name, installed) -> list[dict]`.
+- Module @api/Python-Service/app/agent/core/knowledge_data.py: `load_plugin_knowledge(plugin_dir) -> PluginKnowledge`; `knowledge_for(plugin)`, cached per file version; `PluginKnowledge.supported(package) -> VersionRange | None` (None for `supported: null`, meaning no line is verified yet, or for an unparsable range); `PluginKnowledge.entries(list_name, installed) -> list[dict]` (each `{"value": ..., other keys}`; a list the file does not define raises `KeyError`); `PluginKnowledge.values(list_name, installed)`; `PluginKnowledge.at(installed) -> KnowledgeView`; `lists_for(plugin_class, context) -> KnowledgeView` at the revision's installed version. Each framework plugin's `knowledge.py` exposes `lists(context=None)`, and its providers take an optional `knowledge` view (every entry when omitted).
 - File `agent/plugins/frameworks/<name>/knowledge.yml` (and `agent/plugins/languages/<name>/knowledge.yml`, which names `language:` instead of `framework:`), schema `plugin-knowledge-1`. A plugin names its file through a `knowledge_file` class attribute, resolved beside its module; the front-end plugins share one folder and use `vue.knowledge.yml`, `react.knowledge.yml` and `angular.knowledge.yml`. A plugin without `knowledge_file` gets no version checks:
 
   ```yaml
@@ -120,6 +120,7 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 
 ## Clarifications
 
+- 2026-12-15: Phase 2 built: list entries are mappings with a required `value`, an optional `versions` range and any other keys. Rule 12 is checked by a test that fails when a module-level constant in a framework plugin repeats a list (all of a list's values, or a single-value list exactly).
 - 2026-12-15: Surface updated to what Phase 1 built: resolver signature, `knowledge_file`, `supported: null`, front-end file names, check row fields, lockfile size limit, and initial ranges taken from the reference projects.
 - 2026-12-14: written at the user's request after the discussion of 2026-12-10 to 2026-12-14 (ranges first, then fixtures, then the watch; data files where knowledge is a list). Draft until the user accepts it.
 - 2026-12-14: the Laravel plugin already handles both `bootstrap/app.php` and `app/Http/Kernel.php`; this spec makes such version knowledge declared and tested, not new.
