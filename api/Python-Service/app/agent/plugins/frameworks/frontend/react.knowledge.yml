@@ -1,0 +1,8 @@
+# react plugin knowledge (schema plugin-knowledge-1).
+# Spec: .archcore/framework-version-up-to-date/framework-version-support.spec.md
+# Initial range: no reference project runs React, so no line is verified yet, until fixtures cover more lines (plan T14).
+schema: plugin-knowledge-1
+framework: react
+packages:
+  - name: "react"
+    supported: null

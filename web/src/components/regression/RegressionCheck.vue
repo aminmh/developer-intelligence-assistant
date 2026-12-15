@@ -16,9 +16,10 @@ import RegressionReplayTests from './RegressionReplayTests.vue';
 import RegressionRoutes from './RegressionRoutes.vue';
 import RegressionStaticRules, { type RuleSummary } from './RegressionStaticRules.vue';
 import UpgradeBaseline from './UpgradeBaseline.vue';
-import { attentionTarget, preselectBase, type AttentionItem, type Summary, type Tab, type Verdict } from './regressionView';
+import { attentionTarget, preselectBase, type AttentionItem, type FrameworkVersion, type Summary, type Tab, type Verdict } from './regressionView';
 
 type Head = { tier: string; coverage: string; notes: string[]; partial: { capability: string; status: string; affects: string; reasons: string[] }[];
+  framework_versions?: FrameworkVersion[];
   baseline_checklist: { kind: string; name: string; detail: string; file: string; line: number | null }[];
   contract_changes: { severity: string; code: string; message: string; operation: string | null }[];
   static_rule_changes?: RuleSummary };
@@ -157,7 +158,7 @@ onBeforeUnmount(() => { if (timer) clearTimeout(timer); });
 
     <template v-if="done && done.report && done.summary">
       <p class="mt-4 font-mono text-xs text-slate-500">base {{ shortId(done.base_revision_id) }} → candidate {{ shortId(done.candidate_revision_id) }} · {{ new Date(done.created_at).toLocaleString() }}</p>
-      <RegressionHeader :summary="done.summary" :tier="done.report.tier" :partial="done.report.partial" :notes="done.report.notes" />
+      <RegressionHeader :summary="done.summary" :tier="done.report.tier" :partial="done.report.partial" :notes="done.report.notes" :framework-versions="done.report.framework_versions ?? []" />
       <RegressionAttention :items="done.summary.attention" :total="done.summary.attention_total" @open="openItem" />
 
       <nav class="mt-6 flex flex-wrap gap-1 border-b border-slate-800" role="tablist" aria-label="Regression report sections">

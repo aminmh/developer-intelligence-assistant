@@ -4,10 +4,12 @@
  * how much the check could not verify. Detail lives in the tabs below.
  */
 import { computed } from 'vue';
-import { VERDICT_CLASS, VERDICT_LABEL, VERDICT_ORDER, reviewSentence, type Summary } from './regressionView';
+import { VERDICT_CLASS, VERDICT_LABEL, VERDICT_ORDER, reviewSentence, type FrameworkVersion, type Summary } from './regressionView';
 
 type Partial = { capability: string; affects: string; reasons: string[] };
-const props = defineProps<{ summary: Summary; tier: string; partial: Partial[]; notes: string[] }>();
+const props = withDefaults(defineProps<{ summary: Summary; tier: string; partial: Partial[]; notes: string[];
+  frameworkVersions?: FrameworkVersion[] }>(), { frameworkVersions: () => [] });
+const unverifiedFrameworks = computed(() => props.frameworkVersions.filter((row) => !row.verified));
 const n = (value: number) => value.toLocaleString('en-US');
 
 const headline = computed(() => {
@@ -44,6 +46,13 @@ const TIER_LABEL: Record<string, string> = { static: 'code only', replay: 'code 
       <li v-if="props.summary.size_warning" class="text-amber-200">{{ props.summary.size_warning }}</li>
       <li v-for="note in [...props.summary.notes, ...props.notes]" :key="note" class="text-amber-200">{{ note }}</li>
     </ul>
+    <p v-if="props.frameworkVersions.length" class="text-xs" :class="unverifiedFrameworks.length ? 'text-amber-200' : 'text-slate-400'">
+      Frameworks:
+      <span v-for="(row, index) in props.frameworkVersions" :key="row.framework">{{ index ? ' · ' : '' }}{{ row.framework }}
+        {{ row.installed ?? 'unknown version' }}<template v-if="row.installed"> ({{ row.source }})</template>,
+        {{ row.verified ? 'verified' : `not verified (range ${row.supported || 'none yet'})` }}</span>.
+      <template v-if="unverifiedFrameworks.length"> Findings from unverified versions are kept but may be wrong.</template>
+    </p>
     <details v-if="props.partial.length" class="text-xs">
       <summary class="cursor-pointer text-amber-200">Incomplete evidence ({{ props.partial.length }})</summary>
       <ul class="mt-1 list-disc pl-5 text-amber-200">

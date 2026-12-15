@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from agent.core.capability import Capability
@@ -11,11 +12,13 @@ from agent.interfaces.validator import Validator
 
 if TYPE_CHECKING:
     from agent.core.revision import RevisionContext
+    from agent.core.versions import InstalledVersion
 
 
 class SymfonyFrameworkPlugin(FrameworkPlugin):
     name = "symfony"
     language = "php"
+    knowledge_file = "knowledge.yml"   # verified version ranges (spec: framework-version-support)
     capabilities = (Capability.AST_ANALYSIS, Capability.DEPENDENCY_ANALYSIS,
                     Capability.ROUTE_ANALYSIS, Capability.ROUTE_AUTHORIZATION, Capability.TAINT_MODEL,
                     Capability.CONFIG_RISKS, Capability.TRANSLATIONS, Capability.TEMPLATES,
@@ -69,14 +72,17 @@ class SymfonyFrameworkPlugin(FrameworkPlugin):
         facts = context.facts("php")
         if facts is None:
             raise CapabilityUnavailable("PHP facts are unavailable for this revision, so Symfony routes cannot be read.")
+        from agent.plugins.frameworks.symfony.knowledge import lists
+
+        knowledge = lists(context)   # knowledge.yml lists at the installed Symfony version
         if capability == Capability.ROUTE_ANALYSIS:
-            return provide_routes(context, facts)
+            return provide_routes(context, facts, knowledge)
         if capability == Capability.ROUTE_AUTHORIZATION:
-            return [*provide_guards(facts), *provide_access_rules(context)]
+            return [*provide_guards(facts, knowledge), *provide_access_rules(context, knowledge)]
         if capability == Capability.CONFIG_RISKS:
             from agent.plugins.frameworks.symfony.config_risks import provide_config_risks
 
-            return provide_config_risks(context, facts)
+            return provide_config_risks(context, facts, knowledge)
         return []
 
     def detect(self, project: Project) -> DetectionResult:
@@ -91,12 +97,15 @@ class SymfonyFrameworkPlugin(FrameworkPlugin):
         marker = any(str(name).startswith("symfony/") for name in requirements) or "doctrine/orm" in requirements
         if not marker:
             return DetectionResult(name=self.name, confidence=0.0)
-        version = None
-        for package in ("symfony/framework-bundle", "symfony/symfony", "doctrine/orm"):
-            if package in requirements:
-                version = str(requirements[package])
-                break
+        # Only Symfony's own packages (knowledge.yml) give the version; doctrine/orm never does.
+        version = self.installed_version(project.root).version
         return DetectionResult(name=self.name, confidence=0.9, version=version)
+
+    def installed_version(self, root: Path) -> "InstalledVersion":
+        """Installed version of the framework's own packages under ``root`` (spec: framework-version-support)."""
+        from agent.plugins.languages.php.packages import installed_framework_version
+
+        return installed_framework_version(self, root)
 
     def analyze(self, workspace: Workspace) -> AnalysisResult:
         scope = AnalysisScope(kind="schema", detail="Symfony Doctrine metadata and migrations")

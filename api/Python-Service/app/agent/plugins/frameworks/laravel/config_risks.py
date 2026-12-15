@@ -24,17 +24,13 @@ import json
 from typing import Any
 
 from agent.core.facts import PhpFacts, argument, literal_items, literal_str, short_name
+from agent.core.knowledge_data import KnowledgeView
 from agent.core.records import ConfigRiskRecord
 from agent.core.revision import RevisionContext
+from agent.plugins.frameworks.laravel.knowledge import lists
 
 FRAMEWORK = "laravel"
-APP_CONFIG = "config/app.php"
-PROVIDER_FILES = ("bootstrap/providers.php", APP_CONFIG)
-# Debug tools: package → (namespace prefix, display name).
-DEBUG_TOOLS = {
-    "laravel/telescope": ("Laravel\\Telescope\\", "Laravel Telescope"),
-    "barryvdh/laravel-debugbar": ("Barryvdh\\Debugbar\\", "Laravel Debugbar"),
-}
+APP_CONFIG = "config/app.php"   # where `debug`, `key` and the `providers` key live
 _TEST_DIRS = {"test", "tests"}
 
 
@@ -103,17 +99,17 @@ def _env_outside_config(facts: PhpFacts) -> list[ConfigRiskRecord]:
             for path, (line, count) in sorted(first.items())]
 
 
-def _providers(facts: PhpFacts) -> list[tuple[str, str]]:
+def _providers(facts: PhpFacts, knowledge: KnowledgeView) -> list[tuple[str, str]]:
     """``(provider class, file)`` registered in bootstrap/providers.php or config/app.php ``providers``."""
     found = []
-    for path in PROVIDER_FILES:
+    for path in knowledge.values("provider_files"):
         file = facts.file(path) or {}
         values = literal_items(file.get("returns")) if path != APP_CONFIG else literal_items(_config(facts, path).get("providers"))
         found += [(name.lstrip("\\"), path) for _k, value in values if (name := literal_str(value))]
     return found
 
 
-def _debug_tools(context: RevisionContext, facts: PhpFacts) -> list[ConfigRiskRecord]:
+def _debug_tools(context: RevisionContext, facts: PhpFacts, knowledge: KnowledgeView) -> list[ConfigRiskRecord]:
     text = context.read_text("composer.json")
     try:
         composer = json.loads(text or "{}")
@@ -121,8 +117,9 @@ def _debug_tools(context: RevisionContext, facts: PhpFacts) -> list[ConfigRiskRe
         return []
     require, require_dev = composer.get("require") or {}, composer.get("require-dev") or {}
     risks = []
-    providers = _providers(facts)
-    for package, (namespace, label) in DEBUG_TOOLS.items():
+    providers = _providers(facts, knowledge)
+    for tool in knowledge.entries("debug_tools"):
+        package, namespace, label = tool["value"], tool["namespace"], tool["label"]
         if package in require:
             risks.append(_risk("laravel-debug-tool-in-production", "security", "warning",
                                f"{label} ({package}) is a production dependency, so it ships and runs in production. "
@@ -142,5 +139,7 @@ def _debug_tools(context: RevisionContext, facts: PhpFacts) -> list[ConfigRiskRe
     return risks
 
 
-def provide_config_risks(context: RevisionContext, facts: PhpFacts) -> list[ConfigRiskRecord]:
-    return [*_app_config(context, facts), *_env_outside_config(facts), *_debug_tools(context, facts)]
+def provide_config_risks(context: RevisionContext, facts: PhpFacts,
+                         knowledge: KnowledgeView | None = None) -> list[ConfigRiskRecord]:
+    knowledge = knowledge or lists(context)
+    return [*_app_config(context, facts), *_env_outside_config(facts), *_debug_tools(context, facts, knowledge)]

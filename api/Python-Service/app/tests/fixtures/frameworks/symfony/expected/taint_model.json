@@ -1,0 +1,8 @@
+[
+ {
+  "analyzer": "psalm",
+  "content": "sha256:cb767103c0740f0801698f5756a2a882d0b9a94791923c4b836479fbed4b4b50 (6398 chars)",
+  "framework": "symfony",
+  "name": "symfony.phpstub"
+ }
+]

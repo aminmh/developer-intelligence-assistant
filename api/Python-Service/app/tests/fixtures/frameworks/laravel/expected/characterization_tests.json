@@ -1,0 +1,22 @@
+[
+ {
+  "false_literal": "false",
+  "file": "tests/Characterization/{name}Test.php",
+  "file_template": "<?php\n\nnamespace Tests\\Characterization;\n\nuse Tests\\TestCase;\n\n/**\n * Characterization tests from a Developer Assistant regression check.\n * They pin the responses the base version gave on the database the baseline was recorded on.\n * Run them against a copy of that database: first on the base version (they must pass), then on\n * the changed version. They do not reset or seed the database.\n */\nclass {name}Test extends TestCase\n{\n{tests}\n}\n",
+  "framework": "laravel",
+  "json_assertion": "        $response->assertJsonPath({dot_path}, {value});",
+  "json_value": "json_decode({json}, true)",
+  "language": "php",
+  "no_body": "[]",
+  "null_literal": "null",
+  "package": "laravel/framework",
+  "route_test": "    /** {note} */\n    public function test_{test_name}(): void\n    {\n        $response = $this->json({method}, {path}, {body});\n\n        $response->assertStatus({status});\n{assertions}\n    }\n",
+  "run_command": "DB_DATABASE=<recorded database> php artisan test tests/Characterization",
+  "runner": "phpunit",
+  "setup_note": "These tests read the database the baseline was recorded on and never reset it. Point the test run at a copy of it, for example `DB_CONNECTION=sqlite DB_DATABASE=/path/to/recorded.sqlite`, or the MySQL database the app used, with the variables the project's phpunit.xml sets without `force=\"true\"`. Write probes change that copy, so restore it before each run.",
+  "text_assertion": "        $response->assertSee({text}, false);",
+  "true_literal": "true",
+  "uses_dot_path": true,
+  "verified_range": []
+ }
+]

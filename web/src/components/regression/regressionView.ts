@@ -98,3 +98,7 @@ export function rowsQuery(params: Record<string, string | number | undefined | n
   for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== null && value !== '') query.set(key, String(value));
   return query.toString();
 }
+
+/** Installed framework version against its plugin's verified range (spec framework-version-support, rule 11). */
+export type FrameworkVersion = { framework: string; package: string; installed: string | null;
+  source: 'lockfile' | 'constraint' | 'unknown'; supported: string | null; verified: boolean };

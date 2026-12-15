@@ -1,0 +1,8 @@
+[
+ {
+  "framework": "laravel",
+  "kind": "infrastructure_prefix",
+  "language": "php",
+  "value": "illuminate\\database\\"
+ }
+]

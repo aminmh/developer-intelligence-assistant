@@ -1,0 +1,9 @@
+# vue plugin knowledge (schema plugin-knowledge-1).
+# Spec: .archcore/framework-version-up-to-date/framework-version-support.spec.md
+# Initial range: the line pizza-builder runs (3.x), until fixtures cover more lines (plan T14).
+schema: plugin-knowledge-1
+framework: vue
+packages:
+  - name: "vue"
+    supported: ">=3.0 <4.0"
+    verified: "3.5.47"

@@ -663,9 +663,11 @@ DOCS = f"{RAW}/laravel/docs"
 
 
 def test_doc_sources_come_from_the_detected_framework_plugin():
-    from agent.plugins.frameworks.laravel.doc_sources import LARAVEL_DOCS
+    from agent.plugins.frameworks.laravel.doc_sources import provide_doc_sources
     from knowledge.providers.doc_source import ref_for, topic_files
     from knowledge.service import doc_sources
+
+    [LARAVEL_DOCS] = provide_doc_sources(None)   # every knowledge.yml entry
 
     assert doc_sources(_archive(_project())) == [LARAVEL_DOCS]
     assert doc_sources(_archive({"README.md": "plain"})) == []

@@ -27,7 +27,6 @@ from agent.core.facts import PhpFacts, argument, literal_items, literal_str, sho
 
 PROVIDERS_DIR = "app/Providers/"
 BOOTSTRAP_PROVIDERS = "bootstrap/providers.php"
-BOOTSTRAP_APP = "bootstrap/app.php"
 LEGACY_CONFIG = "config/app.php"
 KERNEL = "app/Http/Kernel.php"
 _BIND_METHODS = {"bind", "singleton", "scoped", "instance", "bindIf"}
@@ -161,7 +160,10 @@ def parse_middleware(facts: PhpFacts) -> dict[str, Any]:
     aliases: dict[str, str] = {}
     groups: dict[str, dict[str, str]] = {}
     globals_: list[str] = []
-    bootstrap = facts.file(BOOTSTRAP_APP) or {}
+    from agent.plugins.frameworks.laravel.knowledge import lists
+
+    bootstrap_path = next((path for path in lists().values("bootstrap_files") if facts.file(path)), None)
+    bootstrap = facts.file(bootstrap_path) or {} if bootstrap_path else {}
     for call in sorted(bootstrap.get("calls") or [], key=lambda c: c.get("id") or 0):
         name = call.get("name")
         if call.get("kind") != "method" or name not in _MIDDLEWARE_METHODS:
@@ -177,7 +179,7 @@ def parse_middleware(facts: PhpFacts) -> dict[str, Any]:
             for arg in args:
                 globals_.extend(_mw_entries(arg.get("value")).keys())
     if aliases or groups or globals_:
-        result.update({"aliases": aliases, "groups": groups, "global": globals_, "source": BOOTSTRAP_APP})
+        result.update({"aliases": aliases, "groups": groups, "global": globals_, "source": bootstrap_path})
         return result
     kernel = next((c for c in (facts.file(KERNEL) or {}).get("classes") or [] if c.get("kind") == "class"), None)
     properties = {str(p.get("name")): p.get("default") for p in (kernel or {}).get("properties") or []}

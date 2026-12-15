@@ -1,0 +1,30 @@
+[
+ {
+  "framework": "laravel",
+  "line": null,
+  "pattern": "database/migrations/",
+  "role": "migration",
+  "source": "Laravel convention"
+ },
+ {
+  "framework": "laravel",
+  "line": null,
+  "pattern": "tests/",
+  "role": "test",
+  "source": "composer.json"
+ },
+ {
+  "framework": "laravel",
+  "line": null,
+  "pattern": "tests/Feature/",
+  "role": "test",
+  "source": "phpunit.xml"
+ },
+ {
+  "framework": "laravel",
+  "line": null,
+  "pattern": "tests/Unit/",
+  "role": "test",
+  "source": "phpunit.xml"
+ }
+]

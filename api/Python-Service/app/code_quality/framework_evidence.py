@@ -73,7 +73,7 @@ def run_framework_checks(context: Any, checks: list[FrameworkCheck] | None = Non
     """Findings of every registered check, and coverage per check and capability. Never raises."""
     checks = FRAMEWORK_CHECKS if checks is None else checks
     if not checks:
-        return [], {"checks": [], "capabilities": []}
+        return [], {"checks": [], "capabilities": [], "framework_versions": []}
     needed = {capability for check in checks for capability in check.capabilities}
     collections = collect_capabilities(context, needed, registry)
     findings: list[dict[str, Any]] = []
@@ -103,16 +103,56 @@ def run_framework_checks(context: Any, checks: list[FrameworkCheck] | None = Non
                                "reason": f"{check.name} failed ({type(exc).__name__}).",
                                **({"category": check.category} if check.category else {})})
             continue
+        unverified: dict[str, dict] = {}
+        for collection in own.values():
+            unverified.update(getattr(collection, "unverified", None) or {})
+        providers = {name for collection in own.values() for name in collection.providers}
+        lowered = 0
         for finding in produced:
             finding.setdefault("tool", check.name)
             finding.setdefault("tool_version", check.version)
+            lowered += lower_unverified(finding, finding.pop("framework", None), unverified, providers)
         findings.extend(produced)
         check_rows.append({"name": check.name, "version": check.version,
                            "status": "partial" if "partial" in statuses or "unavailable" in statuses else "complete",
                            "findings": len(produced), **({"summary": summary} if summary is not None else {}),
-                           **({"category": check.category} if check.category else {})})
+                           **({"category": check.category} if check.category else {}),
+                           **({"unverified_frameworks": sorted(unverified), "lowered_to_warning": lowered}
+                              if unverified else {})})
+    from agent.core.registry import framework_versions
+
     return findings, {"checks": check_rows,
-                      "capabilities": [collection.coverage() for collection in collections.values()]}
+                      "capabilities": [collection.coverage() for collection in collections.values()],
+                      "framework_versions": framework_versions(collections.values())}
+
+
+def lower_unverified(finding: dict[str, Any], framework: str | None, unverified: dict[str, dict],
+                     providers: set[str]) -> bool:
+    """Spec framework-version-support rule 10: no error finding from records of an unverified framework version.
+
+    ``framework`` is the plugin whose records the finding came from. A check that does not say so is
+    treated as unverified only when every plugin that provided its records is unverified.
+    """
+    if not unverified or finding.get("severity") != "error":
+        return False
+    names = [framework] if framework else (sorted(providers) if providers and providers <= set(unverified) else [])
+    names = [name for name in names if name in unverified]
+    if not names:
+        return False
+    parts = []
+    for name in names:
+        version = unverified[name]
+        supported = version.get("supported")
+        if not version.get("installed"):
+            parts.append(f"the installed {name} version is unknown")
+        elif not supported:
+            parts.append(f"{name} {version['installed']} ({version.get('source')}) has no verified range yet")
+        else:
+            parts.append(f"{name} {version['installed']} ({version.get('source')}) is outside the verified range {supported}")
+    finding["severity"] = "warning"
+    finding["message"] = (f"{finding.get('message', '')} [Lowered from error: {'; '.join(parts)}, "
+                          "so this finding may be wrong.]")[:800]
+    return True
 
 
 @contextmanager
@@ -129,7 +169,8 @@ def archive_context(archive_data: bytes, files: list[str], archive_sha256: str |
                 relative = _safe_archive_path(member.filename)
                 if relative and not member.is_dir():
                     names.append(relative)
-                if (not relative or member.is_dir() or member.file_size > MAX_FILE_BYTES or is_secret_path(relative)
+                limit = MAX_LOCKFILE_BYTES if relative.rsplit("/", 1)[-1] in _LOCKFILES else MAX_FILE_BYTES
+                if (not relative or member.is_dir() or member.file_size > limit or is_secret_path(relative)
                         or (relative not in selected and not _is_framework_evidence_file(relative))):
                     continue
                 target = Path(root, relative)
@@ -149,7 +190,7 @@ def run_on_archive(archive_data: bytes, files: list[str], archive_sha256: str | 
     """Extract the inventoried files to a temporary tree and run the framework checks on it."""
     checks = FRAMEWORK_CHECKS if checks is None else checks
     if not checks:
-        return [], {"checks": [], "capabilities": []}
+        return [], {"checks": [], "capabilities": [], "framework_versions": []}
     with archive_context(archive_data, files, archive_sha256) as context:
         return run_framework_checks(context, checks, registry, settings)
 
@@ -240,6 +281,9 @@ def taint_stubs(archive_data: bytes, files: list[str], analyzer: str = "psalm", 
 
 # Non-source files framework plugins read (manifests and configuration); source files come from the inventory.
 _EVIDENCE_SUFFIXES = (".json", ".yaml", ".yml", ".xml", ".neon", ".lock", ".dist")
+# Lockfiles give installed framework versions (framework-version-support rule 2); large npm ones exceed MAX_FILE_BYTES.
+_LOCKFILES = frozenset({"composer.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock"})
+MAX_LOCKFILE_BYTES = 32 * 1024 * 1024
 
 
 def _is_framework_evidence_file(relative: str) -> bool:

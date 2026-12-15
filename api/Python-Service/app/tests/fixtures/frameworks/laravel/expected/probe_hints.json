@@ -1,0 +1,18 @@
+[
+ {
+  "file": "database/factories/UserFactory.php",
+  "framework": "laravel",
+  "handler": null,
+  "kind": "factory",
+  "line": null,
+  "name": "UserFactory"
+ },
+ {
+  "file": "database/seeders/DatabaseSeeder.php",
+  "framework": "laravel",
+  "handler": null,
+  "kind": "seeder",
+  "line": null,
+  "name": "DatabaseSeeder"
+ }
+]

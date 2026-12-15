@@ -31,7 +31,7 @@ class TestLaravelDetection:
         profile = detect_project(FIXTURES / "laravel_valid")
         laravel = next(f for f in profile.frameworks if f.name == "laravel")
         assert laravel.confidence == 0.99  # composer.json + artisan
-        assert laravel.version == "11"
+        assert laravel.version == "11.0.0"  # lowest version the ^11 constraint allows; no composer.lock
 
     def test_runtime_resolved_from_framework_language(self):
         profile = detect_project(FIXTURES / "laravel_valid")

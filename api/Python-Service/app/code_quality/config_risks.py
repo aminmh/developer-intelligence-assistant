@@ -30,7 +30,8 @@ def run(collections: dict[Capability, Any]) -> tuple[list[dict[str, Any]], dict[
         key = f"{record.framework}:{record.rule}"
         by_rule[key] = by_rule.get(key, 0) + 1
         findings.append({"file": record.file, "line": max(1, int(record.line)), "rule": record.rule,
-                         "category": record.category, "severity": record.severity, "message": record.message[:600]})
+                         "category": record.category, "severity": record.severity, "message": record.message[:600],
+                         "framework": record.framework})   # read by run_framework_checks, then dropped
     summary = {"total": len(findings), "by_rule": dict(sorted(by_rule.items())),
                "frameworks": sorted({r.framework for r in records})}
     if len(findings) > MAX_FINDINGS:
