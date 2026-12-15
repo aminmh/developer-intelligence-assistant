@@ -73,13 +73,16 @@ class _FrontendFrameworkPlugin:
 
 class AngularFrameworkPlugin(_FrontendFrameworkPlugin):
     name = "angular"
+    knowledge_file = "angular.knowledge.yml"
 
 
 class ReactFrameworkPlugin(_FrontendFrameworkPlugin):
     name = "react"
+    knowledge_file = "react.knowledge.yml"
     language = "javascript"
 
 
 class VueFrameworkPlugin(_FrontendFrameworkPlugin):
     name = "vue"
+    knowledge_file = "vue.knowledge.yml"
     language = "javascript"

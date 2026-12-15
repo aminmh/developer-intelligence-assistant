@@ -107,6 +107,7 @@ def _evidence_hash(method: str, file: str | None, label: str) -> str:
 class LaravelFrameworkPlugin(FrameworkPlugin):
     name = "laravel"
     language = "php"
+    knowledge_file = "knowledge.yml"   # verified version ranges (spec: framework-version-support)
 
     capabilities = (
         Capability.AST_ANALYSIS,

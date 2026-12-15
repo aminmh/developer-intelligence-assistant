@@ -1,0 +1,9 @@
+# Laravel plugin knowledge (schema plugin-knowledge-1).
+# Spec: .archcore/framework-version-up-to-date/framework-version-support.spec.md
+# `supported` is the range the fixtures prove; it changes only through a reviewed commit.
+# Initial range: the line pizza-builder runs (12.x), until fixtures cover more lines (plan T14).
+schema: plugin-knowledge-1
+framework: laravel
+packages:
+  - name: laravel/framework
+    supported: ">=12.0 <13.0"

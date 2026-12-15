@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 class SymfonyFrameworkPlugin(FrameworkPlugin):
     name = "symfony"
     language = "php"
+    knowledge_file = "knowledge.yml"   # verified version ranges (spec: framework-version-support)
     capabilities = (Capability.AST_ANALYSIS, Capability.DEPENDENCY_ANALYSIS,
                     Capability.ROUTE_ANALYSIS, Capability.ROUTE_AUTHORIZATION, Capability.TAINT_MODEL,
                     Capability.CONFIG_RISKS, Capability.TRANSLATIONS, Capability.TEMPLATES,

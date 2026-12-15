@@ -12,10 +12,13 @@ core code.
 from __future__ import annotations
 
 import importlib.metadata as metadata
+import inspect
 import logging
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from agent.core.knowledge_data import KnowledgeDataError, PluginKnowledge, load_plugin_knowledge
 from agent.core.profile import (
     FrameworkProfile,
     LanguageProfile,
@@ -64,6 +67,8 @@ class PluginRegistry:
         self._languages: dict[str, LanguagePlugin] = {}
         self._frameworks: dict[str, FrameworkPlugin] = {}
         self._migration_adapters: dict[str, object] = {}
+        # Framework plugins that declare a ``knowledge_file``: the loaded data, or why it failed to load.
+        self._knowledge: dict[str, PluginKnowledge | KnowledgeDataError] = {}
 
     # -- registration ------------------------------------------------------
 
@@ -80,6 +85,21 @@ class PluginRegistry:
                 f"{plugin!r} does not satisfy the FrameworkPlugin protocol"
             )
         self._frameworks[plugin.name] = plugin
+        self._knowledge.pop(plugin.name, None)
+        file_name = getattr(plugin, "knowledge_file", None)
+        if file_name:
+            # Spec framework-version-support rule 1 and F1: a missing or invalid file keeps the
+            # plugin registered; collect reports its capabilities as failed.
+            try:
+                self._knowledge[plugin.name] = load_plugin_knowledge(Path(inspect.getfile(type(plugin))).parent, file_name)
+            except KnowledgeDataError as exc:
+                logger.warning("plugin %s: %s", plugin.name, exc)
+                self._knowledge[plugin.name] = exc
+
+    def knowledge(self, name: str) -> PluginKnowledge | None:
+        """The plugin's loaded ``knowledge.yml``; None when it declares none or the file failed to load."""
+        loaded = self._knowledge.get(name)
+        return loaded if isinstance(loaded, PluginKnowledge) else None
 
     def discover_entry_points(self) -> None:
         """Instantiate + register everything advertised via entry points."""
@@ -191,6 +211,11 @@ class PluginRegistry:
             if detection.confidence < min_confidence:
                 continue
             result.detected.append(plugin.name)
+            failed_knowledge = self._knowledge.get(plugin.name)
+            if isinstance(failed_knowledge, KnowledgeDataError) and capability in tuple(getattr(plugin, "capabilities", ())):
+                result.gaps.append({"framework": plugin.name, "capability": capability.value, "kind": "failed",
+                                    "reason": f"The {plugin.name} plugin's knowledge data could not be loaded: {failed_knowledge}"[:300]})
+                continue
             advertised = capability in tuple(getattr(plugin, "capabilities", ()))
             if not advertised or not isinstance(plugin, CapabilityProvider):
                 result.gaps.append({"framework": plugin.name, "capability": capability.value,
