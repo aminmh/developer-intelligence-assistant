@@ -121,24 +121,31 @@ Baseline (re-checked 2026-12-15 on `release.1.6.0` at e931bac; work on branch `f
 
 ### Phase 3: Fixtures per supported major line
 
-13. [ ] T13 Write the fixture builder: official skeleton at an exact version, scenario overlay, strip `vendor/`, `node_modules/` and `.env`, write `fixture.json`
+13. [x] T13 Write the fixture builder: official skeleton at an exact version, scenario overlay, strip `vendor/`, `node_modules/` and `.env`, write `fixture.json`
 
     - files: @scripts/framework-fixtures.py @justfile
     - covers: none (tooling)
     - done when: `just framework-fixtures laravel 12` produces a fixture under 200 files that loads in the API image
+    - note: a major line takes its newest stable release (Packagist or npm). Skeletons: `composer create-project` without install (Laravel), Symfony Flex recipes with `vendor/` removed afterwards, create-vue, the Angular CLI, create-vite (React). Lockfiles are real; files the repository ignores are dropped; `--out` builds elsewhere (used by the watch). `just framework-fixtures-expected <framework>` writes `expected/` from the newest line through `tests/framework_fixtures.py`. Needs Composer, PHP, Node and npm on the machine: the Angular 22 CLI needs Node 22.22 or later
+    - proof: `just framework-fixtures laravel 12` gives 64 files and `pytest tests/test_framework_fixtures.py -k laravel` passes @ 6602962
 
-14. [ ] T14 Write one scenario with expected records per framework, and commit fixtures for every line in the T2 ranges, adjusting ranges to the lines that pass
+14. [x] T14 Write one scenario with expected records per framework, and commit fixtures for every line in the T2 ranges, adjusting ranges to the lines that pass
 
     - files: @api/Python-Service/app/tests/fixtures/frameworks/laravel/ @api/Python-Service/app/tests/fixtures/frameworks/symfony/ @api/Python-Service/app/tests/fixtures/frameworks/vue/ @api/Python-Service/app/tests/fixtures/frameworks/react/ @api/Python-Service/app/tests/fixtures/frameworks/angular/
     - covers: framework-version-support#15
     - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_framework_fixtures.py -k fixture_records_match_expected` passes
     - note: the scenario includes at least a guarded and an unguarded route, a config risk, a translation key mismatch and a template, so every advertised capability yields records
+    - note: committed lines Laravel 12 (12.77.0), Symfony 6 (6.4.51), Vue 3 (3.5.47), Angular 15 (15.2.10); every line in the T2 ranges passes, so no range changed. React has no fixture (its range is `null`). The front-end plugins provide no capability records, so their check is the `analyze()` UI map (routes, components, HTTP calls) in `expected/ui_map.json`
+    - note: probes 2026-12-15, not committed: Laravel 13 (13.46.0) gives the expected records. Symfony 7 (7.4.26) and 8 (8.2.1) give no routes: their recipe writes `resource: routing.controllers` in `config/routes.yaml`, which `symfony/routes.py` does not resolve. `code_roles` rows carry a `composer.json` line number that differs between skeletons
+    - proof: `pytest tests/test_framework_fixtures.py -k fixture_records_match_expected` @ 6602962
 
-15. [ ] T15 Fail the suite when a range allows a major line without a fixture
+15. [x] T15 Fail the suite when a range allows a major line without a fixture
 
     - files: @api/Python-Service/app/tests/test_framework_fixtures.py
     - covers: framework-version-support#16
     - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_framework_fixtures.py -k every_allowed_line_has_a_fixture` passes, and fails when a range is widened by hand
+    - note: the allowed lines run from the range's lower bound to its exclusive upper bound; a range without both bounds fails. A fixture counts for a line only when its version is inside the range
+    - proof: `pytest tests/test_framework_fixtures.py -k every_allowed_line_has_a_fixture` @ 6602962
 
 ### Phase 4: Release watch
 
@@ -188,6 +195,7 @@ Baseline (re-checked 2026-12-15 on `release.1.6.0` at e931bac; work on branch `f
 
 ## Clarifications
 
+- 2026-12-15: Phase 3 built on `feature/framework-version-ranges`. Full suite: no failures beyond those `release.1.6.0` already has. Removing Laravel's `auth` alias from `knowledge.yml` makes the Laravel fixture test fail on `route_authorization`, as it should.
 - 2026-12-15: Phase 2 built on `feature/framework-version-ranges`. Full suite: no failures beyond those `release.1.6.0` already has. Every capability record and framework finding on the pizza-builder and skiplanner-api working copies is byte-identical before and after the move.
 - 2026-12-15: Phase 1 built on `feature/framework-version-ranges` (from `release.1.6.0`). Full suite: no failures beyond the 24 failures and 5 errors `release.1.6.0` already has (`tests/test_runtime_storage.py` fails to collect on both). Code Quality framework findings on pizza-builder and skiplanner-api working copies are identical to `release.1.6.0`; with `laravel/framework` locked at 13.0.2, pizza-builder keeps all 43 findings, its 6 route errors become warnings and `route_authorization` gains a `version_unverified` gap.
 - 2026-12-15: links corrected to the `framework-version-up-to-date` folder; baseline re-checked on `release.1.6.0`; T4 extends the existing TypeScript/JavaScript language plugin instead of adding a new one.

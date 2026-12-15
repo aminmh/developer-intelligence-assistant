@@ -120,6 +120,7 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 
 ## Clarifications
 
+- 2026-12-15: Phase 3 built. A fixture is `<framework>/<major>/` with `fixture.json` (schema `framework-fixture-1`: framework, package, exact version, requested line, skeleton source, scenario files, build date, tool versions). The front-end plugins provide no capability records, so rule 15 compares their `analyze()` UI map (routes, components, HTTP calls) as `expected/ui_map.json`. Helpers and the expected-records writer live in `tests/framework_fixtures.py`.
 - 2026-12-15: Phase 2 built: list entries are mappings with a required `value`, an optional `versions` range and any other keys. Rule 12 is checked by a test that fails when a module-level constant in a framework plugin repeats a list (all of a list's values, or a single-value list exactly).
 - 2026-12-15: Surface updated to what Phase 1 built: resolver signature, `knowledge_file`, `supported: null`, front-end file names, check row fields, lockfile size limit, and initial ranges taken from the reference projects.
 - 2026-12-14: written at the user's request after the discussion of 2026-12-10 to 2026-12-14 (ranges first, then fixtures, then the watch; data files where knowledge is a list). Draft until the user accepts it.
