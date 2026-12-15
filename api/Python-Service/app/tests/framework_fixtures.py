@@ -82,8 +82,21 @@ def _key(value: Any) -> str:
     return json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
 
 
+def _skeleton_lines_dropped(record: Any, scenario: set[str]) -> Any:
+    """A record about a skeleton file keeps its file but not its line: skeletons shift lines between releases."""
+    if isinstance(record, dict) and "line" in record:
+        where = record.get("file") or record.get("source")
+        if isinstance(where, str) and where not in scenario:
+            return {**record, "line": None}
+    return record
+
+
 def snapshot(framework: str, fixture: Path) -> dict[str, list]:
-    """``{capability: records in canonical order}`` the plugin gives on one fixture."""
+    """``{capability: records in canonical order}`` the plugin gives on one fixture.
+
+    Lines are compared only in files the scenario wrote (``fixture.json`` ``scenario``).
+    """
+    scenario = set(fixture_info(fixture).get("scenario") or [])
     from agent.core.revision import RevisionContext
     from agent.core.workspace import Workspace
 
@@ -93,7 +106,8 @@ def snapshot(framework: str, fixture: Path) -> dict[str, list]:
         context = RevisionContext.from_directory(root)
         if callable(getattr(plugin, "provide", None)):
             for capability in plugin.capabilities:
-                records = [_plain(record) for record in plugin.provide(capability, context) or []]
+                records = [_skeleton_lines_dropped(_plain(record), scenario)
+                           for record in plugin.provide(capability, context) or []]
                 if records:
                     result[capability.value] = sorted(records, key=_key)
         else:

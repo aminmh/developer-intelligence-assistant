@@ -228,6 +228,7 @@ SENSIO = "Sensio\\Bundle\\FrameworkExtraBundle\\Configuration\\"
     ("route_attributes", "Symfony\\Component\\Routing\\Annotation\\Route", "7.4.0", "8.0.0"),
     ("public_roles", "IS_AUTHENTICATED_ANONYMOUSLY", "5.4.40", "6.0.0"),
     ("password_hasher_sections", "encoders", "5.4.40", "6.0.0"),
+    ("route_resource_aliases", "routing.controllers", "7.4.0", "7.3.9"),
 ])
 def test_entries_by_version_symfony_scoped_entries(list_name, value, inside, outside):
     knowledge = load_plugin_knowledge(PLUGINS / "symfony")

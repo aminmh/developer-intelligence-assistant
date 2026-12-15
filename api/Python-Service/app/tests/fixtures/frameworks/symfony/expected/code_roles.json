@@ -1,7 +1,7 @@
 [
  {
   "framework": "symfony",
-  "line": 35,
+  "line": null,
   "pattern": "tests/",
   "role": "test",
   "source": "composer.json"

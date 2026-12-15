@@ -1,30 +1,30 @@
 [
  {
   "framework": "laravel",
-  "line": 12,
-  "pattern": "tests/Feature/",
-  "role": "test",
-  "source": "phpunit.xml"
+  "line": null,
+  "pattern": "database/migrations/",
+  "role": "migration",
+  "source": "Laravel convention"
  },
  {
   "framework": "laravel",
-  "line": 34,
+  "line": null,
   "pattern": "tests/",
   "role": "test",
   "source": "composer.json"
  },
  {
   "framework": "laravel",
-  "line": 9,
-  "pattern": "tests/Unit/",
+  "line": null,
+  "pattern": "tests/Feature/",
   "role": "test",
   "source": "phpunit.xml"
  },
  {
   "framework": "laravel",
   "line": null,
-  "pattern": "database/migrations/",
-  "role": "migration",
-  "source": "Laravel convention"
+  "pattern": "tests/Unit/",
+  "role": "test",
+  "source": "phpunit.xml"
  }
 ]

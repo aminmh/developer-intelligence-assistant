@@ -36,15 +36,7 @@
   "file": ".env.example",
   "framework": "laravel",
   "kind": "env",
-  "line": 23,
-  "name": "DB_CONNECTION"
- },
- {
-  "detail": "Set this variable in .env.",
-  "file": ".env.example",
-  "framework": "laravel",
-  "kind": "env",
-  "line": 3,
+  "line": null,
   "name": "APP_KEY"
  },
  {
@@ -52,8 +44,16 @@
   "file": ".env.example",
   "framework": "laravel",
   "kind": "env",
-  "line": 5,
+  "line": null,
   "name": "APP_URL"
+ },
+ {
+  "detail": "Set this variable in .env.",
+  "file": ".env.example",
+  "framework": "laravel",
+  "kind": "env",
+  "line": null,
+  "name": "DB_CONNECTION"
  },
  {
   "detail": "`php artisan serve` listens on port 8000 unless --port is given.",

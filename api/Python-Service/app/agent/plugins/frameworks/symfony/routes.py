@@ -46,8 +46,10 @@ def route_documents(context: RevisionContext, knowledge: KnowledgeView | None = 
     return {name: load_yaml(context.read_text(name, 512_000)) for name in names if context.exists(name)}
 
 
-def _route_config(documents: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """``(attribute resources, explicit routes)``."""
+def _route_config(documents: dict[str, Any], aliases: dict[str, str] | None = None
+                  ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """``(attribute resources, explicit routes)``; ``aliases`` maps a loader resource to its controller folder."""
+    aliases = aliases or {}
     resources, routes = [], []
     for relative, data in documents.items():
         if not isinstance(data, dict):
@@ -60,7 +62,9 @@ def _route_config(documents: dict[str, Any]) -> tuple[list[dict[str, Any]], list
                 resource = entry["resource"]
                 path = resource.get("path") if isinstance(resource, dict) else resource
                 prefix = _prefix(entry.get("prefix"))
-                if isinstance(path, str) and not path.startswith("@") and "*" not in path:
+                if isinstance(path, str) and path in aliases:
+                    resources.append({"path": posixpath.normpath(aliases[path]), "prefix": prefix})
+                elif isinstance(path, str) and not path.startswith("@") and "*" not in path:
                     resources.append({"path": posixpath.normpath(posixpath.join(directory, path)), "prefix": prefix})
                 continue
             if isinstance(entry.get("path"), str):
@@ -189,7 +193,8 @@ def _route_markers(node: dict[str, Any], knowledge: KnowledgeView) -> list[dict[
 
 def provide_routes(context: RevisionContext, facts: PhpFacts, knowledge: KnowledgeView | None = None) -> list[RouteRecord]:
     knowledge = knowledge or lists(context)
-    resources, yaml_routes = _route_config(route_documents(context, knowledge))
+    resources, yaml_routes = _route_config(route_documents(context, knowledge),
+                                           knowledge.mapping("route_resource_aliases", "path"))
     records: dict[tuple, RouteRecord] = {}
     for cls, file in facts.classes():
         path = str(file.get("path", ""))

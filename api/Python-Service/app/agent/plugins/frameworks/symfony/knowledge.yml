@@ -27,6 +27,14 @@ lists:
   # routes.py: docblock annotations by short name (@Route), or any name ending in \<value>.
   route_annotations:
     - value: Route
+  # routes.py: route resources that name a loader instead of a path; `path` (from the application root)
+  # is where its controllers live. routing.controllers (Routing's AttributeServicesLoader, 7.4+, written
+  # by the 7.4 recipe) loads the attribute routes of every controller service, which the default
+  # services.yaml registers from src/.
+  route_resource_aliases:
+    - value: routing.controllers
+      path: src
+      versions: ">=7.4"
   # routes.py: route configuration files, read in this order before config/routes/*.yaml.
   route_files:
     - value: config/routes.yaml
