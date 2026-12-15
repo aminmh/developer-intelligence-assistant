@@ -73,7 +73,7 @@ def run_framework_checks(context: Any, checks: list[FrameworkCheck] | None = Non
     """Findings of every registered check, and coverage per check and capability. Never raises."""
     checks = FRAMEWORK_CHECKS if checks is None else checks
     if not checks:
-        return [], {"checks": [], "capabilities": []}
+        return [], {"checks": [], "capabilities": [], "framework_versions": []}
     needed = {capability for check in checks for capability in check.capabilities}
     collections = collect_capabilities(context, needed, registry)
     findings: list[dict[str, Any]] = []
@@ -119,8 +119,11 @@ def run_framework_checks(context: Any, checks: list[FrameworkCheck] | None = Non
                            **({"category": check.category} if check.category else {}),
                            **({"unverified_frameworks": sorted(unverified), "lowered_to_warning": lowered}
                               if unverified else {})})
+    from agent.core.registry import framework_versions
+
     return findings, {"checks": check_rows,
-                      "capabilities": [collection.coverage() for collection in collections.values()]}
+                      "capabilities": [collection.coverage() for collection in collections.values()],
+                      "framework_versions": framework_versions(collections.values())}
 
 
 def lower_unverified(finding: dict[str, Any], framework: str | None, unverified: dict[str, dict],
@@ -166,7 +169,8 @@ def archive_context(archive_data: bytes, files: list[str], archive_sha256: str |
                 relative = _safe_archive_path(member.filename)
                 if relative and not member.is_dir():
                     names.append(relative)
-                if (not relative or member.is_dir() or member.file_size > MAX_FILE_BYTES or is_secret_path(relative)
+                limit = MAX_LOCKFILE_BYTES if relative.rsplit("/", 1)[-1] in _LOCKFILES else MAX_FILE_BYTES
+                if (not relative or member.is_dir() or member.file_size > limit or is_secret_path(relative)
                         or (relative not in selected and not _is_framework_evidence_file(relative))):
                     continue
                 target = Path(root, relative)
@@ -186,7 +190,7 @@ def run_on_archive(archive_data: bytes, files: list[str], archive_sha256: str | 
     """Extract the inventoried files to a temporary tree and run the framework checks on it."""
     checks = FRAMEWORK_CHECKS if checks is None else checks
     if not checks:
-        return [], {"checks": [], "capabilities": []}
+        return [], {"checks": [], "capabilities": [], "framework_versions": []}
     with archive_context(archive_data, files, archive_sha256) as context:
         return run_framework_checks(context, checks, registry, settings)
 
@@ -277,6 +281,9 @@ def taint_stubs(archive_data: bytes, files: list[str], analyzer: str = "psalm", 
 
 # Non-source files framework plugins read (manifests and configuration); source files come from the inventory.
 _EVIDENCE_SUFFIXES = (".json", ".yaml", ".yml", ".xml", ".neon", ".lock", ".dist")
+# Lockfiles give installed framework versions (framework-version-support rule 2); large npm ones exceed MAX_FILE_BYTES.
+_LOCKFILES = frozenset({"composer.lock", "package-lock.json", "pnpm-lock.yaml", "yarn.lock"})
+MAX_LOCKFILE_BYTES = 32 * 1024 * 1024
 
 
 def _is_framework_evidence_file(relative: str) -> bool:

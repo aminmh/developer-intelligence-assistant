@@ -1540,7 +1540,9 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     if framework_coverage.get("checks"):
         analyzers.append({"name": "framework-checks", "version": "framework-checks-1",
                           "checks": framework_coverage["checks"],
-                          "capabilities": framework_coverage["capabilities"]})
+                          "capabilities": framework_coverage["capabilities"],
+                          # installed version, source, verified range per framework (framework-version-support rule 11)
+                          "framework_versions": framework_coverage.get("framework_versions", [])})
     if category_review_context.get("source"):
         from code_quality.category_context import CONTEXT_RULE
         analyzers.append({"name": "revision-source-category-context",

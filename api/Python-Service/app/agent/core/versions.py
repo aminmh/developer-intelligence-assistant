@@ -63,6 +63,14 @@ class VersionRange:
             return False
         return all(_holds(value, op, bound) for op, bound in self.comparators)
 
+    def below(self, version: str | Version | None) -> bool:
+        """True when ``version`` is newer than the range allows: an upper bound (``<``, ``<=``, ``==``) fails."""
+        value = parse_version(version) if isinstance(version, str) or version is None else version
+        if value is None:
+            return False
+        return any(not _holds(value, op, bound) and value >= bound
+                   for op, bound in self.comparators if op in ("<", "<=", "=", "=="))
+
     def __str__(self) -> str:
         return self.text
 

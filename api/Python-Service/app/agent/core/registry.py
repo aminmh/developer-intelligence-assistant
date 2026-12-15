@@ -298,6 +298,18 @@ class PluginRegistry:
         return result
 
 
+def framework_versions(collections) -> list[dict]:
+    """One row per detected framework that declares a verified range, across collections (spec rule 11).
+
+    Each row: ``framework``, ``package``, ``installed``, ``source``, ``supported``, ``verified``.
+    """
+    rows: dict[str, dict] = {}
+    for collection in collections:
+        for row in (collection.coverage().get("framework_versions") or []):
+            rows.setdefault(row["framework"], row)
+    return [rows[name] for name in sorted(rows)]
+
+
 @dataclass
 class CapabilityCollection:
     """What ``PluginRegistry.collect`` found for one capability."""

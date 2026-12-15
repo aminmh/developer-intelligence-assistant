@@ -1,0 +1,9 @@
+# PHP language plugin knowledge (schema plugin-knowledge-1).
+# Spec: .archcore/framework-version-up-to-date/framework-version-support.spec.md (rule 21)
+# `php` is the PHP versions the pinned nikic/php-parser can parse: v5.8.0 (php/composer.lock),
+# whose PhpVersion::getNewestSupported() is 8.5. Raise the upper bound only with the pin.
+schema: plugin-knowledge-1
+language: php
+packages:
+  - name: php
+    supported: ">=7.0 <8.6"

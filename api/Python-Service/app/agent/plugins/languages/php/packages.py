@@ -139,3 +139,38 @@ def installed_framework_version(plugin: object, root: Path) -> InstalledVersion:
         return InstalledVersion(None, None, "unknown")
     locked, constraints, problem = composer_versions(root)
     return resolve_installed(knowledge.package_names, locked, constraints, problem)
+
+
+# -- parser range (spec: framework-version-support, rule 21) --------------------------------------
+
+def required_php(root: Path) -> tuple[str, str] | None:
+    """``(version, where)``: ``config.platform.php`` exactly, else the lowest version ``require.php`` allows."""
+    from agent.core.versions import format_version, lowest_allowed, parse_version
+
+    try:
+        data = json.loads((Path(root) / MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    platform = ((data.get("config") or {}).get("platform") or {}).get("php") if isinstance(data, dict) else None
+    if isinstance(platform, str) and parse_version(platform):
+        return format_version(parse_version(platform)), "config.platform.php"
+    lowest = lowest_allowed(str((data.get("require") or {}).get("php") or "")) if isinstance(data, dict) else None
+    return (format_version(lowest), "require.php") if lowest else None
+
+
+def parser_range_gap(root: Path) -> str | None:
+    """Why PHP facts are partial when the revision requires a PHP newer than the pinned parser reads, else None."""
+    from agent.core.knowledge_data import load_plugin_knowledge
+    from agent.core.revision import application_root
+
+    required = required_php(application_root(root))
+    if required is None:
+        return None
+    try:
+        supported = load_plugin_knowledge(Path(__file__).parent).supported("php")
+    except KnowledgeDataError as exc:
+        return f"The PHP parser range could not be read ({exc}), so PHP {required[0]} facts are unverified."
+    if supported is None or not supported.below(required[0]):
+        return None
+    return (f"The project requires PHP {required[0]} ({required[1]}), newer than the parser reads ({supported}); "
+            "syntax newer than that is not in the facts.")

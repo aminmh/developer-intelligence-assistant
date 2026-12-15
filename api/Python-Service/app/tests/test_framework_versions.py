@@ -424,3 +424,105 @@ def test_unverified_findings_lowered_to_warning_untagged_findings_need_every_pro
     assert lower_unverified(alone, None, unverified, {"laravel"}) is True and alone["severity"] == "warning"
     other = {"severity": "error", "message": "x"}
     assert lower_unverified(other, "symfony", unverified, {"laravel", "symfony"}) is False
+
+
+# -- rule 11: coverage names each detected framework's installed version and range -------------------
+
+def test_coverage_shows_framework_versions_in_code_quality_checks(tmp_path):
+    _, coverage = _run_checks(tmp_path, InstalledVersion("laravel/framework", "13.0.2", "lockfile"))
+    assert coverage["framework_versions"] == [{
+        "framework": "laravel", "package": "laravel/framework", "installed": "13.0.2", "source": "lockfile",
+        "supported": ">=10.0 <13.0", "verified": False}]
+    for row in coverage["capabilities"]:
+        assert row["framework_versions"] == coverage["framework_versions"]
+
+
+def test_coverage_shows_framework_versions_in_the_regression_report(tmp_path):
+    from regression.service import finish_static
+
+    registry = PluginRegistry()
+    registry.register_framework(_CheckPlugin("laravel", _knowledge(tmp_path), InstalledVersion("laravel/framework", "12.1.0", "constraint")))
+    context = RevisionContext(root=tmp_path, files=())
+    collections = {capability: registry.collect(capability, context)
+                   for capability in (Capability.ROUTE_ANALYSIS, Capability.TEST_CONVENTIONS, Capability.RUN_HINTS)}
+    report = {"symbols": [], "routes": [], "impacted": []}
+    finish_static(report, collections, {})
+    assert report["framework_versions"] == [{
+        "framework": "laravel", "package": "laravel/framework", "installed": "12.1.0", "source": "constraint",
+        "supported": ">=10.0 <13.0", "verified": True}]
+
+
+def test_coverage_shows_framework_versions_for_the_reference_lines():
+    """Initial ranges are the lines pizza-builder (Laravel 12, Vue 3) and skiplanner (Symfony 6, Angular 15) run."""
+    from agent.plugins import register_builtins
+
+    registry = PluginRegistry()
+    register_builtins(registry)
+    cases = {"laravel": ("laravel/framework", "12.69.1"), "symfony": ("symfony/framework-bundle", "6.3.5"),
+             "vue": ("vue", "3.5.42"), "angular": ("@angular/core", "15.0.4")}
+    for name, (package, version) in cases.items():
+        assert registry.knowledge(name).supported(package).contains(version), name
+    assert not registry.knowledge("laravel").supported("laravel/framework").contains("13.0.0")
+    assert registry.knowledge("react").supported("react") is None
+
+
+# -- rule 21: PHP facts are partial when the project requires a PHP newer than the parser reads ---------
+
+from agent.plugins.languages.php.packages import parser_range_gap, required_php
+
+
+def _php_manifest(root, require_php=None, platform=None):
+    data = {"require": {"php": require_php} if require_php else {}}
+    if platform:
+        data["config"] = {"platform": {"php": platform}}
+    (root / "composer.json").write_text(_json.dumps(data))
+
+
+def test_php_parser_range_required_version(tmp_path):
+    _php_manifest(tmp_path, "^8.3", platform="8.4.1")
+    assert required_php(tmp_path) == ("8.4.1", "config.platform.php")
+    _php_manifest(tmp_path, ">=8.2")
+    assert required_php(tmp_path) == ("8.2.0", "require.php")
+    _php_manifest(tmp_path)
+    assert required_php(tmp_path) is None
+
+
+@pytest.mark.parametrize("require_php, platform, partial", [
+    ("^8.3", None, False), (">=8.2", None, False), ("~8.5.0", None, False), ("^7.4", None, False),
+    ("^8.6", None, True), (">=9.0", None, True), ("^8.3", "8.6.0", True), ("^5.6", None, False),
+])
+def test_php_parser_range_marks_newer_php_partial(tmp_path, require_php, platform, partial):
+    _php_manifest(tmp_path, require_php, platform)
+    reason = parser_range_gap(tmp_path)
+    assert (reason is not None) == partial
+    if partial:
+        assert "newer than the parser reads (>=7.0 <8.6)" in reason
+
+
+def test_php_parser_range_in_the_producer_output(tmp_path, monkeypatch):
+    import infra.php_cli as php_cli_module
+    from index import producer_entries
+
+    class _Cli:
+        def code_parse(self, workdir):
+            return []
+
+        def inspect_index(self, workdir):
+            return {"definitions": [], "references": []}
+
+    monkeypatch.setattr(php_cli_module, "PhpCli", _Cli)
+    wrapped = tmp_path / "Archive"
+    wrapped.mkdir()
+    _php_manifest(wrapped, "^8.6")
+    output = producer_entries.php_cli(str(tmp_path))
+    assert output["coverage"] == "partial" and "PHP 8.6.0 (require.php)" in output["coverage_reason"]
+    _php_manifest(wrapped, "^8.4")
+    output = producer_entries.php_cli(str(tmp_path))
+    assert output["coverage"] == "complete" and "coverage_reason" not in output
+
+
+def test_php_parser_range_below():
+    supported = VersionRange.parse(">=7.0 <8.6")
+    assert supported.below("8.6.0") and supported.below("9.1") and not supported.below("8.5.9")
+    assert not supported.below("5.6.0") and not supported.below("dev-main")
+    assert VersionRange.parse("<=8.5").below("8.5.1") and not VersionRange.parse(">=7.0").below("99.0")

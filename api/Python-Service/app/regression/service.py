@@ -381,6 +381,9 @@ def finish_static(report: dict[str, Any], collections: dict[Any, Any], files: di
     hints = getattr(collections.get(Capability.RUN_HINTS), "records", []) or []
     apply_coverage(report, tests=tests)
     report["partial"] = partial_from(collections)
+    from agent.core.registry import framework_versions
+
+    report["framework_versions"] = framework_versions(collections.values())
     report["tier"] = tier_for(report)
     report["baseline_checklist"] = baseline_checklist(files, hints)
 

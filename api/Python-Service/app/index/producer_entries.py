@@ -40,8 +40,13 @@ def php_cli(workdir: str, *, strict: bool = False) -> dict[str, Any]:
         logger.warning("Symbol export failed: %s", exc)
         index = {"definitions": [], "references": []}
         coverage = "partial"
+    # Spec framework-version-support rule 21: a PHP newer than the pinned parser reads makes facts partial.
+    from agent.plugins.languages.php.packages import parser_range_gap
+
+    reason = parser_range_gap(workdir)
     return {"chunks": chunks if isinstance(chunks, list) else [], "symbol_index": index, "error": None,
-            "coverage": coverage, "unsupported_constructs": [], "malformed_files": []}
+            "coverage": "partial" if reason else coverage, "unsupported_constructs": [], "malformed_files": [],
+            **({"coverage_reason": reason} if reason else {})}
 
 
 def python_ast(workdir: str, *, strict: bool = False) -> dict[str, Any]:
