@@ -55,6 +55,15 @@ test-integration:
     docker compose up -d neo4j qdrant
     docker compose run --no-deps --rm python-api python -m pytest -q -o markers="integration: requires local Docker-backed Neo4j" -m integration tests/test_neo4j_integration.py
 
+# Build a framework fixture from its official skeleton: `just framework-fixtures laravel 12`.
+# Needs Composer, PHP, Node, npm and network access; never runs in the product.
+framework-fixtures framework version:
+    python3 "{{root_dir}}/scripts/framework-fixtures.py" build {{framework}} {{version}}
+
+# Write a framework scenario's expected records from its newest fixture; review the diff before committing.
+framework-fixtures-expected framework:
+    cd "{{api_dir}}" && docker compose run --rm --no-deps python-api python -m tests.framework_fixtures write {{framework}}
+
 # Open the interactive service and action menu.
 menu:
     @bash "{{root_dir}}/scripts/devassistant-menu.sh"
