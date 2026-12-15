@@ -105,6 +105,13 @@ lists:
   # config_risks.py: environments whose settings are left out.
   test_environments:
     - value: test
+  # tests/framework_watch.py: packages whose changelogs and upgrade notes the release watch reads.
+  upgrade_note_packages:
+    - value: symfony/framework-bundle
+    - value: symfony/routing
+    - value: symfony/security-bundle
+    - value: symfony/security-http
+    - value: symfony/translation
   # doc_sources.py: guides per minor line; `topics` maps a topic word to a guide file.
   doc_sources:
     - value: symfony/symfony-docs

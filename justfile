@@ -64,6 +64,11 @@ framework-fixtures framework version:
 framework-fixtures-expected framework:
     cd "{{api_dir}}" && docker compose run --rm --no-deps python-api python -m tests.framework_fixtures write {{framework}}
 
+# Check framework releases against the committed fixtures and write a report: `just framework-watch`.
+# Prints the GitHub issues it would open; pass --open-issues to open them. Never edits ranges or data.
+framework-watch *args:
+    python3 "{{root_dir}}/scripts/framework-watch.py" {{args}}
+
 # Open the interactive service and action menu.
 menu:
     @bash "{{root_dir}}/scripts/devassistant-menu.sh"
