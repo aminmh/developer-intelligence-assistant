@@ -123,6 +123,7 @@ def run(collections: dict[Capability, Any], settings: dict[str, Any] | None = No
             "severity": "warning" if row["method"] in _SAFE_METHODS else "error",
             "message": (f"{row['method']} {row['path']} ({handler}) has no authorization guard on its handler "
                         "and no access rule that requires a role."),
+            "framework": row["framework"],      # read by run_framework_checks for unverified versions, then dropped
         })
 
     def counts(selected: list[dict[str, Any]]) -> dict[str, int]:

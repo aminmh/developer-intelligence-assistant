@@ -356,3 +356,71 @@ def test_collect_marks_unverified_and_unknown_gap_kinds_on_other_gaps(tmp_path):
     collection = registry.collect(Capability.ROUTE_AUTHORIZATION, RevisionContext(root=tmp_path, files=()))
     assert sorted(gap["kind"] for gap in collection.gaps) == ["failed", "not_provided"]
     assert collection.coverage()["framework_versions"] == []      # neither declares knowledge data
+
+
+# -- rule 10: findings from unverified records are never errors ---------------------------------------
+
+from agent.core.records import ConfigRiskRecord, RouteRecord
+from code_quality import config_risks, route_authorization
+from code_quality.framework_evidence import lower_unverified, run_framework_checks
+
+
+class _CheckPlugin(_VersionedPlugin):
+    capabilities = (Capability.ROUTE_ANALYSIS, Capability.ROUTE_AUTHORIZATION, Capability.CONFIG_RISKS)
+
+    def provide(self, capability, context):
+        if capability == Capability.ROUTE_ANALYSIS:
+            return [RouteRecord(framework=self.name, methods=("GET", "POST"), path="/orders",
+                                handler="App\\Http\\Controllers\\OrderController::store", file="routes/web.php", line=7)]
+        if capability == Capability.CONFIG_RISKS:
+            return [ConfigRiskRecord(framework=self.name, rule="debug-enabled", category="security", severity="error",
+                                     message="APP_DEBUG is on in production config.", file="config/app.php", line=3)]
+        return []
+
+
+def _run_checks(tmp_path, installed):
+    registry = PluginRegistry()
+    registry.register_framework(_CheckPlugin("laravel", _knowledge(tmp_path), installed))
+    return run_framework_checks(RevisionContext(root=tmp_path, files=()),
+                                [route_authorization.check(), config_risks.check()], registry)
+
+
+def test_unverified_findings_lowered_to_warning_outside_the_range(tmp_path):
+    findings, coverage = _run_checks(tmp_path, InstalledVersion("laravel/framework", "13.0.2", "lockfile"))
+    by_rule = {(f["rule"], f["message"].split(" ")[0]): f for f in findings}
+    assert {f["severity"] for f in findings} == {"warning"}
+    post = by_rule[(route_authorization.RULE_ID, "POST")]
+    assert "Lowered from error: laravel 13.0.2 (lockfile) is outside the verified range >=10.0 <13.0" in post["message"]
+    get = by_rule[(route_authorization.RULE_ID, "GET")]
+    assert "Lowered" not in get["message"]                       # was a warning already
+    assert "Lowered from error" in by_rule[("debug-enabled", "APP_DEBUG")]["message"]
+    assert all("framework" not in f for f in findings)            # the tag never leaves the check runner
+    rows = {row["name"]: row for row in coverage["checks"]}
+    assert rows[route_authorization.NAME]["unverified_frameworks"] == ["laravel"]
+    assert rows[route_authorization.NAME]["lowered_to_warning"] == 1
+    assert rows[route_authorization.NAME]["status"] == "partial"
+
+
+def test_unverified_findings_lowered_to_warning_not_inside_the_range(tmp_path):
+    findings, coverage = _run_checks(tmp_path, InstalledVersion("laravel/framework", "12.69.1", "lockfile"))
+    assert sorted(f["severity"] for f in findings) == ["error", "error", "warning"]
+    assert all("Lowered" not in f["message"] and "framework" not in f for f in findings)
+    assert all("unverified_frameworks" not in row for row in coverage["checks"])
+
+
+def test_unverified_findings_lowered_to_warning_unknown_version(tmp_path):
+    findings, _ = _run_checks(tmp_path, InstalledVersion(None, None, "unknown"))
+    assert {f["severity"] for f in findings} == {"warning"}
+    assert all("[Lowered from error: the installed laravel version is unknown, so this finding may be wrong.]" in f["message"]
+               for f in findings if "Lowered" in f["message"])
+    assert sum("Lowered" in f["message"] for f in findings) == 2
+
+
+def test_unverified_findings_lowered_to_warning_untagged_findings_need_every_provider_unverified():
+    unverified = {"laravel": {"installed": "13.0.0", "source": "lockfile", "supported": ">=10.0 <13.0"}}
+    mixed = {"severity": "error", "message": "x"}
+    assert lower_unverified(mixed, None, unverified, {"laravel", "symfony"}) is False and mixed["severity"] == "error"
+    alone = {"severity": "error", "message": "x"}
+    assert lower_unverified(alone, None, unverified, {"laravel"}) is True and alone["severity"] == "warning"
+    other = {"severity": "error", "message": "x"}
+    assert lower_unverified(other, "symfony", unverified, {"laravel", "symfony"}) is False

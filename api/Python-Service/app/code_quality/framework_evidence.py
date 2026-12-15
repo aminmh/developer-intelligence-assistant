@@ -103,16 +103,53 @@ def run_framework_checks(context: Any, checks: list[FrameworkCheck] | None = Non
                                "reason": f"{check.name} failed ({type(exc).__name__}).",
                                **({"category": check.category} if check.category else {})})
             continue
+        unverified: dict[str, dict] = {}
+        for collection in own.values():
+            unverified.update(getattr(collection, "unverified", None) or {})
+        providers = {name for collection in own.values() for name in collection.providers}
+        lowered = 0
         for finding in produced:
             finding.setdefault("tool", check.name)
             finding.setdefault("tool_version", check.version)
+            lowered += lower_unverified(finding, finding.pop("framework", None), unverified, providers)
         findings.extend(produced)
         check_rows.append({"name": check.name, "version": check.version,
                            "status": "partial" if "partial" in statuses or "unavailable" in statuses else "complete",
                            "findings": len(produced), **({"summary": summary} if summary is not None else {}),
-                           **({"category": check.category} if check.category else {})})
+                           **({"category": check.category} if check.category else {}),
+                           **({"unverified_frameworks": sorted(unverified), "lowered_to_warning": lowered}
+                              if unverified else {})})
     return findings, {"checks": check_rows,
                       "capabilities": [collection.coverage() for collection in collections.values()]}
+
+
+def lower_unverified(finding: dict[str, Any], framework: str | None, unverified: dict[str, dict],
+                     providers: set[str]) -> bool:
+    """Spec framework-version-support rule 10: no error finding from records of an unverified framework version.
+
+    ``framework`` is the plugin whose records the finding came from. A check that does not say so is
+    treated as unverified only when every plugin that provided its records is unverified.
+    """
+    if not unverified or finding.get("severity") != "error":
+        return False
+    names = [framework] if framework else (sorted(providers) if providers and providers <= set(unverified) else [])
+    names = [name for name in names if name in unverified]
+    if not names:
+        return False
+    parts = []
+    for name in names:
+        version = unverified[name]
+        supported = version.get("supported")
+        if not version.get("installed"):
+            parts.append(f"the installed {name} version is unknown")
+        elif not supported:
+            parts.append(f"{name} {version['installed']} ({version.get('source')}) has no verified range yet")
+        else:
+            parts.append(f"{name} {version['installed']} ({version.get('source')}) is outside the verified range {supported}")
+    finding["severity"] = "warning"
+    finding["message"] = (f"{finding.get('message', '')} [Lowered from error: {'; '.join(parts)}, "
+                          "so this finding may be wrong.]")[:800]
+    return True
 
 
 @contextmanager
