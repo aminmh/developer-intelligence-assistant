@@ -1,0 +1,15 @@
+[
+ {
+  "category": "security",
+  "details": {
+   "algorithm": "md5",
+   "environment": null
+  },
+  "file": "config/packages/security.yaml",
+  "framework": "symfony",
+  "line": 4,
+  "message": "Passwords for User are hashed with 'md5', which is fast to brute-force or not hashed at all. Use 'auto'.",
+  "rule": "symfony-weak-password-hasher",
+  "severity": "error"
+ }
+]

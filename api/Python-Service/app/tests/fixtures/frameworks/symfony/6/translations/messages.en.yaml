@@ -1,0 +1,3 @@
+order:
+    created: 'Order %id% was created.'
+    deleted: 'The order was deleted.'

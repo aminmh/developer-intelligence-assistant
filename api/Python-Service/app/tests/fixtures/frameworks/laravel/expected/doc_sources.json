@@ -1,0 +1,51 @@
+[
+ {
+  "framework": "laravel",
+  "package": "laravel/framework",
+  "ref": "{major}.x",
+  "repository": "laravel/docs",
+  "topics": [
+   [
+    "test",
+    "http-tests.md"
+   ],
+   [
+    "assert",
+    "http-tests.md"
+   ],
+   [
+    "rout",
+    "routing.md"
+   ],
+   [
+    "binding",
+    "routing.md"
+   ],
+   [
+    "validat",
+    "validation.md"
+   ],
+   [
+    "request",
+    "requests.md"
+   ],
+   [
+    "respons",
+    "responses.md"
+   ],
+   [
+    "eloquent",
+    "eloquent.md"
+   ],
+   [
+    "seed",
+    "seeding.md"
+   ],
+   [
+    "factor",
+    "eloquent-factories.md"
+   ]
+  ],
+  "upgrade_path": "upgrade.md"
+ }
+]

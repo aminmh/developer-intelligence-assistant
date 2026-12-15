@@ -1,0 +1,20 @@
+[
+ {
+  "engine": "twig",
+  "file": "templates/account/show.html.twig",
+  "framework": "symfony",
+  "kind": "view"
+ },
+ {
+  "engine": "twig",
+  "file": "templates/base.html.twig",
+  "framework": "symfony",
+  "kind": "view"
+ },
+ {
+  "engine": "twig",
+  "file": "templates/order/index.html.twig",
+  "framework": "symfony",
+  "kind": "view"
+ }
+]

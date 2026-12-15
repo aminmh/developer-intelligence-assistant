@@ -1,0 +1,134 @@
+[
+ {
+  "component": {
+   "file": "src/App.vue",
+   "kind": "vue",
+   "name": "App"
+  }
+ },
+ {
+  "component": {
+   "file": "src/components/HelloWorld.vue",
+   "kind": "vue",
+   "name": "HelloWorld"
+  }
+ },
+ {
+  "component": {
+   "file": "src/components/TheWelcome.vue",
+   "kind": "vue",
+   "name": "TheWelcome"
+  }
+ },
+ {
+  "component": {
+   "file": "src/components/WelcomeItem.vue",
+   "kind": "vue",
+   "name": "WelcomeItem"
+  }
+ },
+ {
+  "component": {
+   "file": "src/components/icons/IconCommunity.vue",
+   "kind": "vue",
+   "name": "IconCommunity"
+  }
+ },
+ {
+  "component": {
+   "file": "src/components/icons/IconDocumentation.vue",
+   "kind": "vue",
+   "name": "IconDocumentation"
+  }
+ },
+ {
+  "component": {
+   "file": "src/components/icons/IconEcosystem.vue",
+   "kind": "vue",
+   "name": "IconEcosystem"
+  }
+ },
+ {
+  "component": {
+   "file": "src/components/icons/IconSupport.vue",
+   "kind": "vue",
+   "name": "IconSupport"
+  }
+ },
+ {
+  "component": {
+   "file": "src/components/icons/IconTooling.vue",
+   "kind": "vue",
+   "name": "IconTooling"
+  }
+ },
+ {
+  "component": {
+   "file": "src/views/AboutView.vue",
+   "kind": "vue",
+   "name": "AboutView"
+  }
+ },
+ {
+  "component": {
+   "file": "src/views/HomeView.vue",
+   "kind": "vue",
+   "name": "HomeView"
+  }
+ },
+ {
+  "component": {
+   "file": "src/views/OrdersView.vue",
+   "kind": "vue",
+   "name": "OrdersView"
+  }
+ },
+ {
+  "http_call": {
+   "client": "fetch",
+   "file": "src/components/TheWelcome.vue",
+   "method": "GET",
+   "url": "/__open-in-editor"
+  }
+ },
+ {
+  "http_call": {
+   "client": "fetch",
+   "file": "src/views/OrdersView.vue",
+   "method": "GET",
+   "url": "/api/orders"
+  }
+ },
+ {
+  "route": {
+   "action": "AboutView",
+   "file": "src/router/index.ts",
+   "method": "PAGE",
+   "uri": "/about"
+  }
+ },
+ {
+  "route": {
+   "action": "HomeView",
+   "file": "src/router/index.ts",
+   "method": "PAGE",
+   "uri": "/"
+  }
+ },
+ {
+  "route": {
+   "action": "OrdersView",
+   "file": "src/router/index.ts",
+   "method": "PAGE",
+   "uri": "/orders"
+  }
+ },
+ {
+  "route": {
+   "action": "OrdersView",
+   "file": "src/router/index.ts",
+   "method": "PAGE",
+   "uri": "/orders/:id"
+  }
+ }
+]

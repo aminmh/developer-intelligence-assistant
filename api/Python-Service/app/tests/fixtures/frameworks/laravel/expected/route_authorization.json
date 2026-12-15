@@ -1,0 +1,42 @@
+[
+ {
+  "file": "app/Http/Controllers/OrderController.php",
+  "framework": "laravel",
+  "handler": "App\\Http\\Controllers\\OrderController::destroy",
+  "kind": "call",
+  "line": 25,
+  "public": false,
+  "requirement": "Gate::authorize('delete-order')",
+  "route": null
+ },
+ {
+  "file": "routes/web.php",
+  "framework": "laravel",
+  "handler": null,
+  "kind": "middleware",
+  "line": 14,
+  "public": false,
+  "requirement": "auth",
+  "route": "GET /account"
+ },
+ {
+  "file": "routes/web.php",
+  "framework": "laravel",
+  "handler": null,
+  "kind": "middleware",
+  "line": 23,
+  "public": false,
+  "requirement": "auth",
+  "route": "GET /invoices"
+ },
+ {
+  "file": "routes/web.php",
+  "framework": "laravel",
+  "handler": null,
+  "kind": "middleware",
+  "line": 23,
+  "public": false,
+  "requirement": "auth",
+  "route": "GET /invoices/{invoice}"
+ }
+]

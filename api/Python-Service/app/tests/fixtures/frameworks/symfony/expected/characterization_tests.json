@@ -1,0 +1,22 @@
+[
+ {
+  "false_literal": "false",
+  "file": "tests/Characterization/{name}Test.php",
+  "file_template": "<?php\n\nnamespace App\\Tests\\Characterization;\n\nuse Symfony\\Bundle\\FrameworkBundle\\Test\\WebTestCase;\n\n/**\n * Characterization tests from a Developer Assistant regression check.\n * They pin the responses the base version gave on the database the baseline was recorded on.\n * Run them against a copy of that database: first on the base version (they must pass), then on\n * the changed version. They do not reset or load fixtures.\n */\nclass {name}Test extends WebTestCase\n{\n{tests}\n}\n",
+  "framework": "symfony",
+  "json_assertion": "        self::assertSame({value}, $data{bracket_path});",
+  "json_value": "json_decode({json}, true)",
+  "language": "php",
+  "no_body": "null",
+  "null_literal": "null",
+  "package": "symfony/framework-bundle",
+  "route_test": "    /** {note} */\n    public function test_{test_name}(): void\n    {\n        $client = static::createClient();\n        $body = {body};\n        $client->request({method}, {path}, [], [], ['CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json'],\n            $body === null ? null : json_encode($body));\n        $response = $client->getResponse();\n\n        self::assertSame({status}, $response->getStatusCode());\n        $data = json_decode((string) $response->getContent(), true);\n{assertions}\n    }\n",
+  "run_command": "DATABASE_URL=<recorded database> php bin/phpunit tests/Characterization",
+  "runner": "phpunit",
+  "setup_note": "These tests read the database the baseline was recorded on and never reset it. Point the test environment's DATABASE_URL at a copy of it (.env.test.local or the command line). Write probes change that copy, so restore it before each run.",
+  "text_assertion": "        self::assertStringContainsString({text}, (string) $response->getContent());",
+  "true_literal": "true",
+  "uses_dot_path": false,
+  "verified_range": []
+ }
+]

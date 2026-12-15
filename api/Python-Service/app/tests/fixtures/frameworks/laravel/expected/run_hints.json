@@ -1,0 +1,66 @@
+[
+ {
+  "detail": "Create the environment file.",
+  "file": ".env.example",
+  "framework": "laravel",
+  "kind": "command",
+  "line": null,
+  "name": "cp .env.example .env"
+ },
+ {
+  "detail": "Create the schema and seed data. Use the same seed for base and candidate so responses compare.",
+  "file": "database/migrations",
+  "framework": "laravel",
+  "kind": "command",
+  "line": null,
+  "name": "php artisan migrate --seed"
+ },
+ {
+  "detail": "Generate APP_KEY when it is empty.",
+  "file": ".env.example",
+  "framework": "laravel",
+  "kind": "command",
+  "line": null,
+  "name": "php artisan key:generate"
+ },
+ {
+  "detail": "Install PHP dependencies.",
+  "file": "composer.json",
+  "framework": "laravel",
+  "kind": "command",
+  "line": null,
+  "name": "composer install"
+ },
+ {
+  "detail": "Set this variable in .env.",
+  "file": ".env.example",
+  "framework": "laravel",
+  "kind": "env",
+  "line": 23,
+  "name": "DB_CONNECTION"
+ },
+ {
+  "detail": "Set this variable in .env.",
+  "file": ".env.example",
+  "framework": "laravel",
+  "kind": "env",
+  "line": 3,
+  "name": "APP_KEY"
+ },
+ {
+  "detail": "Set this variable in .env.",
+  "file": ".env.example",
+  "framework": "laravel",
+  "kind": "env",
+  "line": 5,
+  "name": "APP_URL"
+ },
+ {
+  "detail": "`php artisan serve` listens on port 8000 unless --port is given.",
+  "file": "artisan",
+  "framework": "laravel",
+  "kind": "port",
+  "line": null,
+  "name": "8000"
+ }
+]

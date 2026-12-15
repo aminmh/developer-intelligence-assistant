@@ -1,0 +1,9 @@
+[
+ {
+  "framework": "symfony",
+  "layer": "Controller",
+  "module": "src/Controller",
+  "pattern": "src/Controller/",
+  "source": "Symfony directory convention"
+ }
+]

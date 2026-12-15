@@ -1,0 +1,23 @@
+[
+ {
+  "framework": "laravel",
+  "layer": "Controller",
+  "module": "app/Http/Controllers",
+  "pattern": "app/Http/Controllers/",
+  "source": "Laravel directory convention"
+ },
+ {
+  "framework": "laravel",
+  "layer": "Model",
+  "module": "app/Models",
+  "pattern": "app/Models/",
+  "source": "Laravel directory convention"
+ },
+ {
+  "framework": "laravel",
+  "layer": "Provider",
+  "module": "app/Providers",
+  "pattern": "app/Providers/",
+  "source": "Laravel directory convention"
+ }
+]

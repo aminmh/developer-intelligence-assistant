@@ -1,0 +1,80 @@
+[
+ {
+  "conditional": false,
+  "file": "config/packages/security.yaml",
+  "framework": "symfony",
+  "label": "access_control rule 1",
+  "layer": 1,
+  "line": 15,
+  "methods": [],
+  "order": 0,
+  "passthrough": false,
+  "path_pattern": "^/login",
+  "public": true,
+  "requirements": []
+ },
+ {
+  "conditional": false,
+  "file": "config/packages/security.yaml",
+  "framework": "symfony",
+  "label": "access_control rule 2",
+  "layer": 1,
+  "line": 16,
+  "methods": [],
+  "order": 1,
+  "passthrough": false,
+  "path_pattern": "^/admin",
+  "public": false,
+  "requirements": [
+   "ROLE_ADMIN"
+  ]
+ },
+ {
+  "conditional": false,
+  "file": "config/packages/security.yaml",
+  "framework": "symfony",
+  "label": "firewall 'dev' (security: false)",
+  "layer": 0,
+  "line": 8,
+  "methods": [],
+  "order": 0,
+  "passthrough": false,
+  "path_pattern": "^/(_(profiler|wdt)|css|images|js)/",
+  "public": true,
+  "requirements": []
+ },
+ {
+  "conditional": false,
+  "file": "config/packages/security.yaml",
+  "framework": "symfony",
+  "label": "firewall 'main'",
+  "layer": 0,
+  "line": 11,
+  "methods": [],
+  "order": 1,
+  "passthrough": true,
+  "path_pattern": "",
+  "public": false,
+  "requirements": []
+ },
+ {
+  "file": "src/Controller/AccountController.php",
+  "framework": "symfony",
+  "handler": "App\\Controller\\AccountController::*",
+  "kind": "attribute",
+  "line": 12,
+  "public": false,
+  "requirement": "ROLE_USER",
+  "route": null
+ },
+ {
+  "file": "src/Controller/OrderController.php",
+  "framework": "symfony",
+  "handler": "App\\Controller\\OrderController::delete",
+  "kind": "call",
+  "line": 30,
+  "public": false,
+  "requirement": "ROLE_ADMIN",
+  "route": null
+ }
+]

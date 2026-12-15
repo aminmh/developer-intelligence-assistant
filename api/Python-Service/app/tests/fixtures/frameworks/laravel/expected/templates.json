@@ -1,0 +1,26 @@
+[
+ {
+  "engine": "blade",
+  "file": "resources/views/account/show.blade.php",
+  "framework": "laravel",
+  "kind": "view"
+ },
+ {
+  "engine": "blade",
+  "file": "resources/views/emails/order-created.blade.php",
+  "framework": "laravel",
+  "kind": "email"
+ },
+ {
+  "engine": "blade",
+  "file": "resources/views/orders/index.blade.php",
+  "framework": "laravel",
+  "kind": "view"
+ },
+ {
+  "engine": "blade",
+  "file": "resources/views/welcome.blade.php",
+  "framework": "laravel",
+  "kind": "view"
+ }
+]

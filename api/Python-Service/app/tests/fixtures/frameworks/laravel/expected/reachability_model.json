@@ -1,0 +1,5370 @@
+[
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "chain_root",
+      "DB::connection"
+     ],
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "affectingStatement"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "chain_root",
+      "DB::connection"
+     ],
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "cursor"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "chain_root",
+      "DB::connection"
+     ],
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "delete"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "chain_root",
+      "DB::connection"
+     ],
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "insert"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "chain_root",
+      "DB::connection"
+     ],
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "raw"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "chain_root",
+      "DB::connection"
+     ],
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "select"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "chain_root",
+      "DB::connection"
+     ],
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "selectOne"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "chain_root",
+      "DB::connection"
+     ],
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "selectResultSets"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "chain_root",
+      "DB::connection"
+     ],
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "statement"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "chain_root",
+      "DB::connection"
+     ],
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "unprepared"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "chain_root",
+      "DB::connection"
+     ],
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "update"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "chain_root",
+      "Illuminate\\Support\\Facades\\DB::connection"
+     ],
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "affectingStatement"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "chain_root",
+      "Illuminate\\Support\\Facades\\DB::connection"
+     ],
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "cursor"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "chain_root",
+      "Illuminate\\Support\\Facades\\DB::connection"
+     ],
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "delete"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "chain_root",
+      "Illuminate\\Support\\Facades\\DB::connection"
+     ],
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "insert"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "chain_root",
+      "Illuminate\\Support\\Facades\\DB::connection"
+     ],
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "raw"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "chain_root",
+      "Illuminate\\Support\\Facades\\DB::connection"
+     ],
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "select"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "chain_root",
+      "Illuminate\\Support\\Facades\\DB::connection"
+     ],
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "selectOne"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "chain_root",
+      "Illuminate\\Support\\Facades\\DB::connection"
+     ],
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "selectResultSets"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "chain_root",
+      "Illuminate\\Support\\Facades\\DB::connection"
+     ],
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "statement"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "chain_root",
+      "Illuminate\\Support\\Facades\\DB::connection"
+     ],
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "unprepared"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "chain_root",
+      "Illuminate\\Support\\Facades\\DB::connection"
+     ],
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "update"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "DB"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "affectingStatement"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "DB"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "cursor"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "DB"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "delete"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "DB"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "insert"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "DB"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "raw"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "DB"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "select"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "DB"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "selectOne"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "DB"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "selectResultSets"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "DB"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "statement"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "DB"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "unprepared"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "DB"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "update"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\DB"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "affectingStatement"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\DB"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "cursor"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\DB"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "delete"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\DB"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "insert"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\DB"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "raw"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\DB"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "select"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\DB"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "selectOne"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\DB"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "selectResultSets"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\DB"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "statement"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\DB"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "unprepared"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\DB"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "update"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "fromRaw"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "groupByRaw"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "havingRaw"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "joinRaw"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "orHavingRaw"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "orWhereRaw"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "orderByRaw"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "selectRaw"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "whereRaw"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "all"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "boolean"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "collect"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "cookie"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "date"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "enum"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "except"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "file"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "float"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "get"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "getContent"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "header"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "input"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "integer"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "json"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "only"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "post"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "query"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "route"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "safe"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "string"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Illuminate\\Support\\Facades\\Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "validated"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "all"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "boolean"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "collect"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "cookie"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "date"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "enum"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "except"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "file"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "float"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "get"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "getContent"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "header"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "input"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "integer"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "json"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "only"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "post"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "query"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "route"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "safe"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "string"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "class",
+      "Request"
+     ],
+     [
+      "kind",
+      "static"
+     ],
+     [
+      "name",
+      "validated"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "function"
+     ],
+     [
+      "name",
+      "request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "all"
+     ],
+     [
+      "receiver",
+      "prop:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "all"
+     ],
+     [
+      "receiver",
+      "var:req"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "all"
+     ],
+     [
+      "receiver",
+      "var:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "all"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Foundation\\Http\\FormRequest"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "all"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Http\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "boolean"
+     ],
+     [
+      "receiver",
+      "prop:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "boolean"
+     ],
+     [
+      "receiver",
+      "var:req"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "boolean"
+     ],
+     [
+      "receiver",
+      "var:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "boolean"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Foundation\\Http\\FormRequest"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "boolean"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Http\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "collect"
+     ],
+     [
+      "receiver",
+      "prop:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "collect"
+     ],
+     [
+      "receiver",
+      "var:req"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "collect"
+     ],
+     [
+      "receiver",
+      "var:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "collect"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Foundation\\Http\\FormRequest"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "collect"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Http\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "cookie"
+     ],
+     [
+      "receiver",
+      "prop:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "cookie"
+     ],
+     [
+      "receiver",
+      "var:req"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "cookie"
+     ],
+     [
+      "receiver",
+      "var:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "cookie"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Foundation\\Http\\FormRequest"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "cookie"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Http\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "date"
+     ],
+     [
+      "receiver",
+      "prop:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "date"
+     ],
+     [
+      "receiver",
+      "var:req"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "date"
+     ],
+     [
+      "receiver",
+      "var:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "date"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Foundation\\Http\\FormRequest"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "date"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Http\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "enum"
+     ],
+     [
+      "receiver",
+      "prop:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "enum"
+     ],
+     [
+      "receiver",
+      "var:req"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "enum"
+     ],
+     [
+      "receiver",
+      "var:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "enum"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Foundation\\Http\\FormRequest"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "enum"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Http\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "except"
+     ],
+     [
+      "receiver",
+      "prop:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "except"
+     ],
+     [
+      "receiver",
+      "var:req"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "except"
+     ],
+     [
+      "receiver",
+      "var:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "except"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Foundation\\Http\\FormRequest"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "except"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Http\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "file"
+     ],
+     [
+      "receiver",
+      "prop:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "file"
+     ],
+     [
+      "receiver",
+      "var:req"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "file"
+     ],
+     [
+      "receiver",
+      "var:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "file"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Foundation\\Http\\FormRequest"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "file"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Http\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "float"
+     ],
+     [
+      "receiver",
+      "prop:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "float"
+     ],
+     [
+      "receiver",
+      "var:req"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "float"
+     ],
+     [
+      "receiver",
+      "var:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "float"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Foundation\\Http\\FormRequest"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "float"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Http\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "get"
+     ],
+     [
+      "receiver",
+      "prop:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "get"
+     ],
+     [
+      "receiver",
+      "var:req"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "get"
+     ],
+     [
+      "receiver",
+      "var:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "get"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Foundation\\Http\\FormRequest"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "get"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Http\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getContent"
+     ],
+     [
+      "receiver",
+      "prop:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getContent"
+     ],
+     [
+      "receiver",
+      "var:req"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getContent"
+     ],
+     [
+      "receiver",
+      "var:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getContent"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Foundation\\Http\\FormRequest"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getContent"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Http\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "header"
+     ],
+     [
+      "receiver",
+      "prop:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "header"
+     ],
+     [
+      "receiver",
+      "var:req"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "header"
+     ],
+     [
+      "receiver",
+      "var:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "header"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Foundation\\Http\\FormRequest"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "header"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Http\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "input"
+     ],
+     [
+      "receiver",
+      "prop:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "input"
+     ],
+     [
+      "receiver",
+      "var:req"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "input"
+     ],
+     [
+      "receiver",
+      "var:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "input"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Foundation\\Http\\FormRequest"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "input"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Http\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "integer"
+     ],
+     [
+      "receiver",
+      "prop:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "integer"
+     ],
+     [
+      "receiver",
+      "var:req"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "integer"
+     ],
+     [
+      "receiver",
+      "var:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "integer"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Foundation\\Http\\FormRequest"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "integer"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Http\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "json"
+     ],
+     [
+      "receiver",
+      "prop:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "json"
+     ],
+     [
+      "receiver",
+      "var:req"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "json"
+     ],
+     [
+      "receiver",
+      "var:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "json"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Foundation\\Http\\FormRequest"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "json"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Http\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "only"
+     ],
+     [
+      "receiver",
+      "prop:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "only"
+     ],
+     [
+      "receiver",
+      "var:req"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "only"
+     ],
+     [
+      "receiver",
+      "var:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "only"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Foundation\\Http\\FormRequest"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "only"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Http\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "post"
+     ],
+     [
+      "receiver",
+      "prop:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "post"
+     ],
+     [
+      "receiver",
+      "var:req"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "post"
+     ],
+     [
+      "receiver",
+      "var:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "post"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Foundation\\Http\\FormRequest"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "post"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Http\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "query"
+     ],
+     [
+      "receiver",
+      "prop:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "query"
+     ],
+     [
+      "receiver",
+      "var:req"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "query"
+     ],
+     [
+      "receiver",
+      "var:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "query"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Foundation\\Http\\FormRequest"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "query"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Http\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "route"
+     ],
+     [
+      "receiver",
+      "prop:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "route"
+     ],
+     [
+      "receiver",
+      "var:req"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "route"
+     ],
+     [
+      "receiver",
+      "var:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "route"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Foundation\\Http\\FormRequest"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "route"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Http\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "safe"
+     ],
+     [
+      "receiver",
+      "prop:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "safe"
+     ],
+     [
+      "receiver",
+      "var:req"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "safe"
+     ],
+     [
+      "receiver",
+      "var:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "safe"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Foundation\\Http\\FormRequest"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "safe"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Http\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "string"
+     ],
+     [
+      "receiver",
+      "prop:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "string"
+     ],
+     [
+      "receiver",
+      "var:req"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "string"
+     ],
+     [
+      "receiver",
+      "var:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "string"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Foundation\\Http\\FormRequest"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "string"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Http\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "validated"
+     ],
+     [
+      "receiver",
+      "prop:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "validated"
+     ],
+     [
+      "receiver",
+      "var:req"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "validated"
+     ],
+     [
+      "receiver",
+      "var:request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "validated"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Foundation\\Http\\FormRequest"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "laravel",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "validated"
+     ],
+     [
+      "receiver_type",
+      "Illuminate\\Http\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ }
+]
