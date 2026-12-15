@@ -149,29 +149,62 @@ Baseline (re-checked 2026-12-15 on `release.1.6.0` at e931bac; work on branch `f
 
 ### Phase 4: Release watch
 
-16. [ ] T16 Look up the newest stable release of every listed package on Packagist and npm
+16. [x] T16 Look up the newest stable release of every listed package on Packagist and npm
 
     - files: @scripts/framework-watch.py @api/Python-Service/app/tests/test_framework_watch.py
     - covers: framework-version-support#17, framework-version-support#F4
     - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_framework_watch.py -k lookup` passes on recorded responses
+    - note: the lookup lives in `framework_updates/check.py`, shared by the watch (`tests/framework_watch.py`, which `scripts/framework-watch.py` runs on the host) and the in-product check. React has no scenario, so it is reported but not built
+    - proof: `pytest tests/test_framework_watch.py -k lookup` @ 62cde90
 
-17. [ ] T17 Build a fixture at a newer release, run the scenario, report differences per capability
+17. [x] T17 Build a fixture at a newer release, run the scenario, report differences per capability
 
     - files: @scripts/framework-watch.py @api/Python-Service/app/tests/test_framework_watch.py
     - covers: framework-version-support#18, framework-version-support#F5
     - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_framework_watch.py -k diff_and_build_failure` passes
+    - note: one build per framework at the newest release its packages name; the comparison runs inside the API image (`docker compose run ... python -m tests.framework_watch analyze`)
+    - proof: `pytest tests/test_framework_watch.py -k diff_and_build_failure` @ 62cde90
 
-18. [ ] T18 List upgrade-guide sections that mention the plugin's list values, through the knowledge service with `target_version`
+18. [x] T18 List upgrade-guide sections that mention the plugin's list values, through the knowledge service with `target_version`
 
     - files: @scripts/framework-watch.py @api/Python-Service/app/knowledge/service.py (reused) @api/Python-Service/app/tests/test_framework_watch.py
     - covers: framework-version-support#19
     - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_framework_watch.py -k upgrade_sections` passes
+    - note: checked live 2026-12-15: Symfony 6.4.51 → 7.4.26 gives symfony/routing 7.4 (`Attribute\Route`) and symfony/security-bundle 7.4 (`password_hashers`); Laravel 12 → 13 gives nothing. Plain lowercase words are not searched; truncated excerpts are read in full; `upgrade_note_packages` in Symfony's knowledge.yml adds routing, security-bundle, security-http and translation
+    - proof: `pytest tests/test_framework_watch.py -k upgrade_sections` @ 65f1600
 
-19. [ ] T19 Write the watch report and open one GitHub issue per package and release; schedule it weekly
+19. [x] T19 Write the watch report and open one GitHub issue per package and release; schedule it weekly
 
     - files: @scripts/framework-watch.py @justfile `.github/workflows/framework-watch.yml` (new; first workflow in the repository) [assumption: GitHub Actions; a scheduled task elsewhere is acceptable]
     - covers: framework-version-support#20
     - done when: a manual run against recorded responses writes the report, opens no issue in dry-run, and leaves every `knowledge.yml` and expected file unchanged
+    - note: one issue per framework and release (`--open-issues`; dry run by default). Not scheduled in CI: comparing needs the API image (13.5 GB here). At the user's choice the schedule moved into the product as a report-only check (T20-T22)
+    - proof: `just framework-watch --recorded <file> --report-dir <dir>` writes the report, prints "would open (dry run)" and exits 0 with guarded files unchanged @ 62cde90
+
+### Phase 5: Release check in the product (added 2026-12-15 at the user's request)
+
+20. [x] T20 Name the newest verified release in each knowledge.yml and keep it equal to the newest fixture
+
+    - files: @api/Python-Service/app/agent/core/knowledge_data.py the framework `knowledge.yml` files @api/Python-Service/app/tests/test_framework_fixtures.py
+    - covers: framework-version-support#19a
+    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_framework_fixtures.py -k verified_names_the_newest_fixture` passes
+    - proof: `pytest tests/test_framework_fixtures.py -k verified_names_the_newest_fixture` @ 7468833
+
+21. [x] T21 In-product check, schedule and API
+
+    - files: @api/Python-Service/app/framework_updates/ @api/Python-Service/app/routers/framework_updates.py @api/Python-Service/app/main.py @api/Python-Service/app/tests/test_framework_updates.py
+    - covers: framework-version-support#17, #19, #19a, #19b, #20
+    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_framework_updates.py` passes
+    - note: schedule off by default; the lifespan loop polls every 10 minutes and runs the check when due; a failed run is retried after 6 hours; one check at a time
+    - proof: `pytest tests/test_framework_updates.py` @ 65f1600
+
+22. [x] T22 Settings → Framework support: Update now, schedule, report
+
+    - files: @web/src/components/config/FrameworkUpdatesCard.vue @web/src/components/RAGConfig.vue @web/server.ts @web/src/index.css
+    - covers: framework-version-support#19b
+    - done when: the web build passes and the section runs a check and saves a schedule
+    - note: checked in a Vite harness with a mocked `/api/framework-updates` (dark, light and phone width), not in the running product with sign-in
+    - proof: `npm run lint && npm run build`, harness walkthrough @ 10a3d19
 
 ## Acceptance Criteria
 
@@ -195,6 +228,7 @@ Baseline (re-checked 2026-12-15 on `release.1.6.0` at e931bac; work on branch `f
 
 ## Clarifications
 
+- 2026-12-15: Phase 4 built, and Phase 5 added at the user's request: the release check also runs in the product (report only, off by default). Full suite: no failures beyond those `release.1.6.0` already has.
 - 2026-12-15: after Phase 3, at the user's request, the Symfony routes code resolves `resource: routing.controllers` (Routing's AttributeServicesLoader, first in 7.4) to `src/` through a `route_resource_aliases` entry scoped `>=7.4` (f78db01). Fixtures were committed for Laravel 13 (13.46.0), Symfony 7 (7.4.26) and Symfony 8 (8.2.1), and the verified ranges widened to `laravel/framework >=12.0 <14.0` and Symfony `>=6.0 <9.0` (b13c99e). Fixture records about files the scenario did not write are compared without their line. pizza-builder and skiplanner-api snapshots are unchanged; full suite has no new failures.
 - 2026-12-15: Phase 3 built on `feature/framework-version-ranges`. Full suite: no failures beyond those `release.1.6.0` already has. Removing Laravel's `auth` alias from `knowledge.yml` makes the Laravel fixture test fail on `route_authorization`, as it should.
 - 2026-12-15: Phase 2 built on `feature/framework-version-ranges`. Full suite: no failures beyond those `release.1.6.0` already has. Every capability record and framework finding on the pizza-builder and skiplanner-api working copies is byte-identical before and after the move.

@@ -52,7 +52,9 @@ Not covered: choosing upgrade targets; changing project code; executing project 
 - Lockfiles up to 32 MiB are extracted into the framework evidence tree; other files keep the 2 MiB limit.
 - The TypeScript/JavaScript language plugin `agent/plugins/languages/typescript/` providing `INSTALLED_PACKAGES` from `package-lock.json`, `pnpm-lock.yaml` and `yarn.lock`, read as data.
 - Fixtures: @api/Python-Service/app/tests/fixtures/frameworks/<framework>/scenario/ (overlay files), `expected/<capability>.json` (normalized records), `<major>/` (skeleton at that line plus overlay, with `fixture.json` naming the exact version and skeleton source).
-- Builder `scripts/framework-fixtures.py build <framework> <version>`; watch `scripts/framework-watch.py`; `just framework-fixtures` and `just framework-watch` recipes.
+- Builder `scripts/framework-fixtures.py build <framework> <version>`; watch `scripts/framework-watch.py` (logic in `tests/framework_watch.py`); `just framework-fixtures`, `just framework-fixtures-expected` and `just framework-watch` recipes.
+- `knowledge.yml` packages may name `verified`: the newest release a committed fixture proves. A list `upgrade_note_packages` names whose upgrade notes the check reads (default: the framework's own packages).
+- In-product release check, @api/Python-Service/app/framework_updates/: `check.run_check()` gives a `framework-check-1` report (one row per declared package with `newest`, `verified`, `supported` and `status` in `verified | newer | outside_range | no_verified_release | not_checked`, plus upgrade-note sections per framework with a newer release); `service` keeps the schedule (`off | daily | weekly | monthly`, settings-store key `frameworkReleaseCheck`) and the latest report (`frameworkReleaseCheckReport`). Routes: `GET /framework-updates`, `PUT /framework-updates/settings`, `POST /framework-updates/check` (internal secret; the last two also `X-Global-Admin`). Web: Settings → Framework support, through `/api/framework-updates*`.
 
 ## Normative Behavior
 
@@ -72,16 +74,18 @@ Not covered: choosing upgrade targets; changing project code; executing project 
 14. WHEN the installed version is unknown, `entries` MUST return entries of every range.
 15. WHEN the fixture test runs, it MUST run each capability the plugin advertises on each committed major-line fixture and compare the normalized records with `expected/<capability>.json`, ignoring order.
 16. WHEN a plugin's supported range allows a major line that has no committed fixture, the fixture test MUST fail naming the line.
-17. WHEN the watch runs, it MUST read every listed package from every `knowledge.yml` and look up its newest stable release on Packagist or the npm registry.
+17. WHEN the watch or the in-product check runs, it MUST read every listed package from every framework `knowledge.yml` and look up its newest stable release on Packagist or the npm registry.
 18. WHEN the newest release is newer than the newest committed fixture for that package, the watch MUST build a fixture at that release, run the fixture comparison, and report the differences per capability.
-19. WHEN the watch reports a release, it MUST list the upgrade-guide sections between the newest fixture and that release that mention a list value from the plugin's `knowledge.yml`, cited through the knowledge service.
-20. WHEN the watch finishes, it MUST NOT change any `knowledge.yml`, range or expected file; it MUST write a report and, where configured, open one GitHub issue per package and release.
+19. WHEN the watch or the in-product check reports a newer release, it MUST list the upgrade-note sections between the newest verified release and that release that name a list value from the plugin's `knowledge.yml`, cited through the knowledge service.
+19a. WHEN the in-product check finds a release, it MUST report it as `verified`, `newer` (inside the range, after `verified`) or `outside_range`, and a failed lookup as `not_checked`.
+19b. WHEN its schedule is `off`, the product MUST NOT run the check except when a global administrator presses "Update now".
+20. WHEN the watch finishes, it MUST NOT change any `knowledge.yml`, range or expected file; it MUST write a report and, when asked (`--open-issues`), open one GitHub issue per framework and release. The in-product check MUST NOT change them either and opens no issues.
 21. WHEN the PHP language plugin exports facts, it MUST compare the revision's required PHP version (`config.platform.php`, else `require.php`) with the range its pinned parser supports, and mark facts coverage `partial` with the reason when the required version is newer.
 
 ## Constraints & Invariants
 
 - No project code is executed by the resolver, the plugins or the fixture test. The fixture builder and the watch install official skeletons only, in CI or on a developer machine, never in the product runtime.
-- The product makes no calls to Packagist or npm; only the watch does.
+- The product calls Packagist, npm and GitHub only while the release check runs (scheduled, or "Update now"); the schedule is off by default. Fixture builds never run in the product.
 - Ranges and list entries change only through a reviewed commit by a person.
 - A range's upper bound is exclusive and never above the next major after the highest fixture line.
 - Fixtures contain no `vendor/`, `node_modules/`, lockfile secrets or `.env`; each stays under 200 files. [assumption]
@@ -117,10 +121,12 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 - 15: test_framework_fixtures.py::test_fixture_records_match_expected
 - 16: test_framework_fixtures.py::test_every_allowed_line_has_a_fixture
 - 17-20, F4-F5: test_framework_watch.py (recorded registry responses, no network)
+- 17, 19, 19a-19b, 20 in the product: test_framework_updates.py
 - 21: test_php_parser_range
 
 ## Clarifications
 
+- 2026-12-15: at the user's request the release check also runs in the product (Settings → Framework support: "Update now" and a daily, weekly or monthly schedule, report only); building fixtures stays in `just framework-watch`. One GitHub issue per framework and release, not per package: Symfony's three packages release together. Upgrade-note values exclude plain lowercase words and where-to-read lists (`upgrade_note_packages`, `doc_sources`); a truncated knowledge excerpt is read in full from its cited document.
 - 2026-12-15: Phase 3 built. A fixture is `<framework>/<major>/` with `fixture.json` (schema `framework-fixture-1`: framework, package, exact version, requested line, skeleton source, scenario files, build date, tool versions). The front-end plugins provide no capability records, so rule 15 compares their `analyze()` UI map (routes, components, HTTP calls) as `expected/ui_map.json`. Helpers and the expected-records writer live in `tests/framework_fixtures.py`.
 - 2026-12-15: Phase 2 built: list entries are mappings with a required `value`, an optional `versions` range and any other keys. Rule 12 is checked by a test that fails when a module-level constant in a framework plugin repeats a list (all of a list's values, or a single-value list exactly).
 - 2026-12-15: Surface updated to what Phase 1 built: resolver signature, `knowledge_file`, `supported: null`, front-end file names, check row fields, lockfile size limit, and initial ranges taken from the reference projects.
