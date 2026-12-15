@@ -12,3 +12,91 @@ packages:
     supported: ">=6.0 <7.0"
   - name: symfony/http-kernel
     supported: ">=6.0 <7.0"
+# Lists the plugin reads through PluginKnowledge (spec rule 12). An entry with `versions` applies only
+# inside that range; every entry applies when the installed version is unknown.
+lists:
+  # routes.py: route attributes on controller classes and actions (#[Route], and the older classes).
+  route_attributes:
+    - value: Symfony\Component\Routing\Attribute\Route
+    - value: Symfony\Component\Routing\Annotation\Route
+    - value: Sensio\Bundle\FrameworkExtraBundle\Configuration\Route
+  # routes.py: docblock annotations by short name (@Route), or any name ending in \<value>.
+  route_annotations:
+    - value: Route
+  # routes.py: route configuration files, read in this order before config/routes/*.yaml.
+  route_files:
+    - value: config/routes.yaml
+    - value: config/routes.yml
+  # authorization.py: guard attributes and annotations; `label` is also the annotation short name.
+  guard_attributes:
+    - value: Symfony\Component\Security\Http\Attribute\IsGranted
+      label: IsGranted
+    - value: Symfony\Component\Security\Http\Attribute\Security
+      label: Security
+    - value: Sensio\Bundle\FrameworkExtraBundle\Configuration\IsGranted
+      label: IsGranted
+    - value: Sensio\Bundle\FrameworkExtraBundle\Configuration\Security
+      label: Security
+  # authorization.py: `$this-><value>(role)` calls that deny on their own.
+  guard_calls:
+    - value: denyAccessUnlessGranted
+  # authorization.py: `$this-><value>(role)` checks that guard only next to an access-denied exception.
+  checked_calls:
+    - value: isGranted
+  # authorization.py: calls and exception class suffixes that count as an access-denied exception.
+  access_denied_calls:
+    - value: createAccessDeniedException
+  access_denied_exceptions:
+    - value: AccessDeniedException
+  # authorization.py: roles that allow anonymous access.
+  public_roles:
+    - value: PUBLIC_ACCESS
+    - value: IS_AUTHENTICATED_ANONYMOUSLY
+  # authorization.py: security configuration files, first existing wins.
+  security_files:
+    - value: config/packages/security.yaml
+    - value: config/packages/security.yml
+  # authorization.py: access_control keys that make a rule depend on more than path and method.
+  access_rule_condition_keys:
+    - value: host
+    - value: ips
+    - value: ip
+    - value: port
+    - value: attributes
+    - value: route
+    - value: request_matcher
+    - value: requires_channel
+  # authorization.py: firewall keys that make a firewall depend on more than its pattern.
+  firewall_condition_keys:
+    - value: host
+    - value: request_matcher
+  # config_risks.py: the bundle registry, and bundles that must stay out of production.
+  bundles_file:
+    - value: config/bundles.php
+  profiler_bundles:
+    - value: Symfony\Bundle\WebProfilerBundle\WebProfilerBundle
+  # config_risks.py: security sections that hold password hashers, and algorithms too weak for passwords.
+  password_hasher_sections:
+    - value: password_hashers
+    - value: encoders
+  weak_password_hashers:
+    - value: plaintext
+    - value: md5
+    - value: sha1
+    - value: sha256
+    - value: sha512
+  # config_risks.py: environments whose settings are left out.
+  test_environments:
+    - value: test
+  # doc_sources.py: guides per minor line; `topics` maps a topic word to a guide file.
+  doc_sources:
+    - value: symfony/symfony-docs
+      package: symfony/framework-bundle
+      ref: "{major}.{minor}"
+      topics:
+        - [test, testing.rst]
+        - [assert, testing.rst]
+        - [rout, routing.rst]
+        - [validat, validation.rst]
+        - [fixture, testing.rst]
+        - [controller, controller.rst]

@@ -72,14 +72,17 @@ class SymfonyFrameworkPlugin(FrameworkPlugin):
         facts = context.facts("php")
         if facts is None:
             raise CapabilityUnavailable("PHP facts are unavailable for this revision, so Symfony routes cannot be read.")
+        from agent.plugins.frameworks.symfony.knowledge import lists
+
+        knowledge = lists(context)   # knowledge.yml lists at the installed Symfony version
         if capability == Capability.ROUTE_ANALYSIS:
-            return provide_routes(context, facts)
+            return provide_routes(context, facts, knowledge)
         if capability == Capability.ROUTE_AUTHORIZATION:
-            return [*provide_guards(facts), *provide_access_rules(context)]
+            return [*provide_guards(facts, knowledge), *provide_access_rules(context, knowledge)]
         if capability == Capability.CONFIG_RISKS:
             from agent.plugins.frameworks.symfony.config_risks import provide_config_risks
 
-            return provide_config_risks(context, facts)
+            return provide_config_risks(context, facts, knowledge)
         return []
 
     def detect(self, project: Project) -> DetectionResult:

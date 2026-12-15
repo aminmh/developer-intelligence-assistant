@@ -173,3 +173,44 @@ def test_entries_by_version_rejects_invalid_lists(tmp_path, lists, reason):
     (tmp_path / "knowledge.yml").write_text(VALID + lists)
     with pytest.raises(KnowledgeDataError, match=reason):
         load_plugin_knowledge(tmp_path)
+
+
+# -- rule 12: no plugin holds a list its knowledge.yml defines -------------------------------------------
+
+import ast
+
+from agent.core.knowledge_data import load_plugin_knowledge as _load
+
+PLUGINS = Path(__file__).resolve().parents[1] / "agent" / "plugins" / "frameworks"
+
+
+def _module_constants(path: Path) -> list[tuple[str, set[str]]]:
+    """``(name, string literals)`` of every module-level assignment in a plugin module."""
+    found = []
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+        value = getattr(node, "value", None)
+        if value is None:
+            continue
+        strings = {n.value for n in ast.walk(value) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+        for target in targets:
+            if isinstance(target, ast.Name) and strings:
+                found.append((target.id, strings))
+    return found
+
+
+@pytest.mark.parametrize("framework", ["symfony"])
+def test_no_list_constants_in_plugins(framework):
+    """A module constant repeating a list (all of a list's values, or a single-value list exactly) fails."""
+    folder = PLUGINS / framework
+    knowledge = _load(folder)
+    lists = {name: {str(v) for v in knowledge.values(name) if isinstance(v, str)} for name in knowledge.lists}
+    lists = {name: values for name, values in lists.items() if values}
+    assert lists, f"{framework} knowledge.yml defines no lists"
+    offenders = []
+    for module in sorted(folder.glob("*.py")):
+        for constant, strings in _module_constants(module):
+            for name, values in lists.items():
+                if values == strings or (len(values) > 1 and values <= strings):
+                    offenders.append(f"{module.name}:{constant} repeats list {name}")
+    assert offenders == []
