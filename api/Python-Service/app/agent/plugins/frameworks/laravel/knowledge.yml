@@ -1,0 +1,132 @@
+# Laravel plugin knowledge (schema plugin-knowledge-1).
+# Spec: .archcore/framework-version-up-to-date/framework-version-support.spec.md
+# `supported` is the range the fixtures prove; it changes only through a reviewed commit.
+# Fixture lines: 12 and 13 (tests/fixtures/frameworks/laravel/). Widen only with a passing fixture.
+schema: plugin-knowledge-1
+framework: laravel
+packages:
+  - name: laravel/framework
+    supported: ">=12.0 <14.0"
+    verified: "13.46.0"          # the newest committed fixture (tests/fixtures/frameworks/laravel/13)
+# Lists the plugin reads through PluginKnowledge (spec rule 12). An entry with `versions` applies only
+# inside that range; every entry applies when the installed version is unknown.
+lists:
+  # authorization.py: Laravel's default middleware aliases (value: alias, class: middleware class).
+  middleware_aliases:
+    - {value: auth, class: Illuminate\Auth\Middleware\Authenticate}
+    - {value: auth.basic, class: Illuminate\Auth\Middleware\AuthenticateWithBasicAuth}
+    - {value: auth.session, class: Illuminate\Session\Middleware\AuthenticateSession}
+    - {value: can, class: Illuminate\Auth\Middleware\Authorize}
+    - {value: guest, class: Illuminate\Auth\Middleware\RedirectIfAuthenticated}
+    - {value: password.confirm, class: Illuminate\Auth\Middleware\RequirePassword}
+    - {value: signed, class: Illuminate\Routing\Middleware\ValidateSignature}
+    - {value: verified, class: Illuminate\Auth\Middleware\EnsureEmailIsVerified}
+  # authorization.py: middleware classes (or their ancestors) that protect a route.
+  protecting_middleware:
+    - value: Illuminate\Auth\Middleware\Authenticate
+    - value: Illuminate\Auth\Middleware\AuthenticateWithBasicAuth
+    - value: Illuminate\Auth\Middleware\Authorize
+    - value: Illuminate\Auth\Middleware\RequirePassword
+    - value: Illuminate\Auth\Middleware\EnsureEmailIsVerified
+    - value: Illuminate\Routing\Middleware\ValidateSignature
+    - value: Laravel\Sanctum\Http\Middleware\CheckAbilities
+    - value: Laravel\Sanctum\Http\Middleware\CheckForAnyAbility
+    - value: Spatie\Permission\Middleware\RoleMiddleware
+    - value: Spatie\Permission\Middleware\PermissionMiddleware
+    - value: Spatie\Permission\Middleware\RoleOrPermissionMiddleware
+    - value: Spatie\Permission\Middlewares\RoleMiddleware
+    - value: Spatie\Permission\Middlewares\PermissionMiddleware
+    - value: Spatie\Permission\Middlewares\RoleOrPermissionMiddleware
+  # authorization.py: middleware classes that explicitly allow anonymous access.
+  public_middleware:
+    - value: Illuminate\Auth\Middleware\RedirectIfAuthenticated
+  # authorization.py: middleware groups that exist before the project adds to them.
+  default_middleware_groups:
+    - value: web
+    - value: api
+  # authorization.py, wiring.py, errors.py: the application bootstrap file that configures middleware
+  # and exceptions (Laravel 11 application structure).
+  bootstrap_files:
+    - value: bootstrap/app.php
+  # authorization.py: the HTTP kernel and its middleware properties. Kept for every version: an application
+  # upgraded to Laravel 11 or later may keep app/Http/Kernel.php.
+  kernel_classes:
+    - value: App\Http\Kernel
+  kernel_alias_properties:
+    - value: $middlewareAliases
+    - value: $routeMiddleware
+  kernel_group_properties:
+    - value: $middlewareGroups
+  # authorization.py: what denies a request in a middleware's handle() or an action.
+  denial_statuses:
+    - value: 401
+    - value: 403
+  denial_exceptions:
+    - value: AuthorizationException
+    - value: AuthenticationException
+    - value: AccessDeniedHttpException
+    - value: UnauthorizedHttpException
+  denial_functions:
+    - value: abort
+    - value: abort_if
+    - value: abort_unless
+    - value: response
+  # authorization.py: `$this-><value>()` calls that stop the request by themselves.
+  authorize_methods:
+    - value: authorize
+    - value: authorizeForUser
+  # authorization.py: the Gate facade, its stopping call and its checks (guards only next to a denial).
+  gate_classes:
+    - value: Illuminate\Support\Facades\Gate
+    - value: Gate
+  gate_authorize_methods:
+    - value: authorize
+  gate_check_methods:
+    - value: allows
+    - value: denies
+    - value: check
+    - value: any
+    - value: none
+  # routes_from_facts.py, authorization.py: the routes Route::resource() registers, in order (value: action;
+  # suffix: URI after the resource path, {p} is its parameter; api: Route::apiResource() registers it too).
+  # authorizeResource() covers the same actions.
+  resource_routes:
+    - {value: index, methods: [GET], suffix: "", api: true}
+    - {value: create, methods: [GET], suffix: /create, api: false}
+    - {value: store, methods: [POST], suffix: "", api: true}
+    - {value: show, methods: [GET], suffix: "/{p}", api: true}
+    - {value: edit, methods: [GET], suffix: "/{p}/edit", api: false}
+    - {value: update, methods: [PUT, PATCH], suffix: "/{p}", api: true}
+    - {value: destroy, methods: [DELETE], suffix: "/{p}", api: true}
+  # authorization.py: `new <value>(...)` returned from HasMiddleware::middleware().
+  controller_middleware_classes:
+    - value: Illuminate\Routing\Controllers\Middleware
+  # config_risks.py: files that register service providers (config/app.php through its `providers` key).
+  provider_files:
+    - value: bootstrap/providers.php
+    - value: config/app.php
+  # config_risks.py: dev-only debug tools (value: package, namespace: class prefix, label: display name).
+  debug_tools:
+    - {value: laravel/telescope, namespace: Laravel\Telescope\, label: Laravel Telescope}
+    - {value: barryvdh/laravel-debugbar, namespace: Barryvdh\Debugbar\, label: Laravel Debugbar}
+  # localization.py: translation catalogue roots (resources/lang before Laravel 9, still read when present).
+  translation_roots:
+    - value: lang/
+    - value: resources/lang/
+  # doc_sources.py: guides per major line; `topics` maps a topic word to a guide file.
+  doc_sources:
+    - value: laravel/docs
+      package: laravel/framework
+      ref: "{major}.x"
+      upgrade_path: upgrade.md
+      topics:
+        - [test, http-tests.md]
+        - [assert, http-tests.md]
+        - [rout, routing.md]
+        - [binding, routing.md]
+        - [validat, validation.md]
+        - [request, requests.md]
+        - [respons, responses.md]
+        - [eloquent, eloquent.md]
+        - [seed, seeding.md]
+        - [factor, eloquent-factories.md]

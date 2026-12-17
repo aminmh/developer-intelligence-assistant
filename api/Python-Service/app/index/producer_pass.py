@@ -156,7 +156,8 @@ def run_producers(workdir: str, *, strict: bool = False, registry: Any | None = 
         outputs.append((group, output, chunks))
         result.producers.append({**status, "languages": languages,
                                  "status": "partial" if output.get("coverage") == "partial" or output.get("error")
-                                 else "complete", "chunks": len(chunks)})
+                                 else "complete", "chunks": len(chunks),
+                                 **({"reason": str(output["coverage_reason"])[:300]} if output.get("coverage_reason") else {})})
         for chunk in chunks:
             key = _owner_key(chunk)
             if key is not None:
@@ -200,7 +201,8 @@ def run_producers(workdir: str, *, strict: bool = False, registry: Any | None = 
                                    or _EXT_TO_LANG.get(PurePosixPath(str(item["file"])).suffix.lower()) == language),
                 "status": "failed" if output.get("error") and not kept
                 else "partial" if failed or output.get("coverage") == "partial" else "complete",
-                **({"reason": str(output["error"])[:300]} if output.get("error") else {}),
+                **({"reason": str(output["error"])[:300]} if output.get("error")
+                   else {"reason": str(output["coverage_reason"])[:300]} if output.get("coverage_reason") else {}),
             }
     for language, files in present.items():
         if language not in covered:

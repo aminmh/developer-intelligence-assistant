@@ -16,17 +16,13 @@ from typing import Any
 import yaml
 
 from agent.core.facts import PhpFacts, argument, literal_str, literal_strings, short_name
+from agent.core.knowledge_data import KnowledgeView
 from agent.core.records import RouteRecord
 from agent.core.revision import RevisionContext
+from agent.plugins.frameworks.symfony.knowledge import lists
 
 FRAMEWORK = "symfony"
 ANY_METHOD = "ANY"
-ROUTE_FILES = ("config/routes.yaml", "config/routes.yml")
-_ROUTE_ATTRIBUTES = {
-    "Symfony\\Component\\Routing\\Attribute\\Route",
-    "Symfony\\Component\\Routing\\Annotation\\Route",
-    "Sensio\\Bundle\\FrameworkExtraBundle\\Configuration\\Route",
-}
 
 
 def join(*parts: str) -> str:
@@ -42,15 +38,18 @@ def load_yaml(text: str | None) -> Any:
         return None
 
 
-def route_documents(context: RevisionContext) -> dict[str, Any]:
+def route_documents(context: RevisionContext, knowledge: KnowledgeView | None = None) -> dict[str, Any]:
     """Parsed ``config/routes.yaml`` and ``config/routes/*.yaml`` (top level of that folder)."""
-    names = [*ROUTE_FILES, *sorted(f for f in context.files if f.startswith("config/routes/")
+    knowledge = knowledge or lists(context)
+    names = [*knowledge.values("route_files"), *sorted(f for f in context.files if f.startswith("config/routes/")
                                    and f.endswith((".yaml", ".yml")) and f.count("/") == 2)]
     return {name: load_yaml(context.read_text(name, 512_000)) for name in names if context.exists(name)}
 
 
-def _route_config(documents: dict[str, Any]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """``(attribute resources, explicit routes)``."""
+def _route_config(documents: dict[str, Any], aliases: dict[str, str] | None = None
+                  ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """``(attribute resources, explicit routes)``; ``aliases`` maps a loader resource to its controller folder."""
+    aliases = aliases or {}
     resources, routes = [], []
     for relative, data in documents.items():
         if not isinstance(data, dict):
@@ -63,7 +62,9 @@ def _route_config(documents: dict[str, Any]) -> tuple[list[dict[str, Any]], list
                 resource = entry["resource"]
                 path = resource.get("path") if isinstance(resource, dict) else resource
                 prefix = _prefix(entry.get("prefix"))
-                if isinstance(path, str) and not path.startswith("@") and "*" not in path:
+                if isinstance(path, str) and path in aliases:
+                    resources.append({"path": posixpath.normpath(aliases[path]), "prefix": prefix})
+                elif isinstance(path, str) and not path.startswith("@") and "*" not in path:
                     resources.append({"path": posixpath.normpath(posixpath.join(directory, path)), "prefix": prefix})
                 continue
             if isinstance(entry.get("path"), str):
@@ -181,28 +182,32 @@ def _route_annotations(items: list[dict[str, Any]], facts: PhpFacts) -> list[dic
     return found
 
 
-def _route_markers(node: dict[str, Any]) -> list[dict[str, Any]]:
-    marks = [{"kind": "attribute", **a} for a in node.get("attributes") or [] if a.get("name") in _ROUTE_ATTRIBUTES]
+def _route_markers(node: dict[str, Any], knowledge: KnowledgeView) -> list[dict[str, Any]]:
+    attributes = set(knowledge.values("route_attributes"))
+    annotations = knowledge.values("route_annotations")
+    marks = [{"kind": "attribute", **a} for a in node.get("attributes") or [] if a.get("name") in attributes]
     marks += [{"kind": "annotation", **a} for a in node.get("annotations") or []
-              if a.get("name") in ("Route",) or str(a.get("name", "")).endswith("\\Route")]
+              if a.get("name") in annotations or str(a.get("name", "")).endswith(tuple(f"\\{n}" for n in annotations))]
     return marks
 
 
-def provide_routes(context: RevisionContext, facts: PhpFacts) -> list[RouteRecord]:
-    resources, yaml_routes = _route_config(route_documents(context))
+def provide_routes(context: RevisionContext, facts: PhpFacts, knowledge: KnowledgeView | None = None) -> list[RouteRecord]:
+    knowledge = knowledge or lists(context)
+    resources, yaml_routes = _route_config(route_documents(context, knowledge),
+                                           knowledge.mapping("route_resource_aliases", "path"))
     records: dict[tuple, RouteRecord] = {}
     for cls, file in facts.classes():
         path = str(file.get("path", ""))
         if cls.get("kind") != "class" or not path.startswith("src/"):
             continue
-        class_routes = _route_annotations(_route_markers(cls), facts)
+        class_routes = _route_annotations(_route_markers(cls, knowledge), facts)
         prefix = class_routes[0]["path"] if class_routes else ""
         class_methods = class_routes[0]["methods"] if class_routes else ()
         group = _resource_for(path, resources)
         if resources and group is None:
             continue  # no route resource loads this file, so Symfony never registers its routes
         for method in cls.get("methods") or []:
-            for route in _route_annotations(_route_markers(method), facts):
+            for route in _route_annotations(_route_markers(method, knowledge), facts):
                 methods = route["methods"] or class_methods or (ANY_METHOD,)
                 record = RouteRecord(framework=FRAMEWORK, methods=tuple(methods),
                                      path=join(group["prefix"] if group else "", prefix, route["path"]),

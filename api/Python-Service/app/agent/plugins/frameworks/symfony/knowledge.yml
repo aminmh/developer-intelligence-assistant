@@ -1,0 +1,127 @@
+# Symfony plugin knowledge (schema plugin-knowledge-1).
+# Spec: .archcore/framework-version-up-to-date/framework-version-support.spec.md
+# The framework's own packages, first listed first for version resolution; a related package such
+# as doctrine/orm never stands in for Symfony.
+# Fixture lines: 6 (6.4), 7 (7.4) and 8 (tests/fixtures/frameworks/symfony/). Widen only with a passing fixture.
+schema: plugin-knowledge-1
+framework: symfony
+packages:
+  - name: symfony/framework-bundle
+    supported: ">=6.0 <9.0"
+    verified: "8.2.1"            # the newest committed fixture (tests/fixtures/frameworks/symfony/8)
+  - name: symfony/symfony
+    supported: ">=6.0 <9.0"
+  - name: symfony/http-kernel
+    supported: ">=6.0 <9.0"
+# Lists the plugin reads through PluginKnowledge (spec rule 12). An entry with `versions` applies only
+# inside that range; every entry applies when the installed version is unknown.
+lists:
+  # routes.py: route attributes on controller classes and actions (#[Route], and the older classes).
+  # Annotation\Route is gone from symfony/routing 8.0; sensio/framework-extra-bundle's last release
+  # (v6.2.10) requires Symfony ^4.4|^5.0|^6.0, so its classes apply only below 7.0.
+  route_attributes:
+    - value: Symfony\Component\Routing\Attribute\Route
+    - value: Symfony\Component\Routing\Annotation\Route
+      versions: "<8.0"
+    - value: Sensio\Bundle\FrameworkExtraBundle\Configuration\Route
+      versions: "<7.0"
+  # routes.py: docblock annotations by short name (@Route), or any name ending in \<value>.
+  route_annotations:
+    - value: Route
+  # routes.py: route resources that name a loader instead of a path; `path` (from the application root)
+  # is where its controllers live. routing.controllers (Routing's AttributeServicesLoader, 7.4+, written
+  # by the 7.4 recipe) loads the attribute routes of every controller service, which the default
+  # services.yaml registers from src/.
+  route_resource_aliases:
+    - value: routing.controllers
+      path: src
+      versions: ">=7.4"
+  # routes.py: route configuration files, read in this order before config/routes/*.yaml.
+  route_files:
+    - value: config/routes.yaml
+    - value: config/routes.yml
+  # authorization.py: guard attributes and annotations; `label` is also the annotation short name.
+  # Symfony's own #[IsGranted] (6.2+); the Sensio attributes apply only below 7.0 (see route_attributes).
+  # @IsGranted / @Security docblock annotations are matched by these labels.
+  guard_attributes:
+    - value: Symfony\Component\Security\Http\Attribute\IsGranted
+      label: IsGranted
+    - value: Sensio\Bundle\FrameworkExtraBundle\Configuration\IsGranted
+      label: IsGranted
+      versions: "<7.0"
+    - value: Sensio\Bundle\FrameworkExtraBundle\Configuration\Security
+      label: Security
+      versions: "<7.0"
+  # authorization.py: `$this-><value>(role)` calls that deny on their own.
+  guard_calls:
+    - value: denyAccessUnlessGranted
+  # authorization.py: `$this-><value>(role)` checks that guard only next to an access-denied exception.
+  checked_calls:
+    - value: isGranted
+  # authorization.py: calls and exception class suffixes that count as an access-denied exception.
+  access_denied_calls:
+    - value: createAccessDeniedException
+  access_denied_exceptions:
+    - value: AccessDeniedException
+  # authorization.py: roles that allow anonymous access.
+  # IS_AUTHENTICATED_ANONYMOUSLY is gone from AuthenticatedVoter in 6.0: from then on no voter grants it.
+  public_roles:
+    - value: PUBLIC_ACCESS
+    - value: IS_AUTHENTICATED_ANONYMOUSLY
+      versions: "<6.0"
+  # authorization.py: security configuration files, first existing wins.
+  security_files:
+    - value: config/packages/security.yaml
+    - value: config/packages/security.yml
+  # authorization.py: access_control keys that make a rule depend on more than path and method.
+  access_rule_condition_keys:
+    - value: host
+    - value: ips
+    - value: ip
+    - value: port
+    - value: attributes
+    - value: route
+    - value: request_matcher
+    - value: requires_channel
+  # authorization.py: firewall keys that make a firewall depend on more than its pattern.
+  firewall_condition_keys:
+    - value: host
+    - value: request_matcher
+  # config_risks.py: the bundle registry, and bundles that must stay out of production.
+  bundles_file:
+    - value: config/bundles.php
+  profiler_bundles:
+    - value: Symfony\Bundle\WebProfilerBundle\WebProfilerBundle
+  # config_risks.py: security sections that hold password hashers, and algorithms too weak for passwords.
+  password_hasher_sections:
+    - value: password_hashers
+    - value: encoders          # removed from the security bundle's configuration in 6.0
+      versions: "<6.0"
+  weak_password_hashers:
+    - value: plaintext
+    - value: md5
+    - value: sha1
+    - value: sha256
+    - value: sha512
+  # config_risks.py: environments whose settings are left out.
+  test_environments:
+    - value: test
+  # tests/framework_watch.py: packages whose changelogs and upgrade notes the release watch reads.
+  upgrade_note_packages:
+    - value: symfony/framework-bundle
+    - value: symfony/routing
+    - value: symfony/security-bundle
+    - value: symfony/security-http
+    - value: symfony/translation
+  # doc_sources.py: guides per minor line; `topics` maps a topic word to a guide file.
+  doc_sources:
+    - value: symfony/symfony-docs
+      package: symfony/framework-bundle
+      ref: "{major}.{minor}"
+      topics:
+        - [test, testing.rst]
+        - [assert, testing.rst]
+        - [rout, routing.rst]
+        - [validat, validation.rst]
+        - [fixture, testing.rst]
+        - [controller, controller.rst]

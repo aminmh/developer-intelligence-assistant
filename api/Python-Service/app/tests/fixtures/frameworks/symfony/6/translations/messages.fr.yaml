@@ -1,0 +1,3 @@
+# Placeholder mismatch (%id% is missing) and a missing key (order.deleted).
+order:
+    created: 'La commande a été créée.'

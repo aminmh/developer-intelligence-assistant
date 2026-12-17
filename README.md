@@ -19,6 +19,7 @@ https://github.com/user-attachments/assets/32b5506e-93f9-42e9-baa6-1e068a45313d
 - [Front-End Assistant](#front-end-assistant)
 - [Coding agents (MCP)](#coding-agents-mcp)
 - [Code Quality and analyzers](#code-quality-assessment)
+- [Framework version support](#framework-version-support)
 - [Release gate](#release-gate)
 - [Check-ins, improvement plan and roadmap](#check-ins-improvement-plan-and-roadmap)
 - [Runtime telemetry and PHP packages](#runtime-telemetry)
@@ -276,6 +277,23 @@ See the [Code Quality guide](docs/code-quality-overview.md) for setup, results, 
 - **Request-to-sink call paths from parser facts:** security call paths start at request input (`$_GET`, `php://input`, Laravel `Request` readers and `request()`, Symfony request bags) and end at raw SQL, command execution, `eval` or `unserialize`. For TypeScript, JavaScript and Vue, paths start at browser input (`location.search` and `hash`, `document.cookie`, `document.referrer`, `window.name`, message data) and end at `eval`, `new Function`, `innerHTML`/`outerHTML` writes, `document.write` or Node's `child_process`. For Go, paths start at `net/http` request input (`FormValue`, `Body`, `URL`, `Header`, cookies) and end at `database/sql` queries, `os/exec` commands or `html/template` conversions that skip escaping; Go web frameworks (Gin, Echo, Chi) are not modelled yet. Each start and end is matched on the producers' call facts (with parameter, property and receiver types), never by searching source text. A language with call edges but no model for a flow is reported unavailable for it. Laravel routes, models, migrations, service wiring, jobs and events, exceptions and configuration are also read from the PHP CLI's facts (schema `php-facts-4`).
 - **Tooling read from language plugins:** process and documentation evidence recognize each language's build tools, script runners (`composer`, `npm`, `yarn`, `pnpm`, `bun`), test runners, linters, version files and base images through data the PHP, TypeScript, Python, Go and Ruby plugins publish. A `vendor/bin/<tool>` call is checked against the tools `composer.lock` installs, and `composer <script>` or `npm run <script>` in the docs against the scripts the manifest defines. Adding a language's tooling needs no change to the checks.
 - **No keyword scanning of source:** files with many branches are found from the parsers' cyclomatic complexity, review excerpts for each category start at the code the parsers rank highest for it (most modelled security calls, highest complexity, deepest nesting, most thrown exceptions, largest class), and locale-blind number formatting (`number_format`, `toFixed`) comes from call facts. Code inside templates (Blade, Twig) is not read for this.
+
+### Framework version support
+
+Code Quality, regression checks and the knowledge layer read Laravel, Symfony, Vue, React and Angular projects through framework plugins. Each plugin states the versions it is verified against, and tests prove them on each framework's official skeleton.
+
+| Framework | Verified range | Newest verified release |
+|---|---|---|
+| Laravel (`laravel/framework`) | 12.x, 13.x | 13.46.0 |
+| Symfony (`symfony/framework-bundle`) | 6.x, 7.x, 8.x | 8.2.1 |
+| Vue | 3.x | 3.5.47 |
+| Angular | 15.x | 15.2.10 |
+| React | none yet | none |
+
+- **The installed version comes from the lockfile** (`composer.lock`, `package-lock.json`, `pnpm-lock.yaml`, `yarn.lock`), else from the lowest version the manifest allows. Reports show it under coverage.
+- **Outside the verified range, nothing is hidden:** the plugin's findings are kept, the coverage reads *partial*, and its errors are shown as warnings with the reason.
+- **New releases:** **Settings → Framework support** shows each framework's newest release against what is verified, with the upgrade notes that mention what the plugins rely on. A global administrator presses **Update now** or schedules the check daily, weekly or monthly. It is off by default; when it runs it contacts Packagist, npm and GitHub, and it never changes what is verified.
+- **For maintainers:** framework names, file locations and other lists live in each plugin's `knowledge.yml`. `just framework-fixtures <framework> <version>` builds a fixture from the official skeleton, `just framework-fixtures-expected <framework>` writes its expected records, and `just framework-watch` builds and compares every new release and writes a report (`--open-issues` opens GitHub issues). Widening a range takes a passing fixture and a reviewed commit; the PHP parser's supported PHP versions are declared the same way.
 
 ### Release gate
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Activity, Check, Database, KeyRound, Layers3, MessageSquareText, Palette, Save, Wrench } from 'lucide-vue-next';
+import { Activity, Boxes, Check, Database, KeyRound, Layers3, MessageSquareText, Palette, Save, Wrench } from 'lucide-vue-next';
 import type { AppearancePreferences, RAGConfig } from '../types';
 import { useUrlTab } from '../composables/useUrlTab';
 import AppearanceCard from './config/AppearanceCard.vue';
@@ -15,14 +15,15 @@ import RuntimeTelemetryCard from './config/RuntimeTelemetryCard.vue';
 import IdeTokensCard from './config/IdeTokensCard.vue';
 import BugReportingCard from './config/BugReportingCard.vue';
 import ChatPromptCard from './config/ChatPromptCard.vue';
+import FrameworkUpdatesCard from './config/FrameworkUpdatesCard.vue';
 
 const props = defineProps<{
   config: RAGConfig;
   appearance: AppearancePreferences;
 }>();
 
-type ConfigSection = 'appearance' | 'models' | 'prompt' | 'retrieval' | 'tools' | 'runtime' | 'ide' | 'reporting';
-const activeSection = useUrlTab<ConfigSection>({ values: ['appearance', 'models', 'prompt', 'retrieval', 'tools', 'runtime', 'ide', 'reporting'], fallback: 'appearance' });
+type ConfigSection = 'appearance' | 'models' | 'prompt' | 'retrieval' | 'tools' | 'runtime' | 'ide' | 'reporting' | 'frameworks';
+const activeSection = useUrlTab<ConfigSection>({ values: ['appearance', 'models', 'prompt', 'retrieval', 'tools', 'runtime', 'ide', 'reporting', 'frameworks'], fallback: 'appearance' });
 
 const emit = defineEmits<{
   (e: 'saveConfig'): void;
@@ -38,6 +39,7 @@ const sections: Array<{ value: ConfigSection; label: string; description: string
   { value: 'runtime', label: 'Runtime telemetry', description: 'ClickHouse and collectors', summary: '', icon: Activity },
   { value: 'ide', label: 'IDE extension', description: 'Tokens for API change alerts', summary: '', icon: KeyRound },
   { value: 'reporting', label: 'Automatic bug reporting', description: 'Report product failures to GitHub', summary: '', icon: Activity },
+  { value: 'frameworks', label: 'Framework support', description: 'New Laravel, Symfony and front-end releases', summary: 'Which framework versions the analysis is verified against, and new releases it has not verified yet.', icon: Boxes },
 ];
 
 const current = computed(() => sections.find((section) => section.value === activeSection.value) ?? sections[0]);
@@ -112,6 +114,7 @@ const updateAppearance = <K extends keyof AppearancePreferences>(
           <div v-else-if="activeSection === 'runtime'" class="st-legacy" data-own-head><RuntimeTelemetryCard /></div>
           <div v-else-if="activeSection === 'ide'" class="st-legacy" data-own-head><IdeTokensCard /></div>
           <BugReportingCard v-else-if="activeSection === 'reporting'" />
+          <FrameworkUpdatesCard v-else-if="activeSection === 'frameworks'" />
 
           <div v-if="needsSave" class="st-savebar">
             <Save class="st-savebar-icon" />

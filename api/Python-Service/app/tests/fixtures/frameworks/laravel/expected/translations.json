@@ -1,0 +1,30 @@
+[
+ {
+  "domain": "orders",
+  "file": "lang/en/orders.php",
+  "framework": "laravel",
+  "locale": "en",
+  "messages": [
+   [
+    "created",
+    "Order :id was created."
+   ],
+   [
+    "deleted",
+    "The order was deleted."
+   ]
+  ]
+ },
+ {
+  "domain": "orders",
+  "file": "lang/fr/orders.php",
+  "framework": "laravel",
+  "locale": "fr",
+  "messages": [
+   [
+    "created",
+    "La commande a été créée."
+   ]
+  ]
+ }
+]

@@ -12,16 +12,25 @@ import json
 import re
 from typing import Any
 
+from functools import lru_cache
+
 from agent.core.facts import literal_items, literal_str
+from agent.core.knowledge_data import KnowledgeView
 from agent.core.records import TemplateRecord, TranslationRecord
 from agent.core.revision import RevisionContext
+from agent.plugins.frameworks.laravel.knowledge import lists
 
 FRAMEWORK = "laravel"
-_ROOTS = ("lang/", "resources/lang/")
 _LOCALE = r"[A-Za-z]{2,3}(?:[_-][A-Za-z0-9]{2,8})*"
-_JSON = re.compile(rf"^(?:resources/)?lang/(?P<locale>{_LOCALE})\.json$")
-_PHP = re.compile(rf"^(?:resources/)?lang/(?P<locale>{_LOCALE})/(?P<domain>[^/]+)\.php$")
 MAX_MESSAGES = 5_000
+
+
+@lru_cache(maxsize=8)
+def _catalogue_patterns(roots: tuple[str, ...]) -> tuple[re.Pattern, re.Pattern]:
+    """``(json, php)`` catalogue path patterns under the translation roots knowledge.yml lists."""
+    under = "|".join(re.escape(root) for root in roots)
+    return (re.compile(rf"^(?:{under})(?P<locale>{_LOCALE})\.json$"),
+            re.compile(rf"^(?:{under})(?P<locale>{_LOCALE})/(?P<domain>[^/]+)\.php$"))
 
 
 def _flatten_literal(value: Any, prefix: str = "") -> list[tuple[str, str]]:
@@ -41,19 +50,22 @@ def _flatten_json(value: Any) -> list[tuple[str, str]]:
     return [(str(k), str(v)) for k, v in value.items() if isinstance(v, (str, int, float))] if isinstance(value, dict) else []
 
 
-def provide_translations(context: RevisionContext, facts: Any | None) -> list[TranslationRecord]:
+def provide_translations(context: RevisionContext, facts: Any | None,
+                         knowledge: KnowledgeView | None = None) -> list[TranslationRecord]:
+    roots = tuple((knowledge or lists(context)).values("translation_roots"))
+    json_catalogue, php_catalogue = _catalogue_patterns(roots)
     records = []
     for path in sorted(context.files):
-        if not path.startswith(_ROOTS):
+        if not path.startswith(roots):
             continue
-        if match := _JSON.match(path):
+        if match := json_catalogue.match(path):
             try:
                 messages = _flatten_json(json.loads(context.read_text(path, 2_000_000) or "{}"))
             except ValueError:
                 messages = []
             records.append(TranslationRecord(framework=FRAMEWORK, domain="json", locale=match["locale"].replace("-", "_"),
                                              file=path, messages=tuple(messages[:MAX_MESSAGES])))
-        elif (match := _PHP.match(path)) and facts is not None:
+        elif (match := php_catalogue.match(path)) and facts is not None:
             returned = (facts.file(path) or {}).get("returns")
             records.append(TranslationRecord(framework=FRAMEWORK, domain=match["domain"], locale=match["locale"].replace("-", "_"),
                                              file=path, messages=tuple(_flatten_literal(returned)[:MAX_MESSAGES])))

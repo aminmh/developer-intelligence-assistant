@@ -29,78 +29,85 @@ binding, and middleware returned as plain strings from ``HasMiddleware::middlewa
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any, Iterable
 
 from agent.core.facts import PhpFacts, argument, literal_items, literal_str, literal_strings
+from agent.core.knowledge_data import KnowledgeView
 from agent.core.records import GuardRecord, RouteRecord
+from agent.plugins.frameworks.laravel.knowledge import lists
 from agent.plugins.frameworks.laravel.routes_from_facts import FRAMEWORK
 
-DEFAULT_ALIASES = {
-    "auth": "Illuminate\\Auth\\Middleware\\Authenticate",
-    "auth.basic": "Illuminate\\Auth\\Middleware\\AuthenticateWithBasicAuth",
-    "auth.session": "Illuminate\\Session\\Middleware\\AuthenticateSession",
-    "can": "Illuminate\\Auth\\Middleware\\Authorize",
-    "guest": "Illuminate\\Auth\\Middleware\\RedirectIfAuthenticated",
-    "password.confirm": "Illuminate\\Auth\\Middleware\\RequirePassword",
-    "signed": "Illuminate\\Routing\\Middleware\\ValidateSignature",
-    "verified": "Illuminate\\Auth\\Middleware\\EnsureEmailIsVerified",
-}
-PROTECTING_CLASSES = frozenset({
-    "Illuminate\\Auth\\Middleware\\Authenticate",
-    "Illuminate\\Auth\\Middleware\\AuthenticateWithBasicAuth",
-    "Illuminate\\Auth\\Middleware\\Authorize",
-    "Illuminate\\Auth\\Middleware\\RequirePassword",
-    "Illuminate\\Auth\\Middleware\\EnsureEmailIsVerified",
-    "Illuminate\\Routing\\Middleware\\ValidateSignature",
-    "Laravel\\Sanctum\\Http\\Middleware\\CheckAbilities",
-    "Laravel\\Sanctum\\Http\\Middleware\\CheckForAnyAbility",
-    "Spatie\\Permission\\Middleware\\RoleMiddleware",
-    "Spatie\\Permission\\Middleware\\PermissionMiddleware",
-    "Spatie\\Permission\\Middleware\\RoleOrPermissionMiddleware",
-    "Spatie\\Permission\\Middlewares\\RoleMiddleware",
-    "Spatie\\Permission\\Middlewares\\PermissionMiddleware",
-    "Spatie\\Permission\\Middlewares\\RoleOrPermissionMiddleware",
-})
-PUBLIC_CLASSES = frozenset({"Illuminate\\Auth\\Middleware\\RedirectIfAuthenticated"})
-_DENIAL_STATUSES = {401, 403}
-_DENIAL_EXCEPTIONS = ("AuthorizationException", "AuthenticationException", "AccessDeniedHttpException",
-                      "UnauthorizedHttpException")
-_GATE = {"Illuminate\\Support\\Facades\\Gate", "Gate"}
-_RESOURCE_ACTIONS = ("index", "create", "store", "show", "edit", "update", "destroy")
-_CONTROLLER_MIDDLEWARE = "Illuminate\\Routing\\Controllers\\Middleware"
+@dataclass(frozen=True)
+class _Names:
+    """The knowledge.yml lists this module reads, at the revision's installed Laravel version."""
+
+    aliases: dict[str, str]
+    protecting: frozenset[str]
+    public: frozenset[str]
+    groups: tuple[str, ...]
+    bootstrap_files: tuple[str, ...]
+    kernel_classes: tuple[str, ...]
+    kernel_alias_properties: tuple[str, ...]
+    kernel_group_properties: tuple[str, ...]
+    denial_statuses: frozenset[int]
+    denial_exceptions: tuple[str, ...]
+    denial_functions: tuple[str, ...]
+    authorize_methods: tuple[str, ...]
+    gate_classes: frozenset[str]
+    gate_authorize_methods: tuple[str, ...]
+    gate_check_methods: tuple[str, ...]
+    resource_actions: tuple[str, ...]
+    controller_middleware: frozenset[str]
+
+    @classmethod
+    def of(cls, knowledge: KnowledgeView) -> "_Names":
+        values = knowledge.values
+        return cls(
+            aliases=knowledge.mapping("middleware_aliases", "class"), protecting=frozenset(values("protecting_middleware")),
+            public=frozenset(values("public_middleware")), groups=values("default_middleware_groups"),
+            bootstrap_files=values("bootstrap_files"), kernel_classes=values("kernel_classes"),
+            kernel_alias_properties=values("kernel_alias_properties"),
+            kernel_group_properties=values("kernel_group_properties"),
+            denial_statuses=frozenset(int(v) for v in values("denial_statuses")),
+            denial_exceptions=values("denial_exceptions"), denial_functions=values("denial_functions"),
+            authorize_methods=values("authorize_methods"), gate_classes=frozenset(values("gate_classes")),
+            gate_authorize_methods=values("gate_authorize_methods"), gate_check_methods=values("gate_check_methods"),
+            resource_actions=values("resource_routes"),
+            controller_middleware=frozenset(values("controller_middleware_classes")))
 
 
 def _steps(call: dict[str, Any]) -> list[dict[str, Any]]:
     return [{"name": call.get("name"), "args": call.get("args") or []}, *(call.get("chain") or [])]
 
 
-def _status(value: Any) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool) and value in _DENIAL_STATUSES
+def _status(value: Any, names: _Names) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value in names.denial_statuses
 
 
-def _denies(call: dict[str, Any]) -> bool:
+def _denies(call: dict[str, Any], names: _Names) -> bool:
     """``abort(403)``, ``abort_if(..., 401)``, ``response()->json(..., 403)`` or ``new AuthorizationException``."""
     if call.get("kind") == "new":
-        return str(call.get("class") or "").endswith(_DENIAL_EXCEPTIONS)
+        return str(call.get("class") or "").endswith(names.denial_exceptions)
     name = call.get("name")
-    if call.get("kind") == "function" and name in ("abort", "abort_if", "abort_unless", "response"):
-        return any(_status(arg.get("value")) for step in _steps(call) for arg in step["args"])
+    if call.get("kind") == "function" and name in names.denial_functions:
+        return any(_status(arg.get("value"), names) for step in _steps(call) for arg in step["args"])
     return False
 
 
-def _authorizes(call: dict[str, Any]) -> str | None:
+def _authorizes(call: dict[str, Any], names: _Names) -> str | None:
     """The requirement of an authorization call that stops the request by itself, else None."""
     name = call.get("name") or ""
     first = literal_str(argument(call.get("args") or [], 0)) or ""
-    if call.get("kind") == "method" and call.get("receiver") == "this" and name in ("authorize", "authorizeForUser"):
+    if call.get("kind") == "method" and call.get("receiver") == "this" and name in names.authorize_methods:
         return f"authorize('{first}')" if first else "authorize()"
-    if call.get("kind") == "static" and call.get("class") in _GATE and name == "authorize":
+    if call.get("kind") == "static" and call.get("class") in names.gate_classes and name in names.gate_authorize_methods:
         return f"Gate::authorize('{first}')" if first else "Gate::authorize()"
     return None
 
 
-def _gate_check(call: dict[str, Any]) -> str | None:
-    if call.get("kind") == "static" and call.get("class") in _GATE and call.get("name") in ("allows", "denies", "check", "any", "none"):
+def _gate_check(call: dict[str, Any], names: _Names) -> str | None:
+    if call.get("kind") == "static" and call.get("class") in names.gate_classes and call.get("name") in names.gate_check_methods:
         return f"Gate::{call['name']}('{literal_str(argument(call.get('args') or [], 0)) or ''}')"
     return None
 
@@ -108,16 +115,21 @@ def _gate_check(call: dict[str, Any]) -> str | None:
 class MiddlewareResolver:
     """Resolve middleware names to classes and decide whether each protects a route."""
 
-    def __init__(self, facts: PhpFacts) -> None:
+    def __init__(self, facts: PhpFacts, names: _Names | None = None) -> None:
         self.facts = facts
-        self.aliases = dict(DEFAULT_ALIASES)
-        self.groups: dict[str, list[str]] = {"web": [], "api": []}
+        self.names = names or _Names.of(lists())
+        self.aliases = dict(self.names.aliases)
+        self.groups: dict[str, list[str]] = {group: [] for group in self.names.groups}
         self._read_bootstrap()
         self._read_kernel()
         self._verdicts: dict[str, bool | None] = {}
 
     def _read_bootstrap(self) -> None:
-        for call, _file in self.facts.calls("bootstrap/app.php"):
+        for path in self.names.bootstrap_files:
+            self._read_bootstrap_file(path)
+
+    def _read_bootstrap_file(self, path: str) -> None:
+        for call, _file in self.facts.calls(path):
             if call.get("kind") != "method" or call.get("receiver") != "var:middleware":
                 continue
             args, name = call.get("args") or [], call.get("name")
@@ -126,7 +138,7 @@ class MiddlewareResolver:
                     alias, target = literal_str(key), literal_str(value, self.facts)
                     if alias and target:
                         self.aliases[alias] = target.lstrip("\\")
-            elif name in ("web", "api"):
+            elif name in self.names.groups:
                 for key in ("append", "prepend"):
                     self.groups[name] += [m.lstrip("\\") for m in literal_strings(argument(args, 99, key), self.facts)]
             elif name in ("group", "appendToGroup", "prependToGroup"):
@@ -136,14 +148,18 @@ class MiddlewareResolver:
                         m.lstrip("\\") for m in literal_strings(argument(args, 1, "middleware"), self.facts))
 
     def _read_kernel(self) -> None:
-        kernel = self.facts.class_("App\\Http\\Kernel")
+        for kernel_class in self.names.kernel_classes:
+            self._read_kernel_class(kernel_class)
+
+    def _read_kernel_class(self, kernel_class: str) -> None:
+        kernel = self.facts.class_(kernel_class)
         for prop in (kernel or {}).get("properties") or []:
-            if prop.get("name") in ("$middlewareAliases", "$routeMiddleware"):
+            if prop.get("name") in self.names.kernel_alias_properties:
                 for key, value in literal_items(prop.get("default")):
                     alias, target = literal_str(key), literal_str(value, self.facts)
                     if alias and target:
                         self.aliases.setdefault(alias, target.lstrip("\\"))
-            elif prop.get("name") == "$middlewareGroups":
+            elif prop.get("name") in self.names.kernel_group_properties:
                 for key, value in literal_items(prop.get("default")):
                     if literal_str(key):
                         self.groups[literal_str(key)] = [m.lstrip("\\") for m in literal_strings(value, self.facts)]
@@ -163,13 +179,14 @@ class MiddlewareResolver:
 
     def _class_verdict(self, cls: str) -> bool | None:
         lineage = {cls, *self.facts.ancestors(cls)}
-        if lineage & PUBLIC_CLASSES:
+        if lineage & self.names.public:
             return False
-        if lineage & PROTECTING_CLASSES:
+        if lineage & self.names.protecting:
             return True
+        names = self.names
         for owner in lineage:
             for call, _file in self._calls_in(f"{owner}::handle"):
-                if _denies(call) or _authorizes(call) or _gate_check(call):
+                if _denies(call, names) or _authorizes(call, names) or _gate_check(call, names):
                     return True
         return None
 
@@ -195,6 +212,7 @@ def _route_guards(routes: list[RouteRecord], resolver: MiddlewareResolver) -> li
 
 
 def _controller_guards(facts: PhpFacts, resolver: MiddlewareResolver) -> list[GuardRecord]:
+    names = resolver.names
     guards: list[GuardRecord] = []
     by_scope: dict[str, list[dict[str, Any]]] = {}
     paths: dict[str, str] = {}
@@ -216,7 +234,7 @@ def _controller_guards(facts: PhpFacts, resolver: MiddlewareResolver) -> list[Gu
 
     for scope, calls in sorted(by_scope.items()):
         owner, _, method = scope.partition("::")
-        denial = any(_denies(call) for call in calls)
+        denial = any(_denies(call, names) for call in calls)
         for call in calls:
             line = int(call.get("line") or 1)
             steps = _steps(call)
@@ -228,35 +246,35 @@ def _controller_guards(facts: PhpFacts, resolver: MiddlewareResolver) -> list[Gu
                         verdict = resolver.verdict(middleware)
                         if verdict is None:
                             continue
-                        names = limits.get("only")
+                        selected = limits.get("only")
                         if "except" in limits:
-                            names = [a for a in actions(owner) if a not in limits["except"]]
-                        add(owner, names, "middleware", middleware, verdict is False, scope, line)
+                            selected = [a for a in actions(owner) if a not in limits["except"]]
+                        add(owner, selected, "middleware", middleware, verdict is False, scope, line)
                     continue
                 if call.get("name") == "authorizeResource":
                     model = literal_str(argument(call.get("args") or [], 0), facts) or ""
-                    names = [a for a in actions(owner) if a in _RESOURCE_ACTIONS]
-                    add(owner, names, "call", f"authorizeResource({model.rsplit(chr(92), 1)[-1]})", False, scope, line)
+                    covered = [a for a in actions(owner) if a in names.resource_actions]
+                    add(owner, covered, "call", f"authorizeResource({model.rsplit(chr(92), 1)[-1]})", False, scope, line)
                     continue
-            if method == "middleware" and call.get("kind") == "new" and call.get("class") == _CONTROLLER_MIDDLEWARE:
+            if method == "middleware" and call.get("kind") == "new" and call.get("class") in names.controller_middleware:
                 args = call.get("args") or []
                 only = literal_strings(argument(args, 1, "only"), facts) or None
                 excluded = literal_strings(argument(args, 2, "except"), facts)
-                names = [a for a in actions(owner) if a not in excluded] if excluded else only
+                selected = [a for a in actions(owner) if a not in excluded] if excluded else only
                 for middleware in literal_strings(argument(args, 0, "middleware"), facts):
                     verdict = resolver.verdict(middleware)
                     if verdict is not None:
-                        add(owner, names, "middleware", middleware, verdict is False, scope, line)
+                        add(owner, selected, "middleware", middleware, verdict is False, scope, line)
                 continue
-            requirement = _authorizes(call) or (_gate_check(call) if denial else None)
-            if requirement is None and _denies(call) and call.get("kind") == "function" and call.get("name") != "response":
-                status = next((a.get("value") for a in call.get("args") or [] if _status(a.get("value"))), "")
+            requirement = _authorizes(call, names) or (_gate_check(call, names) if denial else None)
+            if requirement is None and _denies(call, names) and call.get("kind") == "function" and call.get("name") != "response":
+                status = next((a.get("value") for a in call.get("args") or [] if _status(a.get("value"), names)), "")
                 requirement = f"{call['name']}({status})"
             if requirement:
                 add(owner, [method], "call", requirement, False, scope, line)
     return guards
 
 
-def provide_guards(facts: PhpFacts, routes: list[RouteRecord]) -> list[GuardRecord]:
-    resolver = MiddlewareResolver(facts)
+def provide_guards(facts: PhpFacts, routes: list[RouteRecord], knowledge: KnowledgeView | None = None) -> list[GuardRecord]:
+    resolver = MiddlewareResolver(facts, _Names.of(knowledge or lists()))
     return [*_route_guards(routes, resolver), *_controller_guards(facts, resolver)]

@@ -1,0 +1,3024 @@
+[
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "createNativeQuery"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "createQuery"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "executeQuery"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "executeStatement"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": "CWE-89",
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "executeUpdate"
+     ]
+    ]
+   ]
+  ],
+  "role": "sink"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "all"
+     ],
+     [
+      "receiver",
+      "var:req->attributes"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "all"
+     ],
+     [
+      "receiver",
+      "var:req->cookies"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "all"
+     ],
+     [
+      "receiver",
+      "var:req->files"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "all"
+     ],
+     [
+      "receiver",
+      "var:req->headers"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "all"
+     ],
+     [
+      "receiver",
+      "var:req->query"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "all"
+     ],
+     [
+      "receiver",
+      "var:req->request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "all"
+     ],
+     [
+      "receiver",
+      "var:request->attributes"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "all"
+     ],
+     [
+      "receiver",
+      "var:request->cookies"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "all"
+     ],
+     [
+      "receiver",
+      "var:request->files"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "all"
+     ],
+     [
+      "receiver",
+      "var:request->headers"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "all"
+     ],
+     [
+      "receiver",
+      "var:request->query"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "all"
+     ],
+     [
+      "receiver",
+      "var:request->request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "filter"
+     ],
+     [
+      "receiver",
+      "var:req->attributes"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "filter"
+     ],
+     [
+      "receiver",
+      "var:req->cookies"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "filter"
+     ],
+     [
+      "receiver",
+      "var:req->files"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "filter"
+     ],
+     [
+      "receiver",
+      "var:req->headers"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "filter"
+     ],
+     [
+      "receiver",
+      "var:req->query"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "filter"
+     ],
+     [
+      "receiver",
+      "var:req->request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "filter"
+     ],
+     [
+      "receiver",
+      "var:request->attributes"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "filter"
+     ],
+     [
+      "receiver",
+      "var:request->cookies"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "filter"
+     ],
+     [
+      "receiver",
+      "var:request->files"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "filter"
+     ],
+     [
+      "receiver",
+      "var:request->headers"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "filter"
+     ],
+     [
+      "receiver",
+      "var:request->query"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "filter"
+     ],
+     [
+      "receiver",
+      "var:request->request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "get"
+     ],
+     [
+      "receiver",
+      "var:req->attributes"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "get"
+     ],
+     [
+      "receiver",
+      "var:req->cookies"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "get"
+     ],
+     [
+      "receiver",
+      "var:req->files"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "get"
+     ],
+     [
+      "receiver",
+      "var:req->headers"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "get"
+     ],
+     [
+      "receiver",
+      "var:req->query"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "get"
+     ],
+     [
+      "receiver",
+      "var:req->request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "get"
+     ],
+     [
+      "receiver",
+      "var:request->attributes"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "get"
+     ],
+     [
+      "receiver",
+      "var:request->cookies"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "get"
+     ],
+     [
+      "receiver",
+      "var:request->files"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "get"
+     ],
+     [
+      "receiver",
+      "var:request->headers"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "get"
+     ],
+     [
+      "receiver",
+      "var:request->query"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "get"
+     ],
+     [
+      "receiver",
+      "var:request->request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "get"
+     ],
+     [
+      "receiver_type",
+      "Symfony\\Component\\HttpFoundation\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getAlnum"
+     ],
+     [
+      "receiver",
+      "var:req->attributes"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getAlnum"
+     ],
+     [
+      "receiver",
+      "var:req->cookies"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getAlnum"
+     ],
+     [
+      "receiver",
+      "var:req->files"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getAlnum"
+     ],
+     [
+      "receiver",
+      "var:req->headers"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getAlnum"
+     ],
+     [
+      "receiver",
+      "var:req->query"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getAlnum"
+     ],
+     [
+      "receiver",
+      "var:req->request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getAlnum"
+     ],
+     [
+      "receiver",
+      "var:request->attributes"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getAlnum"
+     ],
+     [
+      "receiver",
+      "var:request->cookies"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getAlnum"
+     ],
+     [
+      "receiver",
+      "var:request->files"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getAlnum"
+     ],
+     [
+      "receiver",
+      "var:request->headers"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getAlnum"
+     ],
+     [
+      "receiver",
+      "var:request->query"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getAlnum"
+     ],
+     [
+      "receiver",
+      "var:request->request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getBoolean"
+     ],
+     [
+      "receiver",
+      "var:req->attributes"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getBoolean"
+     ],
+     [
+      "receiver",
+      "var:req->cookies"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getBoolean"
+     ],
+     [
+      "receiver",
+      "var:req->files"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getBoolean"
+     ],
+     [
+      "receiver",
+      "var:req->headers"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getBoolean"
+     ],
+     [
+      "receiver",
+      "var:req->query"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getBoolean"
+     ],
+     [
+      "receiver",
+      "var:req->request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getBoolean"
+     ],
+     [
+      "receiver",
+      "var:request->attributes"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getBoolean"
+     ],
+     [
+      "receiver",
+      "var:request->cookies"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getBoolean"
+     ],
+     [
+      "receiver",
+      "var:request->files"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getBoolean"
+     ],
+     [
+      "receiver",
+      "var:request->headers"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getBoolean"
+     ],
+     [
+      "receiver",
+      "var:request->query"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getBoolean"
+     ],
+     [
+      "receiver",
+      "var:request->request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getContent"
+     ],
+     [
+      "receiver_type",
+      "Symfony\\Component\\HttpFoundation\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getDigits"
+     ],
+     [
+      "receiver",
+      "var:req->attributes"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getDigits"
+     ],
+     [
+      "receiver",
+      "var:req->cookies"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getDigits"
+     ],
+     [
+      "receiver",
+      "var:req->files"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getDigits"
+     ],
+     [
+      "receiver",
+      "var:req->headers"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getDigits"
+     ],
+     [
+      "receiver",
+      "var:req->query"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getDigits"
+     ],
+     [
+      "receiver",
+      "var:req->request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getDigits"
+     ],
+     [
+      "receiver",
+      "var:request->attributes"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getDigits"
+     ],
+     [
+      "receiver",
+      "var:request->cookies"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getDigits"
+     ],
+     [
+      "receiver",
+      "var:request->files"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getDigits"
+     ],
+     [
+      "receiver",
+      "var:request->headers"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getDigits"
+     ],
+     [
+      "receiver",
+      "var:request->query"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getDigits"
+     ],
+     [
+      "receiver",
+      "var:request->request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getInt"
+     ],
+     [
+      "receiver",
+      "var:req->attributes"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getInt"
+     ],
+     [
+      "receiver",
+      "var:req->cookies"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getInt"
+     ],
+     [
+      "receiver",
+      "var:req->files"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getInt"
+     ],
+     [
+      "receiver",
+      "var:req->headers"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getInt"
+     ],
+     [
+      "receiver",
+      "var:req->query"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getInt"
+     ],
+     [
+      "receiver",
+      "var:req->request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getInt"
+     ],
+     [
+      "receiver",
+      "var:request->attributes"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getInt"
+     ],
+     [
+      "receiver",
+      "var:request->cookies"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getInt"
+     ],
+     [
+      "receiver",
+      "var:request->files"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getInt"
+     ],
+     [
+      "receiver",
+      "var:request->headers"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getInt"
+     ],
+     [
+      "receiver",
+      "var:request->query"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getInt"
+     ],
+     [
+      "receiver",
+      "var:request->request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getPayload"
+     ],
+     [
+      "receiver_type",
+      "Symfony\\Component\\HttpFoundation\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getString"
+     ],
+     [
+      "receiver",
+      "var:req->attributes"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getString"
+     ],
+     [
+      "receiver",
+      "var:req->cookies"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getString"
+     ],
+     [
+      "receiver",
+      "var:req->files"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getString"
+     ],
+     [
+      "receiver",
+      "var:req->headers"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getString"
+     ],
+     [
+      "receiver",
+      "var:req->query"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getString"
+     ],
+     [
+      "receiver",
+      "var:req->request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getString"
+     ],
+     [
+      "receiver",
+      "var:request->attributes"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getString"
+     ],
+     [
+      "receiver",
+      "var:request->cookies"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getString"
+     ],
+     [
+      "receiver",
+      "var:request->files"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getString"
+     ],
+     [
+      "receiver",
+      "var:request->headers"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getString"
+     ],
+     [
+      "receiver",
+      "var:request->query"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "getString"
+     ],
+     [
+      "receiver",
+      "var:request->request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "keys"
+     ],
+     [
+      "receiver",
+      "var:req->attributes"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "keys"
+     ],
+     [
+      "receiver",
+      "var:req->cookies"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "keys"
+     ],
+     [
+      "receiver",
+      "var:req->files"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "keys"
+     ],
+     [
+      "receiver",
+      "var:req->headers"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "keys"
+     ],
+     [
+      "receiver",
+      "var:req->query"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "keys"
+     ],
+     [
+      "receiver",
+      "var:req->request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "keys"
+     ],
+     [
+      "receiver",
+      "var:request->attributes"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "keys"
+     ],
+     [
+      "receiver",
+      "var:request->cookies"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "keys"
+     ],
+     [
+      "receiver",
+      "var:request->files"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "keys"
+     ],
+     [
+      "receiver",
+      "var:request->headers"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "keys"
+     ],
+     [
+      "receiver",
+      "var:request->query"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "keys"
+     ],
+     [
+      "receiver",
+      "var:request->request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ },
+ {
+  "cwe": null,
+  "flow_type": "request_input_to_sensitive_sink",
+  "framework": "symfony",
+  "language": "php",
+  "match": [
+   [
+    "call",
+    [
+     [
+      "kind",
+      "method"
+     ],
+     [
+      "name",
+      "toArray"
+     ],
+     [
+      "receiver_type",
+      "Symfony\\Component\\HttpFoundation\\Request"
+     ]
+    ]
+   ]
+  ],
+  "role": "source"
+ }
+]

@@ -51,7 +51,7 @@ def _catalogues(records: list[TranslationRecord], context: Any) -> list[dict[str
     by_domain: dict[tuple[str, str], dict[str, TranslationRecord]] = defaultdict(dict)
     for record in records:
         by_domain[(record.framework, record.domain)][record.locale] = record
-    for (_framework, domain), locales in sorted(by_domain.items()):
+    for (framework, domain), locales in sorted(by_domain.items()):
         if len(locales) < 2:
             continue
         messages = {locale: dict(record.messages) for locale, record in locales.items()}
@@ -70,10 +70,11 @@ def _catalogues(records: list[TranslationRecord], context: Any) -> list[dict[str
             for locale, value in sorted(values.items()):
                 if locale != reference and reference in values and _placeholders(value) != expected:
                     record = locales[locale]
-                    rows.append(finding(record.file, _key_line(record, key, texts, context), "localization-placeholder-mismatch",
-                                        CATEGORY, "error",
-                                        f"'{domain}.{key}' in {locale} has placeholders {sorted(_placeholders(value)) or 'none'} "
-                                        f"but {reference} has {sorted(expected) or 'none'}; the message renders wrong or fails."))
+                    rows.append({**finding(record.file, _key_line(record, key, texts, context), "localization-placeholder-mismatch",
+                                           CATEGORY, "error",
+                                           f"'{domain}.{key}' in {locale} has placeholders {sorted(_placeholders(value)) or 'none'} "
+                                           f"but {reference} has {sorted(expected) or 'none'}; the message renders wrong or fails."),
+                                 "framework": framework})   # read by run_framework_checks, then dropped
             texts_by_value = defaultdict(list)
             for locale, value in values.items():
                 if sum(ch.isalpha() for ch in value) >= 4 and not _PLACEHOLDER.fullmatch(value.strip()):

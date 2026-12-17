@@ -1,0 +1,103 @@
+[
+ {
+  "file": "routes/web.php",
+  "framework": "laravel",
+  "handler": "App\\Http\\Controllers\\AccountController::show",
+  "line": 14,
+  "methods": [
+   "GET"
+  ],
+  "middleware": [
+   "web",
+   "auth"
+  ],
+  "name": "account.show",
+  "path": "/account"
+ },
+ {
+  "file": "routes/web.php",
+  "framework": "laravel",
+  "handler": "App\\Http\\Controllers\\InvoiceController::index",
+  "line": 23,
+  "methods": [
+   "GET"
+  ],
+  "middleware": [
+   "web",
+   "auth"
+  ],
+  "name": null,
+  "path": "/invoices"
+ },
+ {
+  "file": "routes/web.php",
+  "framework": "laravel",
+  "handler": "App\\Http\\Controllers\\InvoiceController::show",
+  "line": 23,
+  "methods": [
+   "GET"
+  ],
+  "middleware": [
+   "web",
+   "auth"
+  ],
+  "name": null,
+  "path": "/invoices/{invoice}"
+ },
+ {
+  "file": "routes/web.php",
+  "framework": "laravel",
+  "handler": "App\\Http\\Controllers\\OrderController::destroy",
+  "line": 20,
+  "methods": [
+   "DELETE"
+  ],
+  "middleware": [
+   "web"
+  ],
+  "name": "orders.destroy",
+  "path": "/orders/{order}"
+ },
+ {
+  "file": "routes/web.php",
+  "framework": "laravel",
+  "handler": "App\\Http\\Controllers\\OrderController::index",
+  "line": 18,
+  "methods": [
+   "GET"
+  ],
+  "middleware": [
+   "web"
+  ],
+  "name": "orders.index",
+  "path": "/orders"
+ },
+ {
+  "file": "routes/web.php",
+  "framework": "laravel",
+  "handler": "App\\Http\\Controllers\\OrderController::store",
+  "line": 19,
+  "methods": [
+   "POST"
+  ],
+  "middleware": [
+   "web"
+  ],
+  "name": "orders.store",
+  "path": "/orders"
+ },
+ {
+  "file": "routes/web.php",
+  "framework": "laravel",
+  "handler": null,
+  "line": 8,
+  "methods": [
+   "GET"
+  ],
+  "middleware": [
+   "web"
+  ],
+  "name": null,
+  "path": "/"
+ }
+]

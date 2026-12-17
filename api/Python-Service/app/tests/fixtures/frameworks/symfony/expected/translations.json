@@ -1,0 +1,30 @@
+[
+ {
+  "domain": "messages",
+  "file": "translations/messages.en.yaml",
+  "framework": "symfony",
+  "locale": "en",
+  "messages": [
+   [
+    "order.created",
+    "Order %id% was created."
+   ],
+   [
+    "order.deleted",
+    "The order was deleted."
+   ]
+  ]
+ },
+ {
+  "domain": "messages",
+  "file": "translations/messages.fr.yaml",
+  "framework": "symfony",
+  "locale": "fr",
+  "messages": [
+   [
+    "order.created",
+    "La commande a été créée."
+   ]
+  ]
+ }
+]

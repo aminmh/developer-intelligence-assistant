@@ -1,0 +1,20 @@
+[
+ {
+  "framework": "symfony",
+  "kind": "infrastructure_prefix",
+  "language": "php",
+  "value": "doctrine\\dbal\\"
+ },
+ {
+  "framework": "symfony",
+  "kind": "infrastructure_prefix",
+  "language": "php",
+  "value": "symfony\\component\\httpclient\\"
+ },
+ {
+  "framework": "symfony",
+  "kind": "infrastructure_prefix",
+  "language": "php",
+  "value": "symfony\\contracts\\httpclient\\"
+ }
+]

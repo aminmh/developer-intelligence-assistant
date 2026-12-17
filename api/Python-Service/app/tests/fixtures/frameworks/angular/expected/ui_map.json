@@ -1,0 +1,40 @@
+[
+ {
+  "component": {
+   "file": "src/app/app.component.ts",
+   "kind": "angular",
+   "name": "AppComponent"
+  }
+ },
+ {
+  "component": {
+   "file": "src/app/orders/orders.component.ts",
+   "kind": "angular",
+   "name": "OrdersComponent"
+  }
+ },
+ {
+  "http_call": {
+   "client": "this.http",
+   "file": "src/app/orders/orders.component.ts",
+   "method": "GET",
+   "url": "/api/orders"
+  }
+ },
+ {
+  "route": {
+   "action": "OrdersComponent",
+   "file": "src/app/app-routing.module.ts",
+   "method": "PAGE",
+   "uri": "/orders"
+  }
+ },
+ {
+  "route": {
+   "action": "OrdersComponent",
+   "file": "src/app/app-routing.module.ts",
+   "method": "PAGE",
+   "uri": "/orders/:id"
+  }
+ }
+]

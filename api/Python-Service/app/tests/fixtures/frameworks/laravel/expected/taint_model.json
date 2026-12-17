@@ -1,0 +1,8 @@
+[
+ {
+  "analyzer": "psalm",
+  "content": "sha256:632af70668dfdbb11ea221b6d946673cd040bd3b1956a0e0e7df48cf445c3a44 (7031 chars)",
+  "framework": "laravel",
+  "name": "laravel.phpstub"
+ }
+]

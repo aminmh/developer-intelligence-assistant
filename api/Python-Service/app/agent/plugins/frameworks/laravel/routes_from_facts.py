@@ -33,12 +33,6 @@ ROUTE_FACADES = frozenset({"Illuminate\\Support\\Facades\\Route", "Route"})
 DEFAULT_CONTROLLER_NAMESPACE = "App\\Http\\Controllers"
 _VERBS = {"get": "GET", "post": "POST", "put": "PUT", "patch": "PATCH", "delete": "DELETE", "options": "OPTIONS"}
 _GET_ONLY = {"view", "redirect", "permanentRedirect"}
-_RESOURCE_ACTIONS = (  # (action, methods, suffix); suffix "{p}" is the resource parameter
-    ("index", ("GET",), ""), ("create", ("GET",), "/create"), ("store", ("POST",), ""),
-    ("show", ("GET",), "/{p}"), ("edit", ("GET",), "/{p}/edit"), ("update", ("PUT", "PATCH"), "/{p}"),
-    ("destroy", ("DELETE",), "/{p}"),
-)
-_API_RESOURCE_ACTIONS = ("index", "store", "show", "update", "destroy")
 _PROVIDER_PREFIXES = ("app/Providers/", "bootstrap/")
 
 
@@ -159,7 +153,12 @@ def _resource(verb: str, args: list[dict[str, Any]], attrs: GroupAttributes, fac
     base = "/".join(f"{segment}/{{{singular(segment)}}}" for segment in segments[:-1])
     base = join(base, segments[-1])
     parameter = "{" + singular(segments[-1].rsplit("/", 1)[-1]) + "}"
-    allowed = _API_RESOURCE_ACTIONS if verb == "apiResource" else tuple(a for a, _m, _s in _RESOURCE_ACTIONS)
+    from agent.plugins.frameworks.laravel.knowledge import lists
+
+    # (action, methods, suffix) from knowledge.yml; suffix "{p}" is the resource parameter
+    table = [(row["value"], tuple(row["methods"]), row["suffix"], bool(row.get("api")))
+             for row in lists().entries("resource_routes")]
+    allowed = tuple(a for a, _m, _s, api in table if api or verb != "apiResource")
     options = dict((literal_str(k) or "", v) for k, v in literal_items(argument(args, 2)))
     if "only" in options:
         allowed = tuple(a for a in allowed if a in literal_strings(options["only"], facts))
@@ -167,7 +166,7 @@ def _resource(verb: str, args: list[dict[str, Any]], attrs: GroupAttributes, fac
         allowed = tuple(a for a in allowed if a not in literal_strings(options["except"], facts))
     return [{"methods": methods, "uri": base + suffix.replace("{p}", parameter), "action": action,
              "handler": f"{controller.lstrip(chr(92))}::{action}"}
-            for action, methods, suffix in _RESOURCE_ACTIONS if action in allowed]
+            for action, methods, suffix, _api in table if action in allowed]
 
 
 def _define(name: str, args: list[dict[str, Any]], attrs: GroupAttributes, facts: PhpFacts) -> list[dict[str, Any]] | None:

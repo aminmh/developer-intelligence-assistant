@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -32,9 +31,9 @@ from agent.plugins.validators import ArtisanValidator, PhpUnitValidator
 if TYPE_CHECKING:
     from agent.core.facts import PhpFacts
     from agent.core.revision import RevisionContext
+    from agent.core.versions import InstalledVersion
 
 _LARAVEL_REQUIRE = "laravel/framework"
-_VERSION_RE = re.compile(r"\^?v?(\d+)")
 
 
 def _composer_path(project: Project) -> Path | None:
@@ -107,6 +106,7 @@ def _evidence_hash(method: str, file: str | None, label: str) -> str:
 class LaravelFrameworkPlugin(FrameworkPlugin):
     name = "laravel"
     language = "php"
+    knowledge_file = "knowledge.yml"   # verified version ranges (spec: framework-version-support)
 
     capabilities = (
         Capability.AST_ANALYSIS,
@@ -142,15 +142,18 @@ class LaravelFrameworkPlugin(FrameworkPlugin):
         if _LARAVEL_REQUIRE not in requires:
             return DetectionResult(name="laravel", confidence=0.0)
 
-        version = None
-        match = _VERSION_RE.search(str(requires[_LARAVEL_REQUIRE]))
-        if match:
-            version = match.group(1)
+        version = self.installed_version(manifest.parent).version
 
         confidence = 0.95
         if project.has_any(("artisan",)):
             confidence = 0.99
         return DetectionResult(name="laravel", confidence=confidence, version=version)
+
+    def installed_version(self, root: Path) -> "InstalledVersion":
+        """Installed version of the framework's own packages under ``root`` (spec: framework-version-support)."""
+        from agent.plugins.languages.php.packages import installed_framework_version
+
+        return installed_framework_version(self, root)
 
     def analyze(
         self, workspace: Workspace, *, runtime_routes: bool = True
@@ -439,17 +442,19 @@ class LaravelFrameworkPlugin(FrameworkPlugin):
             from agent.plugins.frameworks.laravel.localization import provide_translations
 
             return provide_translations(context, context.facts("php"))
+        from agent.plugins.frameworks.laravel.knowledge import lists
+
         facts = context.facts("php")
         if facts is None:
             raise CapabilityUnavailable("PHP facts are unavailable for this revision, so Laravel routes cannot be read.")
         if capability == Capability.ROUTE_ANALYSIS:
             return provide_routes(context, facts)
         if capability == Capability.ROUTE_AUTHORIZATION:
-            return provide_guards(facts, provide_routes(context, facts))
+            return provide_guards(facts, provide_routes(context, facts), lists(context))
         if capability == Capability.CONFIG_RISKS:
             from agent.plugins.frameworks.laravel.config_risks import provide_config_risks
 
-            return provide_config_risks(context, facts)
+            return provide_config_risks(context, facts, lists(context))
         return []
 
 

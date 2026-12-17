@@ -1,0 +1,75 @@
+[
+ {
+  "file": "src/Controller/AccountController.php",
+  "framework": "symfony",
+  "handler": "App\\Controller\\AccountController::show",
+  "line": 16,
+  "methods": [
+   "GET"
+  ],
+  "middleware": [],
+  "name": "account_show",
+  "path": "/account"
+ },
+ {
+  "file": "src/Controller/AdminController.php",
+  "framework": "symfony",
+  "handler": "App\\Controller\\AdminController::login",
+  "line": 20,
+  "methods": [
+   "GET",
+   "POST"
+  ],
+  "middleware": [],
+  "name": "login",
+  "path": "/login"
+ },
+ {
+  "file": "src/Controller/AdminController.php",
+  "framework": "symfony",
+  "handler": "App\\Controller\\AdminController::reports",
+  "line": 13,
+  "methods": [
+   "GET"
+  ],
+  "middleware": [],
+  "name": "admin_reports",
+  "path": "/admin/reports"
+ },
+ {
+  "file": "src/Controller/OrderController.php",
+  "framework": "symfony",
+  "handler": "App\\Controller\\OrderController::create",
+  "line": 21,
+  "methods": [
+   "POST"
+  ],
+  "middleware": [],
+  "name": "order_create",
+  "path": "/orders"
+ },
+ {
+  "file": "src/Controller/OrderController.php",
+  "framework": "symfony",
+  "handler": "App\\Controller\\OrderController::delete",
+  "line": 28,
+  "methods": [
+   "DELETE"
+  ],
+  "middleware": [],
+  "name": "order_delete",
+  "path": "/orders/{id}"
+ },
+ {
+  "file": "src/Controller/OrderController.php",
+  "framework": "symfony",
+  "handler": "App\\Controller\\OrderController::index",
+  "line": 14,
+  "methods": [
+   "GET"
+  ],
+  "middleware": [],
+  "name": "order_index",
+  "path": "/orders"
+ }
+]

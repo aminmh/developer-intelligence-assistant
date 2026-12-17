@@ -5,15 +5,15 @@ Upgrade notes come from each component's own CHANGELOG at the target tag, so no 
 
 from __future__ import annotations
 
+from agent.core.knowledge_data import KnowledgeView
 from agent.core.records import DocSourceRecord
 from agent.core.revision import RevisionContext
-
-SYMFONY_DOCS = DocSourceRecord(
-    framework="symfony", package="symfony/framework-bundle", repository="symfony/symfony-docs", ref="{major}.{minor}",
-    topics=(("test", "testing.rst"), ("assert", "testing.rst"), ("rout", "routing.rst"), ("validat", "validation.rst"),
-            ("fixture", "testing.rst"), ("controller", "controller.rst")),
-)
+from agent.plugins.frameworks.symfony.knowledge import lists
 
 
-def provide_doc_sources(context: RevisionContext) -> list[DocSourceRecord]:
-    return [SYMFONY_DOCS]
+def provide_doc_sources(context: RevisionContext, knowledge: KnowledgeView | None = None) -> list[DocSourceRecord]:
+    """One record per ``doc_sources`` entry of knowledge.yml (repository, package, ref, topics)."""
+    knowledge = knowledge or lists(context)
+    return [DocSourceRecord(framework="symfony", package=entry["package"], repository=entry["value"], ref=entry["ref"],
+                            topics=tuple(tuple(pair) for pair in entry.get("topics") or ()))
+            for entry in knowledge.entries("doc_sources")]

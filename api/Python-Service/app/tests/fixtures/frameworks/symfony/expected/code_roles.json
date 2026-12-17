@@ -1,0 +1,9 @@
+[
+ {
+  "framework": "symfony",
+  "line": null,
+  "pattern": "tests/",
+  "role": "test",
+  "source": "composer.json"
+ }
+]

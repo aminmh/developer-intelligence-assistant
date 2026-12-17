@@ -310,7 +310,7 @@ def test_check_without_providers_is_unavailable_and_failing_check_is_reported(pr
 
 
 def test_no_registered_checks_changes_nothing():
-    assert run_on_archive(b"not a zip", [], checks=[]) == ([], {"checks": [], "capabilities": []})
+    assert run_on_archive(b"not a zip", [], checks=[]) == ([], {"checks": [], "capabilities": [], "framework_versions": []})
 
 
 def test_archive_runner_extracts_inventoried_source_and_config_but_not_secrets(tmp_path):

@@ -1,0 +1,14 @@
+[
+ {
+  "category": "reliability",
+  "details": {
+   "calls": 1
+  },
+  "file": "app/Http/Controllers/OrderController.php",
+  "framework": "laravel",
+  "line": 13,
+  "message": "env() is called outside config/ (1 call in this file); once configuration is cached it no longer reads .env and returns null. Read the value through config().",
+  "rule": "laravel-env-outside-config",
+  "severity": "warning"
+ }
+]

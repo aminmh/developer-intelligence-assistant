@@ -1,0 +1,35 @@
+[
+ {
+  "framework": "symfony",
+  "package": "symfony/framework-bundle",
+  "ref": "{major}.{minor}",
+  "repository": "symfony/symfony-docs",
+  "topics": [
+   [
+    "test",
+    "testing.rst"
+   ],
+   [
+    "assert",
+    "testing.rst"
+   ],
+   [
+    "rout",
+    "routing.rst"
+   ],
+   [
+    "validat",
+    "validation.rst"
+   ],
+   [
+    "fixture",
+    "testing.rst"
+   ],
+   [
+    "controller",
+    "controller.rst"
+   ]
+  ],
+  "upgrade_path": ""
+ }
+]

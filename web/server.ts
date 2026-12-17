@@ -114,6 +114,8 @@ const embeddingJobToOwner = new Map<string, string>();
 //   /api/docretrieval/*   doc-lookup test/deps (python /api/docretrieval/*)
 //   /api/collection/*     code collections list (python /api/rag/collections)
 //   /api/feedback + /api/eval  python /api/* — served by RAGService handlers
+//   /api/framework-updates*  framework release check: report, schedule, "Update now"
+//                         (python /framework-updates*; changes need a global admin)
 //   /sys-monitor/*        SystemMonitor WebSocket/HTTP host service (SYS_MON_URL)
 // ============================================================================
 // Orchestration job_id -> use_remote flag, so the answer step uses the same LLM.
@@ -669,6 +671,42 @@ async function startServer() {
       return res.status(500).json({ detail: error?.message || 'Failed to save the chat instructions.' });
     }
   });
+
+  // Framework release check (decision: framework-plugins-declare-verified-version-ranges, 6): everyone signed in
+  // can read the report; only a global administrator can change the schedule or run the check.
+  app.get('/api/framework-updates', async (_req, res) => {
+    try {
+      const user = (res.locals as any).authUser;
+      const pyRes = await fetch(`${PYTHON_API_URL}/framework-updates`, { headers: { 'X-Internal-Secret': INTERNAL_SECRET } });
+      const data = await pyRes.json().catch(() => ({ detail: 'Failed to load the framework release check.' })) as any;
+      res.set('Cache-Control', 'no-store');
+      return res.status(pyRes.status).json({ ...data, can_manage: Boolean(user && authIsGlobalAdmin(user)) });
+    } catch (error: any) {
+      return res.status(500).json({ detail: error?.message || 'Failed to load the framework release check.' });
+    }
+  });
+
+  const frameworkUpdatesWrite = (method: 'PUT' | 'POST', path: string, bodyOf?: (req: express.Request) => unknown) =>
+    async (req: express.Request, res: express.Response) => {
+    const user = (res.locals as any).authUser;
+    if (!user || !authIsGlobalAdmin(user)) {
+      return res.status(403).json({ detail: 'Only a global administrator can change the framework release check.' });
+    }
+    try {
+      const pyRes = await fetch(`${PYTHON_API_URL}/framework-updates${path}`, {
+        method,
+        headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': INTERNAL_SECRET, 'X-Global-Admin': 'true' },
+        body: bodyOf ? JSON.stringify(bodyOf(req)) : undefined,
+      });
+      const data = await pyRes.json().catch(() => ({ detail: 'The framework release check did not answer.' })) as any;
+      return res.status(pyRes.status).json({ ...data, can_manage: true });
+    } catch (error: any) {
+      return res.status(500).json({ detail: error?.message || 'The framework release check did not answer.' });
+    }
+  };
+  app.put('/api/framework-updates/settings', frameworkUpdatesWrite('PUT', '/settings',
+    (req) => ({ frequency: req.body && typeof req.body === 'object' ? req.body.frequency : undefined })));
+  app.post('/api/framework-updates/check', frameworkUpdatesWrite('POST', '/check'));
 
   registerDataAdminRoutes(app, {
     apiUrl: PYTHON_API_URL,

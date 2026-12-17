@@ -6,17 +6,16 @@ upgrade guide for 13.0 is ``upgrade.md`` on the ``13.x`` branch of ``laravel/doc
 
 from __future__ import annotations
 
+from agent.core.knowledge_data import KnowledgeView
 from agent.core.records import DocSourceRecord
 from agent.core.revision import RevisionContext
-
-LARAVEL_DOCS = DocSourceRecord(
-    framework="laravel", package="laravel/framework", repository="laravel/docs", ref="{major}.x",
-    upgrade_path="upgrade.md",
-    topics=(("test", "http-tests.md"), ("assert", "http-tests.md"), ("rout", "routing.md"), ("binding", "routing.md"),
-            ("validat", "validation.md"), ("request", "requests.md"), ("respons", "responses.md"),
-            ("eloquent", "eloquent.md"), ("seed", "seeding.md"), ("factor", "eloquent-factories.md")),
-)
+from agent.plugins.frameworks.laravel.knowledge import lists
 
 
-def provide_doc_sources(context: RevisionContext) -> list[DocSourceRecord]:
-    return [LARAVEL_DOCS]
+def provide_doc_sources(context: RevisionContext | None, knowledge: KnowledgeView | None = None) -> list[DocSourceRecord]:
+    """One record per ``doc_sources`` entry of knowledge.yml (repository, package, ref, upgrade guide, topics)."""
+    knowledge = knowledge or lists(context)
+    return [DocSourceRecord(framework="laravel", package=entry["package"], repository=entry["value"], ref=entry["ref"],
+                            upgrade_path=entry.get("upgrade_path") or "",
+                            topics=tuple(tuple(pair) for pair in entry.get("topics") or ()))
+            for entry in knowledge.entries("doc_sources")]
