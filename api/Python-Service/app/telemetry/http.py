@@ -316,7 +316,8 @@ async def webhook_verified(request: Request) -> Response:
 @runtime_router.get("/projects")
 def runtime_projects(request: Request) -> list[dict]:
     authorize_internal(request)
-    return get_registry().runtime_projects()
+    from telemetry.revision_activity import with_activity
+    return with_activity(get_registry().runtime_projects())
 
 
 @runtime_router.post("/profiles")

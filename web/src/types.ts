@@ -131,6 +131,10 @@ export interface RuntimeProjectRecord {
   running_commit_shas: string[];
   deployment_mismatch: boolean;
   source_archive_sha256?: string;
+  /** Who made the commit and on which branch, when the index recorded it. */
+  commit?: { branch?: string; subject?: string; author?: string; committed_at?: string } | null;
+  /** The last server span this revision sent and how many it sent in 30 days; null when it sent none. */
+  telemetry?: { last_span_at: string; server_spans: number } | null;
 }
 
 export interface RuntimeTelemetrySettings {
