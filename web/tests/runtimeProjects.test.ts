@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { defaultReusedRevision, phpRuntimeSetupCommand, reusableRevisions, runsNow, runtimeOptionLabel, runtimeProjectOptions, runtimeSetupReadiness } from '../src/utils/runtimeProjects';
+import { agoText, setupRevisionId, defaultReusedRevision, receivingOption, traceNote, phpRuntimeSetupCommand, reusableRevisions, runsNow, runtimeOptionLabel, runtimeProjectOptions, runtimeSetupReadiness } from '../src/utils/runtimeProjects';
 import type { RuntimeProjectRecord } from '../src/types';
 
 const uploaded: RuntimeProjectRecord = {
@@ -78,9 +78,9 @@ test('only the revision whose commit the running containers report is marked run
     skiplanner('3d98b9e3aaaa', 'b'.repeat(40)), skiplanner('72b67763bbbb', 'a'.repeat(40)), skiplanner('b1178db6cccc', 'c'.repeat(40)),
   ]).map(runtimeOptionLabel);
   assert.deepEqual(labels, [
-    'skiplanner · Revision 3d98b9e3 · ● running now',
-    'skiplanner · Revision 72b67763',
-    'skiplanner · Revision b1178db6',
+    'skiplanner · Revision 3d98b9e3 · bbbbbbb · ● running now',
+    'skiplanner · Revision 72b67763 · aaaaaaa',
+    'skiplanner · Revision b1178db6 · ccccccc',
   ]);
 });
 
@@ -88,7 +88,7 @@ test('the all-zero commit that databases report never marks a revision, and stop
   assert.equal(runsNow({ commit_sha: '0'.repeat(40), running_commit_shas: ['0'.repeat(40)] }), false);
   assert.equal(runsNow({ commit_sha: null, running_commit_shas: ['abc'] }), false);
   assert.equal(runsNow({ commit_sha: 'abc', running_commit_shas: [] }), false);
-  assert.equal(runtimeOptionLabel(runtimeProjectOptions([{ ...skiplanner('72b67763bbbb', 'a'.repeat(40)), running_commit_shas: [], running_project_containers: 0 }])[0]), 'skiplanner · Revision 72b67763');
+  assert.equal(runtimeOptionLabel(runtimeProjectOptions([{ ...skiplanner('72b67763bbbb', 'a'.repeat(40)), running_commit_shas: [], running_project_containers: 0 }])[0]), 'skiplanner · Revision 72b67763 · aaaaaaa');
 });
 
 test('containers running code that has no indexed revision are marked on the Docker-only option', () => {
@@ -99,4 +99,38 @@ test('containers running code that has no indexed revision are marked on the Doc
 test('a running commit that an indexed revision covers, or the databases\' placeholder, adds no Docker-only option', () => {
   const options = runtimeProjectOptions([skiplanner('3d98b9e3aaaa', 'b'.repeat(40)), skiplanner('72b67763bbbb', 'a'.repeat(40))]);
   assert.deepEqual(options.map((option) => option.key), ['skiplanner:rev_3d98b9e3aaaa', 'skiplanner:rev_72b67763bbbb']);
+});
+
+test('the revision that receives traces is marked, named by branch, and found from another one', () => {
+  const now = Date.parse('2026-12-17T10:10:00Z');
+  const sk = (id: string, char: string, extra: Partial<RuntimeProjectRecord> = {}) => ({ ...skiplanner(id, char.repeat(40)), ...extra });
+  const options = runtimeProjectOptions([
+    sk('3d98b9e3aaaa', 'b'),
+    sk('72b67763bbbb', 'a', { commit: { branch: 'feature/x' }, telemetry: { last_span_at: '2026-12-17T10:07:00Z', server_spans: 40 } }),
+    sk('b1178db6cccc', 'c', { telemetry: { last_span_at: '2026-12-16T10:07:00Z', server_spans: 3 } }),
+  ]);
+  assert.equal(runtimeOptionLabel(options[1], now), 'skiplanner · Revision 72b67763 · feature/x aaaaaaa · ◉ traces 3 min ago');
+  assert.equal(receivingOption(options, 'skiplanner')?.revision_id, options[1].revision_id, 'the newest span wins');
+  assert.equal(receivingOption(options, 'other'), null);
+  assert.deepEqual(traceNote(options[1], options), { kind: 'receiving' });
+  const elsewhere = traceNote(options[0], options);
+  assert.equal(elsewhere.kind, 'elsewhere');
+  assert.equal(elsewhere.target?.revision_id, options[1].revision_id);
+  assert.deepEqual(traceNote(options[0], options.slice(0, 1)), { kind: 'none' });
+  assert.deepEqual(traceNote(null, options), { kind: 'none' });
+});
+
+test('relative times read as short phrases and bad times as nothing', () => {
+  const now = Date.parse('2026-12-17T10:00:00Z');
+  assert.deepEqual(['2026-12-17T09:59:40Z', '2026-12-17T09:57:00Z', '2026-12-17T07:00:00Z', '2026-12-10T10:00:00Z', 'nope', undefined].map((value) => agoText(value, now)),
+    ['just now', '3 min ago', '3 h ago', '7 days ago', '', '']);
+});
+
+test('the revision a setup used is read from the setup record, or found from its commit', () => {
+  const rows = [skiplanner('72b67763bbbb', 'a'.repeat(40)), skiplanner('3d98b9e3aaaa', 'b'.repeat(40))];
+  assert.equal(setupRevisionId({ project_id: 'skiplanner', revision_id: 'rev_recorded', commit: 'a'.repeat(40) }, rows), 'rev_recorded');
+  assert.equal(setupRevisionId({ project_id: 'skiplanner', commit: 'b'.repeat(40) }, rows), 'rev_3d98b9e3aaaa');
+  assert.equal(setupRevisionId({ project_id: 'other', commit: 'b'.repeat(40) }, rows), null);
+  assert.equal(setupRevisionId({ project_id: 'skiplanner', commit: 'f'.repeat(40) }, rows), null);
+  assert.equal(setupRevisionId({ project_id: 'skiplanner' }, rows), null);
 });
