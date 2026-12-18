@@ -270,6 +270,8 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
       <button type="button" class="rt-btn rt-btn-sm" :disabled="loading" @click="load"><RefreshCw :class="{ 'rt-spin': loading }" aria-hidden="true" />Refresh</button>
     </div>
 
+    <CheckInRules v-if="showRules" :project-id="projectId" @close="showRules = false" />
+
     <div v-if="showFeed" class="ci-feed" aria-labelledby="ci-feed-title">
       <h3 id="ci-feed-title" class="ci-day-title">Your check-ins in a calendar app</h3>
       <p class="rt-hint rt-m0">A private address with every check-in assigned to you, across your projects, on its due date. Anyone with the address can read those titles, so keep it to yourself.</p>
@@ -391,8 +393,6 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
         </tbody>
       </table>
     </div>
-
-    <CheckInRules v-if="showRules" :project-id="projectId" @close="showRules = false" />
 
     <CheckInDetail v-if="selectedId" :key="selectedId" :project-id="projectId" :check-in-id="selectedId" :now="$props.now"
       @updated="replace" @close="selectedId = ''" />

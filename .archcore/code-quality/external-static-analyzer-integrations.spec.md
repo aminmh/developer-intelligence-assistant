@@ -69,8 +69,8 @@ Defines optional SonarQube, SCIP, LSP indexer, and Rector analyzer integrations 
 37e. WHEN files changed since that revision, the driver MUST look up the definition of every identifier in a changed file that spells a project definition, record each answer as a reference from that file, and query `references` first for the definitions no earlier run answered. WHEN the server lacks go-to-definition, the driver MUST instead query every definition whose name appears in a changed file.
 37f. WHEN run time remains after the changed set, the driver MUST query definitions that no earlier run queried.
 37g. WHEN an export builds on a previous one, the registry MUST report coverage complete only when every definition is queried or reused.
-38. WHEN a user opens Check-ins, the SonarQube panel MUST offer the setup of clauses 10 to 12 and 20 to 23, and the Code quality view MUST NOT offer it.
-39. WHEN a link names the former Code quality tab (`?tab=code-quality&panel=external`), the web app MUST open the SonarQube setup in Check-ins (`?tab=check-ins&panel=sonarqube`).
+38. WHEN a user opens the Setup tab of Check-ins, the SonarQube panel MUST offer the setup of clauses 10 to 12 and 20 to 23, and the Code quality view MUST NOT offer it.
+39. WHEN a link names the former Code quality tab (`?tab=code-quality&panel=external`), the web app MUST open the Setup tab of Check-ins, which holds the Sentry and SonarQube panels (`?tab=check-ins&panel=setup`).
 40. WHEN the SonarQube panel lists findings, the connector MUST read only open issues of the saved project through the analyzer worker with the saved credential, worst severity first, bounded to 200 issues per read, and MUST NOT upload source, start an assessment or store the findings. The panel states the total and whether the list was cut. [assumption: Check-ins plans only Sentry; SonarQube findings are listed per project, not matched to a developer or turned into check-ins.]
 
 ## Constraints & Invariants
