@@ -9,7 +9,7 @@ import RemoteHostMonitor from './RemoteHostMonitor.vue';
 import RuntimeSetupWizard from './runtime/RuntimeSetupWizard.vue';
 import ToggleCard from './ToggleCard.vue';
 import { makeRequest } from '../ui/makeRequest';
-import { agoText, receivingOption, setupRevisionId, runtimeOptionLabel, runtimeProjectOptions, traceNote } from '../utils/runtimeProjects';
+import { agoText, pointAtOptions, receivingOption, revisionEnvLine, setupRevisionId, unindexedReporter, type UnindexedRevision, runtimeOptionLabel, runtimeProjectOptions, traceNote } from '../utils/runtimeProjects';
 import { subscribeRuntimeUpdates } from '../ui/runtimeEvents';
 import { useUrlTab } from '../composables/useUrlTab';
 import { useProjectScope } from '../composables/useProjectScope';
@@ -166,6 +166,14 @@ watch(selectedKey, (key) => {
 });
 // Which revision is receiving traces: say so, or point to the revision that is when this one is silent.
 const traceHint = computed(() => traceNote(selected.value, scopedOptions.value));
+// The app reports under a revision that is not indexed (removed, or never indexed): no entry in the picker can match its traces.
+const orphan = computed(() => scope.projectId.value ? unindexedReporter(unindexed.value, options.value, scope.projectId.value) : null);
+const pointAt = computed(() => scope.projectId.value ? pointAtOptions(options.value, scope.projectId.value) : []);
+const copiedEnv = ref('');
+const copyEnvLine = async (revisionId: string) => {
+  try { await navigator.clipboard.writeText(revisionEnvLine(revisionId)); copiedEnv.value = revisionId; setTimeout(() => { if (copiedEnv.value === revisionId) copiedEnv.value = ''; }, 1800); }
+  catch { toast.error('The line could not be copied.'); }
+};
 const switchToReceiving = () => { const target = traceHint.value.target; if (target) selectedKey.value = target.key; };
 const requestAnalysisKey = (traceId: string) => `${selected.value?.project_id || ''}:${selected.value?.revision_id || ''}:${traceId}`;
 const visibleRequests = computed(() => (requestList.value?.requests || []).filter((request) => !hiddenTraceIds.value.has(request.trace_id)));
@@ -177,6 +185,14 @@ const deleteTargetMessage = computed(() => {
   const count = deleteTarget.value?.traceIds.length || 0;
   return `Delete telemetry for ${count} loaded request trace${count === 1 ? '' : 's'}? This removes all stored spans for these traces in the selected project and revision, including database-call spans. Runtime aggregate metrics for those spans will decrease. This cannot be undone.`;
 });
+const unindexed = ref<UnindexedRevision[]>([]);
+const loadUnindexed = async () => {
+  try {
+    const response = await makeRequest('/api/runtime/unindexed-revisions');
+    const data = await response.json().catch(() => ({}));
+    unindexed.value = response.ok && Array.isArray(data.revisions) ? data.revisions : [];
+  } catch { unindexed.value = []; }
+};
 const loadProjects = async (quiet = false) => {
   loadingProjects.value = true;
   try {
@@ -186,6 +202,7 @@ const loadProjects = async (quiet = false) => {
     error.value = '';
     projects.value = data.projects || [];
     applyScope(false);
+    void loadUnindexed();
   } catch (cause: any) {
     error.value = cause?.message || 'Could not load runtime project inventory.';
     if (!quiet) toast.error(error.value);
@@ -1096,7 +1113,20 @@ const setupBannerTone = computed(() => (setupState.value === 'error' ? 'bad' : s
         </div>
       </div>
 
-      <div v-if="traceHint.kind === 'elsewhere' && traceHint.target" class="rt-banner" data-tone="warn" role="status">
+      <div v-if="orphan" class="rt-banner" data-tone="warn" role="status">
+        <AlertTriangle aria-hidden="true" />
+        <div class="rt-banner-text">
+          <b>{{ orphan.project_id }} reports under a revision that is not indexed</b>
+          <span class="rt-block">Traces arrive under revision <code>{{ orphan.revision_id.slice(4, 12) }}</code> (last seen {{ agoText(orphan.last_span_at) }}), but that revision is not in the index, so no revision below can show them. It was removed or never indexed.</span>
+          <span v-if="pointAt.length" class="rt-block">Point the app at an indexed revision: set <code>INDEXER_REVISION_ID</code> in its .env (and <code>indexer.revision_id</code> inside <code>OTEL_RESOURCE_ATTRIBUTES</code> if it sets one), then restart it.</span>
+          <span v-for="item in pointAt" :key="item.key" class="rt-block">
+            <code>{{ item.revision_id!.slice(4, 12) }}</code> · {{ [item.commit?.branch, item.commit_sha?.slice(0, 7)].filter(Boolean).join(' ') || 'indexed' }}{{ item.updated_at ? ` · indexed ${agoText(item.updated_at.replace(' ', 'T') + 'Z')}` : '' }}
+            <button type="button" class="rt-link" @click="copyEnvLine(item.revision_id!)">{{ copiedEnv === item.revision_id ? 'Copied' : 'Copy INDEXER_REVISION_ID line' }}</button>
+          </span>
+          <span v-else class="rt-block">No revision of this project is indexed yet. Run <b>Set up Runtime</b> to index one.</span>
+        </div>
+      </div>
+      <div v-else-if="traceHint.kind === 'elsewhere' && traceHint.target" class="rt-banner" data-tone="warn" role="status">
         <AlertTriangle aria-hidden="true" />
         <div class="rt-banner-text">
           <b>This revision has sent no traces</b>

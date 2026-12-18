@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from telemetry import revision_activity as activity
-from telemetry.revision_activity import revision_activity, with_activity
+from telemetry.revision_activity import revision_activity, unindexed_revisions, with_activity
 
 R1, R2 = "rev_" + "a" * 32, "rev_" + "b" * 32
 
@@ -54,3 +54,16 @@ def test_projects_get_a_telemetry_field_only_for_indexed_revisions():
     assert enriched[0]["telemetry"] is None
     assert enriched[1]["telemetry"] == {"last_span_at": "2026-12-17T10:05:03Z", "server_spans": 7}
     assert "telemetry" not in enriched[2]
+
+
+def test_traces_under_a_revision_the_registry_does_not_know_are_reported_as_unindexed():
+    gone = "rev_" + "c" * 32
+    runtime = Runtime([
+        {"project_id": "skiplanner", "revision_id": R1, "last_span_at": "2026-12-17 09:00:00", "server_spans": 4},
+        {"project_id": "skiplanner", "revision_id": gone, "last_span_at": "2026-12-17 10:00:00", "server_spans": 38},
+        {"project_id": "skiplanner", "revision_id": R2, "last_span_at": "2026-12-17 11:00:00", "server_spans": 1},
+    ])
+    projects = [{"project_id": "skiplanner", "revision_id": R1}, {"project_id": "skiplanner", "revision_id": R2}]
+    assert unindexed_revisions(projects, runtime=runtime) == [
+        {"project_id": "skiplanner", "revision_id": gone, "last_span_at": "2026-12-17T10:00:00Z", "server_spans": 38}]
+    assert unindexed_revisions([], runtime=Runtime([])) == []

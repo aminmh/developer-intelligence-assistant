@@ -124,3 +124,23 @@ export function setupRevisionId(
   if (!setup.commit) return null;
   return projects.find((row) => row.project_id === setup.project_id && row.commit_sha === setup.commit && row.revision_id)?.revision_id || null;
 }
+
+export interface UnindexedRevision { project_id: string; revision_id: string; last_span_at: string; server_spans: number }
+
+/** The ready indexed revisions of a project a developer can point the app at, newest first (at most `limit`). */
+export function pointAtOptions(options: RuntimeProjectOption[], projectId: string, limit = 3): RuntimeProjectOption[] {
+  return options.filter((item) => item.project_id === projectId && item.revision_id && item.state === 'ready')
+    .sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || '')).slice(0, limit);
+}
+
+/** The revision the project's app reports under when it is not indexed and nothing indexed has sent anything newer. */
+export function unindexedReporter(
+  unindexed: UnindexedRevision[], options: RuntimeProjectOption[], projectId: string,
+): UnindexedRevision | null {
+  const newestIndexed = options.filter((item) => item.project_id === projectId && item.telemetry?.last_span_at)
+    .map((item) => item.telemetry!.last_span_at).sort().pop() || '';
+  return unindexed.find((item) => item.project_id === projectId && item.last_span_at > newestIndexed) || null;
+}
+
+/** The line to put in the application's .env to report under an indexed revision. */
+export const revisionEnvLine = (revisionId: string): string => `INDEXER_REVISION_ID=${revisionId}`;

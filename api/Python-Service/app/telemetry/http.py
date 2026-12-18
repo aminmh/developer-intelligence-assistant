@@ -320,6 +320,14 @@ def runtime_projects(request: Request) -> list[dict]:
     return with_activity(get_registry().runtime_projects())
 
 
+@runtime_router.get("/unindexed-revisions")
+def runtime_unindexed_revisions(request: Request) -> list[dict]:
+    """Revisions that send traces but are not indexed, so Runtime can say which revision an application reports under."""
+    authorize_internal(request)
+    from telemetry.revision_activity import unindexed_revisions
+    return unindexed_revisions(get_registry().runtime_projects())
+
+
 @runtime_router.post("/profiles")
 async def ingest_runtime_profiles(request: Request) -> dict:
     # Callers: the internal secret, or the project's own upload token (telemetry.profile_tokens), which only

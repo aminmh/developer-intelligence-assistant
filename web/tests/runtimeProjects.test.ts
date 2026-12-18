@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { agoText, setupRevisionId, defaultReusedRevision, receivingOption, traceNote, phpRuntimeSetupCommand, reusableRevisions, runsNow, runtimeOptionLabel, runtimeProjectOptions, runtimeSetupReadiness } from '../src/utils/runtimeProjects';
+import { pointAtOptions, revisionEnvLine, unindexedReporter, agoText, setupRevisionId, defaultReusedRevision, receivingOption, traceNote, phpRuntimeSetupCommand, reusableRevisions, runsNow, runtimeOptionLabel, runtimeProjectOptions, runtimeSetupReadiness } from '../src/utils/runtimeProjects';
 import type { RuntimeProjectRecord } from '../src/types';
 
 const uploaded: RuntimeProjectRecord = {
@@ -133,4 +133,20 @@ test('the revision a setup used is read from the setup record, or found from its
   assert.equal(setupRevisionId({ project_id: 'other', commit: 'b'.repeat(40) }, rows), null);
   assert.equal(setupRevisionId({ project_id: 'skiplanner', commit: 'f'.repeat(40) }, rows), null);
   assert.equal(setupRevisionId({ project_id: 'skiplanner' }, rows), null);
+});
+
+test('an app that reports under a revision that is not indexed is found, with the indexed revisions to point it at', () => {
+  const sk = (id: string, char: string, extra: Partial<RuntimeProjectRecord> = {}) => ({ ...skiplanner(id, char.repeat(40)), ...extra });
+  const options = runtimeProjectOptions([
+    sk('72b67763bbbb', 'a', { updated_at: '2026-12-13 14:00:00' }),
+    sk('3d98b9e3aaaa', 'b', { updated_at: '2026-12-18 06:46:35', commit: { branch: 'release.5.6' } }),
+    sk('b1178db6cccc', 'c', { state: 'indexing', updated_at: '2026-12-18 07:00:00' }),
+  ]);
+  const gone = { project_id: 'skiplanner', revision_id: 'rev_ae2ddb01', last_span_at: '2026-12-18T07:30:21Z', server_spans: 38 };
+  assert.deepEqual(pointAtOptions(options, 'skiplanner').map((item) => item.revision_id), ['rev_3d98b9e3aaaa', 'rev_72b67763bbbb'], 'only ready revisions, newest first');
+  assert.equal(unindexedReporter([gone], options, 'skiplanner')?.revision_id, 'rev_ae2ddb01');
+  assert.equal(unindexedReporter([gone], options, 'other'), null);
+  const newer = runtimeProjectOptions([sk('72b67763bbbb', 'a', { telemetry: { last_span_at: '2026-12-18T08:00:00Z', server_spans: 1 } })]);
+  assert.equal(unindexedReporter([gone], newer, 'skiplanner'), null, 'an indexed revision that sent something newer wins');
+  assert.equal(revisionEnvLine('rev_3d98b9e3aaaa'), 'INDEXER_REVISION_ID=rev_3d98b9e3aaaa');
 });
