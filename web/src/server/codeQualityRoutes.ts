@@ -1117,6 +1117,34 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     }
   });
 
+  // The Check-ins view lists the project's open SonarQube issues next to its Sentry issues. The saved token is read from the
+  // OS credential store here and handed to the API for this one call; it never reaches the browser.
+  app.get('/api/code-quality/projects/:projectId/external-analyzers/sonarqube/issues', async (req, res) => {
+    try {
+      const user = allowed(res, req.params.projectId); if (!user) return;
+      const base = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/external-analyzers`;
+      const configResponse = await forward(base, user);
+      const config = await configResponse.json().catch(() => ({})) as any;
+      if (!configResponse.ok) return res.status(configResponse.status).json(config);
+      const sonar = config.settings?.sonarqube;
+      if (!sonar?.server_url || !sonar?.project_key || typeof sonar.credential_id !== 'string') {
+        return res.status(409).json({ detail: 'Set up SonarQube (server, project key and token) to see its findings here.' });
+      }
+      const credential = await callSonarCredentialHelper(req.params.projectId, sonar.credential_id,
+        'code-quality-sonarqube-fetch', 'POST', {});
+      if (!credential.response.ok || typeof credential.data.token !== 'string') {
+        return res.status(credential.response.status || 503).json({
+          detail: credential.data.detail || 'The saved SonarQube token could not be read from the OS credential store.',
+        });
+      }
+      return await reply(res, await forward(`${base}/sonarqube/issues`, user, {
+        method: 'POST', body: JSON.stringify({ sonarqube_token: credential.data.token }),
+      }), 'SonarQube findings could not be read.');
+    } catch {
+      return res.status(502).json({ detail: 'SonarQube findings could not be read.' });
+    }
+  });
+
   app.put('/api/code-quality/projects/:projectId/external-analyzers', async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;

@@ -76,7 +76,7 @@ Rule text goes only to the local model and local embeddings unless the project e
 to go to the remote model**. With a remote embedding provider and the setting off, chat matches rules by
 keyword instead.
 
-The **External analyzers** tab optionally enables SonarQube per project. It executes in an isolated
+The **SonarQube** setup in the **Check-ins** view (it was the Code quality *External analyzers* tab; old links still open it) optionally enables SonarQube per project. It executes in an isolated
 remote analyzer worker, never in the API process. The remote setup described below runs SonarQube,
 PostgreSQL, and the isolated worker container on a host you approve; it does not run the Developer
 Assistant application or require a repository checkout. The API requires the worker's mutual-TLS identity

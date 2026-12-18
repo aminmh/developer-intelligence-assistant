@@ -177,6 +177,27 @@ def check_sonarqube_access(target: dict[str, Any], server_url: str,
             "project_key": project_key, "server_version": response["server_version"][:80]}
 
 
+def list_sonarqube_issues(target: dict[str, Any], server_url: str,
+                          project_key: str, token: str) -> dict[str, Any]:
+    """Ask the pinned worker to read open SonarQube issues; no source is transferred."""
+    if not isinstance(token, str) or not token or len(token) > 8192:
+        raise RemoteWorkerError("Save a valid SonarQube token before reading findings.")
+    response = _request(target, "POST", "/v1/sonarqube/issues", {
+        "schema_version": 1, "server_url": server_url,
+        "project_key": project_key, "token": token,
+    }, timeout=45)
+    issues = response.get("issues")
+    if (response.get("schema_version") != 1 or response.get("status") != "ready"
+            or response.get("project_key") != project_key or not isinstance(issues, list)
+            or len(issues) > 500 or not isinstance(response.get("server_version"), str)
+            or type(response.get("total")) is not int or not isinstance(response.get("truncated"), bool)
+            or not all(isinstance(item, dict) for item in issues)):
+        raise RemoteWorkerError("The analyzer worker returned an invalid SonarQube findings result.")
+    return {"schema_version": 1, "status": "ready", "project_key": project_key,
+            "server_version": response["server_version"][:80], "issues": issues,
+            "total": response["total"], "truncated": response["truncated"]}
+
+
 def _filtered_source_bundle(archive_data: bytes, files: list[str]) -> tuple[bytes, dict[str, int]]:
     """Create a transient archive containing only validated inventory paths."""
     from code_quality.service import MAX_FILE_BYTES, MAX_SCAN_BYTES, _safe_archive_path

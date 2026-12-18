@@ -20,7 +20,7 @@ import zipfile
 from fastapi import FastAPI, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 
-from code_quality.external_analyzers import check_sonarqube_access, run_sonarqube
+from code_quality.external_analyzers import check_sonarqube_access, list_sonarqube_issues, run_sonarqube
 from code_quality.scip_index import run_scip
 from code_quality.taint_analysis import run_taint_analysis, validate_stubs
 from code_quality import history_secrets
@@ -320,6 +320,26 @@ async def check_sonarqube_connection(request: Request) -> dict[str, Any]:
     except Exception as exc:
         logger.warning("sonarqube_access_check_failed error_type=%s", type(exc).__name__)
         raise HTTPException(503, "SonarQube access could not be verified; check the token and project permissions.") from exc
+
+
+@app.post("/v1/sonarqube/issues")
+async def read_sonarqube_issues(request: Request) -> dict[str, Any]:
+    payload = await _read_bounded_json(request, max_bytes=16_000)
+    if set(payload) != {"schema_version", "server_url", "project_key", "token"} or payload.get("schema_version") != 1:
+        raise HTTPException(422, "SonarQube findings request is invalid.")
+    server_url, project_key, token = payload.get("server_url"), payload.get("project_key"), payload.get("token")
+    if (not isinstance(server_url, str) or len(server_url) > 2048
+            or not isinstance(project_key, str) or len(project_key) > 200
+            or not isinstance(token, str) or not token or len(token) > 8192):
+        raise HTTPException(422, "SonarQube findings request is invalid.")
+    _validate_sonar_target({"sonarqube": {"enabled": True, "server_url": server_url}})
+    try:
+        return await run_in_threadpool(list_sonarqube_issues, server_url, project_key, token)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        logger.warning("sonarqube_issue_read_failed error_type=%s", type(exc).__name__)
+        raise HTTPException(503, "SonarQube findings could not be read; check the token and project permissions.") from exc
 
 
 @app.post("/v1/jobs")
