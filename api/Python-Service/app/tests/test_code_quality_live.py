@@ -1230,3 +1230,57 @@ def test_only_the_targets_own_login_path_may_be_posted_on_a_non_disposable_targe
 def test_without_the_scanner_browser_audits_are_unavailable_and_the_run_completes():
     result = _l2_run(Site({"/": (200, SECURE, b"ok")}), _plan(browser_pages=["/"]))
     assert result["browser"]["status"] == "unavailable" and result["outcome"] == "completed"
+
+
+# ===== Phase 7: against a real local HTTP server (plan task 25) =========================================
+
+def test_a_level_one_run_over_real_http_sends_only_safe_tagged_requests_and_finds_what_the_server_shows():
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    seen: list[tuple[str, str, str | None]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def _answer(self):
+            seen.append((self.command, self.path, self.headers.get("X-DevAssistant-Benchmark")))
+            path = self.path.split("?", 1)[0]
+            if path == "/.env":
+                status, kind, body = 200, "text/plain", b"APP_KEY=base64:abc\nDB_PASSWORD=secret\n"
+            elif path == "/":
+                status, kind, body = 200, "text/html", b"<html><body>shop</body></html>"
+            else:
+                status, kind, body = 404, "text/html", b"not found"
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Server", "nginx/1.25.3")
+            self.send_header("Set-Cookie", "session=abc123; path=/")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        do_GET = do_HEAD = do_OPTIONS = do_POST = do_PUT = do_PATCH = do_DELETE = _answer
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        plan = _plan(origin=f"http://127.0.0.1:{server.server_address[1]}")
+        context = {"findings": [], "planning": {"routes": [], "exposure_probes": []}, "span_reader": lambda *_a: [],
+                   "scanner": NoScanner()}
+        result = live.run(plan, context, sleep=lambda _s: None, stages=checks.stages(1), finalize=checks.finalize)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert seen and result["outcome"] == "completed"
+    assert {method for method, _path, _tag in seen} <= {"GET", "HEAD", "OPTIONS"}
+    assert {tag for _method, _path, tag in seen} == {plan["run_id"]}
+    rules = _rules(result)
+    assert {"live-missing-csp", "live-cookie-without-httponly", "live-version-banner", "live-exposed-file"} <= rules
+    assert [row["live"]["route"] for row in result["findings"] if row["rule"] == "live-exposed-file"] == ["/.env"]
+    assert result["provenance"]["requests"] == len(seen)
+    report = json.dumps(result, default=str)
+    assert "abc123" not in report and "DB_PASSWORD=secret" not in report
