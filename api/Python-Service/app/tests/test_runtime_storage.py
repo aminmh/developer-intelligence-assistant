@@ -105,3 +105,54 @@ def test_remote_storage_uses_clickhouse_router(monkeypatch):
 
     assert connection["mode"] == "remote"
     assert connection["url"] == "http://telemetry-clickhouse-router:8123"
+
+
+def _startup(tmp_path, monkeypatch, restarts, *, relay_error=None):
+    monkeypatch.setattr(runtime_storage, "_BASE_CONFIG", BASE_CONFIG)
+    monkeypatch.setattr(runtime_storage, "_STATE_DIR", tmp_path)
+    monkeypatch.setattr(runtime_storage, "_CONTROL_DIR", tmp_path / "control")
+    monkeypatch.setattr(runtime_storage, "get_storage_target", lambda _registry=None: {"mode": "local", "database": "telemetry"})
+    monkeypatch.setattr(runtime_storage, "write_router_target", lambda _target: None)
+    monkeypatch.setattr(runtime_storage, "write_ssh_target", lambda _target: None)
+
+    def restart():
+        restarts.append(True)
+        if relay_error:
+            raise relay_error
+        return True
+
+    monkeypatch.setattr(runtime_storage, "request_collector_restart", restart)
+    runtime_storage.initialize_runtime_storage()
+
+
+def test_startup_restarts_a_collector_that_holds_an_older_config(tmp_path, monkeypatch):
+    if not BASE_CONFIG.is_file():
+        pytest.skip("Collector base configuration is not available in this checkout")
+    restarts = []
+    (tmp_path / "collector-runtime.yaml").write_text("service: {pipelines: {}}\n", encoding="utf-8")
+
+    _startup(tmp_path, monkeypatch, restarts)
+
+    assert restarts == [True]
+
+
+def test_startup_does_not_restart_for_a_first_or_unchanged_config(tmp_path, monkeypatch):
+    if not BASE_CONFIG.is_file():
+        pytest.skip("Collector base configuration is not available in this checkout")
+    restarts = []
+
+    _startup(tmp_path, monkeypatch, restarts)  # no file yet: the Collector waits for it
+    _startup(tmp_path, monkeypatch, restarts)  # same content
+
+    assert restarts == []
+
+
+def test_startup_survives_a_relay_that_is_not_ready(tmp_path, monkeypatch):
+    if not BASE_CONFIG.is_file():
+        pytest.skip("Collector base configuration is not available in this checkout")
+    restarts = []
+    (tmp_path / "collector-runtime.yaml").write_text("old: true\n", encoding="utf-8")
+
+    _startup(tmp_path, monkeypatch, restarts, relay_error=ConnectionResetError())
+
+    assert restarts == [True]
