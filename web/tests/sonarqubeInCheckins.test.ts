@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { legacyExternalAnalyzersSearch, sonarqubePanelRequested } from '../src/utils/externalAnalyzersLink';
+import { legacyExternalAnalyzersSearch, setupPanelRequested } from '../src/utils/externalAnalyzersLink';
 import { filterIssues, severityRank, type SonarIssue } from '../src/components/checkins/sonarFindings';
 import { registerCodeQualityRoutes } from '../src/server/codeQualityRoutes';
 
@@ -10,12 +10,12 @@ const source = (path: string) => readFileSync(fileURLToPath(new URL(`../src/${pa
 
 test('the old External analyzers link opens the SonarQube setup in Check-ins and keeps the other parameters', () => {
   assert.equal(legacyExternalAnalyzersSearch('?tab=code-quality&panel=external&project=shop'),
-    '?tab=check-ins&panel=sonarqube&project=shop');
+    '?tab=check-ins&panel=setup&project=shop');
   assert.equal(legacyExternalAnalyzersSearch('?tab=code-quality&panel=rules'), null);
-  assert.equal(legacyExternalAnalyzersSearch('?tab=check-ins&panel=sonarqube'), null);
+  assert.equal(legacyExternalAnalyzersSearch('?tab=check-ins&panel=setup'), null);
   assert.equal(legacyExternalAnalyzersSearch('?panel=external'), null, 'only the Code quality tab used this panel');
-  assert.equal(sonarqubePanelRequested('?tab=check-ins&panel=sonarqube'), true);
-  assert.equal(sonarqubePanelRequested('?tab=check-ins'), false);
+  assert.equal(setupPanelRequested('?tab=check-ins&panel=setup'), true);
+  assert.equal(setupPanelRequested('?tab=check-ins'), false);
 });
 
 test('Code quality no longer offers External analyzers; Check-ins shows SonarQube beside Sentry', () => {
@@ -23,6 +23,8 @@ test('Code quality no longer offers External analyzers; Check-ins shows SonarQub
   assert.equal(/External analyzers|ExternalAnalyzerSetup|'external'/.test(quality), false);
   const checkIns = source('components/CheckInsView.vue');
   assert.ok(checkIns.indexOf('<SentryPanel') !== -1 && checkIns.indexOf('<SonarQubePanel') > checkIns.indexOf('<SentryPanel'));
+  assert.ok(checkIns.indexOf('<CheckInCalendar') < checkIns.indexOf("v-else id=\"checkins-setup-panel\""), 'Sentry and SonarQube sit on the Setup tab, not under the calendar');
+  assert.ok(checkIns.includes("values: ['check-ins', 'setup']"));
   assert.ok(source('components/checkins/SonarQubePanel.vue').includes("import ExternalAnalyzerSetup from './ExternalAnalyzerSetup.vue'"));
   assert.ok(source('App.vue').includes('openLegacyExternalAnalyzersLink();'), 'old links are rewritten before the tab is read');
 });
@@ -89,4 +91,12 @@ test('the findings route asks for setup when SonarQube has no server, key or sav
     assert.equal(response.statusCode, 409);
     assert.match(response.body.detail, /Set up SonarQube/);
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test('Rules opens under the toolbar like Subscribe, above the week view', () => {
+  const calendar = source('components/checkins/CheckInCalendar.vue');
+  const feed = calendar.indexOf('<div v-if="showFeed"');
+  const rules = calendar.indexOf('<CheckInRules v-if="showRules"');
+  assert.ok(rules !== -1 && feed !== -1 && rules < feed, 'Rules and Subscribe panels come right after the toolbar');
+  assert.ok(rules < calendar.indexOf("view === 'week'", feed), 'Rules is not below the week view');
 });
