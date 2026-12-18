@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import {
   AlertCircle, Copy, Flag, ArrowDownRight, ArrowRight, ArrowUpRight, Boxes, Bug, Calendar, ChevronDown, ChevronsUpDown, CircleCheck, Code, Cpu,
   Download, Eye, Files, FileSearch, FlaskConical, Gauge, GitBranch, GitCommitHorizontal, GitCompareArrows, Library, LifeBuoy, ListChecks,
-  LoaderCircle, Play, Plug, Radar, RefreshCw, Save, SearchCode, ShieldAlert, SlidersHorizontal, Sparkles, Trash2, TriangleAlert,
+  LoaderCircle, Play, Radar, RefreshCw, Save, SearchCode, ShieldAlert, SlidersHorizontal, Sparkles, Trash2, TriangleAlert,
   Waypoints, Wrench, X, Zap, Workflow, BookOpen, Languages, Accessibility, ShieldCheck, Rocket,
 } from 'lucide-vue-next';
 import ConfirmModal from './ConfirmModal.vue';
@@ -17,7 +17,6 @@ import SourcePreview from './code-quality/SourcePreview.vue';
 import DirectoryExclusionTree from './code-quality/DirectoryExclusionTree.vue';
 import PublicRouteSettings from './code-quality/PublicRouteSettings.vue';
 import BusinessRuleReviews from './code-quality/BusinessRuleReviews.vue';
-import ExternalAnalyzerSetup from './code-quality/ExternalAnalyzerSetup.vue';
 import { useUrlTab } from '../composables/useUrlTab';
 import { useProjectScope } from '../composables/useProjectScope';
 import type { UploadedFile } from '../types';
@@ -85,13 +84,13 @@ type HistoryRow = Pick<Report, 'report_id' | 'project_id' | 'revision_id' | 'com
 
 const registeredRevisions = ref<ProjectRevision[]>([]);
 const projects = computed(() => assessmentRevisions(props.files, registeredRevisions.value));
-type QualityTab = 'assessment' | 'compare' | 'regression' | 'release-gate' | 'performance' | 'rules' | 'external';
+type QualityTab = 'assessment' | 'compare' | 'regression' | 'release-gate' | 'performance' | 'rules';
 type ReportSection = 'diagnostics' | 'plan' | 'findings';
 // The sections of one report, as tabs under the scores; kept in the URL (?section=) so a reload or a shared link opens the same one.
 const reportSection = useUrlTab<ReportSection>({ values: ['diagnostics', 'plan', 'findings'], fallback: 'findings', queryKey: 'section' });
 // Gate links posted before the release gate had its own tab named `panel=regression`; open them on the gate tab.
 openLegacyGateLink();
-const activeTab = useUrlTab<QualityTab>({ values: ['assessment', 'compare', 'regression', 'release-gate', 'performance', 'rules', 'external'], fallback: 'assessment' });
+const activeTab = useUrlTab<QualityTab>({ values: ['assessment', 'compare', 'regression', 'release-gate', 'performance', 'rules'], fallback: 'assessment' });
 const selectedRevision = ref('');
 // The header switcher picks the project; this page lists that project's revisions.
 const scope = useProjectScope();
@@ -886,7 +885,6 @@ const qualityTabs = [
   { id: 'release-gate' as const, label: 'Release gate', icon: Rocket, domId: 'quality-release-gate-tab', panel: 'quality-release-gate-panel' },
   { id: 'performance' as const, label: 'Performance', icon: Zap, domId: 'quality-performance-tab', panel: 'quality-performance-panel' },
   { id: 'rules' as const, label: 'Checks', icon: ListChecks, domId: 'quality-rules-tab', panel: 'quality-rules-panel' },
-  { id: 'external' as const, label: 'External analyzers', icon: Plug, domId: 'quality-external-analyzers-tab', panel: 'quality-external-analyzers-panel' },
 ];
 // On a narrow screen the tabs scroll sideways; keep the selected one visible.
 const revealActiveTab = () => {
@@ -1604,9 +1602,6 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
       </div>
       <div v-else-if="activeTab === 'rules'" id="quality-rules-panel" role="tabpanel" aria-labelledby="quality-rules-tab" class="cq-legacy">
         <RuleManager :project-id="selectedProject?.project_id || ''" :revision-id="selectedProject?.revision_id || ''" />
-      </div>
-      <div v-else-if="activeTab === 'external'" id="quality-external-analyzers-panel" role="tabpanel" aria-labelledby="quality-external-analyzers-tab" class="cq-legacy">
-        <ExternalAnalyzerSetup :project-id="selectedProject?.project_id || ''" />
       </div>
     </div>
   </section>

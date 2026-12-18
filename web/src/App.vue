@@ -29,6 +29,7 @@ import ToggleCard from './components/ToggleCard.vue';
 import type { RAGConfig, SearchMatch, LLMUsage, ContextUsage, ChatBusinessRuleSource, ToolCallView, ToolAvailability, CitationPreview, ApprovalView } from './types';
 import { mergeToolCalls } from './utils/agentTools';
 import { describeRevision, relativeAge, type ChatProjectRevisions, type RevisionView } from './utils/chatRevisions';
+import { openLegacyExternalAnalyzersLink } from './utils/externalAnalyzersLink';
 import { makeRequest } from './ui/makeRequest';
 import { useProjectFiles } from './composables/useProjectFiles';
 import { validateUploadIdentity } from './services/uploadIdentity';
@@ -50,6 +51,8 @@ const UiMapView = defineAsyncComponent(() => import('./components/UiMapView.vue'
 
 type AppTab = 'chat' | 'files' | 'config' | 'logs' | 'schema' | 'runtime' | 'code-quality' | 'data' | 'ui-map' | 'check-ins';
 const VALID_TABS: AppTab[] = ['chat', 'files', 'config', 'logs', 'schema', 'runtime', 'code-quality', 'data', 'ui-map', 'check-ins'];
+// The External analyzers tab moved from Code quality to Check-ins: open old links there.
+openLegacyExternalAnalyzersLink();
 const tabFromUrl = (): AppTab => {
   const value = new URLSearchParams(window.location.search).get('tab');
   return VALID_TABS.includes(value as AppTab) ? value as AppTab : 'chat';
@@ -1311,7 +1314,7 @@ const pageMeta: Record<AppTab, { title: string; description: string }> = {
   files: { title: 'Knowledge base', description: 'Upload, version and index projects' },
   'code-quality': { title: 'Code quality', description: 'Scores, analyzers and rule reviews' },
   runtime: { title: 'Runtime', description: 'Traces and host telemetry' },
-  'check-ins': { title: 'Check-ins', description: 'Follow-ups and Sentry issues for the project' },
+  'check-ins': { title: 'Check-ins', description: 'Follow-ups, Sentry issues and SonarQube findings for the project' },
   schema: { title: 'Database schema', description: 'Explore and edit the data model' },
   'ui-map': { title: 'UI map', description: 'Routes, components and requests of a front end' },
   data: { title: 'Data management', description: 'Inspect and remove stored data' },

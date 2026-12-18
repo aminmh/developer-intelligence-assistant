@@ -258,6 +258,53 @@ def check_sonarqube_access(server_url: str, project_key: str, token: str) -> dic
             "server_version": _sonar_server_version(server, token), "read_access": "verified"}
 
 
+_SONAR_ISSUE_PAGE = 100
+_SONAR_ISSUE_PAGES = 2
+
+
+def list_sonarqube_issues(server_url: str, project_key: str, token: str) -> dict[str, Any]:
+    """Read the project's open SonarQube issues for the Check-ins view, worst first, without uploading source."""
+    server = _normalize_sonar_url(server_url)
+    if not isinstance(project_key, str) or not _SONAR_KEY.fullmatch(project_key):
+        raise ExternalAnalyzerError("Use a valid SonarQube project key before reading findings.")
+    if not isinstance(token, str) or not token.strip() or len(token) > 8192:
+        raise ExternalAnalyzerError("Save a valid SonarQube token before reading findings.")
+    issues: list[dict[str, Any]] = []
+    total = 0
+    for page in range(1, _SONAR_ISSUE_PAGES + 1):
+        payload = _sonar_json(server, token, "issues/search", {
+            "componentKeys": project_key, "resolved": "false", "s": "SEVERITY", "asc": "false",
+            "p": page, "ps": _SONAR_ISSUE_PAGE,
+        })
+        raw = payload.get("issues")
+        if not isinstance(raw, list):
+            raise ExternalAnalyzerError("SonarQube returned an invalid issue list.")
+        paging = payload.get("paging") if isinstance(payload.get("paging"), dict) else {}
+        total = paging.get("total") if type(paging.get("total")) is int else max(total, len(issues) + len(raw))
+        for issue in raw:
+            if not isinstance(issue, dict) or not isinstance(issue.get("message"), str) or not issue["message"].strip():
+                continue
+            line = issue.get("line")
+            tags = issue.get("tags") if isinstance(issue.get("tags"), list) else []
+            issues.append({
+                "key": str(issue.get("key") or "")[:80],
+                "rule": str(issue.get("rule") or "unknown")[:180],
+                "severity": str(issue.get("severity") or "INFO").lower()[:20],
+                "type": str(issue.get("type") or "CODE_SMELL").lower()[:30],
+                "status": str(issue.get("status") or "OPEN").lower()[:30],
+                "file": str(issue.get("component") or "").split(":", 1)[-1][:500],
+                "line": line if type(line) is int and line > 0 else None,
+                "message": issue["message"][:600],
+                "tags": [str(tag)[:60] for tag in tags if isinstance(tag, str)][:10],
+                "created_at": str(issue.get("creationDate") or "")[:40] or None,
+            })
+        if len(raw) < _SONAR_ISSUE_PAGE:
+            break
+    return {"schema_version": 1, "status": "ready", "project_key": project_key,
+            "server_version": _sonar_server_version(server, token),
+            "issues": issues, "total": max(total, len(issues)), "truncated": total > len(issues)}
+
+
 def _extract_assessment_files(archive_data: bytes, files: list[str], destination: str) -> int:
     from code_quality.service import MAX_FILE_BYTES, _safe_archive_path
     selected = set(files)
