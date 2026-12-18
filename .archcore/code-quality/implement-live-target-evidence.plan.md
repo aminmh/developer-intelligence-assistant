@@ -89,7 +89,9 @@ The live part is a stage of `assess_revision` in @api/Python-Service/app/code_qu
 ### Phase 6 — View
 
 23. Target settings (ownership statement, disposable mark, reset path, extra hosts, budgets) and the start dialog's target and level choice. — @web/src/components/code-quality/PerformanceSetup.vue, @web/src/components/CodeQualityView.vue
+   - note: implemented at 735de58 (@web/src/components/code-quality/performance/TargetForm.vue, @web/src/components/code-quality/LiveCheckChoice.vue); `npm run lint`, `npx tsx --test tests/codeQualityLiveReport.test.ts` and `vite build` pass. Not yet used in a browser: it is checked during task 26.
 24. Live checks section in the report: outcome, target, level, live findings, confirmation badges on static findings, blocked-request counts, routes reached. — @web/src/components/CodeQualityView.vue
+   - note: implemented at 735de58 (@web/src/components/code-quality/LiveChecksReport.vue, @web/src/code-quality/liveReport.ts); the same checks pass. Not yet seen with a real report: it is checked during task 26.
 
 ### Phase 7 — Verification
 
@@ -120,6 +122,11 @@ The live part is a stage of `assess_revision` in @api/Python-Service/app/code_qu
 - Hazard: live scores vary with the environment → provenance and non-equivalent comparisons.
 
 ## Clarifications
+
+### 2026-12-19 — Phase 6 implemented at 735de58; tasks 23-24 wait for a browser check in task 26
+
+- Task 23: the target form has a "Live checks in assessments" group. The ownership statement and the disposable mark are shared `ToggleCard`s (rule shared-toggle-card); the form sends `ownership_statement` true or false only when the user changes it, and the API records it. Pages and extra hosts are one per line; empty lines are dropped on save; the reset path is sent only for disposable targets. Assessment setup has a "Live checks" choice: an operator picks a saved target of the project, level 0, 1 or 2 (2 is disabled for targets not marked disposable) and, for HTTP login targets, the login for this run. A choice without the ownership statement is not sent. A running assessment shows "Cancel assessment", which calls the cancel endpoint from Phase 1.
+- Task 24: reports with `live` get a "Live checks" tab (`?section=live`) with outcome, target, level, requests, blocked counts, confirmation counts, tool status, live findings (each opens its row in the findings list), audited pages with medians, routes reached from the request log, and stages. Static findings carry a badge from `confirmation` (or `live.confirmations`): "Confirmed live" (bad tone), "Not reproduced live" (ok tone), or "Not tested live" with the reason; live findings carry "Live check".
 
 ### 2026-12-19 — Phase 5 implemented at 8ebe670; task 22 proven, tasks 19-21 wait for a built image
 
