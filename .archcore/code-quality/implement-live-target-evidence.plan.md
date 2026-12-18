@@ -67,9 +67,13 @@ The live part is a stage of `assess_revision` in @api/Python-Service/app/code_qu
 ### Phase 4 — Scanner container and level 2
 
 15. Add the scanner container and its egress proxy as an optional Compose profile, outside the default install; pin images by digest. — @api/docker-compose.yml, new scanner image (no existing target)
+   - note: implemented at d635614 (@api/scanner/); the proxy and service logic pass `pytest tests/test_code_quality_live.py -k "egress_proxy or scanner_service or without_the_scanner"`. Open: the digests (`LIVE_SCANNER_ZAP_DIGEST`, `LIVE_EGRESS_PYTHON_DIGEST`) need registry access to look up, and the image has not been built, so this task is not proven yet.
 16. Run a ZAP active scan from a generated automation plan limited to the target and known routes; normalize alerts by CWE and route; confirm matching taint findings. — new live module, @api/Python-Service/app/code_quality/taint_analysis.py
+   - note: plan generation, normalization and taint confirmation pass `pytest tests/test_code_quality_live.py -k "zap or pinned_target_only"` at d635614; the ZAP command line in @api/scanner/service.py is unproven until a built image runs it against pizza-builder (task 26).
 17. Run Schemathesis against the revision's OpenAPI document or one built from route and parameter hints. — new live module, @api/Python-Service/app/agent/plugins/frameworks/laravel/probe_hints.py
-18. Write confirmation of state-changing unprotected routes and attempt-limit probes on login routes, after the reset path. — new live module
+   - note: schema choice, JUnit parsing and normalization pass `pytest tests/test_code_quality_live.py -k "schemathesis or openapi or scanner_service"` at d635614; the Schemathesis command line is unproven until a built image runs it (task 26).
+18. [x] Write confirmation of state-changing unprotected routes and attempt-limit probes on login routes, after the reset path. — new live module
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_code_quality_live.py -k "level_two_resets or level_one_gets_no_writes or attempt_limits"` @ d635614
 
 ### Phase 5 — Browser audits
 
@@ -112,6 +116,14 @@ The live part is a stage of `assess_revision` in @api/Python-Service/app/code_qu
 - Hazard: live scores vary with the environment → provenance and non-equivalent comparisons.
 
 ## Clarifications
+
+### 2026-12-19 — Phase 4 implemented at d635614; task 18 proven, tasks 15-17 wait for a built image
+
+- Task 15: `docker compose --profile scanner` adds `live-scanner` (@api/scanner/Dockerfile: ZAP base image, Schemathesis, Lighthouse, Chromium, and the job service @api/scanner/service.py) on the internal network `live_scanner`, and `live-egress` (@api/scanner/egress_proxy.py, standard library) on `live_scanner` and `live_egress`. python-api joins `live_scanner` and opens the proxy per job through a control endpoint guarded by `LIVE_EGRESS_CONTROL_TOKEN`, which the scanner does not get. The target is reached only at the address python-api pinned; extra hosts (browser audits) are resolved by the proxy and refused when private, loopback or link-local; refusals are counted per job. Images pin their base by digest through build arguments and do not build while a digest is empty. Without the profile, or without the token, level 2 scans are recorded `unavailable` and the run continues. [assumption] Tool versions ZAP 2.16.1, Schemathesis 4.0.3, Lighthouse 12.6.1 are listed in @api/THIRD_PARTY_NOTICES.md; they were not checked against a registry here.
+- Task 16: the automation plan has a `replacer` job that adds the live run header to every request (clause 10), a `requestor` seeding `/` and the known GET routes (placeholders from the target's route parameters or `1`), an `activeScan` limited to the `live` context (origin plus one regex per known route) and at most 8 minutes, and a `traditional-json` report. Alerts with risk low or higher become one finding per plugin and route (`zap-<pluginid>`, severity from risk, CWE kept); a taint finding with the same CWE whose file or trace includes the route handler's file is `confirmed`; other taint findings stay `not_tested` (`scan_found_no_match`, `scanner_unavailable` or `scanner_failed`). Scans run unauthenticated.
+- Task 17: the revision's own `openapi`/`swagger` JSON or YAML document is preferred, else one is built from the known routes with path parameters; Schemathesis failures become `schemathesis-server-error` (Reliability error) or `schemathesis-<check>` (Reliability warning).
+- Task 18: the reset path is POSTed once before writes. Writes carry no credentials and an empty form body: 2xx, 3xx or 422 confirms, 401, 403 or a redirect to login refutes, 419 is `not_tested` with `csrf_required`. A disposable target at level 1 marks writes `level_not_selected`. Login routes are the target's HTTP login path and POST routes whose path ends in login, sign-in or session; 20 failed logins with a random user, stopping at 423, 429 or `Retry-After`; slowed means an attempt three times and 500 ms slower than the first ones. All 419 answers record `csrf_required` and no finding.
+- Checks: the full Python suite (integration tests deselected) fails the same 26 tests as `release.1.7.0`; `docker compose config` and `docker compose --profile scanner config` validate.
 
 ### 2026-12-18 — Phase 3 implemented and proven at efc7355
 
