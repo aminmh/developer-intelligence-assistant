@@ -44,11 +44,16 @@ The live part is a stage of `assess_revision` in @api/Python-Service/app/code_qu
 
 ### Phase 2 — Levels 0 and 1
 
-7. Passive checks on every live response: security headers, cookie flags, version banners, error disclosure; one finding per rule with route counts and examples. — new live module
-8. Confirm or refute unprotected routes from the route authorization check with unauthenticated GET or HEAD; mark state-changing ones `not_tested` on non-disposable targets. — new live module, @api/Python-Service/app/code_quality/route_authorization.py
-9. Add the `exposure_probes` capability and its records; provide probes in the Laravel and Symfony plugins for the configuration risks they already report (for example Telescope, Debugbar, the Symfony profiler), chosen from each framework's own guidance. — @api/Python-Service/app/agent/core/capability.py, @api/Python-Service/app/agent/plugins/frameworks/laravel/, @api/Python-Service/app/agent/plugins/frameworks/symfony/
-10. Probe the fixed list of leaked paths and run the CORS probe. — new live module
-11. Normalize live findings and confirmation states; change the rubric so confirmed findings weigh more and `not_reproduced` keeps static weight; bump the rubric version. — @api/Python-Service/app/code_quality/rubrics/, @api/Python-Service/app/code_quality/service.py
+7. [x] Passive checks on every live response: security headers, cookie flags, version banners, error disclosure; one finding per rule with route counts and examples. — new live module
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_code_quality_live.py -k "passive or disclosure or well_configured"` @ aaf5cfb
+8. [x] Confirm or refute unprotected routes from the route authorization check with unauthenticated GET or HEAD; mark state-changing ones `not_tested` on non-disposable targets. — new live module, @api/Python-Service/app/code_quality/route_authorization.py
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_code_quality_live.py -k "unprotected or level_zero or budget"` @ aaf5cfb
+9. [x] Add the `exposure_probes` capability and its records; provide probes in the Laravel and Symfony plugins for the configuration risks they already report (for example Telescope, Debugbar, the Symfony profiler), chosen from each framework's own guidance. — @api/Python-Service/app/agent/core/capability.py, @api/Python-Service/app/agent/plugins/frameworks/laravel/, @api/Python-Service/app/agent/plugins/frameworks/symfony/
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_code_quality_live.py tests/test_framework_fixtures.py -k "exposure or fixture_records_match_expected"` @ aaf5cfb
+10. [x] Probe the fixed list of leaked paths and run the CORS probe. — new live module
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_code_quality_live.py -k "leaked or cors"` @ aaf5cfb
+11. [x] Normalize live findings and confirmation states; change the rubric so confirmed findings weigh more and `not_reproduced` keeps static weight; bump the rubric version. — @api/Python-Service/app/code_quality/rubrics/, @api/Python-Service/app/code_quality/service.py
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_code_quality_live.py -k "weighs_more or reach_the_report"` @ aaf5cfb
 
 ### Phase 3 — Live Performance
 
@@ -104,6 +109,15 @@ The live part is a stage of `assess_revision` in @api/Python-Service/app/code_qu
 - Hazard: live scores vary with the environment → provenance and non-equivalent comparisons.
 
 ## Clarifications
+
+### 2026-12-18 — Phase 2 implemented and proven at aaf5cfb
+
+- Tasks 7-10 live in `code_quality/live_checks.py`. Probes run first and the passive checks read every response the session received (kept in memory only), so probe responses are checked too. Live findings have `lv_` evidence ids from rule, method and route only; passive findings are one per rule (route `*`) with `route_count` and up to ten example routes. An error-disclosure excerpt is redacted first, then cut to 256 characters. A CSRF token cookie is not expected to be HttpOnly. A 5xx answer to a live request is a Reliability finding (clause 33).
+- Task 8: a route is confirmed when an unauthenticated GET answers 2xx without a login form, refuted on 401/403, a redirect to a login path or a login form, otherwise `not_tested` with `inconclusive_response`. Placeholders take the target's `route_params` or `1`. At most 60 route probes. Reasons used: `level_not_selected`, `write_method_on_non_disposable_target`, `budget`, `no_route_mapping`, `target_unreachable`, `not_probed`.
+- Task 9: `ExposureProbeRecord` (method GET or HEAD, path, status and body or Location signature, the `config_risks` rules it confirms, the guidance it follows) comes from an `exposure_probes` list in each plugin's `knowledge.yml`. Laravel: Telescope dashboard, Debugbar assets, Ignition health check. Symfony: profiler index redirect and profiler search. A matching probe confirms its linked risks and adds its own finding; a non-matching one refutes them. Framework fixture snapshots gained `exposure_probes.json`.
+- Task 10: fourteen fixed leaked paths, each reported only when the body matches the file's signature (a 200 alone is not enough, so single-page apps that answer every path do not raise findings); the CORS probe sends a foreign `Origin` to `/` and up to four GET routes without placeholders, API routes first.
+- Task 11: [assumption] a confirmed finding weighs 1.5 times its severity penalty in deterministic scoring; the evaluator is told the same rule and gets a `live_checks` summary (outcome, level, request and probe counts, confirmation states). Rubric versions move to `code-quality-rubric-10` and, with business rules, `-11`. Only Security, Reliability, Performance and Accessibility take live findings; false-positive marks apply to them.
+- Checks: the full Python suite (integration tests deselected) fails the same 26 tests as `release.1.7.0`.
 
 ### 2026-12-18 — Phase 1 implemented and proven at 7968007
 
