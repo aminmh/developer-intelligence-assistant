@@ -380,3 +380,23 @@ licence text ships in `/opt/ts-facts/node_modules/<package>/`. Regenerate this t
 Node.js 24.22.1 from https://nodejs.org/dist/, verified by SHA-256 per architecture in both Dockerfiles. MIT
 licence; the licences of the components it bundles (npm, V8, ICU, OpenSSL and others) are in
 `/opt/node/LICENSE` inside the image.
+
+## Live checks: k6 (API image, `/usr/local/bin/k6`)
+
+k6 0.54.0, copied unmodified from the `grafana/k6:0.54.0` image (`Python-Service/Dockerfile`). Licence AGPL-3.0.
+The API runs it as a separate process for benchmarks and for live Performance in assessments
+(`.archcore/code-quality/live-target-evidence.spec.md`); no k6 code is linked into Developer Assistant.
+Whoever redistributes the API image must offer k6's corresponding source: the unmodified source of this
+release is https://github.com/grafana/k6/tree/v0.54.0, and its licence is in that tree's `LICENSE.md`.
+
+## Live checks: scanner container (optional Compose profile `scanner`, not in the default install)
+
+Tools for level 2 active testing and browser audits run only in the optional scanner image. Versions and
+digests are pinned in `scanner/Dockerfile` and listed here when the image is built.
+
+| Component | Licence | Source | Use |
+|---|---|---|---|
+| ZAP (Zed Attack Proxy) | Apache-2.0 | https://github.com/zaproxy/zaproxy | Level 2 active scan from an automation plan |
+| Schemathesis | MIT | https://github.com/schemathesis/schemathesis | Level 2 schema-based fuzzing |
+| Lighthouse | Apache-2.0 | https://github.com/GoogleChrome/lighthouse | Browser audits |
+| Chromium (headless) | BSD-3-Clause, with the third-party licences listed in its `about:credits` | https://chromium.googlesource.com/chromium/src | Browser for Lighthouse; Google Chrome is not bundled |
