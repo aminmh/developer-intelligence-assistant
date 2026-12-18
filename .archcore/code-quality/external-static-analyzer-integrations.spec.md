@@ -15,7 +15,8 @@ Defines optional SonarQube, SCIP, LSP indexer, and Rector analyzer integrations 
 
 - Analyzer registration, orchestration, normalization, and assessment provenance: @api/Python-Service/app/code_quality/.
 - Project-scoped integration settings and authenticated Web proxy: @api/Python-Service/app/code_quality/http.py and @web/src/server/codeQualityRoutes.ts.
-- Integration setup, coverage, and finding provenance: @web/src/components/CodeQualityView.vue.
+- Coverage and finding provenance in reports: @web/src/components/CodeQualityView.vue.
+- SonarQube and analyzer-worker setup, and the developer's list of open SonarQube findings: the Check-ins view, @web/src/components/checkins/SonarQubePanel.vue and @web/src/components/checkins/ExternalAnalyzerSetup.vue. The setup moved there from a Code quality tab (2026-12-18) so SonarQube sits next to the Sentry issues Check-ins already shows (@.archcore/check-in-calendar/sentry-backlog-goes-to-the-improvement-plan-not-the-calendar.adr.md); the settings API under `/code-quality/projects/{id}/external-analyzers` is unchanged because assessments still read it.
 - Existing assessment and analyzer contracts: @.archcore/code-quality/codebase-quality-assessment.spec.md and @.archcore/code-quality/expand-static-analyzer-coverage.plan.md.
 
 ## Normative Behavior
@@ -68,6 +69,9 @@ Defines optional SonarQube, SCIP, LSP indexer, and Rector analyzer integrations 
 37e. WHEN files changed since that revision, the driver MUST look up the definition of every identifier in a changed file that spells a project definition, record each answer as a reference from that file, and query `references` first for the definitions no earlier run answered. WHEN the server lacks go-to-definition, the driver MUST instead query every definition whose name appears in a changed file.
 37f. WHEN run time remains after the changed set, the driver MUST query definitions that no earlier run queried.
 37g. WHEN an export builds on a previous one, the registry MUST report coverage complete only when every definition is queried or reused.
+38. WHEN a user opens Check-ins, the SonarQube panel MUST offer the setup of clauses 10 to 12 and 20 to 23, and the Code quality view MUST NOT offer it.
+39. WHEN a link names the former Code quality tab (`?tab=code-quality&panel=external`), the web app MUST open the SonarQube setup in Check-ins (`?tab=check-ins&panel=sonarqube`).
+40. WHEN the SonarQube panel lists findings, the connector MUST read only open issues of the saved project through the analyzer worker with the saved credential, worst severity first, bounded to 200 issues per read, and MUST NOT upload source, start an assessment or store the findings. The panel states the total and whether the list was cut. [assumption: Check-ins plans only Sentry; SonarQube findings are listed per project, not matched to a developer or turned into check-ins.]
 
 ## Constraints & Invariants
 

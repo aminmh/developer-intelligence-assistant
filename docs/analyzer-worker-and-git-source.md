@@ -16,7 +16,7 @@ api/analyzer-worker/provision-certs.sh /secure/path/analyzer-certs worker.exampl
 ```
 
 Keep `offline-ca/` private keys in secure storage outside both runtime hosts. Keep the `api/` bundle on
-the Developer Assistant host. Copy only the `worker/` bundle to the remote host. In External analyzers,
+the Developer Assistant host. Copy only the `worker/` bundle to the remote host. In Check-ins > SonarQube > Setup,
 set the worker HTTPS address, fetch its fingerprint from the CA-verified connection, test the connection, and enable
 the worker only after consenting to selected-source transfer for that project.
 
