@@ -57,9 +57,12 @@ The live part is a stage of `assess_revision` in @api/Python-Service/app/code_qu
 
 ### Phase 3 — Live Performance
 
-12. Run the target's saved benchmark profile inside the assessment; save it as a benchmark record linked to the report and marked in history. — @api/Python-Service/app/code_quality/performance.py
-13. Score routes against budgets; confirm static Performance findings reachable from slow routes through the symbol graph. — new live module, @api/Python-Service/app/inspection/queries.py
-14. Report per-request database query counts from tagged spans and confirm N+1 findings. — @api/Python-Service/app/telemetry/runtime.py (`span_time_breakdown`)
+12. [x] Run the target's saved benchmark profile inside the assessment; save it as a benchmark record linked to the report and marked in history. — @api/Python-Service/app/code_quality/performance.py
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_code_quality_live.py -k "benchmark_profile or own_k6_port or saves_a_record or no_benchmark or stops_k6"` @ efc7355
+13. [x] Score routes against budgets; confirm static Performance findings reachable from slow routes through the symbol graph. — new live module, @api/Python-Service/app/inspection/queries.py
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_code_quality_live.py -k "three_hops or slow_route"` @ efc7355
+14. [x] Report per-request database query counts from tagged spans and confirm N+1 findings. — @api/Python-Service/app/telemetry/runtime.py (`span_time_breakdown`)
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_code_quality_live.py -k "tagged_spans or runtime_unavailable"` @ efc7355
 
 ### Phase 4 — Scanner container and level 2
 
@@ -109,6 +112,13 @@ The live part is a stage of `assess_revision` in @api/Python-Service/app/code_qu
 - Hazard: live scores vary with the environment → provenance and non-equivalent comparisons.
 
 ## Clarifications
+
+### 2026-12-18 — Phase 3 implemented and proven at efc7355
+
+- Task 12: [assumption] a target's saved benchmark profile is the routes (templates and filled paths) of its latest benchmark in the project, run with the target's current workload, budgets and auth (`performance.benchmark_profile`); without one the report says `no_benchmark_profile`. Level 0 runs no benchmark (`level_not_selected`). The benchmark runs in `code_quality/live_performance.py` through `execute_run`, with the live run id as k6's run header, so benchmark and probe spans share one tag. The assessment run takes a k6 control port from `LIVE_K6_API_PORTS` (6567, 6568) and the global `performance` limit; the live time limit grows by the workload's expected duration (clause 8). The record is saved under the live run id with `made_by: "assessment"`, which links it to `report.live.run_id`; benchmark history shows "run by an assessment". Cancelling during k6 stops k6 through its status API (failure clause 7, the part of task 5 left open) and saves neither report nor benchmark.
+- Task 13: budgets are the target's p95 and error-rate thresholds, or 500 ms and 1%. A route over budget is a `live-route-over-budget` Performance finding; benchmark 5xx counts merge into `live-server-error`. [assumption] "Lies in a symbol the graph reaches" is file-level: a static Performance finding is in the route handler's file or in the file of a symbol reached within three calls (symbol-graph call edges, as flow tracing reads them). Over budget sets it `confirmed`, within budget `not_reproduced`.
+- Task 14: tagged spans give, per route, traced requests and the mean and maximum database spans per request; [assumption] more than 20 on average is a `live-many-queries-per-request` finding and confirms static Performance findings that name N+1 or a query in a loop and are reachable from that route. Growth with result size is not measured (no result size is recorded). The report states known routes and routes reached (clause 40). Without ClickHouse the runtime part is recorded unavailable and the outcome is unchanged.
+- Checks: the full Python suite (integration tests deselected) fails the same 26 tests as `release.1.7.0`; `npm run lint` (tsc) passes.
 
 ### 2026-12-18 — Phase 2 implemented and proven at aaf5cfb
 
