@@ -232,10 +232,11 @@ def write_ssh_target(target: dict) -> None:
     _write_atomic(_STATE_DIR / "ssh-target.json", json.dumps(value, separators=(",", ":")))
 
 
-def write_collector_config(target: dict | None = None) -> None:
+def write_collector_config(target: dict | None = None) -> bool:
+    """Write the Collector config; True when an existing file now holds different content."""
     target = target or get_storage_target()
     if not _BASE_CONFIG.is_file():
-        return
+        return False
     config = yaml.safe_load(_BASE_CONFIG.read_text(encoding="utf-8"))
     if not isinstance(config, dict) or not isinstance(config.get("service"), dict):
         raise RuntimeError("Collector base configuration is invalid")
@@ -243,7 +244,11 @@ def write_collector_config(target: dict | None = None) -> None:
         config["service"]["pipelines"] = {}
     elif target["mode"] == "local":
         _keep_local_pipelines(config)
-    _write_atomic(_STATE_DIR / "collector-runtime.yaml", yaml.safe_dump(config, sort_keys=False))
+    path = _STATE_DIR / "collector-runtime.yaml"
+    content = yaml.safe_dump(config, sort_keys=False)
+    previous = path.read_text(encoding="utf-8") if path.is_file() else None
+    _write_atomic(path, content)
+    return previous is not None and previous != content
 
 
 # Local mode keeps only the full-span pipeline: nothing reads the tail-sampled traces or the span
@@ -316,7 +321,14 @@ def initialize_runtime_storage() -> None:
     target = get_storage_target()
     write_router_target(target)
     write_ssh_target(target)
-    write_collector_config(target)
+    if write_collector_config(target):
+        # A Collector that started before this file was rewritten (after an update, or a restart in the
+        # wrong order) is still running the old rules. Restart it so it reads the new file. If the relay
+        # is not up yet, the Collector has not started and will read the new file itself.
+        try:
+            request_collector_restart()
+        except (OSError, RuntimeError):
+            pass
 
 
 def _apply_target(target: dict, previous: dict, store, *, restart_collector: bool) -> bool:
