@@ -29,6 +29,8 @@ export type Run = {
   runner_version: string; complete: boolean; cancelled: boolean; partial_reasons: string[]; thresholds: Target['thresholds'];
   thresholds_failed?: boolean; route_results: RouteResult[]; created_at: string; finished_at?: string;
   revision_id: string | null; commit_sha: string | null;
+  /** "assessment" when an assessment's live checks ran this benchmark (live-target-evidence spec clause 31). */
+  made_by?: 'assessment' | null;
 };
 export type Job = {
   run_id: string; state: 'running' | 'failed' | 'completed'; target_name?: string; target_origin?: string; routes?: string[];

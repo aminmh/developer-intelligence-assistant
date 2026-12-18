@@ -1452,7 +1452,9 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
         planning = planning_records(archive_data, list(files), snapshot.get("source_archive_sha256"), public_routes)
         live_result = _run_live_part(live_plan, {"project_id": project_id, "revision_id": revision_id,
                                                  "languages": languages, "findings": findings, "coverage": coverage,
-                                                 "planning": planning},
+                                                 "planning": planning, "user_id": user_id,
+                                                 "commit_sha": snapshot.get("commit_sha"),
+                                                 "collection": snapshot.get("collection_name")},
                                      cancel_requested, live_stages)
         # Live findings join the evidence like static findings; tested static findings carry their state.
         apply_confirmations(findings, live_result["confirmations"])
@@ -1789,7 +1791,8 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     }
     if live_result is not None:
         report["live"] = {**live_result["provenance"], "findings": live_result["findings"],
-                          "confirmations": live_result["confirmations"], "stages": live_result["stages"]}
+                          "confirmations": live_result["confirmations"], "stages": live_result["stages"],
+                          "benchmark": live_result.get("benchmark"), "runtime": live_result.get("runtime")}
     if callable(cancel_requested) and cancel_requested():
         raise AssessmentCancelled("The assessment was cancelled; no report was saved.")
     try:

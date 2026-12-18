@@ -224,7 +224,7 @@ def run(plan: dict[str, Any], context: dict[str, Any], *, run_id: str | None = N
     appends live findings and confirmation states to the shared result. An unreachable target, a limit
     or a failing stage never fails the assessment (clause 6 of the decision): the outcome says what happened.
     """
-    session = LiveSession(plan, run_id=run_id or new_run_id(), cancel_requested=cancel_requested, sender=sender,
+    session = LiveSession(plan, run_id=run_id or plan.get("run_id") or new_run_id(), cancel_requested=cancel_requested, sender=sender,
                           clock=clock, sleep=sleep)
     result: dict[str, Any] = {"findings": [], "confirmations": {}, "stages": []}
     outcome, reason = "completed", None
@@ -256,8 +256,18 @@ def run(plan: dict[str, Any], context: dict[str, Any], *, run_id: str | None = N
                   else "The live part reached its request limit.")
     if finalize is not None:  # clause 34: what could have been tested but was not, and why
         finalize(context, result, outcome)
+    result.setdefault("benchmark", None)
+    result.setdefault("runtime", None)
     return {**result, "outcome": outcome, "reason": reason,
             "provenance": provenance(plan, session, outcome=outcome, reason=reason)}
+
+
+def _k6_version(plan: dict[str, Any]) -> dict[str, str]:
+    if not plan.get("benchmark"):
+        return {}
+    from code_quality.performance import K6_VERSION
+
+    return {"k6": K6_VERSION}
 
 
 def provenance(plan: dict[str, Any], session: LiveSession | None, *, outcome: str, reason: str | None) -> dict[str, Any]:
@@ -266,7 +276,7 @@ def provenance(plan: dict[str, Any], session: LiveSession | None, *, outcome: st
             "target_name": plan.get("name"), "origin": plan.get("origin"), "level": plan.get("level"),
             "disposable": bool(plan.get("disposable")), "auth_mode": plan.get("auth_mode"),
             "workload": plan.get("workload") or {}, "budgets": plan.get("thresholds") or {},
-            "tool_versions": {"live_probes": LIVE_PROBES_VERSION},
+            "tool_versions": {"live_probes": LIVE_PROBES_VERSION, **_k6_version(plan)},
             "limits": {"seconds": TIME_LIMIT_SECONDS.get(plan.get("level"), 0),
                        "requests": REQUEST_LIMIT.get(plan.get("level"), 0), "rate_per_second": RATE_PER_SECOND},
             "requests": session.requests if session else 0,

@@ -344,7 +344,7 @@ def passive(session: LiveSession, context: dict[str, Any], result: dict[str, Any
             elif value is not None:
                 entry["detail"].setdefault(key, value)
 
-    server_errors: dict[str, int] = {}
+    server_errors: dict[str, int] = dict(context.get("server_errors") or {})   # the benchmark's 5xx counts
     for item in session.observations:
         route, status = item["route"], item["status"]
         kind = _content_type(item)
@@ -421,8 +421,10 @@ def passive(session: LiveSession, context: dict[str, Any], result: dict[str, Any
 # --- order and coverage ---------------------------------------------------------------------------------
 
 def stages(level: int) -> list[Callable[[LiveSession, dict[str, Any], dict[str, Any]], None]]:
-    """Probes first, so the passive checks read their responses too."""
-    return [unprotected_routes, exposure_probes, leaked_paths, cors, passive]
+    """Probes, then the benchmark and its spans; passive checks last, so they read every probe response."""
+    from code_quality import live_performance
+
+    return [unprotected_routes, exposure_probes, leaked_paths, cors, *live_performance.stages(), passive]
 
 
 _OUTCOME_REASON = {"unavailable": "target_unreachable", "partial": "budget", "not_run": "target_unreachable",

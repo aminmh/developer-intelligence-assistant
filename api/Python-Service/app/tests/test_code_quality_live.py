@@ -656,3 +656,179 @@ def test_live_findings_and_confirmations_reach_the_report(assess, monkeypatch):
     assert {"live-missing-csp", "live-missing-nosniff"} <= {row["rule"] for row in report["findings"] if row.get("live")}
     assert all(row["category"] in assess.service.LIVE_CATEGORIES for row in report["findings"] if row.get("live"))
     assert "confirmation" not in json.dumps(static["findings"])
+
+
+# ===== Phase 3: live Performance (plan tasks 12-14) ===================================================
+
+import code_quality.live_performance as live_perf
+
+
+class K6:
+    """A stub k6 runner: returns a summary per route, or waits for a stop when ``block`` is set."""
+
+    def __init__(self, routes, *, block=False, returncode=0, on_start=None):
+        self.routes, self.block, self.returncode, self.on_start = routes, block, returncode, on_start
+        self.stopped, self.scripts = threading.Event(), []
+
+    def __call__(self, script, port, timeout):
+        self.scripts.append(script)
+        if self.on_start:
+            self.on_start()
+        if self.block:
+            assert self.stopped.wait(5), "k6 was never stopped"
+        output = {"runner_version": "k6-test", "routes": self.routes, "login_failures": 0}
+        return type("Done", (), {"returncode": self.returncode, "stdout": json.dumps(output).encode()})()
+
+
+def _route_result(path, *, p95=120.0, error_rate=0.0, count=100, five_xx=0):
+    return {"path": path, "count": count, "error_rate": error_rate, "network_errors": 0, "auth_rejected": 0,
+            "statuses": {"2xx": count - five_xx, "3xx": 0, "4xx": 0, "5xx": five_xx},
+            "latency_ms": {"avg": p95 / 2, "p(95)": p95}}
+
+
+def _profile(*templates):
+    return {"routes": [{"template": template, "path": template.replace("{id}", "1")} for template in templates],
+            "workload": {"executor": "constant_vus", "virtual_users": 1, "duration_seconds": 5, "think_time_ms": 0,
+                         "warmup_seconds": 0}, "source_run_id": "prev"}
+
+
+def _perf_run(k6, plan, context=None, **kwargs):
+    context = {"project_id": PROJECT, "revision_id": None, "findings": [], "planning": {"routes": [], "exposure_probes": []},
+               "k6_runner": k6, "span_reader": lambda *_args: [], **(context or {})}
+    site = Site({"/": (200, SECURE, b"ok")}, default=(401, SECURE, b""))
+    return live.run(plan, context, sender=site, sleep=lambda _s: None, stages=checks.stages(plan["level"]),
+                    finalize=checks.finalize, **kwargs), context
+
+
+def test_the_benchmark_profile_is_the_targets_latest_benchmark_here_with_its_workload(tmp_path):
+    store = PerformanceStore(tmp_path / "quality.sqlite")
+    target = store.save_target("alice", PROJECT, _target(virtual_users=3))
+    assert performance.benchmark_profile(store, "alice", PROJECT, target) is None
+    for run_id, created, routes in (("old", "2026-12-01T00:00:00+00:00", ["/a"]), ("new", "2026-12-02T00:00:00+00:00", ["/orders/1"])):
+        store.save_run("alice", PROJECT, {"run_id": run_id, "target_id": target["target_id"], "created_at": created,
+                                          "routes": routes, "route_templates": ["/orders/{id}"] if run_id == "new" else routes})
+    store.save_run("alice", PROJECT, {"run_id": "other", "target_id": "someone-else", "created_at": "2026-12-03T00:00:00+00:00",
+                                      "routes": ["/x"]})
+    profile = performance.benchmark_profile(store, "alice", PROJECT, target)
+    assert profile["routes"] == [{"template": "/orders/{id}", "path": "/orders/1"}] and profile["source_run_id"] == "new"
+    assert profile["workload"]["virtual_users"] == 3
+
+
+def test_a_live_benchmark_takes_its_own_k6_port_and_counts_against_the_benchmark_limit(runs, tmp_path, monkeypatch):
+    release = threading.Event()
+    monkeypatch.setattr(quality_http, "_assess_locked", lambda *args, **kwargs: release.wait(5) and {"report_id": "r"})
+    plan = _plan(benchmark=_profile("/"))
+    started = quality_http._start_background_assessment(PROJECT, REVISION, "alice", "args", live_plan=plan)
+    assert plan["k6_port"] in performance.LIVE_K6_API_PORTS
+    benchmarks = PerformanceStore(tmp_path / "quality.sqlite")
+    benchmarks.run_store = runs
+    benchmarks.claim_run("bob", PROJECT, "t2", 60, {})          # 2 of MAX_ACTIVE_RUNS with the live benchmark
+    with pytest.raises(PerformanceBusy):
+        benchmarks.claim_run("carol", PROJECT, "t3", 60, {})
+    release.set()
+    _wait(runs, started["run_id"])
+    level_zero = _plan(level=0, benchmark=_profile("/"), run_id="6f1c7d0e-0000-4000-8000-000000000002")
+    quality_http._start_background_assessment(PROJECT, "rev_" + "d" * 32, "dave", "args", live_plan=level_zero)
+    assert "k6_port" not in level_zero   # level 0 sends no load
+
+
+def test_the_benchmark_runs_the_profile_saves_a_record_and_reports_routes_over_budget(tmp_path):
+    store = PerformanceStore(tmp_path / "quality.sqlite")
+    k6 = K6([_route_result("/fast"), _route_result("/orders/1", p95=900.0, five_xx=3)])
+    plan = _plan(benchmark=_profile("/fast", "/orders/{id}"), k6_port=6567, thresholds={})
+    result, _ = _perf_run(k6, plan, {"user_id": "alice", "performance_store": store})
+
+    assert plan["run_id"] in k6.scripts[0]                      # k6 requests carry the live run id
+    over = [row for row in result["findings"] if row["rule"] == "live-route-over-budget"]
+    assert [row["live"]["route"] for row in over] == ["/orders/{id}"] and over[0]["live"]["budget"]["p95_ms"] == 500
+    errors = [row for row in result["findings"] if row["rule"] == "live-server-error"]
+    assert errors[0]["live"]["route"] == "/orders/{id}" and errors[0]["live"]["server_errors"] == 3
+    assert result["benchmark"]["status"] == "partial" and result["benchmark"]["saved"] is True   # 5xx make k6 partial
+    assert any("server errors" in reason for reason in result["benchmark"]["partial_reasons"])
+    saved = store.history("alice", PROJECT)[0]
+    assert saved["run_id"] == plan["run_id"] and saved["made_by"] == "assessment"
+    assert "token" not in json.dumps(saved).lower()
+    assert result["provenance"]["tool_versions"]["k6"] == performance.K6_VERSION
+
+
+@pytest.mark.parametrize("plan, reason", [
+    (_plan(level=0, benchmark=_profile("/"), k6_port=6567), "level_not_selected"),
+    (_plan(benchmark=None), "no_benchmark_profile"),
+])
+def test_no_benchmark_runs_without_a_profile_or_at_level_zero(plan, reason):
+    k6 = K6([])
+    result, _ = _perf_run(k6, plan)
+    assert result["benchmark"] == {"status": "not_run", "reason": reason} and k6.scripts == []
+
+
+def test_cancelling_during_the_benchmark_stops_k6_and_saves_nothing(tmp_path, monkeypatch):
+    cancel = threading.Event()
+    k6 = K6([_route_result("/")], block=True, on_start=cancel.set)   # the user cancels while k6 runs
+    calls = []
+
+    def k6_api(port, path, payload=None, method="GET"):
+        calls.append((port, path, method, payload))
+        k6.stopped.set()
+        return {}
+
+    monkeypatch.setattr(performance, "_k6_api", k6_api)
+    monkeypatch.setattr(live_perf, "WATCH_INTERVAL", 0.01)
+    store = PerformanceStore(tmp_path / "quality.sqlite")
+    with pytest.raises(live.LiveCancelled):
+        _perf_run(k6, _plan(benchmark=_profile("/"), k6_port=6567),
+                  {"user_id": "alice", "performance_store": store}, cancel_requested=cancel.is_set)
+    assert calls == [(6567, "/v1/status", "PATCH", live_perf._STOP)]
+    assert store.history("alice", PROJECT) == []
+
+
+def test_reached_files_follow_calls_up_to_three_hops():
+    edges = [{"caller": "App\\Http\\OrderController::index", "callee": "App\\A::one", "file": "app/Http/OrderController.php"},
+             {"caller": "App\\A::one", "callee": "App\\B::two", "file": "app/A.php"},
+             {"caller": "App\\B::two", "callee": "App\\C::three", "file": "app/B.php"},
+             {"caller": "App\\C::three", "callee": "App\\D::four", "file": "app/C.php"},
+             {"caller": "App\\D::four", "callee": "App\\E::five", "file": "app/D.php"}]
+    files = live_perf.reached_files("OrderController::index", "app/Http/OrderController.php", edges)
+    assert files == {"app/Http/OrderController.php", "app/A.php", "app/B.php", "app/C.php"}
+
+
+def test_static_performance_findings_reached_from_a_slow_route_are_confirmed():
+    findings = [{"evidence_id": "ev_slow", "category": "performance", "rule": "builtin-select-star", "file": "app/Repo.php", "line": 4},
+                {"evidence_id": "ev_fast", "category": "performance", "rule": "builtin-select-star", "file": "app/Menu.php", "line": 9},
+                {"evidence_id": "ev_elsewhere", "category": "performance", "rule": "builtin-select-star", "file": "app/X.php", "line": 1}]
+    routes = [{"method": "GET", "path": "/orders/{order}", "status": "protected", "handler": "App\\OrderController::show",
+               "file": "app/OrderController.php", "line": 10},
+              {"method": "GET", "path": "/menu", "status": "public", "handler": "App\\MenuController::index",
+               "file": "app/Menu.php", "line": 3}]
+    edges = [{"caller": "App\\OrderController::show", "callee": "App\\Repo::find", "file": "app/OrderController.php"},
+             {"caller": "App\\Repo::find", "callee": "PDO::query", "file": "app/Repo.php"}]
+    k6 = K6([_route_result("/orders/1", p95=2000.0), _route_result("/menu")])
+    result, _ = _perf_run(k6, _plan(benchmark=_profile("/orders/{id}", "/menu"), k6_port=6567),
+                          {"findings": findings, "planning": {"routes": routes, "exposure_probes": []}, "call_edges": edges})
+    states = {key: value["state"] for key, value in result["confirmations"].items()}
+    assert states == {"ev_slow": "confirmed", "ev_fast": "not_reproduced"}
+
+
+def test_tagged_spans_report_query_counts_confirm_n_plus_one_and_count_reached_routes():
+    findings = [{"evidence_id": "ev_n1", "category": "performance", "rule": "orm-query-in-loop",
+                 "message": "Query inside a loop (N+1).", "file": "app/OrderController.php", "line": 22}]
+    routes = [{"method": "GET", "path": "/orders", "status": "protected", "handler": "App\\OrderController::index",
+               "file": "app/OrderController.php", "line": 20},
+              {"method": "GET", "path": "/menu", "status": "public", "handler": "App\\Menu::index", "file": "app/Menu.php", "line": 1},
+              {"method": "GET", "path": "/admin", "status": "protected", "handler": "App\\Admin::index", "file": "app/Admin.php", "line": 1}]
+    spans = [{"route": "/orders", "traced": 40, "mean_queries": 31.5, "max_queries": 64},
+             {"route": "/menu", "traced": 40, "mean_queries": 2, "max_queries": 2}]
+    seen = []
+    k6 = K6([_route_result("/orders")])
+    result, _ = _perf_run(k6, _plan(benchmark=_profile("/orders"), k6_port=6567),
+                          {"findings": findings, "planning": {"routes": routes, "exposure_probes": []}, "call_edges": [],
+                           "span_reader": lambda *args: seen.append(args) or spans})
+    assert seen[0][2] == _plan()["run_id"]
+    many = [row for row in result["findings"] if row["rule"] == "live-many-queries-per-request"]
+    assert [row["live"]["route"] for row in many] == ["/orders"] and many[0]["live"]["mean_queries"] == 31.5
+    assert result["confirmations"]["ev_n1"]["state"] == "confirmed"
+    assert (result["runtime"]["known_routes"], result["runtime"]["reached_routes"]) == (3, 2)
+
+
+def test_runtime_unavailable_is_recorded_not_fatal():
+    result, _ = _perf_run(K6([]), _plan(), {"span_reader": lambda *_args: None})
+    assert result["runtime"]["available"] is False and result["outcome"] == "completed"

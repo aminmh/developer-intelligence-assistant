@@ -278,7 +278,7 @@ onBeforeUnmount(stopPolling);
             <span class="flex items-center justify-between gap-2 text-sm font-medium"><span class="truncate">{{ run.target_name }}</span>
               <span class="shrink-0 rounded-full px-1.5 py-0.5 text-[10px]" :class="run.complete ? 'bg-emerald-500/10 text-emerald-200' : 'bg-amber-500/10 text-amber-200'">{{ run.complete ? 'complete' : 'partial' }}</span></span>
             <span class="mt-1 block text-xs text-slate-300">rev {{ shortRevision(run) }} · {{ run.routes.length }} routes · {{ workloadLabel(run.workload) }}</span>
-            <span class="mt-1 block text-[11px] text-slate-400">{{ new Date(run.created_at).toLocaleString() }}{{ run.run_id === baselineId ? ' · baseline' : '' }}</span>
+            <span class="mt-1 block text-[11px] text-slate-400">{{ new Date(run.created_at).toLocaleString() }}{{ run.run_id === baselineId ? ' · baseline' : '' }}{{ run.made_by === 'assessment' ? ' · run by an assessment' : '' }}</span>
           </button>
         </div>
         <p v-else class="mt-4 text-sm leading-relaxed text-slate-500">Finished runs appear here with their revision, target, routes and workload.</p>

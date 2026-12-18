@@ -1447,7 +1447,8 @@ def _live_plan(user_id: str, project_id: str, value, background: bool) -> dict |
         raise HTTPException(422, "Live-check settings are invalid.")
     if not background:
         raise HTTPException(422, "Assessments with live checks run in the background; start them with background=true.")
-    target = PerformanceStore().get_target(user_id, project_id, _performance_uuid(value.get("target_id"), "target"))
+    performance_store = PerformanceStore()
+    target = performance_store.get_target(user_id, project_id, _performance_uuid(value.get("target_id"), "target"))
     bearer = value.get("bearer_token")
     if bearer is not None and (not isinstance(bearer, str) or len(bearer) > 8192):
         raise HTTPException(422, "The target's Bearer token is invalid.")
@@ -1459,7 +1460,11 @@ def _live_plan(user_id: str, project_id: str, value, background: bool) -> dict |
         raise HTTPException(404, str(exc)) from exc
     except live.LiveError as exc:
         raise HTTPException(422, str(exc)) from exc
-    return {**plan, "run_id": live.new_run_id()}
+    from code_quality.performance import benchmark_profile
+
+    # Clause 27: the target's saved benchmark profile, run unchanged; None when it has none here yet.
+    profile = benchmark_profile(performance_store, user_id, project_id, target) if target else None
+    return {**plan, "run_id": live.new_run_id(), "benchmark": profile}
 
 
 def _assessment_http_error(exc: Exception, project_id: str, revision_id: str) -> HTTPException:
@@ -1512,24 +1517,34 @@ def _start_background_assessment(project_id: str, revision_id: str, user_id: str
                                  live_plan: dict | None = None) -> dict:
     import threading
     from uuid import uuid4
-    from code_quality.performance import replay_user_key, user_run_limit
+    from code_quality.performance import LIVE_K6_API_PORTS, MAX_ACTIVE_RUNS, replay_user_key, user_run_limit
     from runs.model import ASSESSMENT
     from runs.store import RunBusy, default_store
 
     run_id = f"asr_{uuid4().hex}"
     limits = [(f"assessment:{project_id}:{revision_id}", 1)]
+    slots = None
+    benchmarks = live_plan is not None and bool(live_plan.get("benchmark")) and live_plan.get("level", 0) >= 1
     if live_plan is not None:
         # The live part counts as the user's active run: no benchmark, replay or other live part beside it (clause 5).
         limits += [(user_run_limit(user_id), 1), (replay_user_key(user_id), 1)]
+    if benchmarks:
+        # Its benchmark counts against the global benchmark limit and takes a k6 control port of its own.
+        limits.append(("performance", MAX_ACTIVE_RUNS))
+        slots = LIVE_K6_API_PORTS
     try:
-        run = default_store().claim(run_id, ASSESSMENT, project_id, limits=limits,
+        run = default_store().claim(run_id, ASSESSMENT, project_id, limits=limits, slots=slots,
                                     revision_id=revision_id, owner_sub=user_id,
                                     detail="with live checks" if live_plan is not None else None)
     except RunBusy as exc:
         if exc.key in {user_run_limit(user_id), replay_user_key(user_id)}:
             raise LiveBusy("You already have a benchmark, replay or assessment with live checks running. "
                            "Wait for it or cancel it first.", exc.active_run_id) from exc
+        if benchmarks and exc.key != f"assessment:{project_id}:{revision_id}":
+            raise HTTPException(409, "The maximum number of concurrent benchmarks is running. Retry when one finishes.") from exc
         raise HTTPException(409, "An assessment of this revision is already running.") from exc
+    if benchmarks:
+        live_plan["k6_port"] = run["slot"]
     result = {"run_id": run_id, "status": run["status"]}
     if live_plan is not None:
         result["live_run_id"] = live_plan["run_id"]

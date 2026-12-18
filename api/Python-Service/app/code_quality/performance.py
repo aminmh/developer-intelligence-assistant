@@ -34,6 +34,11 @@ K6_VERSION = "0.54.0"
 K6_SCRIPT_TMPFS_DIR = Path("/dev/shm")
 K6_SCRIPT_PREFIX = "code-quality-k6-"
 K6_API_PORTS = (6565, 6566)
+# k6 control ports for benchmarks run by an assessment's live part (live-target-evidence spec clause 27);
+# run slots are per run type, so these never overlap the standalone benchmark ports above.
+LIVE_K6_API_PORTS = (6567, 6568)
+WORKLOAD_KEYS = ("executor", "virtual_users", "duration_seconds", "think_time_ms", "warmup_seconds",
+                 "rate_per_second", "max_virtual_users", "stages")
 MAX_ROUTES = 20
 MAX_VUS = 50
 MAX_TOTAL_VUS = 100
@@ -574,6 +579,7 @@ class PerformanceStore:
 
 
 def _with_defaults(report: dict) -> dict:
+    report.setdefault("made_by", None)   # "assessment" for a benchmark an assessment's live part ran
     report.setdefault("state", "completed")
     report.setdefault("revision_id", None)
     report.setdefault("commit_sha", None)
@@ -766,12 +772,31 @@ def prepare_run(target: dict, selections: Any) -> tuple[list[dict], dict]:
     paths = [route["path"] for route in routes]
     if len(set(paths)) != len(paths):
         raise PerformanceError("Selected routes must be unique after their parameters are filled in.")
-    workload = {key: target[key] for key in ("executor", "virtual_users", "duration_seconds", "think_time_ms", "warmup_seconds",
-                                             "rate_per_second", "max_virtual_users", "stages") if key in target}
-    workload = validate_workload(workload)
+    workload = validate_workload({key: target[key] for key in WORKLOAD_KEYS if key in target})
     if peak_virtual_users(workload) * len(routes) > MAX_TOTAL_VUS:
         raise PerformanceError(f"Virtual users × routes may not exceed {MAX_TOTAL_VUS}. Lower the virtual users or select fewer routes.")
     return routes, workload
+
+
+def benchmark_profile(store: "PerformanceStore", user_id: str, project_id: str, target: dict) -> dict | None:
+    """The target's saved benchmark profile: the routes of its latest benchmark here, with the target's workload.
+
+    None when the target has no benchmark in this project yet or its saved routes no longer validate.
+    """
+    for report in store.history(user_id, project_id):
+        if report.get("target_id") != target.get("target_id") or not report.get("routes"):
+            continue
+        templates = report.get("route_templates") or report["routes"]
+        try:
+            routes = [{"template": str(template), "path": validate_route(path)}
+                      for template, path in zip(templates, report["routes"])]
+            workload = validate_workload({key: target[key] for key in WORKLOAD_KEYS if key in target})
+        except PerformanceError:
+            return None
+        if not 1 <= len(routes) <= MAX_ROUTES or peak_virtual_users(workload) * len(routes) > MAX_TOTAL_VUS:
+            return None
+        return {"routes": routes, "workload": workload, "source_run_id": report.get("run_id")}
+    return None
 
 
 def expected_seconds(workload: dict) -> int:
