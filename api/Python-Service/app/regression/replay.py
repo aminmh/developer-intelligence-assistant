@@ -211,7 +211,7 @@ def _settings_with(own: dict[str, Any], saved: dict[str, Any]) -> dict[str, Any]
 def start(store: Any, project_id: str, check_id: str, kind: str, target: dict[str, Any], *, token: str | None = None,
           recordings: Recordings | None = None, sender: Callable[..., dict[str, Any]] = send,
           background: bool = True, on_done: Callable[[str, str], Any] | None = None,
-          on_failed: Callable[[str, str, str], Any] | None = None) -> dict[str, Any]:
+          on_failed: Callable[[str, str, str], Any] | None = None, user_id: str | None = None) -> dict[str, Any]:
     """Claim and run a replay; raises ReplayError before claiming when it cannot start.
 
     ``on_done(project, owner)`` runs after a completed run; ``on_failed(project, owner, run_id)`` after a failed one.
@@ -231,7 +231,7 @@ def start(store: Any, project_id: str, check_id: str, kind: str, target: dict[st
     if kind == "candidate" and baseline is None:
         raise ReplayError("Record a baseline on the old version first.")
     try:
-        run = store.claim_run(project_id, check_id, kind, target["target_id"])
+        run = store.claim_run(project_id, check_id, kind, target["target_id"], user_id=user_id)
     except RuntimeError as exc:
         raise ReplayError(f"Replay run {exc} is still running for this project.") from exc
     recordings = recordings or Recordings()

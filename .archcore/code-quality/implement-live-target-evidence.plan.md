@@ -1,0 +1,110 @@
+---
+title: "Implement Live Target Evidence in the Assessment"
+status: draft
+tags:
+  - "api"
+  - "code-quality"
+  - "frontend"
+  - "security"
+---
+
+## Declared Delta
+
+- Creates: the assessment's optional live part (passive checks, safe probes, active testing on disposable targets, live Performance, browser audits), the `exposure_probes` plugin capability, and an optional scanner container behind an egress proxy.
+- Modifies: assessment start and ordering, saved targets (ownership statement, disposable mark, reset path, extra hosts, budgets), report provenance and comparison, the rubric, benchmark history, and the Code Quality view.
+- Retires: the rule that live latency never reaches the Performance score (assessment spec clauses 44 and 60, amended).
+- Decision: @.archcore/code-quality/assessment-includes-live-target-evidence.adr.md; contract: @.archcore/code-quality/live-target-evidence.spec.md.
+
+## Goal
+
+Let an assessment test the running app the developer started, in the same run as the static assessment, and count what it confirms in the Security, Reliability, Performance and Accessibility scores, without the app ever building or starting project code.
+
+## Architecture
+
+The live part is a stage of `assess_revision` in @api/Python-Service/app/code_quality/service.py, after static evidence and before specialist reviews and scoring. Levels 0 and 1 run in the API process with the same HTTP client rules as regression replay (@api/Python-Service/app/regression/replay.py) and the origin validation and DNS pinning of @api/Python-Service/app/code_quality/performance.py. Live Performance reuses the k6 runner and run registry of @.archcore/code-quality/benchmarks-run-in-background-one-at-a-time.adr.md. ZAP, Schemathesis and Lighthouse run in an optional scanner container on an internal network whose only exit is an egress proxy, as for MCP servers (@.archcore/agent-tools/mcp-servers-reach-only-allowlisted-hosts-through-egress-proxy.adr.md). Framework knowledge (exposure probes, login routes) comes from plugins; core code never names a framework.
+
+## Tasks
+
+### Phase 0 — Contract
+
+1. Accept the ADR and spec; record the user's choice on page-script writes (block on non-disposable targets, or Lighthouse on disposable targets only) and confirm the `[assumption]` limits and budgets. — @.archcore/code-quality/assessment-includes-live-target-evidence.adr.md, @.archcore/code-quality/live-target-evidence.spec.md
+2. Check and record licences for k6, ZAP, Schemathesis, Lighthouse and Chrome, as the bundled-rules ADR did. — @api/THIRD_PARTY_NOTICES.md, @.archcore/code-quality/bundled-security-rules-are-redistributable.adr.md
+
+### Phase 1 — Targets and orchestration
+
+3. Extend saved targets with an ownership statement (user, time), the disposable mark and reset path, extra hosts for browser audits, and Performance budgets; keep replay's per-check disposable setting readable until migrated. — @api/Python-Service/app/code_quality/performance.py (`PerformanceStore`), @api/Python-Service/app/regression/replay_service.py
+4. Accept an optional target and level when starting an assessment; validate role, origin, ownership statement and level 2's disposable rule; return 409 with the active run id when the user has a benchmark, replay or live part running. — @api/Python-Service/app/code_quality/http.py, @web/src/server/codeQualityRoutes.ts
+5. Add the live stage to the assessment with its own time and request limits, cancellation that stops k6 and probes, and the run-id header on every request. — @api/Python-Service/app/code_quality/service.py (`assess_revision`), new live module under @api/Python-Service/app/code_quality/ (no existing target)
+6. Persist live provenance and mark comparisons non-equivalent per assessment spec clause 18 and live spec clause 43. — @api/Python-Service/app/code_quality/service.py (`ReportStore`)
+
+### Phase 2 — Levels 0 and 1
+
+7. Passive checks on every live response: security headers, cookie flags, version banners, error disclosure; one finding per rule with route counts and examples. — new live module
+8. Confirm or refute unprotected routes from the route authorization check with unauthenticated GET or HEAD; mark state-changing ones `not_tested` on non-disposable targets. — new live module, @api/Python-Service/app/code_quality/route_authorization.py
+9. Add the `exposure_probes` capability and its records; provide probes in the Laravel and Symfony plugins for the configuration risks they already report (for example Telescope, Debugbar, the Symfony profiler), chosen from each framework's own guidance. — @api/Python-Service/app/agent/core/capability.py, @api/Python-Service/app/agent/plugins/frameworks/laravel/, @api/Python-Service/app/agent/plugins/frameworks/symfony/
+10. Probe the fixed list of leaked paths and run the CORS probe. — new live module
+11. Normalize live findings and confirmation states; change the rubric so confirmed findings weigh more and `not_reproduced` keeps static weight; bump the rubric version. — @api/Python-Service/app/code_quality/rubrics/, @api/Python-Service/app/code_quality/service.py
+
+### Phase 3 — Live Performance
+
+12. Run the target's saved benchmark profile inside the assessment; save it as a benchmark record linked to the report and marked in history. — @api/Python-Service/app/code_quality/performance.py
+13. Score routes against budgets; confirm static Performance findings reachable from slow routes through the symbol graph. — new live module, @api/Python-Service/app/inspection/queries.py
+14. Report per-request database query counts from tagged spans and confirm N+1 findings. — @api/Python-Service/app/telemetry/runtime.py (`span_time_breakdown`)
+
+### Phase 4 — Scanner container and level 2
+
+15. Add the scanner container and its egress proxy as an optional Compose profile, outside the default install; pin images by digest. — @api/docker-compose.yml, new scanner image (no existing target)
+16. Run a ZAP active scan from a generated automation plan limited to the target and known routes; normalize alerts by CWE and route; confirm matching taint findings. — new live module, @api/Python-Service/app/code_quality/taint_analysis.py
+17. Run Schemathesis against the revision's OpenAPI document or one built from route and parameter hints. — new live module, @api/Python-Service/app/agent/plugins/frameworks/laravel/probe_hints.py
+18. Write confirmation of state-changing unprotected routes and attempt-limit probes on login routes, after the reset path. — new live module
+
+### Phase 5 — Browser audits
+
+19. Run Lighthouse in the scanner container: page choice from user-listed pages, the UI map and browser-telemetry screen views; median of repeated runs; recorded form factor and throttling. — @api/Python-Service/app/projects/frontend/ui_map.py, @api/Python-Service/app/telemetry/browser.py, new live module
+20. Log in through the benchmark HTTP login and set session cookies in the browser; mark Bearer-only pages `not_tested`.
+21. Block non-GET requests to non-disposable targets and hosts outside the project's list; count both per page.
+22. Map Lighthouse results to categories; confirm static accessibility findings through the UI map's route-to-component links. — @api/Python-Service/app/code_quality/frontend_checks.py, @api/Python-Service/app/code_quality/accessibility_checks.py
+
+### Phase 6 — View
+
+23. Target settings (ownership statement, disposable mark, reset path, extra hosts, budgets) and the start dialog's target and level choice. — @web/src/components/code-quality/PerformanceSetup.vue, @web/src/components/CodeQualityView.vue
+24. Live checks section in the report: outcome, target, level, live findings, confirmation badges on static findings, blocked-request counts, routes reached. — @web/src/components/CodeQualityView.vue
+
+### Phase 7 — Verification
+
+25. Unit and API tests against a local stub server: each passive check, probe signatures, confirmation states, no non-GET to non-disposable targets, limits, cancellation, failure behavior. — @api/Python-Service/app/tests/
+26. Run level 1 and live Performance against pizza-builder and skiplanner started locally by the developer; sample every confirmed finding for correctness. — needs the developer to start both apps; user approval before running
+27. Run level 2 and browser audits against a disposable copy of one of them. — user approval before running
+28. Record results in Clarifications.
+
+## Acceptance Criteria
+
+- An assessment without a target behaves exactly as before, and its report compares as equivalent to earlier static-only reports with the same settings.
+- With a target, one run produces one report whose Security, Reliability, Performance and Accessibility scores cite live evidence, and whose other categories use none.
+- A request log of every live run shows no method other than GET, HEAD and OPTIONS sent to a non-disposable target, page scripts included.
+- On pizza-builder and skiplanner, every `confirmed` finding in a sample is a real issue, and the unprotected routes the static check reports are each confirmed, refuted or marked `not_tested` with a reason.
+- A failed or unreachable target never hides the overall score; the report states the live outcome and reason.
+- Reports store no request or response bodies, tokens, cookies or credentials.
+- Levels 0 and 1 finish within their limits on both projects; the live part's time is reported apart from the static part's.
+
+## Dependencies
+
+- @.archcore/code-quality/codebase-quality-assessment.spec.md — amended clauses 18, 26, 44, 60 and 96.
+- @.archcore/regression/developer-runs-targets-app-only-sends-http.adr.md and @.archcore/regression/replay-writes-only-on-disposable-targets.adr.md — the rules the live part follows.
+- @.archcore/code-quality/benchmarks-run-in-background-one-at-a-time.adr.md — run limits and k6 runner.
+- @.archcore/code-quality/category-reviews-become-specialists.adr.md — specialists receive live findings and propose follow-up probes; the follow-up round is planned in @.archcore/code-quality/category-specialists.plan.md.
+- Hazard: probes reach a production-like target → ownership statement, GET-only below level 2, rate limit → tested in task 25.
+- Hazard: page scripts write to a non-disposable target → browser blocks and counts them → tested in task 25 and checked in task 26.
+- Hazard: the scanner container is heavy on an 8 GB machine → optional profile, off by default.
+- Hazard: live scores vary with the environment → provenance and non-equivalent comparisons.
+
+## Clarifications
+
+### 2026-12-18 — Phase 1 implemented (not yet committed, so no task is proven)
+
+- Task 3: saved targets keep `disposable`, `reset_path` (dropped unless disposable), `browser_hosts` (at most 20 host names, optional port), `browser_pages` (at most 10 routes) and page budgets `lcp_ms`, `tbt_ms`, `cls` beside the existing `p95_ms` and `error_rate` thresholds. The ownership statement is recorded by `PerformanceStore.save_target` from `ownership_statement: true` (user id, time, origin), never taken from the payload, kept on later saves, withdrawn with `false`, and lapses when the origin changes. Replay's per-check disposable setting is unchanged.
+- Task 4: `live: {target_id, level, login_credentials?}` on `POST .../assess?background=true`; live checks are refused without `background=true`. The web server requires operator access for a live start and fetches a Bearer token from the OS credential helper. The run claim adds the benchmark per-user key (limit 1) and a per-user replay key; replays now carry that key with a high limit, so a user's replay blocks their live start without changing how many replays a user may run. A live start blocked by either returns 409 with `active_run_id`.
+- Task 5: `code_quality/live.py` runs after static evidence and before category reviews. [assumption] Level 2 own-request limit 600 (the spec gives none); passive reads keep at most 64 KB per response (failure clause 8). A failing stage leaves the outcome `partial` and keeps the others; a write to a non-disposable target is refused before sending. New `POST .../assessment-run/{run_id}/cancel`, owner only; a cancelled run is recorded `cancelled` and saves no report. Stopping k6 arrives with task 12.
+- Task 6: `report.live` holds the provenance of clause 39 plus the request log (method, path, probe, status, time); history rows carry a short `live` summary. The view treats differing live settings, or live evidence in only one report, as non-equivalent (`liveDifferences` in @web/src/code-quality/reportEquivalence.ts).
+- Found in passing: `code_quality/service.py` used `logger` without defining it; it is now defined.
+- Checks: `app/tests/test_code_quality_live.py` (28 tests) and `web/tests/codeQualityReportEquivalence.test.ts` pass. The full Python suite fails the same 26 tests on this branch as on `release.1.7.0` without these changes.

@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import io
 import json
+import logging
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -23,6 +24,7 @@ from code_quality.categories import (  # noqa: E402 — re-exported for rules, b
     CATEGORIES, DEFAULT_WEIGHTS, EVIDENCE_CATEGORIES, OPTIONAL_CATEGORIES, SOURCE_CATEGORIES, label as category_label,
     migrate_weights, overall_score,
 )
+logger = logging.getLogger(__name__)
 POLICY_VERSION = "code-quality-policy-4"
 # Ten categories (decision assessment-scores-ten-categories): reports before this compare as non-equivalent.
 RUBRIC_VERSION = "code-quality-rubric-8"
@@ -134,10 +136,21 @@ class AssessmentReportStoreUnavailable(RuntimeError):
     """The completed report could not be persisted."""
 
 
+class AssessmentCancelled(RuntimeError):
+    """The user cancelled the assessment; no report is saved (live-target-evidence spec failure clause 7)."""
+
+
 def _store_path() -> Path:
     root = Path(os.environ.get("TELEMETRY_SNAPSHOT_ROOT") or Path(settings.workspace_root).parent / "snapshots")
     root.mkdir(parents=True, exist_ok=True)
     return root / "code_quality.sqlite"
+
+
+def _live_summary(live: Any) -> dict | None:
+    """The live part of a report as history lists it: enough to tell runs with live evidence apart."""
+    if not isinstance(live, dict):
+        return None
+    return {key: live.get(key) for key in ("outcome", "target_name", "origin", "level", "auth_mode")}
 
 
 class ReportStore:
@@ -206,7 +219,8 @@ class ReportStore:
             "report_id", "project_id", "revision_id", "commit_sha", "created_at",
             "overall_score", "categories", "weights", "rubric_version", "model", "provider",
             "scoring_parameters", "token_usage", "overall_basis",
-        )} | {"coverage": report.get("coverage", {}).get("files", 0),
+        )} | {"live": _live_summary(report.get("live")),
+              "coverage": report.get("coverage", {}).get("files", 0),
             "languages": report.get("coverage", {}).get("languages", {})} for report in reports]
 
     def get_report(self, project_id: str, report_id: str) -> dict | None:
@@ -378,6 +392,21 @@ def high_branching_findings(chunks: list[dict[str, Any]]) -> list[dict[str, Any]
     return [_finding(path, 1, "high-branching", "maintainability",
                      f"File has {count} decision points across its functions and methods; review complexity.")
             for path, count in sorted(decisions.items()) if count > HIGH_BRANCHING_DECISIONS]
+
+
+def _run_live_part(plan: dict, context: dict, cancel_requested: Any, stages: Any) -> dict:
+    """The live part; it never fails the assessment except on cancellation (decision point 6)."""
+    from code_quality import live
+
+    try:
+        return live.run(plan, context, run_id=plan.get("run_id"),
+                        cancel_requested=cancel_requested if callable(cancel_requested) else (lambda: False),
+                        stages=live.stages_for(plan) if stages is None else stages)
+    except live.LiveCancelled as exc:
+        raise AssessmentCancelled("The assessment was cancelled during its live checks; no report was saved.") from exc
+    except Exception as exc:  # noqa: BLE001 — score from static evidence and say why
+        logger.warning("code_quality_live_part_failed error_type=%s", type(exc).__name__)
+        return live.not_run(plan, "The live checks failed unexpectedly; categories are scored from static evidence.")
 
 
 def _run_category_reviews(project_id: str, revision_id: str, snapshot: dict, languages: dict[str, int],
@@ -974,7 +1003,9 @@ def _suggest_rule_links_from_evidence(project_id: str, revision_id: str, evidenc
 def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_data: bytes, user_id: str,
                     store: ReportStore | None = None, outline_token: str | None = None,
                     outline_credential_error: str | None = None,
-                    sonarqube_token: str | None = None) -> dict:
+                    sonarqube_token: str | None = None, live_plan: dict | None = None,
+                    cancel_requested: Any = None, live_stages: Any = None) -> dict:
+    """Assess one revision; with ``live_plan`` the live part runs after static evidence (live spec clause 7)."""
     # Scoring, overflow summaries, and the design judge all send source to the
     # remote model when one is configured; the project must allow that first.
     from infra.remote_consent import RemoteSourceNotAllowed, require_remote_source_allowed
@@ -1378,6 +1409,12 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
                         for row in framework_coverage.get("checks", []) if row.get("category")}
     coverage = _category_coverage(languages, evidence, scan_stats, analyzer_failures,
                                   {key: value for key, value in evidence_reasons.items() if value})
+    # The live part runs after static evidence and before category reviews (live-target-evidence spec clause 7).
+    live_result = None
+    if live_plan is not None:
+        live_result = _run_live_part(live_plan, {"project_id": project_id, "revision_id": revision_id,
+                                                 "languages": languages, "findings": findings, "coverage": coverage},
+                                     cancel_requested, live_stages)
     # Budgeted, tool-using review per covered category (plan Phase 4); its cited findings join the evidence.
     category_reviews = _run_category_reviews(project_id, revision_id, snapshot, languages, findings, coverage, design_mode,
                                               prompt_notes(false_positive_marks))
@@ -1698,6 +1735,11 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
         "provider": provider,
         "token_usage": token_usage,
     }
+    if live_result is not None:
+        report["live"] = {**live_result["provenance"], "findings": live_result["findings"],
+                          "confirmations": live_result["confirmations"], "stages": live_result["stages"]}
+    if callable(cancel_requested) and cancel_requested():
+        raise AssessmentCancelled("The assessment was cancelled; no report was saved.")
     try:
         return store.save_report(report)
     except Exception as exc:

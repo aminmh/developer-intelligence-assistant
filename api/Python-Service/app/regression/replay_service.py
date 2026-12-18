@@ -168,7 +168,7 @@ def run(store: RegressionStore, user_id: str, project_id: str, check_id: str, bo
     token = body.get("bearer_token") if target.get("auth_mode") == "bearer" else None
     if target.get("auth_mode") == "bearer" and not (isinstance(token, str) and token):
         raise ProbeError("This target needs its Bearer token.")
-    options: dict[str, Any] = {"token": token, "recordings": recordings, "background": background,
+    options: dict[str, Any] = {"token": token, "recordings": recordings, "background": background, "user_id": user_id,
                                "on_done": lambda p, c: refresh_report(store, p, c) if kind == "candidate" else None}
     if sender is not None:
         options["sender"] = sender

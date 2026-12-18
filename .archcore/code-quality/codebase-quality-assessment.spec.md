@@ -13,6 +13,8 @@ This specification defines on-demand static quality assessment for one selected,
 
 For the official Clean Code score, @.archcore/code-quality/deterministic-clean-code-assessment.spec.md defines the metric-based path and its legacy fallback. Its rules supersede this specification's evaluator-scoring clauses for Clean Code when that path produces a score.
 
+An assessment may also include an optional live part against a developer-run target, whose evidence joins the Security, Reliability and Performance scores, and the Accessibility score through browser audits (amended 2026-12-18, decision @.archcore/code-quality/assessment-includes-live-target-evidence.adr.md). @.archcore/code-quality/live-target-evidence.spec.md defines that part.
+
 ## Surface
 
 - Assessment UI, history, comparison, and authenticated proxy: @web/src/App.vue, @web/src/components/CodeQualityView.vue, and @web/src/server/codeQualityRoutes.ts.
@@ -44,7 +46,7 @@ For the official Clean Code score, @.archcore/code-quality/deterministic-clean-c
 15. WHEN a report completes, the report store MUST keep that report immutable until an authorized user explicitly deletes it.
 16. WHEN a user opens project history, the dashboard MUST list saved reports by revision, time, overall score, category scores, coverage, and token usage.
 17. WHEN a user selects two reports for one project, the dashboard MUST compare category scores, overall scores, and finding changes.
-18. WHEN compared reports differ in rubric, model, analyzer versions, coverage, weights, or inference parameters, the dashboard MUST mark score deltas as non-equivalent.
+18. WHEN compared reports differ in rubric, model, analyzer versions, coverage, weights, inference parameters, or live-part provenance (live outcome, target, level, auth mode, workload, budgets, live tool versions, or live evidence present in only one), the dashboard MUST mark score deltas as non-equivalent (amended 2026-12-18).
 19. WHEN project history is empty, the dashboard MUST show an empty state and an assessment action.
 20. WHEN a user opens, compares, or deletes a report, the API MUST authorize access to its project.
 21. WHEN a report is displayed, the UI MUST show category scores, coverage, reasons, evidence-linked findings, and evaluator token usage with its source.
@@ -52,7 +54,7 @@ For the official Clean Code score, @.archcore/code-quality/deterministic-clean-c
 23. WHEN an assessment is running, the Code quality view MUST show an accessible indeterminate progress indicator.
 24. WHEN report content exceeds the viewport, the Code quality view MUST allow users to scroll vertically through the report.
 25. WHEN the scoring service requests model scores, it MUST request provider-constrained JSON output with a completion budget sufficient for all categories.
-26. WHEN an assessment runs, the runner MUST NOT execute project test suites or project-defined commands.
+26. WHEN an assessment runs, the runner MUST NOT execute project test suites or project-defined commands; its live part, when chosen, MUST only send HTTP to a target the developer runs and load that target's pages in an isolated headless browser (amended 2026-12-18).
 27. WHEN static analyzers are applicable to Reliability or Performance, the runner MUST collect their bounded, normalized source findings.
 28. WHEN static evidence cannot support a category score, the evaluator MUST leave that category unassessed and explain the analyzer or retrieval gap.
 29. WHEN a user opens Code Quality, the view MUST provide a Setup Performance tab separate from static assessment results.
@@ -70,7 +72,7 @@ For the official Clean Code score, @.archcore/code-quality/deterministic-clean-c
 41. WHEN a scenario uses HTTP login, the view MUST request credentials for that run.
 42. WHEN the runner receives HTTP login credentials, the runner MUST hold them only in memory.
 43. WHEN a benchmark completes, the report store MUST persist its target, selected routes, authentication mode, workload, timestamp, code revision, per-route latency percentiles, throughput, status-class counts, errors, and tool version.
-44. WHEN the view displays benchmark results, it MUST show them separately from the static Performance score.
+44. WHEN the view displays results of a benchmark run on its own, it MUST show them separately from the Performance score; WHEN a benchmark was run by an assessment's live part, the report MUST show it as that report's Performance evidence and benchmark history MUST mark it as made by an assessment (amended 2026-12-18).
 45. WHEN a user opens benchmark history, the dashboard MUST list saved runs and their target, routes, and workload settings.
 46. WHEN a user compares benchmark runs, the dashboard MUST mark results non-equivalent when targets, routes, authentication modes, workloads, or tool versions differ, and MUST show whether the code revision changed.
 47. WHEN the report store persists benchmark results, it MUST omit Bearer tokens, login credentials, CSRF tokens, and session cookies.
@@ -86,7 +88,7 @@ For the official Clean Code score, @.archcore/code-quality/deterministic-clean-c
 57. WHEN a finding is normalized, the runner MUST retain its rule identifier, category, severity, source location, and stable evidence identifier.
 58. WHEN category coverage is reported, the report MUST include scanned and skipped file counts grouped by language and analyzer outcome.
 59. IF a category has only zero-finding coverage metadata, THEN the evaluator MUST leave it unassessed and explain that defects are not ruled out.
-60. WHEN static Performance is assessed, the evaluator MUST use static code evidence and keep live benchmark measurements separate.
+60. WHEN Performance is assessed, the evaluator MUST use static code evidence and, when the assessment's live part ran a benchmark, its per-route measurements against budgets; it MUST NOT use benchmarks run on their own (amended 2026-12-18).
 61. WHEN a static analyzer executes, the runner MUST read inventoried business source and enforce time, memory, output, and network limits.
 62. WHEN a registered language or framework analyzer is unavailable, the report MUST identify unsupported files and affected categories. This is satisfied per language and producer through the provenance and comparison rules 39–41 of @.archcore/code-quality/language-fact-producers.spec.md.
 63. WHEN Semgrep runs, the runner MUST use a pinned version and offline built-in or validated user rules without runtime downloads.
@@ -141,6 +143,7 @@ For the official Clean Code score, @.archcore/code-quality/deterministic-clean-c
 93. IF supplied revision-scoped evidence does not support a Clean Code observation, THEN the evaluator MUST omit that observation.
 94. WHEN the service accepts a model-generated Clean Code observation, the service MUST derive its file and line from cited source evidence.
 95. WHEN the report store persists a model-generated Clean Code observation, the report store MUST retain its cited evidence identifiers.
+96. WHEN a user chooses a target when starting an assessment, the assessment MUST run the live part after static evidence collection as @.archcore/code-quality/live-target-evidence.spec.md defines, and MUST score from static evidence alone when the live part is not run or fails (added 2026-12-18).
 
 ## Constraints & Invariants
 
@@ -148,7 +151,8 @@ For the official Clean Code score, @.archcore/code-quality/deterministic-clean-c
 - The application owns analyzer selection, registration, execution, validation, limits, evidence normalization, and persistence; language gaps remain visible.
 - Custom rules are user-scoped, validated, bounded, and separate from immutable built-in rules.
 - The evaluator receives bounded, cited evidence and never selects analyzers or calculates the weighted overall score. Model-generated Clean Code observations must cite supplied revision-scoped code evidence and inherit its source location.
-- Static Performance scores use source evidence; live latency and throughput remain separate benchmark results.
+- Performance scores use source evidence and, when an assessment's live part ran a benchmark, its measurements against budgets; benchmarks run on their own remain separate results (amended 2026-12-18).
+- Live evidence reaches only Security, Reliability and Performance, and Accessibility through browser audits; it comes only from HTTP sent to a developer-run target and from loading its pages in an isolated headless browser, and never hides the overall score (added 2026-12-18).
 - Zero findings do not prove defect-free code; the overall score exists only when all ten categories are assessed.
 - Analyzer execution is read-only, offline, and bounded; the assessment does not execute project test suites or project-defined commands.
 - Runtime history supplies route suggestions only; benchmark requests remain scoped to selected routes and the configured target.
@@ -186,4 +190,4 @@ For the official Clean Code score, @.archcore/code-quality/deterministic-clean-c
 
 ## Conformance
 
-An implementation conforms when it enforces project and revision access, framework-agnostic business-source discovery, built-in and user-configured exclusions, generated-artifact exclusion, language-aware static analysis, evidence-cited scores, explicit analyzer coverage gaps, weighted aggregation, token usage provenance, immutable static report history, separate saved benchmark history, benchmark credential protections, comparison provenance, and the failure behavior above.
+An implementation conforms when it enforces project and revision access, framework-agnostic business-source discovery, built-in and user-configured exclusions, generated-artifact exclusion, language-aware static analysis, evidence-cited scores, explicit analyzer coverage gaps, weighted aggregation, token usage provenance, immutable static report history, separate saved benchmark history, benchmark credential protections, comparison provenance, the optional live part of @.archcore/code-quality/live-target-evidence.spec.md, and the failure behavior above.

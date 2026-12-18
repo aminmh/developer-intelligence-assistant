@@ -194,7 +194,7 @@ def record(user_id: str, project_id: str, baseline_id: str, body: dict[str, Any]
         for run_id in store.delete_runs_except(project, owner, newest["run_id"]) if newest else []:
             recordings.delete_run(project, owner, run_id)
 
-    options: dict[str, Any] = {"token": token, "recordings": recordings, "background": background,
+    options: dict[str, Any] = {"token": token, "recordings": recordings, "background": background, "user_id": user_id,
                                "on_done": keep_newest, "on_failed": recordings.delete_run}
     if sender is not None:
         options["sender"] = sender

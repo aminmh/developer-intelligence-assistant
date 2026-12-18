@@ -1,0 +1,279 @@
+"""The optional live part of a Code Quality assessment.
+
+Contract: @.archcore/code-quality/live-target-evidence.spec.md. Decision:
+@.archcore/code-quality/assessment-includes-live-target-evidence.adr.md. The app never builds or
+starts project code: the live part only sends HTTP to a saved target the developer runs, through the
+benchmark origin validation, DNS pinning and auth modes (@api/Python-Service/app/code_quality/performance.py),
+and sends methods other than GET, HEAD and OPTIONS only to a target marked disposable.
+
+The part runs after static evidence and before category reviews. It has its own time and request
+limits, a per-target rate limit, and stops when the assessment is cancelled. Every request carries
+``X-DevAssistant-Benchmark: <live run id>`` so its spans can be attributed (clause 10). Checks and
+probes are stages that run on one session; the report keeps summaries only, never bodies, tokens,
+cookies or credentials (clause 41).
+"""
+from __future__ import annotations
+
+import http.client
+import time
+from typing import Any, Callable, Iterable
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+LEVELS = (0, 1, 2)
+DEFAULT_LEVEL = 1
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+OUTCOMES = ("completed", "partial", "unavailable", "not_run")
+LIVE_PROBES_VERSION = "live-probes-1"
+USER_AGENT = "DevAssistant-LiveChecks/1"
+RUN_HEADER = "X-DevAssistant-Benchmark"
+# [assumption] Limits of live spec clauses 8 and 9, to confirm (plan Phase 0). The level 2 request limit
+# counts only requests this process sends; ZAP and Schemathesis keep their own limits in the scanner container.
+TIME_LIMIT_SECONDS = {0: 300, 1: 300, 2: 900}
+REQUEST_LIMIT = {0: 300, 1: 300, 2: 600}
+RATE_PER_SECOND = 5
+REQUEST_TIMEOUT_S = 10
+# Failure clause 8: passive checks read the headers and the first bytes of a response.
+MAX_READ_BYTES = 64 * 1024
+MAX_LOGGED_REQUESTS = 1000
+MAX_NOT_SENT = 200
+
+
+class LiveError(ValueError):
+    """A live part cannot start; the message is safe to show."""
+
+
+class LiveCancelled(Exception):
+    """The user cancelled the assessment while its live part ran (failure clause 7)."""
+
+
+class LiveLimitReached(Exception):
+    """The live part reached its time or request limit (failure clause 5)."""
+
+    def __init__(self, limit: str):
+        super().__init__(limit)
+        self.limit = limit
+
+
+class WriteRefused(RuntimeError):
+    """A stage asked to send a write method to a target not marked disposable; it is never sent."""
+
+
+# --- start validation (clauses 1-4) ---------------------------------------------------------------------
+
+def parse_level(value: Any) -> int:
+    if value in (None, ""):
+        return DEFAULT_LEVEL
+    if isinstance(value, bool) or not isinstance(value, (int, str)) or str(value) not in {str(level) for level in LEVELS}:
+        raise LiveError("Choose live-check level 0 (passive), 1 (safe probes) or 2 (active testing).")
+    return int(value)
+
+
+def prepare(target: dict[str, Any] | None, level: Any, *, bearer_token: str | None = None,
+            login_credentials: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Validate a live start before any run is claimed; returns the live plan.
+
+    The plan holds credentials for the run and must never be persisted; ``provenance`` gives what a report keeps.
+    """
+    from code_quality.performance import (PerformanceError, _auth_config, _validate_resolved_target, is_local_origin,
+                                          ownership_statement, validate_origin)
+
+    if target is None:
+        raise LookupError("The live-check target was not found for this project.")
+    if target.get("unassigned"):
+        raise LiveError("Save this target under the current project before using it for live checks.")
+    level = parse_level(level)
+    try:
+        origin = validate_origin(target.get("origin"))
+        auth_mode = target.get("auth_mode", "public")
+        if auth_mode != "public" and origin.startswith("http://") and not is_local_origin(origin):
+            raise LiveError("Use an HTTPS origin when the target needs a token or login; credentials must not travel in clear text.")
+        if ownership_statement({**target, "origin": origin}) is None:
+            raise LiveError(f"Record that you own or are authorized to test {target.get('name') or origin} "
+                            "before running live checks against it.")
+        if level == 2 and not target.get("disposable"):
+            raise LiveError("Level 2 (active testing) sends writes and attacks; it needs a target marked disposable.")
+        auth = _auth_config(target, bearer_token, login_credentials)
+        pinned = _validate_resolved_target(origin)
+    except PerformanceError as exc:
+        raise LiveError(str(exc)) from exc
+    return {"target_id": target["target_id"], "name": target.get("name") or origin, "origin": origin, "pinned": pinned,
+            "level": level, "disposable": bool(target.get("disposable")),
+            "reset_path": target.get("reset_path") if target.get("disposable") else None,
+            "auth_mode": auth_mode, "auth": auth, "thresholds": dict(target.get("thresholds") or {}),
+            "workload": {key: target[key] for key in ("executor", "virtual_users", "duration_seconds", "think_time_ms",
+                                                      "warmup_seconds", "rate_per_second", "max_virtual_users", "stages")
+                         if key in target},
+            "browser_hosts": list(target.get("browser_hosts") or []),
+            "browser_pages": list(target.get("browser_pages") or []),
+            "ownership": {key: (target.get("ownership") or {}).get(key) for key in ("recorded_at",)}}
+
+
+# --- transport ------------------------------------------------------------------------------------------
+
+def send(origin: str, pinned: str | None, method: str, path: str, headers: dict[str, str],
+         timeout: float = REQUEST_TIMEOUT_S) -> dict[str, Any]:
+    """One request without a body, no redirects followed; keeps headers and at most ``MAX_READ_BYTES``."""
+    from regression.replay import _PinnedHTTPS
+
+    parts = urlsplit(origin)
+    host, port = parts.hostname or "", parts.port or (443 if parts.scheme == "https" else 80)
+    if parts.scheme == "https":
+        conn: http.client.HTTPConnection = _PinnedHTTPS(host, port, pinned or host, timeout)
+    else:
+        conn = http.client.HTTPConnection(pinned or host, port, timeout=timeout)
+    started = time.monotonic()
+    try:
+        conn.request(method, path, headers={"Host": parts.netloc, **headers})
+        response = conn.getresponse()
+        body = b"" if method == "HEAD" else response.read(MAX_READ_BYTES + 1)
+        return {"status": response.status, "headers": [(k.lower(), v) for k, v in response.getheaders()],
+                "body": body[:MAX_READ_BYTES], "truncated": len(body) > MAX_READ_BYTES, "error": None,
+                "elapsed_ms": round((time.monotonic() - started) * 1000, 1)}
+    except (OSError, http.client.HTTPException) as exc:
+        return {"status": None, "headers": [], "body": b"", "truncated": False,
+                "error": f"{type(exc).__name__}: {str(exc)[:200]}", "elapsed_ms": None}
+    finally:
+        conn.close()
+
+
+# --- session --------------------------------------------------------------------------------------------
+
+class LiveSession:
+    """Every request of one live part: limits, rate, cancellation, the run header and the request log."""
+
+    def __init__(self, plan: dict[str, Any], *, run_id: str, cancel_requested: Callable[[], bool] = lambda: False,
+                 sender: Callable[..., dict[str, Any]] | None = None, clock: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], None] = time.sleep):
+        self.plan = plan
+        self.run_id = run_id
+        self.cancel_requested = cancel_requested
+        self.sender = sender or send
+        self.clock = clock
+        self.sleep = sleep
+        self.time_limit = TIME_LIMIT_SECONDS[plan["level"]]
+        self.request_limit = REQUEST_LIMIT[plan["level"]]
+        self.started = clock()
+        self.last_sent: float | None = None
+        self.requests = 0
+        self.log: list[dict[str, Any]] = []
+        self.not_sent: list[dict[str, str]] = []
+
+    def elapsed(self) -> float:
+        return self.clock() - self.started
+
+    def check(self) -> None:
+        """Stop on cancellation or at the time limit; stages call this between their own steps."""
+        if self.cancel_requested():
+            raise LiveCancelled()
+        if self.elapsed() >= self.time_limit:
+            raise LiveLimitReached("time")
+
+    def request(self, method: str, path: str, *, probe: str, headers: dict[str, str] | None = None) -> dict[str, Any]:
+        """Send one request; raises ``WriteRefused`` for a write to a target not marked disposable."""
+        method = method.upper()
+        if method not in SAFE_METHODS and not self.plan.get("disposable"):
+            raise WriteRefused(f"{method} {path} on a target not marked disposable")
+        self.check()
+        if self.requests >= self.request_limit:
+            raise LiveLimitReached("requests")
+        if self.last_sent is not None:  # clause 9: rate-limit probes per target
+            wait = 1 / RATE_PER_SECOND - (self.clock() - self.last_sent)
+            if wait > 0:
+                self.sleep(wait)
+        self.last_sent = self.clock()
+        self.requests += 1
+        sent_headers = {"User-Agent": USER_AGENT, **(headers or {}), RUN_HEADER: self.run_id}
+        response = self.sender(self.plan["origin"], self.plan.get("pinned"), method, path, sent_headers)
+        if len(self.log) < MAX_LOGGED_REQUESTS:
+            self.log.append({"method": method, "path": path[:300], "probe": probe, "status": response.get("status"),
+                             "elapsed_ms": response.get("elapsed_ms")})
+        return response
+
+    def skip(self, probe: str, reason: str) -> None:
+        if len(self.not_sent) < MAX_NOT_SENT:
+            self.not_sent.append({"probe": probe, "reason": reason})
+
+
+# --- running --------------------------------------------------------------------------------------------
+
+Stage = Callable[[LiveSession, dict[str, Any], dict[str, Any]], None]
+
+
+def new_run_id() -> str:
+    """UUID-shaped: the collector keeps only such ids on spans (benchmarks ADR, decision 7)."""
+    return str(uuid4())
+
+
+def run(plan: dict[str, Any], context: dict[str, Any], *, run_id: str | None = None,
+        cancel_requested: Callable[[], bool] = lambda: False, stages: Iterable[Stage] = (),
+        sender: Callable[..., dict[str, Any]] | None = None, clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
+    """Run the live part's stages; raises ``LiveCancelled`` and otherwise always returns a result.
+
+    ``context`` carries the static evidence stages plan from (findings, routes, capabilities). A stage
+    appends live findings and confirmation states to the shared result. An unreachable target, a limit
+    or a failing stage never fails the assessment (clause 6 of the decision): the outcome says what happened.
+    """
+    session = LiveSession(plan, run_id=run_id or new_run_id(), cancel_requested=cancel_requested, sender=sender,
+                          clock=clock, sleep=sleep)
+    result: dict[str, Any] = {"findings": [], "confirmations": {}, "stages": []}
+    outcome, reason = "completed", None
+    try:
+        reachable = session.request("GET", "/", probe="reachability")
+        if reachable.get("status") is None:
+            outcome = "unavailable"
+            reason = f"The target could not be reached: {reachable.get('error') or 'no response'}."
+        else:
+            context = {**context, "root_response": reachable}
+            for stage in stages:
+                name = getattr(stage, "__name__", "stage")
+                try:
+                    stage(session, context, result)
+                    result["stages"].append({"name": name, "status": "completed"})
+                except (LiveCancelled, LiveLimitReached):
+                    result["stages"].append({"name": name, "status": "stopped"})
+                    raise
+                except WriteRefused as exc:  # a stage bug; never sent, recorded so tests and reviews see it
+                    session.skip(name, f"write refused: {exc}")
+                    result["stages"].append({"name": name, "status": "failed", "reason": "write_refused"})
+                except Exception as exc:  # noqa: BLE001 — one failing stage must not end the others
+                    result["stages"].append({"name": name, "status": "failed", "reason": type(exc).__name__})
+            if any(stage["status"] == "failed" for stage in result["stages"]):
+                outcome, reason = "partial", "A live check failed; the results of the others are kept."
+    except LiveLimitReached as exc:
+        outcome = "partial"
+        reason = ("The live part reached its time limit." if exc.limit == "time"
+                  else "The live part reached its request limit.")
+    return {**result, "outcome": outcome, "reason": reason,
+            "provenance": provenance(plan, session, outcome=outcome, reason=reason)}
+
+
+def provenance(plan: dict[str, Any], session: LiveSession | None, *, outcome: str, reason: str | None) -> dict[str, Any]:
+    """What a report keeps about its live part (clause 39); comparisons read it (clause 43). No credentials."""
+    return {"run_id": session.run_id if session else None, "target_id": plan.get("target_id"),
+            "target_name": plan.get("name"), "origin": plan.get("origin"), "level": plan.get("level"),
+            "disposable": bool(plan.get("disposable")), "auth_mode": plan.get("auth_mode"),
+            "workload": plan.get("workload") or {}, "budgets": plan.get("thresholds") or {},
+            "tool_versions": {"live_probes": LIVE_PROBES_VERSION},
+            "limits": {"seconds": TIME_LIMIT_SECONDS.get(plan.get("level"), 0),
+                       "requests": REQUEST_LIMIT.get(plan.get("level"), 0), "rate_per_second": RATE_PER_SECOND},
+            "requests": session.requests if session else 0,
+            "probes": len({entry["probe"] for entry in session.log}) if session else 0,
+            "not_sent": list(session.not_sent) if session else [],
+            "request_log": list(session.log) if session else [],
+            "audited_pages": [], "lighthouse": None,
+            "blocked": {"requests": 0, "hosts": 0},
+            "seconds": round(session.elapsed(), 1) if session else 0.0,
+            "outcome": outcome, "reason": reason}
+
+
+def not_run(plan: dict[str, Any], reason: str) -> dict[str, Any]:
+    """The live part was chosen but did not run (for example, it failed before its first request)."""
+    return {"findings": [], "confirmations": {}, "stages": [], "outcome": "not_run", "reason": reason,
+            "provenance": provenance(plan, None, outcome="not_run", reason=reason)}
+
+
+def stages_for(plan: dict[str, Any]) -> list[Stage]:
+    """The checks and probes of the plan's level, in order. Passive checks and probes arrive in plan Phase 2."""
+    return []

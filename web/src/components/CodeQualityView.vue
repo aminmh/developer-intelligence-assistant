@@ -25,7 +25,7 @@ import { openLegacyGateLink } from '../utils/releaseGate';
 import { captureHtml, documentHtml, downloadHtml } from '../utils/exportRenderedHtml';
 import { commitSubject } from '../utils/chatRevisions';
 import { assessmentRevisions, isWorkingTreeRevision, revisionKey, type ProjectRevision } from '../code-quality/projectRevisions';
-import { producerDifferences, withoutRunLocation, type ProducerRow } from '../code-quality/reportEquivalence';
+import { liveDifferences, producerDifferences, withoutRunLocation, type LiveProvenance, type ProducerRow } from '../code-quality/reportEquivalence';
 
 const props = defineProps<{ files: UploadedFile[] }>();
 const emit = defineEmits<{ openKnowledgeBase: []; revisionRemoved: []; askAgent: [prompt: string] }>();
@@ -76,6 +76,8 @@ type Report = {
   business_rule_reviews?: BusinessRuleReview[];
   false_positives?: { suppressed: SuppressedFinding[] };
   rubric_version: string; scoring_parameters?: { temperature: number; top_p: number }; model: string; provider: string;
+  // Present only when the assessment ran live checks against a target (live-target-evidence spec clause 39).
+  live?: LiveProvenance & { reason?: string | null; seconds?: number; requests?: number };
 };
 type FalsePositiveMark = { mark_id: string; scope: 'project' | 'global'; project_id: string | null; rule: string; category: string; file?: string | null; line?: number | null; message?: string | null; reason: string; updated_at?: string };
 type SuppressedFinding = { evidence_id: string; category: CategoryId; rule: string; file?: string; line?: number; message: string; false_positive: { mark_id: string; scope: 'project' | 'global'; reason: string } };
@@ -217,7 +219,9 @@ const compareIsEquivalent = computed(() => {
       === JSON.stringify((right.business_rules || []).map((rule) => `${rule.rule_id}:${rule.version}:${rule.title}:${rule.statement}:${rule.category}`).sort())
     // Where a producer or analyzer ran is not a scoring input (language-fact-producers spec rule 15).
     && JSON.stringify(withoutRunLocation(left.coverage)) === JSON.stringify(withoutRunLocation(right.coverage))
-    && JSON.stringify(left.weights) === JSON.stringify(right.weights);
+    && JSON.stringify(left.weights) === JSON.stringify(right.weights)
+    // Live evidence depends on the target and its settings (live-target-evidence spec clause 43).
+    && liveDifferences(left.live, right.live).length === 0;
 });
 // Categories whose producer set or tiers differ for any language, with what differs (spec rule 41).
 const categoryProducerChanges = computed<Record<string, string>>(() => {

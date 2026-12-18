@@ -14,6 +14,8 @@ from regression.model import STATES, new_report
 from runs.model import REGRESSION_REPLAY, SUCCEEDED
 from runs.store import RunBusy, RunStore
 
+REPLAY_USER_MARK_LIMIT = 1000
+
 
 _INTERRUPTED = "The API restarted before this finished. Run it again."
 
@@ -364,14 +366,25 @@ class RegressionStore:
                                           "created_at", "finished_at", "error")} | {
             "summary": json.loads(row["summary_json"])}
 
-    def claim_run(self, project_id: str, check_id: str, kind: str, target_id: str) -> dict[str, Any]:
-        """Register a running replay; one per project at a time (RuntimeError names the active run)."""
+    def claim_run(self, project_id: str, check_id: str, kind: str, target_id: str,
+                  user_id: str | None = None) -> dict[str, Any]:
+        """Register a running replay; one per project at a time (RuntimeError names the active run).
+
+        With ``user_id`` the run also carries the user's replay key, so an assessment with live checks
+        cannot start while this user's replay runs (live-target-evidence spec clause 5). The key's own
+        limit is high: it marks the run without changing how many replays a user may run.
+        """
         if kind not in ("baseline", "candidate"):
             raise ValueError("kind must be baseline or candidate.")
         self.require_owner(project_id, check_id)
         run_id = str(uuid4())  # UUID-shaped: the collector keeps only such benchmark ids on spans
+        limits = [(f"regression:replay:{project_id}", 1)]
+        if user_id:
+            from code_quality.performance import replay_user_key
+
+            limits.append((replay_user_key(user_id), REPLAY_USER_MARK_LIMIT))
         try:
-            self.run_store.claim(run_id, REGRESSION_REPLAY, project_id, limits=[(f"regression:replay:{project_id}", 1)],
+            self.run_store.claim(run_id, REGRESSION_REPLAY, project_id, limits=limits,
                             detail=f"{kind} replay of {check_id}")
         except RunBusy as exc:
             raise RuntimeError(exc.active_run_id or "") from exc
