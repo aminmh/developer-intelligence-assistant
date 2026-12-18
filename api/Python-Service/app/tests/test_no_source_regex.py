@@ -45,6 +45,7 @@ ALLOWED: dict[str, tuple[str, str]] = {
     "code_quality/live_performance.py": ("validation", "route placeholders and finding rule names"),
     "code_quality/live_active.py": ("validation", "login route paths"),
     "code_quality/live_scanner.py": ("validation", "route placeholders, scanner alert CWEs and route matching"),
+    "code_quality/live_browser.py": ("validation", "front-end route placeholders"),
     "code_quality/live_checks.py": ("validation", "live target responses: headers, error bodies and leaked-file signatures"),
     "code_quality/performance.py": ("validation", "route placeholders, field and header names"),
     "code_quality/remote_worker.py": ("validation", "worker identifiers and result fields"),

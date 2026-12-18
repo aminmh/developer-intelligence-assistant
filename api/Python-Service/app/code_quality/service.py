@@ -428,6 +428,25 @@ def _openapi_from_archive(archive_data: bytes, _files: list[str] | None = None) 
     return None
 
 
+def _browser_context(project_id: str, revision_id: str) -> dict:
+    """Front-end routes (UI map) and screen views for choosing browser-audit pages (live spec clause 31b)."""
+    context: dict = {"ui_map_routes": [], "screen_views": []}
+    try:
+        from projects.frontend.service import ui_map_for_revision
+
+        context["ui_map_routes"] = [{key: route.get(key) for key in ("path", "file", "component", "redirect")}
+                                    for route in (ui_map_for_revision(project_id, revision_id).get("routes") or [])]
+    except Exception:  # noqa: BLE001 — without a UI map only listed pages are audited
+        pass
+    try:
+        from telemetry.browser import screen_views
+
+        context["screen_views"] = screen_views(project_id).get("screens") or []
+    except Exception:  # noqa: BLE001 — screen views only order the pages
+        pass
+    return context
+
+
 def _live_for_evaluator(result: dict) -> dict:
     """Clause 35: live coverage for the evaluator, without the request log."""
     provenance = result.get("provenance") or {}
@@ -1486,7 +1505,8 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
                                                  "planning": planning, "user_id": user_id,
                                                  "commit_sha": snapshot.get("commit_sha"),
                                                  "collection": snapshot.get("collection_name"),
-                                                 "openapi": _openapi_from_archive(archive_data)},
+                                                 "openapi": _openapi_from_archive(archive_data),
+                                                 **_browser_context(project_id, revision_id)},
                                      cancel_requested, live_stages)
         # Live findings join the evidence like static findings; tested static findings carry their state.
         apply_confirmations(findings, live_result["confirmations"])
@@ -1825,7 +1845,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
         report["live"] = {**live_result["provenance"], "findings": live_result["findings"],
                           "confirmations": live_result["confirmations"], "stages": live_result["stages"],
                           **{key: live_result.get(key) for key in ("benchmark", "runtime", "scanners", "reset",
-                                                                   "attempt_limits")}}
+                                                                   "attempt_limits", "browser")}}
     if callable(cancel_requested) and cancel_requested():
         raise AssessmentCancelled("The assessment was cancelled; no report was saved.")
     try:

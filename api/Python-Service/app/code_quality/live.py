@@ -177,10 +177,12 @@ class LiveSession:
             raise LiveLimitReached("time")
 
     def request(self, method: str, path: str, *, probe: str, headers: dict[str, str] | None = None,
-                route: str | None = None, body: bytes | None = None) -> dict[str, Any]:
+                route: str | None = None, body: bytes | None = None, login: bool = False) -> dict[str, Any]:
         """Send one request; raises ``WriteRefused`` for a write to a target not marked disposable."""
         method = method.upper()
-        if method not in SAFE_METHODS and not self.plan.get("disposable"):
+        # The one write allowed everywhere: the benchmark login flow's POST to the target's own login path (clause 19).
+        own_login = login and method == "POST" and path == (self.plan.get("auth") or {}).get("login_path")
+        if method not in SAFE_METHODS and not self.plan.get("disposable") and not own_login:
             raise WriteRefused(f"{method} {path} on a target not marked disposable")
         self.check()
         if self.requests >= self.request_limit:
@@ -267,10 +269,14 @@ def run(plan: dict[str, Any], context: dict[str, Any], *, run_id: str | None = N
     recorded = provenance(plan, session, outcome=outcome, reason=reason)
     recorded["tool_versions"].update({tool: entry["version"] for tool, entry in result["scanners"].items()
                                       if entry.get("version")})
-    recorded["blocked"] = {"requests": sum(int((entry.get("blocked") or {}).get("requests") or 0)
-                                           for entry in result["scanners"].values()),
-                           "hosts": sum(int((entry.get("blocked") or {}).get("hosts") or 0)
-                                        for entry in result["scanners"].values())}
+    blocked = [entry.get("blocked") or {} for entry in result["scanners"].values()]
+    blocked.append((result.get("browser") or {}).get("blocked") or {})
+    recorded["blocked"] = {"requests": sum(int(item.get("requests") or 0) for item in blocked),
+                           "hosts": sum(int(item.get("hosts") or 0) for item in blocked)}
+    recorded["audited_pages"] = result.get("audited_pages") or []
+    recorded["lighthouse"] = result.get("lighthouse")
+    if (result.get("lighthouse") or {}).get("version"):
+        recorded["tool_versions"]["lighthouse"] = result["lighthouse"]["version"]
     return {**result, "outcome": outcome, "reason": reason, "provenance": recorded}
 
 

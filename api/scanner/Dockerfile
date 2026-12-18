@@ -18,7 +18,7 @@ RUN apt-get update \
  && apt-get purge -y npm && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* /root/.npm
 COPY record_versions.py /opt/scanner/record_versions.py
 RUN python3 /opt/scanner/record_versions.py
-COPY service.py /opt/scanner/service.py
+COPY service.py audit.mjs /opt/scanner/
 RUN mkdir -p /work && chown zap:zap /work
 USER zap
 ENV LIVE_SCANNER_WORK=/work CHROME_PATH=/usr/bin/chromium

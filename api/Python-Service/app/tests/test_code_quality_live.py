@@ -1109,3 +1109,124 @@ def test_the_revisions_openapi_document_is_found_in_the_archive():
     archive = _zip({"docs/openapi.yaml": "openapi: 3.0.3\npaths:\n  /a: {}\n", "node_modules/x/openapi.json": "{}"})
     assert service._openapi_from_archive(archive)["paths"] == {"/a": {}}
     assert service._openapi_from_archive(_zip({"README.md": "# x"})) is None
+
+
+# ===== Phase 5: browser audits (plan tasks 19-22) =====================================================
+
+import code_quality.live_browser as live_browser
+
+
+def _lighthouse_run(lcp, *, tbt=100.0, cls=0.01, audits=()):
+    return {"metrics": {"lcp_ms": lcp, "tbt_ms": tbt, "cls": cls, "fcp_ms": 900.0, "si_ms": 1500.0},
+            "scores": {"performance": 0.8, "accessibility": 0.9}, "audits": list(audits)}
+
+
+def test_pages_come_from_the_target_list_then_front_end_routes_by_screen_views():
+    context = {"ui_map_routes": [{"path": "/menu", "file": "src/Menu.vue"}, {"path": "/orders/:id", "file": "src/Order.vue"},
+                                 {"path": "/old", "redirect": "/menu"}, {"path": "/admin/*"}],
+               "screen_views": [{"route": "/orders/:id", "views": 40}, {"route": "/menu", "views": 3}]}
+    pages = live_browser.choose_pages(_plan(browser_pages=["/", "/menu"], route_params={"/orders/{id}": {"id": "12"}}), context)
+    assert [(page["path"], page["source"]) for page in pages] == [("/", "listed"), ("/menu", "listed"), ("/orders/12", "ui_map")]
+    many = {"ui_map_routes": [{"path": f"/p{index}"} for index in range(20)]}
+    assert len(live_browser.choose_pages(_plan(), many)) == live_browser.MAX_PAGES
+
+
+def test_without_pages_browser_audits_are_not_applicable():
+    result = _l2_run(Site({"/": (200, SECURE, b"ok")}), _plan())
+    assert result["browser"] == {"status": "not_applicable", "reason": "no_pages"}
+
+
+def test_the_median_run_decides_metrics_and_audits():
+    runs = [_lighthouse_run(4000.0, audits=[{"id": "slow"}]), _lighthouse_run(1000.0, tbt=50.0),
+            _lighthouse_run(2600.0, tbt=400.0, audits=[{"id": "median"}])]
+    summary = live_browser.page_summary(runs)
+    assert summary["metrics"]["lcp_ms"] == 2600.0 and summary["metrics"]["tbt_ms"] == 100.0
+    assert summary["audits"] == [{"id": "median"}] and summary["runs"] == 3
+
+
+def test_lighthouse_results_map_to_categories_and_confirm_static_accessibility_findings():
+    static = [{"evidence_id": "ev_alt", "category": "accessibility", "rule": "a11y-img-alt", "file": "src/Menu.vue", "line": 4},
+              {"evidence_id": "ev_label", "category": "accessibility", "rule": "a11y-input-no-label", "file": "src/Other.vue", "line": 1}]
+    context = {"findings": static, "ui_map_routes": [{"path": "/menu", "file": "src/Menu.vue"}]}
+    audits = [{"id": "image-alt", "title": "Images lack alt", "group": "accessibility", "count": 3},
+              {"id": "label", "title": "Inputs lack labels", "group": "accessibility", "count": 1},
+              {"id": "csp-xss", "title": "No CSP", "group": "security"},
+              {"id": "errors-in-console", "title": "Console errors", "group": "reliability", "count": 2},
+              {"id": "meta-description", "title": "SEO", "group": "seo"}]
+    summary = live_browser.page_summary([_lighthouse_run(3100.0, cls=0.3, audits=audits)])
+    result = {"findings": [], "confirmations": {}}
+    live_browser.record_page({"route": "/menu", "path": "/menu"}, summary, _plan(), context, result)
+    rules = {row["rule"]: row for row in result["findings"]}
+    assert set(rules) == {"lighthouse-page-over-budget", "lighthouse-image-alt", "lighthouse-label", "lighthouse-csp-xss",
+                          "lighthouse-errors-in-console"}
+    assert (rules["lighthouse-image-alt"]["category"], rules["lighthouse-image-alt"]["live"]["elements"]) == ("accessibility", 3)
+    assert rules["lighthouse-csp-xss"]["category"] == "security" and rules["lighthouse-errors-in-console"]["category"] == "reliability"
+    assert "LCP 3100 ms over 2500 ms" in rules["lighthouse-page-over-budget"]["message"]
+    assert result["confirmations"] == {"ev_alt": {"state": "confirmed", "route": "/menu", "probe": "lighthouse", "audit": "image-alt"}}
+
+
+def test_browser_audits_run_in_the_scanner_with_writes_blocked_and_record_their_settings():
+    scanner = FakeScanner({"lighthouse": {"state": "completed", "blocked": {"requests": 0, "hosts": 2}, "pages": [
+        {"route": "/menu", "runs": [_lighthouse_run(1200.0)] * 3, "blocked_requests": 1, "blocked_hosts": 2}]}})
+    scanner.versions = lambda: {"lighthouse": "12.6.1", "chromium": "131"}
+    plan = _plan(origin="https://shop.example.test", pinned="203.0.113.7", browser_pages=["/menu"],
+                 browser_hosts=["cdn.example.test"])
+    result = _l2_run(Site({"/": (200, SECURE, b"ok")}), plan, {"scanner": scanner})
+    call = scanner.calls[0]
+    assert call["tool"] == "lighthouse" and call["job"]["block_writes"] is True and call["job"]["runs"] == 3
+    assert call["allow"] == [{"host": "shop.example.test", "port": 443, "address": "203.0.113.7"},
+                             {"host": "cdn.example.test", "port": 443}, {"host": "cdn.example.test", "port": 80}]
+    assert result["provenance"]["lighthouse"] == {"version": "12.6.1", "chromium": "131", "form_factor": "mobile",
+                                                  "throttling": "simulate", "runs": 3}
+    assert result["provenance"]["audited_pages"][0]["blocked_requests"] == 1
+    assert result["provenance"]["tool_versions"]["lighthouse"] == "12.6.1"
+    assert result["provenance"]["blocked"]["hosts"] == 2
+
+
+def _login_plan(**overrides):
+    auth = {"mode": "http_login", "login_path": "/login", "username_field": "email", "password_field": "password",
+            "csrf_mode": "field", "csrf_path": "/login", "csrf_cookie_name": "XSRF-TOKEN", "csrf_field_name": "_token",
+            "csrf_header_name": "", "check_path": "/account", "username": "dev@example.test", "password": "s3cret-pass"}
+    return _plan(auth_mode="http_login", auth=auth, browser_pages=["/account"], **overrides)
+
+
+def test_http_login_targets_are_logged_in_once_and_only_cookies_reach_the_browser():
+    scanner = FakeScanner({"lighthouse": {"state": "completed", "pages": [{"route": "/account", "runs": [_lighthouse_run(900.0)]}]}})
+    scanner.versions = lambda: {"lighthouse": "12.6.1"}
+    login_page = (200, [("content-type", "text/html"), ("set-cookie", "XSRF-TOKEN=tok%3D1; path=/")], b"<form>")
+    site = Site({"/": (200, SECURE, b"ok"), ("GET", "/login"): login_page,
+                 ("POST", "/login"): (302, [("location", "/account"), ("set-cookie", "session=abc123; HttpOnly")], b""),
+                 "/account": (200, SECURE, b"<h1>Account</h1>")})
+    result = _l2_run(site, _login_plan(), {"scanner": scanner})
+    post = next(request for request in site.sent if request["method"] == "POST")
+    assert post["path"] == "/login" and b"_token=tok%3D1" in post["body"] and b"email=dev%40example.test" in post["body"]
+    assert {cookie["name"] for cookie in scanner.calls[0]["job"]["cookies"]} == {"XSRF-TOKEN", "session"}
+    report = json.dumps({key: value for key, value in result.items() if key != "confirmations"}, default=str)
+    assert "abc123" not in report and "s3cret-pass" not in report and result["browser"]["status"] == "completed"
+
+
+def test_a_failed_login_or_bearer_auth_leaves_pages_behind_login_not_tested():
+    scanner = FakeScanner({"lighthouse": {"state": "completed", "pages": []}})
+    scanner.versions = lambda: {}
+    wall = (302, [("location", "/login")], b"")
+    failed = Site({"/": (200, SECURE, b"ok"), ("GET", "/login"): (200, SECURE, b"<form>"), "/account": wall})
+    result = _l2_run(failed, _login_plan(), {"scanner": scanner})
+    assert result["browser"]["not_tested"] == [{"route": "/account", "reason": "login_failed"}]
+    bearer = _plan(auth_mode="bearer", auth={"mode": "bearer", "token": "t0ken-value"}, browser_pages=["/account", "/menu"])
+    result = _l2_run(Site({"/": (200, SECURE, b"ok"), "/account": wall, "/menu": (200, SECURE, b"menu")}), bearer, {"scanner": scanner})
+    assert result["browser"]["not_tested"] == [{"route": "/account", "reason": "browser_auth_unsupported"}]
+    assert [page["url"] for page in scanner.calls[-1]["job"]["pages"]] == [_plan()["origin"] + "/menu"]
+
+
+def test_only_the_targets_own_login_path_may_be_posted_on_a_non_disposable_target():
+    session = live.LiveSession(_login_plan(), run_id="r", sender=Site(), sleep=lambda _s: None)
+    session.request("POST", "/login", probe="login", login=True, body=b"")
+    with pytest.raises(live.WriteRefused):
+        session.request("POST", "/orders", probe="login", login=True, body=b"")
+    with pytest.raises(live.WriteRefused):
+        session.request("POST", "/login", probe="other", body=b"")
+
+
+def test_without_the_scanner_browser_audits_are_unavailable_and_the_run_completes():
+    result = _l2_run(Site({"/": (200, SECURE, b"ok")}), _plan(browser_pages=["/"]))
+    assert result["browser"]["status"] == "unavailable" and result["outcome"] == "completed"

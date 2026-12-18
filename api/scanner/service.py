@@ -41,6 +41,7 @@ JOBS: dict[str, dict[str, Any]] = {}
 def _env() -> dict[str, str]:
     """Tool environment: the proxy for every scheme, no host credentials, no inherited tokens."""
     return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(WORK), "LANG": "C.UTF-8",
+            "CHROME_PATH": os.environ.get("CHROME_PATH", "/usr/bin/chromium"),
             "HTTP_PROXY": PROXY, "HTTPS_PROXY": PROXY, "http_proxy": PROXY, "https_proxy": PROXY, "NO_PROXY": ""}
 
 
@@ -102,7 +103,20 @@ def run_schemathesis(job: dict[str, Any], directory: Path) -> dict[str, Any]:
     return {"output": {"failures": junit_failures(reports[0])}}
 
 
-RUNNERS = {"zap": run_zap, "schemathesis": run_schemathesis}
+def run_lighthouse(job: dict[str, Any], directory: Path) -> dict[str, Any]:
+    """Browser audits through audit.mjs; the session cookies live only in this job's directory, removed after."""
+    (directory / "job.json").write_text(json.dumps({key: job.get(key) for key in (
+        "pages", "runs", "form_factor", "throttling", "target_origin", "block_writes", "run_id", "cookies")}),
+        encoding="utf-8")
+    _run(job, ["node", str(Path(__file__).with_name("audit.mjs")), str(directory / "job.json"),
+               str(directory / "result.json")], directory, 600)
+    result = directory / "result.json"
+    if not result.is_file():
+        raise RuntimeError("Lighthouse wrote no result.")
+    return {"pages": json.loads(result.read_text(encoding="utf-8"))["pages"]}
+
+
+RUNNERS = {"zap": run_zap, "schemathesis": run_schemathesis, "lighthouse": run_lighthouse}
 
 
 def _work(job_id: str) -> None:
@@ -115,6 +129,7 @@ def _work(job_id: str) -> None:
         job.update(state="failed", reason=f"{type(exc).__name__}: {str(exc)[:200]}")
     finally:
         job.pop("process", None)
+        job.pop("cookies", None)   # the target's session cookies never outlive the job
         shutil.rmtree(directory, ignore_errors=True)
 
 
@@ -154,6 +169,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(409, {"error": "a job is running"})
                 JOBS.clear()   # keep only the newest job's result
                 JOBS[job_id] = {**payload, "state": "running"}
+            payload.pop("cookies", None)   # the job keeps its own copy; nothing else holds the cookies
             threading.Thread(target=_work, args=(job_id,), daemon=True).start()
             return self._send(202, {"job_id": job_id})
         if self.path.startswith("/jobs/") and self.path.endswith("/cancel"):
