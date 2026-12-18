@@ -78,9 +78,13 @@ The live part is a stage of `assess_revision` in @api/Python-Service/app/code_qu
 ### Phase 5 — Browser audits
 
 19. Run Lighthouse in the scanner container: page choice from user-listed pages, the UI map and browser-telemetry screen views; median of repeated runs; recorded form factor and throttling. — @api/Python-Service/app/projects/frontend/ui_map.py, @api/Python-Service/app/telemetry/browser.py, new live module
+   - note: page choice, medians and recorded settings pass `pytest tests/test_code_quality_live.py -k "pages_come_from or not_applicable or median_run or settings"` at 8ebe670; running Lighthouse (@api/scanner/audit.mjs) is unproven until a built scanner image audits pizza-builder (task 26).
 20. Log in through the benchmark HTTP login and set session cookies in the browser; mark Bearer-only pages `not_tested`.
+   - note: the login, the cookie hand-off and `not_tested` pages pass `pytest tests/test_code_quality_live.py -k "logged_in_once or failed_login_or_bearer or own_login_path"` at 8ebe670; setting the cookies in Chromium is unproven until the image runs (task 26).
 21. Block non-GET requests to non-disposable targets and hosts outside the project's list; count both per page.
-22. Map Lighthouse results to categories; confirm static accessibility findings through the UI map's route-to-component links. — @api/Python-Service/app/code_quality/frontend_checks.py, @api/Python-Service/app/code_quality/accessibility_checks.py
+   - note: the egress allowlist and counting pass `pytest tests/test_code_quality_live.py -k "writes_blocked or egress_proxy"` at 8ebe670; the browser's request abort in @api/scanner/audit.mjs is unproven until the image runs (task 26).
+22. [x] Map Lighthouse results to categories; confirm static accessibility findings through the UI map's route-to-component links. — @api/Python-Service/app/code_quality/frontend_checks.py, @api/Python-Service/app/code_quality/accessibility_checks.py
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_code_quality_live.py -k "map_to_categories or browser_audits_are_unavailable"` @ 8ebe670
 
 ### Phase 6 — View
 
@@ -116,6 +120,14 @@ The live part is a stage of `assess_revision` in @api/Python-Service/app/code_qu
 - Hazard: live scores vary with the environment → provenance and non-equivalent comparisons.
 
 ## Clarifications
+
+### 2026-12-19 — Phase 5 implemented at 8ebe670; task 22 proven, tasks 19-21 wait for a built image
+
+- Task 19: `code_quality/live_browser.py` runs at levels 1 and 2 after the benchmark. Pages: the target's `browser_pages`, then UI map routes (`ui_map_for_revision`; `:id`, `[id]` and `<id>` become placeholders filled from route parameters or `1`; redirects and wildcards skipped) ordered by screen views from `telemetry.browser.screen_views`, at most 10. No pages: `not_applicable`. Each page runs 3 times in a fresh Chromium; metrics are medians and audits come from the run with the median LCP. [assumption] No project setting for form factor and throttling exists yet, so Lighthouse's defaults (mobile, simulate) are used and recorded; a plan key `browser` is read when one is added. Browser audits add 10 minutes to the live time limit (clause 8).
+- Task 20: HTTP login runs once in python-api with the saved login settings (CSRF field or header from the CSRF cookie, then the login POST, then the check path); `LiveSession.request(login=True)` allows that one POST to the target's own login path on any target. Only the cookies go to the scanner job, which drops them when the job ends; reports never hold them. Pages answering 401, 403 or a redirect to login are `not_tested` with `login_failed` or, for Bearer targets, `browser_auth_unsupported`, and are not audited.
+- Task 21: @api/scanner/audit.mjs aborts requests to the target origin whose method is not GET, HEAD or OPTIONS when the target is not disposable, and counts them and hosts the proxy refused per page. The egress allowlist adds the target's `browser_hosts` on ports 443 and 80 (or the listed port).
+- Task 22: pages over LCP 2.5 s, TBT 200 ms or CLS 0.1 (or saved budgets) are `lighthouse-page-over-budget` Performance findings; failed accessibility audits are `lighthouse-<audit>` Accessibility findings with the element count and confirm static accessibility findings of the same kind (fixed audit-to-rule table) in the route's component file; `is-on-https`, `csp-xss` and `redirects-http` are Security, `errors-in-console`, `deprecations` and `inspector-issues` Reliability; SEO is ignored. Untouched static accessibility findings are `not_tested` (`no_route_mapping`).
+- Checks: the full Python suite (integration tests deselected) fails the same 26 tests as `release.1.7.0`; `node --check scanner/audit.mjs` passes.
 
 ### 2026-12-19 — Phase 4 implemented at d635614; task 18 proven, tasks 15-17 wait for a built image
 
