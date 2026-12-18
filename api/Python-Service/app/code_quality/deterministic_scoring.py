@@ -11,6 +11,9 @@ SCORING_VERSION = "deterministic-category-score-2"  # ten categories
 # Penalties are deliberately small and versioned. The score is a stable baseline;
 # rule authors can refine a rule's severity without making the model choose the
 # official number for a report.
+# A finding a live check reproduced on the running app weighs more; not_reproduced keeps its weight
+# (live-target-evidence spec clause 36). Only reports with live evidence have confirmation states.
+CONFIRMED_WEIGHT = 1.5
 SEVERITY_PENALTIES = {
     "critical": 24,
     "error": 18,
@@ -91,10 +94,11 @@ def score_categories(
             }
             continue
 
-        penalty = min(100, sum(
+        penalty = min(100, round(sum(
             SEVERITY_PENALTIES.get(str(row.get("severity") or "info").casefold(), SEVERITY_PENALTIES["info"])
+            * (CONFIRMED_WEIGHT if (row.get("confirmation") or {}).get("state") == "confirmed" else 1)
             for row in category_rows
-        ))
+        )))
         score = max(0, 100 - penalty)
         assessment_status = "provisional"
         scope = "completed analyzer coverage" if status == "covered" else "partial analyzer coverage"

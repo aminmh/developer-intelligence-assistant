@@ -1,0 +1,67 @@
+[
+ {
+  "body_contains": [
+   "PhpDebugBar"
+  ],
+  "category": "security",
+  "framework": "laravel",
+  "location_contains": null,
+  "message": "Laravel Debugbar's routes answer on this target; with it enabled, pages expose queries, request data and stored requests. Enable it only when APP_DEBUG is true in a local environment.",
+  "method": "GET",
+  "path": "/_debugbar/assets/javascript",
+  "probe": "debugbar-assets",
+  "risk_rules": [
+   "laravel-debug-tool-in-production",
+   "laravel-dev-provider-registered-everywhere"
+  ],
+  "rule": "live-debug-tool-exposed",
+  "severity": "error",
+  "source": "https://github.com/barryvdh/laravel-debugbar#installation",
+  "statuses": [
+   200
+  ]
+ },
+ {
+  "body_contains": [
+   "Telescope"
+  ],
+  "category": "security",
+  "framework": "laravel",
+  "location_contains": null,
+  "message": "Laravel Telescope's dashboard answers without a login; it shows requests, queries, jobs and exceptions. Restrict it with the viewTelescope gate or register it only locally.",
+  "method": "GET",
+  "path": "/telescope",
+  "probe": "telescope-dashboard",
+  "risk_rules": [
+   "laravel-debug-tool-in-production",
+   "laravel-dev-provider-registered-everywhere"
+  ],
+  "rule": "live-debug-tool-exposed",
+  "severity": "error",
+  "source": "https://laravel.com/docs/telescope#dashboard-authorization",
+  "statuses": [
+   200
+  ]
+ },
+ {
+  "body_contains": [
+   "can_execute_commands"
+  ],
+  "category": "security",
+  "framework": "laravel",
+  "location_contains": null,
+  "message": "The Ignition error page's routes answer, so debug mode is on: error pages show stack traces and environment details. Set APP_DEBUG=false outside local development.",
+  "method": "GET",
+  "path": "/_ignition/health-check",
+  "probe": "ignition-health-check",
+  "risk_rules": [
+   "laravel-debug-enabled-by-default"
+  ],
+  "rule": "live-debug-mode-enabled",
+  "severity": "error",
+  "source": "https://laravel.com/docs/configuration#debug-mode",
+  "statuses": [
+   200
+  ]
+ }
+]

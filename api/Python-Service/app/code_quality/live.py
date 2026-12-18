@@ -37,6 +37,7 @@ REQUEST_TIMEOUT_S = 10
 MAX_READ_BYTES = 64 * 1024
 MAX_LOGGED_REQUESTS = 1000
 MAX_NOT_SENT = 200
+MAX_OBSERVATIONS = 400
 
 
 class LiveError(ValueError):
@@ -106,6 +107,7 @@ def prepare(target: dict[str, Any] | None, level: Any, *, bearer_token: str | No
                          if key in target},
             "browser_hosts": list(target.get("browser_hosts") or []),
             "browser_pages": list(target.get("browser_pages") or []),
+            "route_params": dict(target.get("route_params") or {}),
             "ownership": {key: (target.get("ownership") or {}).get(key) for key in ("recorded_at",)}}
 
 
@@ -158,6 +160,8 @@ class LiveSession:
         self.requests = 0
         self.log: list[dict[str, Any]] = []
         self.not_sent: list[dict[str, str]] = []
+        # Responses as received (headers and first bytes), for passive checks; kept in memory only.
+        self.observations: list[dict[str, Any]] = []
 
     def elapsed(self) -> float:
         return self.clock() - self.started
@@ -169,7 +173,8 @@ class LiveSession:
         if self.elapsed() >= self.time_limit:
             raise LiveLimitReached("time")
 
-    def request(self, method: str, path: str, *, probe: str, headers: dict[str, str] | None = None) -> dict[str, Any]:
+    def request(self, method: str, path: str, *, probe: str, headers: dict[str, str] | None = None,
+                route: str | None = None) -> dict[str, Any]:
         """Send one request; raises ``WriteRefused`` for a write to a target not marked disposable."""
         method = method.upper()
         if method not in SAFE_METHODS and not self.plan.get("disposable"):
@@ -188,6 +193,9 @@ class LiveSession:
         if len(self.log) < MAX_LOGGED_REQUESTS:
             self.log.append({"method": method, "path": path[:300], "probe": probe, "status": response.get("status"),
                              "elapsed_ms": response.get("elapsed_ms")})
+        if response.get("status") is not None and len(self.observations) < MAX_OBSERVATIONS:
+            self.observations.append({"method": method, "path": path, "route": route or path.split("?", 1)[0],
+                                      "probe": probe, **response})
         return response
 
     def skip(self, probe: str, reason: str) -> None:
@@ -208,7 +216,8 @@ def new_run_id() -> str:
 def run(plan: dict[str, Any], context: dict[str, Any], *, run_id: str | None = None,
         cancel_requested: Callable[[], bool] = lambda: False, stages: Iterable[Stage] = (),
         sender: Callable[..., dict[str, Any]] | None = None, clock: Callable[[], float] = time.monotonic,
-        sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
+        sleep: Callable[[float], None] = time.sleep,
+        finalize: Callable[[dict[str, Any], dict[str, Any], str], None] | None = None) -> dict[str, Any]:
     """Run the live part's stages; raises ``LiveCancelled`` and otherwise always returns a result.
 
     ``context`` carries the static evidence stages plan from (findings, routes, capabilities). A stage
@@ -245,6 +254,8 @@ def run(plan: dict[str, Any], context: dict[str, Any], *, run_id: str | None = N
         outcome = "partial"
         reason = ("The live part reached its time limit." if exc.limit == "time"
                   else "The live part reached its request limit.")
+    if finalize is not None:  # clause 34: what could have been tested but was not, and why
+        finalize(context, result, outcome)
     return {**result, "outcome": outcome, "reason": reason,
             "provenance": provenance(plan, session, outcome=outcome, reason=reason)}
 
@@ -275,5 +286,7 @@ def not_run(plan: dict[str, Any], reason: str) -> dict[str, Any]:
 
 
 def stages_for(plan: dict[str, Any]) -> list[Stage]:
-    """The checks and probes of the plan's level, in order. Passive checks and probes arrive in plan Phase 2."""
-    return []
+    """The checks and probes of the plan's level, in order; passive checks read every response last."""
+    from code_quality import live_checks
+
+    return live_checks.stages(plan["level"])

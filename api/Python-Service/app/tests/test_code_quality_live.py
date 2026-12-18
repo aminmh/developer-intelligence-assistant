@@ -450,3 +450,209 @@ def test_a_cancelled_background_run_is_recorded_as_cancelled(runs, monkeypatch):
     started = quality_http._start_background_assessment(PROJECT, REVISION, "alice", "args", live_plan=_plan())
     run = _wait(runs, started["run_id"])
     assert (run["status"], run["error_code"]) == ("cancelled", "cancelled")
+
+
+# ===== Phase 2: passive checks and safe probes (plan tasks 7-11) ======================================
+
+import code_quality.live_checks as checks
+from code_quality.route_authorization import RULE_ID as ROUTE_RULE
+
+
+class Site:
+    """A stub target: ``routes`` maps a path to (status, headers, body); anything else is a 404."""
+
+    def __init__(self, routes=None, default=(404, [("content-type", "text/html")], b"<h1>Not found</h1>")):
+        self.routes, self.default, self.sent = routes or {}, default, []
+
+    def __call__(self, origin, pinned, method, path, headers):
+        self.sent.append({"method": method, "path": path, "headers": dict(headers)})
+        status, response_headers, body = self.routes.get(path, self.default)
+        if callable(body):
+            body = body(headers)
+        return {"status": status, "headers": list(response_headers), "body": body, "truncated": False, "error": None,
+                "elapsed_ms": 2.0}
+
+
+def _run(site, plan=None, context=None, **kwargs):
+    return live.run(plan or _plan(), context or {}, sender=site, sleep=lambda _s: None,
+                    stages=checks.stages((plan or _plan())["level"]), finalize=checks.finalize, **kwargs)
+
+
+def _rules(result):
+    return {row["rule"] for row in result["findings"]}
+
+
+SECURE = [("content-type", "text/html"), ("content-security-policy", "default-src 'self'; frame-ancestors 'none'"),
+          ("x-content-type-options", "nosniff"), ("strict-transport-security", "max-age=31536000")]
+
+
+def test_exposure_probes_come_from_plugin_knowledge_and_name_real_config_risk_rules():
+    from pathlib import Path
+
+    from agent.core.records import exposure_probe_records
+    from agent.plugins.frameworks.laravel.knowledge import lists as laravel_lists
+    from agent.plugins.frameworks.symfony.knowledge import lists as symfony_lists
+
+    for framework, lists in (("laravel", laravel_lists), ("symfony", symfony_lists)):
+        records = exposure_probe_records(framework, lists().entries("exposure_probes"))
+        assert records and all(record.method in {"GET", "HEAD"} and record.source for record in records)
+        risk_source = (Path(checks.__file__).parents[1] / "agent/plugins/frameworks" / framework / "config_risks.py").read_text()
+        assert all(f'"{rule}"' in risk_source for record in records for rule in record.risk_rules)
+
+
+def test_passive_checks_report_one_finding_per_rule_with_routes_and_cookie_names():
+    page = (200, [("content-type", "text/html"), ("server", "nginx/1.25.3"),
+                  ("set-cookie", "session=abc; path=/"), ("set-cookie", "XSRF-TOKEN=x; path=/; samesite=lax")], b"<html>")
+    result = _run(Site({"/": page}), _plan(level=0, origin="https://shop.example.com"))
+    findings = {row["rule"]: row for row in result["findings"]}
+    assert {"live-missing-hsts", "live-missing-csp", "live-missing-frame-protection", "live-missing-nosniff",
+            "live-cookie-without-secure", "live-cookie-without-httponly", "live-cookie-without-samesite",
+            "live-version-banner"} <= set(findings)
+    assert findings["live-cookie-without-httponly"]["live"]["cookies"] == ["session"]  # a CSRF cookie is exempt
+    assert findings["live-version-banner"]["live"]["headers"] == ["server"]
+    assert findings["live-missing-csp"]["evidence_id"] == checks.live_finding(
+        "live-missing-csp", "security", "warning", "", method="ANY", route="*", level=1)["evidence_id"]
+    assert "abc" not in json.dumps(result)
+
+
+def test_a_well_configured_page_has_no_passive_findings():
+    result = _run(Site({"/": (200, SECURE, b"<html>")}), _plan(level=0, origin="https://shop.example.com"))
+    assert result["findings"] == []
+
+
+def test_error_disclosure_keeps_a_short_redacted_excerpt_and_5xx_is_a_reliability_finding():
+    trace = (b"<html>SQLSTATE[42S02]: table missing password=hunter22 in query\nStack trace:\n#0 /var/www/app.php(12)"
+             + b"x" * 2000)
+    site = Site({"/": (200, SECURE, b"ok"), "/.env": (500, [("content-type", "text/html")], trace)})
+    result = _run(site, _plan(level=1))
+    disclosure = next(row for row in result["findings"] if row["rule"] == "live-error-disclosure")
+    assert disclosure["severity"] == "error" and len(disclosure["live"]["excerpt"]) <= checks.MAX_EXCERPT
+    assert "hunter22" not in disclosure["live"]["excerpt"] and "[redacted]" in disclosure["live"]["excerpt"]
+    server_error = next(row for row in result["findings"] if row["rule"] == "live-server-error")
+    assert server_error["category"] == "reliability" and server_error["live"]["route"] == "/.env"
+
+
+def _route_context(*decisions):
+    findings, routes = [], []
+    for index, (method, path) in enumerate(decisions, start=1):
+        evidence_id = f"ev_route{index}"
+        findings.append({"evidence_id": evidence_id, "rule": ROUTE_RULE, "file": "app/Http/Controllers/C.php",
+                         "line": 10 * index, "category": "security"})
+        routes.append({"method": method, "path": path, "status": "unprotected", "file": "app/Http/Controllers/C.php",
+                       "line": 10 * index, "handler": f"C::a{index}"})
+    return {"findings": findings, "planning": {"routes": routes, "exposure_probes": []}}
+
+
+def test_unprotected_routes_are_confirmed_refuted_or_left_untested_with_a_reason():
+    context = _route_context(("GET", "/admin/orders"), ("GET", "/account"), ("GET", "/reports/{id}"),
+                             ("POST", "/orders"), ("GET", "/login-wall"))
+    site = Site({"/": (200, SECURE, b"ok"), "/admin/orders": (200, SECURE, b"<table>orders</table>"),
+                 "/account": (302, [("location", "/login")], b""), "/reports/1": (403, SECURE, b""),
+                 "/login-wall": (200, SECURE, b'<form><input type="password"></form>')})
+    result = _run(site, _plan(), context)
+    states = {key: (value["state"], value.get("reason")) for key, value in result["confirmations"].items()}
+    assert states == {"ev_route1": ("confirmed", None), "ev_route2": ("not_reproduced", None),
+                      "ev_route3": ("not_reproduced", None),
+                      "ev_route4": ("not_tested", "write_method_on_non_disposable_target"),
+                      "ev_route5": ("not_reproduced", None)}
+    assert all(request["method"] in live.SAFE_METHODS for request in site.sent)
+    assert all("authorization" not in {key.lower() for key in request["headers"]} for request in site.sent)
+
+
+def test_level_zero_sends_no_probes_and_marks_testable_findings_not_selected():
+    context = _route_context(("GET", "/admin"))
+    site = Site({"/": (200, SECURE, b"ok")})
+    result = _run(site, _plan(level=0), context)
+    assert [request["path"] for request in site.sent] == ["/"]
+    assert result["confirmations"]["ev_route1"] == {"state": "not_tested", "reason": "level_not_selected",
+                                                    "method": "GET", "route": "/admin"}
+
+
+def test_limits_leave_untested_findings_marked_budget():
+    context = _route_context(*[("GET", f"/r{index}") for index in range(5)])
+    original = live.REQUEST_LIMIT[1]
+    live.REQUEST_LIMIT[1] = 3
+    try:
+        result = _run(Site({"/": (200, SECURE, b"ok")}, default=(401, SECURE, b"")), _plan(), context)
+    finally:
+        live.REQUEST_LIMIT[1] = original
+    assert result["outcome"] == "partial"
+    assert {value.get("reason") for value in result["confirmations"].values() if value["state"] == "not_tested"} == {"budget"}
+
+
+def _probe(**overrides):
+    return {"framework": "fw", "probe": "debug-tool", "method": "GET", "path": "/_tool", "statuses": [200],
+            "rule": "live-debug-tool-exposed", "severity": "error", "message": "Tool exposed.", "category": "security",
+            "risk_rules": ["fw-debug-tool"], "body_contains": ["ToolMarker"], "location_contains": None,
+            "source": "https://example.com/docs", **overrides}
+
+
+def test_exposure_probes_confirm_linked_risks_and_report_their_own_finding():
+    context = {"findings": [{"evidence_id": "ev_risk", "rule": "fw-debug-tool", "file": "composer.json", "line": 3}],
+               "planning": {"routes": [], "exposure_probes": [_probe()]}}
+    result = _run(Site({"/": (200, SECURE, b"ok"), "/_tool": (200, SECURE, b"<title>ToolMarker</title>")}), _plan(), context)
+    assert result["confirmations"]["ev_risk"]["state"] == "confirmed"
+    finding = next(row for row in result["findings"] if row["rule"] == "live-debug-tool-exposed")
+    assert finding["live"]["confirms"] == ["ev_risk"] and finding["live"]["source"] == "https://example.com/docs"
+
+    refuted = _run(Site({"/": (200, SECURE, b"ok"), "/_tool": (403, SECURE, b"ToolMarker")}), _plan(), context)
+    assert refuted["confirmations"]["ev_risk"]["state"] == "not_reproduced"
+    assert "live-debug-tool-exposed" not in _rules(refuted)
+
+
+def test_leaked_paths_need_their_signature_not_just_a_200():
+    spa = (200, [("content-type", "text/html")], b"<html><div id=app></div></html>")
+    site = Site({"/": (200, SECURE, b"ok"), "/.env": (200, [("content-type", "text/plain")], b"APP_KEY=base64:abc\nDB_PASSWORD=x\n"),
+                 "/.git/HEAD": spa, "/backup.zip": (200, [("content-type", "application/zip")], b"PK\x03\x04rest")}, default=spa)
+    result = _run(site, _plan())
+    exposed = sorted(row["live"]["route"] for row in result["findings"] if row["rule"] == "live-exposed-file")
+    assert exposed == ["/.env", "/backup.zip"]
+    assert "DB_PASSWORD" not in json.dumps(result)
+
+
+def test_cors_reports_an_echoed_origin_with_credentials():
+    def echo(headers):
+        return b"{}"
+
+    cors_headers = [("content-type", "application/json"), ("access-control-allow-origin", checks.FOREIGN_ORIGIN),
+                    ("access-control-allow-credentials", "true"), ("x-content-type-options", "nosniff")]
+    context = {"findings": [], "planning": {"routes": [{"method": "GET", "path": "/api/me", "status": "protected"}],
+                                            "exposure_probes": []}}
+    result = _run(Site({"/": (200, SECURE, b"ok"), "/api/me": (200, cors_headers, echo)}), _plan(), context)
+    finding = next(row for row in result["findings"] if row["rule"] == "live-cors-credentials-any-origin")
+    assert finding["severity"] == "error" and finding["live"]["examples"] == ["/api/me"]
+
+
+def test_a_confirmed_finding_weighs_more_and_not_reproduced_keeps_its_weight():
+    from code_quality.deterministic_scoring import score_categories
+
+    def score(state):
+        row = {"evidence_id": "ev_1", "kind": "finding", "category": "security", "rule": "r", "severity": "error",
+               **({"confirmation": {"state": state}} if state else {})}
+        coverage = {"security": {"status": "covered", "supported": True}}
+        return score_categories([row], coverage, [])["security"]["score"]
+
+    assert score("confirmed") < score(None) == score("not_reproduced") == score("not_tested")
+
+
+def test_live_findings_and_confirmations_reach_the_report(assess, monkeypatch):
+    route_finding = {"file": "app/C.php", "line": 7, "rule": ROUTE_RULE, "category": "security", "severity": "warning",
+                     "message": "GET /admin (C::index) has no authorization guard."}
+    import code_quality.framework_evidence as framework_evidence
+
+    monkeypatch.setattr(framework_evidence, "run_on_archive", lambda *_args, **_kwargs: (
+        [route_finding], {"checks": [], "capabilities": []}))
+    monkeypatch.setattr(checks, "planning_records", lambda *_args, **_kwargs: {
+        "routes": [{"method": "GET", "path": "/admin", "status": "unprotected", "file": "app/C.php", "line": 7}],
+        "exposure_probes": [], "reason": None})
+    monkeypatch.setattr(live, "send", Site({"/": (200, [("content-type", "text/html")], b"<html>"),
+                                            "/admin": (200, SECURE, b"<table>")}))
+    static = assess.run()
+    report = assess.run(live_plan=_plan())
+
+    assert report["rubric_version"] == static["rubric_version"] == "code-quality-rubric-10"
+    confirmed = [row for row in report["findings"] if row.get("rule") == ROUTE_RULE]
+    assert confirmed and confirmed[0]["confirmation"]["state"] == "confirmed"
+    assert {"live-missing-csp", "live-missing-nosniff"} <= {row["rule"] for row in report["findings"] if row.get("live")}
+    assert all(row["category"] in assess.service.LIVE_CATEGORIES for row in report["findings"] if row.get("live"))
+    assert "confirmation" not in json.dumps(static["findings"])

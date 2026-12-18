@@ -42,6 +42,7 @@ ALLOWED: dict[str, tuple[str, str]] = {
     "code_quality/false_positives.py": ("validation", "rule identifiers"),
     "code_quality/history_secrets.py": ("validation", "commit hashes, dates and storage keys"),
     "code_quality/http.py": ("validation", "request identifiers"),
+    "code_quality/live_checks.py": ("validation", "live target responses: headers, error bodies and leaked-file signatures"),
     "code_quality/performance.py": ("validation", "route placeholders, field and header names"),
     "code_quality/remote_worker.py": ("validation", "worker identifiers and result fields"),
     "code_quality/revision_deletion.py": ("validation", "collection and table names"),

@@ -113,6 +113,49 @@ class ConfigRiskRecord:
 
 
 @dataclass(frozen=True)
+class ExposureProbeRecord:
+    """Capability ``exposure_probes``: one safe request whose answer shows a framework tool exposed.
+
+    ``risk_rules`` names the ``ConfigRiskRecord`` rules the probe confirms; ``statuses``, ``body_contains``
+    (every string must appear) and ``location_contains`` form its signature. ``source`` is the framework
+    guidance the probe follows. Live spec clause 16; checks read only these fields, never a framework name.
+    """
+
+    framework: str
+    probe: str
+    method: str                        # "GET" or "HEAD"
+    path: str
+    statuses: tuple[int, ...]
+    rule: str
+    severity: str
+    message: str
+    category: str = "security"
+    risk_rules: tuple[str, ...] = ()
+    body_contains: tuple[str, ...] = ()
+    location_contains: str | None = None
+    source: str | None = None
+
+
+def exposure_probe_records(framework: str, entries: list[dict[str, Any]]) -> list[ExposureProbeRecord]:
+    """``exposure_probes`` entries of a plugin's ``knowledge.yml`` as records; malformed entries are skipped."""
+    records = []
+    for entry in entries:
+        method = str(entry.get("method") or "GET").upper()
+        path = entry.get("path")
+        if method not in {"GET", "HEAD"} or not isinstance(path, str) or not path.startswith("/") or path.startswith("//"):
+            continue
+        records.append(ExposureProbeRecord(
+            framework=framework, probe=str(entry["value"]), method=method, path=path,
+            statuses=tuple(int(code) for code in entry.get("statuses") or (200,)),
+            rule=str(entry.get("rule") or "live-framework-tool-exposed"), severity=str(entry.get("severity") or "error"),
+            message=str(entry.get("message") or ""), category=str(entry.get("category") or "security"),
+            risk_rules=tuple(str(rule) for rule in entry.get("risk_rules") or ()),
+            body_contains=tuple(str(text) for text in entry.get("body_contains") or ()),
+            location_contains=entry.get("location_contains"), source=entry.get("source")))
+    return records
+
+
+@dataclass(frozen=True)
 class TaintStubRecord:
     """Capability ``taint_model``: a framework's taint sources and sinks for a taint analyzer.
 
