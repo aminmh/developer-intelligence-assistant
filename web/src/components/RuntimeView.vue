@@ -1119,11 +1119,11 @@ const setupBannerTone = computed(() => (setupState.value === 'error' ? 'bad' : s
           <b>{{ orphan.project_id }} reports under a revision that is not indexed</b>
           <span class="rt-block">Traces arrive under revision <code>{{ orphan.revision_id.slice(4, 12) }}</code> (last seen {{ agoText(orphan.last_span_at) }}), but that revision is not in the index, so no revision below can show them. It was removed or never indexed.</span>
           <span v-if="pointAt.length" class="rt-block">Point the app at an indexed revision: set <code>INDEXER_REVISION_ID</code> in its .env (and <code>indexer.revision_id</code> inside <code>OTEL_RESOURCE_ATTRIBUTES</code> if it sets one), then restart it.</span>
+          <span v-if="!pointAt.length" class="rt-block">No revision of this project is indexed yet. Run <b>Set up Runtime</b> to index one.</span>
           <span v-for="item in pointAt" :key="item.key" class="rt-block">
             <code>{{ item.revision_id!.slice(4, 12) }}</code> · {{ [item.commit?.branch, item.commit_sha?.slice(0, 7)].filter(Boolean).join(' ') || 'indexed' }}{{ item.updated_at ? ` · indexed ${agoText(item.updated_at.replace(' ', 'T') + 'Z')}` : '' }}
             <button type="button" class="rt-link" @click="copyEnvLine(item.revision_id!)">{{ copiedEnv === item.revision_id ? 'Copied' : 'Copy INDEXER_REVISION_ID line' }}</button>
           </span>
-          <span v-else class="rt-block">No revision of this project is indexed yet. Run <b>Set up Runtime</b> to index one.</span>
         </div>
       </div>
       <div v-else-if="traceHint.kind === 'elsewhere' && traceHint.target" class="rt-banner" data-tone="warn" role="status">
