@@ -397,6 +397,37 @@ def high_branching_findings(chunks: list[dict[str, Any]]) -> list[dict[str, Any]
             for path, count in sorted(decisions.items()) if count > HIGH_BRANCHING_DECISIONS]
 
 
+def _openapi_from_archive(archive_data: bytes, _files: list[str] | None = None) -> dict | None:
+    """The revision's own OpenAPI document for Schemathesis (live spec clause 24); None when it has none.
+
+    Looks at every archive member, since the source inventory may leave JSON and YAML files out.
+    """
+    import io
+
+    import yaml
+
+    from agent.core.revision import is_secret_path
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(archive_data)) as archive:
+            members = sorted(((relative, info) for info in archive.infolist()
+                              if not info.is_dir() and (relative := _safe_archive_path(info.filename))
+                              and re.search(r"(^|/)(openapi|swagger)\.(json|ya?ml)$", relative, re.I)
+                              and "node_modules/" not in relative and "vendor/" not in relative
+                              and not is_secret_path(relative)),
+                             key=lambda item: (item[0].count("/"), item[0]))
+            for relative, info in members[:5]:
+                if info.file_size > 1_000_000:
+                    continue
+                text = archive.read(info).decode("utf-8", "replace")
+                document = json.loads(text) if relative.lower().endswith(".json") else yaml.safe_load(text)
+                if isinstance(document, dict) and isinstance(document.get("paths"), dict):
+                    return document
+    except (zipfile.BadZipFile, ValueError, yaml.YAMLError, OSError):
+        return None
+    return None
+
+
 def _live_for_evaluator(result: dict) -> dict:
     """Clause 35: live coverage for the evaluator, without the request log."""
     provenance = result.get("provenance") or {}
@@ -1454,7 +1485,8 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
                                                  "languages": languages, "findings": findings, "coverage": coverage,
                                                  "planning": planning, "user_id": user_id,
                                                  "commit_sha": snapshot.get("commit_sha"),
-                                                 "collection": snapshot.get("collection_name")},
+                                                 "collection": snapshot.get("collection_name"),
+                                                 "openapi": _openapi_from_archive(archive_data)},
                                      cancel_requested, live_stages)
         # Live findings join the evidence like static findings; tested static findings carry their state.
         apply_confirmations(findings, live_result["confirmations"])
@@ -1792,7 +1824,8 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     if live_result is not None:
         report["live"] = {**live_result["provenance"], "findings": live_result["findings"],
                           "confirmations": live_result["confirmations"], "stages": live_result["stages"],
-                          "benchmark": live_result.get("benchmark"), "runtime": live_result.get("runtime")}
+                          **{key: live_result.get(key) for key in ("benchmark", "runtime", "scanners", "reset",
+                                                                   "attempt_limits")}}
     if callable(cancel_requested) and cancel_requested():
         raise AssessmentCancelled("The assessment was cancelled; no report was saved.")
     try:

@@ -5,6 +5,7 @@ here opens a socket.
 """
 import io
 import json
+import re
 import threading
 import zipfile
 
@@ -464,11 +465,12 @@ class Site:
     def __init__(self, routes=None, default=(404, [("content-type", "text/html")], b"<h1>Not found</h1>")):
         self.routes, self.default, self.sent = routes or {}, default, []
 
-    def __call__(self, origin, pinned, method, path, headers):
-        self.sent.append({"method": method, "path": path, "headers": dict(headers)})
-        status, response_headers, body = self.routes.get(path, self.default)
-        if callable(body):
-            body = body(headers)
+    def __call__(self, origin, pinned, method, path, headers, body=None):
+        self.sent.append({"method": method, "path": path, "headers": dict(headers), "body": body})
+        status, response_headers, content = self.routes.get((method, path), self.routes.get(path, self.default))
+        if callable(content):
+            content = content(headers)
+        body = content
         return {"status": status, "headers": list(response_headers), "body": body, "truncated": False, "error": None,
                 "elapsed_ms": 2.0}
 
@@ -832,3 +834,278 @@ def test_tagged_spans_report_query_counts_confirm_n_plus_one_and_count_reached_r
 def test_runtime_unavailable_is_recorded_not_fatal():
     result, _ = _perf_run(K6([]), _plan(), {"span_reader": lambda *_args: None})
     assert result["runtime"]["available"] is False and result["outcome"] == "completed"
+
+
+# ===== Phase 4: level 2 and the scanner container (plan tasks 15-18) ===================================
+
+import asyncio
+import importlib.util
+from pathlib import Path
+
+import code_quality.live_active as live_active
+import code_quality.live_scanner as live_scanner
+
+SCANNER_DIR = Path(__file__).resolve().parents[3] / "scanner"
+
+
+def _scanner_module(name):
+    spec = importlib.util.spec_from_file_location(f"scanner_{name}", SCANNER_DIR / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class NoScanner:
+    def versions(self):
+        raise live_scanner.ScannerUnavailable("The scanner profile is not running.")
+
+
+def _level2(**overrides):
+    return _plan(level=2, disposable=True, reset_path="/_test/reset", **overrides)
+
+
+def _l2_run(site, plan, context=None):
+    context = {"findings": [], "planning": {"routes": [], "exposure_probes": []}, "span_reader": lambda *_a: [],
+               "scanner": NoScanner(), **(context or {})}
+    return live.run(plan, context, sender=site, sleep=lambda _s: None, stages=checks.stages(plan["level"]),
+                    finalize=checks.finalize)
+
+
+def test_level_two_resets_first_then_confirms_unprotected_writes_without_credentials():
+    context = _route_context(("POST", "/orders"), ("DELETE", "/orders/{id}"), ("PUT", "/profile"), ("PATCH", "/cart"))
+    site = Site({"/": (200, SECURE, b"ok"), ("POST", "/_test/reset"): (204, [], b""),
+                 ("POST", "/orders"): (422, SECURE, b'{"errors":{}}'), ("DELETE", "/orders/1"): (401, SECURE, b""),
+                 ("PUT", "/profile"): (419, SECURE, b""), ("PATCH", "/cart"): (204, [], b"")})
+    result = _l2_run(site, _level2(), context)
+    writes = [request for request in site.sent if request["method"] not in live.SAFE_METHODS]
+    assert writes[0]["path"] == "/_test/reset" and result["reset"]["status"] == 204
+    states = {key: (value["state"], value.get("reason")) for key, value in result["confirmations"].items()}
+    assert states == {"ev_route1": ("confirmed", None), "ev_route2": ("not_reproduced", None),
+                      "ev_route3": ("not_tested", "csrf_required"), "ev_route4": ("confirmed", None)}
+    assert all("authorization" not in {key.lower() for key in request["headers"]} for request in writes)
+
+
+def test_a_disposable_target_at_level_one_gets_no_writes_and_says_why():
+    context = _route_context(("POST", "/orders"))
+    site = Site({"/": (200, SECURE, b"ok")})
+    result = _l2_run(site, _plan(disposable=True), context)
+    assert all(request["method"] in live.SAFE_METHODS for request in site.sent)
+    assert result["confirmations"]["ev_route1"]["reason"] == "level_not_selected"
+
+
+def test_login_attempt_limits_report_cwe_307_only_when_nothing_refuses_or_slows():
+    routes = {"routes": [{"method": "POST", "path": "/login", "status": "public", "file": "a.php", "line": 1}],
+              "exposure_probes": []}
+    open_site = Site({"/": (200, SECURE, b"ok"), ("POST", "/login"): (302, [("location", "/login")], b"")})
+    result = _l2_run(open_site, _level2(), {"planning": routes})
+    finding = next(row for row in result["findings"] if row["rule"] == "live-no-login-attempt-limit")
+    assert finding["live"]["cwe"] == "CWE-307" and finding["live"]["attempts"] == live_active.LOGIN_ATTEMPTS
+    attempts = [request for request in open_site.sent if request["path"] == "/login"]
+    assert b"password=" in attempts[0]["body"] and attempts[0]["body"] != attempts[1]["body"]
+
+    calls = []
+
+    def limited(headers):
+        calls.append(1)
+        return b""
+
+    limited_site = Site({"/": (200, SECURE, b"ok"), ("POST", "/login"): (302, [("location", "/login")], limited)})
+    original = limited_site.__call__
+
+    class Limited(Site):
+        def __call__(self, *args, **kwargs):
+            response = original(*args, **kwargs)
+            return {**response, "status": 429} if len(calls) >= 5 else response
+
+    result = _l2_run(Limited(limited_site.routes), _level2(), {"planning": routes})
+    assert "live-no-login-attempt-limit" not in _rules(result) and result["attempt_limits"][0]["refused"] is True
+
+    csrf = Site({"/": (200, SECURE, b"ok"), ("POST", "/login"): (419, SECURE, b"")})
+    result = _l2_run(csrf, _level2(), {"planning": routes})
+    assert result["attempt_limits"][0]["reason"] == "csrf_required" and "live-no-login-attempt-limit" not in _rules(result)
+
+
+def test_the_zap_plan_stays_on_the_target_and_known_routes_and_tags_every_request():
+    routes = [{"method": "GET", "path": "/orders/{order}", "status": "protected", "file": "a.php", "line": 1},
+              {"method": "POST", "path": "/orders", "status": "protected", "file": "a.php", "line": 2}]
+    plan = live_scanner.zap_plan(_level2(origin="https://shop.example.test", route_params={"/orders/{order}": {"order": "7"}}),
+                                 {"planning": {"routes": routes}})
+    context = plan["env"]["contexts"][0]
+    assert context["urls"] == ["https://shop.example.test/"]
+    assert all(pattern.startswith(re.escape("https://shop.example.test")) for pattern in context["includePaths"])
+    assert any(re.fullmatch(pattern, "https://shop.example.test/orders/42") for pattern in context["includePaths"])
+    assert not any(re.fullmatch(pattern, "https://shop.example.test/other") for pattern in context["includePaths"])
+    jobs = {job["type"]: job for job in plan["jobs"]}
+    assert jobs["replacer"]["rules"][0]["replacementString"] == _plan()["run_id"]
+    assert [request["url"] for request in jobs["requestor"]["requests"]] == [
+        "https://shop.example.test/", "https://shop.example.test/orders/7"]
+    assert jobs["activeScan"]["parameters"]["context"] == "live"
+
+
+def test_zap_alerts_are_normalized_by_cwe_and_route_and_confirm_matching_taint():
+    routes = [{"method": "GET", "path": "/search", "status": "public", "file": "app/SearchController.php", "line": 1}]
+    taint = {"evidence_id": "ev_sql", "category": "security", "rule": "psalm-TaintedSql (CWE-89)",
+             "file": "app/Repo.php", "line": 9, "trace": [{"file": "app/SearchController.php", "line": 3},
+                                                          {"file": "app/Repo.php", "line": 9}]}
+    other = {"evidence_id": "ev_xss", "category": "security", "rule": "psalm-TaintedHtml (CWE-79)", "file": "app/X.php", "line": 1}
+    report = {"site": [{"alerts": [
+        {"pluginid": "40018", "alert": "SQL Injection", "riskcode": "3", "confidence": "2", "cweid": "89",
+         "instances": [{"uri": "https://shop.test/search?q=1", "method": "GET", "param": "q"},
+                       {"uri": "https://shop.test/search?q=2", "method": "GET", "param": "q"}]},
+        {"pluginid": "10049", "alert": "Storable content", "riskcode": "0", "cweid": "524",
+         "instances": [{"uri": "https://shop.test/", "method": "GET"}]}]}]}
+    result = {"findings": [], "confirmations": {}}
+    count = live_scanner.normalize_zap(report, _level2(), {"findings": [taint, other], "planning": {"routes": routes}}, result)
+    assert count == 1
+    finding = result["findings"][0]
+    assert (finding["rule"], finding["severity"], finding["live"]["route"], finding["live"]["cwe"]) == (
+        "zap-40018", "error", "/search", "CWE-89")
+    assert result["confirmations"] == {"ev_sql": {"state": "confirmed", "method": "GET", "route": "/search",
+                                                  "probe": "zap", "cwe": "CWE-89"}}
+
+
+def test_schemathesis_gets_the_revisions_schema_or_one_built_from_routes():
+    routes = [{"method": "GET", "path": "/orders/{order}", "status": "protected"},
+              {"method": "ANY", "path": "/ping", "status": "public"}]
+    built, source = live_scanner.openapi_document(_level2(), {"planning": {"routes": routes}})
+    assert source == "routes" and set(built["paths"]["/ping"]) == {"get", "post", "put", "patch", "delete"}
+    assert built["paths"]["/orders/{order}"]["get"]["parameters"][0]["name"] == "order"
+    own = {"openapi": "3.0.3", "paths": {"/a": {}}}
+    assert live_scanner.openapi_document(_level2(), {"openapi": own, "planning": {"routes": routes}}) == (own, "revision")
+    assert live_scanner.openapi_document(_level2(), {"planning": {"routes": []}}) == (None, "none")
+
+
+def test_schemathesis_failures_become_reliability_findings():
+    output = {"failures": [{"method": "POST", "path": "/orders", "check": "not_a_server_error", "status": 500},
+                           {"method": "POST", "path": "/orders", "check": "not_a_server_error", "status": 500},
+                           {"method": "GET", "path": "/orders/{order}", "check": "response_schema_conformance", "status": 200},
+                           {"method": "GET", "path": "/x", "check": "some_unknown_check"}]}
+    result = {"findings": [], "confirmations": {}}
+    live_scanner.normalize_schemathesis(output, _level2(), {"planning": {"routes": []}}, result)
+    assert [(row["rule"], row["severity"], row["category"]) for row in result["findings"]] == [
+        ("schemathesis-server-error", "error", "reliability"),
+        ("schemathesis-response-schema-conformance", "warning", "reliability")]
+
+
+class FakeScanner:
+    def __init__(self, outcomes):
+        self.outcomes, self.calls = outcomes, []
+
+    def versions(self):
+        return {"zap": "2.16.1", "schemathesis": "4.0.3"}
+
+    def run(self, session, tool, job, *, allow, timeout):
+        self.calls.append({"tool": tool, "job": job, "allow": allow})
+        return self.outcomes[tool]
+
+
+def test_level_two_runs_both_scanners_through_the_pinned_target_only_and_records_versions():
+    scanner = FakeScanner({"zap": {"state": "completed", "report": {"site": []}, "blocked": {"requests": 2, "hosts": 1}},
+                           "schemathesis": {"state": "completed", "output": {"failures": []}, "blocked": {}}})
+    plan = _level2(origin="https://shop.example.test", pinned="203.0.113.7")
+    result = _l2_run(Site({"/": (200, SECURE, b"ok")}), plan,
+                     {"scanner": scanner, "planning": {"routes": [{"method": "GET", "path": "/a", "status": "public"}],
+                                                       "exposure_probes": []}})
+    assert [call["tool"] for call in scanner.calls] == ["zap", "schemathesis"]
+    assert all(call["allow"] == [{"host": "shop.example.test", "port": 443, "address": "203.0.113.7"}] for call in scanner.calls)
+    assert "token" not in json.dumps(scanner.calls).lower() and "password" not in json.dumps(scanner.calls).lower()
+    assert result["provenance"]["tool_versions"]["zap"] == "2.16.1"
+    assert result["provenance"]["blocked"] == {"requests": 2, "hosts": 1}
+
+
+def test_without_the_scanner_profile_level_two_scans_are_unavailable_and_taint_untested():
+    taint = {"evidence_id": "ev_sql", "category": "security", "rule": "psalm-TaintedSql (CWE-89)", "file": "a.php", "line": 1}
+    result = _l2_run(Site({"/": (200, SECURE, b"ok")}), _level2(), {"findings": [taint]})
+    assert result["scanners"]["zap"]["status"] == "unavailable" and result["outcome"] == "completed"
+    assert result["confirmations"]["ev_sql"] == {"state": "not_tested", "reason": "scanner_unavailable"}
+    with pytest.raises(live_scanner.ScannerUnavailable):
+        live_scanner.ScannerClient(token="").run(None, "zap", {}, allow=[], timeout=1)
+
+
+def test_the_egress_proxy_allows_only_the_open_jobs_pinned_target():
+    proxy = _scanner_module("egress_proxy")
+    proxy.JOBS.clear()
+    assert proxy.decide("shop.test", 443) == (None, None)
+    proxy.allow("job1", [{"host": "Shop.Test", "port": 443, "address": "203.0.113.7"},
+                         {"host": "cdn.test", "port": 443}])
+    assert proxy.decide("shop.test", 443) == ("203.0.113.7", "job1")
+    assert proxy.decide("shop.test", 8443) == (None, None)
+    private = lambda *_args, **_kwargs: [(0, 0, 0, "", ("10.0.0.5", 443))]
+    public = lambda *_args, **_kwargs: [(0, 0, 0, "", ("93.184.215.14", 443))]
+    assert proxy.decide("cdn.test", 443, resolver=private) == (None, None)   # no rebinding to private ranges
+    assert proxy.decide("cdn.test", 443, resolver=public) == ("93.184.215.14", "job1")
+    assert proxy.decide("evil.test", 443) == (None, None)
+    assert proxy.stats("job1")["host_names"] == ["cdn.test", "evil.test", "shop.test"]
+    proxy.clear("job1")
+    assert proxy.decide("shop.test", 443) == (None, None)
+    assert proxy.parse_head(b"CONNECT shop.test:443 HTTP/1.1\r\nHost: shop.test\r\n\r\n")[:3] == ("CONNECT", "shop.test", 443)
+    method, host, port, forward = proxy.parse_head(
+        b"GET http://shop.test:8080/a?b=1 HTTP/1.1\r\nHost: shop.test\r\nProxy-Authorization: x\r\n\r\n")
+    assert (method, host, port) == ("GET", "shop.test", 8080) and forward.startswith(b"GET /a?b=1 HTTP/1.1")
+    assert b"Proxy-Authorization" not in forward
+
+
+def test_the_egress_proxy_forwards_to_the_pinned_address_and_its_control_needs_the_token():
+    proxy = _scanner_module("egress_proxy")
+    proxy.JOBS.clear()
+    proxy.TOKEN = "control-secret"
+
+    async def scenario():
+        async def target(reader, writer):
+            await reader.readuntil(b"\r\n\r\n")
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            await writer.drain()
+            writer.close()
+
+        target_server = await asyncio.start_server(target, "127.0.0.1", 0)
+        target_port = target_server.sockets[0].getsockname()[1]
+        proxy_server = await asyncio.start_server(proxy.handle_proxy, "127.0.0.1", 0)
+        control_server = await asyncio.start_server(proxy.handle_control, "127.0.0.1", 0)
+
+        async def ask(port, raw):
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(raw)
+            await writer.drain()
+            data = await reader.read()
+            writer.close()
+            return data
+
+        proxy_port = proxy_server.sockets[0].getsockname()[1]
+        control_port = control_server.sockets[0].getsockname()[1]
+        body = json.dumps({"job_id": "j1", "hosts": [{"host": "shop.test", "port": target_port, "address": "127.0.0.1"}]})
+        refused = await ask(control_port, f"POST /allow HTTP/1.1\r\nContent-Length: {len(body)}\r\n\r\n{body}".encode())
+        allowed = await ask(control_port, (f"POST /allow HTTP/1.1\r\nAuthorization: Bearer control-secret\r\n"
+                                           f"Content-Length: {len(body)}\r\n\r\n{body}").encode())
+        through = await ask(proxy_port, f"GET http://shop.test:{target_port}/ HTTP/1.1\r\nHost: shop.test\r\n\r\n".encode())
+        blocked = await ask(proxy_port, b"GET http://other.test:80/ HTTP/1.1\r\nHost: other.test\r\n\r\n")
+        for server in (target_server, proxy_server, control_server):
+            server.close()
+        return refused, allowed, through, blocked
+
+    refused, allowed, through, blocked = asyncio.run(scenario())
+    assert refused.startswith(b"HTTP/1.1 401") and allowed.startswith(b"HTTP/1.1 200")
+    assert through.startswith(b"HTTP/1.1 200") and through.endswith(b"ok")
+    assert blocked.startswith(b"HTTP/1.1 403")
+    assert proxy.stats("j1")["requests"] == 1
+
+
+def test_the_scanner_service_reads_schemathesis_junit_reports(tmp_path):
+    service = _scanner_module("service")
+    report = tmp_path / "junit.xml"
+    report.write_text("""<testsuites><testsuite>
+      <testcase name="POST /orders"><failure message="Server error">Received a response with 5xx status code: 500
+        not_a_server_error</failure></testcase>
+      <testcase name="GET /orders/{order}"><failure message="Response violates schema">response_schema_conformance</failure></testcase>
+      <testcase name="GET /ok"/></testsuite></testsuites>""", encoding="utf-8")
+    assert service.junit_failures(report) == [
+        {"method": "POST", "path": "/orders", "check": "not_a_server_error", "status": 500},
+        {"method": "GET", "path": "/orders/{order}", "check": "response_schema_conformance", "status": None}]
+    assert service._env()["HTTPS_PROXY"].startswith("http://") and "TOKEN" not in json.dumps(service._env())
+
+
+def test_the_revisions_openapi_document_is_found_in_the_archive():
+    import code_quality.service as service
+
+    archive = _zip({"docs/openapi.yaml": "openapi: 3.0.3\npaths:\n  /a: {}\n", "node_modules/x/openapi.json": "{}"})
+    assert service._openapi_from_archive(archive)["paths"] == {"/a": {}}
+    assert service._openapi_from_archive(_zip({"README.md": "# x"})) is None

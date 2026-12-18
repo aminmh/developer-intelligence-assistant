@@ -182,10 +182,12 @@ def unprotected_routes(session: LiveSession, context: dict[str, Any], result: di
             confirm(result, evidence_id, NOT_TESTED, "level_not_selected", method=method, route=route)
             continue
         if method not in {"GET", "HEAD", "ANY"}:
-            if not session.plan.get("disposable") or level < 2:
+            if not session.plan.get("disposable"):
                 confirm(result, evidence_id, NOT_TESTED, "write_method_on_non_disposable_target", method=method,
                         route=route)
-            continue  # level 2 sends writes (plan task 18)
+            elif level < 2:
+                confirm(result, evidence_id, NOT_TESTED, "level_not_selected", method=method, route=route)
+            continue  # level 2 sends writes (code_quality/live_active.py)
         if sent >= MAX_ROUTE_PROBES:
             confirm(result, evidence_id, NOT_TESTED, "budget", method=method, route=route)
             continue
@@ -421,10 +423,12 @@ def passive(session: LiveSession, context: dict[str, Any], result: dict[str, Any
 # --- order and coverage ---------------------------------------------------------------------------------
 
 def stages(level: int) -> list[Callable[[LiveSession, dict[str, Any], dict[str, Any]], None]]:
-    """Probes, then the benchmark and its spans; passive checks last, so they read every probe response."""
-    from code_quality import live_performance
+    """Safe probes, the benchmark and its spans, then level 2 (reset, writes, attempt limits, scanners);
+    passive checks last, so they read every probe response. Level 2 stages return at once below level 2."""
+    from code_quality import live_active, live_performance, live_scanner
 
-    return [unprotected_routes, exposure_probes, leaked_paths, cors, *live_performance.stages(), passive]
+    return [unprotected_routes, exposure_probes, leaked_paths, cors, *live_performance.stages(),
+            *live_active.stages(), *live_scanner.stages(), passive]
 
 
 _OUTCOME_REASON = {"unavailable": "target_unreachable", "partial": "budget", "not_run": "target_unreachable",

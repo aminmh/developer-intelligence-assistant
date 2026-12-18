@@ -391,12 +391,17 @@ release is https://github.com/grafana/k6/tree/v0.54.0, and its licence is in tha
 
 ## Live checks: scanner container (optional Compose profile `scanner`, not in the default install)
 
-Tools for level 2 active testing and browser audits run only in the optional scanner image. Versions and
-digests are pinned in `scanner/Dockerfile` and listed here when the image is built.
+Tools for level 2 active testing and browser audits run only in the optional scanner image, built from
+`scanner/Dockerfile`; the egress proxy is built from `scanner/Dockerfile.egress` and uses only the Python
+standard library. Base images are pinned by digest through the `LIVE_SCANNER_ZAP_DIGEST` and
+`LIVE_EGRESS_PYTHON_DIGEST` build arguments; the build fails until they are set. The running image reports the
+versions it holds at `/versions`, and each report records them.
 
-| Component | Licence | Source | Use |
-|---|---|---|---|
-| ZAP (Zed Attack Proxy) | Apache-2.0 | https://github.com/zaproxy/zaproxy | Level 2 active scan from an automation plan |
-| Schemathesis | MIT | https://github.com/schemathesis/schemathesis | Level 2 schema-based fuzzing |
-| Lighthouse | Apache-2.0 | https://github.com/GoogleChrome/lighthouse | Browser audits |
-| Chromium (headless) | BSD-3-Clause, with the third-party licences listed in its `about:credits` | https://chromium.googlesource.com/chromium/src | Browser for Lighthouse; Google Chrome is not bundled |
+| Component | Version | Licence | Source | Use |
+|---|---|---|---|---|
+| ZAP (Zed Attack Proxy), base image `ghcr.io/zaproxy/zaproxy` | 2.16.1 | Apache-2.0 | https://github.com/zaproxy/zaproxy | Level 2 active scan from an automation plan |
+| Schemathesis | 4.0.3 | MIT | https://github.com/schemathesis/schemathesis | Level 2 schema-based fuzzing |
+| Lighthouse | 12.6.1 | Apache-2.0 | https://github.com/GoogleChrome/lighthouse | Browser audits |
+| Chromium (headless), Debian package of the base image | as packaged | BSD-3-Clause, with the third-party licences listed in its `about:credits` | https://chromium.googlesource.com/chromium/src | Browser for Lighthouse; Google Chrome is not bundled |
+| Node.js, Debian package of the base image | as packaged | MIT | https://github.com/nodejs/node | Runs Lighthouse |
+| Python 3.12 Alpine image | 3.12 | PSF-2.0 | https://github.com/python/cpython | Egress proxy |

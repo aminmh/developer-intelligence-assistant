@@ -114,8 +114,11 @@ def prepare(target: dict[str, Any] | None, level: Any, *, bearer_token: str | No
 # --- transport ------------------------------------------------------------------------------------------
 
 def send(origin: str, pinned: str | None, method: str, path: str, headers: dict[str, str],
-         timeout: float = REQUEST_TIMEOUT_S) -> dict[str, Any]:
-    """One request without a body, no redirects followed; keeps headers and at most ``MAX_READ_BYTES``."""
+         timeout: float = REQUEST_TIMEOUT_S, body: bytes | None = None) -> dict[str, Any]:
+    """One request, no redirects followed; keeps headers and at most ``MAX_READ_BYTES``.
+
+    Only level 2 write probes on disposable targets send a ``body``.
+    """
     from regression.replay import _PinnedHTTPS
 
     parts = urlsplit(origin)
@@ -126,7 +129,7 @@ def send(origin: str, pinned: str | None, method: str, path: str, headers: dict[
         conn = http.client.HTTPConnection(pinned or host, port, timeout=timeout)
     started = time.monotonic()
     try:
-        conn.request(method, path, headers={"Host": parts.netloc, **headers})
+        conn.request(method, path, body=body, headers={"Host": parts.netloc, **headers})
         response = conn.getresponse()
         body = b"" if method == "HEAD" else response.read(MAX_READ_BYTES + 1)
         return {"status": response.status, "headers": [(k.lower(), v) for k, v in response.getheaders()],
@@ -174,7 +177,7 @@ class LiveSession:
             raise LiveLimitReached("time")
 
     def request(self, method: str, path: str, *, probe: str, headers: dict[str, str] | None = None,
-                route: str | None = None) -> dict[str, Any]:
+                route: str | None = None, body: bytes | None = None) -> dict[str, Any]:
         """Send one request; raises ``WriteRefused`` for a write to a target not marked disposable."""
         method = method.upper()
         if method not in SAFE_METHODS and not self.plan.get("disposable"):
@@ -189,7 +192,9 @@ class LiveSession:
         self.last_sent = self.clock()
         self.requests += 1
         sent_headers = {"User-Agent": USER_AGENT, **(headers or {}), RUN_HEADER: self.run_id}
-        response = self.sender(self.plan["origin"], self.plan.get("pinned"), method, path, sent_headers)
+        response = (self.sender(self.plan["origin"], self.plan.get("pinned"), method, path, sent_headers, body=body)
+                    if body is not None else
+                    self.sender(self.plan["origin"], self.plan.get("pinned"), method, path, sent_headers))
         if len(self.log) < MAX_LOGGED_REQUESTS:
             self.log.append({"method": method, "path": path[:300], "probe": probe, "status": response.get("status"),
                              "elapsed_ms": response.get("elapsed_ms")})
@@ -258,8 +263,15 @@ def run(plan: dict[str, Any], context: dict[str, Any], *, run_id: str | None = N
         finalize(context, result, outcome)
     result.setdefault("benchmark", None)
     result.setdefault("runtime", None)
-    return {**result, "outcome": outcome, "reason": reason,
-            "provenance": provenance(plan, session, outcome=outcome, reason=reason)}
+    result.setdefault("scanners", {})
+    recorded = provenance(plan, session, outcome=outcome, reason=reason)
+    recorded["tool_versions"].update({tool: entry["version"] for tool, entry in result["scanners"].items()
+                                      if entry.get("version")})
+    recorded["blocked"] = {"requests": sum(int((entry.get("blocked") or {}).get("requests") or 0)
+                                           for entry in result["scanners"].values()),
+                           "hosts": sum(int((entry.get("blocked") or {}).get("hosts") or 0)
+                                        for entry in result["scanners"].values())}
+    return {**result, "outcome": outcome, "reason": reason, "provenance": recorded}
 
 
 def _k6_version(plan: dict[str, Any]) -> dict[str, str]:
