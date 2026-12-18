@@ -34,6 +34,11 @@ processors:
           - 'set(version, "1")'
       - context: span
         statements:
+          # A library that predates query shapes still sends db.query.text, already normalized (literals replaced by ?).
+          # Use it as the shape here, before keep_keys drops it: it then goes through the same re-normalization and
+          # drop rules below as a shape from the SDK, and db.query.text itself is never stored. Dollar-quoted strings
+          # ($$...$$) are not handled by those rules, so a statement with one is not used.
+          - 'set(attributes["indexer.db.shape"], attributes["db.query.text"]) where attributes["indexer.db.shape"] == nil and IsString(attributes["db.query.text"]) and not IsMatch(attributes["db.query.text"], "\\$[A-Za-z_]*\\$")'
           - 'keep_keys(attributes, ["indexer.symbol_id", "indexer.caller.symbol_id", "indexer.route_id", "indexer.table_ids", "indexer.db.table", "indexer.db.shape", "indexer.db.shape_hash", "indexer.command.name", "indexer.exception.type", "indexer.exception.normalized_message", "indexer.exception.top_frames", "indexer.php.cpu_time_us", "indexer.php.peak_memory_bytes", "indexer.method_hook_counts", "indexer.dropped.hook_calls", "indexer.benchmark_run_id", "profiler.profile_id", "profiler.top_frames", "profiler.sample_period_ms", "http.route", "http.request.method", "http.response.status_code", "db.system.name", "db.namespace", "db.operation.name", "db.collection.name", "server.address", "url.scheme", "rpc.system", "messaging.system", "error.type", "browser.route", "browser.vital.lcp_ms", "browser.vital.inp_ms", "browser.vital.cls", "browser.vital.fcp_ms", "browser.vital.ttfb_ms", "browser.frontend.project_id", "browser.frontend.revision_id", "indexer.browser.trace_id", "indexer.browser.span_id"])'
           # Benchmark tags come from a request header: keep only well-formed run ids.
           - 'delete_key(attributes, "indexer.benchmark_run_id") where attributes["indexer.benchmark_run_id"] != nil and not IsMatch(attributes["indexer.benchmark_run_id"], "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")'
@@ -60,6 +65,7 @@ processors:
           - 'replace_pattern(attributes["indexer.db.shape"], "(?i)\\bIN\\s*\\((?:\\s*\\?\\s*,?)+\\)", "IN (?)") where attributes["indexer.db.shape"] != nil'
           - 'replace_pattern(attributes["indexer.db.shape"], "\\s+", " ") where attributes["indexer.db.shape"] != nil'
           - 'delete_key(attributes, "indexer.db.shape") where attributes["indexer.db.shape"] != nil and (Len(attributes["indexer.db.shape"]) > 1000 or IsMatch(attributes["indexer.db.shape"], "''|\\d{6,}"))'
+          - 'set(attributes["indexer.db.shape_hash"], SHA256(attributes["indexer.db.shape"])) where attributes["indexer.db.shape"] != nil and attributes["indexer.db.shape_hash"] == nil'
           - 'delete_key(attributes, "indexer.db.shape_hash") where attributes["indexer.db.shape_hash"] != nil and not IsMatch(attributes["indexer.db.shape_hash"], "^[0-9a-f]{16,64}$")'
           # Keep the bounded set of span names the indexr library creates; rewrite anything else,
           # since auto-instrumentation names can contain URLs or SQL.
