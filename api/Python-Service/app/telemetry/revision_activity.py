@@ -69,3 +69,16 @@ def with_activity(projects: list[dict], *, runtime: Any = None) -> list[dict]:
     activity = revision_activity([str(item.get("project_id") or "") for item in projects if item.get("revision_id")], runtime=runtime)
     return [{**item, "telemetry": activity.get((item.get("project_id"), item.get("revision_id")))} if item.get("revision_id") else item
             for item in projects]
+
+
+def unindexed_revisions(projects: list[dict], *, runtime: Any = None) -> list[dict]:
+    """Revisions that sent traces but that the registry does not know: removed, or never indexed.
+
+    This is the case behind "Runtime shows nothing": the application's ``INDEXER_REVISION_ID`` names a revision that
+    is not indexed (any more), so no revision in the picker can match its traces. Newest first.
+    """
+    known = {(str(item.get("project_id")), str(item.get("revision_id"))) for item in projects if item.get("revision_id")}
+    project_ids = sorted({str(item.get("project_id") or "") for item in projects if item.get("revision_id")})
+    activity = revision_activity(project_ids, runtime=runtime)
+    rows = [{"project_id": project, "revision_id": revision, **info} for (project, revision), info in activity.items() if (project, revision) not in known]
+    return sorted(rows, key=lambda row: row["last_span_at"], reverse=True)
