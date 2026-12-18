@@ -32,10 +32,15 @@ The live part is a stage of `assess_revision` in @api/Python-Service/app/code_qu
 
 ### Phase 1 — Targets and orchestration
 
-3. Extend saved targets with an ownership statement (user, time), the disposable mark and reset path, extra hosts for browser audits, and Performance budgets; keep replay's per-check disposable setting readable until migrated. — @api/Python-Service/app/code_quality/performance.py (`PerformanceStore`), @api/Python-Service/app/regression/replay_service.py
-4. Accept an optional target and level when starting an assessment; validate role, origin, ownership statement and level 2's disposable rule; return 409 with the active run id when the user has a benchmark, replay or live part running. — @api/Python-Service/app/code_quality/http.py, @web/src/server/codeQualityRoutes.ts
-5. Add the live stage to the assessment with its own time and request limits, cancellation that stops k6 and probes, and the run-id header on every request. — @api/Python-Service/app/code_quality/service.py (`assess_revision`), new live module under @api/Python-Service/app/code_quality/ (no existing target)
-6. Persist live provenance and mark comparisons non-equivalent per assessment spec clause 18 and live spec clause 43. — @api/Python-Service/app/code_quality/service.py (`ReportStore`)
+3. [x] Extend saved targets with an ownership statement (user, time), the disposable mark and reset path, extra hosts for browser audits, and Performance budgets; keep replay's per-check disposable setting readable until migrated. — @api/Python-Service/app/code_quality/performance.py (`PerformanceStore`), @api/Python-Service/app/regression/replay_service.py
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_code_quality_live.py -k "targets or reset_path or ownership_statement"` @ 7968007
+4. [x] Accept an optional target and level when starting an assessment; validate role, origin, ownership statement and level 2's disposable rule; return 409 with the active run id when the user has a benchmark, replay or live part running. — @api/Python-Service/app/code_quality/http.py, @web/src/server/codeQualityRoutes.ts
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_code_quality_live.py -k "live_start or level_two or levels_unknown or origin_validation or refuses_live or exclude_each_other or active_run_id or replay_of_the_user"` @ 7968007
+5. [x] Add the live stage to the assessment with its own time and request limits, cancellation that stops k6 and probes, and the run-id header on every request. — @api/Python-Service/app/code_quality/service.py (`assess_revision`), new live module under @api/Python-Service/app/code_quality/ (no existing target)
+   - note: stopping k6 on cancellation is proven with task 12, when the live part first runs k6.
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_code_quality_live.py -k "run_header or writes_never or limits_make or cancellation or unreachable or unexpected or after_static or cancelled"` @ 7968007
+6. [x] Persist live provenance and mark comparisons non-equivalent per assessment spec clause 18 and live spec clause 43. — @api/Python-Service/app/code_quality/service.py (`ReportStore`)
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_code_quality_live.py -k "provenance or without_a_target or after_static"` and `npx tsx --test tests/codeQualityReportEquivalence.test.ts` (in web/) @ 7968007
 
 ### Phase 2 — Levels 0 and 1
 
@@ -100,7 +105,7 @@ The live part is a stage of `assess_revision` in @api/Python-Service/app/code_qu
 
 ## Clarifications
 
-### 2026-12-18 — Phase 1 implemented (not yet committed, so no task is proven)
+### 2026-12-18 — Phase 1 implemented and proven at 7968007
 
 - Task 3: saved targets keep `disposable`, `reset_path` (dropped unless disposable), `browser_hosts` (at most 20 host names, optional port), `browser_pages` (at most 10 routes) and page budgets `lcp_ms`, `tbt_ms`, `cls` beside the existing `p95_ms` and `error_rate` thresholds. The ownership statement is recorded by `PerformanceStore.save_target` from `ownership_statement: true` (user id, time, origin), never taken from the payload, kept on later saves, withdrawn with `false`, and lapses when the origin changes. Replay's per-check disposable setting is unchanged.
 - Task 4: `live: {target_id, level, login_credentials?}` on `POST .../assess?background=true`; live checks are refused without `background=true`. The web server requires operator access for a live start and fetches a Bearer token from the OS credential helper. The run claim adds the benchmark per-user key (limit 1) and a per-user replay key; replays now carry that key with a high limit, so a user's replay blocks their live start without changing how many replays a user may run. A live start blocked by either returns 409 with `active_run_id`.
