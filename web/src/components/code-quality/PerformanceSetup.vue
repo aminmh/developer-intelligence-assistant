@@ -122,7 +122,10 @@ const load = async () => {
 const targetPayload = () => ({ ...target.value, target_id: target.value.target_id || undefined,
   route_params: { ...target.value.route_params, ...Object.fromEntries(selections.value.filter((item) => Object.keys(item.params).length)
     .map((item) => [item.template, item.params])) },
-  login: target.value.auth_mode === 'http_login' ? { ...target.value.login, csrf_path: target.value.login.csrf_path || null, check_path: target.value.login.check_path || null } : {} });
+  login: target.value.auth_mode === 'http_login' ? { ...target.value.login, csrf_path: target.value.login.csrf_path || null, check_path: target.value.login.check_path || null } : {},
+  browser_pages: (target.value.browser_pages || []).map((item) => item.trim()).filter(Boolean),
+  browser_hosts: (target.value.browser_hosts || []).map((item) => item.trim()).filter(Boolean),
+  reset_path: target.value.disposable ? target.value.reset_path?.trim() || null : null });
 const saveTarget = async (quiet = false) => {
   saving.value = true; error.value = ''; if (!quiet) message.value = '';
   try {

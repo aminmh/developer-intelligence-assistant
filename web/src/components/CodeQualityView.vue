@@ -4,7 +4,7 @@ import {
   AlertCircle, Copy, Flag, ArrowDownRight, ArrowRight, ArrowUpRight, Boxes, Bug, Calendar, ChevronDown, ChevronsUpDown, CircleCheck, Code, Cpu,
   Download, Eye, Files, FileSearch, FlaskConical, Gauge, GitBranch, GitCommitHorizontal, GitCompareArrows, Library, LifeBuoy, ListChecks,
   LoaderCircle, Play, Plug, Radar, RefreshCw, Save, SearchCode, ShieldAlert, SlidersHorizontal, Sparkles, Trash2, TriangleAlert,
-  Waypoints, Wrench, X, Zap, Workflow, BookOpen, Languages, Accessibility, ShieldCheck, Rocket,
+  Waypoints, Wrench, X, Zap, Workflow, BookOpen, Languages, Accessibility, ShieldCheck, Rocket, Activity, CircleStop,
 } from 'lucide-vue-next';
 import ConfirmModal from './ConfirmModal.vue';
 import { toastMessage } from '../composables/useToasts';
@@ -16,6 +16,8 @@ import RuleManager from './code-quality/RuleManager.vue';
 import SourcePreview from './code-quality/SourcePreview.vue';
 import DirectoryExclusionTree from './code-quality/DirectoryExclusionTree.vue';
 import PublicRouteSettings from './code-quality/PublicRouteSettings.vue';
+import LiveCheckChoice, { type LiveChoice } from './code-quality/LiveCheckChoice.vue';
+import LiveChecksReport from './code-quality/LiveChecksReport.vue';
 import BusinessRuleReviews from './code-quality/BusinessRuleReviews.vue';
 import ExternalAnalyzerSetup from './code-quality/ExternalAnalyzerSetup.vue';
 import { useUrlTab } from '../composables/useUrlTab';
@@ -25,7 +27,8 @@ import { openLegacyGateLink } from '../utils/releaseGate';
 import { captureHtml, documentHtml, downloadHtml } from '../utils/exportRenderedHtml';
 import { commitSubject } from '../utils/chatRevisions';
 import { assessmentRevisions, isWorkingTreeRevision, revisionKey, type ProjectRevision } from '../code-quality/projectRevisions';
-import { liveDifferences, producerDifferences, withoutRunLocation, type LiveProvenance, type ProducerRow } from '../code-quality/reportEquivalence';
+import { liveDifferences, producerDifferences, withoutRunLocation, type ProducerRow } from '../code-quality/reportEquivalence';
+import { confirmationLabel, confirmationTone, type Confirmation, type LiveReport } from '../code-quality/liveReport';
 
 const props = defineProps<{ files: UploadedFile[] }>();
 const emit = defineEmits<{ openKnowledgeBase: []; revisionRemoved: []; askAgent: [prompt: string] }>();
@@ -70,14 +73,16 @@ type Report = {
   token_usage?: TokenUsage | null;
   category_reviews?: CategoryReviews;
   custom_rules?: Array<{ rule_id: string; title: string; content_hash: string; yaml: string }>;
-  findings: Array<{ evidence_id: string; category: CategoryId; rule: string; file: string; line: number; message: string; severity?: string; tool?: string; tool_version?: string; fix_diff?: string; fingerprint?: string }>;
+  findings: Array<{ evidence_id: string; category: CategoryId; rule: string; file: string; line: number; message: string; severity?: string; tool?: string; tool_version?: string; fix_diff?: string; fingerprint?: string;
+    /** Set when live checks tested this static finding (live-target-evidence spec clauses 26-30). */
+    confirmation?: Confirmation }>;
   evidence: AssessmentEvidence[];
   business_rules?: BusinessRuleSnapshot[];
   business_rule_reviews?: BusinessRuleReview[];
   false_positives?: { suppressed: SuppressedFinding[] };
   rubric_version: string; scoring_parameters?: { temperature: number; top_p: number }; model: string; provider: string;
   // Present only when the assessment ran live checks against a target (live-target-evidence spec clause 39).
-  live?: LiveProvenance & { reason?: string | null; seconds?: number; requests?: number };
+  live?: LiveReport;
 };
 type FalsePositiveMark = { mark_id: string; scope: 'project' | 'global'; project_id: string | null; rule: string; category: string; file?: string | null; line?: number | null; message?: string | null; reason: string; updated_at?: string };
 type SuppressedFinding = { evidence_id: string; category: CategoryId; rule: string; file?: string; line?: number; message: string; false_positive: { mark_id: string; scope: 'project' | 'global'; reason: string } };
@@ -88,9 +93,9 @@ type HistoryRow = Pick<Report, 'report_id' | 'project_id' | 'revision_id' | 'com
 const registeredRevisions = ref<ProjectRevision[]>([]);
 const projects = computed(() => assessmentRevisions(props.files, registeredRevisions.value));
 type QualityTab = 'assessment' | 'compare' | 'regression' | 'release-gate' | 'performance' | 'rules' | 'external';
-type ReportSection = 'diagnostics' | 'plan' | 'findings';
+type ReportSection = 'diagnostics' | 'plan' | 'findings' | 'live';
 // The sections of one report, as tabs under the scores; kept in the URL (?section=) so a reload or a shared link opens the same one.
-const reportSection = useUrlTab<ReportSection>({ values: ['diagnostics', 'plan', 'findings'], fallback: 'findings', queryKey: 'section' });
+const reportSection = useUrlTab<ReportSection>({ values: ['diagnostics', 'plan', 'findings', 'live'], fallback: 'findings', queryKey: 'section' });
 // Gate links posted before the release gate had its own tab named `panel=regression`; open them on the gate tab.
 openLegacyGateLink();
 const activeTab = useUrlTab<QualityTab>({ values: ['assessment', 'compare', 'regression', 'release-gate', 'performance', 'rules', 'external'], fallback: 'assessment' });
@@ -745,7 +750,9 @@ const runAssessment = async () => {
       savedWeights.value = { ...preference.weights };
     }
     // The assessment runs on the server as a background run, so it keeps going when this tab is left or the page is reloaded.
-    const response = await makeRequest(`/api/code-quality/projects/${encodeURIComponent(project.project_id)}/revisions/${encodeURIComponent(project.revision_id)}/assess?background=true`, { method: 'POST' });
+    // Live checks against a saved target are optional; the login, if any, is used for this run only.
+    const response = await makeRequest(`/api/code-quality/projects/${encodeURIComponent(project.project_id)}/revisions/${encodeURIComponent(project.revision_id)}/assess?background=true`,
+      liveChoice.value ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ live: liveChoice.value }) } : { method: 'POST' });
     if (!response.ok) throw new Error(await readError(response, 'Assessment failed. Check the configured model and retry.'));
     handedOver = true;
     await followAssessment(project.project_id, project.revision_id);
@@ -770,6 +777,7 @@ const followAssessment = async (projectId: string, revisionId: string) => {
       } catch { /* the API may be restarting; keep following */ }
       if (token !== assessmentFollow) return;
       if (run === null) return;
+      runningAssessment.value = run && (run.status === 'queued' || run.status === 'running') ? { projectId, revisionId, id: run.id } : null;
       if (run && run.status === 'succeeded') {
         const reportId = run.result_ref || '';
         const report = reportId ? await loadFullReport(reportId) : null;
@@ -793,8 +801,30 @@ const followAssessment = async (projectId: string, revisionId: string) => {
   } catch (cause: any) {
     if (token === assessmentFollow) { recoveryAction.value = 'assessment'; error.value = cause?.message || 'Assessment failed. Retry the request.'; }
   } finally {
-    if (token === assessmentFollow) assessing.value = false;
+    if (token === assessmentFollow) { assessing.value = false; runningAssessment.value = null; }
   }
+};
+// Only the user who started a run may cancel it; the API stops its live checks and saves no report.
+const runningAssessment = ref<{ projectId: string; revisionId: string; id: string } | null>(null);
+const cancellingAssessment = ref(false);
+const cancelAssessment = async () => {
+  const run = runningAssessment.value;
+  if (!run || cancellingAssessment.value) return;
+  cancellingAssessment.value = true;
+  try {
+    const response = await makeRequest(`${assessmentRunPath(run.projectId, run.revisionId)}/${encodeURIComponent(run.id)}/cancel`, { method: 'POST' });
+    if (!response.ok) throw new Error(await readError(response, 'The assessment could not be cancelled.'));
+    toastMessage('Cancelling the assessment. No report is saved.');
+  } catch (cause: any) { error.value = cause?.message || 'The assessment could not be cancelled.'; }
+  finally { cancellingAssessment.value = false; }
+};
+const liveChoice = ref<LiveChoice | null>(null);
+const rowConfirmation = (row: ReportEvidenceRow): Confirmation | null =>
+  row.finding?.confirmation || currentReport.value?.live?.confirmations?.[row.evidenceId] || null;
+const openLiveFinding = (evidenceId: string) => {
+  findingFilter.value = 'all';
+  reportSection.value = 'findings';
+  void nextTick(() => document.getElementById(evidenceId)?.scrollIntoView({ block: 'center' }));
 };
 // Pick up an assessment of the selected revision that is already running (the page was reloaded, or this tab was left).
 const resumeAssessment = async () => {
@@ -1133,6 +1163,7 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
             <summary>
               <SlidersHorizontal aria-hidden="true" /><b>Assessment setup</b>
               <span class="cq-setup-sum">{{ setupSummary }}</span>
+              <span v-if="liveChoice" class="cq-tag">Live checks · level {{ liveChoice.level }}</span>
               <span v-if="totalWeight !== 100" class="cq-tag" data-tone="warn">Weights total {{ totalWeight }}%</span>
               <span v-else-if="weightsChanged || exclusionsChanged" class="cq-tag" data-tone="warn">Unsaved changes</span>
               <ChevronDown class="cq-chev" aria-hidden="true" />
@@ -1185,6 +1216,7 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
                 </div>
               </div>
               <PublicRouteSettings :project-id="selectedProject?.project_id" :disabled="assessing" />
+              <LiveCheckChoice v-model="liveChoice" :project-id="selectedProject?.project_id" :disabled="assessing" />
             </div>
           </details>
 
@@ -1193,6 +1225,7 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
             <div class="cq-running-top"><LoaderCircle class="cq-spin" aria-hidden="true" />Assessing {{ selectedProject ? revisionLabel(selectedProject) : '' }}<span class="cq-tag">in progress</span></div>
             <div role="progressbar" aria-label="Project assessment progress" aria-valuetext="Assessment is running" class="cq-track" data-indeterminate="true"></div>
             <p>Running source checks and evidence-based scoring. The report appears here when it's done; you can keep using the app.</p>
+            <button v-if="runningAssessment" type="button" class="cq-btn cq-btn-sm" :disabled="cancellingAssessment" @click="cancelAssessment"><CircleStop aria-hidden="true" />{{ cancellingAssessment ? 'Cancelling…' : 'Cancel assessment' }}</button>
           </div>
 
           <!-- Report -->
@@ -1255,7 +1288,11 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
               <button type="button" role="tab" :aria-selected="reportSection === 'diagnostics'" @click="reportSection = 'diagnostics'"><Radar aria-hidden="true" />Coverage and diagnostics</button>
               <button type="button" role="tab" :aria-selected="reportSection === 'plan'" @click="reportSection = 'plan'"><ListChecks aria-hidden="true" />Improvement plan<span v-if="aiPlan" class="cq-tab-dot" aria-label="A plan has been made"></span></button>
               <button type="button" role="tab" :aria-selected="reportSection === 'findings'" @click="reportSection = 'findings'"><Bug aria-hidden="true" />Findings and evidence<span class="cq-tab-count">{{ reportEvidenceRows.length }}</span></button>
+              <button v-if="currentReport.live" type="button" role="tab" :aria-selected="reportSection === 'live'" @click="reportSection = 'live'"><Activity aria-hidden="true" />Live checks<span class="cq-tab-count">{{ currentReport.live.findings?.length ?? 0 }}</span></button>
             </nav>
+
+            <div v-if="reportSection === 'live' && currentReport.live" role="tabpanel"><LiveChecksReport :live="currentReport.live" @open-finding="openLiveFinding" /></div>
+            <p v-else-if="reportSection === 'live'" class="cq-note">This report has no live checks.</p>
 
             <!-- Coverage and diagnostics -->
             <section v-if="reportSection === 'diagnostics'" class="cq-card" role="tabpanel" aria-labelledby="cq-diag-title">
@@ -1423,6 +1460,8 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
                     <span v-if="row.finding?.tool === 'ai-semantic-review'" class="cq-tag" data-tone="ai">AI review</span>
                     <span v-else class="cq-tag" :data-tone="severityTone(row.finding?.severity)">{{ row.finding?.severity || row.evidence?.kind || 'evidence' }}</span>
                     <span class="cq-tag">{{ categoryLabel(row.finding?.category || row.evidence?.category || 'security') }}</span>
+                    <span v-if="row.finding?.tool === 'live-checks'" class="cq-tag" data-tone="warn">Live check</span>
+                    <span v-else-if="rowConfirmation(row)" class="cq-tag" :data-tone="confirmationTone(rowConfirmation(row)!.state)" :title="rowConfirmation(row)!.route ? `Tested on ${rowConfirmation(row)!.route}` : undefined">{{ confirmationLabel(rowConfirmation(row)!) }}</span>
                   </div>
                   <p v-if="row.finding" class="cq-finding-text">{{ findingSummary(row.finding).detail }}</p>
                   <p v-else-if="row.evidence" class="cq-finding-text">{{ row.evidence.message }}</p>
