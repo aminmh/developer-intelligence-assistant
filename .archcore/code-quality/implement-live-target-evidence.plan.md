@@ -95,7 +95,8 @@ The live part is a stage of `assess_revision` in @api/Python-Service/app/code_qu
 
 ### Phase 7 — Verification
 
-25. Unit and API tests against a local stub server: each passive check, probe signatures, confirmation states, no non-GET to non-disposable targets, limits, cancellation, failure behavior. — @api/Python-Service/app/tests/
+25. [x] Unit and API tests against a local stub server: each passive check, probe signatures, confirmation states, no non-GET to non-disposable targets, limits, cancellation, failure behavior. — @api/Python-Service/app/tests/
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_code_quality_live.py tests/test_no_source_regex.py` @ 108d77d
 26. Run level 1 and live Performance against pizza-builder and skiplanner started locally by the developer; sample every confirmed finding for correctness. — needs the developer to start both apps; user approval before running
 27. Run level 2 and browser audits against a disposable copy of one of them. — user approval before running
 28. Record results in Clarifications.
@@ -122,6 +123,11 @@ The live part is a stage of `assess_revision` in @api/Python-Service/app/code_qu
 - Hazard: live scores vary with the environment → provenance and non-equivalent comparisons.
 
 ## Clarifications
+
+### 2026-12-19 — Task 25 proven at 108d77d; tasks 26-28 need the developer
+
+- `tests/test_code_quality_live.py` holds 73 tests: passive checks, probe signatures, confirmation states, writes only to disposable targets, limits, cancellation, failure behaviour, the API start and lock rules, the benchmark, level 2, scanners, the egress proxy and browser audits. All use an in-process fake target except one, which runs a level 1 live part over real HTTP against a stub server on 127.0.0.1. The full Python suite (integration tests deselected) fails the same 26 tests as `release.1.7.0`.
+- Tasks 26-27 need pizza-builder and skiplanner running locally, and a built scanner image (base image digests pinned, task 15) for level 2 and browser audits. They also check the Phase 6 view in a browser (tasks 23-24) and the scanner command lines (tasks 16, 17, 19-21).
 
 ### 2026-12-19 — Phase 6 implemented at 735de58; tasks 23-24 wait for a browser check in task 26
 
