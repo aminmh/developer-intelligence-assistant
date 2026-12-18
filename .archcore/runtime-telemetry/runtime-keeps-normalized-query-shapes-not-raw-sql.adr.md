@@ -32,5 +32,5 @@ The user chose on 2026-11-29 to capture a **normalized query shape** and to take
 
 - Clauses 14 and 36 of the Runtime spec are amended: raw SQL stays omitted, shapes are allowed.
 - A shape can still reveal table and column names; it carries no values.
-- Projects on an older SDK show a "no query shapes captured" state.
+- Projects on an older SDK show a "no query shapes captured" state, unless the library still sends `db.query.text` with literals already replaced: the Collector then copies it to `indexer.db.shape` before `keep_keys` drops it, applies clause 3 to it like any other shape (a statement with an escaped quote, a dollar-quoted string or a long digit run yields no shape), and sets `indexer.db.shape_hash` when the SDK sent none. An SDK shape is never overwritten, and `db.query.text` itself is still never stored.
 - Findings depend on the saved baseline's date and can be stale against the live database.
