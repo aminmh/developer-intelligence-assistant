@@ -17,6 +17,9 @@
   "text_assertion": "        $response->assertSee({text}, false);",
   "true_literal": "true",
   "uses_dot_path": true,
-  "verified_range": []
+  "verified_range": [
+   "11.0",
+   "14.0"
+  ]
  }
 ]

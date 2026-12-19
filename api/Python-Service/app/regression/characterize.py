@@ -135,7 +135,12 @@ def assertions_for(response: dict[str, Any], template: Any, *, noise: list[str],
             notes.append(f"left out: {left_out}")
         return lines, notes
     if kind in ("html", "text") and f"body:{kind}" not in noise:
-        return [_fill(template.text_assertion, {"text": quote(fragment)}) for fragment in _text_fragments(response.get("body"))], notes
+        prefixes = origin_aliases(origin) if origin else []
+        fragments = _text_fragments(response.get("body"))
+        kept = [f for f in fragments if not any(prefix in f for prefix in prefixes)]
+        if len(kept) < len(fragments):   # a redirect page prints its absolute target, under the recording's host
+            notes.append(f"left out: {len(fragments) - len(kept)} own-origin URL")
+        return [_fill(template.text_assertion, {"text": quote(fragment)}) for fragment in kept], notes
     if kind == "hash":
         notes.append("body too large to pin; only the status is asserted")
     elif kind in ("html", "text"):

@@ -18,8 +18,8 @@
   "true_literal": "true",
   "uses_dot_path": false,
   "verified_range": [
-   "7.3",
-   "7.4"
+   "6.4",
+   "7.5"
   ]
  }
 ]

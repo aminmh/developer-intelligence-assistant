@@ -100,7 +100,9 @@ def main() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    server = subprocess.Popen(["php", "-S", f"127.0.0.1:{port}", "-t", "public"], cwd=root,
+    # PHP notices go to the log, as on a production server: under a newer PHP, older Symfony minors print
+    # "Deprecated" notices into the page, which the baseline would record and the in-kernel test never sees.
+    server = subprocess.Popen(["php", "-d", "display_errors=stderr", "-S", f"127.0.0.1:{port}", "-t", "public"], cwd=root,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1.5)
     origin = f"http://127.0.0.1:{port}"
@@ -130,7 +132,8 @@ def main() -> int:
     controller.write_text(controller.read_text().replace("FEE = 0", "FEE = 1"))
     candidate = run()
     controller.write_text(controller.read_text().replace("FEE = 1", "FEE = 0"))
-    versions = {p["name"]: p["version"] for p in json.loads((root / "composer.lock").read_text())["packages"]
+    lock = json.loads((root / "composer.lock").read_text())
+    versions = {p["name"]: p["version"] for p in lock["packages"] + lock.get("packages-dev", [])
                 if p["name"] in ("symfony/framework-bundle", "phpunit/phpunit")}
     print(f"--- symfony {versions}: {tests['tests']} tests; base exit {base.returncode}; candidate exit {candidate.returncode}")
     if base.returncode:

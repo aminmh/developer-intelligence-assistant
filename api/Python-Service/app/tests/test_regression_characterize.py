@@ -246,6 +246,22 @@ def test_route_tests_run_on_the_recorded_database_without_reset_and_skip_own_url
 
 # --- knowledge layer Phase 4, T16: version-exact guides as untrusted context ------------------------------
 
+def test_redirect_pages_do_not_pin_the_recording_host():
+    """Found live on Laravel 13: redirect() prints an absolute URL, which the test kernel builds from APP_URL."""
+    page = ("<!DOCTYPE html><html><head><title>Redirecting to http://127.0.0.1:57885/api/orders/1</title></head>"
+            "<body>Redirecting to <a href=\"http://127.0.0.1:57885/api/orders/1\">http://127.0.0.1:57885/api/orders/1</a>."
+            "</body></html>")
+    recorded = {"status": 302, "headers": {"content-type": "text/html; charset=utf-8"}, "body": page.encode(),
+                "body_sha256": "h", "error": None}
+    baseline = {"run_id": "run-b", "summary": {"noise": {}, "target_origin": "http://127.0.0.1:57885"}}
+    probes = [{"probe_id": "p1", "order": 0, "method": "GET", "path": "/old", "template": "/old", "headers": {},
+               "body": None}]
+    bundle = build_bundle(_check(), probes, baseline, lambda _r, _p: recorded, {}, [PHPUNIT], symbol_bodies={},
+                          model_call=lambda *a, **k: ("{}", "m", "local"))
+    tests = bundle["files"][1]["content"]
+    assert "assertStatus(302)" in tests and "57885" not in tests and "own-origin URL" in tests
+
+
 def test_framework_context_in_symbol_test_prompts_fetched_once_and_only_when_needed():
     prompts, calls = [], []
     block = {"note": "untrusted", "untrusted_documentation": [{"cite": "https://github.com/laravel/docs/blob/12.x/http-tests.md:9",
@@ -284,16 +300,17 @@ def test_framework_context_in_symbol_test_prompts_fetched_once_and_only_when_nee
 def test_verified_range_of_each_template():
     from regression.characterize import template_range_note
 
-    assert PEST.package == "laravel/framework" and PEST.verified_range == ("12.0", "13.0")  # pizza-builder, 12.69.1
-    assert PHPUNIT.verified_range == ()  # never run against a real project
-    assert WEB_TEST_CASE.verified_range == ("7.3", "7.4")  # scripts/symfony_template_live_check.py, 7.3.11
+    assert PEST.package == "laravel/framework" and PEST.verified_range == ("11.0", "14.0")
+    assert PHPUNIT.verified_range == ("11.0", "14.0")  # scripts/laravel_templates_live_check.py, 11.57.2-13.48.0
+    assert WEB_TEST_CASE.verified_range == ("6.4", "7.5")  # scripts/symfony_template_live_check.py, 6.4.53-7.4.27
     assert WEB_TEST_CASE.package == "symfony/framework-bundle"
     assert template_range_note(PEST, {"laravel/framework": "12.69.1"}) is None
-    newer = template_range_note(PEST, {"laravel/framework": "13.0.2"})
-    assert "verified on laravel/framework 12.0 up to (not including) 13.0" in newer and "installs 13.0.2" in newer
+    assert template_range_note(PHPUNIT, {"laravel/framework": "11.0.0"}) is None
+    newer = template_range_note(PEST, {"laravel/framework": "14.0.2"})
+    assert "verified on laravel/framework 11.0 up to (not including) 14.0" in newer and "installs 14.0.2" in newer
     assert "version is unknown" in template_range_note(PEST, {})
-    assert template_range_note(WEB_TEST_CASE, {"symfony/framework-bundle": "7.3.11"}) is None
-    assert "has not been run against a real project" in template_range_note(PHPUNIT, {"laravel/framework": "12.0.0"})
+    assert template_range_note(WEB_TEST_CASE, {"symfony/framework-bundle": "6.4.53"}) is None
+    assert template_range_note(WEB_TEST_CASE, {"symfony/framework-bundle": "6.3.0"}) is not None
 
 
 def test_verified_range_outside_marks_the_bundle_partial():
@@ -304,10 +321,10 @@ def test_verified_range_outside_marks_the_bundle_partial():
                           installed={"laravel/framework": "12.69.1"})
     assert inside["template_status"] == "verified" and inside["partial"] == []
     outside = build_bundle(_check(), PROBES, BASELINE, _load, {}, [PEST], model_call=model,
-                           installed={"laravel/framework": "13.1.0"})
+                           installed={"laravel/framework": "14.1.0"})
     assert outside["template_status"] == "partial" and outside["partial"][0]["capability"] == "characterization_tests"
     readme = outside["files"][0]["content"]
-    assert "installs 13.1.0" in readme and [f["kind"] for f in outside["files"]][1] == "route_tests"  # still generated
+    assert "installs 14.1.0" in readme and [f["kind"] for f in outside["files"]][1] == "route_tests"  # still generated
     assert build_bundle(_check(), PROBES, BASELINE, _load, {}, [])["template_status"] is None
 
 
@@ -321,9 +338,9 @@ def test_verified_range_from_the_base_revision_lockfile(tmp_path):
     store.save("pizza", check["check_id"], state="done", report=_check()["report"])
     model = lambda *_a, **_k: (json.dumps({"code": "<?php\n"}), "m", "local")  # noqa: E731
     bundle = replay_service.test_bundle(store, "pizza", check["check_id"], recordings=Recordings(tmp_path / "rec"),
-                                        material=lambda *_: ([PEST], {}, {"laravel/framework": "11.9.0"}),
+                                        material=lambda *_: ([PEST], {}, {"laravel/framework": "10.9.0"}),
                                         model_call=model, docs=lambda *_: None)
-    assert bundle["template_status"] == "partial" and any("installs 11.9.0" in note for note in bundle["notes"])
+    assert bundle["template_status"] == "partial" and any("installs 10.9.0" in note for note in bundle["notes"])
     legacy = replay_service.test_bundle(store, "pizza", check["check_id"], recordings=Recordings(tmp_path / "rec"),
                                         material=lambda *_: ([PEST], {}), model_call=model, docs=lambda *_: None)
     assert any("version is unknown" in note for note in legacy["notes"])
