@@ -89,3 +89,5 @@ Not covered: sampling profiles (flame graphs) of the page, third-party host name
 - F1. IF ClickHouse cannot be read, THEN screen views, one view and the comparison MUST return `available: false` with a reason and empty lists.
 - F2. IF the snippet's observers throw or an entry type is unsupported, THEN the page MUST keep working and the affected fields MUST be omitted.
 - F3. IF a batch holds an invalid profiling field, THEN the relay MUST drop that field or span and still relay the rest.
+- F4. IF a screen view has been open for 30 minutes, THEN the snippet MUST end and send it without waiting for the tab to be hidden. (The relay drops spans that started over an hour ago, and a page span starts at page load.)
+- F5. WHEN an interaction, measure or error follows a view ended by F4, the snippet MUST record it in a new view of the same screen, without page-load vitals.
