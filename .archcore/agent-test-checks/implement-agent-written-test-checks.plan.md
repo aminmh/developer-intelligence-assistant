@@ -20,29 +20,33 @@ Decisions: @.archcore/agent-test-checks/weakened-tests-are-found-by-comparing-te
 
 ### Phase 1: test structure
 
-1. [ ] T1 `TEST_ASSERTIONS` capability, `TestCaseRecord`, and the Python provider (pytest, unittest: `assert` forms, `self.assert*`, `pytest.raises`, `pytest.approx`; `skip`, `skipif`, `xfail` markers; `mock.patch` and `monkeypatch` targets; `pragma: no cover`)
+1. [x] T1 `TEST_ASSERTIONS` capability, `TestCaseRecord`, and the Python provider (pytest, unittest: `assert` forms, `self.assert*`, `pytest.raises`, `pytest.approx`; `skip`, `skipif`, `xfail` markers; `mock.patch` and `monkeypatch` targets; `pragma: no cover`)
 
    - files: @api/Python-Service/app/agent/core/capability.py @api/Python-Service/app/agent/core/records.py @api/Python-Service/app/agent/interfaces/capabilities.py @api/Python-Service/app/agent/plugins/languages/python/assertions.py
    - covers: spec#1-4
    - done when: `... pytest tests/test_test_assertions.py -k python` passes
+   - proof: `pytest tests/test_test_assertions.py -k python` @ 66b3a5b
 
-2. [ ] T2 JavaScript provider (Jest and Vitest `expect` chains, chai, `node:assert`, Playwright `expect`; `.skip`, `.todo`, `xit`, `.only`, `fit`, `fdescribe`; `jest.mock`, `vi.mock`, `sinon.stub` targets; `istanbul`, `c8` and `v8` ignore comments)
+2. [x] T2 JavaScript provider (Jest and Vitest `expect` chains, chai, `node:assert`, Playwright `expect`; `.skip`, `.todo`, `xit`, `.only`, `fit`, `fdescribe`; `jest.mock`, `vi.mock`, `sinon.stub` targets; `istanbul`, `c8` and `v8` ignore comments)
 
    - files: @api/Python-Service/app/agent/plugins/languages/javascript/assertions.py
    - covers: spec#1-4
    - done when: `... pytest tests/test_test_assertions.py -k javascript` passes
+   - proof: `pytest tests/test_test_assertions.py -k javascript` @ 66b3a5b
 
-3. [ ] T3 PHP provider from the facts exporter's calls (PHPUnit `assert*`, `expectException`, `markTestSkipped`, `markTestIncomplete`; Pest `expect()` chains, `->skip()`, `->todo()`, `->only()`; `createMock` and Mockery targets). Check whether the exporter keeps comments for `@codeCoverageIgnore`; if not, add them to the exporter.
+3. [x] T3 PHP provider from the facts exporter's calls (PHPUnit `assert*`, `expectException`, `markTestSkipped`, `markTestIncomplete`; Pest `expect()` chains, `->skip()`, `->todo()`, `->only()`; `createMock` and Mockery targets). Check whether the exporter keeps comments for `@codeCoverageIgnore`; if not, add them to the exporter.
 
    - files: @api/Python-Service/app/agent/plugins/languages/php/assertions.py @api/Python-Service/php/src/Inspection/FactsExporter.php
    - covers: spec#1-4, spec#14
    - done when: `... pytest tests/test_test_assertions.py -k php` passes
+   - proof: `pytest tests/test_test_assertions.py -k php` (with the PHP CLI) @ 66b3a5b
 
-4. [ ] T4 Strictness order per runner, threshold readers (pytest-cov `fail_under`, `.coveragerc`, Jest and Vitest coverage thresholds, Infection `minMsi` and `minCoveredMsi`, Stryker `thresholds.break`) and snapshot paths (`__snapshots__/*.snap`, syrupy `.ambr`, Pest and spatie snapshots)
+4. [x] T4 Strictness order per runner, threshold readers (pytest-cov `fail_under`, `.coveragerc`, Jest and Vitest coverage thresholds, Infection `minMsi` and `minCoveredMsi`, Stryker `thresholds.break`) and snapshot paths (`__snapshots__/*.snap`, syrupy `.ambr`, Pest and spatie snapshots)
 
    - files: @api/Python-Service/app/testguard/strength.py @api/Python-Service/app/testguard/config.py
    - covers: spec#9-10, spec#13
    - done when: `... pytest tests/test_testguard.py -k "strength or threshold or snapshot"` passes
+   - proof: `pytest tests/test_testguard.py -k "strength or threshold or snapshot"` @ 66b3a5b
 
 ### Phase 2: the weakened-test check
 
@@ -157,3 +161,10 @@ Decisions: @.archcore/agent-test-checks/weakened-tests-are-found-by-comparing-te
 - 2026-12-19: chosen after the bootstrapper: the weakened-test check and agent tools come before suite-health features.
 - 2026-12-19: the user asked to use DIA's indexing of both front-end and back-end apps; phase 4 added (T12-T17) and the live check moved to T18.
 - 2026-12-19: the four ADRs are accepted; implementation starts on `feature/agent-test-checks`, cut from `feature/legacy-test-bootstrapper`. The bootstrapper's `test_verification` and `test_priorities` tools (in `agent_tools/regression.py`) move into `agent_tools/testing.py` in T9; `test_targets` replaces `test_priorities`.
+- 2026-12-19, Phase 1:
+  - The JavaScript provider sits in `languages/javascript/assertions.py` and is served by the `typescript` language plugin, which covers JavaScript on this base.
+  - Each runner's strictness order lives in its language plugin. `testguard/strength.py` holds only the shared scale (4 exact, 3 equal, 2 partial, 1 presence, 0 a project helper of unknown strength) and `loosened()`, so core code names no runner.
+  - Assertions also carry `subject_digest` (what is checked) and `negated`, so an assertion can be followed to the same place across revisions. Tests also carry `end_line` and `marker_text`.
+  - The capability returns two more record types: `TestFileGapRecord` (a test file that did not parse) and `CoverageIgnoreRecord` (exclusion comments in any file, not only tests).
+  - The PHP facts exporter did not keep comments, so it now records `@codeCoverageIgnore` comments as `coverage_ignores`, and the schema is now `php-facts-5`. Stored `php-facts-4` facts are exported again on first use.
+  - A Pest `->not->` matcher is recorded on its own, because `->not` is a property; it counts as a negated, presence-strength expectation.
