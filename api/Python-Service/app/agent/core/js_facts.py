@@ -56,6 +56,7 @@ class JsModule:
     imports: dict[str, JsImport] = field(default_factory=dict)          # local name → import
     exports: dict[str, JsNode] = field(default_factory=dict)            # exported name ('default') → value node
     declarations: dict[str, JsNode] = field(default_factory=dict)       # top-level name → value/declaration node
+    star_exports: list[str] = field(default_factory=list)               # resolved paths of `export * from '...'`
 
     def nodes(self) -> Iterator[JsNode]:
         for parsed in self.blocks:
@@ -96,29 +97,43 @@ class JsFacts:
                 return self.string(found, target, depth + 1) if found else None
         return None
 
-    def target(self, module: JsModule, name: str) -> tuple[JsModule, str] | None:
-        """Where a local name is defined: (module, top-level name), following one import."""
+    def target(self, module: JsModule, name: str, depth: int = 0) -> tuple[JsModule, str] | None:
+        """Where a local name is defined: (module, top-level name), following imports and re-exports
+        (``export { a } from``, ``export * from``) a few files deep."""
         if name in module.declarations:
             return module, name
         imported = module.imports.get(name)
         if imported is None or imported.path is None or imported.path not in self.modules:
             return None
         other = self.modules[imported.path]
-        exported = other.exports.get("default" if imported.name in ("default", "*") else imported.name)
+        wanted = "default" if imported.name in ("default", "*") else imported.name
+        exported = other.exports.get(wanted)
         if exported is not None:
             inner = unwrap(exported.node)
             if inner.type == "identifier":
                 local = text(inner, exported.parsed.source)
                 if local in other.declarations:
                     return other, local
-            return other, "default" if imported.name in ("default", "*") else imported.name
+                if local in other.imports and depth < 6:      # a barrel passing a name on
+                    found = self.target(other, local, depth + 1)
+                    if found is not None:
+                        return found
+            return other, wanted
         if imported.name in other.declarations:
             return other, imported.name
+        for star in other.star_exports if depth < 6 else ():
+            inner_module = self.modules.get(star)
+            if inner_module is not None and wanted in inner_module.declarations:
+                return inner_module, wanted
         return None
 
 
-def _resolve(from_path: str, specifier: str, known: set[str]) -> str | None:
+def _resolve(from_path: str, specifier: str, known: set[str], resolver: Any = None) -> str | None:
     if not specifier.startswith((".", "/")):
+        if resolver is not None:  # tsconfig/jsconfig `paths` and `baseUrl`, as the UI map reads them
+            found = resolver.resolve(specifier, from_path)
+            if found in known:
+                return found
         if specifier.startswith(("@/", "~/")):  # the common `@/` → `src/` alias
             specifier = "/src/" + specifier[2:]
         else:
@@ -153,7 +168,7 @@ def _require(node: Any, source: bytes) -> str | None:
     return None
 
 
-def _read_module(path: str, blocks: list[Parsed], known: set[str]) -> JsModule:
+def _read_module(path: str, blocks: list[Parsed], known: set[str], resolver: Any = None) -> JsModule:
     module = JsModule(path=path, blocks=blocks)
     for parsed in blocks:
         source = parsed.source
@@ -166,11 +181,20 @@ def _read_module(path: str, blocks: list[Parsed], known: set[str]) -> JsModule:
                     module.exports["default"] = JsNode(parsed, value)
                     if value.type in ("class", "function_expression", "arrow_function", "call_expression"):
                         module.declarations.setdefault("default", JsNode(parsed, value))
-                for clause in (c for c in statement.named_children if c.type == "export_clause"):
+                from_node = child(statement, "source")                 # export { a } from './x' / export * from './x'
+                from_spec = string_value(from_node, source) if from_node is not None else None
+                from_path = _resolve(path, from_spec, known, resolver) if from_spec else None
+                clauses = [c for c in statement.named_children if c.type == "export_clause"]
+                if from_spec and not clauses and from_path:
+                    module.star_exports.append(from_path)
+                for clause in clauses:
                     for spec in (c for c in clause.named_children if c.type == "export_specifier"):
                         name, alias = child(spec, "name"), child(spec, "alias")
                         if name is not None:
                             module.exports[text(alias or name, source)] = JsNode(parsed, name)
+                            if from_spec:   # a re-export is an import of the name it passes on
+                                module.imports.setdefault(text(alias or name, source),
+                                                          JsImport(from_spec, text(name, source), from_path))
                 if body is None:
                     # export default class Foo {} / export default function f() {}
                     for inner in statement.named_children:
@@ -187,7 +211,7 @@ def _read_module(path: str, blocks: list[Parsed], known: set[str]) -> JsModule:
                 specifier = string_value(spec_node, source) if spec_node is not None else None
                 if specifier is None:
                     continue
-                resolved = _resolve(path, specifier, known)
+                resolved = _resolve(path, specifier, known, resolver)
                 for clause in (c for c in body.named_children if c.type == "import_clause"):
                     for part in clause.named_children:
                         if part.type == "identifier":
@@ -208,7 +232,7 @@ def _read_module(path: str, blocks: list[Parsed], known: set[str]) -> JsModule:
                         continue
                     specifier = _require(value, source)
                     if specifier is not None:
-                        resolved = _resolve(path, specifier, known)
+                        resolved = _resolve(path, specifier, known, resolver)
                         if name.type == "identifier":
                             module.imports[text(name, source)] = JsImport(specifier, "*", resolved)
                         elif name.type == "object_pattern":
@@ -261,6 +285,17 @@ def build_facts(context: Any) -> JsFacts | None:
     if not paths:
         return None
     known = set(paths)
+    resolver = None
+    root = getattr(context, "root", None)
+    if root is not None:
+        try:
+            from pathlib import Path
+
+            from projects.frontend.ui_map import ImportResolver
+
+            resolver = ImportResolver(Path(root), known)
+        except Exception:  # noqa: BLE001 — an unreadable tsconfig leaves the built-in `@/` and `~/` aliases
+            resolver = None
     modules: dict[str, JsModule] = {}
     errors: list[tuple[str, str]] = []
     for path in paths[:MAX_FILES]:
@@ -275,7 +310,7 @@ def build_facts(context: Any) -> JsFacts | None:
             continue
         if any(block.root.has_error for block in blocks):
             errors.append((path, "has syntax Tree-sitter could not read; the rest of the file was read"))
-        modules[path] = _read_module(path, blocks, known)
+        modules[path] = _read_module(path, blocks, known, resolver)
     return JsFacts(modules=modules, errors=errors, truncated=len(paths) > MAX_FILES)
 
 

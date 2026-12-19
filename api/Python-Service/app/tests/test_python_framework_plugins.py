@@ -484,3 +484,78 @@ def test_python_frameworks_name_their_guides_without_a_revision():
         assert isinstance(source, DocSourceRecord) and source.package == package
         assert ref_for(source, tuple(int(x) for x in ref.replace("stable/", "").replace(".x", ".0").split("."))) == ref
         assert topic_files(source, "testing the client")
+
+
+DRF = {
+    "manage.py": DJANGO["manage.py"],
+    "requirements.txt": "Django==5.0.6\ndjangorestframework==3.15.2\n",
+    "mysite/__init__.py": "",
+    "mysite/settings.py": 'ROOT_URLCONF = "mysite.urls"\n',
+    "mysite/urls.py": '''from django.urls import include, path
+
+from shop.api import router, flat
+
+urlpatterns = [path("api/", include(router.urls))]
+urlpatterns += flat.urls
+''',
+    "shop/__init__.py": "",
+    "shop/api.py": '''from rest_framework import mixins, routers, viewsets
+from rest_framework.decorators import action
+
+from .base import AuditedViewSet
+
+
+class OrderViewSet(viewsets.ModelViewSet):
+    lookup_field = "number"
+
+    @action(detail=True, methods=["post"], url_path="cancel")
+    def cancel(self, request, number=None):
+        pass
+
+    @action(detail=False)
+    def recent(self, request):
+        pass
+
+
+class TagViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
+    pass
+
+
+class NoteViewSet(AuditedViewSet):
+    def destroy(self, request, pk=None):
+        pass
+
+
+router = routers.DefaultRouter()
+router.register(r"orders", OrderViewSet, basename="order")
+router.register("tags", TagViewSet, basename="tag")
+
+flat = routers.SimpleRouter(trailing_slash=False)
+flat.register("notes", NoteViewSet, basename="note")
+''',
+    "shop/base.py": '''from rest_framework import viewsets
+
+
+class AuditedViewSet(viewsets.ReadOnlyModelViewSet):
+    lookup_url_kwarg = "note_id"
+''',
+}
+
+
+def test_drf_routers_expand_registered_viewsets_like_drf(tmp_path):
+    found = routes(write(tmp_path, DRF))
+    assert found == {
+        (("GET",), "/api/", None),                                                     # DefaultRouter's API root
+        (("GET",), "/api/orders/", "shop\\api\\OrderViewSet::list"),
+        (("POST",), "/api/orders/", "shop\\api\\OrderViewSet::create"),
+        (("GET",), "/api/orders/{number}/", "shop\\api\\OrderViewSet::retrieve"),
+        (("PUT",), "/api/orders/{number}/", "shop\\api\\OrderViewSet::update"),
+        (("PATCH",), "/api/orders/{number}/", "shop\\api\\OrderViewSet::partial_update"),
+        (("DELETE",), "/api/orders/{number}/", "shop\\api\\OrderViewSet::destroy"),
+        (("POST",), "/api/orders/{number}/cancel/", "shop\\api\\OrderViewSet::cancel"),
+        (("GET",), "/api/orders/recent/", "shop\\api\\OrderViewSet::recent"),
+        (("GET",), "/api/tags/", "shop\\api\\TagViewSet::list"),                      # a mixin brings only list
+        (("GET",), "/notes", "shop\\api\\NoteViewSet::list"),                          # no trailing slash
+        (("GET",), "/notes/{note_id}", "shop\\api\\NoteViewSet::retrieve"),            # lookup from a project base
+        (("DELETE",), "/notes/{note_id}", "shop\\api\\NoteViewSet::destroy"),
+    }

@@ -89,12 +89,51 @@ def _join_route(parent: str, path: str) -> str:
 
 # ── project discovery ────────────────────────────────────────────────────────
 
+def strip_jsonc(raw: str) -> str:
+    """JSON with comments (tsconfig, jsconfig) as plain JSON: ``//`` and ``/* */`` comments and trailing commas
+    are dropped only outside strings, so ``"@app/*": ["src/*"]`` survives."""
+    out: list[str] = []
+    i, n = 0, len(raw)
+    while i < n:
+        char = raw[i]
+        if char == '"':
+            j = i + 1
+            while j < n and raw[j] != '"':
+                j += 2 if raw[j] == "\\" else 1
+            out.append(raw[i:j + 1])
+            i = j + 1
+        elif raw.startswith("//", i):
+            end = raw.find("\n", i)
+            i = n if end < 0 else end
+        elif raw.startswith("/*", i):
+            end = raw.find("*/", i + 2)
+            i = n if end < 0 else end + 2
+        elif char == ",":
+            j = i + 1
+            while j < n and raw[j] in " \t\r\n":
+                j += 1
+            if j < n and raw[j] in "}]":
+                i += 1
+                continue
+            if raw.startswith(("//", "/*"), j):  # a comment between the comma and the bracket
+                rest = strip_jsonc(raw[j:]).lstrip()
+                if rest[:1] in ("}", "]"):
+                    i += 1
+                    continue
+            out.append(char)
+            i += 1
+        else:
+            out.append(char)
+            i += 1
+    return "".join(out)
+
+
 def _read_json(path: Path) -> dict[str, Any]:
     try:
         raw = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return {}
-    for candidate in (raw, re.sub(r",(\s*[}\]])", r"\1", re.sub(r"^\s*//.*$|/\*.*?\*/", "", raw, flags=re.M | re.S))):
+    for candidate in (raw, strip_jsonc(raw)):
         try:
             data = json.loads(candidate)
             return data if isinstance(data, dict) else {}
@@ -1757,6 +1796,10 @@ class _Resolver:
             if found:
                 return found
         return None
+
+
+# The bootstrapper's JavaScript facts resolve imports the same way (@.archcore/test-bootstrapper/javascript-facts-come-from-tree-sitter.adr.md).
+ImportResolver = _Resolver
 
 
 def _list_files(app_root: Path) -> tuple[list[str], bool]:

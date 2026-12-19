@@ -1804,3 +1804,13 @@ def test_ui_graph_written_for_every_revision_of_cached_source(tmp_path):
     retried = RecordingGraph()
     serve("rev_" + "3" * 32, retried)
     assert written(retried) == ["ui:web:rev_" + "3" * 32]
+
+
+def test_tsconfig_comments_are_dropped_outside_strings_only():
+    """A `//` line once swallowed the rest of the file (the old pattern ran with re.S)."""
+    import json
+
+    from projects.frontend.ui_map import strip_jsonc
+
+    text = '{\n  // paths for the app\n  "compilerOptions": {"paths": {"@app/*": ["src/app/*"]}, /* x */ "u": "http://a/*b*/",},\n}'
+    assert json.loads(strip_jsonc(text)) == {"compilerOptions": {"paths": {"@app/*": ["src/app/*"]}, "u": "http://a/*b*/"}}

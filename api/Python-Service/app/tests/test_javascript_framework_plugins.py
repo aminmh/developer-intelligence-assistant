@@ -284,3 +284,86 @@ def test_javascript_frameworks_name_their_guides_without_a_revision():
     next_sources = by_name["nextjs"].provide(Capability.DOC_SOURCES, None)
     assert [applies(s, "14.0.4") for s in next_sources] == [False, False]   # route handlers came in 14.1
     assert [applies(s, "16.0.1") for s in next_sources] == [False, True]
+
+
+NEST_ROUTER = {
+    "package.json": NEST["package.json"],
+    "tsconfig.json": '{\n  // comments are allowed\n  "compilerOptions": {"baseUrl": ".", "paths": {"@admin/*": ["src/admin/*"], "#shared": ["src/shared/index.ts"]},},\n}',
+    "src/main.ts": NEST["src/main.ts"],
+    "src/app.module.ts": """import { Module } from '@nestjs/common';
+import { RouterModule } from '@nestjs/core';
+import { AdminModule } from '@admin/admin.module';
+import { ReportsModule } from '@admin/reports/reports.module';
+import { AuditModule } from '#shared';
+import { HealthController } from './health.controller';
+@Module({
+  controllers: [HealthController],
+  imports: [
+    AdminModule,
+    ReportsModule,
+    AuditModule,
+    RouterModule.register([
+      { path: 'admin', module: AdminModule, children: [{ path: 'reports', module: ReportsModule }, AuditModule] },
+    ]),
+  ],
+})
+export class AppModule {}
+""",
+    "src/admin/admin.module.ts": """import { Module } from '@nestjs/common';
+import { DashboardController } from './dashboard.controller';
+@Module({ controllers: [DashboardController] })
+export class AdminModule {}
+""",
+    "src/admin/dashboard.controller.ts": """import { Controller, Get } from '@nestjs/common';
+@Controller('dashboard')
+export class DashboardController {
+  @Get()
+  show() {}
+}
+""",
+    "src/admin/reports/reports.module.ts": """import { Module } from '@nestjs/common';
+import { ReportsController } from './reports.controller';
+@Module({ controllers: [ReportsController] })
+export class ReportsModule {}
+""",
+    "src/admin/reports/reports.controller.ts": """import { Controller, Get } from '@nestjs/common';
+@Controller()
+export class ReportsController {
+  @Get(':id')
+  one() {}
+}
+""",
+    "src/shared/index.ts": "export { AuditModule } from './audit.module';\nexport * from './audit.module';\n",
+    "src/shared/audit.module.ts": """import { Module, Controller, Get } from '@nestjs/common';
+@Controller('audit')
+export class AuditController {
+  @Get()
+  list() {}
+}
+@Module({ controllers: [AuditController] })
+export class AuditModule {}
+""",
+    "src/health.controller.ts": NEST["src/health.controller.ts"],
+}
+
+
+def test_nest_router_module_trees_prefix_their_modules_controllers_through_path_aliases(tmp_path):
+    root = write(tmp_path, NEST_ROUTER)
+    facts = build_facts(RevisionContext.from_directory(root))
+    assert facts.modules["src/app.module.ts"].imports["AdminModule"].path == "src/admin/admin.module.ts"   # @admin/*
+    assert facts.modules["src/app.module.ts"].imports["AuditModule"].path == "src/shared/index.ts"         # exact #shared
+    assert routes(root) == {
+        (("GET",), "/api/admin/dashboard", "DashboardController::show"),
+        (("GET",), "/api/admin/reports/{id}", "ReportsController::one"),       # a nested child
+        (("GET",), "/api/health", "HealthController::check"),                  # no module path: unchanged
+        (("GET",), "/api/admin/audit", "AuditController::list"),             # a module listed in children inherits the path
+    }
+
+
+def test_targets_follow_star_re_exports(tmp_path):
+    root = write(tmp_path, {"package.json": "{}", "src/lib/index.ts": "export * from './thing';\n",
+                            "src/lib/thing.ts": "export class Thing {}\n",
+                            "src/use.ts": "import { Thing } from './lib';\nnew Thing();\n"})
+    facts = build_facts(RevisionContext.from_directory(root))
+    found = facts.target(facts.modules["src/use.ts"], "Thing")
+    assert found is not None and (found[0].path, found[1]) == ("src/lib/thing.ts", "Thing")
