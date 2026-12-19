@@ -14,7 +14,7 @@ Coding agents write tests quickly, and when a test fails they often change the t
 
 1. A new capability, `test_assertions`, gives each test's marker, assertions (kind, strength, a digest of the expected value), mock targets and body digest. Language plugins provide it, because assertion styles belong to runners, not frameworks.
 2. The checker matches tests across the pair by file and test id, and pairs a removed and an added test with the same body digest as a move.
-3. Ten signals are computed from that structure (spec clauses 5-14). Six are certain from structure (`confirmed`): removed, skipped, focused, assertions dropped, assertion loosened, threshold lowered. Four need a person to look (`probable` or advisory): expectation changed, mock added, snapshot rewritten, coverage excluded.
+3. Ten signals are computed from that structure (spec clauses 5-14). Six are certain from structure (`confirmed`): removed, skipped, focused, assertions dropped, assertion loosened, threshold lowered. Four need a person to look (`probable` or advisory): expectation changed, mock added, snapshot rewritten, coverage excluded. An eleventh signal, `mock_drift`, compares front-end mocks with the back end (@.archcore/agent-test-checks/front-end-mocks-are-checked-against-the-back-end-dia-indexes.adr.md).
 4. An `expectation_changed` finding is joined with the regression check's own evidence: when a route the test reaches shows replay differences or a `suspected_regression` verdict, the finding says the test was updated to match a behavior change.
 5. No model decides whether a test was weakened. Commit authors are not read.
 

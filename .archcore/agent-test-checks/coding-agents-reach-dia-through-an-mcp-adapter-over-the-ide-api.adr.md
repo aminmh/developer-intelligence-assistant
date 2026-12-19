@@ -12,7 +12,7 @@ Developers now write much of their code with external agents (Claude Code, Curso
 
 ## Decision
 
-1. Four tools: `test_targets`, `test_changes`, `test_verification` (read only) and `upload_test_report` (changes data). One handler module serves both DIA's chat and the IDE routes, so answers match.
+1. Five tools: `test_targets`, `test_changes`, `test_verification`, `api_fixtures` (read only) and `upload_test_report` (changes data). `api_fixtures` comes from @.archcore/agent-test-checks/front-end-mocks-are-checked-against-the-back-end-dia-indexes.adr.md. One handler module serves both DIA's chat and the IDE routes, so answers match.
 2. DIA's chat gets them as built-in tools in the `chat` and `code_refactor` workflows; `upload_test_report` waits for the user's approval like every side-effecting tool.
 3. External agents get them from a small stdio MCP server in `ide/mcp`, run on the developer's machine with `DIA_URL` and `DIA_TOKEN`. It forwards each call to an `/api/ide` route and adds nothing of its own.
 4. Uploads through `/api/ide` need a personal token of a project operator, as contract drafts do.

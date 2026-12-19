@@ -1,5 +1,5 @@
 ---
-title: "Implement Checks for Agent-Written Tests"
+title: "Implement Checks for Agent-Written Tests, on Both Sides of the API"
 status: draft
 tags:
   - "api"
@@ -10,11 +10,11 @@ tags:
 
 ## Goal
 
-Make DIA the independent check on tests that coding agents write: flag test changes that make a failure go away, and give agents tools that say what to test and check what they wrote. The contract is @.archcore/agent-test-checks/agent-written-test-checks.spec.md.
+Make DIA the independent check on tests that coding agents write: flag test changes that make a failure go away, check front-end mocks against the back end DIA indexes, and give agents tools that say what to test and check what they wrote. The contract is @.archcore/agent-test-checks/agent-written-test-checks.spec.md.
 
-Baseline (2026-12-19, branch `feature/python-legacy-testing` at a3397a7): language plugins list tests (`test_conventions`) but not their assertions; the regression check compares two revisions; the release gate turns its evidence into findings; verification reads uploaded reports but keeps only survivor counts per file; DIA's chat has `regression_check` as its only testing tool; `/api/ide` serves editors and CI; there is no MCP server.
+Baseline (2026-12-19, branch `feature/python-legacy-testing` at a3397a7): language plugins list tests (`test_conventions`) but not their assertions; the regression check compares two revisions; the release gate turns its evidence into findings; verification reads uploaded reports but keeps only survivor counts per file; DIA's chat has `regression_check` as its only testing tool; `/api/ide` serves editors and CI; there is no MCP server. Contract attachments link consumers and providers, and the UI map knows which components call which operation, but it skips test files, so front-end mocks are never read.
 
-Decisions: @.archcore/agent-test-checks/weakened-tests-are-found-by-comparing-test-structure.adr.md, @.archcore/agent-test-checks/weakened-test-findings-need-a-person-in-the-release-gate.adr.md, @.archcore/agent-test-checks/coding-agents-reach-dia-through-an-mcp-adapter-over-the-ide-api.adr.md.
+Decisions: @.archcore/agent-test-checks/weakened-tests-are-found-by-comparing-test-structure.adr.md, @.archcore/agent-test-checks/weakened-test-findings-need-a-person-in-the-release-gate.adr.md, @.archcore/agent-test-checks/coding-agents-reach-dia-through-an-mcp-adapter-over-the-ide-api.adr.md, @.archcore/agent-test-checks/front-end-mocks-are-checked-against-the-back-end-dia-indexes.adr.md.
 
 ## Tasks
 
@@ -46,7 +46,7 @@ Decisions: @.archcore/agent-test-checks/weakened-tests-are-found-by-comparing-te
 
 ### Phase 2: the weakened-test check
 
-5. [ ] T5 Matching and the ten signals; `test_changes` in the regression report through `static_evidence`
+5. [ ] T5 Matching and the ten single-side signals; `test_changes` in the regression report through `static_evidence`
 
    - files: @api/Python-Service/app/testguard/compare.py @api/Python-Service/app/testguard/service.py @api/Python-Service/app/regression/service.py @api/Python-Service/app/regression/model.py
    - covers: spec#4-16, F1
@@ -78,24 +78,62 @@ Decisions: @.archcore/agent-test-checks/weakened-tests-are-found-by-comparing-te
    - covers: spec#22-26, spec#29, F2-F3
    - done when: `... pytest tests/test_agent_testing_tools.py` passes
 
-10. [ ] T10 IDE routes for the four tools; operator-token rule for uploads
+10. [ ] T10 IDE routes for the first four tools (`api_fixtures` comes in T17); operator-token rule for uploads
 
     - files: @web/src/server/ideRoutes.ts @web/tests/ideRoutes.test.ts
     - covers: spec#27-28
     - done when: `npx tsx --test tests/ideRoutes.test.ts` passes
 
-11. [ ] T11 MCP adapter: stdio server, the four tools, `DIA_URL` and `DIA_TOKEN`, README with Claude Code and Cursor setup
+11. [ ] T11 MCP adapter: stdio server, the first four tools, `DIA_URL` and `DIA_TOKEN`, README with Claude Code and Cursor setup
 
     - files: @ide/mcp/
     - covers: spec#30, F5
     - done when: `npm test` in ide/mcp passes, and Claude Code lists and calls the tools against a local stack
 
-### Phase 4: proof
+### Phase 4: front end and back end together
 
-12. [ ] T12 Live check: an agent weakens tests in sample Laravel, Django and Express apps (a skip, a loosened assertion, a rewritten expected value with a real behavior change); each finding appears in the report and the gate is `conditional` until accepted in the browser
+12. [ ] T12 API mocks in front-end tests: MSW (`http.*`, `rest.*`), `jest.mock` and `vi.mock` of API client modules with `mockResolvedValue`, Playwright `page.route`, Cypress `cy.intercept`, axios-mock-adapter, and JSON fixtures a test imports; shapes only
+
+    - files: @api/Python-Service/app/agent/plugins/languages/javascript/assertions.py @api/Python-Service/app/agent/plugins/languages/javascript/mocks.py
+    - covers: spec#32, F7
+    - done when: `... pytest tests/test_testguard_crossapp.py -k "msw or module_mock"` passes
+
+13. [ ] T13 Pairing: consumer and provider through contract attachments, or an operator-set `consumes` link with path matching; the consumer window
+
+    - files: @api/Python-Service/app/testguard/crossapp.py @api/Python-Service/app/api_contracts/store.py
+    - covers: spec#33-34, spec#40, F6
+    - done when: `... pytest tests/test_testguard_crossapp.py -k "pairing or window"` passes
+
+14. [ ] T14 `mock_drift` against the contract and against recordings; `stale_mocks` in contract change events; warnings on mock lines in the VS Code extension
+
+    - files: @api/Python-Service/app/testguard/crossapp.py @api/Python-Service/app/api_contracts/events.py @ide/vscode/src/diagnostics.ts
+    - covers: spec#35-37
+    - done when: `... pytest tests/test_testguard_crossapp.py -k "drift or stale"` passes and the extension test shows a warning on a stale MSW handler
+
+15. [ ] T15 Two-sided escalation of `expectation_changed`, with `other_side` in the finding and the gate effect
+
+    - files: @api/Python-Service/app/testguard/crossapp.py @api/Python-Service/app/release/gate.py
+    - covers: spec#18-19, spec#38-39
+    - done when: `... pytest tests/test_testguard_crossapp.py -k escalation` passes
+
+16. [ ] T16 Cross-app targets and tests to run: route weight from calling components and pages, fields the consumer's models read, consumer tests and page tests to run
+
+    - files: @api/Python-Service/app/bootstrap/ranking.py @api/Python-Service/app/bootstrap/verify.py @api/Python-Service/app/agent_tools/testing.py
+    - covers: spec#41-43
+    - done when: `... pytest tests/test_testguard_crossapp.py -k targets` passes
+
+17. [ ] T17 Recorded fixtures: MSW handler file and JSON fixtures from baseline recordings; `api_fixtures` tool, Python route, IDE route and MCP tool; access to both projects
+
+    - files: @api/Python-Service/app/testguard/fixtures.py @api/Python-Service/app/agent_tools/testing.py @web/src/server/ideRoutes.ts @ide/mcp/
+    - covers: spec#44-46
+    - done when: `... pytest tests/test_testguard_crossapp.py -k fixtures` passes and a generated handler file runs in a sample React app's Vitest suite on the developer's machine
+
+### Phase 5: proof
+
+18. [ ] T18 Live check: an agent weakens tests in sample Laravel, Django and Express apps (a skip, a loosened assertion, a rewritten expected value with a real behavior change), and changes a response field in a back end paired with a React and a Vue front end; each finding appears, stale mocks are listed for both front ends, and the gate is `conditional` until accepted in the browser
 
     - files: @api/Python-Service/scripts/weakened_tests_live_check.py
-    - covers: spec#5-21
+    - covers: spec#5-21, spec#35-39
     - done when: the script prints the expected findings for every app
 
 ## Acceptance Criteria
@@ -104,13 +142,17 @@ Decisions: @.archcore/agent-test-checks/weakened-tests-are-found-by-comparing-te
 - The same pair gives the same findings and finding ids twice.
 - No tool, route or adapter call can accept or dismiss a finding.
 - No test, mutation tool or project script runs inside the app.
+- Mock shapes and findings hold field names and types, never recorded values; only `api_fixtures` carries values, and only for users with read access to both projects.
 
 ## Dependencies
 
 - The legacy test bootstrapper (verification, ranking, reports) is merged first.
 - Hazard: assertion helpers a project defines itself count as one assertion of unknown strength → loosening inside them is not seen; listed as a known gap.
 - Hazard: JavaScript handler names do not link to graph symbols yet (bootstrapper T12) → `expectation_changed` reaches routes by path for JavaScript until that lands.
+- Hazard: the other side's newest ready revision may lag behind the one about to ship → findings name the revision they compared with.
+- Hazard: request or mock addresses built at run time → listed as unresolved, never compared.
 
 ## Clarifications
 
 - 2026-12-19: chosen after the bootstrapper: the weakened-test check and agent tools come before suite-health features.
+- 2026-12-19: the user asked to use DIA's indexing of both front-end and back-end apps; phase 4 added (T12-T17) and the live check moved to T18.
