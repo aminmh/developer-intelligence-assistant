@@ -1,6 +1,6 @@
 ---
 title: "JavaScript Characterization Tests Use node:test and fetch Against the Running App"
-status: draft
+status: accepted
 tags:
   - "regression"
 ---

@@ -1,6 +1,6 @@
 ---
 title: "Test Priorities Rank Git Churn, Complexity and Sentry Errors, Cut for Routes a Test Reaches"
-status: draft
+status: accepted
 tags:
   - "api"
   - "code-quality"

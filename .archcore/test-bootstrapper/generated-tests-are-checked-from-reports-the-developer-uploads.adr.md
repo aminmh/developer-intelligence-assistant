@@ -1,6 +1,6 @@
 ---
 title: "Generated Tests Are Checked from Reports the Developer Uploads; the App Runs Nothing"
-status: draft
+status: accepted
 tags:
   - "api"
   - "regression"

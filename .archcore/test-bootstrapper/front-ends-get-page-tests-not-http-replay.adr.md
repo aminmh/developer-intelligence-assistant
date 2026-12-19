@@ -1,6 +1,6 @@
 ---
 title: "Front Ends Get Playwright Page Tests That Pin the Accessibility Tree"
-status: draft
+status: accepted
 tags:
   - "frontend"
   - "regression"

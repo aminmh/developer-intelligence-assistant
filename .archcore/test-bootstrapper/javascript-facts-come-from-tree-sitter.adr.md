@@ -1,6 +1,6 @@
 ---
 title: "JavaScript and TypeScript Facts Come from Tree-sitter; Express, NestJS and Next.js Are Plugins"
-status: draft
+status: accepted
 tags:
   - "api"
   - "regression"

@@ -1,6 +1,6 @@
 ---
 title: "Python Apps Join Through a Python Language Plugin; Facts Come from the Standard ast Parser"
-status: draft
+status: accepted
 tags:
   - "api"
   - "code-quality"
