@@ -86,6 +86,12 @@ in, upload a source project through the app, index a revision, and use chat to a
 Explore **Code Quality** for source assessments and **Runtime** for configured telemetry.
 Keep the generated credentials private.
 
+To remove the app, run `bash install.sh uninstall`. It deletes every credential the app stored (Keychain
+or keyring items, `.env` secrets, certificates), removes containers, volumes and app data (which revokes
+every token the app issued), and ends with a checklist of the tokens you created at GitHub, GitLab,
+Sentry, SonarQube, Outline or model providers, for you to revoke there. See
+[docs/installation.md](docs/installation.md#uninstall).
+
 
 
 ## What this project does

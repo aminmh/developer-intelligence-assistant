@@ -135,10 +135,14 @@ install_just() {
 main() {
     local requested existing
     requested=${1:-install-resume}
+    # Uninstall needs no Just download; it goes straight to the stage owner, which holds the installer lock.
+    if [[ "$requested" == uninstall ]]; then
+        exec bash "$ROOT/scripts/installer/install.sh" uninstall "${@:2}"
+    fi
     case "$requested" in
         resume|check|status|info) requested="install-$requested" ;;
         install-resume|install-check|install-status|install-info) ;;
-        *) fail 'Usage: bash install.sh [install-resume|install-check|install-status|install-info]' ;;
+        *) fail 'Usage: bash install.sh [install-resume|install-check|install-status|install-info|uninstall [--yes]]' ;;
     esac
     (( $# <= 1 )) || fail 'Pass only one installer command.'
     # Check Just before probing any application prerequisites.

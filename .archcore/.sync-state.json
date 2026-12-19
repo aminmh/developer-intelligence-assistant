@@ -788,26 +788,6 @@
       "type": "depends_on"
     },
     {
-      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
-      "target": "check-in-calendar/developer-check-in-calendar.prd.md",
-      "type": "implements"
-    },
-    {
-      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
-      "target": "check-in-calendar/check-in-lifecycle.spec.md",
-      "type": "implements"
-    },
-    {
-      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
-      "target": "check-in-calendar/check-in-calendar-is-built-inside-developer-assistant.adr.md",
-      "type": "depends_on"
-    },
-    {
-      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
-      "target": "runtime-telemetry/sentry-runtime-evidence.spec.md",
-      "type": "depends_on"
-    },
-    {
       "source": "check-in-calendar/check-in-calendar-is-built-inside-developer-assistant.adr.md",
       "target": "runtime-telemetry/sentry-import-keeps-summaries-not-payloads.adr.md",
       "type": "depends_on"
@@ -838,11 +818,6 @@
       "type": "depends_on"
     },
     {
-      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
-      "target": "check-in-calendar/check-in-root-cause.spec.md",
-      "type": "implements"
-    },
-    {
       "source": "check-in-calendar/check-in-rules.spec.md",
       "target": "check-in-calendar/check-in-rules-compare-revisions-and-map-codeowners.adr.md",
       "type": "implements"
@@ -853,11 +828,6 @@
       "type": "extends"
     },
     {
-      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
-      "target": "check-in-calendar/check-in-rules.spec.md",
-      "type": "implements"
-    },
-    {
       "source": "check-in-calendar/check-in-source-events.spec.md",
       "target": "check-in-calendar/check-in-sources-github-polling-webhooks-and-scoped-tokens.adr.md",
       "type": "implements"
@@ -866,11 +836,6 @@
       "source": "check-in-calendar/check-in-source-events.spec.md",
       "target": "check-in-calendar/check-in-rules.spec.md",
       "type": "extends"
-    },
-    {
-      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
-      "target": "check-in-calendar/check-in-source-events.spec.md",
-      "type": "implements"
     },
     {
       "source": "check-in-calendar/check-in-sources-github-polling-webhooks-and-scoped-tokens.adr.md",
@@ -888,19 +853,9 @@
       "type": "depends_on"
     },
     {
-      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
-      "target": "check-in-calendar/check-in-event-tokens-and-calendar-feed.spec.md",
-      "type": "implements"
-    },
-    {
       "source": "check-in-calendar/check-in-digest-and-noise-budget.spec.md",
       "target": "check-in-calendar/check-in-lifecycle.spec.md",
       "type": "extends"
-    },
-    {
-      "source": "check-in-calendar/check-in-calendar-mvp.plan.md",
-      "target": "check-in-calendar/check-in-digest-and-noise-budget.spec.md",
-      "type": "implements"
     },
     {
       "source": "check-in-calendar/check-in-improvement-plan.spec.md",
@@ -921,11 +876,6 @@
       "source": "check-in-calendar/check-in-improvement-plan.spec.md",
       "target": "check-in-calendar/check-in-root-cause.spec.md",
       "type": "extends"
-    },
-    {
-      "source": "check-in-calendar/check-in-improvement-plan.plan.md",
-      "target": "check-in-calendar/check-in-improvement-plan.spec.md",
-      "type": "implements"
     },
     {
       "source": "code-quality/git-source-handshake.spec.md",
@@ -1098,11 +1048,6 @@
       "type": "extends"
     },
     {
-      "source": "code-quality/implement-language-fact-producers.plan.md",
-      "target": "code-quality/language-fact-producers.spec.md",
-      "type": "implements"
-    },
-    {
       "source": "frontend-assist/live-screens-setup-adapts-to-the-environment.spec.md",
       "target": "frontend-assist/live-screens-setup-patch.spec.md",
       "type": "extends"
@@ -1130,6 +1075,16 @@
     {
       "source": "frontend-assist/live-screens-through-the-local-helper.spec.md",
       "target": "frontend-assist/live-screens-without-project-setup.rfc.md",
+      "type": "implements"
+    },
+    {
+      "source": "clean-uninstall.spec.md",
+      "target": "installation/resumable-local-installer.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "clean-uninstall.spec.md",
+      "target": "installation/uninstall-never-revokes-at-providers.adr.md",
       "type": "implements"
     }
   ]

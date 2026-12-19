@@ -32,6 +32,12 @@ install-status:
 install-info:
     @bash "{{root_dir}}/scripts/installer/install.sh" info
 
+# Usage: just uninstall [--yes]
+# Remove the app, every credential it stored and every token it issued; prints what to revoke at providers.
+[positional-arguments]
+uninstall *args:
+    @bash "{{root_dir}}/scripts/installer/install.sh" uninstall "$@"
+
 # Run deterministic offline API and Web regression suites.
 test:
     #!/usr/bin/env bash

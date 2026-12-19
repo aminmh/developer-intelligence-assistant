@@ -28,6 +28,19 @@ GITHUB_SERVICE = "com.devassistant.code-quality.github"
 OUTLINE_SERVICE = "com.devassistant.code-quality.outline"
 SONARQUBE_SERVICE = "com.devassistant.code-quality.sonarqube"
 SENTRY_SERVICE = "com.devassistant.code-quality.sentry"
+WORKING_TREE_SERVICE = "devassistant-working-tree"
+
+# Every credential-store item the app writes, as (kind, macOS Keychain service, Linux Secret Service purpose).
+# Uninstall deletes exactly these (.archcore/clean-uninstall.spec.md); a new service MUST be added here.
+CREDENTIAL_STORES = (
+    ("runtime-ssh", SERVICE, "runtime-ssh"),
+    ("bearer", BEARER_SERVICE, "code-quality-bearer"),
+    ("git", GITHUB_SERVICE, "code-quality-github-source"),
+    ("outline", OUTLINE_SERVICE, "code-quality-outline"),
+    ("sonarqube", SONARQUBE_SERVICE, "code-quality-sonarqube"),
+    ("sentry", SENTRY_SERVICE, "code-quality-sentry"),
+    ("working-tree", WORKING_TREE_SERVICE, "working-tree-grant"),
+)
 
 
 def _bearer_account(target_id: str) -> str:
@@ -510,6 +523,29 @@ def remove_github_token(target_id: str) -> dict:
             if any(word in text for word in ("locked", "unlock", "interaction not allowed", "no such secret collection")):
                 raise CredentialStoreError("Unlock the OS keyring and retry.", locked=True)
     return {"deleted": True}
+
+
+def purge_all_credentials() -> dict[str, int]:
+    """Delete every item the app stored in the OS credential store; return the count per kind.
+
+    Raises CredentialStoreError when the store is locked, so uninstall stops before deleting app data.
+    """
+    provider = _provider()
+    counts: dict[str, int] = {}
+    for kind, service, purpose in CREDENTIAL_STORES:
+        if provider == "keychain":
+            deleted = _keychain_request("purge", service=service).get("deleted")
+            counts[kind] = deleted if isinstance(deleted, int) else 0
+            continue
+        found = _run(["secret-tool", "search", "--all", "purpose", purpose])
+        if found.returncode and _keyring_locked(found):
+            raise CredentialStoreError("Unlock the OS keyring and retry.", locked=True)
+        counts[kind] = sum(1 for line in found.stdout.decode("utf-8", "replace").splitlines()
+                           if line.startswith("[/"))
+        cleared = _run(["secret-tool", "clear", "purpose", purpose])
+        if cleared.returncode and _keyring_locked(cleared):
+            raise CredentialStoreError("Unlock the OS keyring and retry.", locked=True)
+    return counts
 
 
 def _agent_env() -> dict[str, str]:

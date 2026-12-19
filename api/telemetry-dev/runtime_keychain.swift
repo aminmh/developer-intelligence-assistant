@@ -22,10 +22,30 @@ func writeJSON(_ value: Any) -> Never {
 let input = FileHandle.standardInput.readDataToEndOfFile()
 guard let request = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
       let action = request["action"] as? String,
-      let account = request["account"] as? String,
-      let service = request["service"] as? String else {
+      let service = request["service"] as? String, !service.isEmpty else {
     fail(errSecParam)
 }
+
+// Uninstall: delete every item of one service, whatever its account. Attributes only, so no item is decrypted.
+if action == "purge" {
+    let match: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: service,
+    ]
+    var lookup = match
+    lookup[kSecReturnAttributes as String] = true
+    lookup[kSecMatchLimit as String] = kSecMatchLimitAll
+    var items: CFTypeRef?
+    let found = SecItemCopyMatching(lookup as CFDictionary, &items)
+    if found == errSecItemNotFound { writeJSON(["deleted": 0]) }
+    guard found == errSecSuccess else { fail(found) }
+    let count = (items as? [Any])?.count ?? 1
+    let status = SecItemDelete(match as CFDictionary)
+    guard status == errSecSuccess || status == errSecItemNotFound else { fail(status) }
+    writeJSON(["deleted": count])
+}
+
+guard let account = request["account"] as? String else { fail(errSecParam) }
 
 let query: [String: Any] = [
     kSecClass as String: kSecClassGenericPassword,

@@ -26,9 +26,10 @@ action=${1:-resume}
 ctl() { "$PYTHON" "$CLI" "$@"; }
 case "$action" in
   status|info) ctl "$action"; exit ;;
+  uninstall) shift; exec "$PYTHON" "$ROOT/scripts/installer/uninstall.py" "$@" ;;
   check) ctl report strict; if [[ -f "$ROOT/.install/choices.json" ]]; then ctl ports; fi; exit ;;
   install|resume) ;;
-  *) printf '%s\n' 'Usage: install.sh [install|resume|check|status|info]' >&2; exit 2 ;;
+  *) printf '%s\n' 'Usage: install.sh [install|resume|check|status|info|uninstall [--yes]]' >&2; exit 2 ;;
 esac
 
 paused() {
