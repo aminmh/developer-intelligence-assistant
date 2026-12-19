@@ -317,5 +317,55 @@ class RuntimeSshCredentialTests(unittest.TestCase):
                 credentials._read_secret()
 
 
+class PurgeAllCredentialsTests(unittest.TestCase):
+    """Uninstall deletes every credential-store item (.archcore/clean-uninstall.spec.md clause 6)."""
+
+    def test_every_service_and_purpose_written_in_code_is_in_the_purge_list(self):
+        here = Path(__file__).parent
+        source = "".join((here / name).read_text() for name in ("runtime_ssh_credentials.py", "working_tree_sync.py"))
+        services = set(re.findall(r'^[A-Z_]*SERVICE\s*=\s*"([^"]+)"', source, re.M))
+        purposes = set(re.findall(r'"purpose",\s*"([^"]+)"', source))
+        listed_services = {service for _, service, _ in credentials.CREDENTIAL_STORES}
+        listed_purposes = {purpose for _, _, purpose in credentials.CREDENTIAL_STORES}
+        self.assertTrue(services and purposes)
+        self.assertLessEqual(services, listed_services)
+        self.assertLessEqual(purposes, listed_purposes)
+
+    def test_keychain_purge_deletes_each_service_and_counts(self):
+        def request(action, value=None, *, service, account=credentials.ACCOUNT):
+            self.assertEqual((action, value), ("purge", None))
+            return {"deleted": 2 if service == credentials.GITHUB_SERVICE else 0}
+
+        with patch.object(credentials, "_provider", return_value="keychain"), \
+                patch.object(credentials, "_keychain_request", side_effect=request) as called:
+            counts = credentials.purge_all_credentials()
+        self.assertEqual(called.call_count, len(credentials.CREDENTIAL_STORES))
+        self.assertEqual(counts["git"], 2)
+        self.assertEqual(sum(counts.values()), 2)
+
+    def test_secret_service_purge_counts_then_clears_by_purpose(self):
+        commands = []
+
+        def run(command, *, input_data=None):
+            commands.append(command)
+            out = b"[/org/freedesktop/secrets/collection/login/1]\nlabel = x\n" if command[1] == "search" else b""
+            return subprocess.CompletedProcess(command, 0, stdout=out, stderr=b"")
+
+        with patch.object(credentials, "_provider", return_value="secret-service"), \
+                patch.object(credentials, "_run", side_effect=run):
+            counts = credentials.purge_all_credentials()
+        self.assertEqual(set(counts.values()), {1})
+        self.assertIn(["secret-tool", "clear", "purpose", "working-tree-grant"], commands)
+        self.assertIn(["secret-tool", "clear", "purpose", "runtime-ssh"], commands)
+
+    def test_locked_keyring_stops_the_purge(self):
+        locked = subprocess.CompletedProcess([], 1, stdout=b"", stderr=b"Cannot unlock collection")
+        with patch.object(credentials, "_provider", return_value="secret-service"), \
+                patch.object(credentials, "_run", return_value=locked):
+            with self.assertRaises(credentials.CredentialStoreError) as raised:
+                credentials.purge_all_credentials()
+        self.assertTrue(raised.exception.locked)
+
+
 if __name__ == "__main__":
     unittest.main()

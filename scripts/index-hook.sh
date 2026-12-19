@@ -12,6 +12,9 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MARKER='# developer-assistant-index-hook'
 HOOKS=(post-commit post-merge post-rewrite)
+# Checkouts with our hooks, one per line, so `just uninstall` can remove them (.archcore/clean-uninstall.spec.md).
+REGISTRY="$ROOT_DIR/.install/index-hooks.txt"
+unregister() { [[ -f "$REGISTRY" ]] || return 0; grep -vxF "$1" "$REGISTRY" > "$REGISTRY.tmp" || true; mv "$REGISTRY.tmp" "$REGISTRY"; }
 
 action="${1:-}"; repo_input="${2:-}"
 [[ "$action" == install || "$action" == uninstall ]] && [[ -n "$repo_input" ]] || {
@@ -30,6 +33,7 @@ if [[ "$action" == uninstall ]]; then
       rm "$hooks_dir/$hook"; echo "Removed $hooks_dir/$hook"
     fi
   done
+  unregister "$repo_root"
   exit 0
 fi
 
@@ -79,5 +83,6 @@ exit 0
 HOOK
   chmod +x "$hooks_dir/$hook"
 done
+(umask 077; mkdir -p "$ROOT_DIR/.install"; unregister "$repo_root"; printf '%s\n' "$repo_root" >> "$REGISTRY")
 echo "Installed ${HOOKS[*]} in $hooks_dir for project '$project_id'."
 echo "Each commit is indexed in the background; progress goes to $(git -C "$repo_root" rev-parse --absolute-git-dir)/developer-assistant-index.log"

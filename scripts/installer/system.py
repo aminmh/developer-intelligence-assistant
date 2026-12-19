@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from config import hosts_block, selected, url, validate
-from state import ROOT, STATE, atomic, load, private_dir, env_read, env_update
+from state import ROOT, STATE, atomic, load, private_dir, env_read, env_update, save
 
 
 def run(*args: str, check: bool = True) -> str:
@@ -158,8 +158,13 @@ def review() -> None:
 
 def certificates() -> None:
     c = validate(load(STATE / "choices.json"))
-    subprocess.run(["mkcert", "-install"], check=True)
     caroot = run("mkcert", "-CAROOT")
+    # Uninstall removes the CA only if this installer created it (.archcore/clean-uninstall.spec.md clause 10).
+    # Written once: a resumed install must not mistake its own CA for a pre-existing one.
+    if not (STATE / "mkcert-ca.json").exists():
+        save(STATE / "mkcert-ca.json", {"caroot": caroot,
+                                         "created_by_installer": not Path(caroot, "rootCA-key.pem").exists()})
+    subprocess.run(["mkcert", "-install"], check=True)
     for name, names in (("proxy", sorted({c['hosts'][n]['hostname'] for n in selected(c)})),
                         ("neo4j", [c["hosts"]["neo4j"]["hostname"]])):
         directory = STATE / "certs" / name

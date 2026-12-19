@@ -156,6 +156,44 @@ Edit `optional` (`outline`, `drawio`), each `hosts` entry,
 the fresh embedding default; the last is the fresh generation/evaluation default.
 Existing model settings take precedence and are also downloaded and revalidated.
 
+## Uninstall
+
+```bash
+bash install.sh uninstall    # or: just uninstall [--yes]
+```
+
+Uninstall lists its steps and waits for you to type `uninstall`. It then:
+
+1. Removes the SSH identity the app added to your SSH agent.
+2. Deletes every item the app saved in the macOS Keychain or the Linux keyring:
+   Runtime SSH keys, and the Bearer, Git, Outline, SonarQube, Sentry and
+   working-tree tokens. If the keychain or keyring is locked, it stops here
+   without deleting anything else. Unlock it and run uninstall again.
+3. Runs Runtime cleanup for each set-up project, restoring its Compose files
+   and its `.env` (including `INDEXER_OTEL_PROFILE_TOKEN`).
+4. Removes the Git index hooks it installed (checkouts hooked before this
+   release are not recorded: run `just uninstall-index-hook PATH` for those).
+5. Stops the host helpers and removes containers, volumes, networks and
+   locally built images for every Compose profile.
+6. Removes the installer's block from `/etc/hosts`.
+7. Removes the mkcert root CA from the trust store and deletes its key, but only
+   if the installer created it. A CA that existed before is kept. On older
+   installs, where nothing was recorded, uninstall asks first.
+8. Deletes `api/.env`, `web/.env`, `.install/`, the app databases and data
+   folders, certificates, `deploy/frp/frpc.env` and `~/.local/state/devassistant`.
+
+Deleting the app's databases revokes every token the app issued: IDE tokens,
+CI upload tokens, check-in and calendar feed tokens, working-tree grants and
+webhook secrets. Tokens you created at other services are deleted from this
+machine but still valid there. Uninstall cannot revoke them, so it ends with a
+checklist that names each repository, Sentry organization, Outline or
+SonarQube server and provider key (by variable name, never its value), with
+the page to revoke it on. It never prints a secret.
+
+Failed steps are listed at the end. Fix the cause and run uninstall again: each
+step can run safely a second time. If the application folder is not a Git
+checkout, uninstall offers to delete it.
+
 ## Verification and headless operation
 
 Success requires native HTTPS trust/routes, application OIDC login and logout,
