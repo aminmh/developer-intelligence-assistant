@@ -21,7 +21,32 @@ FRONTEND_CONFIDENCE = 0.8
 class _FrontendFrameworkPlugin:
     name = ""
     language = "typescript"
-    capabilities = (Capability.AST_ANALYSIS, Capability.DEPENDENCY_ANALYSIS)
+    capabilities = (Capability.AST_ANALYSIS, Capability.DEPENDENCY_ANALYSIS, Capability.PAGE_ROUTES)
+
+    def provide(self, capability: Capability, context) -> list:
+        """``page_routes``: the UI map's routes as pages a browser test can open (redirects and catch-alls left out)."""
+        if capability != Capability.PAGE_ROUTES:
+            return []
+        import re
+
+        from agent.core.records import PageRecord
+        from projects.frontend.ui_map import build_ui_map
+
+        app = self._app(context.root)
+        if app is None:
+            return []
+        ui_map = build_ui_map(context.root, app)
+        prefix = f"{app['root']}/" if app.get("root") else ""
+        records = []
+        for route in ui_map["routes"]:
+            path = route.get("path") or ""
+            if route.get("redirect") or not path.startswith("/") or "*" in path:
+                continue
+            template = re.sub(r":(\w+)\??", r"{\1}", path)
+            records.append(PageRecord(framework=self.name, path=template, component=route.get("component"),
+                                      file=prefix + (route.get("source_file") or route.get("file") or ""),
+                                      line=route.get("line") or 1, params=tuple(re.findall(r"\{(\w+)\}", template))))
+        return list({record.path: record for record in records}.values())
 
     def _app(self, root) -> dict | None:
         from projects.frontend.ui_map import find_apps

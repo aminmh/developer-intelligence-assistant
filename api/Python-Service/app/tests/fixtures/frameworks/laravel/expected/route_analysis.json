@@ -12,7 +12,8 @@
    "auth"
   ],
   "name": "account.show",
-  "path": "/account"
+  "path": "/account",
+  "symbol": null
  },
  {
   "file": "routes/web.php",
@@ -27,7 +28,8 @@
    "auth"
   ],
   "name": null,
-  "path": "/invoices"
+  "path": "/invoices",
+  "symbol": null
  },
  {
   "file": "routes/web.php",
@@ -42,7 +44,8 @@
    "auth"
   ],
   "name": null,
-  "path": "/invoices/{invoice}"
+  "path": "/invoices/{invoice}",
+  "symbol": null
  },
  {
   "file": "routes/web.php",
@@ -56,7 +59,8 @@
    "web"
   ],
   "name": "orders.destroy",
-  "path": "/orders/{order}"
+  "path": "/orders/{order}",
+  "symbol": null
  },
  {
   "file": "routes/web.php",
@@ -70,7 +74,8 @@
    "web"
   ],
   "name": "orders.index",
-  "path": "/orders"
+  "path": "/orders",
+  "symbol": null
  },
  {
   "file": "routes/web.php",
@@ -84,7 +89,8 @@
    "web"
   ],
   "name": "orders.store",
-  "path": "/orders"
+  "path": "/orders",
+  "symbol": null
  },
  {
   "file": "routes/web.php",
@@ -98,6 +104,7 @@
    "web"
   ],
   "name": null,
-  "path": "/"
+  "path": "/",
+  "symbol": null
  }
 ]

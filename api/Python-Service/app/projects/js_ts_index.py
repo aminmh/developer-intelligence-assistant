@@ -49,6 +49,11 @@ def _walk(node: Any):
         stack.extend(reversed(getattr(current, "named_children", ())))
 
 
+def module_name(relative_path: str) -> str:
+    """The namespace the code graph gives a JavaScript or TypeScript file; route plugins name handlers with it."""
+    return _module_name(relative_path)
+
+
 def _module_name(relative_path: str) -> str:
     stem = relative_path.rsplit(".", 1)[0]
     readable = re.sub(r"[^A-Za-z0-9_]", "_", stem)[:48].strip("_") or "source"

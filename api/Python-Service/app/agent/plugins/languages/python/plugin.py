@@ -15,6 +15,7 @@ from projects.python_metrics import METRIC_FIELDS, METRIC_PROFILE
 
 if TYPE_CHECKING:
     from agent.core.revision import RevisionContext
+    from agent.core.types import DetectionResult, Project
 
 PYTHON_AST_PRODUCER = "python-ast"
 PYTHON_AST_VERSION = "python-ast-2"   # 2: code-metrics-1 under profile python-1
@@ -43,15 +44,44 @@ _TOOLCHAIN = (("build_tool", "pip", ("requirements.txt",)), ("build_tool", "poet
               ("quality_tool", "pylint", (".pylintrc", "pyproject.toml")))
 
 
+# Root manifests that mark a Python application (the legacy test bootstrapper's detection).
+MARKERS = ("pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfile", "manage.py", "uv.lock",
+           "poetry.lock")
+
+
 class PythonLanguagePlugin(SourceLanguagePlugin):
     capabilities = (Capability.LANGUAGE_FACTS, Capability.CODE_METRICS, Capability.DESIGN_VOCABULARY,
-                    Capability.TOOLCHAIN)
+                    Capability.TOOLCHAIN, Capability.TEST_CONVENTIONS, Capability.INSTALLED_PACKAGES)
 
     def __init__(self) -> None:
         super().__init__("python", PYTHON_EXTENSIONS, [python_ast_spec()])
 
+    def detect(self, project: "Project") -> "DetectionResult":
+        """0.9 with a manifest at the application root, else by share of Python files (at most 0.5).
+
+        Markers count only at the root: a PHP project with docs/requirements.txt is not Python.
+        """
+        from agent.core.types import DetectionResult
+
+        if any((project.root / marker).is_file() for marker in MARKERS):
+            return DetectionResult(name=self.name, confidence=0.9)
+        return super().detect(project)
+
     def provide(self, capability: Capability, context: "RevisionContext") -> list:
         from agent.core.records import DesignVocabularyRecord, MetricProfileRecord, ToolchainRecord
+        from agent.interfaces.capabilities import CapabilityUnavailable
+
+        if capability == Capability.INSTALLED_PACKAGES:  # lockfiles, read as data
+            from agent.plugins.languages.python.packages import provide_installed_packages
+
+            return provide_installed_packages(context)
+        if capability == Capability.TEST_CONVENTIONS:
+            from agent.plugins.languages.python.testing import provide_tests
+
+            facts = context.facts("python")
+            if facts is None:
+                raise CapabilityUnavailable("No Python file of this revision could be parsed, so tests cannot be listed.")
+            return provide_tests(context, facts)
 
         if capability == Capability.CODE_METRICS:
             return [MetricProfileRecord(

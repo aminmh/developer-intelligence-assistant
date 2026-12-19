@@ -391,6 +391,8 @@ from routers.tool_approvals import router as tool_approvals_router  # noqa: E402
 app.include_router(code_tools_router)
 from regression.http import router as regression_router  # noqa: E402 — after app exists
 app.include_router(regression_router)
+from bootstrap.http import router as bootstrap_router  # noqa: E402 — after app exists
+app.include_router(bootstrap_router)
 from release.http import router as release_router  # noqa: E402 — after app exists
 app.include_router(release_router)
 app.include_router(remote_consent_router)

@@ -87,13 +87,17 @@ def _fill(template: str, values: dict[str, str]) -> str:
 
 # --- clauses 19-20: route tests -------------------------------------------------------------------------
 
+# A stack frame or an absolute path in an error page names the machine the baseline ran on, not behavior.
+_MACHINE_SPECIFIC = re.compile(r"(^at\s|\s at\s|\.(php|py|js|mjs|cjs|ts|rb|go|java):\d+|(^|[\s(])/(\w[\w.-]*/){2,}|[A-Za-z]:\\\\)")
+
+
 def _text_fragments(raw: Any) -> list[str]:
     text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw or "")
     lines = re.sub(r"(?s)<[^>]+>", "\n", re.sub(r"(?is)<(script|style)\b.*?</\1>", "\n", text)).splitlines()
     fragments = []
     for line in lines:
-        line = re.sub(r"\s+", " ", line).strip()
-        if 3 <= len(line) <= 120 and line not in fragments:
+        line = re.sub(r"\s+", " ", line.replace("&nbsp;", " ")).strip()
+        if 3 <= len(line) <= 120 and line not in fragments and not _MACHINE_SPECIFIC.search(line):
             fragments.append(line)
     return fragments[:MAX_TEXT_ASSERTIONS]
 
@@ -131,7 +135,12 @@ def assertions_for(response: dict[str, Any], template: Any, *, noise: list[str],
             notes.append(f"left out: {left_out}")
         return lines, notes
     if kind in ("html", "text") and f"body:{kind}" not in noise:
-        return [_fill(template.text_assertion, {"text": quote(fragment)}) for fragment in _text_fragments(response.get("body"))], notes
+        prefixes = origin_aliases(origin) if origin else []
+        fragments = _text_fragments(response.get("body"))
+        kept = [f for f in fragments if not any(prefix in f for prefix in prefixes)]
+        if len(kept) < len(fragments):   # a redirect page prints its absolute target, under the recording's host
+            notes.append(f"left out: {len(fragments) - len(kept)} own-origin URL")
+        return [_fill(template.text_assertion, {"text": quote(fragment)}) for fragment in kept], notes
     if kind == "hash":
         notes.append("body too large to pin; only the status is asserted")
     elif kind in ("html", "text"):
@@ -284,7 +293,10 @@ def _readme(check: dict[str, Any], template: Any | None, files: list[dict[str, A
         lines += [template.setup_note, ""]
     if template and template.run_command:
         lines += [f"Run with: `{template.run_command}`", ""]
-    if not template and not notes:
+    if any(f["kind"] == "page_tests" for f in files):
+        lines += ["The page tests (`*.pages.spec.ts`) run in a browser with Playwright against the running front end; "
+                  "the steps are at the top of that file.", ""]
+    if not template and not notes and not any(f["kind"] == "page_tests" for f in files):
         lines += ["No test template is available for this project's framework, so only the request file is included. "
                   f"Import `{REQUEST_FILE}` into a regression check's probes to replay it against both versions.", ""]
     lines += ["## Files", ""] + [f"- `{f['path']}` ({f['kind'].replace('_', ' ')}"
@@ -295,14 +307,25 @@ def _readme(check: dict[str, Any], template: Any | None, files: list[dict[str, A
     return "\n".join(lines) + "\n"
 
 
+def bundle_name(check_id: str, upgrade: bool = False) -> str:
+    """The class and file stem of a check's generated tests; uploaded results are matched to the bundle by it.
+
+    Upgrade baselines (no candidate revision) are named ``UpgradeBaseline…``, regression checks ``RegressionCheck…``.
+    """
+    return ("UpgradeBaseline" if upgrade else "RegressionCheck") + re.sub(r"[^A-Za-z0-9]", "", check_id)[-8:].title()
+
+
 def build_bundle(check: dict[str, Any], probes: list[dict[str, Any]], baseline: dict[str, Any] | None,
                  load: Callable[[str, int], dict[str, Any] | None] | None, settings: dict[str, Any],
                  templates: list[Any], *, symbol_bodies: dict[str, dict[str, Any]] | None = None,
                  model_call: Callable[..., Any] | None = None, provider: str = "local",
                  route_of: Callable[[dict[str, Any]], str] | None = None, notes: list[str] | None = None,
                  documentation: Callable[[], dict[str, Any] | None] | None = None,
-                 installed: dict[str, str] | None = None) -> dict[str, Any]:
+                 installed: dict[str, str] | None = None, pages: list[Any] | None = None) -> dict[str, Any]:
     """Every file of the test bundle with what was left out and why.
+
+    ``pages`` are the base revision's client-side pages (``page_routes``); they get a Playwright file
+    (@api/Python-Service/app/regression/pages.py) whether or not an HTTP template exists.
 
     ``installed`` maps package names to the base revision's locked versions; a template outside its verified
     range, or never verified, makes the bundle partial with the reason in the README.
@@ -323,8 +346,7 @@ def build_bundle(check: dict[str, Any], probes: list[dict[str, Any]], baseline: 
     load_first = (lambda probe_id: load(baseline["run_id"], probe_id)) if recorded else (lambda _p: None)
     if not recorded:
         skipped.append({"probe": "all routes", "reason": "no baseline recording: record a baseline first"})
-    name = ("RegressionCheck" if check.get("candidate_revision_id") else "UpgradeBaseline") \
-        + re.sub(r"[^A-Za-z0-9]", "", check["check_id"])[-8:].title()
+    name = bundle_name(check["check_id"], upgrade=not check.get("candidate_revision_id"))
     if template and recorded:
         noise = (baseline.get("summary") or {}).get("noise") or {}
         tests, skipped_routes = route_tests(probes, load_first, template, noise=noise, ignore=settings.get("ignore") or [],
@@ -346,6 +368,12 @@ def build_bundle(check: dict[str, Any], probes: list[dict[str, Any]], baseline: 
                                                 provider=provider, documentation=documentation)
         files += written
         skipped += skipped_symbols
+    if pages:
+        from regression.pages import page_origin, page_tests
+
+        page_file, page_skipped = page_tests(pages, name, page_origin(installed or {}))
+        files += [page_file] if page_file else []
+        skipped += page_skipped
     if probes:
         files.append({"path": REQUEST_FILE, "content": request_file(probes, load_first), "kind": "request_file"})
     readme = {"path": "README-regression-tests.md", "content": _readme(check, template, files, skipped, notes), "kind": "readme"}

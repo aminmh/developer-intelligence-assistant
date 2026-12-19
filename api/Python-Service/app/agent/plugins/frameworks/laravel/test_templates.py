@@ -7,8 +7,10 @@ was recorded on, so they must not reset it: files go under ``tests/Characterizat
 UUIDs or timestamps produce different data on every run, which is why a fresh seed is not enough.
 Found in a live run on pizza-builder (2026-11-23).
 
-Verified ranges: the Pest template passed on pizza-builder with ``laravel/framework`` 12.69.1 (Pest 3.8);
-the PHPUnit template has not been run against a real project yet. Widen a range only after a run.
+Verified ranges: the Pest template passed on pizza-builder with ``laravel/framework`` 12.69.1 (Pest 3.8).
+scripts/laravel_templates_live_check.py (2026-12-19) passed both templates on 11.57.2 and 12.77.0 (PHP 8.4,
+PHPUnit 11.5, Pest 3.8) and 13.48.0 (PHP 8.6, PHPUnit 12.5, Pest 5.4): generated tests passed on a recorded base
+app and failed after one response changed. Widen a range only after a run.
 """
 
 from __future__ import annotations
@@ -58,7 +60,7 @@ class {{name}}Test extends TestCase
     text_assertion="        $response->assertSee({text}, false);",
     json_value="json_decode({json}, true)", no_body="[]",
     run_command="DB_DATABASE=<recorded database> php artisan test tests/Characterization",
-    setup_note=_SETUP, package="laravel/framework",
+    setup_note=_SETUP, package="laravel/framework", verified_range=("11.0", "14.0"),
 )
 
 PEST = TestTemplateRecord(
@@ -86,7 +88,7 @@ test({title}, function () {
     text_assertion="    $response->assertSee({text}, false);",
     json_value="json_decode({json}, true)", no_body="[]",
     run_command="DB_DATABASE=<recorded database> ./vendor/bin/pest tests/Characterization",
-    setup_note=_SETUP, package="laravel/framework", verified_range=("12.0", "13.0"),
+    setup_note=_SETUP, package="laravel/framework", verified_range=("11.0", "14.0"),
 )
 
 

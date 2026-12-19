@@ -9,7 +9,8 @@
   ],
   "middleware": [],
   "name": "account_show",
-  "path": "/account"
+  "path": "/account",
+  "symbol": null
  },
  {
   "file": "src/Controller/AdminController.php",
@@ -22,7 +23,8 @@
   ],
   "middleware": [],
   "name": "login",
-  "path": "/login"
+  "path": "/login",
+  "symbol": null
  },
  {
   "file": "src/Controller/AdminController.php",
@@ -34,7 +36,8 @@
   ],
   "middleware": [],
   "name": "admin_reports",
-  "path": "/admin/reports"
+  "path": "/admin/reports",
+  "symbol": null
  },
  {
   "file": "src/Controller/OrderController.php",
@@ -46,7 +49,8 @@
   ],
   "middleware": [],
   "name": "order_create",
-  "path": "/orders"
+  "path": "/orders",
+  "symbol": null
  },
  {
   "file": "src/Controller/OrderController.php",
@@ -58,7 +62,8 @@
   ],
   "middleware": [],
   "name": "order_delete",
-  "path": "/orders/{id}"
+  "path": "/orders/{id}",
+  "symbol": null
  },
  {
   "file": "src/Controller/OrderController.php",
@@ -70,6 +75,7 @@
   ],
   "middleware": [],
   "name": "order_index",
-  "path": "/orders"
+  "path": "/orders",
+  "symbol": null
  }
 ]

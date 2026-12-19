@@ -42,7 +42,8 @@ class TestRegistration:
         registry = make_registry()
         # Every language with a registered producer has a plugin (language-fact-producers spec).
         assert set(registry.languages) == {"php", "python", "typescript", "go", "java", "csharp", "ruby", "rust"}
-        assert set(registry.frameworks) == {"laravel", "symfony", "testframework", "angular", "react", "vue"}
+        assert set(registry.frameworks) == {"laravel", "symfony", "testframework", "angular", "react", "vue",
+                                            "django", "flask", "fastapi", "express", "nestjs", "nextjs"}
         assert isinstance(registry.language("php"), PhpLanguagePlugin)
         assert isinstance(registry.framework("laravel"), LaravelFrameworkPlugin)
         assert isinstance(registry.framework("testframework"), TestFrameworkPlugin)

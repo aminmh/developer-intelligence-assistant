@@ -273,3 +273,42 @@ test('an operator downloads a baseline test bundle as a ZIP', async () => {
     assert.equal(received[0].url, '/projects/shop/baselines/bl_1/tests?format=zip');
   });
 });
+
+test('test priorities need a revision and reach the Python API for project readers', async () => {
+  await withServers('viewer', { status: 200, body: { routes: [], notes: [] } }, async (url, received) => {
+    const missing = await fetch(`${url}/api/regression/projects/shop/test-priorities`);
+    assert.equal(missing.status, 422);
+    const response = await fetch(`${url}/api/regression/projects/shop/test-priorities?revision_id=rev_a`);
+    assert.equal(response.status, 200);
+    assert.equal(received.length, 1);
+    assert.equal(received[0].url, '/projects/shop/test-priorities?revision_id=rev_a');
+  });
+});
+
+test('only operators upload or delete reports, and only the documented fields are forwarded', async () => {
+  await withServers('viewer', { status: 201, body: {} }, async (url, received) => {
+    const denied = await fetch(`${url}/api/regression/projects/shop/checks/rc_1/reports`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: 'base', content: '<x/>' }),
+    });
+    assert.equal(denied.status, 403);
+    const read = await fetch(`${url}/api/regression/projects/shop/checks/rc_1/verification`);
+    assert.equal(read.status, 201);
+    assert.equal(received[0].url, '/projects/shop/regression-checks/rc_1/verification');
+  });
+  await withServers('alice', { status: 201, body: { report_id: 'rr_1' } }, async (url, received) => {
+    const response = await fetch(`${url}/api/regression/projects/shop/checks/rc_1/reports`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role: 'base', kind: 'junit', label: 'run 1', content: '<testsuite/>', extra: 'dropped' }),
+    });
+    assert.equal(response.status, 201);
+    assert.deepEqual(received[0].body, { role: 'base', kind: 'junit', label: 'run 1', content: '<testsuite/>' });
+    const empty = await fetch(`${url}/api/regression/projects/shop/checks/rc_1/reports`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: 'base' }),
+    });
+    assert.equal(empty.status, 422);
+    const removed = await fetch(`${url}/api/regression/projects/shop/checks/rc_1/reports/rr_1`, { method: 'DELETE' });
+    assert.equal(removed.status, 201);
+    assert.equal(received[1].method, 'DELETE');
+    assert.equal(received[1].url, '/projects/shop/regression-checks/rc_1/reports/rr_1');
+  });
+});

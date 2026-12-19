@@ -2,7 +2,9 @@
 
 Files go under ``tests/`` (the default ``phpunit.xml.dist`` suite). The tests read the database the
 baseline was recorded on and never reset it (see the Laravel templates for why a fresh load is not enough).
-Not yet run against a real Symfony project, so it has no verified range.
+Real runs passed on symfony/framework-bundle 6.4.53, 7.0.10, 7.1.11 and 7.2.9 with PHPUnit 13.5, and 7.3.11 and
+7.4.27 with PHPUnit 12.5 (2026-12-19, scripts/symfony_template_live_check.py): generated tests passed on a recorded
+base app and failed after one response changed. Widen the range only after another real run.
 """
 
 from __future__ import annotations
@@ -35,7 +37,9 @@ class {name}Test extends WebTestCase
     {
         $client = static::createClient();
         $body = {body};
-        $client->request({method}, {path}, [], [], ['CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json'],
+        // The Accept header replay sent, so content negotiation answers as it did for the baseline.
+        $client->request({method}, {path}, [], [], ['CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => 'application/json, text/html;q=0.9, */*;q=0.5'],
             $body === null ? null : json_encode($body));
         $response = $client->getResponse();
 
@@ -51,6 +55,7 @@ class {name}Test extends WebTestCase
     setup_note=("These tests read the database the baseline was recorded on and never reset it. Point the test "
                 "environment's DATABASE_URL at a copy of it (.env.test.local or the command line). Write probes change "
                 "that copy, so restore it before each run."),
+    verified_range=("6.4", "7.5"),
 )
 
 

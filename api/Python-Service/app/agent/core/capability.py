@@ -43,6 +43,8 @@ class Capability(str, Enum):
     MODULE_BOUNDARIES = "module_boundaries"
     # Which project symbols use which installed package (@.archcore/regression/upgrade-baseline.spec.md).
     PACKAGE_USAGE = "package_usage"
+    # Legacy test bootstrapper (@.archcore/test-bootstrapper/legacy-test-bootstrapper.spec.md): client-side pages.
+    PAGE_ROUTES = "page_routes"
     # Knowledge layer (@.archcore/knowledge-layer/framework-knowledge-layer.spec.md).
     INSTALLED_PACKAGES = "installed_packages"
     DOC_SOURCES = "doc_sources"

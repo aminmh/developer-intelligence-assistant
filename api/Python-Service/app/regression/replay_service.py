@@ -193,10 +193,12 @@ def _base_material(project_id: str, revision_id: str, symbol_ids: list[str]) -> 
     with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
         names = [info.filename for info in bundle.infolist() if not info.is_dir()]
     with archive_context(archive, names) as context:
-        collected = collect_capabilities(context, {Capability.CHARACTERIZATION_TESTS, Capability.INSTALLED_PACKAGES})
+        collected = collect_capabilities(context, {Capability.CHARACTERIZATION_TESTS, Capability.INSTALLED_PACKAGES,
+                                                   Capability.PAGE_ROUTES})
     templates = collected[Capability.CHARACTERIZATION_TESTS].records
     installed = {record.name: record.version for record in collected[Capability.INSTALLED_PACKAGES].records}
-    return list(templates), symbol_bodies(archive, revision.definitions, symbol_ids), installed
+    pages = list(collected[Capability.PAGE_ROUTES].records)
+    return list(templates), symbol_bodies(archive, revision.definitions, symbol_ids), installed, pages
 
 
 def test_bundle(store: RegressionStore, project_id: str, check_id: str, *,
@@ -214,9 +216,11 @@ def test_bundle(store: RegressionStore, project_id: str, check_id: str, *,
     ids = [s["canonical_symbol_id"] for s in check["report"].get("symbols", []) if s.get("canonical_symbol_id")]
     notes = []
     installed: dict[str, str] = {}
+    pages: list[Any] = []
     try:
         templates, bodies, *rest = material(project_id, check["base_revision_id"], ids)
         installed = rest[0] if rest else {}
+        pages = rest[1] if len(rest) > 1 else []
     except Exception:  # noqa: BLE001 — the request file still works without templates
         templates, bodies = [], {}
         notes.append("The base revision's source could not be read, so only the request file is included.")
@@ -232,7 +236,7 @@ def test_bundle(store: RegressionStore, project_id: str, check_id: str, *,
                           lambda run_id, probe_id: recordings.load(project_id, owner, run_id, probe_id, 1),
                           settings, templates, symbol_bodies=bodies,
                           model_call=model_call, provider=_provider(project_id), notes=notes, installed=installed,
-                          documentation=lambda: docs(project_id, check["base_revision_id"], TEST_DOCS_TOPIC))
+                          documentation=lambda: docs(project_id, check["base_revision_id"], TEST_DOCS_TOPIC), pages=pages)
     return {**bundle, "notes": [*notes, *(row["reason"] for row in bundle["partial"])], "check_id": check_id}
 
 

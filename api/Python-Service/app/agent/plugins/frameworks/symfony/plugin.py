@@ -24,7 +24,8 @@ class SymfonyFrameworkPlugin(FrameworkPlugin):
                     Capability.CONFIG_RISKS, Capability.TRANSLATIONS, Capability.TEMPLATES,
                     Capability.CHARACTERIZATION_TESTS, Capability.DOC_SOURCES, Capability.CODE_ROLES,
                     Capability.MODULE_BOUNDARIES, Capability.DESIGN_VOCABULARY, Capability.REACHABILITY_MODEL,
-                    Capability.EXPOSURE_PROBES)
+                    Capability.EXPOSURE_PROBES, Capability.RUN_HINTS,
+                    Capability.PROBE_HINTS)
 
     def provide(self, capability: Capability, context: "RevisionContext") -> list:
         """Routes, guards and access rules from PHP facts and Symfony configuration; the Psalm taint model.
@@ -67,6 +68,11 @@ class SymfonyFrameworkPlugin(FrameworkPlugin):
             from agent.plugins.frameworks.symfony.doc_sources import provide_doc_sources
 
             return provide_doc_sources(context)
+        if capability in (Capability.RUN_HINTS, Capability.PROBE_HINTS):  # file layout and configuration, no PHP facts
+            from agent.plugins.frameworks.symfony.probe_hints import provide_probe_hints
+            from agent.plugins.frameworks.symfony.run_hints import provide_run_hints
+
+            return provide_run_hints(context) if capability == Capability.RUN_HINTS else provide_probe_hints(context)
         if capability == Capability.CHARACTERIZATION_TESTS:  # a fixed WebTestCase layout, no PHP facts
             from agent.plugins.frameworks.symfony.test_templates import provide_test_templates
 

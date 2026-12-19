@@ -129,12 +129,54 @@ def _symfony_routes(root: Path) -> list[dict[str, Any]] | None:
 
 # ── entry points ─────────────────────────────────────────────────────────────
 
+def _plugin_routes(root: Path) -> dict[str, Any] | None:
+    """Routes from any framework plugin that provides ``route_analysis`` (Python frameworks today), read
+    through the registry so no framework is named here; None when no such plugin detects the project."""
+    try:
+        from agent import default_registry
+        from agent.core.capability import Capability
+        from agent.core.revision import RevisionContext
+
+        context = RevisionContext.from_directory(root)
+        collection = default_registry().collect(Capability.ROUTE_ANALYSIS, context)
+    except Exception:  # noqa: BLE001 — the caller reports that no routes were read
+        return None
+    if not collection.providers:
+        return None
+    routes = []
+    for record in collection.records:
+        # A function handler has no ``Class::method`` form; the prefix tells the impact engine it is one.
+        # ``symbol`` is the code graph's name where the display name differs (JavaScript modules).
+        target = getattr(record, "symbol", None) or record.handler
+        action = (target if "::" in target else f"function:{target}") if target else "closure"
+        for method in record.methods:
+            if method in ("OPTIONS", "HEAD") and len(record.methods) > 1:
+                continue
+            routes.append({"method": method, "path": record.path or "/", "action": action, "file": record.file,
+                           "line": record.line or None, "api": "/api" in record.path})
+    notes = [gap["reason"] for gap in collection.gaps]
+    facts = context.facts("python")
+    if facts is not None and facts.errors:
+        notes.append(f"{len(facts.errors)} Python file(s) did not parse, so routes in them were not read "
+                     f"(first: {facts.errors[0][0]}).")
+    return {"framework": "+".join(collection.providers), "routes": routes, "notes": notes, "root": str(context.root)}
+
+
 def backend_routes(root: str | Path) -> dict[str, Any]:
     """``{"framework", "routes", "notes", "root"}`` for the back-end application under ``root``."""
     found = find_backend(Path(root))
     if found is None:
-        return {"framework": None, "routes": [],
-                "notes": ["No Laravel or Symfony application was found, so the project's routes could not be read."]}
+        result = _plugin_routes(Path(root))
+        if result is None:
+            return {"framework": None, "routes": [],
+                    "notes": ["No supported back-end application was found, so the project's routes could not be read."]}
+        unique: dict[tuple[str, str], dict[str, Any]] = {}
+        for route in result["routes"]:
+            unique.setdefault((route["method"], route["path"]), route)
+        result["routes"] = sorted(unique.values(), key=lambda route: (route["path"], route["method"]))[:MAX_ROUTES]
+        if not result["routes"]:
+            result["notes"].append("No routes were found in the project's route declarations.")
+        return result
     base, framework = found
     notes: list[str] = []
     found_routes = _laravel_routes(base) if framework == "laravel" else _symfony_routes(base)

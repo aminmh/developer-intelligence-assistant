@@ -93,6 +93,12 @@ class RegressionStore:
                 UNIQUE (project_id, revision_id))""")
             db.execute("""CREATE TABLE IF NOT EXISTS regression_boundary_rules (
                 project_id TEXT PRIMARY KEY, rules_json TEXT NOT NULL, updated_by TEXT, updated_at TEXT NOT NULL)""")
+            # Reports a developer uploads from their own test run (legacy-test-bootstrapper.spec.md, clauses 12-18):
+            # parsed summaries only, never the raw file.
+            db.execute("""CREATE TABLE IF NOT EXISTS regression_reports (
+                report_id TEXT PRIMARY KEY, check_id TEXT NOT NULL, project_id TEXT NOT NULL, kind TEXT NOT NULL,
+                role TEXT NOT NULL, label TEXT, created_by TEXT, created_at TEXT NOT NULL, summary_json TEXT NOT NULL)""")
+            db.execute("CREATE INDEX IF NOT EXISTS regression_reports_check ON regression_reports(check_id, created_at)")
 
     def _connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=30)
@@ -429,5 +435,54 @@ class RegressionStore:
                                  (check_id, project_id)).rowcount
             db.execute("DELETE FROM regression_probes WHERE check_id=? AND project_id=?", (check_id, project_id))
             db.execute("DELETE FROM regression_runs WHERE check_id=? AND project_id=?", (check_id, project_id))
+            db.execute("DELETE FROM regression_reports WHERE check_id=? AND project_id=?", (check_id, project_id))
         if not deleted:
             raise CheckNotFound(f"Regression check {check_id} does not exist for the project.")
+
+    # --- uploaded reports (bootstrap.verify) -------------------------------------------------------------
+
+    MAX_REPORTS_PER_CHECK = 50
+
+    def add_report(self, project_id: str, check_id: str, kind: str, role: str, summary: dict[str, Any], *,
+                   label: str | None = None, created_by: str | None = None) -> dict[str, Any]:
+        import uuid
+
+        self.get(project_id, check_id)  # raises CheckNotFound
+        report_id = "rr_" + uuid.uuid4().hex[:16]
+        with self._connect() as db:
+            count = db.execute("SELECT COUNT(*) FROM regression_reports WHERE check_id=? AND project_id=?",
+                               (check_id, project_id)).fetchone()[0]
+            if count >= self.MAX_REPORTS_PER_CHECK:
+                raise ValueError(f"A check keeps at most {self.MAX_REPORTS_PER_CHECK} reports; delete old ones first.")
+            db.execute("INSERT INTO regression_reports VALUES (?,?,?,?,?,?,?,?,?)",
+                       (report_id, check_id, project_id, kind, role, label, created_by, _now(),
+                        json.dumps(summary, separators=(",", ":"))))
+        return self.report(project_id, check_id, report_id)
+
+    @staticmethod
+    def _report(row: sqlite3.Row, with_summary: bool = True) -> dict[str, Any]:
+        item = {key: row[key] for key in ("report_id", "check_id", "kind", "role", "label", "created_by", "created_at")}
+        if with_summary:
+            item["summary"] = json.loads(row["summary_json"])
+        return item
+
+    def report(self, project_id: str, check_id: str, report_id: str) -> dict[str, Any]:
+        with self._connect() as db:
+            row = db.execute("SELECT * FROM regression_reports WHERE report_id=? AND check_id=? AND project_id=?",
+                             (report_id, check_id, project_id)).fetchone()
+        if row is None:
+            raise CheckNotFound(f"Report {report_id} does not exist for the check.")
+        return self._report(row)
+
+    def reports(self, project_id: str, check_id: str, *, with_summary: bool = True) -> list[dict[str, Any]]:
+        with self._connect() as db:
+            rows = db.execute("SELECT * FROM regression_reports WHERE check_id=? AND project_id=? ORDER BY created_at",
+                              (check_id, project_id)).fetchall()
+        return [self._report(row, with_summary) for row in rows]
+
+    def delete_report(self, project_id: str, check_id: str, report_id: str) -> None:
+        with self._connect() as db:
+            deleted = db.execute("DELETE FROM regression_reports WHERE report_id=? AND check_id=? AND project_id=?",
+                                 (report_id, check_id, project_id)).rowcount
+        if not deleted:
+            raise CheckNotFound(f"Report {report_id} does not exist for the check.")

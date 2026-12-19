@@ -106,13 +106,16 @@ def snapshot(framework: str, fixture: Path) -> dict[str, list]:
     result: dict[str, list] = {}
     with working_copy(fixture) as root:
         context = RevisionContext.from_directory(root)
+        from agent.plugins.frameworks.frontend.plugin import _FrontendFrameworkPlugin
+
         if callable(getattr(plugin, "provide", None)):
             for capability in plugin.capabilities:
                 records = [_skeleton_lines_dropped(_plain(record), scenario)
                            for record in plugin.provide(capability, context) or []]
                 if records:
                     result[capability.value] = sorted(records, key=_key)
-        else:
+        # Front ends give their UI map through analyze(), next to the page_routes they provide.
+        if not callable(getattr(plugin, "provide", None)) or isinstance(plugin, _FrontendFrameworkPlugin):
             data = plugin.analyze(Workspace(context.root)).data or {}
             routes = [{key: route.get(key) for key in ("method", "uri", "action", "file")} for route in data.get("routes") or []]
             components = (data.get("frontend") or {}).get("components") or []

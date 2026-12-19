@@ -24,6 +24,7 @@ class RouteRecord:
     line: int
     name: str | None = None
     middleware: tuple[str, ...] = ()   # framework middleware names applied to the route
+    symbol: str | None = None          # the handler's name in the code graph, when it differs from ``handler``
 
 
 @dataclass(frozen=True)
@@ -260,6 +261,22 @@ class TestTemplateRecord:
 
 
 @dataclass(frozen=True)
+class PageRecord:
+    """Capability ``page_routes``: one client-side page of a front end (a router entry or a file-based page).
+
+    Pages are tested in a browser, not over plain HTTP: a single-page app answers every path with the same
+    HTML, so only a rendered page shows what changed.
+    """
+
+    framework: str
+    path: str                          # "/orders/{id}"; parameters in braces
+    component: str | None              # the component that renders it, when known
+    file: str                          # where the route is declared (or the page file itself)
+    line: int
+    params: tuple[str, ...] = ()       # parameter names a test needs a real value for
+
+
+@dataclass(frozen=True)
 class PackageRecord:
     """Capability ``installed_packages``: one package a lockfile pins, as the project runs it.
 
@@ -305,6 +322,8 @@ class DocSourceRecord:
     ``package`` is the framework's own package as lockfiles name it. ``repository`` holds the guides, read
     at ``ref`` filled with the version line (``{major}.x`` gives ``13.x``). ``topics`` maps a topic word
     prefix to a file (``("test", "http-tests.md")``); ``upgrade_path`` is the guide for upgrading to a major line.
+    File paths may hold ``{major}`` and ``{minor}`` too (``en/{major}x/guide/routing.mdx``). ``versions``, a range
+    such as ``">=14.1 <15.0"``, limits the record to the installed lines whose guides have that layout.
     """
 
     framework: str
@@ -313,6 +332,7 @@ class DocSourceRecord:
     ref: str                           # branch or tag with {major} and {minor}
     upgrade_path: str = ""             # one guide per major line; empty when there is none
     topics: tuple[tuple[str, str], ...] = ()
+    versions: str = ""                 # installed versions this layout applies to; empty: every version
 
 
 # -- Language plugin records (@.archcore/code-quality/language-fact-producers.spec.md) ---------------
