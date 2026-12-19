@@ -9,7 +9,7 @@ Answers "what happens after X?", "are there scheduled jobs?":
                      (->command(...)->daily(), ->call(...)->everyMinute(), …)
   * dispatch sites — dispatch(new SomeJob) / event(new SomeEvent) — count per target
 
-Reads the ``php-facts-4`` export only (spec: language-fact-producers, rule 1).
+Reads the ``php-facts-5`` export only (spec: language-fact-producers, rule 1).
 Missing directories are reported as absent lists, not errors.
 
 ``extract_behaviors(facts)`` returns ``{"jobs": [{name, file, queueable}],

@@ -54,7 +54,8 @@ class PhpLanguagePlugin(LanguagePlugin):
     # whatever the framework): test classes, and test configuration against the installed PHPUnit.
     capabilities = (Capability.TEST_CONVENTIONS, Capability.CONFIG_RISKS, Capability.INSTALLED_PACKAGES,
                     Capability.PACKAGE_USAGE, Capability.LANGUAGE_FACTS, Capability.CODE_METRICS,
-                    Capability.DESIGN_VOCABULARY, Capability.REACHABILITY_MODEL, Capability.TOOLCHAIN)
+                    Capability.DESIGN_VOCABULARY, Capability.REACHABILITY_MODEL, Capability.TOOLCHAIN,
+                    Capability.TEST_ASSERTIONS)
 
     def language_checks(self, context: "RevisionContext", files: list[str]) -> list[tuple[dict | None, dict | None]]:
         """PHP-only checks, each ``(finding or None, analyzer summary or None)``: ``strict_types`` coverage."""
@@ -97,6 +98,13 @@ class PhpLanguagePlugin(LanguagePlugin):
             return provide_installed_packages(context)
         if capability == Capability.CONFIG_RISKS:
             return provide_test_config_risks(context)
+        if capability == Capability.TEST_ASSERTIONS:  # markers, assertions, mocks and body digests per test
+            from agent.plugins.languages.php.assertions import provide_assertions
+
+            facts = context.facts("php")
+            if facts is None:
+                raise CapabilityUnavailable("PHP facts are unavailable for this revision, so test assertions cannot be read.")
+            return provide_assertions(facts)
         if capability == Capability.TEST_CONVENTIONS:
             facts = context.facts("php")
             if facts is None:

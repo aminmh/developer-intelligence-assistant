@@ -17,6 +17,7 @@ from agent.core.records import (
     CodeRoleRecord,
     ModuleRecord,
     ConfigRiskRecord,
+    CoverageIgnoreRecord,
     DesignVocabularyRecord,
     DocSourceRecord,
     GuardRecord,
@@ -31,6 +32,8 @@ from agent.core.records import (
     RunHintRecord,
     TaintStubRecord,
     TemplateRecord,
+    TestCaseRecord,
+    TestFileGapRecord,
     TestTemplateRecord,
     TestRecord,
     ToolchainRecord,
@@ -61,6 +64,7 @@ RECORD_TYPES: dict[Capability, tuple[type, ...]] = {
     Capability.REACHABILITY_MODEL: (ReachabilityModelRecord,),
     Capability.TOOLCHAIN: (ToolchainRecord,),
     Capability.PAGE_ROUTES: (PageRecord,),
+    Capability.TEST_ASSERTIONS: (TestCaseRecord, TestFileGapRecord, CoverageIgnoreRecord),
 }
 
 

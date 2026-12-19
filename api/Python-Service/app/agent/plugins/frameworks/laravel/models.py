@@ -2,7 +2,7 @@
 
 Extracts per-model: table name, primary key, fillable/guarded, casts, traits,
 scopes and relationship methods (belongsTo/hasMany/hasOne/belongsToMany/
-morphMany/morphTo/morphToMany + target model). Reads the ``php-facts-4``
+morphMany/morphTo/morphToMany + target model). Reads the ``php-facts-5``
 export (classes, property defaults, ``$this->hasMany(...)`` calls); no PHP is
 parsed here (spec: language-fact-producers, rule 1).
 

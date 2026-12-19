@@ -129,7 +129,7 @@ def reachability_models() -> list:
 class TypeScriptLanguagePlugin(SourceLanguagePlugin):
     capabilities = (Capability.LANGUAGE_FACTS, Capability.CODE_METRICS, Capability.DESIGN_VOCABULARY,
                     Capability.REACHABILITY_MODEL, Capability.TOOLCHAIN, Capability.INSTALLED_PACKAGES,
-                    Capability.TEST_CONVENTIONS)
+                    Capability.TEST_CONVENTIONS, Capability.TEST_ASSERTIONS)
 
     def __init__(self) -> None:
         super().__init__("typescript", (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".vue"),
@@ -186,4 +186,13 @@ class TypeScriptLanguagePlugin(SourceLanguagePlugin):
                 raise CapabilityUnavailable("No JavaScript or TypeScript file of this revision could be read, so "
                                             "tests cannot be listed.")
             return provide_tests(context, facts)
+        if capability == Capability.TEST_ASSERTIONS:  # markers, assertions, mocks and body digests per test
+            from agent.interfaces.capabilities import CapabilityUnavailable
+            from agent.plugins.languages.javascript.assertions import provide_assertions
+
+            facts = context.facts("javascript")
+            if facts is None:
+                raise CapabilityUnavailable("No JavaScript or TypeScript file of this revision could be read, so "
+                                            "test assertions cannot be read.")
+            return provide_assertions(facts)
         return super().provide(capability, context)
