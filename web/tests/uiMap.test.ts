@@ -80,3 +80,37 @@ test('screen helpers grade vitals and find the component behind a screen name', 
   assert.equal(componentForScreen(ui, 'Admin/Orders')?.name, 'Orders');       // an Inertia page name
   assert.equal(componentForScreen(ui, 'Orders'), null); assert.equal(componentForScreen(null, 'x'), null);
 });
+
+test('profiling helpers describe interaction phases and comparison verdicts', async () => {
+  const { interactionPhases, verdictLabel, verdictTone, shortRevision, percent } = await import('../src/utils/uiMap');
+  assert.equal(interactionPhases({ timestamp: 't', duration_ms: 320, type: 'pointer', input_delay_ms: 40, processing_ms: 230, presentation_ms: 50 }),
+    'Tap or click 320 ms (input delay 40 ms, processing 230 ms, paint 50 ms)');
+  assert.equal(interactionPhases({ timestamp: 't', duration_ms: 240 }), 'Interaction 240 ms');   // spans from before the phases existed
+  const value = (verdict: any, change_pct: number | null) => ({ base: 1, head: 2, base_n: 30, head_n: 30, change_pct, verdict });
+  assert.deepEqual([verdictLabel(value('regressed', 30)), verdictLabel(value('improved', -86.7)), verdictLabel(value('unchanged', 4.2)),
+    verdictLabel(value('too_few', null))], ['+30% regressed', '-86.7% improved', '+4.2%', 'too few views']);
+  assert.deepEqual([verdictTone('regressed'), verdictTone('improved'), verdictTone('too_few'), verdictTone('unchanged')], ['bad', 'ok', 'dim', undefined]);
+  assert.equal(shortRevision('rev_0123456789abcdef0123456789abcdef'), '01234567');
+  assert.deepEqual([percent(0.333), percent(null)], ['33%', '–']);
+});
+
+test('the screen comparison route checks access and both revisions', async () => {
+  const handlers = new Map<string, (req: any, res: any) => Promise<any>>();
+  registerFrontendRoutes({ get: (path: string, fn: any) => handlers.set(path, fn) } as any, { apiUrl: 'http://python-api', internalSecret: 'secret',
+    getUser: () => ({ sub: 'alice' }), canAccessProject: (_user, projectId) => projectId === 'web' });
+  const run = async (projectId: string, query: Record<string, string> = {}) => {
+    const res = { statusCode: 200, body: undefined as any, status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return this; } };
+    await handlers.get('/api/projects/:projectId/screen-comparison')!({ params: { projectId }, query }, res); return res;
+  };
+  const base = 'rev_' + '1'.repeat(32); const head = 'rev_' + '2'.repeat(32);
+  const original = globalThis.fetch; const urls: string[] = [];
+  globalThis.fetch = (async (url: string) => { urls.push(url); return new Response('{"available":true,"screens":[],"measures":[]}'); }) as typeof fetch;
+  try {
+    assert.equal((await run('other', { base, head })).statusCode, 403);
+    assert.equal((await run('web', { base, head: base })).statusCode, 400);
+    assert.equal((await run('web', { base, head: 'latest' })).statusCode, 400);
+    assert.equal(urls.length, 0);
+    assert.equal((await run('web', { base, head })).body.available, true);
+    assert.deepEqual(urls, [`http://python-api/telemetry/runtime/projects/web/screen-comparison?base=${base}&head=${head}`]);
+  } finally { globalThis.fetch = original; }
+});

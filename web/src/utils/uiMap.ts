@@ -103,31 +103,74 @@ export const findingsByFile = (checks: FrontendChecks, area: CheckArea, needle =
     .sort((a, b) => b.findings.length - a.findings.length || a.file.localeCompare(b.file));
 };
 
+export type DeviceClass = 'mobile' | 'desktop';
 export interface ScreenView {
   trace_id: string; timestamp: string; route: string; duration_ms: number | null; lcp_ms: number | null; inp_ms: number | null;
   cls: number | null; errors: number; slow_interactions: number; requests: number; failed_requests: number; request_ms: number;
   /** How the requests were joined to the view: by trace ID (exact) or by the time the screen was open (approximate). */
   requests_match?: 'trace' | 'time' | null;
   /** First Contentful Paint and Time to First Byte; absent before the snippet reported them. */
-  fcp_ms?: number | null; ttfb_ms?: number | null;
+  fcp_ms?: number | null; ttfb_ms?: number | null; device?: DeviceClass | null; connection?: string | null;
+  poor?: boolean; compared_revision_id?: string | null;
 }
 export interface ScreenSummary {
   route: string; views: number; lcp_p75_ms: number | null; inp_p75_ms: number | null; cls_p75: number | null;
   fcp_p75_ms?: number | null; ttfb_p75_ms?: number | null;
-  /** When the screen was last viewed (newest first is the list order). */
+  /** When the screen was last viewed; the list puts the most poor views first, then the newest. */
   last_view?: string | null;
   errors: number; slow_interactions: number; requests_per_view: number;
+  poor_views?: number; poor_share?: number; devices?: { mobile: number; desktop: number; unknown: number };
 }
-export interface ScreenViews { available: boolean; reason: string | null; window_hours?: number; views: ScreenView[]; screens: ScreenSummary[] }
+export interface ScreenRevision { revision_id: string; views: number; latest: string; frontend: boolean }
+export interface ScreenViews {
+  available: boolean; reason: string | null; window_hours?: number; views: ScreenView[]; screens: ScreenSummary[]; revisions?: ScreenRevision[];
+}
+export interface SlowInteraction {
+  timestamp: string; duration_ms: number; type?: 'pointer' | 'keyboard' | null;
+  input_delay_ms?: number | null; processing_ms?: number | null; presentation_ms?: number | null;
+}
 export interface ScreenViewDetail {
   available: boolean; reason: string | null; view?: ScreenView;
   errors?: Array<{ timestamp: string; error_type: string }>;
-  slow_interactions?: Array<{ timestamp: string; duration_ms: number }>;
+  slow_interactions?: SlowInteraction[];
+  measures?: Array<{ timestamp: string; name: string; duration_ms: number }>;
+  attribution?: { third_party_resources: number | null; third_party_resource_ms: number | null;
+    first_party_script_ms: number | null; third_party_script_ms: number | null };
   requests?: Array<{ trace_id: string; method: string; route: string; status_code: number | null; duration_ms: number | null; failed: boolean }>;
   /** Requests served by a back-end project the user cannot open: how many, and why they are not listed. */
   requests_hidden?: number; requests_hidden_reason?: string;
   requests_match?: 'trace' | 'time' | null;
 }
+export type Verdict = 'regressed' | 'improved' | 'unchanged' | 'too_few';
+export interface ComparedValue { base: number | null; head: number | null; base_n: number; head_n: number; change_pct: number | null; verdict: Verdict }
+export interface ScreenComparison {
+  available: boolean; reason: string | null; base?: string; head?: string; window_hours?: number; min_compared?: number;
+  screens: Array<{ route: string; base_views: number; head_views: number; metrics: { lcp_ms: ComparedValue; inp_ms: ComparedValue; cls: ComparedValue } }>;
+  measures: Array<ComparedValue & { route: string; name: string }>;
+  regressions?: number; improvements?: number;
+}
+
+/** Where an interaction's time went: waiting for the main thread, running handlers, waiting for the next paint. */
+export const interactionPhases = (item: SlowInteraction): string => {
+  const parts = ([['input delay', item.input_delay_ms], ['processing', item.processing_ms], ['paint', item.presentation_ms]] as const)
+    .filter(([, value]) => value !== null && value !== undefined)
+    .map(([label, value]) => `${label} ${milliseconds(value)}`);
+  return [item.type === 'keyboard' ? 'Key press' : item.type === 'pointer' ? 'Tap or click' : 'Interaction', milliseconds(item.duration_ms)]
+    .join(' ') + (parts.length ? ` (${parts.join(', ')})` : '');
+};
+
+export const verdictTone = (verdict: Verdict): 'ok' | 'bad' | 'dim' | undefined =>
+  ({ regressed: 'bad', improved: 'ok', too_few: 'dim', unchanged: undefined } as const)[verdict];
+
+export const verdictLabel = (value: ComparedValue): string =>
+  value.verdict === 'too_few' ? 'too few views'
+    : value.change_pct === null ? value.verdict
+    : `${value.change_pct > 0 ? '+' : ''}${value.change_pct}%${value.verdict === 'unchanged' ? '' : ` ${value.verdict}`}`;
+
+export const shortRevision = (revisionId: string): string => revisionId.replace(/^rev_/, '').slice(0, 8);
+
+export const percent = (share: number | null | undefined): string =>
+  share === null || share === undefined ? '–' : `${Math.round(share * 100)}%`;
 
 /** Google's published thresholds (web.dev): good up to the first value, poor above the second. */
 export const vitalTone = (metric: 'lcp' | 'inp' | 'cls' | 'fcp' | 'ttfb', value: number | null | undefined): 'ok' | 'warn' | 'bad' | 'dim' => {
@@ -150,7 +193,8 @@ export const componentForScreen = (map: UiMap | null, route: string): UiComponen
 
 /** One screen's summary line: views, then LCP, FCP and TTFB at the 75th percentile, then errors when there are any. */
 export const screenLine = (screen: ScreenSummary): string =>
-  `${screen.views} view${screen.views === 1 ? '' : 's'} · LCP ${milliseconds(screen.lcp_p75_ms)} · FCP ${milliseconds(screen.fcp_p75_ms)}`
+  `${screen.views} view${screen.views === 1 ? '' : 's'} · LCP ${milliseconds(screen.lcp_p75_ms)} · INP ${milliseconds(screen.inp_p75_ms)}`
+  + ` · FCP ${milliseconds(screen.fcp_p75_ms)}`
   + ` · TTFB ${milliseconds(screen.ttfb_p75_ms)}${screen.errors ? ` · ${screen.errors} error${screen.errors === 1 ? '' : 's'}` : ''}`;
 
 export type LiveColumn = 'time' | 'screen' | 'lcp' | 'inp' | 'cls' | 'fcp' | 'ttfb' | 'requests' | 'errors';
@@ -160,7 +204,7 @@ export const COLUMN_HELP: Record<LiveColumn, string> = {
   time: 'When the screen was opened in the browser (your local time).',
   screen: 'The screen, named by its route template from the UI map, for example /orders/:id.',
   lcp: 'Largest Contentful Paint: how long until the biggest visible element (hero image, heading, block of text) is drawn. Good ≤ 2.5 s, poor > 4 s.',
-  inp: 'Interaction to Next Paint: how long the page takes to respond after a click, tap or key press, worst case. Good ≤ 200 ms, poor > 500 ms. Empty when nobody interacted with the page, or when the browser does not report it (Safari and Firefox).',
+  inp: 'Interaction to Next Paint: how long the page takes to respond after a click, tap or key press, worst case. Good ≤ 200 ms, poor > 500 ms. Empty when nobody interacted with the page, or when the browser does not report it (Safari, and Firefox before version 144).',
   cls: 'Cumulative Layout Shift: how much visible content jumped around while loading. It has no unit. Good ≤ 0.1, poor > 0.25.',
   fcp: 'First Contentful Paint: how long until the first text or image appears. Good ≤ 1.8 s, poor > 3 s. Only measured on a full page load, not on in-app navigation (empty is not zero).',
   ttfb: 'Time To First Byte: how long the server took to start answering the page request. Good ≤ 0.8 s, poor > 1.8 s. Only measured on a full page load.',
