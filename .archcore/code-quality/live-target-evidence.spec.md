@@ -14,12 +14,12 @@ Normative for the optional live part of a Code Quality assessment: choosing a de
 
 ## Surface
 
-- Live part, probe planning, passive checks and confirmation: @api/Python-Service/app/code_quality/ (new module, no existing target), called from the assessment in @api/Python-Service/app/code_quality/service.py.
+- Live part, probe planning, passive checks and confirmation: @api/Python-Service/app/code_quality/live.py (session, readiness, revision check, provenance) with stages in @api/Python-Service/app/code_quality/live_checks.py, @api/Python-Service/app/code_quality/live_performance.py, @api/Python-Service/app/code_quality/live_active.py, @api/Python-Service/app/code_quality/live_scanner.py and @api/Python-Service/app/code_quality/live_browser.py, called from the assessment in @api/Python-Service/app/code_quality/service.py.
 - Targets, origin validation, auth modes and k6 runs: @api/Python-Service/app/code_quality/performance.py (`validate_origin`, `PerformanceStore`).
-- Plugin capability for exposure probes: @api/Python-Service/app/agent/core/capability.py (new `EXPOSURE_PROBES`), with records from the framework plugins under @api/Python-Service/app/agent/plugins/frameworks/.
+- Plugin capability for exposure probes: @api/Python-Service/app/agent/core/capability.py (`EXPOSURE_PROBES`), with records from the framework plugins under @api/Python-Service/app/agent/plugins/frameworks/.
 - Rubric: @api/Python-Service/app/code_quality/rubrics/.
-- Start dialog, target settings and report view: @web/src/components/CodeQualityView.vue and @web/src/server/codeQualityRoutes.ts.
-- Optional scanner container (ZAP, Schemathesis, Lighthouse with headless Chrome) and its egress proxy: Compose profile (new, no existing target).
+- Start dialog, target settings and report view: @web/src/components/CodeQualityView.vue, @web/src/components/code-quality/LiveCheckChoice.vue, @web/src/components/code-quality/LiveChecksReport.vue, @web/src/components/code-quality/performance/TargetForm.vue and @web/src/server/codeQualityRoutes.ts.
+- Optional scanner container (ZAP, Schemathesis, Lighthouse with headless Chrome) and its egress proxy: @api/scanner/ (images and services) and the `scanner` profile's `live-scanner` and `live-egress` services in @api/docker-compose.yml.
 - Pages for browser audits: front-end routes from the UI map index and screen views from browser telemetry (existing Front-End Assistant data).
 
 ## Normative Behavior

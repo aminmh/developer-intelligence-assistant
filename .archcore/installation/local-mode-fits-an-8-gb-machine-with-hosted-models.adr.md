@@ -24,6 +24,7 @@ Measurements on 2026-11-21/22, indexing skiplanner-api (2,185 files, 14,423 chun
 - Neo4j lookups by id are always indexed: `code_symbol_id` (@api/Python-Service/app/index/llamaindex_layer.py) and `symbol_id` (@api/Python-Service/app/inspection/graph.py), created when each graph store opens.
 - Indexing keeps memory flat: vectors upsert per size-capped batch while embedding continues, and each parse job ends with `release_memory()` (@api/Python-Service/app/index/indexing_service.py).
 - Analyzers (SonarQube + worker, ~9 GiB of caps), local Ollama models and local Runtime ClickHouse are outside the 8 GB budget; they belong on the Team server or are opt-in locally.
+- The live-check scanner (Compose profile `scanner`: `live-scanner` 3 GiB, `live-egress` 128 MiB) is also outside the 8 GB budget and opt-in (added 2026-12-19, @.archcore/code-quality/assessment-includes-live-target-evidence.adr.md).
 
 Decided by the user on 2026-11-22.
 

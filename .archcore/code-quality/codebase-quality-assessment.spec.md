@@ -46,7 +46,7 @@ An assessment may also include an optional live part against a developer-run tar
 15. WHEN a report completes, the report store MUST keep that report immutable until an authorized user explicitly deletes it.
 16. WHEN a user opens project history, the dashboard MUST list saved reports by revision, time, overall score, category scores, coverage, and token usage.
 17. WHEN a user selects two reports for one project, the dashboard MUST compare category scores, overall scores, and finding changes.
-18. WHEN compared reports differ in rubric, model, analyzer versions, coverage, weights, inference parameters, or live-part provenance (live outcome, target, level, auth mode, workload, budgets, live tool versions, or live evidence present in only one), the dashboard MUST mark score deltas as non-equivalent (amended 2026-12-18).
+18. WHEN compared reports differ in rubric, model, analyzer versions, coverage, weights, inference parameters, or live-part provenance as clause 43 of @.archcore/code-quality/live-target-evidence.spec.md lists it, the dashboard MUST mark score deltas as non-equivalent (amended 2026-12-18 and 2026-12-19).
 19. WHEN project history is empty, the dashboard MUST show an empty state and an assessment action.
 20. WHEN a user opens, compares, or deletes a report, the API MUST authorize access to its project.
 21. WHEN a report is displayed, the UI MUST show category scores, coverage, reasons, evidence-linked findings, and evaluator token usage with its source.
