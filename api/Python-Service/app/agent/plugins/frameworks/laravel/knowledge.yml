@@ -130,3 +130,36 @@ lists:
         - [eloquent, eloquent.md]
         - [seed, seeding.md]
         - [factor, eloquent-factories.md]
+  # Live checks (live-target-evidence spec clause 16): safe GET probes that confirm a debug tool or debug
+  # mode reachable from outside. Each follows the tool's own guidance and names the config_risks rules it confirms.
+  exposure_probes:
+    - value: telescope-dashboard
+      method: GET
+      path: /telescope
+      statuses: [200]
+      body_contains: [Telescope]
+      risk_rules: [laravel-debug-tool-in-production, laravel-dev-provider-registered-everywhere]
+      rule: live-debug-tool-exposed
+      severity: error
+      message: "Laravel Telescope's dashboard answers without a login; it shows requests, queries, jobs and exceptions. Restrict it with the viewTelescope gate or register it only locally."
+      source: https://laravel.com/docs/telescope#dashboard-authorization
+    - value: debugbar-assets
+      method: GET
+      path: /_debugbar/assets/javascript
+      statuses: [200]
+      body_contains: [PhpDebugBar]
+      risk_rules: [laravel-debug-tool-in-production, laravel-dev-provider-registered-everywhere]
+      rule: live-debug-tool-exposed
+      severity: error
+      message: "Laravel Debugbar's routes answer on this target; with it enabled, pages expose queries, request data and stored requests. Enable it only when APP_DEBUG is true in a local environment."
+      source: https://github.com/barryvdh/laravel-debugbar#installation
+    - value: ignition-health-check
+      method: GET
+      path: /_ignition/health-check
+      statuses: [200]
+      body_contains: [can_execute_commands]
+      risk_rules: [laravel-debug-enabled-by-default]
+      rule: live-debug-mode-enabled
+      severity: error
+      message: "The Ignition error page's routes answer, so debug mode is on: error pages show stack traces and environment details. Set APP_DEBUG=false outside local development."
+      source: https://laravel.com/docs/configuration#debug-mode

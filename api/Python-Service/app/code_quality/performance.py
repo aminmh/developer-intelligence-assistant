@@ -34,6 +34,11 @@ K6_VERSION = "0.54.0"
 K6_SCRIPT_TMPFS_DIR = Path("/dev/shm")
 K6_SCRIPT_PREFIX = "code-quality-k6-"
 K6_API_PORTS = (6565, 6566)
+# k6 control ports for benchmarks run by an assessment's live part (live-target-evidence spec clause 27);
+# run slots are per run type, so these never overlap the standalone benchmark ports above.
+LIVE_K6_API_PORTS = (6567, 6568)
+WORKLOAD_KEYS = ("executor", "virtual_users", "duration_seconds", "think_time_ms", "warmup_seconds",
+                 "rate_per_second", "max_virtual_users", "stages")
 MAX_ROUTES = 20
 MAX_VUS = 50
 MAX_TOTAL_VUS = 100
@@ -57,6 +62,10 @@ DEFAULT_BLOCKED_HOST_PORTS = frozenset({47831, 9443, 1080, 9000, 9001, 6333, 633
 _ROUTE_PARAM = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\??\}")
 _FIELD_NAME = re.compile(r"^[A-Za-z0-9_.\[\]-]{1,128}$")
 _HEADER_NAME = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+_JSON_FIELD = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+_BROWSER_HOST = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::\d{1,5})?$")
+MAX_BROWSER_HOSTS = 20
+MAX_BROWSER_PAGES = 10
 logger = logging.getLogger(__name__)
 
 
@@ -227,21 +236,73 @@ def peak_virtual_users(workload: dict) -> int:
     return workload["virtual_users"]
 
 
+def _fraction(value: Any, message: str, high: float) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise PerformanceError(message) from exc
+    if not 0 <= number <= high:
+        raise PerformanceError(message)
+    return number
+
+
 def validate_thresholds(value: Any) -> dict:
+    """Route budgets (p95, error rate) and page budgets for browser audits (LCP, TBT, CLS)."""
     if not isinstance(value, dict):
         return {}
     result = {}
     if value.get("p95_ms") not in (None, ""):
         result["p95_ms"] = _whole(value.get("p95_ms"), "p95 budget (ms)", 1, 600_000, 1)
     if value.get("error_rate") not in (None, ""):
-        try:
-            rate = float(value["error_rate"])
-        except (TypeError, ValueError) as exc:
-            raise PerformanceError("Error-rate budget must be a number between 0 and 1.") from exc
-        if not 0 <= rate <= 1:
-            raise PerformanceError("Error-rate budget must be a number between 0 and 1.")
-        result["error_rate"] = rate
+        result["error_rate"] = _fraction(value["error_rate"], "Error-rate budget must be a number between 0 and 1.", 1)
+    if value.get("lcp_ms") not in (None, ""):
+        result["lcp_ms"] = _whole(value.get("lcp_ms"), "Largest Contentful Paint budget (ms)", 1, 600_000, 1)
+    if value.get("tbt_ms") not in (None, ""):
+        result["tbt_ms"] = _whole(value.get("tbt_ms"), "Total Blocking Time budget (ms)", 0, 600_000, 0)
+    if value.get("cls") not in (None, ""):
+        result["cls"] = _fraction(value["cls"], "Cumulative Layout Shift budget must be a number between 0 and 10.", 10)
     return result
+
+
+def _validate_browser_hosts(value: Any) -> list[str]:
+    """Third-party hosts a page may reach during browser audits (live spec clause 31g)."""
+    if value in (None, ""):
+        return []
+    if not isinstance(value, list) or len(value) > MAX_BROWSER_HOSTS:
+        raise PerformanceError(f"List at most {MAX_BROWSER_HOSTS} extra hosts for browser audits.")
+    hosts = []
+    for item in value:
+        host = str(item or "").strip().lower()
+        if not _BROWSER_HOST.fullmatch(host) or ".." in host:
+            raise PerformanceError("Extra hosts are host names such as cdn.example.com, optionally with a port.")
+        hosts.append(host)
+    return list(dict.fromkeys(hosts))
+
+
+def _validate_browser_pages(value: Any) -> list[str]:
+    """Pages the user lists for browser audits; they come before indexed front-end routes (clause 31b)."""
+    if value in (None, ""):
+        return []
+    if not isinstance(value, list) or len(value) > MAX_BROWSER_PAGES:
+        raise PerformanceError(f"List at most {MAX_BROWSER_PAGES} pages for browser audits.")
+    return list(dict.fromkeys(validate_route(str(item or "").strip()) for item in value))
+
+
+def _validate_revision_check(value: Any) -> dict | None:
+    """How the target reports the commit it runs (live spec clause 6a): a JSON path and field, or a header."""
+    if value in (None, "") or (isinstance(value, dict) and value.get("kind") in (None, "", "none")):
+        return None
+    if not isinstance(value, dict) or value.get("kind") not in ("path", "header"):
+        raise PerformanceError("The revision check is either a path answering JSON or a response header.")
+    if value["kind"] == "header":
+        header = str(value.get("header") or "").strip()
+        if not _HEADER_NAME.fullmatch(header):
+            raise PerformanceError("Enter the response header that carries the running commit, for example X-Revision.")
+        return {"kind": "header", "header": header}
+    field = str(value.get("field") or "").strip()
+    if not _JSON_FIELD.fullmatch(field):
+        raise PerformanceError("Enter the JSON field that holds the running commit, for example commit.")
+    return {"kind": "path", "path": validate_route(str(value.get("path") or "").strip()), "field": field}
 
 
 def _validate_login(value: Any) -> dict:
@@ -298,11 +359,40 @@ def validate_target(value: Any) -> dict:
         if isinstance(template, str) and template.startswith("/") and len(template) <= 2048 and isinstance(values, dict):
             route_params[template] = {str(k)[:64]: str(v)[:200] for k, v in list(values.items())[:20]
                                       if isinstance(v, (str, int)) and str(v) != ""}
+    disposable = value.get("disposable") is True
+    reset_path = value.get("reset_path")
+    reset_path = validate_route(str(reset_path).strip()) if disposable and reset_path not in (None, "") else None
     return {"name": name, "origin": origin, **validate_workload(value), "auth_mode": auth_mode, "login": login,
-            "thresholds": validate_thresholds(value.get("thresholds")), "route_params": route_params}
+            "thresholds": validate_thresholds(value.get("thresholds")), "route_params": route_params,
+            # Live checks (live-target-evidence spec): writes only to a target marked disposable, after its reset path.
+            "disposable": disposable, "reset_path": reset_path,
+            "browser_hosts": _validate_browser_hosts(value.get("browser_hosts")),
+            "browser_pages": _validate_browser_pages(value.get("browser_pages")),
+            # Readiness and revision (clauses 6a-6f): checked before any probe.
+            "health_path": (validate_route(str(value["health_path"]).strip())
+                            if value.get("health_path") not in (None, "") else None),
+            "revision_check": _validate_revision_check(value.get("revision_check"))}
+
+
+def ownership_statement(target: dict) -> dict | None:
+    """The recorded "I own or may test this target" statement, valid only for the origin it was made for."""
+    statement = target.get("ownership")
+    if isinstance(statement, dict) and statement.get("origin") == target.get("origin") and statement.get("recorded_at"):
+        return statement
+    return None
 
 
 # ----- store --------------------------------------------------------------------------------------
+
+def user_run_limit(user_id: str) -> str:
+    """The run-store key that allows one benchmark or live assessment part per user at a time."""
+    return f"performance:user:{sha256(user_id.encode('utf-8')).hexdigest()}"
+
+
+def replay_user_key(user_id: str) -> str:
+    """The run-store key that marks this user's running replays; a live assessment part waits for them."""
+    return f"replay:user:{sha256(user_id.encode('utf-8')).hexdigest()}"
+
 
 class PerformanceStore:
     """Project-scoped target profiles, background run state, and immutable run reports."""
@@ -356,6 +446,13 @@ class PerformanceStore:
         config.setdefault("warmup_seconds", 0)
         config.setdefault("thresholds", {})
         config.setdefault("route_params", {})
+        config.setdefault("disposable", False)
+        config.setdefault("reset_path", None)
+        config.setdefault("browser_hosts", [])
+        config.setdefault("browser_pages", [])
+        config.setdefault("ownership", None)
+        config.setdefault("health_path", None)
+        config.setdefault("revision_check", None)
         return {**config, "target_id": row["target_id"], "project_id": row["project_id"], "name": row["name"],
                 "origin": row["origin"], "updated_at": row["updated_at"], "unassigned": row["project_id"] == ""}
 
@@ -379,6 +476,7 @@ class PerformanceStore:
         now = _now()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            existing = None
             if target_id:
                 existing = db.execute("SELECT * FROM performance_targets WHERE user_key=? AND target_id=? AND project_id IN (?, '')",
                                       (user_key, str(target_id), project_id)).fetchone()
@@ -390,6 +488,15 @@ class PerformanceStore:
                 raise PerformanceError(f"A target named {config['name']!r} already exists in this project. Choose another name.")
             target_id = str(target_id or uuid4())
             stored = {key: value for key, value in config.items() if key not in {"name", "origin"}}
+            # The ownership statement is recorded here, never taken from the payload, and lapses when the origin changes.
+            previous = json.loads(existing["config_json"]).get("ownership") if existing else None
+            statement = payload.get("ownership_statement") if isinstance(payload, dict) else None
+            if statement is True:
+                stored["ownership"] = {"recorded_by": user_id, "recorded_at": now, "origin": config["origin"]}
+            elif statement is None and isinstance(previous, dict) and previous.get("origin") == config["origin"]:
+                stored["ownership"] = previous
+            else:
+                stored["ownership"] = None
             db.execute("""INSERT INTO performance_targets (target_id,user_key,project_id,name,origin,config_json,updated_at)
                 VALUES(?,?,?,?,?,?,?) ON CONFLICT(target_id) DO UPDATE SET project_id=excluded.project_id, name=excluded.name,
                 origin=excluded.origin, config_json=excluded.config_json, updated_at=excluded.updated_at""",
@@ -412,7 +519,7 @@ class PerformanceStore:
 
         user_key = self._user_key(user_id)
         run_id = str(uuid4())
-        user_limit = f"performance:user:{user_key}"
+        user_limit = user_run_limit(user_id)
         try:
             run = self.run_store.claim(run_id, PERFORMANCE, project_id,
                                        limits=[(user_limit, MAX_ACTIVE_RUNS_PER_USER), ("performance", MAX_ACTIVE_RUNS)],
@@ -420,8 +527,8 @@ class PerformanceStore:
                                        revision_id=(summary or {}).get("revision_id"))
         except RunBusy as exc:
             if exc.key == user_limit:
-                raise PerformanceBusy("You already have a benchmark running. Wait for it or cancel it first.",
-                                      exc.active_run_id) from exc
+                raise PerformanceBusy("You already have a benchmark or an assessment with live checks running. "
+                                      "Wait for it or cancel it first.", exc.active_run_id) from exc
             raise PerformanceBusy("The maximum number of concurrent benchmarks is running. Retry when one finishes.") from exc
         port = run["slot"]
         with self._connect() as db:
@@ -496,6 +603,7 @@ class PerformanceStore:
 
 
 def _with_defaults(report: dict) -> dict:
+    report.setdefault("made_by", None)   # "assessment" for a benchmark an assessment's live part ran
     report.setdefault("state", "completed")
     report.setdefault("revision_id", None)
     report.setdefault("commit_sha", None)
@@ -688,12 +796,31 @@ def prepare_run(target: dict, selections: Any) -> tuple[list[dict], dict]:
     paths = [route["path"] for route in routes]
     if len(set(paths)) != len(paths):
         raise PerformanceError("Selected routes must be unique after their parameters are filled in.")
-    workload = {key: target[key] for key in ("executor", "virtual_users", "duration_seconds", "think_time_ms", "warmup_seconds",
-                                             "rate_per_second", "max_virtual_users", "stages") if key in target}
-    workload = validate_workload(workload)
+    workload = validate_workload({key: target[key] for key in WORKLOAD_KEYS if key in target})
     if peak_virtual_users(workload) * len(routes) > MAX_TOTAL_VUS:
         raise PerformanceError(f"Virtual users × routes may not exceed {MAX_TOTAL_VUS}. Lower the virtual users or select fewer routes.")
     return routes, workload
+
+
+def benchmark_profile(store: "PerformanceStore", user_id: str, project_id: str, target: dict) -> dict | None:
+    """The target's saved benchmark profile: the routes of its latest benchmark here, with the target's workload.
+
+    None when the target has no benchmark in this project yet or its saved routes no longer validate.
+    """
+    for report in store.history(user_id, project_id):
+        if report.get("target_id") != target.get("target_id") or not report.get("routes"):
+            continue
+        templates = report.get("route_templates") or report["routes"]
+        try:
+            routes = [{"template": str(template), "path": validate_route(path)}
+                      for template, path in zip(templates, report["routes"])]
+            workload = validate_workload({key: target[key] for key in WORKLOAD_KEYS if key in target})
+        except PerformanceError:
+            return None
+        if not 1 <= len(routes) <= MAX_ROUTES or peak_virtual_users(workload) * len(routes) > MAX_TOTAL_VUS:
+            return None
+        return {"routes": routes, "workload": workload, "source_run_id": report.get("run_id")}
+    return None
 
 
 def expected_seconds(workload: dict) -> int:

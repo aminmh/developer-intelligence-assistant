@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from starlette.concurrency import run_in_threadpool
 
 from code_quality.service import (
+    AssessmentCancelled,
     AssessmentError,
     AssessmentModelUnavailable,
     AssessmentReportStoreUnavailable,
@@ -1418,13 +1419,52 @@ async def revision_index_progress(project_id: str, revision_id: str, request: Re
 
 
 def _assess_locked(registry, project_id, revision_id, snapshot, archive, user_id,
-                   outline_token, outline_credential_error, sonarqube_token):
+                   outline_token, outline_credential_error, sonarqube_token, *, live_plan=None, cancel_requested=None):
     with registry.lock(project_id, source_reference(snapshot)):
         current = registry.get_by_revision_id(project_id, revision_id)
         if not current or current.get("state") != "ready":
             raise AssessmentError("The selected revision is no longer available for assessment.")
         return assess_revision(project_id, revision_id, snapshot, archive, user_id,
-                               None, outline_token, outline_credential_error, sonarqube_token)
+                               None, outline_token, outline_credential_error, sonarqube_token,
+                               live_plan=live_plan, cancel_requested=cancel_requested)
+
+
+class LiveBusy(RuntimeError):
+    """The user already has a benchmark, replay or live part running (live spec clause 5); answered as 409."""
+
+    def __init__(self, message: str, active_run_id: str | None):
+        super().__init__(message)
+        self.active_run_id = active_run_id
+
+
+def _live_plan(user_id: str, project_id: str, value, background: bool) -> dict | None:
+    """Clauses 1-4 and failure clauses 1-2: validate the optional live part before any run is claimed."""
+    from code_quality import live
+
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise HTTPException(422, "Live-check settings are invalid.")
+    if not background:
+        raise HTTPException(422, "Assessments with live checks run in the background; start them with background=true.")
+    performance_store = PerformanceStore()
+    target = performance_store.get_target(user_id, project_id, _performance_uuid(value.get("target_id"), "target"))
+    bearer = value.get("bearer_token")
+    if bearer is not None and (not isinstance(bearer, str) or len(bearer) > 8192):
+        raise HTTPException(422, "The target's Bearer token is invalid.")
+    credentials = value.get("login_credentials")
+    try:
+        plan = live.prepare(target, value.get("level"), bearer_token=bearer,
+                            login_credentials=credentials if isinstance(credentials, dict) else None)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except live.LiveError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    from code_quality.performance import benchmark_profile
+
+    # Clause 27: the target's saved benchmark profile, run unchanged; None when it has none here yet.
+    profile = benchmark_profile(performance_store, user_id, project_id, target) if target else None
+    return {**plan, "run_id": live.new_run_id(), "benchmark": profile}
 
 
 def _assessment_http_error(exc: Exception, project_id: str, revision_id: str) -> HTTPException:
@@ -1455,36 +1495,92 @@ def _assessment_http_error(exc: Exception, project_id: str, revision_id: str) ->
     return HTTPException(503, "The assessment failed during internal processing. Check API logs and retry.")
 
 
-def _run_assessment_in_background(run_id: str, project_id: str, revision_id: str, *assessment_args) -> None:
+def _run_assessment_in_background(run_id: str, project_id: str, revision_id: str, *assessment_args,
+                                  live_plan: dict | None = None) -> None:
     """Run one assessment on its own thread; the run row, not this request, carries the outcome."""
-    from runs.model import FAILED, SUCCEEDED
+    from runs.model import CANCELLED, FAILED, SUCCEEDED
     from runs.store import default_store
 
     store = default_store()
     try:
-        report = _assess_locked(*assessment_args)
+        report = _assess_locked(*assessment_args, live_plan=live_plan,
+                                cancel_requested=lambda: store.is_cancel_requested(run_id))
         store.finish(run_id, SUCCEEDED, result_ref=str(report.get("report_id") or "") or None)
+    except AssessmentCancelled as exc:
+        store.finish(run_id, CANCELLED, error=str(exc), error_code="cancelled")
     except Exception as exc:  # noqa: BLE001 — every failure becomes the run's recorded outcome
         failure = _assessment_http_error(exc, project_id, revision_id)
         store.finish(run_id, FAILED, error=str(failure.detail), error_code=f"http_{failure.status_code}")
 
 
-def _start_background_assessment(project_id: str, revision_id: str, user_id: str, *assessment_args) -> dict:
+def _start_background_assessment(project_id: str, revision_id: str, user_id: str, *assessment_args,
+                                 live_plan: dict | None = None) -> dict:
     import threading
     from uuid import uuid4
+    from code_quality.performance import LIVE_K6_API_PORTS, MAX_ACTIVE_RUNS, replay_user_key, user_run_limit
     from runs.model import ASSESSMENT
     from runs.store import RunBusy, default_store
 
     run_id = f"asr_{uuid4().hex}"
+    limits = [(f"assessment:{project_id}:{revision_id}", 1)]
+    slots = None
+    benchmarks = live_plan is not None and bool(live_plan.get("benchmark")) and live_plan.get("level", 0) >= 1
+    if live_plan is not None:
+        # The live part counts as the user's active run: no benchmark, replay or other live part beside it (clause 5).
+        limits += [(user_run_limit(user_id), 1), (replay_user_key(user_id), 1)]
+    if benchmarks:
+        # Its benchmark counts against the global benchmark limit and takes a k6 control port of its own.
+        limits.append(("performance", MAX_ACTIVE_RUNS))
+        slots = LIVE_K6_API_PORTS
     try:
-        run = default_store().claim(run_id, ASSESSMENT, project_id,
-                                    limits=[(f"assessment:{project_id}:{revision_id}", 1)],
-                                    revision_id=revision_id, owner_sub=user_id)
+        run = default_store().claim(run_id, ASSESSMENT, project_id, limits=limits, slots=slots,
+                                    revision_id=revision_id, owner_sub=user_id,
+                                    detail="with live checks" if live_plan is not None else None)
     except RunBusy as exc:
+        if exc.key in {user_run_limit(user_id), replay_user_key(user_id)}:
+            raise LiveBusy("You already have a benchmark, replay or assessment with live checks running. "
+                           "Wait for it or cancel it first.", exc.active_run_id) from exc
+        if benchmarks and exc.key != f"assessment:{project_id}:{revision_id}":
+            raise HTTPException(409, "The maximum number of concurrent benchmarks is running. Retry when one finishes.") from exc
         raise HTTPException(409, "An assessment of this revision is already running.") from exc
+    if benchmarks:
+        live_plan["k6_port"] = run["slot"]
+    result = {"run_id": run_id, "status": run["status"]}
+    if live_plan is not None:
+        result["live_run_id"] = live_plan["run_id"]
     threading.Thread(target=_run_assessment_in_background, args=(run_id, project_id, revision_id, *assessment_args),
-                     name=f"assessment-{run_id}", daemon=True).start()
-    return {"run_id": run_id, "status": run["status"]}
+                     kwargs={"live_plan": live_plan}, name=f"assessment-{run_id}", daemon=True).start()
+    return result
+
+
+@router.post("/projects/{project_id}/revisions/{revision_id}/assessment-run/{run_id}/cancel")
+async def cancel_assessment_run(project_id: str, revision_id: str, run_id: str, request: Request) -> dict:
+    """Ask a running assessment to stop; its live part stops probes at once and no report is saved."""
+    from runs.model import ACTIVE, ASSESSMENT
+    from runs.store import RunNotFound, default_store
+
+    user_id = _authorize(request)
+    try:
+        validate_project_id(project_id)
+        validate_revision_id(revision_id)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, "Invalid project revision identity.") from exc
+    if not re.fullmatch(r"asr_[0-9a-f]{32}", run_id or ""):
+        raise HTTPException(422, "Invalid assessment run identity.")
+    store = default_store()
+    try:
+        run = await run_in_threadpool(store.get, run_id)
+    except RunNotFound as exc:
+        raise HTTPException(404, "The assessment run was not found.") from exc
+    if (run.get("analysis_type") != ASSESSMENT or run.get("project_id") != project_id
+            or run.get("revision_id") != revision_id):
+        raise HTTPException(404, "The assessment run was not found.")
+    if run.get("owner_sub") != user_id:
+        raise HTTPException(403, "Only the user who started this assessment can cancel it.")
+    if run.get("status") not in ACTIVE:
+        return {"run_id": run_id, "cancel_requested": False, "status": run.get("status")}
+    await run_in_threadpool(store.request_cancel, run_id)
+    return {"run_id": run_id, "cancel_requested": True, "status": run.get("status")}
 
 
 @router.get("/projects/{project_id}/false-positives")
@@ -1577,6 +1673,7 @@ async def assess(project_id: str, revision_id: str, request: Request, background
         outline_credential_error = assessment_payload.get("outline_credential_error")
         if outline_credential_error is not None and not isinstance(outline_credential_error, str):
             raise HTTPException(422, "Outline credential status is invalid.")
+        live_plan = await run_in_threadpool(_live_plan, user_id, project_id, assessment_payload.get("live"), background)
         from telemetry.registry import default_registry
         registry = default_registry()
         from code_quality.index_readiness import assessment_index_readiness
@@ -1607,10 +1704,13 @@ async def assess(project_id: str, revision_id: str, request: Request, background
                            outline_token, outline_credential_error, sonarqube_token)
         if background:
             return await run_in_threadpool(_start_background_assessment, project_id, revision_id, user_id,
-                                           *assessment_args)
+                                           *assessment_args, live_plan=live_plan)
         return await run_in_threadpool(_assess_locked, *assessment_args)
     except HTTPException:
         raise
+    except LiveBusy as exc:
+        from fastapi.responses import JSONResponse
+        return JSONResponse(status_code=409, content={"detail": str(exc), "active_run_id": exc.active_run_id})
     except AssessmentError as exc:
         raise HTTPException(422, str(exc)) from exc
     except ValueError as exc:

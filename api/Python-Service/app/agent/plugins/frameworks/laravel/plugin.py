@@ -121,6 +121,7 @@ class LaravelFrameworkPlugin(FrameworkPlugin):
         Capability.CODE_ROLES,
         Capability.MODULE_BOUNDARIES,
         Capability.PROBE_HINTS,
+        Capability.EXPOSURE_PROBES,
         Capability.CHARACTERIZATION_TESTS,
         Capability.DOC_SOURCES,
         Capability.RUNTIME_INSPECTION,
@@ -418,6 +419,11 @@ class LaravelFrameworkPlugin(FrameworkPlugin):
             from agent.plugins.frameworks.laravel.test_templates import provide_test_templates
 
             return provide_test_templates(context)
+        if capability == Capability.EXPOSURE_PROBES:  # knowledge.yml, no PHP facts
+            from agent.core.records import exposure_probe_records
+            from agent.plugins.frameworks.laravel.knowledge import lists
+
+            return exposure_probe_records("laravel", lists(context).entries("exposure_probes"))
         if capability == Capability.PROBE_HINTS:  # file layout, no PHP facts
             from agent.plugins.frameworks.laravel.probe_hints import provide_probe_hints
 

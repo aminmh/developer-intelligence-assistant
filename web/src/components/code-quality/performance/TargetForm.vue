@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Plus, Save, Trash2, X } from 'lucide-vue-next';
-import { LOGIN_PRESETS, isLocalOrigin, peakUsers, runSeconds, type Target } from './performance';
+import ToggleCard from '../../ToggleCard.vue';
+import { LOGIN_PRESETS, isLocalOrigin, ownershipRecorded, peakUsers, runSeconds, type Budgets, type RevisionCheck, type Target } from './performance';
 
 // Target settings: where to send load, how to authenticate, and the workload model.
 const target = defineModel<Target>({ required: true });
@@ -19,11 +20,33 @@ const applyPreset = (id: string) => {
   if (preset) target.value.login = { ...target.value.login, ...preset.login } as Target['login'];
 };
 const addStage = () => { (target.value.stages ||= []).push({ duration_seconds: 10, target: peakUsers(target.value) || 1 }); };
-const setBudget = (key: 'p95_ms' | 'error_rate', value: string) => {
+const setBudget = (key: keyof Budgets, value: string) => {
   const next = { ...target.value.thresholds };
   if (value === '') delete next[key]; else next[key] = key === 'error_rate' ? Number(value) / 100 : Number(value);
   target.value.thresholds = next;
 };
+// Live checks in assessments. The ownership statement is recorded by the API with the user and time, for this origin only.
+const recorded = computed(() => ownershipRecorded(target.value));
+const owned = computed({
+  get: () => target.value.ownership_statement ?? recorded.value,
+  set: (value: boolean) => { target.value.ownership_statement = value; },
+});
+const recordedAt = computed(() => target.value.ownership?.recorded_at ? new Date(target.value.ownership.recorded_at).toLocaleString() : '');
+// One entry per line; empty lines are dropped when the target is saved.
+const lines = (key: 'browser_pages' | 'browser_hosts') => computed({
+  get: () => (target.value[key] || []).join('\n'),
+  set: (value: string) => { target.value[key] = value.split('\n'); },
+});
+// Clauses 6a-6f: how the assessment checks the target is ready and runs the assessed commit.
+const revisionKind = computed({
+  get: () => target.value.revision_check?.kind ?? 'none',
+  set: (kind: 'none' | RevisionCheck['kind']) => {
+    target.value.revision_check = kind === 'none' ? null
+      : kind === 'header' ? { kind: 'header', header: 'X-Revision' } : { kind: 'path', path: '/version', field: 'commit' };
+  },
+});
+const pagesText = lines('browser_pages');
+const hostsText = lines('browser_hosts');
 </script>
 
 <template>
@@ -107,6 +130,51 @@ const setBudget = (key: 'p95_ms' | 'error_rate', value: string) => {
         <label class="text-xs text-slate-400">Error budget (%)<input :value="target.thresholds.error_rate != null ? target.thresholds.error_rate * 100 : ''" type="number" min="0" max="100" step="0.1" :class="field" placeholder="none" @input="setBudget('error_rate', ($event.target as HTMLInputElement).value)" /></label>
       </div>
       <p class="text-xs text-slate-500">Up to {{ totalUsers }} virtual users in total for {{ runSeconds(target) }}s{{ target.warmup_seconds ? ` after a ${target.warmup_seconds}s warm-up` : '' }}. The limit is 100 users across all routes.</p>
+    </fieldset>
+
+    <fieldset class="space-y-3 rounded-lg border border-slate-800 p-3">
+      <legend class="px-1 text-sm font-medium text-slate-300">Live checks in assessments</legend>
+      <p class="text-xs leading-relaxed text-slate-500">An assessment can send requests to this target and record what it answers. Level 1 sends only GET, HEAD and OPTIONS requests; level 2 also sends writes and attack payloads, and only to a target marked disposable.</p>
+      <div class="grid gap-2 sm:grid-cols-2">
+        <ToggleCard v-model="owned" label="I own this target or may test it"
+          :description="`${recorded && owned ? `Recorded ${recordedAt}. ` : ''}Recorded with your name and the time when you save; it lapses when the origin changes. Assessments send nothing to the target without it.`" />
+        <ToggleCard v-model="target.disposable" label="Disposable"
+          description="Its data may be changed and I can reset it. Needed for level 2; never mark a shared or production system disposable." />
+      </div>
+      <label v-if="target.disposable" class="block text-xs text-slate-400">Reset path (optional, called with POST before level 2 writes)
+        <input :value="target.reset_path ?? ''" :class="field" placeholder="/testing/reset" @input="target.reset_path = ($event.target as HTMLInputElement).value || null" />
+      </label>
+      <label class="block text-xs text-slate-400">Health path (optional; must answer 2xx before live checks start)
+        <input :value="target.health_path ?? ''" :class="field" placeholder="/healthz" @input="target.health_path = ($event.target as HTMLInputElement).value || null" />
+      </label>
+      <fieldset>
+        <legend class="text-xs text-slate-400">How the target reports the commit it runs</legend>
+        <div class="mt-1 grid gap-2 sm:grid-cols-3">
+          <label v-for="kind in ([['none', 'It does not'], ['path', 'JSON from a path'], ['header', 'Response header']] as const)" :key="kind[0]" class="flex min-h-9 items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 text-sm text-slate-300"><input v-model="revisionKind" type="radio" :value="kind[0]" />{{ kind[1] }}</label>
+        </div>
+        <div v-if="target.revision_check?.kind === 'path'" class="mt-2 grid gap-3 sm:grid-cols-2">
+          <label class="text-xs text-slate-400">Path<input v-model="target.revision_check.path" :class="field" placeholder="/version" /></label>
+          <label class="text-xs text-slate-400">JSON field<input v-model="target.revision_check.field" :class="field" placeholder="commit" /></label>
+        </div>
+        <label v-else-if="target.revision_check?.kind === 'header'" class="mt-2 block text-xs text-slate-400">Header (read from the health path, or <code>/</code>)
+          <input v-model="target.revision_check.header" :class="field" placeholder="X-Revision" />
+        </label>
+        <p class="mt-1 text-xs text-slate-500">When the target reports a commit, live checks run only if it is the assessed revision's commit. Without it, the report says the running build was not checked.</p>
+      </fieldset>
+      <div class="grid gap-3 sm:grid-cols-2">
+        <label class="text-xs text-slate-400">Pages for browser audits (one per line, audited first)
+          <textarea v-model="pagesText" rows="3" :class="field" class="py-1.5" placeholder="/&#10;/menu"></textarea>
+        </label>
+        <label class="text-xs text-slate-400">Other hosts pages may load (one per line)
+          <textarea v-model="hostsText" rows="3" :class="field" class="py-1.5" placeholder="cdn.example.com&#10;fonts.example.com:443"></textarea>
+        </label>
+      </div>
+      <p class="text-xs text-slate-500">Without listed pages, browser audits use the front-end routes of the indexed revision, most viewed first. Requests to hosts not listed here are blocked and counted.</p>
+      <div class="grid items-end gap-3 sm:grid-cols-3">
+        <label class="text-xs text-slate-400">LCP budget (ms)<input :value="target.thresholds.lcp_ms ?? ''" type="number" min="1" :class="field" placeholder="2500" @input="setBudget('lcp_ms', ($event.target as HTMLInputElement).value)" /></label>
+        <label class="text-xs text-slate-400">TBT budget (ms)<input :value="target.thresholds.tbt_ms ?? ''" type="number" min="0" :class="field" placeholder="200" @input="setBudget('tbt_ms', ($event.target as HTMLInputElement).value)" /></label>
+        <label class="text-xs text-slate-400">CLS budget<input :value="target.thresholds.cls ?? ''" type="number" min="0" max="10" step="0.01" :class="field" placeholder="0.1" @input="setBudget('cls', ($event.target as HTMLInputElement).value)" /></label>
+      </div>
     </fieldset>
 
     <div class="flex flex-wrap items-center gap-2">

@@ -125,3 +125,26 @@ lists:
         - [validat, validation.rst]
         - [fixture, testing.rst]
         - [controller, controller.rst]
+  # Live checks (live-target-evidence spec clause 16): safe GET probes that confirm the profiler reachable
+  # from outside. They follow Symfony's own guidance and name the config_risks rules they confirm.
+  exposure_probes:
+    - value: profiler-index
+      method: GET
+      path: /_profiler
+      statuses: [301, 302, 303, 307, 308]
+      location_contains: /_profiler/
+      risk_rules: [symfony-profiler-outside-dev]
+      rule: live-debug-tool-exposed
+      severity: error
+      message: "The Symfony profiler answers on this target; it shows requests, configuration and environment values. Never enable it in production."
+      source: https://symfony.com/doc/current/profiler.html
+    - value: profiler-search
+      method: GET
+      path: /_profiler/empty/search/results?limit=10
+      statuses: [200]
+      body_contains: [Symfony Profiler]
+      risk_rules: [symfony-profiler-outside-dev]
+      rule: live-debug-tool-exposed
+      severity: error
+      message: "The Symfony profiler's search page answers on this target; it lists recent requests with their data. Never enable it in production."
+      source: https://symfony.com/doc/current/profiler.html

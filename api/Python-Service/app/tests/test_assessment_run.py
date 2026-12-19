@@ -26,7 +26,7 @@ def _wait_until_finished(store, run_id):
 
 
 def test_a_background_assessment_records_its_report_on_the_run(store, monkeypatch):
-    monkeypatch.setattr(quality_http, "_assess_locked", lambda *args: {"report_id": "rep_1"})
+    monkeypatch.setattr(quality_http, "_assess_locked", lambda *args, **kwargs: {"report_id": "rep_1"})
 
     started = quality_http._start_background_assessment("shop", "rev_" + "a" * 32, "user-1", "args")
 
@@ -35,7 +35,7 @@ def test_a_background_assessment_records_its_report_on_the_run(store, monkeypatc
 
 
 def test_a_failed_background_assessment_keeps_the_user_facing_reason(store, monkeypatch):
-    def fail(*_args):
+    def fail(*_args, **_kwargs):
         raise quality_http.AssessmentError("The selected revision is no longer available for assessment.")
 
     monkeypatch.setattr(quality_http, "_assess_locked", fail)
@@ -48,7 +48,7 @@ def test_a_failed_background_assessment_keeps_the_user_facing_reason(store, monk
 
 def test_a_second_assessment_of_the_same_revision_is_refused_while_one_runs(store, monkeypatch):
     release = threading.Event()
-    monkeypatch.setattr(quality_http, "_assess_locked", lambda *args: release.wait(5) and {"report_id": "r"})
+    monkeypatch.setattr(quality_http, "_assess_locked", lambda *args, **kwargs: release.wait(5) and {"report_id": "r"})
     revision = "rev_" + "b" * 32
 
     first = quality_http._start_background_assessment("shop", revision, "user-1", "args")

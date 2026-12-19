@@ -29,6 +29,9 @@ class Capability(str, Enum):
     TEMPLATES = "templates"
     TEST_CONVENTIONS = "test_conventions"
     CONFIG_RISKS = "config_risks"
+    # Live checks (@.archcore/code-quality/live-target-evidence.spec.md clause 16): safe HTTP probes that
+    # confirm a configuration risk in the developer's running app.
+    EXPOSURE_PROBES = "exposure_probes"
     TAINT_MODEL = "taint_model"
     # Regression check (@.archcore/regression/regression-evidence-comes-from-framework-capabilities.adr.md).
     RUN_HINTS = "run_hints"

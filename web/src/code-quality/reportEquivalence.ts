@@ -57,3 +57,40 @@ export function producerDifferences(left: ProducerRow[] | undefined, right: Prod
   }
   return out;
 }
+
+// Live provenance in report comparison (@.archcore/code-quality/live-target-evidence.spec.md clause 43).
+// Scores with live evidence describe the revision as run on one target, so a different target, level, revision verification state,
+// auth mode, workload, budgets, live tool versions, audited pages or Lighthouse settings make deltas
+// non-equivalent, as does live evidence in only one of the two reports. The request log, timing and
+// run id describe one run and are never compared.
+export type RevisionState = 'verified' | 'mismatch' | 'not_declared' | 'not_reported';
+export type LiveProvenance = {
+  revision?: { state?: RevisionState | null; running?: string | null; assessed?: string | null } | null;
+  health_path?: string | null;
+  outcome?: string; target_id?: string; target_name?: string; origin?: string; level?: number; auth_mode?: string;
+  workload?: unknown; budgets?: unknown; tool_versions?: unknown; audited_pages?: unknown;
+  lighthouse?: { form_factor?: string; throttling?: unknown; runs?: number } | null;
+};
+
+const LIVE_COMPARED: Array<[string, string, (live: LiveProvenance) => unknown]> = [
+  ['outcome', 'live outcome', (live) => live.outcome ?? null],
+  ['target', 'target', (live) => [live.target_id ?? null, live.origin ?? null]],
+  ['level', 'level', (live) => live.level ?? null],
+  ['revision', 'revision verification', (live) => live.revision?.state ?? null],
+  ['auth_mode', 'auth mode', (live) => live.auth_mode ?? null],
+  ['workload', 'benchmark workload', (live) => live.workload ?? null],
+  ['budgets', 'budgets', (live) => live.budgets ?? null],
+  ['tool_versions', 'live tool versions', (live) => live.tool_versions ?? null],
+  ['audited_pages', 'audited pages', (live) => live.audited_pages ?? null],
+  ['lighthouse', 'Lighthouse form factor or throttling',
+    (live) => live.lighthouse ? [live.lighthouse.form_factor ?? null, live.lighthouse.throttling ?? null, live.lighthouse.runs ?? null] : null],
+];
+
+/** Why two reports' live evidence is non-equivalent; empty when both are static only or their live settings match. */
+export function liveDifferences(left: LiveProvenance | null | undefined, right: LiveProvenance | null | undefined): string[] {
+  if (!left && !right) return [];
+  if (!left || !right) return ['Only one of the reports has live evidence.'];
+  return LIVE_COMPARED
+    .filter(([, , read]) => JSON.stringify(read(left)) !== JSON.stringify(read(right)))
+    .map(([, label]) => `The ${label} differs.`);
+}

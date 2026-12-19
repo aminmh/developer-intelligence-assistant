@@ -1,0 +1,9 @@
+# Egress proxy for the scanner container (live-target-evidence spec clauses 25, 31g). Standard library only.
+# Pinned by digest: set LIVE_EGRESS_PYTHON_DIGEST=sha256:... in api/.env, looked up with
+#   docker buildx imagetools inspect python:3.12-alpine --format '{{json .Manifest.Digest}}'
+ARG PYTHON_DIGEST
+FROM python:3.12-alpine@${PYTHON_DIGEST}
+COPY egress_proxy.py /opt/egress/egress_proxy.py
+USER 10001:10001
+EXPOSE 3128 8091
+CMD ["python", "/opt/egress/egress_proxy.py"]

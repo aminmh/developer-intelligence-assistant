@@ -47,6 +47,11 @@ services:
       TELEMETRY_RUNTIME_CONTROL_DIR: /var/lib/devassistant/collector-control
       TELEMETRY_COLLECTOR_BASE_CONFIG: /etc/devassistant/collector-runtime.base.yaml
       TELEMETRY_OTLP_ENDPOINT: ${TELEMETRY_OTLP_ENDPOINT:-http://host.docker.internal:24318}
+      # Live checks at level 2 and browser audits use the optional scanner profile; without it they are
+      # reported unavailable. The token opens the egress proxy for one job; the scanner never has it.
+      LIVE_SCANNER_URL: http://live-scanner:8090
+      LIVE_EGRESS_CONTROL_URL: http://live-egress:8091
+      LIVE_EGRESS_CONTROL_TOKEN: ${LIVE_EGRESS_CONTROL_TOKEN:-}
       TELEMETRY_CI_PROJECT_TOKENS: ${TELEMETRY_CI_PROJECT_TOKENS:-}
       TELEMETRY_HOST_SCOPES: ${TELEMETRY_HOST_SCOPES:-}
       # MinIO/S3 storage (rag uploads) — formerly owned by php-ast.
@@ -75,6 +80,7 @@ services:
       - default
       - devassistant_net
       - telemetry_runtime
+      - live_scanner
 
   # The only ingress intended for per-host deployment reports. Host agents
   # join telemetry_ingress; the published port is loopback-only for local use.
@@ -322,6 +328,52 @@ services:
         condition: service_started
     networks: [telemetry_runtime]
 
+  # Live target evidence, level 2 and browser audits (live-target-evidence spec clauses 23-25, 31a-31k).
+  # Optional: `docker compose --profile scanner up -d`. The scanner's only network is internal; the egress
+  # proxy is the one service on both that network and one with an exit, and it allows only the address
+  # python-api opened for the running job. Images are pinned by digest through the build arguments.
+  live-egress:
+    build:
+      context: ./scanner
+      dockerfile: Dockerfile.egress
+      args:
+        PYTHON_DIGEST: ${LIVE_EGRESS_PYTHON_DIGEST:-}
+    image: devassistant/live-egress:1
+    profiles: [scanner]
+    environment:
+      LIVE_EGRESS_CONTROL_TOKEN: ${LIVE_EGRESS_CONTROL_TOKEN:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    mem_limit: 128m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    networks: [live_scanner, live_egress]
+
+  live-scanner:
+    build:
+      context: ./scanner
+      args:
+        ZAP_DIGEST: ${LIVE_SCANNER_ZAP_DIGEST:-}
+    image: devassistant/live-scanner:1
+    profiles: [scanner]
+    environment:
+      LIVE_EGRESS_HOST: live-egress
+    tmpfs:
+      - /work:size=512m,uid=1000,gid=1000
+      - /tmp:size=256m
+    mem_limit: 3g
+    shm_size: 512m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    depends_on:
+      live-egress:
+        condition: service_started
+    networks: [live_scanner]
+
 volumes:
   minio-data:
   qdrant-data:
@@ -342,3 +394,6 @@ networks:
   telemetry_ingress:
     name: devassistant_telemetry_ingress
     internal: true
+  live_scanner:
+    internal: true
+  live_egress: {}

@@ -1370,12 +1370,43 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'The assessment status could not be read. Check API availability and retry.' }); }
   });
 
+  // Only the user who started an assessment may cancel it; the API checks that and stops its live checks.
+  app.post('/api/code-quality/projects/:projectId/revisions/:revisionId/assessment-run/:runId/cancel', async (req, res) => {
+    try {
+      const user = allowed(res, req.params.projectId); if (!user) return;
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/revisions/${encodeURIComponent(req.params.revisionId)}/assessment-run/${encodeURIComponent(req.params.runId)}/cancel`;
+      return await reply(res, await forward(path, user, { method: 'POST' }), 'The assessment could not be cancelled.');
+    } catch { return res.status(502).json({ detail: 'The assessment could not be cancelled. Check API availability and retry.' }); }
+  });
+
   app.post('/api/code-quality/projects/:projectId/revisions/:revisionId/assess', async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId);
       if (!user) return;
       // `?background=true` starts the assessment as a run and answers at once; the page then follows the run.
       const background = req.query?.background === 'true' ? '?background=true' : '';
+      // Optional live checks against a saved target (live-target-evidence spec clauses 1-6): only a project
+      // operator or administrator may send them, and a Bearer token comes from the OS credential store.
+      let live: Record<string, unknown> | undefined;
+      if (req.body?.live !== undefined && req.body?.live !== null) {
+        if (typeof req.body.live !== 'object') return res.status(422).json({ detail: 'Live-check settings are invalid.' });
+        if (dependencies.canOperateProject && !dependencies.canOperateProject(user, req.params.projectId)) {
+          return res.status(403).json({ detail: 'Operator access is required to run live checks against a target.' });
+        }
+        const targetId = String(req.body.live.target_id || '');
+        const owned = await ownedTarget(req.params.projectId, targetId, user);
+        if (!owned.upstream.ok) return res.status(owned.upstream.status).json(owned.data);
+        live = { target_id: targetId, level: req.body.live.level };
+        if (owned.target.auth_mode === 'bearer') {
+          const credential = await callCredentialHelper(targetId, 'code-quality-benchmark-use', 'POST', {});
+          if (!credential.response.ok || typeof credential.data.token !== 'string') {
+            return res.status(credential.response.status === 200 ? 503 : credential.response.status).json(credential.data);
+          }
+          live.bearer_token = credential.data.token;
+        } else if (owned.target.auth_mode === 'http_login') {
+          live.login_credentials = req.body.live.login_credentials;
+        }
+      }
       const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/revisions/${encodeURIComponent(req.params.revisionId)}/assess${background}`;
       const projectPath = '/code-quality/projects/' + encodeURIComponent(req.params.projectId) + '/outline';
       const configResponse = await forward(projectPath, user);
@@ -1409,6 +1440,7 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
           ...(outlineToken ? { outline_token: outlineToken } : {}),
           ...(outlineCredentialError ? { outline_credential_error: outlineCredentialError } : {}),
           ...(sonarqubeToken ? { sonarqube_token: sonarqubeToken } : {}),
+          ...(live ? { live } : {}),
         }),
       }), 'Assessment could not be completed. Retry the request.');
     } catch {
