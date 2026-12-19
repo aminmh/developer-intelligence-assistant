@@ -426,10 +426,13 @@ def _runtime_routes(query: Any, revision: RevisionRef, ids_by_depth: dict[int, l
 
 
 def _action_fqn(action: str) -> str | None:
-    """Laravel ``Class@method``, Symfony ``Class::method``, or an invokable controller class."""
+    """Laravel ``Class@method``, Symfony ``Class::method``, an invokable controller class, or a plain
+    function (``function:app\\views\\detail``, from route readers of languages with free-function handlers)."""
     value = (action or "").strip().lstrip("\\")
     if not value or value == "Closure" or value.startswith(("view:", "redirect:")):
         return None
+    if value.startswith("function:"):
+        return value.removeprefix("function:") or None
     value = value.replace("@", "::")
     return value if "::" in value else value + "::__invoke"
 

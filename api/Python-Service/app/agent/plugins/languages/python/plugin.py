@@ -45,13 +45,26 @@ _TOOLCHAIN = (("build_tool", "pip", ("requirements.txt",)), ("build_tool", "poet
 
 class PythonLanguagePlugin(SourceLanguagePlugin):
     capabilities = (Capability.LANGUAGE_FACTS, Capability.CODE_METRICS, Capability.DESIGN_VOCABULARY,
-                    Capability.TOOLCHAIN)
+                    Capability.TOOLCHAIN, Capability.TEST_CONVENTIONS, Capability.INSTALLED_PACKAGES)
 
     def __init__(self) -> None:
         super().__init__("python", PYTHON_EXTENSIONS, [python_ast_spec()])
 
     def provide(self, capability: Capability, context: "RevisionContext") -> list:
         from agent.core.records import DesignVocabularyRecord, MetricProfileRecord, ToolchainRecord
+        from agent.interfaces.capabilities import CapabilityUnavailable
+
+        if capability == Capability.INSTALLED_PACKAGES:  # lockfiles, read as data
+            from agent.plugins.languages.python.packages import provide_installed_packages
+
+            return provide_installed_packages(context)
+        if capability == Capability.TEST_CONVENTIONS:
+            from agent.plugins.languages.python.testing import provide_tests
+
+            facts = context.facts("python")
+            if facts is None:
+                raise CapabilityUnavailable("No Python file of this revision could be parsed, so tests cannot be listed.")
+            return provide_tests(context, facts)
 
         if capability == Capability.CODE_METRICS:
             return [MetricProfileRecord(

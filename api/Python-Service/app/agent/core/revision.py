@@ -17,6 +17,10 @@ from agent.core.types import Project
 MAX_TEXT_BYTES = 2 * 1024 * 1024
 _SKIP_DIRS = {"vendor", "node_modules", ".git", "var", "storage", "__MACOSX"}
 _SECRET_NAMES = {"auth.json", ".git-credentials", "id_rsa", "id_ecdsa", "id_ed25519"}
+_MANIFESTS = {"composer.json", "package.json", "pyproject.toml", "go.mod"}
+# Python projects without pyproject.toml often have only these. They count only when no manifest above
+# exists, so a PHP or JavaScript project with a tooling requirements.txt keeps its root.
+_PYTHON_MARKERS = {"requirements.txt", "setup.py", "Pipfile", "manage.py"}
 
 
 def is_secret_path(relative: str) -> bool:
@@ -30,16 +34,20 @@ def application_root(root: str | Path) -> Path:
     """The shallowest directory holding a dependency manifest (archives often wrap the project in one folder)."""
     base = Path(root)
     best: tuple[int, Path] | None = None
+    fallback: tuple[int, Path] | None = None
     for directory, dirnames, filenames in os.walk(base):
         dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS)
         depth = len(Path(directory).relative_to(base).parts)
         if depth > 3:
             dirnames[:] = []
             continue
-        if {"composer.json", "package.json", "pyproject.toml", "go.mod"} & set(filenames):
+        if _MANIFESTS & set(filenames):
             if best is None or depth < best[0]:
                 best = (depth, Path(directory))
-    return best[1] if best else base
+        elif _PYTHON_MARKERS & set(filenames) and (fallback is None or depth < fallback[0]):
+            fallback = (depth, Path(directory))
+    chosen = best or fallback
+    return chosen[1] if chosen else base
 
 
 @dataclass
@@ -116,6 +124,10 @@ def _default_loader(context: RevisionContext) -> Callable[[str], Any]:
             from infra.ts_facts import facts_for_workspace as ts_facts_for_workspace
 
             return ts_facts_for_workspace(context.root, context.archive_sha256)
+        if language == "python":  # Python's own ast parser, in process; nothing is imported or run
+            from agent.core.python_facts import build_facts
+
+            return build_facts(context)
         if language != "php":
             return None
         from agent.core.facts import facts_for_workspace
