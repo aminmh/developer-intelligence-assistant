@@ -35,29 +35,30 @@ Baseline (2026-12-19):
    - files: `resources/browser.js`, `tests/browser.test.mjs`
    - covers: browser-profiling-evidence#1-3, #F2
    - done when: `node --test tests/browser.test.mjs` passes
-   - proof: `node --test tests/browser.test.mjs` (5 passed), local branch `feature/browser-profiling-evidence`, not committed
+   - proof: `node --test tests/browser.test.mjs` (6 passed; the phase rule was corrected after T12 found pointerdown supplying the phases) in developer-assistant-otel-core @ 2b45945
 
 2. [x] T2 Developer measures under a prefix
    - files: `resources/browser.js`, `tests/browser.test.mjs`
    - covers: browser-profiling-evidence#4-7, #13
    - done when: `node --test tests/browser.test.mjs` passes
-   - proof: as T1
+   - proof: `node --test tests/browser.test.mjs` in developer-assistant-otel-core @ d581a2d
 
 3. [x] T3 Third-party resources, script split, device class and connection
    - files: `resources/browser.js`, `tests/browser.test.mjs`
    - covers: browser-profiling-evidence#8-12
    - done when: `node --test tests/browser.test.mjs` passes, including the check that no host name leaves the page
-   - proof: as T1
+   - proof: `node --test tests/browser.test.mjs` in developer-assistant-otel-core @ d581a2d
 
 4. [x] T4 Relay validates and exports the new fields and `browser.measure`
    - files: `src/BrowserTelemetry.php`, `tests/browser-telemetry-test.php`
    - covers: browser-profiling-evidence#14-17, #F3
    - done when: `php tests/browser-telemetry-test.php` prints `14 checks passed`
-   - proof: `php tests/browser-telemetry-test.php` (14 checks passed), PHP 8.3, not committed
+   - proof: `php tests/browser-telemetry-test.php` (14 checks passed, PHP 8.6) in developer-assistant-otel-core @ d581a2d
 
 5. [x] T5 Document the attributes and measures
    - files: `docs/attribute-schema.md`, `docs/installation.md`
    - covers: browser-profiling-evidence#4-5, #12
+   - proof: docs reviewed with the code in developer-assistant-otel-core @ d581a2d
 
 ### Phase 2: Collector and reading (this repository)
 
@@ -65,20 +66,20 @@ Baseline (2026-12-19):
    - files: @api/telemetry-dev/collector-runtime.yaml, @api/Python-Service/app/tests/test_browser_screens.py
    - covers: browser-profiling-evidence#18-20
    - done when: `python -m pytest tests/test_browser_screens.py -k collector` passes (skips inside the API container, where the collector file is not mounted)
-   - proof: local `pytest tests/test_browser_screens.py` (8 passed), Python 3.13, not committed
+   - proof: `pytest tests/test_browser_screens.py` (16 passed locally; the collector check skips in the API image) @ ff51370
 
 7. [x] T7 Poor views, device split, revisions list; detail with phases, measures and attribution
    - files: @api/Python-Service/app/telemetry/browser.py, @api/Python-Service/app/tests/test_browser_screens.py
    - covers: browser-profiling-evidence#21-27, #F1
    - done when: `docker compose run --rm --no-deps -v $PWD/Python-Service/app:/app python-api python -m pytest tests/test_browser_screens.py` passes
-   - proof: local `pytest tests/test_browser_screens.py` (8 passed); the Docker run is not done
+   - proof: `pytest tests/test_browser_screens.py` in the `api-python-api` image (15 passed, 1 skipped) @ ff51370
 
 8. [x] T8 Revision comparison endpoint
    - files: @api/Python-Service/app/telemetry/browser.py, @api/Python-Service/app/telemetry/http.py, @api/Python-Service/app/tests/test_browser_screens.py
    - covers: browser-profiling-evidence#28-33, #F1
    - detail: `GET /telemetry/runtime/projects/{project_id}/screen-comparison?base=&head=`; percentiles with ClickHouse `quantileExact`, verdicts in Python.
    - done when: as T7
-   - proof: as T7
+   - proof: `pytest tests/test_browser_screens.py` in the `api-python-api` image @ ff51370
 
 ### Phase 3: Web
 
@@ -86,25 +87,28 @@ Baseline (2026-12-19):
    - files: @web/src/server/frontendRoutes.ts, @web/tests/uiMap.test.ts
    - covers: browser-profiling-evidence#28
    - done when: `cd web && npx tsx --test tests/uiMap.test.ts` passes
-   - proof: `npx tsx --test tests/uiMap.test.ts` (6 passed), `npm run lint` clean, not committed
+   - proof: `npx tsx --test tests/uiMap.test.ts` (6 passed), `npm run lint` clean @ ff51370
 
 10. [x] T10 Live tab: poor share, where the time went, before/after comparison
     - files: @web/src/utils/uiMap.ts, @web/src/components/UiMapView.vue, @web/tests/uiMap.test.ts
     - covers: browser-profiling-evidence#34-37
     - done when: helper tests pass and the component compiles
-    - proof: helper tests as T9; the component compiles with `@vue/compiler-sfc`. A full `vite build` ran out of memory in the planning workspace and was not completed.
+    - proof: `npx tsx --test tests/*.test.ts tests/**/*.test.ts` (384 passed) and `npm run build` @ ff51370
 
 11. [x] T11 README
     - files: @README.md
     - covers: @.archcore/keep-github-repository-page-current.rule.md
+    - proof: README section reviewed with the code @ ff51370
 
 ### Phase 4: Verification in the running app
 
 12. [ ] T12 Run end to end against pizza-builder
     - detail: publish the core package change, update the Laravel app's dependency, rebuild the runtime collector image, open screens in Chrome and Firefox, add one `performance.measure('app:…')`, and check the Live tab: phases, measures, third-party counts, "Chromium only" note in Firefox, and a comparison between two front-end revisions.
     - done when: each spec clause 34–37 is seen in the app in both browsers, and the stored spans carry no URL or host name (`SELECT SpanAttributes FROM otel_spans_full WHERE SpanName LIKE 'browser.%'`).
+    - progress (2026-12-19, Chromium only): snippet injected by hand into pizza-builder with the change applied to the local `indexr-otel-library` checkout (reverted afterwards); clauses 34, 35 and 37 seen in the Live tab; one pointer span per tap; `app:` measure kept and an unprefixed one dropped; 12 stored spans hold only the listed attributes. It found the phase bug fixed in developer-assistant-otel-core 2b45945. Still to do: the Firefox pass (interaction phases, measures, third-party counts, and clause 36's Chromium-only note).
 
 13. [ ] T13 `npm run build` and the full API test suite in their usual environments.
+    - progress (2026-12-19): `npm run build` passes @ ff51370. The full API suite in the `api-python-api` image fails the same 25 tests with the same 8 collection errors on this branch and on release.1.7.0 (services the image runs without); this branch adds 4 passing tests and 1 skip.
 
 ## Acceptance Criteria
 

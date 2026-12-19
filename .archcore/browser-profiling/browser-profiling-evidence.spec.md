@@ -25,8 +25,8 @@ Not covered: sampling profiles (flame graphs) of the page, third-party host name
 
 ### Snippet
 
-1. WHEN an interaction of 200 ms or more is observed, the snippet MUST send one `interaction` span per `interactionId`, using the longest event of that interaction.
-2. WHEN the event entry has processing times, the interaction span MUST carry `input_delay_ms`, `processing_ms` and `presentation_ms`, each rounded and at least 0.
+1. WHEN an interaction of 200 ms or more is observed, the snippet MUST send one `interaction` span per `interactionId`, whose duration is that of the interaction's longest event.
+2. WHEN the interaction's events have processing times, the interaction span MUST carry `input_delay_ms`, `processing_ms` and `presentation_ms`, each rounded and at least 0, taken across all of its events: from the earliest event start to the first handler, from the first handler to the end of the last one, and from there to the paint. (pointerdown, pointerup and click of one tap end at the same paint, so the longest event alone can be one that ran no handler.)
 3. WHEN the event is a pointer, mouse, touch or click event, the span MUST carry `interaction_type` `pointer`; for a key event, `keyboard`; otherwise no type.
 4. WHEN a User Timing measure starts with the configured prefix and matches `^[A-Za-z0-9_.:-]{1,64}$`, the snippet MUST send it as a `measure` child span of the current view, with `measure_name`.
 5. WHEN the prefix is not configured, the snippet MUST use `app:`; WHEN it is configured as an empty or invalid string, the snippet MUST send no measures.
