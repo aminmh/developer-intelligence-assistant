@@ -50,23 +50,28 @@ Decisions: @.archcore/agent-test-checks/weakened-tests-are-found-by-comparing-te
 
 ### Phase 2: the weakened-test check
 
-5. [ ] T5 Matching and the ten single-side signals; `test_changes` in the regression report through `static_evidence`
+5. [x] T5 Matching and the ten single-side signals; `test_changes` in the regression report through `static_evidence`
 
    - files: @api/Python-Service/app/testguard/compare.py @api/Python-Service/app/testguard/service.py @api/Python-Service/app/regression/service.py @api/Python-Service/app/regression/model.py
    - covers: spec#4-16, F1
    - done when: `... pytest tests/test_testguard.py` passes with a base and candidate fixture per signal and runner
+   - proof: `pytest tests/test_testguard.py` @ 7170326
 
-6. [ ] T6 Release gate check `tests`, category `test_integrity`, effects and acceptance keys; refuse token acceptances
+6. [x] T6 Release gate check `tests`, category `test_integrity`, effects and acceptance keys; refuse token acceptances
 
    - files: @api/Python-Service/app/release/gate.py @web/src/server/ideRoutes.ts
    - covers: spec#17-21
    - done when: `... pytest tests/test_release_gate.py -k test_integrity` passes
+   - note: token acceptances were already refused: `access(..., operate=true)` in @web/src/server/releaseGateRoutes.ts answers 403 to every `ide_` bearer, which covers personal, teammate and CI tokens; `ideRoutes.ts` needed no change. Policy version is 5.
+   - proof: `pytest tests/test_release_gate.py -k test_integrity` @ da2edbb
 
-7. [ ] T7 "Test changes" panel in the regression check view and `test_integrity` rows in the release gate panel; route `GET /projects/{p}/regression-checks/{c}/test-changes` and its proxy
+7. [x] T7 "Test changes" panel in the regression check view and `test_integrity` rows in the release gate panel; route `GET /projects/{p}/regression-checks/{c}/test-changes` and its proxy
 
    - files: @api/Python-Service/app/testguard/http.py @web/src/server/regressionRoutes.ts @web/src/components/regression/TestChanges.vue
    - covers: spec#16
    - done when: `npx tsx --test tests/regressionRoutes.test.ts` passes and the panel shows a fixture check
+   - note: the release gate panel lists checks and categories by name, so the `tests` check and `test integrity` rows needed no change there.
+   - proof: `npx tsx --test tests/regressionRoutes.test.ts`, and the panel rendered with a fixture in Chromium (done and running states, no console errors) @ a38ba7e
 
 ### Phase 3: tools
 
