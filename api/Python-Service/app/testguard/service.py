@@ -129,4 +129,20 @@ def apply(report: dict[str, Any], base: Any, candidate: Any, *, tests: list[Any]
     link_behavior(report)
 
 
-__all__ = ["apply", "change_from_report", "check_contexts", "check_revisions"]
+__all__ = ["apply", "change_from_report", "check_contexts", "check_revisions", "section_for_check"]
+
+
+def section_for_check(store: Any, project_id: str, check_id: str) -> dict[str, Any]:
+    """The ``test_changes`` of one check, or its state while it runs (Failure clause 3)."""
+    check = store.get(project_id, check_id)
+    head = {"project_id": project_id, "check_id": check_id, "base_revision_id": check.get("base_revision_id"),
+            "candidate_revision_id": check.get("candidate_revision_id"), "check_state": check.get("state")}
+    if check.get("state") != "done":
+        reason = check.get("error") if check.get("state") == "failed" else "The regression check has not finished."
+        return {**head, "state": check.get("state"), "reason": reason or "The regression check failed.",
+                "findings": [], "gaps": [], "counts": {}}
+    section = (check.get("report") or {}).get("test_changes")
+    if not section:
+        return {**head, "state": "skipped", "reason": "This check ran before the weakened-test check existed; run it again.",
+                "findings": [], "gaps": [], "counts": {}}
+    return {**head, **section}

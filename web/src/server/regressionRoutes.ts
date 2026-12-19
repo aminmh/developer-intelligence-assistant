@@ -308,4 +308,10 @@ export function registerRegressionRoutes(app: Express, deps: RegressionDependenc
     const user = access(res, req.params.projectId, false); if (!user) return;
     return forward(res, user, checkPath(req, '/verification'), 'Verification is unavailable.');
   });
+
+  // Weakened tests in the pair (.archcore/agent-test-checks/agent-written-test-checks.spec.md); read only.
+  app.get('/api/regression/projects/:projectId/checks/:checkId/test-changes', async (req, res) => {
+    const user = access(res, req.params.projectId, false); if (!user) return;
+    return forward(res, user, checkPath(req, '/test-changes'), 'Test changes are unavailable.');
+  });
 }

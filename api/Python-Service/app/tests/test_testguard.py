@@ -492,3 +492,20 @@ def test_replay_merge_marks_behavior_changes():
                                                             "differences": [{"path": "$.total"}]}]}}
     merged = merge(report, candidate)
     assert merged["test_changes"]["findings"][0]["behavior_changed"] is True
+
+
+def test_route_answers_with_the_section_or_the_check_state(tmp_path):
+    """Failure clause 3: while the check runs, the answer names its state and check id."""
+    from regression.store import RegressionStore
+    from testguard.service import section_for_check
+
+    store = RegressionStore(tmp_path / "r.sqlite")
+    check = store.create("pizza", "rev_a", "rev_b", created_by="u1")
+    running = section_for_check(store, "pizza", check["check_id"])
+    assert (running["state"], running["check_id"], running["findings"]) == ("pending", check["check_id"], [])
+    store.save("pizza", check["check_id"], state="done", report={**check["report"]})
+    assert section_for_check(store, "pizza", check["check_id"])["state"] == "skipped"
+    section = {"state": "done", "findings": [{"signal": "test_removed"}], "counts": {"test_removed": 1}, "gaps": []}
+    store.save("pizza", check["check_id"], state="done", report={**check["report"], "test_changes": section})
+    answer = section_for_check(store, "pizza", check["check_id"])
+    assert answer["counts"] == {"test_removed": 1} and answer["candidate_revision_id"] == "rev_b"
