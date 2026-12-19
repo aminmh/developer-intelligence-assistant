@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from agent.core.capability import Capability
-from agent.core.records import RunHintRecord, TestTemplateRecord
+from agent.core.records import DocSourceRecord, RunHintRecord, TestTemplateRecord
 from agent.core.types import AnalysisResult, AnalysisScope, DetectionResult, Project, RuntimeInspection, Tool, Workspace
 from agent.interfaces.validator import Validator
 from agent.plugins.languages.javascript import web
@@ -20,6 +20,23 @@ if TYPE_CHECKING:
 
 FRAMEWORK = "nextjs"
 PACKAGE = "next"
+# Guides (DOC_SOURCES): Next.js reorganizes its docs between minor releases, so each record names the lines whose
+# layout it was checked on, at the minor line's first tag. 15.0-15.3 used other layouts and get no guides.
+# Paths checked on v14.1.0, v14.2.0, v15.4.0, v15.5.0 and v16.0.0 (2026-12-19).
+DOC_SOURCES = (
+    DocSourceRecord(
+        framework=FRAMEWORK, package=PACKAGE, repository="vercel/next.js", ref="v{major}.{minor}.0", versions=">=14.1 <15.0",
+        topics=(("rout", "docs/02-app/01-building-your-application/01-routing/12-route-handlers.mdx"),
+                ("handler", "docs/02-app/01-building-your-application/01-routing/12-route-handlers.mdx"),
+                ("api", "docs/03-pages/01-building-your-application/01-routing/07-api-routes.mdx"))),
+    DocSourceRecord(
+        framework=FRAMEWORK, package=PACKAGE, repository="vercel/next.js", ref="v{major}.{minor}.0", versions=">=15.4 <17.0",
+        upgrade_path="docs/01-app/02-guides/upgrading/version-{major}.mdx",
+        topics=(("rout", "docs/01-app/03-api-reference/03-file-conventions/route.mdx"),
+                ("handler", "docs/01-app/03-api-reference/03-file-conventions/route.mdx"),
+                ("test", "docs/01-app/02-guides/testing/index.mdx"),
+                ("api", "docs/02-pages/03-building-your-application/01-routing/07-api-routes.mdx"))),
+)
 # Versions a real run passed on: next 14.2.35 and 15.5.31 (Node 22). The generated tests passed on a recorded base app
 # and failed after one response changed (2026-12-19, scripts/javascript_templates_live_check.py).
 VERIFIED_RANGE: tuple[str, str] = ("14.2", "15.6")
@@ -46,10 +63,13 @@ class NextFrameworkPlugin:
     name = FRAMEWORK
     language = "typescript"
     capabilities = (Capability.ROUTE_ANALYSIS, Capability.RUN_HINTS, Capability.PROBE_HINTS,
-                    Capability.CHARACTERIZATION_TESTS)
+                    Capability.CHARACTERIZATION_TESTS, Capability.DOC_SOURCES)
 
     def provide(self, capability: Capability, context: "RevisionContext") -> list:
         from agent.interfaces.capabilities import CapabilityUnavailable
+
+        if capability == Capability.DOC_SOURCES:  # fixed repositories; release watch passes no context
+            return list(DOC_SOURCES)
 
         if capability == Capability.RUN_HINTS:
             return run_hints(context)

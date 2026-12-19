@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from agent.core.capability import Capability
-from agent.core.records import RunHintRecord, TestTemplateRecord
+from agent.core.records import DocSourceRecord, RunHintRecord, TestTemplateRecord
 from agent.core.types import AnalysisResult, AnalysisScope, DetectionResult, Project, RuntimeInspection, Tool, Workspace
 from agent.interfaces.validator import Validator
 from agent.plugins.languages.python import web
@@ -19,6 +19,17 @@ if TYPE_CHECKING:
 
 FRAMEWORK = "fastapi"
 PACKAGE = "fastapi"
+# Guides (DOC_SOURCES): FastAPI's docs at the minor line's first release tag; the release notes answer upgrades.
+# Paths checked on 0.100.0, 0.115.0 and 0.168.0 (2026-12-19).
+DOC_SOURCES = (DocSourceRecord(
+    framework=FRAMEWORK, package=PACKAGE, repository="fastapi/fastapi", ref="{major}.{minor}.0",
+    upgrade_path="docs/en/docs/release-notes.md",
+    topics=(("test", "docs/en/docs/tutorial/testing.md"), ("assert", "docs/en/docs/tutorial/testing.md"),
+            ("client", "docs/en/docs/tutorial/testing.md"), ("rout", "docs/en/docs/tutorial/bigger-applications.md"),
+            ("path", "docs/en/docs/tutorial/path-params.md"), ("param", "docs/en/docs/tutorial/path-params.md"),
+            ("body", "docs/en/docs/tutorial/body.md"), ("model", "docs/en/docs/tutorial/body.md"),
+            ("validat", "docs/en/docs/tutorial/body.md"), ("databas", "docs/en/docs/tutorial/sql-databases.md"),
+            ("sql", "docs/en/docs/tutorial/sql-databases.md"))),)
 # Versions a real run passed on: fastapi 0.100.1 (Starlette 0.27), 0.115.14 and 0.168.3. The generated tests passed on a
 # recorded base app and failed after one response changed (2026-12-19). Widen only after another run.
 VERIFIED_RANGE: tuple[str, str] = ("0.100", "0.169")
@@ -78,10 +89,13 @@ class FastApiFrameworkPlugin:
     name = FRAMEWORK
     language = "python"
     capabilities = (Capability.ROUTE_ANALYSIS, Capability.RUN_HINTS, Capability.PROBE_HINTS,
-                    Capability.CHARACTERIZATION_TESTS)
+                    Capability.CHARACTERIZATION_TESTS, Capability.DOC_SOURCES)
 
     def provide(self, capability: Capability, context: "RevisionContext") -> list:
         from agent.interfaces.capabilities import CapabilityUnavailable
+
+        if capability == Capability.DOC_SOURCES:  # fixed repositories; release watch passes no context
+            return list(DOC_SOURCES)
 
         if capability == Capability.RUN_HINTS:
             return run_hints(context)

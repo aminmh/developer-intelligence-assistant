@@ -321,6 +321,8 @@ class DocSourceRecord:
     ``package`` is the framework's own package as lockfiles name it. ``repository`` holds the guides, read
     at ``ref`` filled with the version line (``{major}.x`` gives ``13.x``). ``topics`` maps a topic word
     prefix to a file (``("test", "http-tests.md")``); ``upgrade_path`` is the guide for upgrading to a major line.
+    File paths may hold ``{major}`` and ``{minor}`` too (``en/{major}x/guide/routing.mdx``). ``versions``, a range
+    such as ``">=14.1 <15.0"``, limits the record to the installed lines whose guides have that layout.
     """
 
     framework: str
@@ -329,6 +331,7 @@ class DocSourceRecord:
     ref: str                           # branch or tag with {major} and {minor}
     upgrade_path: str = ""             # one guide per major line; empty when there is none
     topics: tuple[tuple[str, str], ...] = ()
+    versions: str = ""                 # installed versions this layout applies to; empty: every version
 
 
 # -- Language plugin records (@.archcore/code-quality/language-fact-producers.spec.md) ---------------

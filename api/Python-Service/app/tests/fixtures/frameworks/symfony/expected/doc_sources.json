@@ -30,6 +30,7 @@
     "controller.rst"
    ]
   ],
-  "upgrade_path": ""
+  "upgrade_path": "",
+  "versions": ""
  }
 ]

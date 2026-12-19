@@ -722,3 +722,33 @@ def test_doc_sources_topic_guides_at_the_installed_line(tmp_path):
     other = FakeGitHub(ROUTES)
     lookup(_archive(_project()), "symfony/http-foundation", "testing", remote_allowed=True, fetcher=_fetcher(other))
     assert all("laravel/docs" not in url for url, _ in other.requests)
+
+
+def test_doc_source_paths_are_filled_per_line_and_records_apply_only_to_their_versions():
+    """Express keeps one folder per major line; Next.js names a layout per range (legacy test bootstrapper T13)."""
+    from types import SimpleNamespace
+
+    from agent.plugins.frameworks.express.plugin import DOC_SOURCES as EXPRESS
+    from agent.plugins.frameworks.nextjs.plugin import DOC_SOURCES as NEXT
+    from knowledge.providers import doc_source
+
+    class Fetch:
+        def __init__(self):
+            self.urls = []
+
+        def get(self, url, accept=""):
+            self.urls.append(url)
+            return b"# Routing\n\nRoute paths, in combination with a request method, define endpoints.\n"
+
+    fetch = Fetch()
+    doc_source.topic(fetch, EXPRESS[0], SimpleNamespace(name="express", version="5.1.0"), "routing")
+    assert fetch.urls == ["https://raw.githubusercontent.com/expressjs/expressjs.com/main/src/content/docs/en/5x/guide/routing.mdx"]
+    fetch.urls.clear()
+    doc_source.upgrade(fetch, EXPRESS[0], SimpleNamespace(name="express", version="4.21.2"), "5.0.0")
+    assert fetch.urls == ["https://raw.githubusercontent.com/expressjs/expressjs.com/main/src/content/pages/en/guide/migrating-5.mdx"]
+
+    for version, expected in (("14.2.35", "v14.2.0/docs/02-app/"), ("15.5.31", "v15.5.0/docs/01-app/"), ("15.2.4", None)):
+        fetch.urls.clear()
+        for source in NEXT:
+            doc_source.topic(fetch, source, SimpleNamespace(name="next", version=version), "route handler")
+        assert (fetch.urls[0].split("vercel/next.js/")[1].startswith(expected) if expected else fetch.urls == []), version

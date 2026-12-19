@@ -270,3 +270,17 @@ def test_pages_get_a_playwright_file_and_parameter_pages_are_listed_as_not_cover
     assert "toMatchSnapshot('orders.aria.txt')" in page_file["content"]
     assert [s["probe"] for s in bundle["skipped"] if s["probe"].startswith("page")] == ["page /orders/{id}"]
     assert "Playwright" in next(f for f in bundle["files"] if f["kind"] == "readme")["content"]
+
+
+def test_javascript_frameworks_name_their_guides_without_a_revision():
+    from agent import default_registry
+    from agent.core.capability import Capability
+    from knowledge.providers.doc_source import applies
+
+    by_name = {p.name: p for p in default_registry().frameworks.values()}
+    packages = {name: [s.package for s in by_name[name].provide(Capability.DOC_SOURCES, None)]
+                for name in ("express", "nestjs", "nextjs")}
+    assert packages == {"express": ["express"], "nestjs": ["@nestjs/core"], "nextjs": ["next", "next"]}
+    next_sources = by_name["nextjs"].provide(Capability.DOC_SOURCES, None)
+    assert [applies(s, "14.0.4") for s in next_sources] == [False, False]   # route handlers came in 14.1
+    assert [applies(s, "16.0.1") for s in next_sources] == [False, True]

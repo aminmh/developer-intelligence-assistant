@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from agent.core.capability import Capability
-from agent.core.records import RunHintRecord, TestTemplateRecord
+from agent.core.records import DocSourceRecord, RunHintRecord, TestTemplateRecord
 from agent.core.types import AnalysisResult, AnalysisScope, DetectionResult, Project, RuntimeInspection, Tool, Workspace
 from agent.interfaces.validator import Validator
 from agent.plugins.languages.python import web
@@ -19,6 +19,14 @@ if TYPE_CHECKING:
 
 FRAMEWORK = "flask"
 PACKAGE = "flask"
+# Guides (DOC_SOURCES): Flask's docs at the minor line's first release tag (3.1 has no branch); CHANGES.rst answers
+# upgrades. Paths checked on 2.3.0, 3.0.0 and 3.1.0 (2026-12-19).
+DOC_SOURCES = (DocSourceRecord(
+    framework=FRAMEWORK, package=PACKAGE, repository="pallets/flask", ref="{major}.{minor}.0", upgrade_path="CHANGES.rst",
+    topics=(("test", "docs/testing.rst"), ("assert", "docs/testing.rst"), ("client", "docs/testing.rst"),
+            ("fixture", "docs/testing.rst"), ("rout", "docs/quickstart.rst"), ("url", "docs/quickstart.rst"),
+            ("view", "docs/views.rst"), ("blueprint", "docs/blueprints.rst"), ("form", "docs/patterns/wtforms.rst"),
+            ("validat", "docs/patterns/wtforms.rst"))),)
 # Versions a real run passed on: Flask 2.3.3 (Werkzeug 2.3) and 3.1.3. The generated tests passed on a
 # recorded base app and failed after one response changed (2026-12-19). Widen only after another run.
 VERIFIED_RANGE: tuple[str, str] = ("2.3", "3.2")
@@ -72,10 +80,13 @@ class FlaskFrameworkPlugin:
     name = FRAMEWORK
     language = "python"
     capabilities = (Capability.ROUTE_ANALYSIS, Capability.RUN_HINTS, Capability.PROBE_HINTS,
-                    Capability.CHARACTERIZATION_TESTS)
+                    Capability.CHARACTERIZATION_TESTS, Capability.DOC_SOURCES)
 
     def provide(self, capability: Capability, context: "RevisionContext") -> list:
         from agent.interfaces.capabilities import CapabilityUnavailable
+
+        if capability == Capability.DOC_SOURCES:  # fixed repositories; release watch passes no context
+            return list(DOC_SOURCES)
 
         if capability == Capability.RUN_HINTS:
             return run_hints(context)

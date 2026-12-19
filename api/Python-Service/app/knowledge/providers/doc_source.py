@@ -21,8 +21,22 @@ MAX_UPGRADE_LINES = 4
 _MARKUP_ONLY = re.compile(r"^\s*(<a name=\"[^\"]*\"></a>|</?div[^>]*>)?\s*$")
 
 
+def _fill(text: str, version: tuple[int, int, int]) -> str:
+    return text.replace("{major}", str(version[0])).replace("{minor}", str(version[1]))
+
+
 def ref_for(source: Any, version: tuple[int, int, int]) -> str:
-    return source.ref.replace("{major}", str(version[0])).replace("{minor}", str(version[1]))
+    return _fill(source.ref, version)
+
+
+def applies(source: Any, version: str | None) -> bool:
+    """Whether the record's layout covers the installed version (a record without ``versions`` covers all)."""
+    wanted = getattr(source, "versions", "") or ""
+    if not wanted:
+        return True
+    from agent.core.versions import VersionRange
+
+    return version is not None and VersionRange.parse(wanted).contains(version)
 
 
 def topic_files(source: Any, topic: str) -> list[str]:
@@ -68,8 +82,10 @@ def _citation(source: Any, ref: str, line: str) -> Citation:
 def topic(fetcher: Any, source: Any, record: Any, text: str) -> dict[str, Any]:
     """Sections of the installed line's guides that match ``text``."""
     version = parse_version(record.version)
-    files = topic_files(source, text)
-    if version is None or not files:
+    if version is None or not applies(source, record.version):
+        return {"excerpts": [], "versions_found": [], "reasons": []}
+    files = [_fill(path, version) for path in topic_files(source, text)]
+    if not files:
         return {"excerpts": [], "versions_found": [], "reasons": []}
     ref = ref_for(source, version)
     documents = {path: body for path in files if (body := _fetch(fetcher, source, ref, path)) is not None}
@@ -85,18 +101,20 @@ def topic(fetcher: Any, source: Any, record: Any, text: str) -> dict[str, Any]:
 def upgrade(fetcher: Any, source: Any, record: Any, target: str) -> dict[str, Any]:
     """The upgrade guide of every major line after the installed one, up to the target's line."""
     installed, wanted = parse_version(record.version), parse_version(target)
-    if not source.upgrade_path or installed is None or wanted is None or wanted[0] <= installed[0]:
+    if not source.upgrade_path or installed is None or wanted is None or wanted[0] <= installed[0] \
+            or not applies(source, record.version):
         return {"excerpts": [], "versions_found": [], "reasons": []}
     lines = list(range(installed[0] + 1, wanted[0] + 1))
     excerpts, versions, reasons = [], [], []
     for major in lines[:MAX_UPGRADE_LINES]:
         ref = ref_for(source, (major, 0, 0))
-        text = _fetch(fetcher, source, ref, source.upgrade_path)
+        path = _fill(source.upgrade_path, (major, 0, 0))
+        text = _fetch(fetcher, source, ref, path)
         if text is None:
-            reasons.append(f"{source.repository} has no {source.upgrade_path} on {ref}.")
+            reasons.append(f"{source.repository} has no {path} on {ref}.")
             continue
         citation = _citation(source, ref, f"{major}.0")
-        kept = sorted((s for s in sections(source.upgrade_path, text) if _content(s)), key=lambda s: (_impact(s), s.line))
+        kept = sorted((s for s in sections(path, text) if _content(s)), key=lambda s: (_impact(s), s.line))
         found = [_excerpt(record, s, citation) for s in kept]
         if found:
             excerpts += found

@@ -46,6 +46,7 @@
     "eloquent-factories.md"
    ]
   ],
-  "upgrade_path": "upgrade.md"
+  "upgrade_path": "upgrade.md",
+  "versions": ""
  }
 ]

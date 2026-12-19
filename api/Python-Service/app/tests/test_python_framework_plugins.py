@@ -472,3 +472,15 @@ setup(
     assert setup_py_requirements(text) == {"flask", "requests", "pytest", "mkdocs"}
     assert setup_py_requirements(text.replace("BASE + []", '["gunicorn"]')) == {"gunicorn", "pytest", "mkdocs"}
     assert setup_py_requirements("setup(install_requires=[") == set()          # does not parse: nothing guessed
+
+
+def test_python_frameworks_name_their_guides_without_a_revision():
+    from agent.core.records import DocSourceRecord
+    from knowledge.providers.doc_source import ref_for, topic_files
+
+    by_name = {p.name: p for p in default_registry().frameworks.values()}
+    for name, package, ref in (("django", "django", "stable/5.2.x"), ("flask", "flask", "3.1.0"), ("fastapi", "fastapi", "0.115.0")):
+        [source] = by_name[name].provide(Capability.DOC_SOURCES, None)   # release watch passes no context
+        assert isinstance(source, DocSourceRecord) and source.package == package
+        assert ref_for(source, tuple(int(x) for x in ref.replace("stable/", "").replace(".x", ".0").split("."))) == ref
+        assert topic_files(source, "testing the client")

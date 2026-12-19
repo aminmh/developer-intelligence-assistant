@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from agent.core.capability import Capability
-from agent.core.records import RunHintRecord, TestTemplateRecord
+from agent.core.records import DocSourceRecord, RunHintRecord, TestTemplateRecord
 from agent.core.types import AnalysisResult, AnalysisScope, DetectionResult, Project, RuntimeInspection, Tool, Workspace
 from agent.interfaces.validator import Validator
 from agent.plugins.languages.javascript import web
@@ -19,6 +19,16 @@ if TYPE_CHECKING:
 
 FRAMEWORK = "nestjs"
 PACKAGE = "@nestjs/core"
+# Guides (DOC_SOURCES): docs.nestjs.com documents only the current major line on master, so an older project reads
+# the newest guides; content/migration.md covers the latest upgrade. Paths checked on master (2026-12-19).
+DOC_SOURCES = (DocSourceRecord(
+    framework=FRAMEWORK, package=PACKAGE, repository="nestjs/docs.nestjs.com", ref="master",
+    upgrade_path="content/migration.md",
+    topics=(("test", "content/fundamentals/unit-testing.md"), ("assert", "content/fundamentals/unit-testing.md"),
+            ("controller", "content/controllers.md"), ("rout", "content/controllers.md"),
+            ("module", "content/modules.md"), ("routermodule", "content/recipes/router-module.md"),
+            ("validat", "content/application/validation.md"), ("pipe", "content/pipes.md"),
+            ("dto", "content/application/validation.md"))),)
 # Versions a real run passed on: @nestjs/core 10.4.22 and 11.2.14 (Node 22). The generated tests passed on a recorded base app
 # and failed after one response changed (2026-12-19, scripts/javascript_templates_live_check.py).
 VERIFIED_RANGE: tuple[str, str] = ("10.4", "11.3")
@@ -38,10 +48,13 @@ class NestFrameworkPlugin:
     name = FRAMEWORK
     language = "typescript"
     capabilities = (Capability.ROUTE_ANALYSIS, Capability.RUN_HINTS, Capability.PROBE_HINTS,
-                    Capability.CHARACTERIZATION_TESTS)
+                    Capability.CHARACTERIZATION_TESTS, Capability.DOC_SOURCES)
 
     def provide(self, capability: Capability, context: "RevisionContext") -> list:
         from agent.interfaces.capabilities import CapabilityUnavailable
+
+        if capability == Capability.DOC_SOURCES:  # fixed repositories; release watch passes no context
+            return list(DOC_SOURCES)
 
         if capability == Capability.RUN_HINTS:
             return run_hints(context)

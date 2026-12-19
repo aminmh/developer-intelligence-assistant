@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from agent.core.capability import Capability
-from agent.core.records import RunHintRecord, TestTemplateRecord
+from agent.core.records import DocSourceRecord, RunHintRecord, TestTemplateRecord
 from agent.core.types import AnalysisResult, AnalysisScope, DetectionResult, Project, RuntimeInspection, Tool, Workspace
 from agent.interfaces.validator import Validator
 from agent.plugins.languages.javascript import web
@@ -20,6 +20,16 @@ if TYPE_CHECKING:
 
 FRAMEWORK = "express"
 PACKAGE = "express"
+# Guides (DOC_SOURCES): expressjs.com keeps one folder per major line on main; the migration guide per major line
+# answers upgrades. Paths checked for 4x and 5x (2026-12-19).
+DOC_SOURCES = (DocSourceRecord(
+    framework=FRAMEWORK, package=PACKAGE, repository="expressjs/expressjs.com", ref="main",
+    upgrade_path="src/content/pages/en/guide/migrating-{major}.mdx",
+    topics=(("rout", "src/content/docs/en/{major}x/guide/routing.mdx"),
+            ("router", "src/content/api/{major}x/api/router/index.mdx"),
+            ("request", "src/content/api/{major}x/api/request/index.mdx"),
+            ("respons", "src/content/api/{major}x/api/response/index.mdx"),
+            ("error", "src/content/docs/en/{major}x/guide/error-handling.mdx"))),)
 # Versions a real run passed on: express 4.21.2 and 5.3.0 (Node 22). The generated tests passed on a recorded base app
 # and failed after one response changed (2026-12-19, scripts/javascript_templates_live_check.py).
 VERIFIED_RANGE: tuple[str, str] = ("4.21", "5.4")
@@ -52,10 +62,13 @@ class ExpressFrameworkPlugin:
     name = FRAMEWORK
     language = "javascript"
     capabilities = (Capability.ROUTE_ANALYSIS, Capability.RUN_HINTS, Capability.PROBE_HINTS,
-                    Capability.CHARACTERIZATION_TESTS)
+                    Capability.CHARACTERIZATION_TESTS, Capability.DOC_SOURCES)
 
     def provide(self, capability: Capability, context: "RevisionContext") -> list:
         from agent.interfaces.capabilities import CapabilityUnavailable
+
+        if capability == Capability.DOC_SOURCES:  # fixed repositories; release watch passes no context
+            return list(DOC_SOURCES)
 
         if capability == Capability.RUN_HINTS:
             return run_hints(context)
