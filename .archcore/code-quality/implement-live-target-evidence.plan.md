@@ -97,7 +97,11 @@ The live part is a stage of `assess_revision` in @api/Python-Service/app/code_qu
 
 25. [x] Unit and API tests against a local stub server: each passive check, probe signatures, confirmation states, no non-GET to non-disposable targets, limits, cancellation, failure behavior. — @api/Python-Service/app/tests/
    - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_code_quality_live.py tests/test_no_source_regex.py` @ 108d77d
-26. Run level 1 and live Performance against pizza-builder and skiplanner started locally by the developer; sample every confirmed finding for correctness. — needs the developer to start both apps; user approval before running
+25a. [x] Readiness and running commit (spec clauses 6a–6f, failure clauses 3 and 3a): target health path and revision check, readiness retries with gateway errors as not ready, commit match before any probe, `revision_mismatch` / `target_unhealthy` / `target_unreachable` reasons, revision state in report, history, evaluator input and comparison. — @api/Python-Service/app/code_quality/live.py, @api/Python-Service/app/code_quality/performance.py
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_code_quality_live.py -k "health_path or commits_match or gateway_error or named_health or still_starting or running_commit or no_usable_commit or not_declared or unreachable"` @ 12db574
+25b. [x] Target form fields for the health path and revision check, a start-dialog warning when the target reports no commit, and the revision state in the Live checks view. — @web/src/components/code-quality/performance/TargetForm.vue, @web/src/components/code-quality/LiveCheckChoice.vue, @web/src/components/code-quality/LiveChecksReport.vue
+   - proof: `cd web && npx --no-install tsx --test tests/codeQualityLiveReport.test.ts tests/codeQualityReportEquivalence.test.ts` @ 12db574
+26. Run level 1 and live Performance against pizza-builder and skiplanner started locally by the developer; sample every confirmed finding for correctness; give each target a revision check so the run proves `verified`. — needs the developer to start both apps; user approval before running
 27. Run level 2 and browser audits against a disposable copy of one of them. — user approval before running
 28. Record results in Clarifications.
 
@@ -123,6 +127,13 @@ The live part is a stage of `assess_revision` in @api/Python-Service/app/code_qu
 - Hazard: live scores vary with the environment → provenance and non-equivalent comparisons.
 
 ## Clarifications
+
+### 2026-12-19 — Readiness and running commit added (tasks 25a-25b) at 12db574
+
+- The spec gained clauses 6a–6f (57b91a4) after review found that the live part only sent `GET /` and treated any status, a proxy's 502 included, as reachable, and never checked that the running app was the assessed revision.
+- The live part now retries readiness 3 times, 2 s apart [assumption], reads the running commit from a JSON path or a header, and stops before any probe on a mismatch. A target with no revision check still runs and is recorded `not_declared`; the start dialog warns about it.
+- A matching commit does not prove the running build has no uncommitted changes (spec constraint).
+- Checks: the live test file plus `test_no_source_regex.py` give 89 passed; the full Python suite (integration tests deselected) fails the same 26 tests as `release.1.7.0`, compared test by test; web `tsc --noEmit`, the two live web test files (11 passed) and `vite build` pass. The form and view were not opened in a browser.
 
 ### 2026-12-19 — Task 25 proven at 108d77d; tasks 26-28 need the developer
 
