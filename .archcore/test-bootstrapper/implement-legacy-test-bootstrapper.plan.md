@@ -98,6 +98,7 @@ Decisions: @.archcore/test-bootstrapper/python-facts-come-from-the-standard-ast-
     - files: @api/Python-Service/app/bootstrap/verify.py @api/Python-Service/app/bootstrap/service.py
     - covers: spec#19-22, spec F4-F5
     - done when: `... pytest tests/test_bootstrapper.py -k "change_coverage or tests_to_run or uploads"` passes
+    - proof: `pytest tests/test_bootstrapper.py -k "change_coverage or tests_to_run or uploads"` @ 8b3138a
 
 ### Open
 
