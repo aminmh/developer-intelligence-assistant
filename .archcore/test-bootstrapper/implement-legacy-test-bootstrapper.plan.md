@@ -100,15 +100,48 @@ Decisions: @.archcore/test-bootstrapper/python-facts-come-from-the-standard-ast-
     - done when: `... pytest tests/test_bootstrapper.py -k "change_coverage or tests_to_run or uploads"` passes
     - proof: `pytest tests/test_bootstrapper.py -k "change_coverage or tests_to_run or uploads"` @ 8b3138a
 
+### Phase 5: links, coverage of more project shapes, verified ranges and agent tools
+
+12. [x] T12 Routes of every Python and JavaScript plugin link to the symbols the indexer writes to the code graph (indexer chunks → `definitions_from_chunks` → `backend_routes` actions → the impact engine's route matcher)
+
+    - files: @api/Python-Service/app/agent/core/records.py @api/Python-Service/app/projects/backend_routes.py @api/Python-Service/app/inspection/impact.py @api/Python-Service/app/agent/plugins/frameworks/express/routes.py @api/Python-Service/app/agent/plugins/frameworks/nestjs/routes.py @api/Python-Service/app/agent/plugins/frameworks/nextjs/routes.py
+    - covers: spec#2, regression-check spec clause 10
+    - done when: `... pytest tests/test_route_symbol_links.py` passes
+    - proof: `pytest tests/test_route_symbol_links.py` @ 07360c4
+
+13. [x] T13 `DOC_SOURCES` for Django, Flask, FastAPI, Express, NestJS and Next.js, with `{major}`/`{minor}` paths and version ranges
+
+    - files: @api/Python-Service/app/knowledge/providers/doc_source.py @api/Python-Service/app/agent/core/records.py
+    - done when: `... pytest tests/test_knowledge_layer.py -k doc_source` and the plugins' `-k "guide or doc_source"` pass
+    - proof: `pytest tests/test_knowledge_layer.py -k doc_source` @ 8776f27
+
+14. [x] T14 Django REST framework routers, NestJS `RouterModule`, tsconfig/jsconfig `paths` and `baseUrl`, re-exports
+
+    - files: @api/Python-Service/app/agent/plugins/frameworks/django/routes.py @api/Python-Service/app/agent/plugins/frameworks/nestjs/routes.py @api/Python-Service/app/agent/core/js_facts.py @api/Python-Service/app/projects/frontend/ui_map.py
+    - done when: `... pytest tests/test_python_framework_plugins.py tests/test_javascript_framework_plugins.py tests/test_frontend_ui_map.py -k "drf or router_module or star_re_exports or tsconfig_comments"` passes
+    - proof: `pytest -k "drf or router_module or star_re_exports or tsconfig_comments"` @ bc277b7
+
+15. [x] T15 Live checks on the LTS lines: Laravel PHPUnit and Pest on 11, 12 and 13; Symfony 6.4 through 7.4
+
+    - files: @api/Python-Service/scripts/laravel_templates_live_check.py @api/Python-Service/scripts/symfony_template_live_check.py @api/Python-Service/app/regression/characterize.py
+    - done when: both scripts print `True` on every version of the widened ranges, and `... pytest tests/test_regression_characterize.py -k "verified_range or redirect_pages"` passes
+    - proof: `pytest tests/test_regression_characterize.py -k "verified_range or redirect_pages"` @ 74c2376
+
+16. [x] T16 Type-check the two new Vue components
+
+    - done when: `npx vue-tsc --noEmit` reports no error in TestPriorities.vue or VerificationPanel.vue (16 errors elsewhere, the same as `release.1.7.0`)
+    - proof: `npx vue-tsc --noEmit` @ 68cb00c
+
+18. [x] T18 Agent tools `test_priorities` and `test_verification` next to `regression_check`
+
+    - files: @api/Python-Service/app/agent_tools/regression.py
+    - done when: `... pytest tests/test_navigation_tools.py -k "priorities_tool or verification_tool"` passes
+    - proof: `pytest tests/test_navigation_tools.py -k "priorities_tool or verification_tool"` @ 4f78bf4
+
 ### Open
 
-12. [ ] T12 Live check on an indexed revision of each new stack: routes in the regression report link to changed symbols (Python handler names follow `lang_index._module_dotted`; JavaScript handlers are display names and do not link yet) [needs Neo4j and the API container]
-13. [ ] T13 `DOC_SOURCES` for Django, Flask, FastAPI, Express, NestJS and Next.js
-14. [ ] T14 Django REST framework routers, NestJS `RouterModule`, TypeScript path aliases beyond `@/` and `~/`
-15. [ ] T15 Laravel's PHPUnit template has never been run; Symfony is verified on 7.3 only, Laravel Pest on 12.x only: run the live checks on the LTS lines (Symfony 6.4, Laravel 11)
-16. [ ] T16 Type-check the two new Vue components in the full web build (the build here ran out of memory after transforming all modules)
 17. [ ] T17 Pull reports from CI and start checks from pull requests (needs a GitHub token scope the app does not hold)
-18. [ ] T18 Agent tools for priorities and verification next to `regression_check`
+20. [ ] T20 Run a regression check end to end in the app on two indexed revisions of a Python and a JavaScript project (Neo4j and the API container): the report's routes name the changed handlers
 
 ## Acceptance Criteria
 
@@ -121,7 +154,7 @@ Decisions: @.archcore/test-bootstrapper/python-facts-come-from-the-standard-ast-
 
 - @.archcore/regression/regression-check.spec.md, @.archcore/code-quality/framework-knowledge-lives-in-plugins-over-language-facts.adr.md, the Git source sync's stored history, the Sentry issue store.
 - Hazard: a project with a tooling `requirements.txt` or `package.json` next to its main manifest → Python markers count only without other manifests; framework run hints need a found app object; NestJS hides Express.
-- Hazard: JavaScript handler names do not match graph symbols → routes still rank and test; impact linking is T12.
+- Hazard: a handler the indexer does not read (Express `exports.x = (req, res) => ...`, a Flask view nested in `create_app()`) has no graph symbol → the route still ranks and tests but does not link to a change.
 
 ## Clarifications
 
@@ -144,6 +177,11 @@ Decisions: @.archcore/test-bootstrapper/python-facts-come-from-the-standard-ast-
 - 2026-12-19: before merge, three regexes over Python source were replaced with `ast` (@.archcore/code-quality/language-fact-producers.spec.md rule 1): Django's `DJANGO_SETTINGS_MODULE` comes from `os.environ.setdefault(...)` or `os.environ[...] =` in the parsed `manage.py`/`wsgi.py`/`asgi.py`, constants resolved; detection without a manifest checks a file's real absolute imports (`python_facts.top_level_imports`, cached per file), so an import named in a comment, docstring or string no longer counts; `setup.py` requirements come from `setup()`'s `install_requires`, `tests_require` and `extras_require`, following constants and `+`. No bootstrapper module is `retiring` in `tests/test_no_source_regex.py`.
 
 - 2026-12-19, Phase 1 re-proven on the branch: every live check re-run on its listed versions passed (Django 4.2.30, 5.2.20, 6.1.4; Flask 2.3.3, 3.1.3; FastAPI 0.100.1 with `httpx<0.28`, 0.115.14, 0.168.3; express 4.21.2, 5.3.0; @nestjs/core 10.4.22, 11.2.14; next 14.2.35, 15.5.31; @playwright/test 1.49.1, 1.66.1; symfony/framework-bundle 7.3.11). Found and fixed: vite preview listened on `::1` so the page check never saw it and left it running; the Symfony setup lacked `symfony/string` and, without Flex, mixed 8.x components into 7.x; FastAPI 0.100's TestClient breaks on httpx 0.28 (template note added). Symfony 7.3 is blocked by Composer's security advisories now; the check ran in a scratch project with the advisory block turned off. Symfony 7.4.27 also passed (range widening is T15).
+
+- 2026-12-19, Phase 5:
+  - T12 ran offline over the indexer pipeline, not in the app (that run is T20). It found JavaScript handlers named for display (`list`, `app/api/orders/route.ts::GET`) while the graph names JavaScript symbols `js_<module>_<hash>\name`: Next.js never linked and Express only by an ambiguous suffix. `RouteRecord.symbol` now carries the graph's name. Handlers a class inherits (Django `View.dispatch`, DRF `ModelViewSet` actions) link to the class.
+  - T14 checked against the frameworks themselves: the DRF fixture's routes equal djangorestframework 3.15.2's URL patterns, and the RouterModule fixture's routes equal @nestjs/core 11.2.14's mapped routes. The tsconfig reader dropped the rest of a file after a `//` comment (the pattern ran with `re.S`); comments are now stripped outside strings only.
+  - T15: Laravel PHPUnit and Pest passed on laravel/framework 11.57.2 and 12.77.0 (PHP 8.4 in Docker; PHP 8.6 deprecations make both return 500) and 13.48.0 (PHP 8.6): ranges 11.0 up to 14.0. Symfony passed on 6.4.53, 7.0.10, 7.1.11, 7.2.9, 7.3.11 and 7.4.27: range 6.4 up to 7.5. Found: Laravel's redirect page prints an absolute URL that differs between the recording host and the test kernel's APP_URL, so text assertions now skip own-origin URLs as JSON ones did; Symfony 7.0-7.2 print PHP 8.6 deprecations into pages unless errors go to stderr.
 
 ## Declared Delta
 
