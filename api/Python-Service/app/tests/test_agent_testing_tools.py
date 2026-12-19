@@ -223,3 +223,32 @@ def test_chat_pauses_the_upload_for_approval_before_storing(store, tmp_path, mon
     finally:
         if approvals._checkpoint_conn is not None:
             approvals._checkpoint_conn.close()
+
+
+# --- the HTTP call the IDE routes forward to (clauses 27-29, Failure 2) -----------------------------------
+
+def test_tool_endpoint_runs_the_chat_handler_for_a_commit(store, monkeypatch):
+    from fastapi import HTTPException
+
+    import testguard.http as http
+
+    class Registry:
+        def get(self, project_id, commit):
+            return {"state": "ready", "revision_id": "rev_b"} if commit == "a" * 40 else {"state": "awaiting_source"}
+
+    monkeypatch.setattr("telemetry.registry.default_registry", lambda: Registry())
+    monkeypatch.setattr(tools, "_store", lambda: store)
+    check_id = _done(store, report_extra={"test_changes": {"state": "done", "findings": [], "gaps": [], "counts": {}}})
+    out = http.run_tool("pizza", "test_changes", {"commit_sha": "a" * 40, "arguments": {"base_revision_id": "rev_a"}}, "alice")
+    assert (out["state"], out["check_id"], out["revision_id"], out["commit_sha"]) == ("done", check_id, "rev_b", "a" * 40)
+    unindexed = http.run_tool("pizza", "test_targets", {"commit_sha": "b" * 40, "arguments": {}}, "alice")
+    assert unindexed["state"] == "not_indexed" and unindexed["commit_sha"] == "b" * 40
+    with pytest.raises(HTTPException) as refused:
+        http.run_tool("pizza", "test_targets", {"arguments": {"limit": "many"}}, "alice")
+    assert refused.value.status_code == 422 and "limit" in refused.value.detail
+    # A report larger than the chat's 32 KB argument cap is accepted here, and the uploader is recorded.
+    junit = "<testsuite>" + '<testcase classname="a" name="b"/>' * 2000 + "</testsuite>"
+    stored = http.run_tool("pizza", "upload_test_report",
+                           {"revision_id": "rev_b", "arguments": {"check_id": check_id, "role": "base", "content": junit}}, "alice")
+    assert stored["state"] == "stored" and len(junit) > 32_768
+    assert store.reports("pizza", check_id)[0]["created_by"] == "alice"
