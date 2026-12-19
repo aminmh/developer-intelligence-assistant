@@ -437,7 +437,7 @@ _OUTCOME_REASON = {"unavailable": "target_unreachable", "partial": "budget", "no
 
 def finalize(context: dict[str, Any], result: dict[str, Any], outcome: str) -> None:
     """Clause 34: every static finding a probe could test gets a state; untested ones say why."""
-    reason = _OUTCOME_REASON.get(outcome, "not_probed")
+    reason = result.get("not_tested_reason") or _OUTCOME_REASON.get(outcome, "not_probed")
     planning = context.get("planning") or {}
     mapped = {evidence_id for _decision, evidence_id in _route_findings(context)}
     for row in context.get("findings") or []:

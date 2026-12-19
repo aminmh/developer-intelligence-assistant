@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { confirmationCounts, confirmationLabel, confirmationTone, ownershipRecorded, reasonLabel, routesReached } from '../src/code-quality/liveReport';
+import { confirmationCounts, confirmationLabel, confirmationTone, ownershipRecorded, reasonLabel, revisionLabel, revisionTone, routesReached } from '../src/code-quality/liveReport';
 
 test('confirmation badges name the state and why a finding was not tested', () => {
   assert.equal(confirmationLabel({ state: 'confirmed' }), 'Confirmed live');
@@ -29,4 +29,14 @@ test('an ownership statement counts only for the origin it was made for', () => 
   assert.equal(ownershipRecorded({ origin: 'http://host.docker.internal:8080', ownership }), true);
   assert.equal(ownershipRecorded({ origin: 'http://host.docker.internal:9090', ownership }), false);
   assert.equal(ownershipRecorded({ origin: 'http://host.docker.internal:8080', ownership: null }), false);
+});
+
+test('the running commit state and readiness reasons read as words', () => {
+  assert.equal(revisionLabel('verified'), 'Runs the assessed commit');
+  assert.equal(revisionLabel('mismatch'), 'Runs another commit');
+  assert.equal(revisionLabel('not_declared'), 'Running commit not checked');
+  assert.equal(revisionLabel(null), '');
+  assert.deepEqual(['verified', 'mismatch', 'not_reported', null].map(revisionTone), ['ok', 'bad', 'warn', undefined]);
+  assert.equal(confirmationLabel({ state: 'not_tested', reason: 'revision_mismatch' }), 'Not tested live · target runs another commit');
+  assert.equal(reasonLabel('target_unhealthy'), 'target not ready');
 });

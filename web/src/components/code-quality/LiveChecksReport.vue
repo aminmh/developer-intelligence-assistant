@@ -5,7 +5,7 @@
 import { computed } from 'vue';
 import { Activity } from 'lucide-vue-next';
 import {
-  OUTCOME_LABELS, confirmationCounts, reasonLabel, routesReached, type LiveReport,
+  OUTCOME_LABELS, confirmationCounts, reasonLabel, revisionLabel, revisionTone, routesReached, type LiveReport,
 } from '../../code-quality/liveReport';
 
 const props = defineProps<{ live: LiveReport }>();
@@ -21,6 +21,8 @@ const tools = computed(() => [
   ...(props.live.browser ? [{ name: 'Browser audits (Lighthouse)', ...props.live.browser }] : []),
   ...Object.entries(props.live.scanners || {}).map(([name, run]) => ({ name: name === 'zap' ? 'ZAP active scan' : name === 'schemathesis' ? 'Schemathesis' : name, ...run })),
 ]);
+const revision = computed(() => props.live.revision || null);
+const shortCommit = (value?: string | null) => (value ? value.slice(0, 12) : '—');
 const ms = (value?: number | null) => (typeof value === 'number' ? `${Math.round(value)} ms` : '—');
 </script>
 
@@ -29,12 +31,14 @@ const ms = (value?: number | null) => (typeof value === 'number' ? `${Math.round
     <div class="cq-sec-head">
       <h3 id="cq-live-title" class="cq-sec-title"><Activity aria-hidden="true" />Live checks</h3>
       <span class="cq-tag" :data-tone="outcomeTone">{{ OUTCOME_LABELS[live.outcome || ''] || live.outcome }}</span>
+      <span v-if="revision?.state" class="cq-tag" :data-tone="revisionTone(revision.state)">{{ revisionLabel(revision.state) }}</span>
       <span class="cq-hint cq-push">{{ live.target_name }} · {{ live.origin }}</span>
     </div>
     <p v-if="live.reason" class="cq-note" :data-tone="outcomeTone === 'ok' ? undefined : 'warn'">{{ reasonLabel(live.reason) }}</p>
 
     <dl class="cq-live-facts">
       <div><dt>Level</dt><dd>{{ levelLabel(live.level) }}{{ live.disposable ? ' · disposable target' : '' }}</dd></div>
+      <div v-if="revision"><dt>Running commit</dt><dd>{{ shortCommit(revision.running) }} · assessed {{ shortCommit(revision.assessed) }}<template v-if="live.health_path"> · health {{ live.health_path }}</template></dd></div>
       <div><dt>Authentication</dt><dd>{{ live.auth_mode || 'public' }}</dd></div>
       <div><dt>Requests</dt><dd>{{ live.requests ?? 0 }} in {{ live.seconds ?? 0 }} s · {{ live.probes ?? 0 }} probes</dd></div>
       <div><dt>Blocked</dt><dd>{{ live.blocked?.requests ?? 0 }} requests · {{ live.blocked?.hosts ?? 0 }} hosts</dd></div>

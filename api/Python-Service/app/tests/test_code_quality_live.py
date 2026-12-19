@@ -121,11 +121,13 @@ def test_targets_saved_before_live_checks_read_with_safe_defaults(tmp_path):
     target = store.save_target("alice", PROJECT, _target())
     with store._connect() as db:  # an older row has none of the new keys
         config = json.loads(db.execute("SELECT config_json FROM performance_targets").fetchone()[0])
-        for key in ("disposable", "reset_path", "browser_hosts", "browser_pages", "ownership"):
+        for key in ("disposable", "reset_path", "browser_hosts", "browser_pages", "ownership", "health_path",
+                    "revision_check"):
             config.pop(key, None)
         db.execute("UPDATE performance_targets SET config_json=?", (json.dumps(config),))
     loaded = store.get_target("alice", PROJECT, target["target_id"])
     assert (loaded["disposable"], loaded["reset_path"], loaded["browser_hosts"], loaded["ownership"]) == (False, None, [], None)
+    assert (loaded["health_path"], loaded["revision_check"]) == (None, None)
 
 
 # ----- start validation (plan task 4; spec clauses 1-4, failure clauses 1-2) --------------------------
@@ -306,8 +308,10 @@ def test_cancellation_stops_the_live_part_at_once():
 
 
 def test_an_unreachable_target_is_unavailable_and_a_failing_stage_keeps_the_others():
-    result = live.run(_plan(), {}, sender=Stub(status=None))
+    stub = Stub(status=None)
+    result = live.run(_plan(), {}, sender=stub, sleep=lambda _s: None)
     assert result["outcome"] == "unavailable" and "could not be reached" in result["reason"]
+    assert len(stub.sent) == live.READY_TRIES
 
     def broken(_session, _context, _result):
         raise KeyError("bug")
@@ -417,7 +421,7 @@ def test_the_live_part_runs_after_static_evidence_and_before_reviews_and_is_save
     assert assess.store.get_report(PROJECT, report["report_id"])["live"] == report["live"]
     assert assess.store.history(PROJECT)[0]["live"] == {"outcome": "completed", "target_name": "local",
                                                         "origin": "http://host.docker.internal:8080", "level": 1,
-                                                        "auth_mode": "public"}
+                                                        "auth_mode": "public", "revision_state": "not_declared"}
 
 
 def test_an_unreachable_target_never_hides_the_score(assess, monkeypatch):
@@ -1284,3 +1288,109 @@ def test_a_level_one_run_over_real_http_sends_only_safe_tagged_requests_and_find
     assert result["provenance"]["requests"] == len(seen)
     report = json.dumps(result, default=str)
     assert "abc123" not in report and "DB_PASSWORD=secret" not in report
+
+
+# ----- readiness and revision (spec clauses 6a-6f, failure clauses 3 and 3a) ---------------------------
+
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+
+def test_targets_keep_a_health_path_and_a_revision_check_and_validate_them():
+    config = validate_target(_target(health_path="/healthz", revision_check={"kind": "path", "path": "/version",
+                                                                             "field": "commit"}))
+    assert config["health_path"] == "/healthz"
+    assert config["revision_check"] == {"kind": "path", "path": "/version", "field": "commit"}
+    assert validate_target(_target(revision_check={"kind": "header", "header": "X-Revision"}))["revision_check"] == {
+        "kind": "header", "header": "X-Revision"}
+    assert validate_target(_target(revision_check={"kind": "none"}))["revision_check"] is None
+    assert validate_target(_target(health_path=""))["health_path"] is None
+    for bad in ({"kind": "header", "header": "X Revision"}, {"kind": "path", "path": "//evil", "field": "commit"},
+                {"kind": "path", "path": "/version", "field": "a b"}, {"kind": "cookie"}, "commit"):
+        with pytest.raises(PerformanceError):
+            validate_target(_target(revision_check=bad))
+    with pytest.raises(PerformanceError):
+        validate_target(_target(health_path="http://elsewhere/health"))
+
+
+def test_the_live_plan_carries_the_health_path_and_revision_check(tmp_path):
+    store, target = _saved(tmp_path, ownership_statement=True, health_path="/healthz",
+                           revision_check={"kind": "header", "header": "X-Revision"})
+    plan = live.prepare(store.get_target("alice", PROJECT, target["target_id"]), 1)
+    assert (plan["health_path"], plan["revision_check"]) == ("/healthz", {"kind": "header", "header": "X-Revision"})
+
+
+def test_commits_match_on_a_prefix_of_at_least_seven_hex_characters_ignoring_case():
+    assert live.commits_match(COMMIT.upper(), COMMIT[:7])
+    assert live.commits_match(COMMIT[:12], COMMIT)
+    assert not live.commits_match(COMMIT[:6], COMMIT)
+    assert not live.commits_match("1" + COMMIT[1:], COMMIT)
+    assert not live.commits_match("not-a-commit", COMMIT)
+    assert not live.commits_match(COMMIT, None)
+
+
+def test_a_gateway_error_at_the_root_is_not_ready_after_three_tries_and_findings_say_why():
+    site = Site(default=(502, [("content-type", "text/html")], b"Bad Gateway"))
+    clock = Clock()
+    result = live.run(_plan(), _route_context(("GET", "/admin")), sender=site, clock=clock, sleep=clock.sleep,
+                      stages=checks.stages(1), finalize=checks.finalize)
+    assert result["outcome"] == "unavailable" and "not ready: 502" in result["reason"]
+    assert [request["path"] for request in site.sent] == ["/"] * live.READY_TRIES
+    assert clock.slept.count(live.READY_WAIT_SECONDS) == live.READY_TRIES - 1
+    assert result["confirmations"]["ev_route1"]["reason"] == "target_unhealthy"
+    assert result["revision"]["state"] is None
+
+
+def test_an_app_error_at_the_root_is_ready_but_a_named_health_path_needs_2xx():
+    site = Site({"/": (500, SECURE, b"boom"), "/healthz": (500, SECURE, b"down")})
+    assert _run(site, _plan(level=0))["outcome"] == "completed"
+    result = _run(Site({"/healthz": (500, SECURE, b"down")}), _plan(level=0, health_path="/healthz"))
+    assert result["outcome"] == "unavailable" and result["provenance"]["health_path"] == "/healthz"
+    healthy = Site({"/healthz": (204, SECURE, b""), "/": (200, SECURE, b"ok")})
+    assert _run(healthy, _plan(level=0, health_path="/healthz"))["outcome"] == "completed"
+    assert healthy.sent[0]["path"] == "/healthz"
+
+
+def test_a_target_still_starting_is_ready_on_a_later_try():
+    answers = iter([(None, "ConnectionRefusedError: refused"), (503, None), (200, None)])
+
+    def starting(origin, pinned, method, path, headers, body=None):
+        status, error = next(answers, (200, None))
+        return {"status": status, "headers": [], "body": b"ok", "truncated": False, "error": error, "elapsed_ms": 1.0}
+
+    result = live.run(_plan(level=0), {}, sender=starting, sleep=lambda _s: None)
+    assert result["outcome"] == "completed" and result["provenance"]["requests"] == 3
+
+
+def test_a_running_commit_from_a_header_that_matches_is_verified_and_the_checks_run():
+    site = Site({"/": (200, [*SECURE, ("x-revision", COMMIT[:12].upper())], b"ok")})
+    plan = _plan(level=0, revision_check={"kind": "header", "header": "X-Revision"})
+    result = _run(site, plan, {"commit_sha": COMMIT})
+    assert result["outcome"] == "completed"
+    assert result["provenance"]["revision"] == {"state": "verified", "running": COMMIT[:12], "assessed": COMMIT}
+
+
+def test_a_different_running_commit_stops_the_live_part_before_any_probe():
+    other = "f" * 40
+    site = Site({"/": (200, SECURE, b"ok"), "/version": (200, [("content-type", "application/json")],
+                                                         json.dumps({"commit": other}).encode())})
+    plan = _plan(revision_check={"kind": "path", "path": "/version", "field": "commit"})
+    result = _run(site, plan, {**_route_context(("GET", "/admin")), "commit_sha": COMMIT})
+    assert [request["path"] for request in site.sent] == ["/", "/version"]
+    assert result["outcome"] == "unavailable" and "ffffffffffff" in result["reason"]
+    assert result["provenance"]["revision"] == {"state": "mismatch", "running": other, "assessed": COMMIT}
+    assert result["confirmations"]["ev_route1"]["reason"] == "revision_mismatch"
+    assert all(request["headers"][live.RUN_HEADER] == plan["run_id"] for request in site.sent)
+
+
+@pytest.mark.parametrize("body", [b"not json", b'{"commit": "dev"}', b'{"other": "abc1234"}', b'["abc1234"]'])
+def test_a_target_that_reports_no_usable_commit_is_unverified_and_still_checked(body):
+    site = Site({"/": (200, SECURE, b"ok"), "/version": (200, SECURE, body)})
+    result = _run(site, _plan(level=0, revision_check={"kind": "path", "path": "/version", "field": "commit"}),
+                  {"commit_sha": COMMIT})
+    assert result["outcome"] == "completed"
+    assert result["provenance"]["revision"] == {"state": "not_reported", "running": None, "assessed": COMMIT}
+
+
+def test_a_target_without_a_revision_check_is_recorded_as_not_declared():
+    result = _run(Site({"/": (200, SECURE, b"ok")}), _plan(level=0), {"commit_sha": COMMIT})
+    assert result["provenance"]["revision"]["state"] == "not_declared"

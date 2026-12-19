@@ -41,7 +41,8 @@ const REASONS: Record<string, string> = {
   target_unavailable: 'target unavailable', time_limit: 'time limit reached', request_limit: 'request limit reached',
   cancelled: 'cancelled', no_benchmark_profile: 'no saved benchmark for this target', no_runner_slot: 'benchmark runner busy',
   no_api_schema: 'no API schema', runtime_unavailable: 'Runtime telemetry unavailable', no_tagged_spans: 'no tagged spans',
-  no_pages: 'no pages to audit',
+  no_pages: 'no pages to audit', target_unreachable: 'target unreachable', target_unhealthy: 'target not ready',
+  revision_mismatch: 'target runs another commit',
 };
 export const reasonLabel = (reason?: string | null) => (reason ? REASONS[reason] || reason.replace(/_/g, ' ') : '');
 
@@ -70,6 +71,14 @@ export const routesReached = (log: RequestLogEntry[] = []) => {
   }
   return [...seen.values()].sort((a, b) => b.requests - a.requests || a.path.localeCompare(b.path));
 };
+
+// Whether the live evidence came from the assessed revision's build (spec clauses 6c-6e).
+const REVISION_LABELS: Record<string, string> = {
+  verified: 'Runs the assessed commit', mismatch: 'Runs another commit',
+  not_declared: 'Running commit not checked', not_reported: 'Running commit not reported',
+};
+export const revisionLabel = (state?: string | null) => (state ? REVISION_LABELS[state] || state.replace(/_/g, ' ') : '');
+export const revisionTone = (state?: string | null) => (state === 'verified' ? 'ok' : state === 'mismatch' ? 'bad' : state ? 'warn' : undefined);
 
 /** A target's "I own or may test it" statement counts only for the origin it was made for (spec clause 2). */
 export const ownershipRecorded = (target: { origin: string; ownership?: { recorded_at?: string; origin?: string } | null }) =>

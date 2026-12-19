@@ -15,12 +15,16 @@ export type Target = {
   thresholds: Budgets; route_params: Record<string, Record<string, string>>;
   // Live checks in assessments (live-target-evidence spec clauses 2-5, 31b, 31g).
   disposable: boolean; reset_path: string | null; browser_hosts: string[]; browser_pages: string[];
+  // Readiness and the running commit, checked before any probe (clauses 6a-6f).
+  health_path: string | null; revision_check: RevisionCheck | null;
   /** Recorded by the API when the user states they own or may test the target; lapses when the origin changes. */
   ownership?: { recorded_by: string; recorded_at: string; origin: string } | null;
   /** Sent on save only: true records the statement, false withdraws it, absent keeps it. */
   ownership_statement?: boolean;
   unassigned?: boolean; updated_at?: string;
 };
+/** How the target reports the commit it runs: a path answering JSON with a field, or a response header. */
+export type RevisionCheck = { kind: 'path'; path: string; field: string } | { kind: 'header'; header: string };
 export type Budgets = { p95_ms?: number; error_rate?: number; lcp_ms?: number; tbt_ms?: number; cls?: number };
 export { ownershipRecorded } from '../../../code-quality/liveReport';
 export type RouteSuggestion = { method: 'GET'; route: string; parameters: string[]; requests: number; failures: number;
@@ -58,7 +62,8 @@ export const emptyLogin = (): LoginConfig => ({ login_path: '/login', username_f
 export const emptyTarget = (): Target => ({ target_id: '', name: 'Local Docker', origin: LOCAL_ORIGIN, auth_mode: 'public', login: emptyLogin(),
   executor: 'constant_vus', virtual_users: 5, duration_seconds: 30, think_time_ms: 0, warmup_seconds: 5,
   rate_per_second: 10, max_virtual_users: 20, stages: [{ duration_seconds: 10, target: 5 }, { duration_seconds: 20, target: 20 }],
-  thresholds: {}, route_params: {}, disposable: false, reset_path: null, browser_hosts: [], browser_pages: [] });
+  thresholds: {}, route_params: {}, disposable: false, reset_path: null, browser_hosts: [], browser_pages: [],
+  health_path: null, revision_check: null });
 
 /** Login presets for common frameworks; the developer can still edit every field. */
 export const LOGIN_PRESETS: { id: string; name: string; login: Partial<LoginConfig> }[] = [

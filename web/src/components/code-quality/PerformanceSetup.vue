@@ -8,7 +8,7 @@ import RoutePicker from './performance/RoutePicker.vue';
 import RunResult from './performance/RunResult.vue';
 import CompareRuns from './performance/CompareRuns.vue';
 import { emptyLogin, emptyTarget, fillRoute, isLocalOrigin, peakUsers, perfRequest, projectPath, runSeconds, shortRevision, workloadLabel,
-  type Job, type RouteSuggestion, type Run, type Selection, type Target } from './performance/performance';
+  type Job, type RouteSuggestion, type Run, type RevisionCheck, type Selection, type Target } from './performance/performance';
 
 const props = defineProps<{ projectId: string; revisionId: string }>();
 const targets = ref<Target[]>([]);
@@ -119,13 +119,18 @@ const load = async () => {
   } catch (cause: any) { if (sequence === loadSequence) error.value = cause?.message || 'Setup Performance could not be loaded.'; }
 };
 
+const revisionPayload = (check: RevisionCheck | null): RevisionCheck | null => !check ? null
+  : check.kind === 'header' ? { kind: 'header', header: check.header.trim() }
+    : { kind: 'path', path: check.path.trim(), field: check.field.trim() };
 const targetPayload = () => ({ ...target.value, target_id: target.value.target_id || undefined,
   route_params: { ...target.value.route_params, ...Object.fromEntries(selections.value.filter((item) => Object.keys(item.params).length)
     .map((item) => [item.template, item.params])) },
   login: target.value.auth_mode === 'http_login' ? { ...target.value.login, csrf_path: target.value.login.csrf_path || null, check_path: target.value.login.check_path || null } : {},
   browser_pages: (target.value.browser_pages || []).map((item) => item.trim()).filter(Boolean),
   browser_hosts: (target.value.browser_hosts || []).map((item) => item.trim()).filter(Boolean),
-  reset_path: target.value.disposable ? target.value.reset_path?.trim() || null : null });
+  reset_path: target.value.disposable ? target.value.reset_path?.trim() || null : null,
+  health_path: target.value.health_path?.trim() || null,
+  revision_check: revisionPayload(target.value.revision_check ?? null) });
 const saveTarget = async (quiet = false) => {
   saving.value = true; error.value = ''; if (!quiet) message.value = '';
   try {

@@ -15,6 +15,8 @@ cookies or credentials (clause 41).
 from __future__ import annotations
 
 import http.client
+import json
+import string
 import time
 from typing import Any, Callable, Iterable
 from urllib.parse import urlsplit
@@ -38,6 +40,15 @@ MAX_READ_BYTES = 64 * 1024
 MAX_LOGGED_REQUESTS = 1000
 MAX_NOT_SENT = 200
 MAX_OBSERVATIONS = 400
+# Clauses 6b-6e: readiness tries before any probe, and the running commit compared with the assessed one.
+READY_TRIES = 3   # [assumption] 3 tries, 2 s apart, counted in the live time limit
+READY_WAIT_SECONDS = 2
+GATEWAY_STATUSES = frozenset({502, 503, 504})
+REVISION_STATES = ("verified", "mismatch", "not_declared", "not_reported")
+
+
+def _is_commit(value: str | None) -> bool:
+    return bool(value) and 7 <= len(value) <= 64 and all(ch in string.hexdigits for ch in value)
 
 
 class LiveError(ValueError):
@@ -107,6 +118,8 @@ def prepare(target: dict[str, Any] | None, level: Any, *, bearer_token: str | No
                          if key in target},
             "browser_hosts": list(target.get("browser_hosts") or []),
             "browser_pages": list(target.get("browser_pages") or []),
+            "health_path": target.get("health_path") or None,
+            "revision_check": dict(target["revision_check"]) if isinstance(target.get("revision_check"), dict) else None,
             "route_params": dict(target.get("route_params") or {}),
             "ownership": {key: (target.get("ownership") or {}).get(key) for key in ("recorded_at",)}}
 
@@ -210,6 +223,67 @@ class LiveSession:
             self.not_sent.append({"probe": probe, "reason": reason})
 
 
+# --- readiness and revision (clauses 6b-6e) --------------------------------------------------------------
+
+def _ready(plan: dict[str, Any], status: int | None) -> bool:
+    if status is None:
+        return False
+    if plan.get("health_path"):
+        return 200 <= status < 300
+    return status not in GATEWAY_STATUSES
+
+
+def readiness(session: LiveSession) -> dict[str, Any]:
+    """GET the health path, or ``/``, up to ``READY_TRIES`` times; returns the last response with ``ready``."""
+    path = session.plan.get("health_path") or "/"
+    response: dict[str, Any] = {}
+    for attempt in range(READY_TRIES):
+        if attempt:
+            session.check()
+            session.sleep(READY_WAIT_SECONDS)
+        response = session.request("GET", path, probe="readiness")
+        if _ready(session.plan, response.get("status")):
+            return {**response, "ready": True}
+    return {**response, "ready": False}
+
+
+def commits_match(running: str | None, assessed: str | None) -> bool:
+    """Both hexadecimal, at least 7 characters, and one a prefix of the other, ignoring case (clause 6c)."""
+    if not _is_commit(running) or not _is_commit(assessed):
+        return False
+    running, assessed = running.lower(), assessed.lower()
+    return running.startswith(assessed) or assessed.startswith(running)
+
+
+def _header(response: dict[str, Any], name: str) -> str | None:
+    name = name.lower()
+    return next((str(value).strip() for key, value in response.get("headers") or [] if key == name), None)
+
+
+def _json_field(response: dict[str, Any], field: str) -> str | None:
+    try:
+        value = json.loads(bytes(response.get("body") or b"").decode("utf-8", "replace"))
+    except ValueError:
+        return None
+    item = value.get(field) if isinstance(value, dict) else None
+    return item.strip() if isinstance(item, str) else None
+
+
+def running_revision(session: LiveSession, ready: dict[str, Any], assessed: str | None) -> dict[str, Any]:
+    """Read the commit the target reports and compare it with the assessed revision's commit."""
+    check = session.plan.get("revision_check")
+    if not check:
+        return {"state": "not_declared", "running": None, "assessed": assessed}
+    if check.get("kind") == "header":
+        running = _header(ready, check["header"])
+    else:
+        running = _json_field(session.request("GET", check["path"], probe="revision"), check["field"])
+    if not _is_commit(running):
+        return {"state": "not_reported", "running": None, "assessed": assessed}
+    state = "verified" if commits_match(running, assessed) else "mismatch"
+    return {"state": state, "running": running.lower(), "assessed": assessed}
+
+
 # --- running --------------------------------------------------------------------------------------------
 
 Stage = Callable[[LiveSession, dict[str, Any], dict[str, Any]], None]
@@ -236,12 +310,23 @@ def run(plan: dict[str, Any], context: dict[str, Any], *, run_id: str | None = N
     result: dict[str, Any] = {"findings": [], "confirmations": {}, "stages": []}
     outcome, reason = "completed", None
     try:
-        reachable = session.request("GET", "/", probe="reachability")
-        if reachable.get("status") is None:
-            outcome = "unavailable"
-            reason = f"The target could not be reached: {reachable.get('error') or 'no response'}."
+        ready = readiness(session)
+        revision = (running_revision(session, ready, context.get("commit_sha")) if ready["ready"]
+                    else {"state": None, "running": None, "assessed": context.get("commit_sha")})
+        result["revision"] = revision
+        if not ready["ready"] and ready.get("status") is None:
+            outcome, result["not_tested_reason"] = "unavailable", "target_unreachable"
+            reason = f"The target could not be reached: {ready.get('error') or 'no response'}."
+        elif not ready["ready"]:
+            outcome, result["not_tested_reason"] = "unavailable", "target_unhealthy"
+            reason = (f"The target was not ready: {ready.get('status')} from "
+                      f"{session.plan.get('health_path') or '/'} after {READY_TRIES} tries.")
+        elif revision["state"] == "mismatch":  # clause 6d: no further request
+            outcome, result["not_tested_reason"] = "unavailable", "revision_mismatch"
+            reason = (f"The target runs commit {revision['running'][:12]}, not the assessed commit "
+                      f"{str(revision['assessed'] or '')[:12]}; live checks did not run.")
         else:
-            context = {**context, "root_response": reachable}
+            context = {**context, "root_response": ready}
             for stage in stages:
                 name = getattr(stage, "__name__", "stage")
                 try:
@@ -273,6 +358,7 @@ def run(plan: dict[str, Any], context: dict[str, Any], *, run_id: str | None = N
     blocked.append((result.get("browser") or {}).get("blocked") or {})
     recorded["blocked"] = {"requests": sum(int(item.get("requests") or 0) for item in blocked),
                            "hosts": sum(int(item.get("hosts") or 0) for item in blocked)}
+    recorded["revision"] = result.get("revision")
     recorded["audited_pages"] = result.get("audited_pages") or []
     recorded["lighthouse"] = result.get("lighthouse")
     if (result.get("lighthouse") or {}).get("version"):
@@ -292,6 +378,7 @@ def provenance(plan: dict[str, Any], session: LiveSession | None, *, outcome: st
     """What a report keeps about its live part (clause 39); comparisons read it (clause 43). No credentials."""
     return {"run_id": session.run_id if session else None, "target_id": plan.get("target_id"),
             "target_name": plan.get("name"), "origin": plan.get("origin"), "level": plan.get("level"),
+            "health_path": plan.get("health_path"), "revision": None,
             "disposable": bool(plan.get("disposable")), "auth_mode": plan.get("auth_mode"),
             "workload": plan.get("workload") or {}, "budgets": plan.get("thresholds") or {},
             "tool_versions": {"live_probes": LIVE_PROBES_VERSION, **_k6_version(plan)},

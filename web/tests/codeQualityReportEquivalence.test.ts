@@ -54,6 +54,10 @@ test('the run itself is not compared, its settings are', () => {
   assert.deepEqual(liveDifferences(live(), live({ level: 2, outcome: 'partial' })),
     ['The live outcome differs.', 'The level differs.']);
   assert.deepEqual(liveDifferences(live(), live({ origin: 'https://staging.example.com' })), ['The target differs.']);
+  assert.deepEqual(liveDifferences(live({ revision: { state: 'verified', running: 'abc1234' } }),
+    live({ revision: { state: 'not_declared', running: null } })), ['The revision verification differs.']);
+  assert.deepEqual(liveDifferences(live({ revision: { state: 'verified', running: 'abc1234' } }),
+    live({ revision: { state: 'verified', running: 'def5678' } })), []);
   assert.deepEqual(liveDifferences(live({ lighthouse: { form_factor: 'mobile', throttling: {}, runs: 3 } }),
     live({ lighthouse: { form_factor: 'desktop', throttling: {}, runs: 3 } })), ['The Lighthouse form factor or throttling differs.']);
 });

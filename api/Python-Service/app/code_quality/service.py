@@ -153,7 +153,9 @@ def _live_summary(live: Any) -> dict | None:
     """The live part of a report as history lists it: enough to tell runs with live evidence apart."""
     if not isinstance(live, dict):
         return None
-    return {key: live.get(key) for key in ("outcome", "target_name", "origin", "level", "auth_mode")}
+    summary = {key: live.get(key) for key in ("outcome", "target_name", "origin", "level", "auth_mode")}
+    summary["revision_state"] = (live.get("revision") or {}).get("state")
+    return summary
 
 
 class ReportStore:
@@ -455,7 +457,9 @@ def _live_for_evaluator(result: dict) -> dict:
         states[entry["state"]] = states.get(entry["state"], 0) + 1
     return {"outcome": result.get("outcome"), "reason": result.get("reason"), "level": provenance.get("level"),
             "requests": provenance.get("requests", 0), "probes": provenance.get("probes", 0),
-            "live_findings": len(result.get("findings") or []), "confirmation_states": states}
+            "live_findings": len(result.get("findings") or []), "confirmation_states": states,
+            # Clause 6e: whether the live evidence came from the assessed revision's build.
+            "revision_state": (provenance.get("revision") or {}).get("state")}
 
 
 def _run_live_part(plan: dict, context: dict, cancel_requested: Any, stages: Any) -> dict:

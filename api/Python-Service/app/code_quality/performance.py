@@ -62,6 +62,7 @@ DEFAULT_BLOCKED_HOST_PORTS = frozenset({47831, 9443, 1080, 9000, 9001, 6333, 633
 _ROUTE_PARAM = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\??\}")
 _FIELD_NAME = re.compile(r"^[A-Za-z0-9_.\[\]-]{1,128}$")
 _HEADER_NAME = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+_JSON_FIELD = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _BROWSER_HOST = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::\d{1,5})?$")
 MAX_BROWSER_HOSTS = 20
 MAX_BROWSER_PAGES = 10
@@ -287,6 +288,23 @@ def _validate_browser_pages(value: Any) -> list[str]:
     return list(dict.fromkeys(validate_route(str(item or "").strip()) for item in value))
 
 
+def _validate_revision_check(value: Any) -> dict | None:
+    """How the target reports the commit it runs (live spec clause 6a): a JSON path and field, or a header."""
+    if value in (None, "") or (isinstance(value, dict) and value.get("kind") in (None, "", "none")):
+        return None
+    if not isinstance(value, dict) or value.get("kind") not in ("path", "header"):
+        raise PerformanceError("The revision check is either a path answering JSON or a response header.")
+    if value["kind"] == "header":
+        header = str(value.get("header") or "").strip()
+        if not _HEADER_NAME.fullmatch(header):
+            raise PerformanceError("Enter the response header that carries the running commit, for example X-Revision.")
+        return {"kind": "header", "header": header}
+    field = str(value.get("field") or "").strip()
+    if not _JSON_FIELD.fullmatch(field):
+        raise PerformanceError("Enter the JSON field that holds the running commit, for example commit.")
+    return {"kind": "path", "path": validate_route(str(value.get("path") or "").strip()), "field": field}
+
+
 def _validate_login(value: Any) -> dict:
     login = value if isinstance(value, dict) else {}
     for key in ("login_path", "username_field", "password_field"):
@@ -349,7 +367,11 @@ def validate_target(value: Any) -> dict:
             # Live checks (live-target-evidence spec): writes only to a target marked disposable, after its reset path.
             "disposable": disposable, "reset_path": reset_path,
             "browser_hosts": _validate_browser_hosts(value.get("browser_hosts")),
-            "browser_pages": _validate_browser_pages(value.get("browser_pages"))}
+            "browser_pages": _validate_browser_pages(value.get("browser_pages")),
+            # Readiness and revision (clauses 6a-6f): checked before any probe.
+            "health_path": (validate_route(str(value["health_path"]).strip())
+                            if value.get("health_path") not in (None, "") else None),
+            "revision_check": _validate_revision_check(value.get("revision_check"))}
 
 
 def ownership_statement(target: dict) -> dict | None:
@@ -429,6 +451,8 @@ class PerformanceStore:
         config.setdefault("browser_hosts", [])
         config.setdefault("browser_pages", [])
         config.setdefault("ownership", None)
+        config.setdefault("health_path", None)
+        config.setdefault("revision_check", None)
         return {**config, "target_id": row["target_id"], "project_id": row["project_id"], "name": row["name"],
                 "origin": row["origin"], "updated_at": row["updated_at"], "unassigned": row["project_id"] == ""}
 

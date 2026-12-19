@@ -73,7 +73,7 @@ watch(() => props.projectId, (projectId) => load(projectId), { immediate: true }
   <div>
     <h3 class="cq-h4">Live checks</h3>
     <p class="cq-hint">
-      Optional. The assessment also sends requests to a running copy of this revision and records what it answers: findings
+      Optional. Start the app yourself first. The assessment checks it is ready, then sends requests to it and records what it answers: findings
       it confirms or does not reproduce, and new ones only a running app shows. Requests carry the
       <code>X-DevAssistant-Benchmark</code> header, at most 5 per second.
     </p>
@@ -97,6 +97,7 @@ watch(() => props.projectId, (projectId) => load(projectId), { immediate: true }
         <label class="cq-hint">Login username<input v-model="username" class="cq-input" autocomplete="username" :disabled="disabled" /></label>
         <label class="cq-hint">Login password<input v-model="password" class="cq-input" type="password" autocomplete="current-password" :disabled="disabled" /></label>
       </div>
+      <p v-if="selected && !selected.revision_check" class="cq-hint" data-tone="warn" role="status">This target does not report the commit it runs, so live evidence will not be checked against the assessed revision. Set how it reports it in Performance → target settings.</p>
       <p v-if="selected && selected.auth_mode === 'bearer'" class="cq-hint">The saved Bearer token is used for requests; browser audits skip pages behind login.</p>
     </template>
     <p v-if="problem" class="cq-hint" data-tone="warn" role="status">{{ problem }}</p>
