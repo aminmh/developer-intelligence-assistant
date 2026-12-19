@@ -11,6 +11,7 @@ from agent.core.js_facts import JsFacts, JsModule, JsNode
 from agent.core.records import RouteRecord
 from agent.core.revision import RevisionContext
 from agent.plugins.languages.javascript.web import express_path, join
+from projects.js_ts_index import module_name
 from projects.frontend.parsing import call_arguments, call_name, field, text, unwrap
 
 FRAMEWORK = "express"
@@ -150,5 +151,14 @@ def provide_routes(context: RevisionContext, facts: JsFacts) -> list[RouteRecord
             if path.endswith("/") and len(path) > 1:
                 full += "/"
             records.append(RouteRecord(framework=FRAMEWORK, methods=methods, path=express_path(full),
-                                       handler=handler, file=file, line=line))
+                                       handler=handler, file=file, line=line, symbol=_symbol(facts, file, handler)))
     return records
+
+
+def _symbol(facts: JsFacts, file: str, handler: str | None) -> str | None:
+    """The code graph's name for a handler passed by name: the module that defines it, following imports."""
+    module = facts.modules.get(file)
+    if module is None or not handler or not handler.isidentifier():
+        return None
+    found = facts.target(module, handler)
+    return f"{module_name(found[0].path)}\\{found[1]}" if found else None

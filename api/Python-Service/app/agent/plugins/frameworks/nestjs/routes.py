@@ -12,6 +12,7 @@ from agent.core.js_facts import JsFacts, JsNode, decorators
 from agent.core.records import RouteRecord
 from agent.core.revision import RevisionContext
 from agent.plugins.languages.javascript.web import express_path, join
+from projects.js_ts_index import module_name
 from projects.frontend.parsing import call_arguments, call_name, field, object_pairs, text, unwrap
 
 FRAMEWORK = "nestjs"
@@ -150,8 +151,9 @@ def provide_routes(context: RevisionContext, facts: JsFacts) -> list[RouteRecord
                         continue
                     for base in controller:
                         for path in _paths(facts, module, parsed, call_arguments(call)):
+                            handler = f"{class_name}::{text(method_name, parsed.source)}" if method_name is not None else class_name
                             records.append(RouteRecord(
                                 framework=FRAMEWORK, methods=(verb,), path=express_path(join(prefix, module_path, base, path)),
-                                handler=f"{class_name}::{text(method_name, parsed.source)}" if method_name is not None else class_name,
-                                file=module.path, line=parsed.line(decorator)))
+                                handler=handler, file=module.path, line=parsed.line(decorator),
+                                symbol=f"{module_name(module.path)}\\{handler}" if method_name is not None else None))
     return records

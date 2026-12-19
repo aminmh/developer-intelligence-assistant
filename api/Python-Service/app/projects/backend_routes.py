@@ -146,7 +146,9 @@ def _plugin_routes(root: Path) -> dict[str, Any] | None:
     routes = []
     for record in collection.records:
         # A function handler has no ``Class::method`` form; the prefix tells the impact engine it is one.
-        action = (record.handler if "::" in record.handler else f"function:{record.handler}") if record.handler else "closure"
+        # ``symbol`` is the code graph's name where the display name differs (JavaScript modules).
+        target = getattr(record, "symbol", None) or record.handler
+        action = (target if "::" in target else f"function:{target}") if target else "closure"
         for method in record.methods:
             if method in ("OPTIONS", "HEAD") and len(record.methods) > 1:
                 continue

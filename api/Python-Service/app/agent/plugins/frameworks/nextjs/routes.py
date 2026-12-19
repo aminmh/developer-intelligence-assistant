@@ -13,6 +13,8 @@ import re
 from agent.core.js_facts import JsFacts
 from agent.core.records import RouteRecord
 from agent.core.revision import RevisionContext
+from projects.frontend.parsing import field, text, unwrap
+from projects.js_ts_index import module_name
 
 FRAMEWORK = "nextjs"
 _HTTP = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
@@ -41,9 +43,16 @@ def provide_routes(context: RevisionContext, facts: JsFacts) -> list[RouteRecord
             for method in methods:
                 line = module.exports[method].line
                 records.append(RouteRecord(framework=FRAMEWORK, methods=(method,), path=path,
-                                           handler=f"{module.path}::{method}", file=module.path, line=line))
+                                           handler=f"{module.path}::{method}", file=module.path, line=line,
+                                           symbol=f"{module_name(module.path)}\\{method}"))
         elif pages_api and "default" in module.exports:
+            exported = unwrap(module.exports["default"].node)
+            if exported is not None and exported.type == "export_statement":   # export default function handler()
+                exported = next((c for c in exported.named_children if c.type == "function_declaration"), None)
+            name = field(exported, "name") if exported is not None and exported.type == "function_declaration" else None
             records.append(RouteRecord(framework=FRAMEWORK, methods=("ANY",), path=segments(pages_api.group(1)),
                                        handler=f"{module.path}::default", file=module.path,
-                                       line=module.exports["default"].line))
+                                       line=module.exports["default"].line,
+                                       symbol=f"{module_name(module.path)}\\{text(name, module.exports['default'].parsed.source)}"
+                                       if name is not None else None))
     return records

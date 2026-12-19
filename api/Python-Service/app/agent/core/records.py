@@ -24,6 +24,7 @@ class RouteRecord:
     line: int
     name: str | None = None
     middleware: tuple[str, ...] = ()   # framework middleware names applied to the route
+    symbol: str | None = None          # the handler's name in the code graph, when it differs from ``handler``
 
 
 @dataclass(frozen=True)

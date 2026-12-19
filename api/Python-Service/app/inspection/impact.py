@@ -455,8 +455,14 @@ def _routes(runtime_rows: list[dict[str, Any]], report: dict[str, Any],
         target = _action_fqn(str(route.get("action") or ""))
         if not target:
             continue
-        match = target if target in by_fqn else next(
-            (fqn for fqn in sorted(by_fqn) if fqn.endswith("\\" + target)), None)
+        # An inherited handler (Django's View.dispatch, a DRF ModelViewSet's list) has no symbol of its own in the
+        # project; the class that inherits it stands for it.
+        match = None
+        for candidate in (target, target.rpartition("::")[0]) if "::" in target else (target,):
+            match = candidate if candidate in by_fqn else next(
+                (fqn for fqn in sorted(by_fqn) if fqn.endswith("\\" + candidate)), None)
+            if match is not None:
+                break
         if match is None:
             continue
         method, path = str(route.get("method") or ""), str(route.get("path") or "")
