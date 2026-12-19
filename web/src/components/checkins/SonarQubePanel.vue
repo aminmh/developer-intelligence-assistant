@@ -4,15 +4,15 @@
 import { AlertTriangle, Check, ChevronDown, ExternalLink, RefreshCw, Settings2, ShieldCheck } from 'lucide-vue-next';
 import { computed, onMounted, ref, watch } from 'vue';
 import { makeRequest } from '../../ui/makeRequest';
-import { sonarqubePanelRequested } from '../../utils/externalAnalyzersLink';
+import { setupPanelRequested } from '../../utils/externalAnalyzersLink';
 import { SEVERITIES, filterIssues, severityRank, type SonarIssue, type SonarIssueFilter } from './sonarFindings';
 import ExternalAnalyzerSetup from './ExternalAnalyzerSetup.vue';
 
 const props = defineProps<{ projectId: string }>();
 
 type Settings = { server_url?: string; project_key?: string; credential_id?: string };
-const requested = sonarqubePanelRequested(window.location.search);
-const open = ref(requested);
+const requested = setupPanelRequested(window.location.search);
+const open = ref(true);
 const setupOpen = ref(requested);
 const settings = ref<Settings | null>(null);
 const issues = ref<SonarIssue[]>([]);
