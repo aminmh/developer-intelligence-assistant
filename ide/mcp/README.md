@@ -4,6 +4,7 @@ Lets a coding agent (Claude Code, Codex, or any MCP client) work with what Devel
 
 - **Project knowledge, before a change.** The front end's routes, components, stores and HTTP requests; the API contracts the project owns or uses, with their schemas; how the code agrees with them; which front ends call an endpoint; and typed client code generated from a contract.
 - **Independent verification, after a change.** Developer Assistant compares the change with its base commit, checks it against the agent's declared intent, and answers `pass`, `attention`, `block` or `incomplete`, with the evidence behind it.
+- **Test tools.** What to test first, the tests a change weakened (removed, skipped, focused or loosened), the verdicts on the reports of your test runs, and uploading those reports.
 
 The server is one Python file with no dependencies (Python 3.9+). It runs on your machine over stdio and calls the Developer Assistant IDE API with your IDE token. It stores nothing.
 
@@ -19,6 +20,22 @@ The server is one Python file with no dependencies (Python 3.9+). It runs on you
 claude mcp add developer-assistant \
   --env DIA_URL=https://dia.example.com --env DIA_TOKEN=ide_… \
   -- python3 /path/to/ide/mcp/dia_mcp.py
+```
+
+## Cursor
+
+In `.cursor/mcp.json` (the project) or `~/.cursor/mcp.json` (every project):
+
+```json
+{
+  "mcpServers": {
+    "developer-assistant": {
+      "command": "python3",
+      "args": ["/path/to/ide/mcp/dia_mcp.py"],
+      "env": { "DIA_URL": "https://dia.example.com", "DIA_TOKEN": "ide_…" }
+    }
+  }
+}
 ```
 
 ## Codex
@@ -64,6 +81,19 @@ Every tool takes an optional `project`; without it, the project is matched from 
 | `get_verification` | Reads a verification again, for example when it was still running. |
 | `get_impact` | Predicts which symbols, routes and tests a change to given paths or symbols affects. Pass its `prediction_id` in the intent of `validate_changes`. |
 | `submit_test_results` | Uploads JUnit XML from your test run (`junit_path` or `junit_xml`), so test results count as evidence. Developer Assistant never runs tests itself. |
+
+### Test tools
+
+They take the same arguments as the tools in Developer Assistant's chat, plus `project` and `commit`. `commit` defaults to the folder's `HEAD`; it can also be a revision id. A commit Developer Assistant has not indexed answers `not_indexed`. Give a regression check as `check_id`, or as `base_revision_id` to use the newest check of that base and this commit. Every answer names the project, the revision, the commit and the check it is for.
+
+| Tool | What it does |
+|---|---|
+| `test_targets` | What to test in this commit, ranked with reasons: routes, pages and files by risk, with routes an existing test reaches cut down. With a check, it adds changed lines no uploaded coverage run reached, surviving mutants (file, line, mutator) and the existing tests to run. A route with a recorded baseline says where its characterization tests download. |
+| `test_changes` | The tests a check found weakened: removed, skipped or focused tests, dropped or loosened assertions, rewritten expected values, new mocks of changed code, rewritten snapshots, coverage exclusions and lowered thresholds, each with file, test, line, before and after. Found by comparing parsed tests, not by a model. While the check runs, it answers with its state. |
+| `test_verification` | The verdicts on uploaded reports: per test, whether it holds on the base version and whether behavior changed on the candidate; how much of the change the tests ran; the mutation score and the survivors on changed lines. |
+| `upload_test_report` | Uploads a report from your run (`report_path`, or `content`): JUnit XML, Cobertura, Clover or lcov, or a Stryker, Infection or mutmut JSON, with `role` `base` or `candidate`. Needs a personal IDE token of a project operator. Developer Assistant never runs tests itself. |
+
+Weakened tests go to the release gate. A person accepts each confirmed one there, in the browser; an agent's token cannot.
 
 ## Reading the verdict
 

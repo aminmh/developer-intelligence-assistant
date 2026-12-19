@@ -83,6 +83,8 @@ class Stub:
                     body, status = {"projects": ["shop"] if "acme/shop" in remote else ["a", "b"]}, 200
                 elif not url.path.startswith("/api/ide/projects/shop/"):
                     body, status = {"detail": "Project access denied."}, 403
+                elif "/test-tools/" in url.path:
+                    body, status = {"state": "done", "tool": url.path.rsplit("/", 1)[1], "project_id": "shop"}, 200
                 elif url.path.endswith("/impact-predictions"):
                     body, status = {"prediction_id": "prd_1", "revision_id": "rev_wt", "seeds": ["A::b"],
                                     "impacted": [{"fqn": f"C{i}::d"} for i in range(60)], "routes": [],
@@ -230,6 +232,7 @@ class McpServerTest(unittest.TestCase):
         names = [t["name"] for t in dia_mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
                                                    lambda: self.client)["result"]["tools"]]
         self.assertEqual(names, ["validate_changes", "get_impact", "submit_test_results", "get_verification",
+                                 "test_targets", "test_changes", "test_verification", "upload_test_report",
                                  "get_quality_report", "get_release_gate", "setup_live_screens", "get_live_screens_status",
                                  "get_component_impact",
                                  "find_existing_implementation", "get_ui_map",
@@ -606,3 +609,71 @@ class ComponentDetailTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestToolsTest(unittest.TestCase):
+    """agent-written-test-checks spec clause 30: the test tools, forwarded to the matching IDE route."""
+
+    def setUp(self):
+        self.stub = Stub()
+        self.client = dia_mcp.Client(self.stub.url, "ide_secret")
+        self.addCleanup(self.stub.close)
+
+    def call(self, name, args, head=lambda: "c" * 40):
+        message = {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": name, "arguments": args}}
+        return dia_mcp.handle(message, lambda: self.client, remote=lambda: None, sleep=lambda _s: None, head=head)["result"]
+
+    def test_schemas_match_the_built_in_tools(self):
+        app = Path(__file__).resolve().parents[2] / "api" / "Python-Service" / "app"
+        sys.path.insert(0, str(app))
+        try:
+            from agent_tools.testing import TESTING_TOOLS
+        except ImportError as exc:  # the app's packages are not installed here
+            self.skipTest(f"the app is not importable: {exc}")
+        finally:
+            sys.path.remove(str(app))
+        adapter = {tool["name"]: tool["inputSchema"] for tool in dia_mcp.TEST_TOOLS}
+        self.assertEqual(set(adapter), {tool.name for tool in TESTING_TOOLS})
+        for tool in TESTING_TOOLS:
+            mine = adapter[tool.name]
+            builtin = tool.input_schema
+            self.assertEqual({k: v for k, v in mine["properties"].items() if k not in dia_mcp.ADAPTER_FIELDS},
+                             builtin["properties"], tool.name)
+            self.assertEqual(mine.get("additionalProperties"), builtin.get("additionalProperties"))
+            # The adapter reads report_path itself, so content is optional there; nothing else changes.
+            self.assertEqual(set(mine.get("required", [])), set(builtin.get("required", [])) - {"content"}, tool.name)
+
+    def test_each_tool_posts_to_its_ide_route_with_the_head_commit(self):
+        for name in ("test_targets", "test_changes", "test_verification"):
+            result = self.call(name, {"project": "shop", "base_revision_id": "rev_a"})
+            self.assertFalse(result["isError"], result["content"][0]["text"])
+            request = self.stub.requests[-1]
+            self.assertEqual((request["method"], request["path"]), ("POST", f"/api/ide/projects/shop/test-tools/{name}"))
+            self.assertEqual(request["body"], {"arguments": {"base_revision_id": "rev_a"}, "commit_sha": "c" * 40})
+            self.assertEqual(request["auth"], "Bearer ide_secret")
+        self.call("test_targets", {"project": "shop", "commit": "rev_" + "1" * 32}, head=lambda: None)
+        self.assertEqual(self.stub.requests[-1]["body"], {"arguments": {}, "revision_id": "rev_" + "1" * 32})
+        self.call("test_targets", {"project": "shop"}, head=lambda: None)
+        self.assertEqual(self.stub.requests[-1]["body"], {"arguments": {}})
+
+    def test_upload_reads_the_report_file(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".xml", delete=False) as handle:
+            handle.write("<testsuite><testcase name='t'/></testsuite>")
+        result = self.call("upload_test_report", {"project": "shop", "check_id": "rc_1", "role": "base",
+                                                  "report_path": handle.name})
+        self.assertFalse(result["isError"])
+        body = self.stub.requests[-1]["body"]["arguments"]
+        self.assertEqual((body["check_id"], body["role"], body["label"]), ("rc_1", "base", Path(handle.name).name))
+        self.assertIn("<testcase", body["content"])
+        self.assertNotIn("report_path", body)
+        missing = self.call("upload_test_report", {"project": "shop", "check_id": "rc_1", "role": "base"})
+        self.assertTrue(missing["isError"])
+        unreadable = self.call("upload_test_report", {"project": "shop", "check_id": "rc_1", "role": "base",
+                                                      "report_path": "/no/such.xml"})
+        self.assertTrue(unreadable["isError"])
+
+    def test_refusals_reach_the_agent_as_tool_errors(self):
+        result = self.call("test_changes", {"project": "other"})
+        self.assertTrue(result["isError"])
+        self.assertIn("403", result["content"][0]["text"])
