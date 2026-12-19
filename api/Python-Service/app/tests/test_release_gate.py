@@ -194,9 +194,9 @@ def test_check_statuses_and_incomplete(store):
     # Clause 18: every check is listed with a status, and every non-passed status has a reason.
     gate = evaluate(_check(_replayed(_report())), store=store, now=NOW)
     assert [c["name"] for c in gate["checks"]] == ["impact", "contracts", "static_rules", "boundaries", "replay",
-                                                   "runtime", "frontend"]
+                                                   "runtime", "frontend", "tests"]
     assert _status(gate) == {"impact": "passed", "contracts": "failed", "static_rules": "failed",
-                             "boundaries": "skipped", "replay": "failed", "runtime": "passed", "frontend": "skipped"}
+                             "boundaries": "skipped", "replay": "failed", "runtime": "passed", "frontend": "skipped", "tests": "skipped"}
     assert all(c["reason"] for c in gate["checks"] if c["status"] != "passed")
 
     # A static-only check skips replay.
@@ -514,7 +514,7 @@ def test_origin_labels_and_inferred_contract_never_blocks(store):
     assert (removed["origin"], removed["effect"], removed["confidence"]) == ("inferred", "needs_acceptance", "probable")
     assert removed["evidence"][0]["type"] == "inferred_contract_diff" and "inferred from routes" in removed["summary"]
     assert not [f for f in gate["findings"] if f["effect"] == "blocks"]
-    assert (gate["outcome"], gate["policy_version"]) == ("conditional", "4")
+    assert (gate["outcome"], gate["policy_version"]) == ("conditional", POLICY_VERSION)
     contracts = [c for c in gate["checks"] if c["name"] == "contracts"][0]
     assert contracts["status"] == "failed" and "no contract file" in contracts["reason"]
 
@@ -601,3 +601,80 @@ def test_frontend_findings(store):
     first = evaluate(_check(report), store=store, now=NOW)["findings"]
     again = evaluate(_check(report), store=store, now=NOW)["findings"]
     assert [f["acceptance_key"] for f in first] == [f["acceptance_key"] for f in again]      # stable keys
+
+
+# --- weakened-test findings (agent-written-test-checks spec clauses 17-21) -----------------------------
+
+def _test_changes(*rows: dict) -> dict:
+    return {"state": "done", "gaps": [], "counts": {}, "findings": [
+        {"id": f"tg{index}", "file": "tests/test_cart.py", "test_id": "test_total", "line": 4, "before": "b",
+         "after": "a", "reaches": [], "behavior_changed": False, "other_side": None, "confidence": "confirmed", **row}
+        for index, row in enumerate(rows)]}
+
+
+def test_integrity_findings_need_acceptance_or_inform_and_never_block(store):
+    report = _clean()
+    report["test_changes"] = _test_changes(
+        {"signal": "test_removed"}, {"signal": "test_skipped", "test_id": "test_a"},
+        {"signal": "test_focused", "test_id": "test_b"}, {"signal": "assertions_dropped", "test_id": "test_c"},
+        {"signal": "assertion_loosened", "test_id": "test_d"}, {"signal": "threshold_lowered", "test_id": "jest.global.lines"},
+        {"signal": "mock_drift", "test_id": "test_e"}, {"signal": "mock_drift", "test_id": "test_f", "confidence": "probable"},
+        {"signal": "expectation_changed", "test_id": "test_g", "confidence": "probable", "behavior_changed": True,
+         "behavior_routes": ["GET /cart"]},
+        {"signal": "expectation_changed", "test_id": "test_h", "confidence": "confirmed"},
+        {"signal": "expectation_changed", "test_id": "test_i", "confidence": "probable"},
+        {"signal": "mock_added", "test_id": "test_j", "confidence": "probable"},
+        {"signal": "snapshot_rewritten", "test_id": "test_k", "confidence": "probable"},
+        {"signal": "coverage_excluded", "test_id": "", "file": "shop/cart.py"})
+    gate = evaluate(_check(report), store=store, now=NOW)
+    rows = [f for f in gate["findings"] if f["category"] == "test_integrity"]
+    assert len(rows) == 14  # one gate finding per weakened-test finding
+    effects = {f["evidence"][0]["test_id"] or f["evidence"][0]["file"]: f["effect"] for f in rows}
+    assert {key for key, effect in effects.items() if effect == "needs_acceptance"} == {
+        "test_total", "test_a", "test_b", "test_c", "test_d", "jest.global.lines", "test_e", "test_g", "test_h"}
+    assert {key for key, effect in effects.items() if effect == "advisory"} == {
+        "test_f", "test_i", "test_j", "test_k", "shop/cart.py"}
+    assert not [f for f in rows if f["effect"] == "blocks"]
+    focused = next(f for f in rows if f["evidence"][0]["signal"] == "test_focused")
+    assert focused["severity"] == "high" and "other tests stop running" in focused["summary"]
+    behavior = next(f for f in rows if f["evidence"][0]["test_id"] == "test_g")
+    assert "GET /cart" in behavior["summary"] and behavior["evidence"][0]["behavior_changed"] is True
+    assert gate["outcome"] == "conditional"
+    tests = next(c for c in gate["checks"] if c["name"] == "tests")
+    assert tests["status"] == "failed" and "accept" in tests["reason"]
+
+
+def test_integrity_acceptance_carries_by_signal_file_and_test(store):
+    """Clause 20: a later check of the same baseline keeps the acceptance of the same weakening."""
+    first = _clean()
+    first["test_changes"] = _test_changes({"signal": "test_skipped", "line": 4})
+    gate = evaluate(_check(first), store=store, now=NOW)
+    [finding] = [f for f in gate["findings"] if f["category"] == "test_integrity"]
+    store.accept("pizza", "chk_1", finding["finding_id"], user="op", reason="Parked with ticket 42.", now=NOW,
+                 acceptance_key=finding["acceptance_key"], base_revision_id=first["base_revision_id"])
+    later = _clean()
+    later["check_id"] = "chk_2"
+    later["test_changes"] = _test_changes({"signal": "test_skipped", "line": 9, "id": "moved-line"})
+    regate = evaluate(_check(later), store=store, now=NOW)
+    [carried] = [f for f in regate["findings"] if f["category"] == "test_integrity"]
+    assert carried["acceptance_key"] == finding["acceptance_key"] and carried["acceptance"]["reason"] == "Parked with ticket 42."
+    assert regate["outcome"] == "pass"
+    other = _clean()
+    other["check_id"] = "chk_3"
+    other["test_changes"] = _test_changes({"signal": "test_skipped", "test_id": "test_other"})
+    assert evaluate(_check(other), store=store, now=NOW)["outcome"] == "conditional"
+
+
+def test_integrity_check_states(store):
+    report = _clean()
+    gate = evaluate(_check(report), store=store, now=NOW)
+    assert next(c for c in gate["checks"] if c["name"] == "tests")["status"] == "skipped"
+    report["test_changes"] = {"state": "unavailable", "reason": "The tests of the two revisions could not be compared.",
+                              "findings": []}
+    gate = evaluate(_check(report), store=store, now=NOW)
+    row = next(c for c in gate["checks"] if c["name"] == "tests")
+    assert (row["status"], row["reason"]) == ("unavailable", "The tests of the two revisions could not be compared.")
+    report["test_changes"] = _test_changes()
+    gate = evaluate(_check(report), store=store, now=NOW)
+    assert next(c for c in gate["checks"] if c["name"] == "tests")["status"] == "passed"
+    assert gate["outcome"] == "pass"
