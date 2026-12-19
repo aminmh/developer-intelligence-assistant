@@ -29,7 +29,8 @@ _SETUP_NOTE = ("These tests call the app in process with FastAPI's TestClient (n
 
 # Redirects are not followed per request: TestClient(follow_redirects=...) needs Starlette 0.31 or later.
 _REQUEST = '''def _request(client, method, path, body):
-    options = {"headers": {"Accept": "application/json"}, "follow_redirects": False}
+    # The Accept header replay sent, so content negotiation answers as it did for the baseline.
+    options = {"headers": {"Accept": "application/json, text/html;q=0.9, */*;q=0.5"}, "follow_redirects": False}
     if body is None:
         return client.request(method, path, **options)
     if isinstance(body, str):

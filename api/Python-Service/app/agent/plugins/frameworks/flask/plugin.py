@@ -28,7 +28,7 @@ _SETUP_NOTE = ("These tests call the app in process with Flask's test client and
                "with DATABASE_URL or the app's config file) and restore it before each run: write probes change it.")
 
 _REQUEST = '''def _request(client, method, path, body):
-    headers = {"Accept": "application/json"}
+    headers = {"Accept": "application/json, text/html;q=0.9, */*;q=0.5"}  # as replay sent it
     if body is None:
         return client.open(path, method=method, headers=headers)
     if isinstance(body, str):

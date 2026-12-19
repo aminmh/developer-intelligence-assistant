@@ -12,6 +12,11 @@ Spec: @.archcore/code-quality/language-fact-producers.spec.md. Two producers rea
 
 One plugin covers javascript, typescript and vue; its records are given for each of them, because
 chunks and fact sites carry their file's own language.
+
+It also lists the project's tests for the legacy test bootstrapper, from the Tree-sitter facts in
+@api/Python-Service/app/agent/core/js_facts.py
+(@.archcore/test-bootstrapper/javascript-facts-come-from-tree-sitter.adr.md); the Express, NestJS and
+Next.js plugins share helpers under ``languages/javascript/``.
 """
 from __future__ import annotations
 
@@ -122,7 +127,8 @@ def reachability_models() -> list:
 
 class TypeScriptLanguagePlugin(SourceLanguagePlugin):
     capabilities = (Capability.LANGUAGE_FACTS, Capability.CODE_METRICS, Capability.DESIGN_VOCABULARY,
-                    Capability.REACHABILITY_MODEL, Capability.TOOLCHAIN, Capability.INSTALLED_PACKAGES)
+                    Capability.REACHABILITY_MODEL, Capability.TOOLCHAIN, Capability.INSTALLED_PACKAGES,
+                    Capability.TEST_CONVENTIONS)
 
     def __init__(self) -> None:
         super().__init__("typescript", (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".vue"),
@@ -150,4 +156,13 @@ class TypeScriptLanguagePlugin(SourceLanguagePlugin):
             from agent.plugins.languages.typescript.packages import provide_installed_packages
 
             return provide_installed_packages(context)
+        if capability == Capability.TEST_CONVENTIONS:  # Jest, Vitest, Mocha, node:test and Playwright files
+            from agent.interfaces.capabilities import CapabilityUnavailable
+            from agent.plugins.languages.javascript.testing import provide_tests
+
+            facts = context.facts("javascript")  # Tree-sitter facts of the legacy test bootstrapper
+            if facts is None:
+                raise CapabilityUnavailable("No JavaScript or TypeScript file of this revision could be read, so "
+                                            "tests cannot be listed.")
+            return provide_tests(context, facts)
         return super().provide(capability, context)

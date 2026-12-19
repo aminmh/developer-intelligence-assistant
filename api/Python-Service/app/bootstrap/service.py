@@ -1,0 +1,203 @@
+"""Load revisions, history, Sentry issues and reports for the bootstrapper's two answers.
+
+- ``priorities``: where to test first on one revision (spec clauses 1-6).
+- ``verification``: what uploaded reports say about a regression check's generated tests, the change's coverage,
+  and which existing tests to run for the change (spec clauses 12-22).
+"""
+
+from __future__ import annotations
+
+import io
+import zipfile
+from contextlib import ExitStack
+from typing import Any, Callable
+
+from bootstrap import reports as report_formats
+
+ROLES = ("base", "candidate")
+MAX_COMPLEXITY_FILES = 3000
+
+
+class BootstrapError(ValueError):
+    """The request cannot be served as asked; the message says why."""
+
+
+def _names(archive: bytes) -> list[str]:
+    with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
+        return [info.filename for info in bundle.infolist() if not info.is_dir()]
+
+
+def _sentry_issues(project_id: str) -> list[dict[str, Any]] | None:
+    """The project's stored Sentry issues; None when Sentry is not connected."""
+    try:
+        from telemetry.sentry.connection import SentryConnectionStore
+        from telemetry.sentry.store import SentryIssueStore
+
+        if SentryConnectionStore().get(project_id) is None:
+            return None
+        return SentryIssueStore().issues(project_id, limit=1000)
+    except Exception:  # noqa: BLE001 — Sentry evidence is optional
+        return None
+
+
+def _history(project_id: str, snapshot: dict[str, Any]) -> tuple[Any, str | None]:
+    """(Churn or None, note) from the history stored with a Git-synced revision."""
+    from bootstrap.churn import churn_from_history
+    from code_quality.history_secrets import load_history
+
+    try:
+        data = load_history(project_id, snapshot)
+    except Exception:  # noqa: BLE001 — storage trouble only removes a factor
+        return None, "The stored Git history could not be loaded, so change frequency is left out."
+    if data is None:
+        return None, None
+    try:
+        return churn_from_history(data, snapshot["commit_sha"]), None
+    except (ValueError, OSError) as exc:
+        return None, f"{exc} Change frequency is left out."
+
+
+def priorities(project_id: str, revision_id: str, *, loader: Callable[[str, str], Any] | None = None,
+               sentry: Callable[[str], list[dict[str, Any]] | None] = _sentry_issues,
+               history: Callable[[str, dict[str, Any]], tuple[Any, str | None]] = _history) -> dict[str, Any]:
+    from agent.core.capability import Capability
+    from bootstrap.churn import map_paths
+    from bootstrap.complexity import GRAMMARS, measure
+    from bootstrap.ranking import Evidence, errors_by_file, rank
+    from code_quality.framework_evidence import archive_context, collect_capabilities
+
+    if loader is None:
+        from regression.service import _load_revision as loader
+    revision = loader(project_id, revision_id)
+    archive = revision.archive_loader()
+    with archive_context(archive, _names(archive)) as context:
+        collected = collect_capabilities(context, {Capability.ROUTE_ANALYSIS, Capability.PAGE_ROUTES,
+                                                   Capability.TEST_CONVENTIONS})
+        files = set(context.files)
+        complexity = {}
+        for path in sorted(files)[:MAX_COMPLEXITY_FILES * 4]:
+            if len(complexity) >= MAX_COMPLEXITY_FILES:
+                break
+            if "." + path.rsplit(".", 1)[-1].lower() not in GRAMMARS or "node_modules/" in path or path.startswith("vendor/"):
+                continue
+            text = context.read_text(path, 500_000)
+            measured = measure(path, text.encode("utf-8")) if text is not None else None
+            if measured is not None:
+                complexity[path] = measured
+    churn, history_note = history(project_id, revision.snapshot)
+    issues = sentry(project_id)
+    evidence = Evidence(
+        files=files, routes=list(collected[Capability.ROUTE_ANALYSIS].records),
+        pages=list(collected[Capability.PAGE_ROUTES].records), tests=list(collected[Capability.TEST_CONVENTIONS].records),
+        complexity=complexity, churn=map_paths(churn.files, files) if churn else None,
+        errors=errors_by_file(issues, files) if issues is not None else None,
+        history={"commits": churn.commits, "since": churn.since, "shallow": churn.shallow} if churn else None)
+    result = rank(evidence)
+    if history_note:
+        result["notes"].insert(0, history_note)
+    gaps = [gap["reason"] for capability in (Capability.ROUTE_ANALYSIS, Capability.TEST_CONVENTIONS)
+            for gap in collected[capability].gaps if "does not provide" not in gap["reason"]]
+    if not collected[Capability.ROUTE_ANALYSIS].providers and not collected[Capability.PAGE_ROUTES].providers:
+        gaps.append("No supported framework was detected, so there are no routes or pages to rank; the file list "
+                    "still ranks source files.")
+    result["notes"] += gaps
+    return {"project_id": project_id, "revision_id": revision_id, **result}
+
+
+# --- reports --------------------------------------------------------------------------------------------
+
+def upload_report(store: Any, project_id: str, check_id: str, body: Any, user_id: str | None = None) -> dict[str, Any]:
+    if not isinstance(body, dict):
+        raise BootstrapError("Send a JSON object with role and content.")
+    role = body.get("role")
+    if role not in ROLES:
+        raise BootstrapError("role must be 'base' or 'candidate': which version the tests ran on.")
+    content = body.get("content")
+    if not isinstance(content, str) or not content.strip():
+        raise BootstrapError("content must be the report's text.")
+    kind = body.get("kind") or None
+    label = body.get("label")
+    if label is not None and (not isinstance(label, str) or len(label) > 120):
+        raise BootstrapError("label must be text of at most 120 characters.")
+    try:
+        summary = report_formats.parse(content, kind)
+    except report_formats.ReportError as exc:
+        raise BootstrapError(str(exc)) from exc
+    kind = summary.pop("kind")
+    try:
+        saved = store.add_report(project_id, check_id, kind, role, summary, label=label, created_by=user_id)
+    except ValueError as exc:
+        raise BootstrapError(str(exc)) from exc
+    return _brief(saved)
+
+
+def _brief(report: dict[str, Any]) -> dict[str, Any]:
+    summary = report.get("summary") or {}
+    brief = {key: report[key] for key in ("report_id", "kind", "role", "label", "created_at")}
+    if report["kind"] == "junit":
+        brief["counts"] = summary.get("counts")
+    elif report["kind"] == "mutation":
+        brief["score"], brief["totals"] = summary.get("score"), summary.get("totals")
+    else:
+        brief["rate"], brief["lines"] = summary.get("rate"), summary.get("lines")
+    return brief
+
+
+def list_reports(store: Any, project_id: str, check_id: str) -> list[dict[str, Any]]:
+    return [_brief(report) for report in store.reports(project_id, check_id)]
+
+
+def _changed(project_id: str, check: dict[str, Any], loader: Callable[[str, str], Any]) -> tuple[dict[str, set[int]], list[Any]]:
+    """Changed candidate lines per file, and the candidate's tests (``test_conventions``)."""
+    from agent.core.capability import Capability
+    from bootstrap.verify import MAX_CHANGED_FILES, MAX_FILE_BYTES, changed_lines
+    from code_quality.framework_evidence import archive_context, collect_capabilities
+
+    base = loader(project_id, check["base_revision_id"]).archive_loader()
+    candidate = loader(project_id, check["candidate_revision_id"]).archive_loader()
+    changed: dict[str, set[int]] = {}
+    with ExitStack() as stack:
+        old = stack.enter_context(archive_context(base, _names(base)))
+        new = stack.enter_context(archive_context(candidate, _names(candidate)))
+        tests = list(collect_capabilities(new, {Capability.TEST_CONVENTIONS})[Capability.TEST_CONVENTIONS].records)
+        old_files = set(old.files)
+        for path in sorted(new.files):
+            if len(changed) >= MAX_CHANGED_FILES:
+                break
+            after = new.read_text(path, MAX_FILE_BYTES)
+            before = old.read_text(path, MAX_FILE_BYTES) if path in old_files else None
+            if after is None or after == before:
+                continue
+            lines = changed_lines(before, after)
+            if lines:
+                changed[path] = lines
+    return changed, tests
+
+
+def verification(store: Any, project_id: str, check_id: str, *, loader: Callable[[str, str], Any] | None = None) -> dict[str, Any]:
+    from bootstrap.verify import change_coverage, mutation_summary, tests_to_run, verify_tests
+
+    if loader is None:
+        from regression.service import _load_revision as loader
+    check = store.get(project_id, check_id)
+    if check["state"] != "done":
+        raise BootstrapError("Run the static check first: verification compares against its report.")
+    uploaded = store.reports(project_id, check_id)
+    notes = []
+    changed: dict[str, set[int]] = {}
+    tests: list[Any] = []
+    try:
+        changed, tests = _changed(project_id, check, loader)
+    except Exception:  # noqa: BLE001 — the verdicts still stand without the change's lines
+        notes.append("The two revisions' sources could not be read, so change coverage and tests to run are left out.")
+    result = {"check_id": check_id, **verify_tests(check_id, uploaded), "mutation": mutation_summary(uploaded),
+              "change_coverage": change_coverage(changed, uploaded),
+              "tests_to_run": tests_to_run(check["report"], tests, set(changed)) if changed or check["report"].get("tests") else [],
+              "changed_files": len(changed), "reports": [_brief(report) for report in uploaded], "notes": notes}
+    if not uploaded:
+        result["notes"].append("No reports uploaded yet. Run the bundle's tests on the base version with a JUnit "
+                               "reporter and upload the report with role 'base'.")
+    elif result["change_coverage"] is None and changed:
+        result["notes"].append("Upload a coverage report from a candidate run (Cobertura, Clover or lcov) to see how "
+                               "much of the change the tests run.")
+    return result

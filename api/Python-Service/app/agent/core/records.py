@@ -260,6 +260,22 @@ class TestTemplateRecord:
 
 
 @dataclass(frozen=True)
+class PageRecord:
+    """Capability ``page_routes``: one client-side page of a front end (a router entry or a file-based page).
+
+    Pages are tested in a browser, not over plain HTTP: a single-page app answers every path with the same
+    HTML, so only a rendered page shows what changed.
+    """
+
+    framework: str
+    path: str                          # "/orders/{id}"; parameters in braces
+    component: str | None              # the component that renders it, when known
+    file: str                          # where the route is declared (or the page file itself)
+    line: int
+    params: tuple[str, ...] = ()       # parameter names a test needs a real value for
+
+
+@dataclass(frozen=True)
 class PackageRecord:
     """Capability ``installed_packages``: one package a lockfile pins, as the project runs it.
 

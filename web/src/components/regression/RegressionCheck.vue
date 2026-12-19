@@ -15,7 +15,9 @@ import RegressionHeader from './RegressionHeader.vue';
 import RegressionReplayTests from './RegressionReplayTests.vue';
 import RegressionRoutes from './RegressionRoutes.vue';
 import RegressionStaticRules, { type RuleSummary } from './RegressionStaticRules.vue';
+import TestPriorities from './TestPriorities.vue';
 import UpgradeBaseline from './UpgradeBaseline.vue';
+import VerificationPanel from './VerificationPanel.vue';
 import { attentionTarget, preselectBase, type AttentionItem, type FrameworkVersion, type Summary, type Tab, type Verdict } from './regressionView';
 
 type Head = { tier: string; coverage: string; notes: string[]; partial: { capability: string; status: string; affects: string; reasons: string[] }[];
@@ -129,6 +131,7 @@ onBeforeUnmount(() => { if (timer) clearTimeout(timer); });
       <UpgradeBaseline :project-id="projectId" :revision-id="candidateRevisionId" :revisions="revisions" />
     </div>
     <template v-else>
+    <TestPriorities :project-id="projectId" :revision-id="candidateRevisionId" @ask-agent="(prompt: string) => emit('askAgent', prompt)" />
     <p class="mt-1 text-xs text-slate-500">
       Compares the selected revision with a base revision: what changed, which routes depend on it, and what no test or runtime data
       covers. The app reads code only; it never runs your project.
@@ -182,6 +185,8 @@ onBeforeUnmount(() => { if (timer) clearTimeout(timer); });
                                  :checklist="done.report.baseline_checklist" @report-changed="open(done.check_id)" />
         </KeepAlive>
       </div>
+
+      <VerificationPanel :project-id="projectId" :check-id="done.check_id" />
     </template>
     </template>
   </section>

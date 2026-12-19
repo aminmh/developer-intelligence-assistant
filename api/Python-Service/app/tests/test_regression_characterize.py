@@ -285,13 +285,15 @@ def test_verified_range_of_each_template():
     from regression.characterize import template_range_note
 
     assert PEST.package == "laravel/framework" and PEST.verified_range == ("12.0", "13.0")  # pizza-builder, 12.69.1
-    assert PHPUNIT.verified_range == () and WEB_TEST_CASE.verified_range == ()  # never run against a real project
+    assert PHPUNIT.verified_range == ()  # never run against a real project
+    assert WEB_TEST_CASE.verified_range == ("7.3", "7.4")  # scripts/symfony_template_live_check.py, 7.3.11
     assert WEB_TEST_CASE.package == "symfony/framework-bundle"
     assert template_range_note(PEST, {"laravel/framework": "12.69.1"}) is None
     newer = template_range_note(PEST, {"laravel/framework": "13.0.2"})
     assert "verified on laravel/framework 12.0 up to (not including) 13.0" in newer and "installs 13.0.2" in newer
     assert "version is unknown" in template_range_note(PEST, {})
-    assert "has not been run against a real project" in template_range_note(WEB_TEST_CASE, {"symfony/framework-bundle": "7.4.0"})
+    assert template_range_note(WEB_TEST_CASE, {"symfony/framework-bundle": "7.3.11"}) is None
+    assert "has not been run against a real project" in template_range_note(PHPUNIT, {"laravel/framework": "12.0.0"})
 
 
 def test_verified_range_outside_marks_the_bundle_partial():

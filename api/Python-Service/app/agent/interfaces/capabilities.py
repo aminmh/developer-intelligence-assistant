@@ -23,6 +23,7 @@ from agent.core.records import (
     MetricProfileRecord,
     PackageRecord,
     PackageUsageRecord,
+    PageRecord,
     ParamHintRecord,
     ProducerRecord,
     ReachabilityModelRecord,
@@ -59,6 +60,7 @@ RECORD_TYPES: dict[Capability, tuple[type, ...]] = {
     Capability.DESIGN_VOCABULARY: (DesignVocabularyRecord,),
     Capability.REACHABILITY_MODEL: (ReachabilityModelRecord,),
     Capability.TOOLCHAIN: (ToolchainRecord,),
+    Capability.PAGE_ROUTES: (PageRecord,),
 }
 
 

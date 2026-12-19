@@ -10,10 +10,13 @@ from __future__ import annotations
 from agent.core.di import Container
 from agent.core.registry import PluginRegistry
 from agent.plugins.frameworks.django import DjangoFrameworkPlugin
+from agent.plugins.frameworks.express import ExpressFrameworkPlugin
 from agent.plugins.frameworks.fastapi import FastApiFrameworkPlugin
 from agent.plugins.frameworks.flask import FlaskFrameworkPlugin
 from agent.plugins.frameworks.frontend import AngularFrameworkPlugin, ReactFrameworkPlugin, VueFrameworkPlugin
 from agent.plugins.frameworks.laravel import LaravelFrameworkPlugin
+from agent.plugins.frameworks.nestjs import NestFrameworkPlugin
+from agent.plugins.frameworks.nextjs import NextFrameworkPlugin
 from agent.plugins.frameworks.symfony import SymfonyFrameworkPlugin
 from agent.plugins.languages.php import PhpLanguagePlugin
 from agent.plugins.languages.go import GoLanguagePlugin
@@ -39,6 +42,8 @@ def register_builtins(registry: PluginRegistry, container: Container | None = No
     registry.register_framework(SymfonyFrameworkPlugin())
     for python_plugin in (DjangoFrameworkPlugin(), FlaskFrameworkPlugin(), FastApiFrameworkPlugin()):
         registry.register_framework(python_plugin)
+    for javascript_plugin in (ExpressFrameworkPlugin(), NestFrameworkPlugin(), NextFrameworkPlugin()):
+        registry.register_framework(javascript_plugin)
     registry.register_framework(TestFrameworkPlugin())
     for frontend_plugin in (AngularFrameworkPlugin(), ReactFrameworkPlugin(), VueFrameworkPlugin()):
         registry.register_framework(frontend_plugin)

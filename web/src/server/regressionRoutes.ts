@@ -271,4 +271,41 @@ export function registerRegressionRoutes(app: Express, deps: RegressionDependenc
     const user = access(res, req.params.projectId, true); if (!user) return;
     return testBundle(req, res, user, baselinePath(req, '/tests'), `baseline-tests-${req.params.baselineId}.zip`);
   });
+
+  // --- legacy test bootstrapper (@.archcore/test-bootstrapper/legacy-test-bootstrapper.spec.md) -------------
+  // Where to test first is read-only. Uploading or deleting a report changes the check, so it is an operator
+  // action like saving probes; the report itself is the developer's own test output, parsed and summarized upstream.
+  app.get('/api/regression/projects/:projectId/test-priorities', async (req, res) => {
+    const user = access(res, req.params.projectId, false); if (!user) return;
+    const revisionId = typeof req.query.revision_id === 'string' ? req.query.revision_id : '';
+    if (!revisionId) return res.status(422).json({ detail: 'Choose a revision.' });
+    return forward(res, user, `/projects/${encodeURIComponent(req.params.projectId)}/test-priorities?revision_id=${encodeURIComponent(revisionId)}`,
+      'Test priorities are unavailable.');
+  });
+
+  app.get('/api/regression/projects/:projectId/checks/:checkId/reports', async (req, res) => {
+    const user = access(res, req.params.projectId, false); if (!user) return;
+    return forward(res, user, checkPath(req, '/reports'), 'Reports are unavailable.');
+  });
+
+  app.post('/api/regression/projects/:projectId/checks/:checkId/reports', async (req, res) => {
+    const user = access(res, req.params.projectId, true); if (!user) return;
+    const value = pick(body(req), ['role', 'kind', 'label', 'content']);
+    if (typeof value.content !== 'string' || value.content.length > 10 * 1024 * 1024) {
+      return res.status(422).json({ detail: 'Upload a report of at most 10 MB.' });
+    }
+    return forward(res, user, checkPath(req, '/reports'), 'The report could not be uploaded.',
+      { method: 'POST', body: JSON.stringify(value) });
+  });
+
+  app.delete('/api/regression/projects/:projectId/checks/:checkId/reports/:reportId', async (req, res) => {
+    const user = access(res, req.params.projectId, true); if (!user) return;
+    return forward(res, user, checkPath(req, `/reports/${encodeURIComponent(req.params.reportId)}`),
+      'The report could not be deleted.', { method: 'DELETE' });
+  });
+
+  app.get('/api/regression/projects/:projectId/checks/:checkId/verification', async (req, res) => {
+    const user = access(res, req.params.projectId, false); if (!user) return;
+    return forward(res, user, checkPath(req, '/verification'), 'Verification is unavailable.');
+  });
 }

@@ -98,7 +98,7 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 
 ## Clarifications
 
-- 2026-12-19: Python providers added (Django, Flask, FastAPI) with pytest templates, per @.archcore/test-bootstrapper/python-facts-come-from-the-standard-ast-parser.adr.md; no clause changed. Checks: `test_python_framework_plugins.py`.
+- 2026-12-19: providers added for Python (Django, Flask, FastAPI; pytest templates) and JavaScript (Express, NestJS, Next.js; node:test templates), Symfony gained run and probe hints, and its WebTestCase template passed its first real run (7.3.11). Bundles add Playwright page tests for front ends. All per @.archcore/test-bootstrapper/legacy-test-bootstrapper.spec.md; no clause changed. Generated text assertions now skip machine-specific lines (stack frames, absolute paths).
 - 2026-11-23: clauses 23-25 added at the knowledge-layer closeout (api 1b10db2); they record what that plan delivered to this check, so they outlive the removed plan.
 - 2026-11-22: the user chose static diff, record-and-replay and characterization tests; developer-run targets; web UI and agent tool; probes from routes, HAR import and later telemetry; GET by default with writes opt-in.
 - 2026-11-22: the user asked that projects never run before, with no telemetry, still get a check (tiers, baseline checklist).

@@ -26,7 +26,7 @@ VERIFIED_RANGE: tuple[str, str] = ("4.2", "6.2")
 _SETTINGS = re.compile(r"""DJANGO_SETTINGS_MODULE['"]\s*,\s*['"]([\w.]+)['"]""")
 
 _REQUEST = '''def _request(client, method, path, body):
-    headers = {"HTTP_ACCEPT": "application/json"}
+    headers = {"HTTP_ACCEPT": "application/json, text/html;q=0.9, */*;q=0.5"}  # as replay sent it
     if body is None:
         return client.generic(method, path, **headers)
     data = body if isinstance(body, str) else json.dumps(body)

@@ -13,7 +13,7 @@ The legacy test bootstrapper (@.archcore/test-bootstrapper/implement-legacy-test
 ## Decision
 
 1. The app never runs generated tests or mutation tools. The bundle's README gives the developer the exact commands.
-2. The developer, or their CI, uploads the standard reports those commands write: JUnit XML for test results, Cobertura or coverage.py XML for coverage, and the mutation tool's own JSON report.
+2. The developer, or their CI, uploads the standard reports those commands write: JUnit XML for test results, Cobertura, Clover or lcov for coverage, and the mutation tool's own JSON report.
 3. The app reads reports as data and links each result to the bundle's tests by file and test name. It reports per test: passed on base, stable across runs, and mutants killed.
 4. A test with no uploaded result stays `unverified`, never `verified`.
 5. A test that fails on the base version is marked wrong, not a regression, because characterization tests describe the base version.
@@ -29,4 +29,5 @@ The legacy test bootstrapper (@.archcore/test-bootstrapper/implement-legacy-test
 - Verification works for any runner that writes JUnit XML, which covers PHPUnit, Pest, pytest, Jest and Vitest.
 - Verification is only as fresh as the last upload. The report shows the upload time and revision.
 - Uploaded reports are untrusted input: size limits, XML parsing without external entities, and no paths outside the bundle.
+- Implemented 2026-12-19 in @api/Python-Service/app/bootstrap/reports.py and verify.py: JUnit, Cobertura, Clover, lcov, and mutation JSON (Stryker's schema, Infection's JSON log, mutmut's export-cicd-stats). A generated test is matched by the bundle name in its class, file or (for node:test) suite.
 - Proposed on 2026-12-19 to reconcile the bootstrapper's verification step with the no-execution rule. Status stays `draft` until the user accepts it.

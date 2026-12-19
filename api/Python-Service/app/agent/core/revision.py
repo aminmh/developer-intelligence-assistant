@@ -128,6 +128,10 @@ def _default_loader(context: RevisionContext) -> Callable[[str], Any]:
             from agent.core.python_facts import build_facts
 
             return build_facts(context)
+        if language == "javascript":  # JavaScript and TypeScript through Tree-sitter; nothing is run
+            from agent.core.js_facts import build_facts as build_js_facts
+
+            return build_js_facts(context)
         if language != "php":
             return None
         from agent.core.facts import facts_for_workspace
