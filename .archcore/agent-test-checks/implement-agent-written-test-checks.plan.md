@@ -75,29 +75,35 @@ Decisions: @.archcore/agent-test-checks/weakened-tests-are-found-by-comparing-te
 
 ### Phase 3: tools
 
-8. [ ] T8 Survivors in mutation summaries (Stryker `location.start.line`, `mutatorName`, `replacement`; Infection `originalStartLine`, `mutatorName`), at most 200
+8. [x] T8 Survivors in mutation summaries (Stryker `location.start.line`, `mutatorName`, `replacement`; Infection `originalStartLine`, `mutatorName`), at most 200
 
    - files: @api/Python-Service/app/bootstrap/reports.py @api/Python-Service/app/bootstrap/verify.py
    - covers: spec#31, F4
    - done when: `... pytest tests/test_bootstrapper.py -k survivors` passes
+   - proof: `pytest tests/test_bootstrapper.py -k survivors` @ e8d0cb8
 
-9. [ ] T9 Tool handlers and built-in registration; route `GET /projects/{p}/test-targets`
+9. [x] T9 Tool handlers and built-in registration; route `GET /projects/{p}/test-targets`
 
    - files: @api/Python-Service/app/agent_tools/testing.py @api/Python-Service/app/agent_tools/builtins.py @api/Python-Service/app/bootstrap/http.py
    - covers: spec#22-26, spec#29, F2-F3
    - done when: `... pytest tests/test_agent_testing_tools.py` passes
+   - note: `test_verification` reports `mutation.changed_lines` (survivors on changed lines, matched by path suffix) rather than a score: reports keep survivors but not killed mutants per line, so a changed-lines score cannot be computed. In the chat, the runtime's 32 KB argument cap limits `upload_test_report`; the IDE route takes 10 MB.
+   - proof: `pytest tests/test_agent_testing_tools.py` @ 1f0b1ed
 
-10. [ ] T10 IDE routes for the first four tools (`api_fixtures` comes in T17); operator-token rule for uploads
+10. [x] T10 IDE routes for the first four tools (`api_fixtures` comes in T17); operator-token rule for uploads
 
     - files: @web/src/server/ideRoutes.ts @web/tests/ideRoutes.test.ts
     - covers: spec#27-28
     - done when: `npx tsx --test tests/ideRoutes.test.ts` passes
+    - note: one route, `POST /api/ide/projects/{p}/test-tools/{tool}`, forwards to `POST /projects/{p}/test-tools/{tool}` in @api/Python-Service/app/testguard/http.py, which resolves the commit and runs the chat's handler. Tests sit in @web/tests/ideTestToolRoutes.test.ts, on the shared IDE harness.
+    - proof: `npx tsx --test tests/ideRoutes.test.ts tests/ideTestToolRoutes.test.ts` @ 212dc22
 
 11. [ ] T11 MCP adapter: stdio server, the first four tools, `DIA_URL` and `DIA_TOKEN`, README with Claude Code and Cursor setup
 
     - files: @ide/mcp/
     - covers: spec#30, F5
     - done when: `npm test` in ide/mcp passes, and Claude Code lists and calls the tools against a local stack
+    - note: the adapter is the existing stdlib Python server (@ide/mcp/dia_mcp.py), so its check is `python3 -m unittest ide/mcp/test_dia_mcp.py`. That passes @ f34eece, including the comparison with the built-in schemas, and a stdio `tools/list` names the four tools. Still open: Claude Code calling them against a running local stack with an IDE token.
 
 ### Phase 4: front end and back end together
 
