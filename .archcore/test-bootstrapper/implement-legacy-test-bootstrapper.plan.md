@@ -25,37 +25,41 @@ Decisions: @.archcore/test-bootstrapper/python-facts-come-from-the-standard-ast-
    - files: @api/Python-Service/app/agent/core/python_facts.py @api/Python-Service/app/agent/plugins/languages/python/ @api/Python-Service/app/agent/plugins/frameworks/django/ @api/Python-Service/app/agent/plugins/frameworks/flask/ @api/Python-Service/app/agent/plugins/frameworks/fastapi/
    - covers: spec#7-8, spec#11
    - done when: `... pytest tests/test_python_framework_plugins.py` passes
-   - proof: 17 passed, Python 3.12.3, 2026-12-19, outside Docker
+   - proof: `pytest tests/test_python_framework_plugins.py` @ 8b3138a
 
 2. [x] T2 JavaScript facts (Tree-sitter), test listing on the `typescript` language plugin (shared helpers under `languages/javascript/`), and Express, NestJS, Next.js plugins
 
    - files: @api/Python-Service/app/agent/core/js_facts.py @api/Python-Service/app/agent/plugins/languages/javascript/ @api/Python-Service/app/agent/plugins/frameworks/express/ @api/Python-Service/app/agent/plugins/frameworks/nestjs/ @api/Python-Service/app/agent/plugins/frameworks/nextjs/
    - covers: spec#7-8, spec#11
    - done when: `... pytest tests/test_javascript_framework_plugins.py` passes
-   - proof: 11 passed, 2026-12-19
+   - proof: `pytest tests/test_javascript_framework_plugins.py` @ 8b3138a
 
 3. [x] T3 Front ends: `PAGE_ROUTES` from the UI map and Playwright page tests in the bundle
 
    - files: @api/Python-Service/app/agent/plugins/frameworks/frontend/plugin.py @api/Python-Service/app/regression/pages.py @api/Python-Service/app/regression/characterize.py @api/Python-Service/app/regression/replay_service.py
    - covers: spec#9-10
    - done when: `... pytest tests/test_javascript_framework_plugins.py -k pages` passes
+   - proof: `pytest tests/test_javascript_framework_plugins.py -k pages` @ 68cb00c
 
 4. [x] T4 Symfony run hints and probe hints
 
    - files: @api/Python-Service/app/agent/plugins/frameworks/symfony/run_hints.py @api/Python-Service/app/agent/plugins/frameworks/symfony/probe_hints.py
    - covers: spec#7
    - done when: `... pytest tests/test_bootstrapper.py -k symfony` passes
+   - proof: `pytest tests/test_bootstrapper.py -k symfony` @ 68cb00c
 
 5. [x] T5 Real runs of every new or unverified template; set verified ranges
 
    - files: @api/Python-Service/scripts/python_templates_live_check.py @api/Python-Service/scripts/javascript_templates_live_check.py @api/Python-Service/scripts/symfony_template_live_check.py
    - covers: spec#8, spec#11
    - done when: each script prints `True` for every framework on each version in the range
-   - proof: see Clarifications 2026-12-19
+   - proof: `python_templates_live_check.py`, `javascript_templates_live_check.py` and `symfony_template_live_check.py` print `True` on every version listed in Clarifications (re-run 2026-12-19) @ b43f55b
 
 6. [x] T6 Routes of non-PHP projects in `backend_routes`, and function handlers in the impact walk
 
    - files: @api/Python-Service/app/projects/backend_routes.py @api/Python-Service/app/inspection/impact.py
+   - done when: `... pytest tests/test_python_framework_plugins.py -k backend_routes` passes
+   - proof: `pytest tests/test_python_framework_plugins.py -k backend_routes` @ e70f116
 
 ### Phase 2: where to test first
 
@@ -132,6 +136,8 @@ Decisions: @.archcore/test-bootstrapper/python-facts-come-from-the-standard-ast-
 
 - 2026-12-19: applied onto `release.1.7.0` as branch `feature/legacy-test-bootstrapper`. That base already had `python` and `typescript` language plugins built on `SourceLanguagePlugin`, so the patch's separate `python` and `javascript` plugins were folded in: the `python` plugin gains `test_conventions` and `installed_packages`, the `typescript` plugin gains `test_conventions` (it already gave installed packages, now the single npm lockfile reader), and both detect from a root manifest (0.9 Python, 0.8 `package.json`) besides file share, so small projects reach the 0.5 threshold of `collect`. Bundle names keep `UpgradeBaseline…` for upgrade baselines. The regression page keeps its tabbed layout: "Where to test first" sits above the compare form, "Verify the tests" below the report tabs.
 - 2026-12-19: before merge, three regexes over Python source were replaced with `ast` (@.archcore/code-quality/language-fact-producers.spec.md rule 1): Django's `DJANGO_SETTINGS_MODULE` comes from `os.environ.setdefault(...)` or `os.environ[...] =` in the parsed `manage.py`/`wsgi.py`/`asgi.py`, constants resolved; detection without a manifest checks a file's real absolute imports (`python_facts.top_level_imports`, cached per file), so an import named in a comment, docstring or string no longer counts; `setup.py` requirements come from `setup()`'s `install_requires`, `tests_require` and `extras_require`, following constants and `+`. No bootstrapper module is `retiring` in `tests/test_no_source_regex.py`.
+
+- 2026-12-19, Phase 1 re-proven on the branch: every live check re-run on its listed versions passed (Django 4.2.30, 5.2.20, 6.1.4; Flask 2.3.3, 3.1.3; FastAPI 0.100.1 with `httpx<0.28`, 0.115.14, 0.168.3; express 4.21.2, 5.3.0; @nestjs/core 10.4.22, 11.2.14; next 14.2.35, 15.5.31; @playwright/test 1.49.1, 1.66.1; symfony/framework-bundle 7.3.11). Found and fixed: vite preview listened on `::1` so the page check never saw it and left it running; the Symfony setup lacked `symfony/string` and, without Flex, mixed 8.x components into 7.x; FastAPI 0.100's TestClient breaks on httpx 0.28 (template note added). Symfony 7.3 is blocked by Composer's security advisories now; the check ran in a scratch project with the advisory block turned off. Symfony 7.4.27 also passed (range widening is T15).
 
 ## Declared Delta
 
