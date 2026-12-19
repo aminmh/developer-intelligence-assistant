@@ -174,6 +174,19 @@ def _changed(project_id: str, check: dict[str, Any], loader: Callable[[str, str]
     return changed, tests
 
 
+def _survivors_on(changed: dict[str, set[int]], survivors: list[dict[str, Any]]) -> dict[str, Any]:
+    """Survivors on the change's lines (agent-written-test-checks spec clause 25). Reports name files by the path
+    the tool saw, often absolute, so a survivor matches a changed file that ends its path."""
+    def lines_of(path: str) -> set[int] | None:
+        path = path.replace("\\", "/")
+        return next((lines for name, lines in changed.items() if path == name or path.endswith("/" + name)), None)
+
+    rows = [row for row in survivors if row.get("line") in (lines_of(str(row.get("file") or "")) or set())]
+    return {"survivors": len(rows), "rows": rows[:40],
+            "note": "Counts survivors the report kept (at most 200); killed mutants are not kept per line, so there is "
+                    "no score for changed lines alone."}
+
+
 def verification(store: Any, project_id: str, check_id: str, *, loader: Callable[[str, str], Any] | None = None) -> dict[str, Any]:
     from bootstrap.verify import change_coverage, mutation_summary, tests_to_run, verify_tests
 
@@ -190,7 +203,10 @@ def verification(store: Any, project_id: str, check_id: str, *, loader: Callable
         changed, tests = _changed(project_id, check, loader)
     except Exception:  # noqa: BLE001 — the verdicts still stand without the change's lines
         notes.append("The two revisions' sources could not be read, so change coverage and tests to run are left out.")
-    result = {"check_id": check_id, **verify_tests(check_id, uploaded), "mutation": mutation_summary(uploaded),
+    mutation = mutation_summary(uploaded)
+    if mutation is not None and changed:
+        mutation["changed_lines"] = _survivors_on(changed, mutation.get("survivors") or [])
+    result = {"check_id": check_id, **verify_tests(check_id, uploaded), "mutation": mutation,
               "change_coverage": change_coverage(changed, uploaded),
               "tests_to_run": tests_to_run(check["report"], tests, set(changed)) if changed or check["report"].get("tests") else [],
               "changed_files": len(changed), "reports": [_brief(report) for report in uploaded], "notes": notes}
