@@ -6,10 +6,11 @@ Plan: @.archcore/test-bootstrapper/implement-legacy-test-bootstrapper.plan.md. K
 
 from __future__ import annotations
 
-import re
+import ast
 from typing import TYPE_CHECKING
 
 from agent.core.capability import Capability
+from agent.core.python_facts import argument, call_name, dotted
 from agent.core.records import RunHintRecord, TestTemplateRecord
 from agent.core.types import AnalysisResult, AnalysisScope, DetectionResult, Project, RuntimeInspection, Tool, Workspace
 from agent.interfaces.validator import Validator
@@ -23,7 +24,7 @@ PACKAGE = "django"
 # Versions a real run passed on: Django 4.2.30, 5.2.20 and 6.1.4 (pytest-django 4.14). The generated tests passed on a
 # recorded base app and failed after one response changed (2026-12-19). Widen only after another run.
 VERIFIED_RANGE: tuple[str, str] = ("4.2", "6.2")
-_SETTINGS = re.compile(r"""DJANGO_SETTINGS_MODULE['"]\s*,\s*['"]([\w.]+)['"]""")
+_SETTINGS = "DJANGO_SETTINGS_MODULE"
 
 _REQUEST = '''def _request(client, method, path, body):
     headers = {"HTTP_ACCEPT": "application/json, text/html;q=0.9, */*;q=0.5"}  # as replay sent it
@@ -53,11 +54,30 @@ def api_client():
 
 
 def settings_module(context: "RevisionContext") -> str | None:
-    """``DJANGO_SETTINGS_MODULE`` as ``manage.py`` (or ``wsgi.py``/``asgi.py``) sets it; read, never run."""
+    """``DJANGO_SETTINGS_MODULE`` as ``manage.py`` (or ``wsgi.py``/``asgi.py``) sets it, from Python facts; never run.
+
+    Both ``os.environ.setdefault("DJANGO_SETTINGS_MODULE", ...)`` and ``os.environ["DJANGO_SETTINGS_MODULE"] = ...``
+    count; the value may be a literal or a module-level constant.
+    """
+    facts = context.facts("python")
+    if facts is None:
+        return None
     for path in ["manage.py", *sorted(p for p in context.files if p.endswith(("/wsgi.py", "/asgi.py")))]:
-        match = _SETTINGS.search(context.read_text(path) or "")
-        if match:
-            return match.group(1)
+        module = facts.modules.get(path)
+        if module is None:
+            continue
+        for node in ast.walk(module.tree):
+            value = None
+            if isinstance(node, ast.Call) and (call_name(node) or "").endswith("environ.setdefault") \
+                    and facts.string(argument(node, 0), module) == _SETTINGS:
+                value = argument(node, 1)
+            elif isinstance(node, ast.Assign) and any(
+                    isinstance(target, ast.Subscript) and (dotted(target.value) or "").endswith("environ")
+                    and facts.string(target.slice, module) == _SETTINGS for target in node.targets):
+                value = node.value
+            settings = facts.string(value, module) if value is not None else None
+            if settings:
+                return settings
     return None
 
 

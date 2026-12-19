@@ -197,6 +197,31 @@ def _constants(tree: ast.Module) -> dict[str, ast.AST]:
     return found
 
 
+def parse_module(path: str, text: str) -> PythonModule | None:
+    """One file parsed on its own (``setup.py`` during detection); None when it does not parse."""
+    try:
+        tree = ast.parse(text, filename=path)
+    except (SyntaxError, ValueError):
+        return None
+    name = module_name(path)
+    return PythonModule(path=path, name=name, tree=tree, imports=_imports(tree, name, path.endswith("__init__.py")),
+                        constants=_constants(tree))
+
+
+def top_level_imports(tree: ast.Module) -> set[str]:
+    """First parts of the absolute imports anywhere in a module (``import flask.views`` → ``flask``).
+
+    Relative imports are the project's own. Text in comments and strings is not an import.
+    """
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found.update(alias.name.split(".", 1)[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+            found.add(node.module.split(".", 1)[0])
+    return found
+
+
 def python_paths(files: tuple[str, ...] | list[str]) -> list[str]:
     return [path for path in files if path.endswith(".py") and not SKIP_PARTS & set(path.split("/")[:-1])]
 
@@ -226,4 +251,4 @@ def build_facts(context: Any) -> PythonFacts | None:
 
 
 __all__ = ["PythonFacts", "PythonModule", "argument", "build_facts", "call_name", "dotted", "keyword", "module_name",
-           "python_paths", "symbol_path"]
+           "parse_module", "python_paths", "symbol_path", "top_level_imports"]

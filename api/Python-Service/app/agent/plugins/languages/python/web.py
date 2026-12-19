@@ -9,9 +9,11 @@ from __future__ import annotations
 import ast
 import re
 import tomllib
+from pathlib import Path
 from typing import Any
 
-from agent.core.python_facts import PythonFacts, PythonModule, call_name, dotted, symbol_path
+from agent.core.python_facts import (MAX_FILE_BYTES, SKIP_PARTS, PythonFacts, PythonModule, call_name, dotted, keyword,
+                                     parse_module, symbol_path, top_level_imports)
 from agent.core.records import ParamHintRecord, RunHintRecord, TestTemplateRecord
 from agent.core.revision import RevisionContext
 from agent.core.types import DetectionResult, Project
@@ -82,9 +84,7 @@ def _read_requirements(context: RevisionContext) -> dict[str, str | None]:
     for path in [*requirement_files(context), "Pipfile", "setup.py", "setup.cfg"]:
         text = context.read_text(path) or ""
         if path == "setup.py":
-            # install_requires=['django>=4', ...] as written; never imported
-            specs = re.findall(r"""['"]([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:[<>=!~\[;'"])""", text)
-            names.update(dict.fromkeys(normalize_name(spec) for spec in specs))
+            names.update(dict.fromkeys(setup_py_requirements(text)))
             continue
         for line in text.splitlines():
             line = line.split("#", 1)[0].strip()
@@ -101,21 +101,72 @@ def _read_requirements(context: RevisionContext) -> dict[str, str | None]:
     return names
 
 
+def setup_py_requirements(text: str) -> set[str]:
+    """Normalized names in ``setup()``'s ``install_requires``, ``tests_require`` and ``extras_require``, read with
+    ``ast``: list literals, module-level constants and ``+`` of those; the file is never imported or run."""
+    module = parse_module("setup.py", text)
+    if module is None:
+        return set()
+    facts = PythonFacts(modules={module.path: module})
+
+    def listed(node: ast.AST | None, depth: int = 0) -> list[str]:
+        """List items through module-level constants and ``+`` concatenation."""
+        if isinstance(node, ast.Name) and node.id in module.constants and depth < 6:
+            return listed(module.constants[node.id], depth + 1)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) and depth < 6:
+            return listed(node.left, depth + 1) + listed(node.right, depth + 1)
+        return facts.strings(node, module)
+
+    specs: list[str] = []
+    for node in ast.walk(module.tree):
+        if not isinstance(node, ast.Call) or (call_name(node) or "").rpartition(".")[2] != "setup":
+            continue
+        for name in ("install_requires", "tests_require"):
+            specs += listed(keyword(node, name))
+        extras = keyword(node, "extras_require")
+        if isinstance(extras, ast.Name):
+            extras = module.constants.get(extras.id)
+        if isinstance(extras, ast.Dict):
+            for value in extras.values:
+                specs += listed(value)
+    return _names_from_specs(specs)
+
+
+_IMPORTS: dict[tuple[str, int, int], frozenset[str]] = {}
+
+
+def _file_imports(path: Path) -> frozenset[str]:
+    """A file's top-level imports, cached by path, size and mtime: detection asks once per plugin and capability."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return frozenset()
+    key = (str(path), stat.st_size, stat.st_mtime_ns)
+    cached = _IMPORTS.get(key)
+    if cached is None:
+        module = None
+        if stat.st_size <= MAX_FILE_BYTES:
+            try:
+                module = parse_module(path.name, path.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                module = None
+        if len(_IMPORTS) > 20_000:
+            _IMPORTS.clear()
+        cached = _IMPORTS[key] = frozenset(top_level_imports(module.tree)) if module else frozenset()
+    return cached
+
+
 def imports_module(project: Project, top_level: str, limit: int = 400) -> bool:
-    """Whether a Python file imports ``top_level`` (projects without any dependency manifest)."""
-    pattern = re.compile(rf"^\s*(?:from|import)\s+{re.escape(top_level)}\b", re.M)
+    """Whether a Python file imports ``top_level`` (projects without any dependency manifest), read with ``ast``."""
     seen = 0
     for path in project.files:
-        if path.suffix != ".py" or {"site-packages", ".venv", "venv"} & set(path.parts):
+        if path.suffix != ".py" or SKIP_PARTS & set(path.relative_to(project.root).parts[:-1]):
             continue
         seen += 1
         if seen > limit:
             break
-        try:
-            if pattern.search(path.read_text(encoding="utf-8", errors="replace")[:200_000]):
-                return True
-        except OSError:
-            continue
+        if top_level in _file_imports(path):
+            return True
     return False
 
 

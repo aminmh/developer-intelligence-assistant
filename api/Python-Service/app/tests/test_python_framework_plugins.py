@@ -427,3 +427,48 @@ def test_circular_re_exports_end_without_a_definition(tmp_path):
     write(tmp_path, {"pkg/__init__.py": "from pkg.a import thing\n", "pkg/a.py": "from pkg import thing\n"})
     facts = build_facts(RevisionContext.from_directory(tmp_path))
     assert facts.definition("pkg.thing") is None
+
+
+# --- read with ast, not regexes (language-fact-producers spec, rule 1) -----------------------------------
+
+def test_an_import_named_only_in_a_comment_or_docstring_does_not_detect_a_framework(tmp_path):
+    from agent.core.types import Project
+    from agent.plugins.frameworks.flask.plugin import FlaskFrameworkPlugin
+
+    quiet = write(tmp_path / "quiet", {"tool.py": '"""Ported from the old app:\nimport flask\n"""\n# from flask import Flask\nx = "import flask"\n'})
+    assert FlaskFrameworkPlugin().detect(Project.from_path(quiet)).confidence == 0.0
+    real = write(tmp_path / "real", {"app.py": "def make():\n    from flask import Flask\n    return Flask(__name__)\n"})
+    assert FlaskFrameworkPlugin().detect(Project.from_path(real)).confidence == 0.7
+    relative = write(tmp_path / "relative", {"pkg/__init__.py": "", "pkg/a.py": "from .flask import x\n"})
+    assert FlaskFrameworkPlugin().detect(Project.from_path(relative)).confidence == 0.0
+
+
+def test_the_settings_module_is_read_from_setdefault_or_an_environ_assignment_with_constants(tmp_path):
+    from agent.plugins.frameworks.django.plugin import settings_module
+
+    assigned = {**DJANGO, "manage.py": 'import os\nSETTINGS = "mysite.settings_prod"\n'
+                                       'os.environ["DJANGO_SETTINGS_MODULE"] = SETTINGS\n'}
+    assert settings_module(RevisionContext.from_directory(write(tmp_path / "a", assigned))) == "mysite.settings_prod"
+    assert settings_module(RevisionContext.from_directory(write(tmp_path / "b", DJANGO))) == "mysite.settings"
+    commented = {**DJANGO, "manage.py": '# os.environ.setdefault("DJANGO_SETTINGS_MODULE", "old.settings")\nimport os\n'}
+    assert settings_module(RevisionContext.from_directory(write(tmp_path / "c", commented))) is None
+
+
+def test_setup_py_requirements_come_from_the_setup_call_only(tmp_path):
+    from agent.plugins.languages.python.web import setup_py_requirements
+
+    text = '''from setuptools import setup
+
+BASE = ["Flask>=2.3", "requests[socks]==2.31"]
+NOTE = "pinned django==1.0 in the old docs"
+
+setup(
+    name="shop",
+    install_requires=BASE + [],
+    extras_require={"dev": ["pytest>=8"], "docs": ["mkdocs"]},
+)
+'''
+    # Constants and + are followed; the string mentioning django outside setup() is not a requirement.
+    assert setup_py_requirements(text) == {"flask", "requests", "pytest", "mkdocs"}
+    assert setup_py_requirements(text.replace("BASE + []", '["gunicorn"]')) == {"gunicorn", "pytest", "mkdocs"}
+    assert setup_py_requirements("setup(install_requires=[") == set()          # does not parse: nothing guessed

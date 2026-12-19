@@ -69,9 +69,8 @@ ALLOWED: dict[str, tuple[str, str]] = {
     "agent/plugins/languages/javascript/web.py": ("validation", "route strings, port values and env names from Tree-sitter facts"),
     "agent/plugins/languages/python/packages.py": ("text-evidence", "requirements pins and lockfile names"),
     "agent/plugins/languages/python/testing.py": ("validation", "URL strings from ast facts"),
+    "agent/plugins/languages/python/web.py": ("text-evidence", "requirement specs, manifest file names and .env example keys"),
     # -- retiring: still regex over source text ------------------------------------------------
-    "agent/plugins/frameworks/django/plugin.py": ("retiring", "task T19 (legacy test bootstrapper plan): DJANGO_SETTINGS_MODULE from manage.py text"),
-    "agent/plugins/languages/python/web.py": ("retiring", "task T19 (legacy test bootstrapper plan): import lines and setup.py read as text"),
     "code_quality/frontend_checks.py": ("retiring", "task 29: in-house rules with no bundled ESLint equivalent yet"),
 }
 
