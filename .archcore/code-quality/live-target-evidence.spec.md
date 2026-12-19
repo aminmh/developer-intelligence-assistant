@@ -10,7 +10,7 @@ tags:
 
 ## Purpose & Scope
 
-Normative for the optional live part of a Code Quality assessment: choosing a developer-run target, the three probe levels, live Performance measurement against budgets, browser audits with Lighthouse, confirmation of static findings, how live evidence reaches the Security, Reliability, Performance and Accessibility scores, and what a report keeps. Decision: @.archcore/code-quality/assessment-includes-live-target-evidence.adr.md. Not covered: starting or deploying the target (the developer's job), standalone benchmarks (clauses 29–48 of @.archcore/code-quality/codebase-quality-assessment.spec.md), regression replay, the release gate, and scanning targets the app cannot reach.
+Normative for the optional live part of a Code Quality assessment: choosing a developer-run target, the three probe levels, live Performance measurement against budgets, browser audits with Lighthouse, confirmation of static findings, how live evidence reaches the Security, Reliability, Performance and Accessibility scores, and what a report keeps. Decision: @.archcore/code-quality/assessment-includes-live-target-evidence.adr.md. Not covered: starting or deploying the target (the developer's job; the live part only checks that the target is ready and, when the target reports its commit, that it runs the assessed revision, clauses 6a–6f), standalone benchmarks (clauses 29–48 of @.archcore/code-quality/codebase-quality-assessment.spec.md), regression replay, the release gate, and scanning targets the app cannot reach.
 
 ## Surface
 
@@ -32,6 +32,15 @@ Normative for the optional live part of a Code Quality assessment: choosing a de
 4. WHEN level 2 is requested, the API MUST require that the target is marked disposable; otherwise it MUST reject the start with the reason.
 5. WHEN a target is given and the starting user already has an active benchmark, replay or live part, the API MUST reject the start with 409 and the active run's id.
 6. WHEN a user who is not a project operator or admin starts an assessment with a target, the API MUST reject the start, as benchmark runs do.
+
+### Target readiness and revision (added 2026-12-19)
+
+6a. WHEN a user saves a target, the API MUST accept an optional health path and an optional revision check, which is either a path answering JSON with the running commit in a named top-level field or the name of a response header carrying it, and MUST validate both paths as relative routes.
+6b. WHEN the live part starts, it MUST send GET to the health path, or to `/` when none is set, before any other request; it MUST treat the target as ready when a named health path answers 2xx, or when `/` answers with any status other than 502, 503 or 504; otherwise it MUST retry and, after the last try, record the target not ready. [assumption: 3 tries, 2 s apart, counted in the live time limit]
+6c. WHEN the target is ready and has a revision check, the live part MUST read the running commit with one GET before any probe and compare it with the assessed revision's `commit_sha`; the two match when both are hexadecimal, at least 7 characters long, and one is a prefix of the other, ignoring case.
+6d. WHEN the running commit does not match the assessed commit, the live part MUST send no further request and MUST record outcome `unavailable` with reason `revision_mismatch`, the running commit and the assessed commit.
+6e. WHEN the target has no revision check, or its check yields no hexadecimal commit of at least 7 characters, the live part MUST continue and MUST record revision verification `not_declared` or `not_reported`; on a match it MUST record `verified`.
+6f. WHEN a user chooses a target with no revision check in the start dialog, the view MUST say that live evidence will not be checked against the assessed revision.
 
 ### Order and budget
 
@@ -92,7 +101,7 @@ Normative for the optional live part of a Code Quality assessment: choosing a de
 
 32. WHEN the live part emits a finding, the runner MUST normalize it with rule, category (Security, Reliability, Performance or, for browser audits, Accessibility), severity, method, route template or page, level, target-independent stable evidence id and, when the route maps to a handler, its source location.
 33. WHEN a 5xx response occurs during probes or the benchmark, the runner MUST emit a Reliability finding per route with the status count.
-34. WHEN a static finding could be tested by a probe at a level that did not run, the report MUST mark it `not_tested` with reason `level_not_selected`, `login_failed`, `budget`, `target_unreachable` or `no_route_mapping`.
+34. WHEN a static finding could be tested by a probe at a level that did not run, the report MUST mark it `not_tested` with reason `level_not_selected`, `login_failed`, `budget`, `target_unreachable`, `target_unhealthy`, `revision_mismatch` or `no_route_mapping`.
 35. WHEN the evaluator scores Security, Reliability, Performance or Accessibility, it MUST receive live findings, confirmation states and live coverage alongside static evidence, and MUST cite them like static evidence.
 36. WHEN the rubric weighs a finding, it MUST weigh a `confirmed` finding more than the same finding unconfirmed, and MUST keep a `not_reproduced` finding at its static weight.
 37. WHEN the live part reached no route or sent no probe, the evaluator MUST NOT treat its zero findings as evidence that defects are absent.
@@ -100,11 +109,11 @@ Normative for the optional live part of a Code Quality assessment: choosing a de
 
 ### Report and comparison
 
-39. WHEN an assessment with a target completes, the report store MUST persist the target's name and origin, level, auth mode (never credentials), benchmark workload and budgets, live tool versions, probe and request counts, audited pages with Lighthouse runs, form factor and throttling, blocked request and host counts, live time used, live outcome (`completed`, `partial`, `unavailable`, `not_run`) and reason.
+39. WHEN an assessment with a target completes, the report store MUST persist the target's name and origin, level, auth mode (never credentials), health path, revision verification state with the running commit when one was read, benchmark workload and budgets, live tool versions, probe and request counts, audited pages with Lighthouse runs, form factor and throttling, blocked request and host counts, live time used, live outcome (`completed`, `partial`, `unavailable`, `not_run`) and reason.
 40. WHEN tagged spans arrive, the report MUST state how many of the project's known routes the live part reached.
 41. WHEN the report store persists a live finding, it MUST keep method, route template, status, timing, matched rule and header or cookie names and flags; a disclosure finding MAY keep an excerpt of at most 256 characters with secret patterns redacted. [assumption: 256]
-42. WHEN a report is displayed, the view MUST show a Live checks section with the outcome, target, level and live findings, and MUST show each static finding's confirmation state.
-43. WHEN compared reports differ in live outcome, target, level, auth mode, workload, budgets, live tool versions, audited pages, Lighthouse form factor or throttling, or only one has live evidence, the dashboard MUST mark score deltas as non-equivalent.
+42. WHEN a report is displayed, the view MUST show a Live checks section with the outcome, target, level, revision verification state and live findings, and MUST show each static finding's confirmation state.
+43. WHEN compared reports differ in live outcome, target, level, revision verification state, auth mode, workload, budgets, live tool versions, audited pages, Lighthouse form factor or throttling, or only one has live evidence, the dashboard MUST mark score deltas as non-equivalent.
 
 ## Constraints & Invariants
 
@@ -116,12 +125,14 @@ Normative for the optional live part of a Code Quality assessment: choosing a de
 - Reports keep summaries, never request or response bodies, tokens, cookies or credentials.
 - Core modules never name a framework; exposure probes and login routes come from plugin capabilities.
 - Live evidence is environment-dependent; reports record the target and settings, and comparisons mark differences.
+- Live evidence never comes from a target that reports a commit other than the assessed revision; a target that reports none is recorded as unverified. A matching commit does not prove that the running build has no uncommitted changes.
 
 ## Failure Behavior
 
 1. IF the target fails origin validation, THEN the API MUST reject the start with the validation reason.
 2. IF the target has no ownership statement, or level 2 is requested for a target not marked disposable, THEN the API MUST reject the start with the reason.
-3. IF the target cannot be reached, THEN the live part MUST record `unavailable` with the reason and the assessment MUST score from static evidence.
+3. IF the target cannot be reached, or is not ready under clause 6b, THEN the live part MUST record `unavailable` with reason `target_unreachable` or `target_unhealthy` and the last status or error, and the assessment MUST score from static evidence.
+3a. IF the running commit does not match the assessed revision (clause 6d), THEN the assessment MUST score from static evidence and findings the live part could have tested MUST be marked `not_tested` with reason `revision_mismatch`.
 4. IF login or its CSRF bootstrap fails, THEN the live part MUST stop authenticated probes and the benchmark, continue unauthenticated probes, and mark affected findings `not_tested` with reason `login_failed`.
 5. IF the live part reaches its time or request limit, THEN it MUST stop, record `partial` and list probes not sent.
 6. IF the scanner container is not installed or fails, THEN the live part MUST record ZAP, Schemathesis and Lighthouse as unavailable and keep the results of probes that ran.
@@ -131,4 +142,4 @@ Normative for the optional live part of a Code Quality assessment: choosing a de
 
 ## Conformance
 
-An implementation conforms when the live part is optional and runs after static evidence in the same assessment, sends only HTTP to a validated, pinned and authorized target, keeps writes and active scanning to disposable targets, runs browser audits in the isolated scanner container with writes to non-disposable targets blocked, scores Security, Reliability, Performance and Accessibility with cited live evidence and confirmation states, never hides the overall score because of the live part, keeps summaries only, records live provenance and marks non-equivalent comparisons, and follows the failure behavior above.
+An implementation conforms when the live part is optional and runs after static evidence in the same assessment, sends only HTTP to a validated, pinned and authorized target that it found ready and, when the target reports a commit, running the assessed revision, keeps writes and active scanning to disposable targets, runs browser audits in the isolated scanner container with writes to non-disposable targets blocked, scores Security, Reliability, Performance and Accessibility with cited live evidence and confirmation states, never hides the overall score because of the live part, keeps summaries only, records live provenance and marks non-equivalent comparisons, and follows the failure behavior above.
