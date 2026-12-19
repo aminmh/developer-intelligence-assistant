@@ -181,6 +181,21 @@ def parse_lcov(text: str) -> dict[str, Any]:
 _KILLED = {"killed", "timeout", "compileerror", "runtimeerror"}
 _SURVIVED = {"survived", "escaped"}
 _UNCOVERED = {"nocoverage", "uncovered", "not_covered"}
+MAX_SURVIVORS = 200      # agent-written-test-checks spec clause 31
+MAX_REPLACEMENT = 120
+
+
+def _infection_replacement(diff: Any) -> str:
+    """The added lines of an Infection mutant's diff: what the mutant changed the code to."""
+    if not isinstance(diff, str):
+        return ""
+    added = [line[1:].strip() for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++")]
+    return " ".join(part for part in added if part)
+
+
+def _survivor(path: str, line: Any, mutator: Any, replacement: Any) -> dict[str, Any]:
+    return {"file": path, "line": line if isinstance(line, int) and not isinstance(line, bool) else None,
+            "mutator": str(mutator or ""), "replacement": str(replacement or "")[:MAX_REPLACEMENT]}
 
 
 def parse_mutation(text: str) -> dict[str, Any]:
@@ -191,6 +206,11 @@ def parse_mutation(text: str) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise ReportError("The mutation report is not a JSON object.")
     files: dict[str, dict[str, int]] = {}
+    survivors: list[dict[str, Any]] = []
+
+    def survived(row: dict[str, Any]) -> None:
+        if len(survivors) < MAX_SURVIVORS:
+            survivors.append(row)
 
     def add(path: str, status: str) -> None:
         row = files.setdefault(path, {"killed": 0, "survived": 0, "no_coverage": 0, "other": 0})
@@ -204,27 +224,38 @@ def parse_mutation(text: str) -> dict[str, Any]:
         tool = "mutation-testing-report-schema"
         for path, entry in list(data["files"].items())[:MAX_FILES]:
             for mutant in (entry or {}).get("mutants") or []:
-                add(path, str((mutant or {}).get("status") or "other"))
+                mutant = mutant if isinstance(mutant, dict) else {}
+                status = str(mutant.get("status") or "other")
+                add(path, status)
+                if status.lower().replace(" ", "") in _SURVIVED:
+                    start = (mutant.get("location") or {}).get("start") or {}
+                    survived(_survivor(path, start.get("line"), mutant.get("mutatorName"), mutant.get("replacement")))
     elif any(key in data for key in ("escaped", "killed", "uncovered")) and isinstance(data.get("stats"), dict):  # Infection
         tool = "infection"
         for key in ("killed", "escaped", "timeouted", "uncovered", "errored"):
             for mutant in data.get(key) or []:
-                path = str(((mutant or {}).get("mutator") or {}).get("originalFilePath") or "")
+                mutant = mutant if isinstance(mutant, dict) else {}
+                mutator = mutant.get("mutator") or {}
+                path = str(mutator.get("originalFilePath") or "")
                 if path:
                     add(path, {"timeouted": "timeout", "errored": "runtimeerror"}.get(key, key))
+                    if key == "escaped":
+                        survived(_survivor(path, mutator.get("originalStartLine"), mutator.get("mutatorName"),
+                                           _infection_replacement(mutant.get("diff"))))
     elif {"killed", "survived"} <= set(data):                     # mutmut export-cicd-stats: totals only
         tool = "mutmut"
         totals = {"killed": int(data.get("killed") or 0) + int(data.get("timeout") or 0),
                   "survived": int(data.get("survived") or 0),
                   "no_coverage": int(data.get("no_tests") or 0), "other": int(data.get("suspicious") or 0)}
-        return {"tool": tool, "files": {}, "totals": totals, "score": _score(totals)}
+        return {"tool": tool, "files": {}, "totals": totals, "score": _score(totals), "survivors": [],
+                "survivors_note": "mutmut's statistics hold totals only, so survivors are not available from this tool."}
     else:
         raise ReportError("The JSON is not a mutation report this app reads (Stryker's mutation-testing-report-schema, "
                           "Infection's JSON log or mutmut's export-cicd-stats).")
     totals = {key: sum(row[key] for row in files.values()) for key in ("killed", "survived", "no_coverage", "other")}
     for row in files.values():
         row["score"] = _score(row)
-    return {"tool": tool, "files": files, "totals": totals, "score": _score(totals)}
+    return {"tool": tool, "files": files, "totals": totals, "score": _score(totals), "survivors": survivors}
 
 
 def _score(row: dict[str, int]) -> float | None:

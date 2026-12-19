@@ -96,7 +96,10 @@ def mutation_summary(reports: list[dict[str, Any]]) -> dict[str, Any] | None:
                    key=lambda item: (-item[1].get("survived", 0), item[0]))[:20]
     return {"report_id": latest["report_id"], "role": latest["role"], "tool": summary.get("tool"),
             "totals": summary.get("totals"), "score": summary.get("score"),
-            "files": [{"file": path, **row} for path, row in files]}
+            "files": [{"file": path, **row} for path, row in files],
+            # Older reports were parsed before survivors were kept (spec clause 31); they have none to show.
+            "survivors": summary.get("survivors") or [],
+            **({"survivors_note": summary["survivors_note"]} if summary.get("survivors_note") else {})}
 
 
 # --- change coverage -------------------------------------------------------------------------------------
