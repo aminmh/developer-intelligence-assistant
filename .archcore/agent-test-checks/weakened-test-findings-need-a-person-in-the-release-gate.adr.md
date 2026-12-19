@@ -1,6 +1,6 @@
 ---
 title: "Weakened-Test Findings Go to the Release Gate and Only a Person Accepts Them"
-status: draft
+status: accepted
 tags:
   - "release"
   - "agent-tools"
@@ -28,4 +28,4 @@ A weakened test is sometimes right: a feature was removed, a requirement changed
 
 - Teams see weakened tests where they already decide releases, with no new place to look.
 - Signal precision can be measured from acceptance reasons; a signal people accept most of the time can be demoted to advisory with a policy version bump.
-- Proposed 2026-12-19; `draft` until the user accepts it.
+- Accepted by the user 2026-12-19.

@@ -1,6 +1,6 @@
 ---
 title: "Front-End Test Mocks Are Checked Against the Back End DIA Indexes, and Fixtures Come From Its Recordings"
-status: draft
+status: accepted
 tags:
   - "frontend"
   - "regression"
@@ -33,4 +33,4 @@ Agent-written front-end tests nearly always fake the API: MSW handlers, `jest.mo
 - Recorded fixtures carry values from the developer's database copy into another project, so they need read access to both projects; teams that record on real data should record on a cleaned copy.
 - Mocks built at run time (a factory that assembles responses) cannot be read; they are listed as unresolved.
 - The other side's newest ready revision may lag behind the one about to ship; findings name the revision they compared with.
-- Proposed 2026-12-19; `draft` until the user accepts it.
+- Accepted by the user 2026-12-19.

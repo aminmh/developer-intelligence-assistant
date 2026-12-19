@@ -148,7 +148,7 @@ Decisions: @.archcore/agent-test-checks/weakened-tests-are-found-by-comparing-te
 
 - The legacy test bootstrapper (verification, ranking, reports) is merged first.
 - Hazard: assertion helpers a project defines itself count as one assertion of unknown strength → loosening inside them is not seen; listed as a known gap.
-- Hazard: JavaScript handler names do not link to graph symbols yet (bootstrapper T12) → `expectation_changed` reaches routes by path for JavaScript until that lands.
+- JavaScript handlers link to graph symbols through `RouteRecord.symbol` (bootstrapper T12 @ 07360c4), so `expectation_changed` reaches JavaScript routes through changed symbols like the other stacks.
 - Hazard: the other side's newest ready revision may lag behind the one about to ship → findings name the revision they compared with.
 - Hazard: request or mock addresses built at run time → listed as unresolved, never compared.
 
@@ -156,3 +156,4 @@ Decisions: @.archcore/agent-test-checks/weakened-tests-are-found-by-comparing-te
 
 - 2026-12-19: chosen after the bootstrapper: the weakened-test check and agent tools come before suite-health features.
 - 2026-12-19: the user asked to use DIA's indexing of both front-end and back-end apps; phase 4 added (T12-T17) and the live check moved to T18.
+- 2026-12-19: the four ADRs are accepted; implementation starts on `feature/agent-test-checks`, cut from `feature/legacy-test-bootstrapper`. The bootstrapper's `test_verification` and `test_priorities` tools (in `agent_tools/regression.py`) move into `agent_tools/testing.py` in T9; `test_targets` replaces `test_priorities`.

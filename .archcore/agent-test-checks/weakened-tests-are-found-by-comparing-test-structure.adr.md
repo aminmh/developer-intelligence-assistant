@@ -1,6 +1,6 @@
 ---
 title: "Weakened Tests Are Found by Comparing Parsed Test Structure Across Revisions"
-status: draft
+status: accepted
 tags:
   - "regression"
   - "agent-tools"
@@ -30,4 +30,4 @@ Coding agents write tests quickly, and when a test fails they often change the t
 - The check runs inside the regression check's static step, so every pair the release gate compares gets it, including commits the index hook indexes.
 - The PHP provider reads assertion calls from existing facts; coverage-exclusion comments may need the exporter to keep comments (plan T3).
 - Assertion helpers the provider does not recognize (a project's own `assertValidUser()`) count as one assertion of unknown strength; loosening inside them is not seen.
-- Proposed 2026-12-19; `draft` until the user accepts it.
+- Accepted by the user 2026-12-19.

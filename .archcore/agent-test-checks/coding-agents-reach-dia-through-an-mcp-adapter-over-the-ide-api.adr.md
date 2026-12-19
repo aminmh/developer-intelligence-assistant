@@ -1,6 +1,6 @@
 ---
 title: "Coding Agents Reach DIA's Test Tools Through an MCP Adapter Over the IDE API"
-status: draft
+status: accepted
 tags:
   - "agent-tools"
   - "ide"
@@ -29,4 +29,5 @@ Developers now write much of their code with external agents (Claude Code, Curso
 
 - One new package to build and release (`ide/mcp`), small because it holds no logic.
 - The tools answer for indexed commits; an agent that wants answers for its work commits it, and the index hook indexes it.
-- Proposed 2026-12-19; `draft` until the user accepts it.
+- Accepted by the user 2026-12-19.
+- 2026-12-19: the bootstrapper branch already registered `test_verification` and `test_priorities` in @api/Python-Service/app/agent_tools/regression.py. `test_verification` moves into the shared handler module, and `test_targets` replaces `test_priorities`, so each name is defined once.
