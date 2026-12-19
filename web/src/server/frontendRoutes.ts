@@ -115,6 +115,26 @@ export function registerFrontendRoutes(app: Express, deps: FrontendDependencies)
     }
   });
 
+  // Two revisions of the same screens compared: 75th percentiles and a verdict per vital and developer measure.
+  app.get('/api/projects/:projectId/screen-comparison', async (req, res) => {
+    const user = deps.getUser(res);
+    if (!user?.sub) return res.status(401).json({ detail: 'Sign in to compare screen views.' });
+    const projectId = req.params.projectId;
+    if (!PROJECT_ID.test(projectId)) return res.status(400).json({ detail: 'Invalid project identity.' });
+    if (!deps.canAccessProject(user, projectId)) return res.status(403).json({ detail: 'Project access denied.' });
+    const base = String(req.query.base || '');
+    const head = String(req.query.head || '');
+    if (!REVISION_ID.test(base) || !REVISION_ID.test(head) || base === head) return res.status(400).json({ detail: 'Choose two different revisions.' });
+    try {
+      const query = new URLSearchParams({ base, head });
+      const upstream = await fetch(`${deps.apiUrl}/telemetry/runtime/projects/${encodeURIComponent(projectId)}/screen-comparison?${query}`, {
+        headers: { 'X-Internal-Secret': deps.internalSecret }, signal: AbortSignal.timeout(20_000) });
+      return res.status(upstream.status).json(await upstream.json().catch(() => ({ detail: 'The runtime service returned an invalid response.' })));
+    } catch {
+      return res.status(502).json({ detail: 'The comparison is unavailable. Retry the request.' });
+    }
+  });
+
   app.get('/api/projects/:projectId/frontend-checks', async (req, res) => {
     const user = deps.getUser(res);
     if (!user?.sub) return res.status(401).json({ detail: 'Sign in to view front-end checks.' });

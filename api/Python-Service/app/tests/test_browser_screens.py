@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from telemetry.browser import TEST_ROUTE, screen_setup, screen_view, screen_views, verify_test_views
+from pathlib import Path
+
+from telemetry.browser import TEST_ROUTE, screen_comparison, screen_setup, screen_view, screen_views, verify_test_views
 
 A, B = "a" * 32, "b" * 32
 
@@ -71,7 +73,9 @@ def test_one_view_lists_its_errors_interactions_and_requests():
     result = screen_view("shop", A.upper(), runtime=runtime)
     assert result["view"]["route"] == "Orders" and result["view"]["lcp_ms"] == 900
     assert result["errors"] == [{"timestamp": "t2", "error_type": "TypeError"}]
-    assert result["slow_interactions"] == [{"timestamp": "t1", "duration_ms": 240.0}]
+    assert result["slow_interactions"] == [{"timestamp": "t1", "duration_ms": 240.0, "type": None, "input_delay_ms": None,
+                                            "processing_ms": None, "presentation_ms": None}]
+    assert result["measures"] == [] and result["attribution"]["first_party_script_ms"] is None
     assert [(r["trace_id"], r["failed"]) for r in result["requests"]] == [(B, False), ("c" * 32, True)]
     assert f"TraceId = '{A}'" in runtime.queries[0][0]
 
@@ -226,3 +230,107 @@ def test_one_view_falls_back_to_requests_in_its_time_window():
     # A timestamp that is not a plain ClickHouse stamp never reaches SQL.
     odd = Runtime([[{"name": "browser.page", "span_id": "1" * 16, "route": "Orders", "timestamp": "x'); --", "backend_project_id": "shop"}], []])
     assert screen_view("shop", A, runtime=odd)["requests_match"] is None and len(odd.queries) == 2
+
+
+R1, R2 = "rev_" + "1" * 32, "rev_" + "2" * 32
+
+
+def test_screens_rank_by_poor_views_and_list_revisions_and_devices():
+    runtime = Runtime([
+        [page(A, "Orders", 900, device="mobile", compared_revision_id=R2, frontend_revision=1),
+         page(B, "Cart", 4500, device="desktop", compared_revision_id=R2, frontend_revision=1, timestamp="2026-11-14 10:05:00"),
+         page("c" * 32, "Orders", 1000, inp_ms=600, compared_revision_id=R1, frontend_revision=1),
+         page("d" * 32, "Orders", 4100, device="tablet", compared_revision_id="rev_bad")],
+        [], [],
+    ])
+    result = screen_views("shop", runtime=runtime)
+    orders, cart = result["screens"]
+    # Cart was viewed last, but Orders gave more people a poor experience, so it comes first.
+    assert (orders["route"], orders["poor_views"], orders["poor_share"]) == ("Orders", 2, 0.667)
+    assert cart["poor_views"] == 1 and cart["poor_share"] == 1.0
+    assert orders["devices"] == {"mobile": 1, "desktop": 0, "unknown": 2}
+    assert [view["poor"] for view in result["views"]] == [False, True, True, True]
+    assert result["revisions"] == [{"revision_id": R2, "views": 2, "latest": "2026-11-14 10:00:00", "frontend": True},
+                                   {"revision_id": R1, "views": 1, "latest": "2026-11-14 10:00:00", "frontend": True}]
+    assert "browser.frontend.revision_id" in runtime.queries[0][0]
+
+
+def test_one_view_reports_phases_measures_and_attribution():
+    runtime = Runtime([
+        [{"name": "browser.page", "span_id": "1" * 16, "route": "Orders", "duration_ms": 4000.0, "lcp_ms": 900, "inp_ms": 320, "cls": 0.02,
+          "fcp_ms": 600, "ttfb_ms": 120, "device": "mobile", "connection": "wifi", "third_party_resources": "4",
+          "third_party_resource_ms": "900", "first_party_script_ms": None, "third_party_script_ms": "", "timestamp": "t0"},
+         {"name": "browser.interaction", "timestamp": "t1", "duration_ms": 320.0, "interaction_type": "pointer",
+          "input_delay_ms": 40, "processing_ms": 230, "presentation_ms": 50},
+         {"name": "browser.measure", "timestamp": "t2", "duration_ms": 180.0, "measure_name": "app:grid.render"},
+         {"name": "browser.measure", "timestamp": "t3", "duration_ms": 5.0, "measure_name": ""}],
+        [],
+    ])
+    result = screen_view("shop", A, runtime=runtime)
+    assert (result["view"]["fcp_ms"], result["view"]["device"], result["view"]["connection"]) == (600, "mobile", None)
+    assert result["attribution"] == {"third_party_resources": 4, "third_party_resource_ms": 900,
+                                     "first_party_script_ms": None, "third_party_script_ms": None}
+    assert result["slow_interactions"][0] == {"timestamp": "t1", "duration_ms": 320.0, "type": "pointer",
+                                              "input_delay_ms": 40, "processing_ms": 230, "presentation_ms": 50}
+    assert result["measures"] == [{"timestamp": "t2", "name": "app:grid.render", "duration_ms": 180.0}]
+    assert "'browser.measure'" in runtime.queries[0][0]
+
+
+def screen_row(revision, route, views, lcp=None, inp=None, cls=None, n=None):
+    n = views if n is None else n
+    return {"revision_id": revision, "route": route, "views": str(views),
+            "lcp_n": str(n if lcp is not None else 0), "lcp_p75": lcp or 0.0,
+            "inp_n": str(n if inp is not None else 0), "inp_p75": inp or 0.0,
+            "cls_n": str(n if cls is not None else 0), "cls_p75": cls or 0.0}
+
+
+def test_comparison_gives_verdicts_only_with_enough_views_and_a_real_change():
+    runtime = Runtime([
+        [screen_row(R1, "Orders", 40, lcp=2000.0, inp=180.0, cls=0.05), screen_row(R2, "Orders", 50, lcp=2600.0, inp=150.0, cls=0.055),
+         screen_row(R1, "Cart", 5, lcp=1000.0), screen_row(R2, "Cart", 30, lcp=3000.0), screen_row(R2, "New", 25, lcp=900.0),
+         screen_row("rev_" + "9" * 32, "Orders", 99, lcp=1.0)],
+        [{"revision_id": R1, "route": "Orders", "name": "app:grid.render", "n": "30", "p75": 900.0},
+         {"revision_id": R2, "route": "Orders", "name": "app:grid.render", "n": "30", "p75": 120.0},
+         {"revision_id": R2, "route": "Orders", "name": "app:new", "n": "30", "p75": 10.0}],
+    ])
+    result = screen_comparison("shop", R1, R2, runtime=runtime)
+    orders = next(item for item in result["screens"] if item["route"] == "Orders")
+    assert (orders["base_views"], orders["head_views"]) == (40, 50)
+    assert orders["metrics"]["lcp_ms"]["verdict"] == "regressed" and orders["metrics"]["lcp_ms"]["change_pct"] == 30.0
+    assert orders["metrics"]["inp_ms"]["verdict"] == "improved"       # -30 ms and -16.7%
+    assert orders["metrics"]["cls"]["verdict"] == "unchanged"         # +0.005 is below the 0.01 minimum
+    cart = next(item for item in result["screens"] if item["route"] == "Cart")
+    assert cart["metrics"]["lcp_ms"]["verdict"] == "too_few"          # 5 base views
+    assert next(item for item in result["screens"] if item["route"] == "New")["metrics"]["lcp_ms"]["verdict"] == "too_few"
+    assert result["screens"][0]["route"] == "Orders"                  # screens with regressions come first
+    grid = next(item for item in result["measures"] if item["name"] == "app:grid.render")
+    assert (grid["verdict"], grid["change_pct"]) == ("improved", -86.7)
+    assert next(item for item in result["measures"] if item["name"] == "app:new")["verdict"] == "too_few"
+    assert (result["regressions"], result["improvements"]) == (1, 2)
+    # The same views as the Live list: relayed by the project or naming it as their front end, without setup test views.
+    assert all(f"IN ('{R1}', '{R2}')" in sql and "SpanAttributes['browser.frontend.project_id'] = {project_id:String}" in sql
+               and TEST_ROUTE in sql for sql, _ in runtime.queries)
+
+
+def test_comparison_rejects_bad_revisions_and_reports_unavailable():
+    for base, head in ((R1, R1), (R1, "rev_x"), ("'; DROP", R2)):
+        with pytest.raises(ValueError):
+            screen_comparison("shop", base, head, runtime=Runtime([]))
+    assert screen_comparison("shop", R1, R2, runtime=Runtime([OSError("down")]))["available"] is False
+    assert screen_comparison("shop", R1, R2, runtime=type("Off", (), {"configured": False})())["available"] is False
+
+
+def test_collector_keeps_profiling_attributes_and_checks_their_shape():
+    # api/Python-Service/app/tests -> api/telemetry-dev; inside the API container the tree above /app is not there.
+    parents = Path(__file__).resolve().parents
+    config = parents[3] / "telemetry-dev" / "collector-runtime.yaml" if len(parents) > 3 else None
+    if config is None or not config.exists():
+        pytest.skip("collector config is not mounted in this container")
+    text = config.read_text()
+    for attribute in ("browser.vital.fcp_ms", "browser.vital.ttfb_ms", "browser.device.class", "browser.connection.type",
+                      "browser.resources.third_party_count", "browser.script.third_party_ms", "browser.interaction.type",
+                      "browser.interaction.processing_ms", "browser.measure.name"):
+        assert f'"{attribute}"' in text
+    for checked in ("browser.device.class", "browser.connection.type", "browser.interaction.type", "browser.measure.name"):
+        assert f'delete_key(attributes, "{checked}")' in text
+    assert "browser\\\\.measure)$" in text

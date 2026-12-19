@@ -210,7 +210,7 @@ Explore Angular, React, and Vue projects alongside their back-end APIs:
 - **API contracts:** upload a Swagger/OpenAPI document, load it from a repository path or URL, and attach its versions to consumer and provider projects.
 - **Conformance and impact:** compare front-end calls and back-end routes with a contract, review live route and status-code observations, and see which front-end code a contract change affects.
 - **Code generation:** generate TypeScript models, Angular services, React hooks, Vue composables, and mock handlers from a contract.
-- **Live browser views:** inspect reported screen views and related requests when browser telemetry is configured; the supplied relay is available for Laravel.
+- **Live browser views:** inspect reported screen views and related requests when browser telemetry is configured; the supplied relay is available for Laravel. Screens are ranked by how many views had a poor Web Vital. A screen view shows where slow interactions spent their time (input delay, processing, paint), your own `performance.measure('app:…')` timings, and third-party resource and script time. **Compare** two revisions of the same screens to catch a regression after a release or confirm a fix; a change counts when it is over 10% with at least 20 values on each side. Script time per origin and connection type come from Chromium browsers only; everything else also works in Firefox.
 - **API change alerts in VS Code:** see the next section.
 
 To get started, upload or sync and index a front-end project in **Knowledge Base**, add and attach its

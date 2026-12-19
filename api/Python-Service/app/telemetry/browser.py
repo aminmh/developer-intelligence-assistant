@@ -17,6 +17,12 @@ A front end indexed as a project of its own is named in `browser.frontend.projec
 (`INDEXER_OTEL_BROWSER_PROJECT_ID` on the back end), so a project's views are those
 it relayed or those naming it, and their requests are read from the relaying back
 end. Spec: @.archcore/frontend-assist/live-screens-for-front-end-projects.spec.md.
+
+Profiling evidence (@.archcore/browser-profiling/browser-profiling-evidence.spec.md):
+interaction phases, developer measures (`browser.measure`), third-party
+attribution, a device class, screens ranked by poor views, and a comparison of
+two front-end revisions. A view's revision for comparison is its front-end
+revision when the snippet names one, else the back-end revision that relayed it.
 """
 
 from __future__ import annotations
@@ -29,7 +35,19 @@ MAX_VIEWS = 200
 MAX_REQUESTS = 200
 _TRACE_ID = re.compile(r"^[0-9a-f]{32}$")
 _SPAN_ID = re.compile(r"^[0-9a-f]{16}$")
+_REVISION = re.compile(r"^rev_[0-9a-f]{32}$")
 _PROJECT = "ProjectId = {project_id:String} AND Eligible"
+# The revision a screen view is compared under.
+_VIEW_REVISION = ("if(SpanAttributes['browser.frontend.revision_id'] != '', "
+                  "SpanAttributes['browser.frontend.revision_id'], RevisionId)")
+MAX_COMPARED_MEASURES = 500
+# Google's published "poor" thresholds; a view is poor when any vital it has is above its threshold.
+POOR = {"lcp_ms": 4000, "inp_ms": 500, "cls": 0.25}
+# A comparison verdict needs this many values on each side, a change of more than 10%, and at least
+# this absolute change, so noise on a quiet screen is not called a regression.
+MIN_COMPARED = 20
+CHANGE_SHARE = 0.10
+MIN_CHANGE = {"lcp_ms": 50.0, "inp_ms": 20.0, "cls": 0.01, "measure_ms": 20.0}
 # Screen views of a project: relayed by it, or naming it as their front end.
 # The setup test sends one view on this route (spec live-screens-setup-adapts, clause 11); Live never lists it.
 TEST_ROUTE = "/__live_verify__"
@@ -49,6 +67,17 @@ def _percentile(values: list[float], fraction: float) -> float | None:
         return None
     ordered = sorted(values)
     return ordered[min(len(ordered) - 1, max(0, round(fraction * len(ordered) + 0.5) - 1))]
+
+
+def _poor(view: dict[str, Any]) -> bool:
+    return any(view.get(metric) is not None and float(view[metric]) > limit for metric, limit in POOR.items())
+
+
+def _int_or_none(value: Any) -> int | None:
+    try:
+        return None if value is None or value == "" else int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _quoted(ids: list[str]) -> str:
@@ -123,7 +152,10 @@ def screen_views(project_id: str, *, runtime: Any = None) -> dict[str, Any]:
             "toFloat64OrNull(SpanAttributes['browser.vital.cls']) AS cls, "
             "toInt32OrNull(SpanAttributes['browser.vital.fcp_ms']) AS fcp_ms, "
             "toInt32OrNull(SpanAttributes['browser.vital.ttfb_ms']) AS ttfb_ms, "
-            "SpanAttributes['browser.frontend.project_id'] AS frontend_project_id, ProjectId AS backend_project_id "
+            "SpanAttributes['browser.frontend.project_id'] AS frontend_project_id, ProjectId AS backend_project_id, "
+            "SpanAttributes['browser.device.class'] AS device, "
+            f"{_VIEW_REVISION} AS compared_revision_id, "
+            "SpanAttributes['browser.frontend.revision_id'] != '' AS frontend_revision "
             f"FROM {table} WHERE {_VIEWS}{window} AND SpanName = 'browser.page' "
             f"ORDER BY Timestamp DESC LIMIT {MAX_VIEWS}", project_id, "")
         views = [row for row in rows if _TRACE_ID.match(str(row.get("trace_id", ""))) and _SPAN_ID.match(str(row.get("span_id", "")))]
@@ -173,10 +205,14 @@ def screen_views(project_id: str, *, runtime: Any = None) -> dict[str, Any]:
             "cls": row.get("cls"), "fcp_ms": row.get("fcp_ms"), "ttfb_ms": row.get("ttfb_ms"),
             "frontend_project_id": row.get("frontend_project_id") or None,
             "backend_project_id": str(row.get("backend_project_id") or project_id),
+            "device": row.get("device") if row.get("device") in ("mobile", "desktop") else None,
+            "compared_revision_id": row.get("compared_revision_id") if _REVISION.match(str(row.get("compared_revision_id") or "")) else None,
+            "frontend_revision": bool(row.get("frontend_revision")),
             **(children.get(row["trace_id"]) or {"errors": 0, "slow_interactions": 0}),
             "requests": int(linked.get("requests") or 0), "failed_requests": int(linked.get("failed") or 0), "requests_match": match,
             "request_ms": round(float(linked.get("request_ms") or 0), 1),
         })
+        clean[-1]["poor"] = _poor(clean[-1])
     by_route: dict[str, list[dict[str, Any]]] = {}
     for view in clean:
         by_route.setdefault(view["route"], []).append(view)
@@ -194,11 +230,26 @@ def screen_views(project_id: str, *, runtime: Any = None) -> dict[str, Any]:
             "ttfb_p75_ms": _percentile([float(v["ttfb_ms"]) for v in items if v["ttfb_ms"] is not None], 0.75),
             "errors": sum(v["errors"] for v in items), "slow_interactions": sum(v["slow_interactions"] for v in items),
             "requests_per_view": round(sum(v["requests"] for v in items) / len(items), 1),
+            # Ranking: the screens that gave the most people a poor experience come first.
+            "poor_views": sum(1 for v in items if v["poor"]),
+            "poor_share": round(sum(1 for v in items if v["poor"]) / len(items), 3),
+            "devices": {"mobile": sum(1 for v in items if v["device"] == "mobile"),
+                        "desktop": sum(1 for v in items if v["device"] == "desktop"),
+                        "unknown": sum(1 for v in items if v["device"] is None)},
         })
-    # Most recently viewed first: the screen a developer just opened is the one they look for.
+    # Most poor views first; among equals, most recently viewed first, since the screen a developer just opened is the
+    # one they look for.
     screens.sort(key=lambda screen: (str(screen["last_view"] or ""), screen["route"]), reverse=True)
+    screens.sort(key=lambda screen: -screen["poor_views"])
+    revisions: dict[str, dict[str, Any]] = {}
+    for view in clean:  # newest first, so the first time a revision is seen is its latest view
+        key = view["compared_revision_id"]
+        if key is None:
+            continue
+        entry = revisions.setdefault(key, {"revision_id": key, "views": 0, "latest": view["timestamp"], "frontend": view["frontend_revision"]})
+        entry["views"] += 1
     return {"available": True, "reason": None, "window_hours": runtime.window_hours, "views": clean, "screens": screens,
-            "truncated": len(views) >= MAX_VIEWS}
+            "revisions": list(revisions.values()), "truncated": len(views) >= MAX_VIEWS}
 
 
 def screen_view(project_id: str, trace_id: str, *, runtime: Any = None) -> dict[str, Any]:
@@ -220,9 +271,20 @@ def screen_view(project_id: str, trace_id: str, *, runtime: Any = None) -> dict[
             "toFloat64OrNull(SpanAttributes['browser.vital.cls']) AS cls, "
             "toInt32OrNull(SpanAttributes['browser.vital.fcp_ms']) AS fcp_ms, "
             "toInt32OrNull(SpanAttributes['browser.vital.ttfb_ms']) AS ttfb_ms, SpanAttributes['error.type'] AS error_type, "
-            "ProjectId AS backend_project_id "
+            "ProjectId AS backend_project_id, "
+            "SpanAttributes['browser.device.class'] AS device, SpanAttributes['browser.connection.type'] AS connection, "
+            "toInt32OrNull(SpanAttributes['browser.resources.third_party_count']) AS third_party_resources, "
+            "toInt32OrNull(SpanAttributes['browser.resources.third_party_ms']) AS third_party_resource_ms, "
+            "toInt32OrNull(SpanAttributes['browser.script.first_party_ms']) AS first_party_script_ms, "
+            "toInt32OrNull(SpanAttributes['browser.script.third_party_ms']) AS third_party_script_ms, "
+            "SpanAttributes['browser.interaction.type'] AS interaction_type, "
+            "toInt32OrNull(SpanAttributes['browser.interaction.input_delay_ms']) AS input_delay_ms, "
+            "toInt32OrNull(SpanAttributes['browser.interaction.processing_ms']) AS processing_ms, "
+            "toInt32OrNull(SpanAttributes['browser.interaction.presentation_ms']) AS presentation_ms, "
+            "SpanAttributes['browser.measure.name'] AS measure_name "
             f"FROM {table} WHERE {_VIEWS}{window} AND TraceId = '{trace_id}' "
-            "AND SpanName IN ('browser.page', 'browser.error', 'browser.interaction') ORDER BY Timestamp LIMIT 100",
+            "AND SpanName IN ('browser.page', 'browser.error', 'browser.interaction', 'browser.measure') "
+            "ORDER BY Timestamp LIMIT 100",
             project_id, "")
         page = next((span for span in spans if span.get("name") == "browser.page"), None)
         if page is None:
@@ -262,11 +324,22 @@ def screen_view(project_id: str, trace_id: str, *, runtime: Any = None) -> dict[
                  "revision_id": page.get("revision_id") or None, "route": str(page.get("route") or "(unknown)"),
                  "duration_ms": page.get("duration_ms"), "lcp_ms": page.get("lcp_ms"), "inp_ms": page.get("inp_ms"),
                  "cls": page.get("cls"), "fcp_ms": page.get("fcp_ms"), "ttfb_ms": page.get("ttfb_ms"),
-                 "backend_project_id": backend},
+                 "backend_project_id": backend,
+                 "device": page.get("device") if page.get("device") in ("mobile", "desktop") else None,
+                 "connection": page.get("connection") if page.get("connection") in ("slow-2g", "2g", "3g", "4g") else None},
+        # None means the browser could not measure it (Long Animation Frames is Chromium-only), not zero.
+        "attribution": {key: _int_or_none(page.get(key)) for key in
+                        ("third_party_resources", "third_party_resource_ms", "first_party_script_ms", "third_party_script_ms")},
         "errors": [{"timestamp": span.get("timestamp"), "error_type": str(span.get("error_type") or "Error")}
                    for span in spans if span.get("name") == "browser.error"],
-        "slow_interactions": [{"timestamp": span.get("timestamp"), "duration_ms": span.get("duration_ms")}
+        "slow_interactions": [{"timestamp": span.get("timestamp"), "duration_ms": span.get("duration_ms"),
+                               "type": span.get("interaction_type") if span.get("interaction_type") in ("pointer", "keyboard") else None,
+                               "input_delay_ms": _int_or_none(span.get("input_delay_ms")),
+                               "processing_ms": _int_or_none(span.get("processing_ms")),
+                               "presentation_ms": _int_or_none(span.get("presentation_ms"))}
                               for span in spans if span.get("name") == "browser.interaction"],
+        "measures": [{"timestamp": span.get("timestamp"), "name": str(span.get("measure_name") or ""), "duration_ms": span.get("duration_ms")}
+                     for span in spans if span.get("name") == "browser.measure" and span.get("measure_name")],
         "requests": [{"trace_id": str(row.get("trace_id", "")).lower(), "timestamp": row.get("timestamp"),
                       "revision_id": row.get("revision_id") or None, "method": str(row.get("method") or ""),
                       "route": str(row.get("route") or ""), "status_code": row.get("status_code"),
@@ -274,6 +347,94 @@ def screen_view(project_id: str, trace_id: str, *, runtime: Any = None) -> dict[
                       or (isinstance(row.get("status_code"), int) and row["status_code"] >= 500)}
                      for row in requests if _TRACE_ID.match(str(row.get("trace_id", "")).lower())],
     }
+
+
+def _verdict(metric: str, base: float | None, head: float | None, base_n: int, head_n: int) -> dict[str, Any]:
+    """Compare two 75th percentiles. Higher is worse for every metric here."""
+    result: dict[str, Any] = {"base": base, "head": head, "base_n": base_n, "head_n": head_n, "change_pct": None}
+    if base is None or head is None or base_n < MIN_COMPARED or head_n < MIN_COMPARED:
+        return {**result, "verdict": "too_few"}
+    if base > 0:
+        result["change_pct"] = round((head - base) / base * 100, 1)
+    change = head - base
+    if abs(change) < MIN_CHANGE[metric] or (base > 0 and abs(change) <= base * CHANGE_SHARE):
+        return {**result, "verdict": "unchanged"}
+    return {**result, "verdict": "regressed" if change > 0 else "improved"}
+
+
+def screen_comparison(project_id: str, base: str, head: str, *, runtime: Any = None) -> dict[str, Any]:
+    """Per-screen 75th percentiles of two revisions, with a verdict per vital and per developer measure.
+
+    The revisions are front-end revisions where the snippet names one, else the back-end revision that relayed
+    the view. Both must have views inside the runtime window.
+    """
+    if not _REVISION.match(base) or not _REVISION.match(head) or base == head:
+        raise ValueError("Choose two different revisions")
+    runtime = _runtime(runtime)
+    if not runtime.configured:
+        return _unavailable("Runtime telemetry is not configured.", screens=[], measures=[])
+    table = f"`{runtime.database}`.`{runtime.table}`"
+    window = f" AND Timestamp >= now() - INTERVAL {int(runtime.window_hours)} HOUR"
+    pair = f"{_VIEW_REVISION} IN ('{base}', '{head}')"
+
+    def p75(expression: str, alias: str) -> str:
+        return (f"countIf(isNotNull({expression})) AS {alias}_n, "
+                f"quantileExactIf(0.75)(ifNull({expression}, 0), isNotNull({expression})) AS {alias}_p75")
+
+    vitals = ", ".join(p75(f"toFloat64OrNull(SpanAttributes['browser.vital.{name}'])", alias)
+                       for name, alias in (("lcp_ms", "lcp"), ("inp_ms", "inp"), ("cls", "cls")))
+    try:
+        screens = runtime.rows(
+            f"SELECT {_VIEW_REVISION} AS revision_id, SpanAttributes['browser.route'] AS route, count() AS views, {vitals} "
+            f"FROM {table} WHERE {_VIEWS}{window} AND SpanName = 'browser.page' AND {pair} "
+            "GROUP BY revision_id, route", project_id, "")
+        measures = runtime.rows(
+            f"SELECT {_VIEW_REVISION} AS revision_id, SpanAttributes['browser.route'] AS route, "
+            "SpanAttributes['browser.measure.name'] AS name, count() AS n, "
+            "quantileExact(0.75)(toFloat64(Duration) / 1000000) AS p75 "
+            f"FROM {table} WHERE {_VIEWS}{window} AND SpanName = 'browser.measure' AND {pair} "
+            f"GROUP BY revision_id, route, name ORDER BY n DESC LIMIT {MAX_COMPARED_MEASURES}", project_id, "")
+    except Exception:  # noqa: BLE001
+        return _unavailable("The comparison could not be read. Check the Runtime page and retry.", screens=[], measures=[])
+
+    def side(row: dict[str, Any] | None, alias: str) -> tuple[float | None, int]:
+        count = int((row or {}).get(f"{alias}_n") or 0)
+        return (float(row[f"{alias}_p75"]) if row and count and row.get(f"{alias}_p75") is not None else None), count
+
+    by_screen: dict[str, dict[str, dict[str, Any]]] = {}
+    for row in screens:
+        if row.get("revision_id") in (base, head):
+            by_screen.setdefault(str(row.get("route") or "(unknown)"), {})[row["revision_id"]] = row
+    compared = []
+    for route, sides in by_screen.items():
+        old, new = sides.get(base), sides.get(head)
+        metrics = {}
+        for metric, alias in (("lcp_ms", "lcp"), ("inp_ms", "inp"), ("cls", "cls")):
+            (base_value, base_n), (head_value, head_n) = side(old, alias), side(new, alias)
+            metrics[metric] = _verdict(metric, base_value, head_value, base_n, head_n)
+        compared.append({"route": route, "base_views": int((old or {}).get("views") or 0),
+                         "head_views": int((new or {}).get("views") or 0), "metrics": metrics})
+
+    by_measure: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
+    for row in measures:
+        if row.get("revision_id") in (base, head) and row.get("name"):
+            by_measure.setdefault((str(row.get("route") or "(unknown)"), str(row["name"])), {})[row["revision_id"]] = row
+    compared_measures = []
+    for (route, name), sides in by_measure.items():
+        old, new = sides.get(base) or {}, sides.get(head) or {}
+        compared_measures.append({"route": route, "name": name, **_verdict(
+            "measure_ms", float(old["p75"]) if old.get("p75") is not None else None,
+            float(new["p75"]) if new.get("p75") is not None else None, int(old.get("n") or 0), int(new.get("n") or 0))})
+
+    def rank(item: dict[str, Any], verdicts: list[str]) -> tuple[int, int]:
+        return (-verdicts.count("regressed"), -int(item.get("head_views") or item.get("head_n") or 0))
+
+    compared.sort(key=lambda item: (*rank(item, [m["verdict"] for m in item["metrics"].values()]), item["route"]))
+    compared_measures.sort(key=lambda item: (*rank(item, [item["verdict"]]), item["route"], item["name"]))
+    verdicts = [m["verdict"] for item in compared for m in item["metrics"].values()] + [m["verdict"] for m in compared_measures]
+    return {"available": True, "reason": None, "window_hours": runtime.window_hours, "base": base, "head": head,
+            "min_compared": MIN_COMPARED, "screens": compared, "measures": compared_measures,
+            "regressions": verdicts.count("regressed"), "improvements": verdicts.count("improved")}
 
 
 MAX_UNTAGGED = 5

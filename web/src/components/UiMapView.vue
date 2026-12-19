@@ -4,15 +4,16 @@
  * Plan: .archcore/frontend-assist/frontend-developer-assistance.plan.md (Phase 2)
  */
 import { computed, ref, watch } from 'vue';
-import { Activity, Boxes, CircleAlert, CircleCheck, Database, LayoutPanelLeft, LoaderCircle, Route, Search, ShieldCheck, Waypoints } from 'lucide-vue-next';
+import { Activity, Boxes, CircleAlert, CircleCheck, Database, GitCompareArrows, Gauge, LayoutPanelLeft, LoaderCircle, Route, Search, ShieldCheck, Waypoints } from 'lucide-vue-next';
 import { makeRequest } from '../ui/makeRequest';
 import { useProjectScope } from '../composables/useProjectScope';
 import LiveSetup from './LiveSetup.vue';
 import type { ScreenSetup } from '../utils/liveSetup';
 import { toastMessage } from '../composables/useToasts';
 import {
-  ALL_SCREENS, CHECK_AREAS, COLUMN_HELP, TIME_MATCH_NOTE, componentForScreen, findingsByFile, frameworkLabel, matches, milliseconds, requestsOf, routesOf, screenLine, storeKindLabel, usedBy, vitalTone,
-  type CheckArea, type FrontendChecks, type ScreenViewDetail, type ScreenViews, type UiComponent, type UiMap,
+  ALL_SCREENS, CHECK_AREAS, COLUMN_HELP, TIME_MATCH_NOTE, componentForScreen, findingsByFile, frameworkLabel, interactionPhases, matches, milliseconds,
+  percent, requestsOf, routesOf, screenLine, shortRevision, storeKindLabel, usedBy, verdictLabel, verdictTone, vitalTone,
+  type CheckArea, type FrontendChecks, type ScreenComparison, type ScreenViewDetail, type ScreenViews, type UiComponent, type UiMap,
 } from '../utils/uiMap';
 
 const scope = useProjectScope();
@@ -33,6 +34,10 @@ const liveLoading = ref(false);
 const liveSetup = ref<ScreenSetup | null>(null);
 const liveRoute = ref('');
 const liveDetail = ref<ScreenViewDetail | null>(null);
+const compareBase = ref('');
+const compareHead = ref('');
+const comparison = ref<ScreenComparison | null>(null);
+const comparing = ref(false);
 
 const projectId = computed(() => scope.projectId.value.trim());
 const revisionId = computed(() => scope.resolvedRevision.value?.revision_id || '');
@@ -42,6 +47,7 @@ const load = async () => {
   const current = ++sequence;
   map.value = null; error.value = ''; selectedId.value = ''; checks.value = null; checksError.value = '';
   live.value = null; liveRoute.value = ''; liveDetail.value = null; liveSetup.value = null;
+  comparison.value = null; compareBase.value = ''; compareHead.value = '';
   if (!projectId.value || !revisionId.value) return;
   loading.value = true;
   try {
@@ -97,6 +103,9 @@ const loadLive = async () => {
     void setup.then((status) => { if (current === sequence) liveSetup.value = status && typeof status.available === 'boolean' ? status : null; });
     live.value = response.ok ? data : { available: false, reason: typeof data.detail === 'string' ? data.detail : 'Screen views could not be loaded.', views: [], screens: [] };
     if (!liveRoute.value && live.value?.screens.length) liveRoute.value = ALL_SCREENS;
+    // Default comparison: the previous revision against the latest one.
+    const revisions = live.value?.revisions || [];
+    if (!compareHead.value && revisions.length > 1) { compareHead.value = revisions[0].revision_id; compareBase.value = revisions[1].revision_id; }
   } catch {
     if (current === sequence) live.value = { available: false, reason: 'Screen views could not be loaded.', views: [], screens: [] };
   } finally {
@@ -104,6 +113,28 @@ const loadLive = async () => {
   }
 };
 const openLive = () => { section.value = 'live'; liveDetail.value = null; void loadLive(); };
+// Compare two revisions of the same screens: did a release make them slower, or did a fix work?
+const compare = async () => {
+  if (comparing.value || !compareBase.value || !compareHead.value || compareBase.value === compareHead.value) return;
+  const current = sequence;
+  comparing.value = true; liveDetail.value = null;
+  try {
+    const query = new URLSearchParams({ base: compareBase.value, head: compareHead.value });
+    const response = await makeRequest(`/api/projects/${encodeURIComponent(projectId.value)}/screen-comparison?${query}`);
+    const data = await response.json().catch(() => ({}));
+    if (current !== sequence) return;
+    comparison.value = response.ok ? data
+      : { available: false, reason: typeof data.detail === 'string' ? data.detail : 'The comparison could not be loaded.', screens: [], measures: [] };
+  } catch {
+    if (current === sequence) comparison.value = { available: false, reason: 'The comparison could not be loaded.', screens: [], measures: [] };
+  } finally {
+    comparing.value = false;
+  }
+};
+const revisionLabel = (revisionId: string) => {
+  const revision = live.value?.revisions?.find((item) => item.revision_id === revisionId);
+  return revision ? `${shortRevision(revisionId)} · ${revision.views} view${revision.views === 1 ? '' : 's'}${revision.frontend ? '' : ' (back end)'}` : shortRevision(revisionId);
+};
 const liveScreens = computed(() => (live.value?.screens || []).filter((screen) => matches(search.value, screen.route)));
 const liveViews = computed(() => (live.value?.views || []).filter((view) => liveRoute.value === ALL_SCREENS || view.route === liveRoute.value));
 const allScreens = computed(() => liveRoute.value === ALL_SCREENS);
@@ -111,7 +142,7 @@ const liveComponent = computed(() => componentForScreen(map.value, liveRoute.val
 const scopeProjects = computed(() => scope.projects.value.map((item) => item.project_id));
 const liveInertia = computed(() => Boolean(map.value?.apps?.find((item) => item.root === map.value?.app_root)?.inertia));
 const openView = async (traceId: string) => {
-  liveDetail.value = null;
+  liveDetail.value = null; comparison.value = null;
   try {
     const response = await makeRequest(`/api/projects/${encodeURIComponent(projectId.value)}/screens/${traceId}`);
     liveDetail.value = response.ok ? await response.json() : { available: false, reason: 'The screen view could not be loaded.' };
@@ -245,7 +276,7 @@ const ownersOf = (callId: number) => (map.value?.components || [])
                 </button>
                 <button v-for="screen in liveScreens" :key="screen.route" type="button" class="um-row" :aria-current="liveRoute === screen.route ? 'true' : undefined" @click="liveRoute = screen.route; liveDetail = null">
                   <span class="um-path">{{ screen.route }}</span>
-                  <span class="um-sub" title="Number of views, then the 75th percentile of LCP, FCP and TTFB: three in four views were at least this fast. Hover a column heading in the table for what each metric means.">{{ screenLine(screen) }}</span>
+                  <span class="um-sub" title="Number of views, then the 75th percentile of LCP, INP, FCP and TTFB: three in four views were at least this fast. Hover a column heading in the table for what each metric means.">{{ screenLine(screen) }}<template v-if="screen.poor_views"> · <span class="kb-tag" data-tone="bad">{{ percent(screen.poor_share) }} poor</span></template></span>
                 </button>
                 <template v-if="!live.views.length">
                   <p class="kb-note">No screen views in the last {{ live.window_hours }} hours.</p>
@@ -254,6 +285,11 @@ const ownersOf = (callId: number) => (map.value?.components || [])
                 <template v-else>
                   <LiveSetup compact :project-id="projectId" :framework="map?.framework" :inertia="liveInertia" :status="liveSetup" />
                 </template>
+                <form v-if="(live.revisions?.length || 0) > 1" class="um-compare" aria-label="Compare revisions" @submit.prevent="compare">
+                  <label>Before <select v-model="compareBase"><option v-for="revision in live.revisions" :key="revision.revision_id" :value="revision.revision_id">{{ revisionLabel(revision.revision_id) }}</option></select></label>
+                  <label>After <select v-model="compareHead"><option v-for="revision in live.revisions" :key="revision.revision_id" :value="revision.revision_id">{{ revisionLabel(revision.revision_id) }}</option></select></label>
+                  <button type="submit" class="kb-btn" :disabled="comparing || !compareBase || compareBase === compareHead"><LoaderCircle v-if="comparing" class="kb-spin" aria-hidden="true" /><GitCompareArrows v-else aria-hidden="true" />Compare</button>
+                </form>
               </template>
             </div>
 
@@ -270,7 +306,40 @@ const ownersOf = (callId: number) => (map.value?.components || [])
           </div>
 
           <div class="kb-panel um-detail" aria-live="polite">
-            <template v-if="section === 'live'">
+            <template v-if="section === 'live' && comparison">
+              <h2 class="kb-panel-title"><GitCompareArrows aria-hidden="true" />Before and after</h2>
+              <p v-if="!comparison.available" class="kb-rev-note" data-tone="warn"><CircleAlert aria-hidden="true" />{{ comparison.reason }}</p>
+              <template v-else>
+                <p class="kb-note">75th percentiles of {{ shortRevision(comparison.base || '') }} (before) and {{ shortRevision(comparison.head || '') }} (after) in the last {{ comparison.window_hours }} hours. A change counts when it is over 10% and each side has at least {{ comparison.min_compared }} values. {{ comparison.regressions }} regression{{ comparison.regressions === 1 ? '' : 's' }}, {{ comparison.improvements }} improvement{{ comparison.improvements === 1 ? '' : 's' }}.</p>
+                <table v-if="comparison.screens.length" class="um-table">
+                  <thead><tr><th scope="col">Screen</th><th scope="col">Views</th><th scope="col">LCP</th><th scope="col">INP</th><th scope="col">CLS</th></tr></thead>
+                  <tbody>
+                    <tr v-for="item in comparison.screens" :key="item.route">
+                      <td class="um-path">{{ item.route }}</td><td>{{ item.base_views }} → {{ item.head_views }}</td>
+                      <td v-for="metric in (['lcp_ms', 'inp_ms', 'cls'] as const)" :key="metric">
+                        {{ metric === 'cls' ? (item.metrics[metric].base ?? '–') : milliseconds(item.metrics[metric].base) }} → {{ metric === 'cls' ? (item.metrics[metric].head ?? '–') : milliseconds(item.metrics[metric].head) }}
+                        <span class="kb-tag" :data-tone="verdictTone(item.metrics[metric].verdict)">{{ verdictLabel(item.metrics[metric]) }}</span>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+                <p v-else class="kb-note">Neither revision has screen views in the window.</p>
+                <h3 class="um-heading"><Gauge aria-hidden="true" />Your measures</h3>
+                <table v-if="comparison.measures.length" class="um-table">
+                  <thead><tr><th scope="col">Screen</th><th scope="col">Measure</th><th scope="col">Before → after</th><th scope="col">Change</th></tr></thead>
+                  <tbody>
+                    <tr v-for="item in comparison.measures" :key="`${item.route}:${item.name}`">
+                      <td class="um-path">{{ item.route }}</td><td>{{ item.name }}</td>
+                      <td>{{ milliseconds(item.base) }} → {{ milliseconds(item.head) }}</td>
+                      <td><span class="kb-tag" :data-tone="verdictTone(item.verdict)">{{ verdictLabel(item) }}</span></td>
+                    </tr>
+                  </tbody>
+                </table>
+                <p v-else class="kb-note">No measures. Add <code>performance.measure('app:…')</code> calls around code you want to time.</p>
+              </template>
+              <button type="button" class="kb-btn" @click="comparison = null">Back to screen views</button>
+            </template>
+            <template v-else-if="section === 'live'">
               <h2 class="kb-panel-title"><Activity aria-hidden="true" />{{ allScreens ? 'All screen views' : liveRoute || 'Screen views' }}</h2>
               <p v-if="liveComponent" class="kb-project-meta">Built in <button type="button" class="um-chip" @click="select(liveComponent.id); section = 'components'">{{ liveComponent.name }}</button> {{ liveComponent.file }}</p>
               <p class="kb-note">Timings are reported by users' browsers. A view is sampled, so counts are a share of real traffic.</p>
@@ -314,7 +383,17 @@ const ownersOf = (callId: number) => (map.value?.components || [])
                   <p v-else-if="liveDetail.requests_hidden" class="kb-note">{{ liveDetail.requests_hidden }} request{{ liveDetail.requests_hidden === 1 ? '' : 's' }}. {{ liveDetail.requests_hidden_reason }}</p>
                   <p v-else class="kb-note">No back-end request was recorded for this view, by trace ID or by time. Usually the screen made no API call while it was open (a redirect, a cached page, or a screen that only shows data it already had). If you expect calls, check that the back end records requests for this project in Runtime, and that the view's open time covers them: very short views, such as a redirect, end before their calls arrive.</p>
                   <p v-if="liveDetail.errors?.length" class="kb-note"><b>JavaScript errors:</b> {{ liveDetail.errors.map((item) => item.error_type).join(', ') }}</p>
-                  <p v-if="liveDetail.slow_interactions?.length" class="kb-note"><b>Slow interactions:</b> {{ liveDetail.slow_interactions.map((item) => milliseconds(item.duration_ms)).join(', ') }}</p>
+                  <h3 class="um-heading"><Gauge aria-hidden="true" />Where the time went</h3>
+                  <ul class="um-plain">
+                    <li v-if="liveDetail.view?.device || liveDetail.view?.connection">{{ liveDetail.view?.device === 'mobile' ? 'Touch device' : liveDetail.view?.device === 'desktop' ? 'Desktop' : 'Unknown device' }}<template v-if="liveDetail.view?.connection"> · {{ liveDetail.view.connection }} connection</template></li>
+                    <li v-if="liveDetail.view?.ttfb_ms !== null && liveDetail.view?.ttfb_ms !== undefined">Server response {{ milliseconds(liveDetail.view.ttfb_ms) }} · first paint {{ milliseconds(liveDetail.view.fcp_ms) }}</li>
+                    <li v-for="item in liveDetail.slow_interactions || []" :key="`i:${item.timestamp}`">{{ interactionPhases(item) }}</li>
+                    <li v-for="item in liveDetail.measures || []" :key="`m:${item.timestamp}:${item.name}`"><b>{{ item.name }}</b> {{ milliseconds(item.duration_ms) }}</li>
+                    <li v-if="liveDetail.attribution?.third_party_resources !== null && liveDetail.attribution?.third_party_resources !== undefined">{{ liveDetail.attribution.third_party_resources }} third-party resource{{ liveDetail.attribution.third_party_resources === 1 ? '' : 's' }} · {{ milliseconds(liveDetail.attribution.third_party_resource_ms) }} summed load time</li>
+                    <li v-if="liveDetail.attribution?.third_party_script_ms !== null && liveDetail.attribution?.third_party_script_ms !== undefined">Script time in long frames: your scripts {{ milliseconds(liveDetail.attribution.first_party_script_ms) }}, third-party {{ milliseconds(liveDetail.attribution.third_party_script_ms) }}</li>
+                    <li v-else class="kb-note">Script time per origin is reported by Chromium browsers only.</li>
+                  </ul>
+                  <p v-if="!liveDetail.measures?.length" class="kb-note">To time your own code on this screen, add <code>performance.measure('app:…')</code> calls.</p>
                 </template>
               </template>
             </template>
@@ -411,4 +490,8 @@ button.um-row:not(:disabled):hover, .um-row[aria-current="true"] { border-color:
 .um-view { cursor: pointer; }
 .um-view:hover td, .um-view[aria-current="true"] td { background: rgb(var(--shell-grad-a-rgb) / 0.08); }
 .um-check-file .um-heading { font-family: var(--font-mono); overflow-wrap: anywhere; }
+.um-compare { display: flex; flex-wrap: wrap; align-items: end; gap: 0.5rem; margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--shell-line); font-size: 0.75rem; color: var(--shell-text-2); }
+.um-compare label { display: flex; flex-direction: column; gap: 0.25rem; }
+.um-compare select { max-width: 13rem; font-family: var(--font-mono); font-size: 0.75rem; }
+.um-table .kb-tag { margin-left: 0.25rem; }
 </style>

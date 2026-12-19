@@ -9,12 +9,12 @@ test('FCP and TTFB tones follow the published thresholds', () => {
   assert.equal(vitalTone('ttfb', null), 'dim');
 });
 
-test('a screen line names LCP, FCP and TTFB at p75', () => {
+test('a screen line names LCP, INP, FCP and TTFB at p75', () => {
   const screen: ScreenSummary = { route: 'Orders', views: 2, lcp_p75_ms: 2100, inp_p75_ms: null, cls_p75: null,
     fcp_p75_ms: 1900, ttfb_p75_ms: 120, errors: 2, slow_interactions: 0, requests_per_view: 1.5 };
-  assert.equal(screenLine(screen), '2 views · LCP 2.1 s · FCP 1.9 s · TTFB 120 ms · 2 errors');
-  assert.equal(screenLine({ ...screen, views: 1, errors: 0, fcp_p75_ms: null, ttfb_p75_ms: undefined }),
-    '1 view · LCP 2.1 s · FCP – · TTFB –');
+  assert.equal(screenLine(screen), '2 views · LCP 2.1 s · INP – · FCP 1.9 s · TTFB 120 ms · 2 errors');
+  assert.equal(screenLine({ ...screen, views: 1, errors: 0, inp_p75_ms: 240, fcp_p75_ms: null, ttfb_p75_ms: undefined }),
+    '1 view · LCP 2.1 s · INP 240 ms · FCP – · TTFB –');
 });
 
 test('every column of the screen-view table explains itself', () => {

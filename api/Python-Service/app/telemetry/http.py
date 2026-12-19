@@ -431,6 +431,18 @@ def runtime_screen_setup_verify(project_id: str, trace_id: str, request: Request
     return verify_test_views(project_id, trace_id, control_trace_id)
 
 
+@runtime_router.get("/projects/{project_id}/screen-comparison")
+def runtime_screen_comparison(project_id: str, base: str, head: str, request: Request) -> dict:
+    """Per-screen Web Vitals and developer measures of two revisions, with a verdict for each."""
+    authorize_internal(request)
+    from telemetry.browser import screen_comparison
+    try:
+        validate_project_id(project_id)
+        return screen_comparison(project_id, base, head)
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid project identity, or the two revisions are not different revision IDs") from exc
+
+
 @runtime_router.get("/projects/{project_id}/screens/{trace_id}")
 def runtime_screen_view(project_id: str, trace_id: str, request: Request) -> dict:
     authorize_internal(request)
