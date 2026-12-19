@@ -156,14 +156,25 @@ def review() -> None:
     print("The local CA private key stays on this host. Runtime ingress/mTLS is separate.")
 
 
+def mkcert_ca_record(caroot: str, key_exists: bool, issued_before: bool) -> dict | None:
+    """Whether this installer created the mkcert CA, for uninstall (.archcore/clean-uninstall.spec.md clause 10).
+
+    Written once, before `mkcert -install`. An install that already issued its certificates ran `mkcert -install`
+    before this record existed, so an existing key may be its own: write nothing, and uninstall asks.
+    """
+    if key_exists and issued_before:
+        return None
+    return {"caroot": caroot, "created_by_installer": not key_exists}
+
+
 def certificates() -> None:
     c = validate(load(STATE / "choices.json"))
     caroot = run("mkcert", "-CAROOT")
-    # Uninstall removes the CA only if this installer created it (.archcore/clean-uninstall.spec.md clause 10).
-    # Written once: a resumed install must not mistake its own CA for a pre-existing one.
     if not (STATE / "mkcert-ca.json").exists():
-        save(STATE / "mkcert-ca.json", {"caroot": caroot,
-                                         "created_by_installer": not Path(caroot, "rootCA-key.pem").exists()})
+        record = mkcert_ca_record(caroot, Path(caroot, "rootCA-key.pem").exists(),
+                                  issued_before=(STATE / "certs" / "proxy" / "cert.pem").exists())
+        if record is not None:
+            save(STATE / "mkcert-ca.json", record)
     subprocess.run(["mkcert", "-install"], check=True)
     for name, names in (("proxy", sorted({c['hosts'][n]['hostname'] for n in selected(c)})),
                         ("neo4j", [c["hosts"]["neo4j"]["hostname"]])):

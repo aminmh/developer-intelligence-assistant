@@ -154,5 +154,115 @@ class UninstallTest(unittest.TestCase):
         self.assertIn("is a Git checkout, so it is kept", out.getvalue())
 
 
+    # --- review findings on PR #133 ---------------------------------------------------------------
+
+    def test_failed_steps_keep_the_records_their_rerun_needs(self):
+        setups = self.state_home / "devassistant/runtime/setups"
+        setups.mkdir(parents=True)
+        (setups / "shop.json").write_text("{}")
+        (self.root / ".install/index-hooks.txt").write_text("/repo\n")
+        (self.root / ".install/mkcert-ca.json").write_text("{}")
+        (self.root / ".install/services.txt").write_text(SECRET)
+        failures = [f"{self.u.RUNTIME_STEP}: compose failed", f"{self.u.HOOKS_STEP}: no", f"{self.u.MKCERT_STEP}: no"]
+        with redirect_stdout(io.StringIO()):
+            self.u.delete_files(self.u.records_to_keep(failures))
+        self.assertTrue((setups / "shop.json").exists())
+        self.assertTrue((self.root / ".install/index-hooks.txt").exists())
+        self.assertTrue((self.root / ".install/mkcert-ca.json").exists())
+        self.assertFalse((self.root / ".install/services.txt").exists())  # the credential report still goes
+        self.assertFalse((self.root / "api/.env").exists())
+
+    def test_the_file_step_sees_failures_of_earlier_steps(self):
+        setups = self.state_home / "devassistant/runtime/setups"
+        setups.mkdir(parents=True)
+
+        def broken():
+            raise RuntimeError("compose failed")
+
+        failures: list[str] = []
+        steps = [(title, broken if title == self.u.RUNTIME_STEP else step)
+                 for title, step in self.u.plan(lambda prompt: False, failures)
+                 if title in (self.u.RUNTIME_STEP, "Delete secrets, tokens and app data files")]
+        with redirect_stdout(io.StringIO()):
+            self.u.run_steps(steps, failures=failures)
+        self.assertTrue(setups.exists())
+        self.assertFalse((self.root / "api/.env").exists())
+
+    def test_one_undeletable_path_does_not_stop_the_others(self):
+        real_rmtree = self.u.shutil.rmtree
+
+        def rmtree(path, *args, **kwargs):
+            if Path(path).name == "data" and Path(path).parent.name == "web":
+                raise PermissionError(13, "Permission denied")
+            return real_rmtree(path, *args, **kwargs)
+
+        with patch.object(self.u.shutil, "rmtree", side_effect=rmtree), \
+                self.assertRaisesRegex(RuntimeError, "could not delete .*web/data"):
+            self.u.delete_files()
+        self.assertFalse((self.root / "api/Python-Service/app/snapshots").exists())
+        self.assertFalse((self.state_home / "devassistant").exists())
+
+    def test_no_credential_store_in_this_session_is_a_failure_not_a_stop(self):
+        class Store:
+            class CredentialStoreError(Exception):
+                locked = True
+
+            def _provider(self):
+                raise self.CredentialStoreError("A macOS Keychain or an unlocked Linux Secret Service keyring is required.")
+
+        with patch.object(self.u, "_host_modules", return_value=Store()), \
+                self.assertRaisesRegex(RuntimeError, "run uninstall there"):
+            self.u.purge_credential_store()
+
+    def test_one_runtime_cleanup_error_does_not_skip_the_others(self):
+        cleaned = []
+
+        class RuntimeSetup:
+            @staticmethod
+            def list_states():
+                return [{"project_id": "a", "compose_originals": {"a.yml": ""}}, {"project_id": "b"}]
+
+            @staticmethod
+            def cleanup(approve, project_id, environment):
+                cleaned.append(project_id)
+                if project_id == "a":
+                    raise RuntimeError("compose recreate failed")
+                return {"status": "complete"}
+
+        with patch.object(self.u, "_host_modules"), patch.dict(sys.modules, {"runtime_setup": RuntimeSetup}), \
+                self.assertRaisesRegex(RuntimeError, r"a \(a\.yml\)"):
+            self.u.clean_runtime_setups()
+        self.assertEqual(cleaned, ["a", "b"])
+
+    def test_null_and_malformed_store_values_do_not_crash_the_checklist(self):
+        snapshots = self.root / "api/Python-Service/app/snapshots"
+        with closing(sqlite3.connect(snapshots / "sentry.sqlite")) as db, db:
+            db.execute("INSERT INTO sentry_connections VALUES (NULL, NULL, 'id-9')")
+        with closing(sqlite3.connect(snapshots / "code_quality.sqlite")) as db, db:
+            db.execute("INSERT INTO code_quality_outline_connections VALUES (NULL)")
+            db.execute("INSERT INTO code_quality_external_analyzers VALUES ('[1, 2]')")
+            db.execute("INSERT INTO code_quality_external_analyzers VALUES (NULL)")
+        text = "\n".join(self.u.collect_checklist())
+        self.assertIn("https://sentry.example.com/settings/acme/auth-tokens/", text)
+        self.assertIn("organization (unknown)", text)
+
+    def test_checklist_failure_does_not_block_the_uninstall(self):
+        with patch.object(self.u, "collect_checklist", side_effect=sqlite3.DatabaseError("malformed")), \
+                patch.object(self.u, "plan", return_value=[("noop", lambda: "ok")]), \
+                redirect_stdout(io.StringIO()) as out:
+            (self.root / ".git").mkdir()
+            self.assertEqual(self.u.main(["--yes"]), 0)
+        self.assertIn("could not be built", out.getvalue())
+
+    def test_installs_older_than_the_mkcert_record_ask_at_uninstall(self):
+        sys.modules.pop("system", None)
+        sys.modules.pop("config", None)
+        system = importlib.import_module("system")
+        self.assertEqual(system.mkcert_ca_record("/ca", key_exists=False, issued_before=False),
+                         {"caroot": "/ca", "created_by_installer": True})
+        self.assertEqual(system.mkcert_ca_record("/ca", key_exists=True, issued_before=False),
+                         {"caroot": "/ca", "created_by_installer": False})
+        self.assertIsNone(system.mkcert_ca_record("/ca", key_exists=True, issued_before=True))
+
 if __name__ == "__main__":
     unittest.main()

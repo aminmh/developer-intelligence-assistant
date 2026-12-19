@@ -191,7 +191,11 @@ SonarQube server and provider key (by variable name, never its value), with
 the page to revoke it on. It never prints a secret.
 
 Failed steps are listed at the end. Fix the cause and run uninstall again: each
-step can run safely a second time. If the application folder is not a Git
+step can run safely a second time, and the records a failed step needs to finish
+(Runtime setup records, the hook list, the mkcert record) are kept until it does.
+On a Linux server without a reachable keyring (for example over SSH), the
+credential-store step fails but the rest still run; if tokens were saved from a
+desktop session, run uninstall there to delete them. If the application folder is not a Git
 checkout, uninstall offers to delete it.
 
 ## Verification and headless operation

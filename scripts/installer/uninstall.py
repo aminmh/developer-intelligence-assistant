@@ -74,24 +74,26 @@ def _rows(query: str) -> list[sqlite3.Row]:
 
 def collect_checklist() -> list[str]:
     items: list[str] = []
-    repos = sorted({row["repository"] for row in _rows("SELECT repository FROM git_sources")})
+    repos = sorted({_text(row["repository"]) for row in _rows("SELECT repository FROM git_sources")} - {""})
     if repos:
         items.append("Git source tokens were saved for: " + ", ".join(repos) + ". Revoke each token at "
                      "https://github.com/settings/tokens (GitHub) or <your GitLab>/-/user_settings/personal_access_tokens, "
                      "and delete this app's webhook in each repository's settings.")
     for row in _rows("SELECT DISTINCT base_url, organization FROM sentry_connections"):
-        base = row["base_url"].rstrip("/")
-        items.append(f"Sentry token for organization {row['organization']}: revoke it at {base}/settings/{row['organization']}/auth-tokens/ "
+        base, org = _text(row["base_url"]), _text(row["organization"])
+        page = f"{base}/settings/{org}/auth-tokens/" if base and org else "your Sentry organization's auth tokens page"
+        items.append(f"Sentry token for organization {org or '(unknown)'}: revoke it at {page} "
                      "(or the internal integration it belongs to).")
     for row in _rows("SELECT DISTINCT instance_url FROM code_quality_outline_connections"):
-        items.append(f"Outline API key: revoke it at {row['instance_url'].rstrip('/')}/settings/api.")
+        base = _text(row["instance_url"])
+        items.append(f"Outline API key: revoke it at {base + '/settings/api' if base else 'your Outline settings, API'}.")
     sonar = set()
     for row in _rows("SELECT settings_json FROM code_quality_external_analyzers"):
         try:
             settings = json.loads(row["settings_json"]).get("sonarqube") or {}
-        except (ValueError, AttributeError):
+        except (TypeError, ValueError, AttributeError):
             continue
-        if settings.get("credential_id") and isinstance(settings.get("server_url"), str):
+        if isinstance(settings, dict) and settings.get("credential_id") and _text(settings.get("server_url")):
             sonar.add(settings["server_url"].rstrip("/"))
     items += [f"SonarQube token: revoke it at {url}/account/security." for url in sorted(sonar)]
 
@@ -113,6 +115,11 @@ def collect_checklist() -> list[str]:
     items.append("In VS Code, run 'Developer Assistant: Forget token', then uninstall the extension; "
                  "remove the Live screens browser extension if you installed it.")
     return items
+
+
+def _text(value) -> str:
+    """A database value as text for the checklist; NULL or a non-string becomes empty."""
+    return value.strip().rstrip("/") if isinstance(value, str) else ""
 
 
 def _env(path: Path) -> dict[str, str]:
@@ -183,6 +190,12 @@ def remove_ssh_identity() -> str:
 def purge_credential_store() -> str:
     store = _host_modules()
     try:
+        store._provider()
+    except store.CredentialStoreError as exc:
+        # No store in this session (a Linux server over SSH, no secret-tool): nothing here can be locked or unlocked.
+        raise RuntimeError(f"no OS credential store is reachable from this session ({exc}). If tokens were saved "
+                           "from a desktop session, run uninstall there to delete them.") from exc
+    try:
         counts = store.purge_all_credentials()
     except store.CredentialStoreError as exc:
         if exc.locked:
@@ -199,8 +212,11 @@ def clean_runtime_setups() -> str:
     failed = []
     states = runtime_setup.list_states()
     for state in states:
-        result = runtime_setup.cleanup(approve=lambda *args, **kwargs: None,
-                                       project_id=state.get("project_id"), environment=state.get("environment"))
+        try:
+            result = runtime_setup.cleanup(approve=lambda *args, **kwargs: None,
+                                           project_id=state.get("project_id"), environment=state.get("environment"))
+        except Exception as exc:  # noqa: BLE001 — the next setup must still be restored (failure clause 3)
+            result = {"status": "error", "message": str(exc)}
         if result.get("status") != "complete":
             files = ", ".join(state.get("compose_originals", {}) or ["unknown files"])
             failed.append(f"{state.get('project_id')} ({files})")
@@ -309,38 +325,76 @@ def remove_mkcert_ca(ask) -> str:
     return "removed from the trust store and deleted its key"
 
 
-def delete_files() -> str:
-    removed = 0
-    for path in data_paths():
-        if path.is_symlink() or path.is_file():
-            path.unlink()
-        elif path.is_dir():
+def records_to_keep(failures: list[str]) -> set[Path]:
+    """Records a rerun needs to finish a step that failed; deleting them would make the failure permanent."""
+    failed = lambda title: any(item.startswith(title + ":") for item in failures)  # noqa: E731
+    keep: set[Path] = set()
+    if failed(RUNTIME_STEP):
+        keep |= {STATE_HOME / "runtime" / "setups", STATE_HOME / "runtime" / "host.json",
+                 STATE_HOME / "runtime" / "local-setup.json"}
+    if failed(HOOKS_STEP):
+        keep.add(STATE / "index-hooks.txt")
+    if failed(MKCERT_STEP):
+        keep.add(STATE / "mkcert-ca.json")
+    return keep
+
+
+def _remove(path: Path, keep: set[Path], problems: list[str]) -> bool:
+    """Delete path except kept records inside it; True when something was deleted."""
+    if path in keep or not (path.exists() or path.is_symlink()):
+        return False
+    if path.is_dir() and not path.is_symlink() and any(item.is_relative_to(path) for item in keep):
+        return any([_remove(child, keep, problems) for child in path.iterdir()])
+    try:
+        if path.is_dir() and not path.is_symlink():
             shutil.rmtree(path)
         else:
-            continue
-        removed += 1
-    return f"deleted {removed} path(s)"
+            path.unlink()
+    except OSError as exc:
+        problems.append(f"{path} ({exc.strerror or exc})")
+        return False
+    return True
+
+
+def delete_files(keep: set[Path] = frozenset()) -> str:
+    problems: list[str] = []
+    removed = sum(_remove(path, set(keep), problems) for path in data_paths())
+    if problems:
+        # Docker bind mounts can hold root-owned files on Linux.
+        raise RuntimeError(f"deleted {removed} path(s); could not delete " + "; ".join(problems)
+                           + ". Delete them with sudo, then rerun.")
+    kept = f"; kept {len(keep)} record(s) for the failed steps" if keep else ""
+    return f"deleted {removed} path(s){kept}"
 
 
 # --- driver --------------------------------------------------------------------------------------
 
-def plan(ask) -> list[tuple[str, object]]:
-    """Ordered steps: store first, so a locked store stops everything; files last, Compose needs the .env files."""
+RUNTIME_STEP = "Restore projects changed by Runtime setup"
+HOOKS_STEP = "Remove Git index hooks from your checkouts"
+MKCERT_STEP = "Remove the mkcert root CA if the installer created it"
+
+
+def plan(ask, failures: list[str] | None = None) -> list[tuple[str, object]]:
+    """Ordered steps: store first, so a locked store stops everything; files last, Compose needs the .env files.
+
+    The file step reads `failures` as it runs, so it keeps the records a rerun of a failed step needs.
+    """
+    failures = [] if failures is None else failures
     return [
         ("Remove the app's SSH identity from the SSH agent", remove_ssh_identity),
         ("Delete every app item from the OS credential store", purge_credential_store),
-        ("Restore projects changed by Runtime setup", clean_runtime_setups),
-        ("Remove Git index hooks from your checkouts", remove_index_hooks),
+        (RUNTIME_STEP, clean_runtime_setups),
+        (HOOKS_STEP, remove_index_hooks),
         ("Stop host helpers", stop_helpers),
         ("Remove containers, volumes, networks and images", remove_containers),
         ("Remove the installer's /etc/hosts block", restore_hosts),
-        ("Remove the mkcert root CA if the installer created it", lambda: remove_mkcert_ca(ask)),
-        ("Delete secrets, tokens and app data files", delete_files),
+        (MKCERT_STEP, lambda: remove_mkcert_ca(ask)),
+        ("Delete secrets, tokens and app data files", lambda: delete_files(records_to_keep(failures))),
     ]
 
 
-def run_steps(steps, out=print) -> list[str]:
-    failures = []
+def run_steps(steps, out=print, failures: list[str] | None = None) -> list[str]:
+    failures = [] if failures is None else failures
     for title, step in steps:
         try:
             out(f"==> {title}: {step()}")
@@ -361,7 +415,8 @@ def _ask(prompt: str) -> bool:
 def main(argv: list[str]) -> int:
     assume_yes = "--yes" in argv
     ask = (lambda prompt: False) if assume_yes else _ask
-    steps = plan(ask)
+    failures: list[str] = []
+    steps = plan(ask, failures)
     print("This removes Developer Assistant from this machine:\n" + "\n".join(f"  - {title}" for title, _ in steps))
     print("All app data, including reports and indexed code, is deleted. Tokens the app issued stop working.")
     if not assume_yes:
@@ -371,9 +426,13 @@ def main(argv: list[str]) -> int:
         if input("Type uninstall to continue: ").strip() != "uninstall":
             print("Cancelled; nothing was changed.")
             return 1
-    checklist = collect_checklist()
     try:
-        failures = run_steps(steps)
+        checklist = collect_checklist()
+    except Exception as exc:  # noqa: BLE001 — a damaged store must not block the uninstall itself
+        checklist = [f"The revoke checklist could not be built ({exc}); check GitHub/GitLab, Sentry, Outline, "
+                     "SonarQube and model-provider tokens yourself."]
+    try:
+        run_steps(steps, failures=failures)
     except Locked:
         return 3
     print("\nRevoke these yourself; the app cannot do it for you:")

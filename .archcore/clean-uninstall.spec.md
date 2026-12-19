@@ -33,6 +33,8 @@ Remove an installed Developer Assistant so that no credential it stored stays on
 ## Constraints & Invariants
 
 - Each step is best-effort: a failed step is reported and the rest still run, because a partly uninstalled app holding live credentials is worse than one that reports a gap.
+- The file step keeps the records a failed step's rerun needs: Runtime setup records, `.install/index-hooks.txt` and `.install/mkcert-ca.json`. Every other path is still deleted.
+- The installer writes no mkcert record for an install that issued its certificates before the record existed, so uninstall asks.
 - Output never contains a secret value. The checklist names providers, hosts, repositories and variable names only.
 - The credential-store service list is the single source of truth: a new service added to `runtime_ssh_credentials.py` or `working_tree_sync.py` without a list entry fails a test.
 - Uninstall holds the installer lock, so it cannot run during an install.
@@ -42,6 +44,10 @@ Remove an installed Developer Assistant so that no credential it stored stays on
 1. IF the OS credential store is locked, THEN the uninstaller MUST stop before deleting app data and ask the operator to unlock it and rerun. Without the store, the checklist would be wrong and credentials would remain.
 2. IF Docker is not running, THEN the uninstaller MUST still delete the files and credential-store items, and report that containers and volumes remain.
 3. IF a Runtime cleanup fails, THEN the uninstaller MUST name the project and its Compose files in the summary.
+4. IF a Runtime cleanup fails, THEN the uninstaller MUST still clean up the remaining setups.
+5. IF no OS credential store is reachable from the session, THEN the uninstaller MUST report a failed step and continue.
+6. IF a path cannot be deleted, THEN the uninstaller MUST still delete the remaining paths and name the failed path.
+7. IF the revoke checklist cannot be built, THEN the uninstaller MUST still run every step.
 
 ## Conformance
 
