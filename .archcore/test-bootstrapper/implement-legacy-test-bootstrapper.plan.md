@@ -83,10 +83,13 @@ Decisions: @.archcore/test-bootstrapper/python-facts-come-from-the-standard-ast-
    - files: @api/Python-Service/app/bootstrap/reports.py @api/Python-Service/app/bootstrap/verify.py @api/Python-Service/app/regression/store.py
    - covers: spec#12-18, spec F3
    - done when: `... pytest tests/test_bootstrapper.py -k "report or verdicts or uploads"` passes
+   - proof: `pytest tests/test_bootstrapper.py -k "report or verdicts or uploads"` @ 8b3138a
 
 10. [x] T10 Report routes, verification route, proxy, and the "Verify the tests" panel
 
     - files: @api/Python-Service/app/bootstrap/http.py @web/src/components/regression/VerificationPanel.vue
+    - done when: `cd web && npx tsx --test --test-name-pattern=reports tests/regressionRoutes.test.ts` passes
+    - proof: `npx tsx --test --test-name-pattern=reports tests/regressionRoutes.test.ts` @ 68cb00c
 
 ### Phase 4: per change
 
