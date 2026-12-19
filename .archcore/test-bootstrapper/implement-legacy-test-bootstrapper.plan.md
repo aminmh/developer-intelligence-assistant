@@ -68,11 +68,13 @@ Decisions: @.archcore/test-bootstrapper/python-facts-come-from-the-standard-ast-
    - files: @api/Python-Service/app/bootstrap/complexity.py @api/Python-Service/app/bootstrap/churn.py @api/Python-Service/app/bootstrap/ranking.py @api/Python-Service/app/bootstrap/service.py
    - covers: spec#1-6, spec F1-F2
    - done when: `... pytest tests/test_bootstrapper.py -k "ranking or handler or missing or git or priorities or complexity"` passes
+   - proof: `pytest tests/test_bootstrapper.py -k "ranking or handler or missing or git or priorities or complexity"` @ 8b3138a
 
 8. [x] T8 Route `GET /projects/{id}/test-priorities`, web proxy, and the "Where to test first" panel with an "Ask agent" action per route
 
    - files: @api/Python-Service/app/bootstrap/http.py @api/Python-Service/app/main.py @web/src/server/regressionRoutes.ts @web/src/components/regression/TestPriorities.vue
    - done when: `cd web && npx tsx --test tests/regressionRoutes.test.ts` passes
+   - proof: `npx tsx --test tests/regressionRoutes.test.ts` @ 68cb00c
 
 ### Phase 3: check generated tests from uploaded reports
 
