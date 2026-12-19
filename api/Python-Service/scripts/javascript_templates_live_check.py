@@ -207,6 +207,7 @@ def start(command, cwd, port):
             return proc
         except OSError:
             time.sleep(0.2)
+    stop(proc)  # never leave a server behind
     raise RuntimeError("the app did not start")
 
 
@@ -302,7 +303,7 @@ def check_pages():
     context = RevisionContext.from_directory(root)
     pages = default_registry().collect(Capability.PAGE_ROUTES, context).records
     from regression.pages import page_tests
-    file, skipped = page_tests(list(pages), "RegressionCheckLive0001", "http://localhost:5173")
+    file, skipped = page_tests(list(pages), "RegressionCheckLive0001", "http://127.0.0.1:5173")
     (root / file["path"]).parent.mkdir(parents=True, exist_ok=True)
     (root / file["path"]).write_text(file["content"])
     if not ARGS.quiet:
@@ -310,11 +311,11 @@ def check_pages():
     version = json.loads(sh("npm ls --json --depth=0", root))["dependencies"]["@playwright/test"]["version"]
 
     def run(update=False):
-        proc = start("npx vite preview --port 5173 --strictPort", root, 5173)
+        proc = start("npx vite preview --host 127.0.0.1 --port 5173 --strictPort", root, 5173)  # localhost may be ::1
         try:
             return subprocess.run(f"npx playwright test {file['path']} --reporter=line{' --update-snapshots' if update else ''}",
                                   cwd=root, shell=True, capture_output=True, text=True, timeout=300,
-                                  env={**os.environ, "BASE_URL": "http://localhost:5173"})
+                                  env={**os.environ, "BASE_URL": "http://127.0.0.1:5173"})
         finally:
             stop(proc)
 

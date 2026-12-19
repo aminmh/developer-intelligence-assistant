@@ -23,7 +23,8 @@ PACKAGE = "fastapi"
 # recorded base app and failed after one response changed (2026-12-19). Widen only after another run.
 VERIFIED_RANGE: tuple[str, str] = ("0.100", "0.169")
 
-_SETUP_NOTE = ("These tests call the app in process with FastAPI's TestClient (needs `httpx`) and use whatever database "
+_SETUP_NOTE = ("These tests call the app in process with FastAPI's TestClient (needs `httpx`; older FastAPI releases, such "
+               "as 0.100, need `httpx<0.28`, whose Client still accepts `app`) and use whatever database "
                "the app's settings point to. Point them at a copy of the database the baseline was recorded on, for "
                "example with DATABASE_URL, and restore it before each run: write probes change it.")
 

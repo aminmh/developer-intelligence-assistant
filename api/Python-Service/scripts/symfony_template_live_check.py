@@ -2,7 +2,8 @@
 (plan @.archcore/test-bootstrapper/implement-legacy-test-bootstrapper.plan.md).
 
 Takes a Composer project folder that already has symfony/framework-bundle, symfony/runtime, symfony/yaml,
-symfony/dotenv, symfony/browser-kit and phpunit/phpunit installed (Flex is not needed), writes a small orders app
+symfony/dotenv, symfony/browser-kit, symfony/string and phpunit/phpunit installed (Flex is not needed, but without it
+pin every symfony/* package to the minor under test, or Composer mixes in 8.x components), writes a small orders app
 into it, serves it with `php -S` (the developer's role; the Developer Assistant never runs project code), records
 a baseline with the regression check's replay runner, builds the bundle with the Symfony template, runs it with
 PHPUnit on the base version (it must pass), then adds 1 to order totals and runs it again (it must fail).
