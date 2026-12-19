@@ -1,0 +1,32 @@
+---
+title: "Coding Agents Reach DIA's Test Tools Through an MCP Adapter Over the IDE API"
+status: draft
+tags:
+  - "agent-tools"
+  - "ide"
+---
+
+## Context
+
+Developers now write much of their code with external agents (Claude Code, Cursor, Copilot) as well as DIA's own chat. Those agents discover tools through MCP. DIA already has an authenticated surface for editors and CI: `/api/ide` with personal and CI tokens, project matching by Git remote, and per-request re-checks of project access (@web/src/server/ideRoutes.ts). DIA's own agent defines tools as `ToolDefinition`s with an effect and an approval rule (@api/Python-Service/app/agent_tools/types.py). DIA uses MCP today only as a client of managed tools.
+
+## Decision
+
+1. Four tools: `test_targets`, `test_changes`, `test_verification` (read only) and `upload_test_report` (changes data). One handler module serves both DIA's chat and the IDE routes, so answers match.
+2. DIA's chat gets them as built-in tools in the `chat` and `code_refactor` workflows; `upload_test_report` waits for the user's approval like every side-effecting tool.
+3. External agents get them from a small stdio MCP server in `ide/mcp`, run on the developer's machine with `DIA_URL` and `DIA_TOKEN`. It forwards each call to an `/api/ide` route and adds nothing of its own.
+4. Uploads through `/api/ide` need a personal token of a project operator, as contract drafts do.
+5. The tools return targets and evidence, not test code. Characterization tests stay the only tests DIA writes, from recordings.
+
+## Alternatives
+
+- **An MCP endpoint inside the API.** One less package, but it is a new network-facing surface with its own authentication, and the IDE token model would have to be rebuilt there.
+- **HTTP routes and documentation only.** Agents would not discover the tools, and each team would write its own wrapper.
+- **VS Code language-model tools in the existing extension.** Reaches Copilot in VS Code only; the MCP adapter reaches every MCP-capable agent, including the extension's users.
+- **DIA writes the tests for the agent.** Rejected: it would grade tests it wrote, which is the problem this feature addresses.
+
+## Consequences
+
+- One new package to build and release (`ide/mcp`), small because it holds no logic.
+- The tools answer for indexed commits; an agent that wants answers for its work commits it, and the index hook indexes it.
+- Proposed 2026-12-19; `draft` until the user accepts it.

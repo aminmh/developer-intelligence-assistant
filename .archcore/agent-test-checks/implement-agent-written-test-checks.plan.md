@@ -1,0 +1,116 @@
+---
+title: "Implement Checks for Agent-Written Tests"
+status: draft
+tags:
+  - "api"
+  - "regression"
+  - "release"
+  - "agent-tools"
+---
+
+## Goal
+
+Make DIA the independent check on tests that coding agents write: flag test changes that make a failure go away, and give agents tools that say what to test and check what they wrote. The contract is @.archcore/agent-test-checks/agent-written-test-checks.spec.md.
+
+Baseline (2026-12-19, branch `feature/python-legacy-testing` at a3397a7): language plugins list tests (`test_conventions`) but not their assertions; the regression check compares two revisions; the release gate turns its evidence into findings; verification reads uploaded reports but keeps only survivor counts per file; DIA's chat has `regression_check` as its only testing tool; `/api/ide` serves editors and CI; there is no MCP server.
+
+Decisions: @.archcore/agent-test-checks/weakened-tests-are-found-by-comparing-test-structure.adr.md, @.archcore/agent-test-checks/weakened-test-findings-need-a-person-in-the-release-gate.adr.md, @.archcore/agent-test-checks/coding-agents-reach-dia-through-an-mcp-adapter-over-the-ide-api.adr.md.
+
+## Tasks
+
+### Phase 1: test structure
+
+1. [ ] T1 `TEST_ASSERTIONS` capability, `TestCaseRecord`, and the Python provider (pytest, unittest: `assert` forms, `self.assert*`, `pytest.raises`, `pytest.approx`; `skip`, `skipif`, `xfail` markers; `mock.patch` and `monkeypatch` targets; `pragma: no cover`)
+
+   - files: @api/Python-Service/app/agent/core/capability.py @api/Python-Service/app/agent/core/records.py @api/Python-Service/app/agent/interfaces/capabilities.py @api/Python-Service/app/agent/plugins/languages/python/assertions.py
+   - covers: spec#1-4
+   - done when: `... pytest tests/test_test_assertions.py -k python` passes
+
+2. [ ] T2 JavaScript provider (Jest and Vitest `expect` chains, chai, `node:assert`, Playwright `expect`; `.skip`, `.todo`, `xit`, `.only`, `fit`, `fdescribe`; `jest.mock`, `vi.mock`, `sinon.stub` targets; `istanbul`, `c8` and `v8` ignore comments)
+
+   - files: @api/Python-Service/app/agent/plugins/languages/javascript/assertions.py
+   - covers: spec#1-4
+   - done when: `... pytest tests/test_test_assertions.py -k javascript` passes
+
+3. [ ] T3 PHP provider from the facts exporter's calls (PHPUnit `assert*`, `expectException`, `markTestSkipped`, `markTestIncomplete`; Pest `expect()` chains, `->skip()`, `->todo()`, `->only()`; `createMock` and Mockery targets). Check whether the exporter keeps comments for `@codeCoverageIgnore`; if not, add them to the exporter.
+
+   - files: @api/Python-Service/app/agent/plugins/languages/php/assertions.py @api/Python-Service/php/src/Inspection/FactsExporter.php
+   - covers: spec#1-4, spec#14
+   - done when: `... pytest tests/test_test_assertions.py -k php` passes
+
+4. [ ] T4 Strictness order per runner, threshold readers (pytest-cov `fail_under`, `.coveragerc`, Jest and Vitest coverage thresholds, Infection `minMsi` and `minCoveredMsi`, Stryker `thresholds.break`) and snapshot paths (`__snapshots__/*.snap`, syrupy `.ambr`, Pest and spatie snapshots)
+
+   - files: @api/Python-Service/app/testguard/strength.py @api/Python-Service/app/testguard/config.py
+   - covers: spec#9-10, spec#13
+   - done when: `... pytest tests/test_testguard.py -k "strength or threshold or snapshot"` passes
+
+### Phase 2: the weakened-test check
+
+5. [ ] T5 Matching and the ten signals; `test_changes` in the regression report through `static_evidence`
+
+   - files: @api/Python-Service/app/testguard/compare.py @api/Python-Service/app/testguard/service.py @api/Python-Service/app/regression/service.py @api/Python-Service/app/regression/model.py
+   - covers: spec#4-16, F1
+   - done when: `... pytest tests/test_testguard.py` passes with a base and candidate fixture per signal and runner
+
+6. [ ] T6 Release gate check `tests`, category `test_integrity`, effects and acceptance keys; refuse token acceptances
+
+   - files: @api/Python-Service/app/release/gate.py @web/src/server/ideRoutes.ts
+   - covers: spec#17-21
+   - done when: `... pytest tests/test_release_gate.py -k test_integrity` passes
+
+7. [ ] T7 "Test changes" panel in the regression check view and `test_integrity` rows in the release gate panel; route `GET /projects/{p}/regression-checks/{c}/test-changes` and its proxy
+
+   - files: @api/Python-Service/app/testguard/http.py @web/src/server/regressionRoutes.ts @web/src/components/regression/TestChanges.vue
+   - covers: spec#16
+   - done when: `npx tsx --test tests/regressionRoutes.test.ts` passes and the panel shows a fixture check
+
+### Phase 3: tools
+
+8. [ ] T8 Survivors in mutation summaries (Stryker `location.start.line`, `mutatorName`, `replacement`; Infection `originalStartLine`, `mutatorName`), at most 200
+
+   - files: @api/Python-Service/app/bootstrap/reports.py @api/Python-Service/app/bootstrap/verify.py
+   - covers: spec#31, F4
+   - done when: `... pytest tests/test_bootstrapper.py -k survivors` passes
+
+9. [ ] T9 Tool handlers and built-in registration; route `GET /projects/{p}/test-targets`
+
+   - files: @api/Python-Service/app/agent_tools/testing.py @api/Python-Service/app/agent_tools/builtins.py @api/Python-Service/app/bootstrap/http.py
+   - covers: spec#22-26, spec#29, F2-F3
+   - done when: `... pytest tests/test_agent_testing_tools.py` passes
+
+10. [ ] T10 IDE routes for the four tools; operator-token rule for uploads
+
+    - files: @web/src/server/ideRoutes.ts @web/tests/ideRoutes.test.ts
+    - covers: spec#27-28
+    - done when: `npx tsx --test tests/ideRoutes.test.ts` passes
+
+11. [ ] T11 MCP adapter: stdio server, the four tools, `DIA_URL` and `DIA_TOKEN`, README with Claude Code and Cursor setup
+
+    - files: @ide/mcp/
+    - covers: spec#30, F5
+    - done when: `npm test` in ide/mcp passes, and Claude Code lists and calls the tools against a local stack
+
+### Phase 4: proof
+
+12. [ ] T12 Live check: an agent weakens tests in sample Laravel, Django and Express apps (a skip, a loosened assertion, a rewritten expected value with a real behavior change); each finding appears in the report and the gate is `conditional` until accepted in the browser
+
+    - files: @api/Python-Service/scripts/weakened_tests_live_check.py
+    - covers: spec#5-21
+    - done when: the script prints the expected findings for every app
+
+## Acceptance Criteria
+
+- Every signal has a fixture per runner where the signal fires, and one where a harmless edit (rename, reformat, an added assertion) does not.
+- The same pair gives the same findings and finding ids twice.
+- No tool, route or adapter call can accept or dismiss a finding.
+- No test, mutation tool or project script runs inside the app.
+
+## Dependencies
+
+- The legacy test bootstrapper (verification, ranking, reports) is merged first.
+- Hazard: assertion helpers a project defines itself count as one assertion of unknown strength → loosening inside them is not seen; listed as a known gap.
+- Hazard: JavaScript handler names do not link to graph symbols yet (bootstrapper T12) → `expectation_changed` reaches routes by path for JavaScript until that lands.
+
+## Clarifications
+
+- 2026-12-19: chosen after the bootstrapper: the weakened-test check and agent tools come before suite-health features.
