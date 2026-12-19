@@ -430,6 +430,7 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
                routes: Callable[[Any], list[Any]] | None = None,
                drafted: Callable[..., dict[str, Any]] | None = None,
                frontend: Callable[[str, dict[str, Any], dict[str, Any]], dict[str, Any]] | None = None,
+               test_changes: Callable[..., dict[str, Any]] | None = None,
                ) -> dict[str, Any]:
     """Run the static part of a check and save the report."""
     store = store or RegressionStore()
@@ -477,6 +478,11 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
             logger.warning("regression_frontend_facts_failed error_type=%s", type(exc).__name__)
             report["frontend"] = {"available": False, "reason": "The front-end facts could not be computed."}
         finish_static(report, collections, files)
+        # Weakened tests in the pair (@.archcore/agent-test-checks/agent-written-test-checks.spec.md clauses 1-16).
+        from testguard.service import apply as apply_test_changes
+
+        apply_test_changes(report, base, candidate, checker=test_changes,
+                           tests=_records(collections, "test_conventions") if collections else None)
         _structure_evidence(project_id, report, base_row, candidate_row, collections, prefix,
                             store.boundary_rules(project_id)["rules"], structure)
         report["provenance"] = build_provenance(project_id, report, base_row, candidate_row, collections)
