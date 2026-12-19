@@ -1,0 +1,42 @@
+[
+ {
+  "detail": "Install PHP dependencies.",
+  "file": "composer.json",
+  "framework": "symfony",
+  "kind": "command",
+  "line": null,
+  "name": "composer install"
+ },
+ {
+  "detail": "Set this variable in .env.local (Symfony reads it after .env).",
+  "file": ".env",
+  "framework": "symfony",
+  "kind": "env",
+  "line": null,
+  "name": "APP_ENV"
+ },
+ {
+  "detail": "Set this variable in .env.local (Symfony reads it after .env).",
+  "file": ".env",
+  "framework": "symfony",
+  "kind": "env",
+  "line": null,
+  "name": "APP_SECRET"
+ },
+ {
+  "detail": "Start the app (or `symfony server:start --port=8000`).",
+  "file": "public/index.php",
+  "framework": "symfony",
+  "kind": "command",
+  "line": null,
+  "name": "php -S 127.0.0.1:8000 -t public"
+ },
+ {
+  "detail": "The commands above serve on port 8000.",
+  "file": "public/index.php",
+  "framework": "symfony",
+  "kind": "port",
+  "line": null,
+  "name": "8000"
+ }
+]

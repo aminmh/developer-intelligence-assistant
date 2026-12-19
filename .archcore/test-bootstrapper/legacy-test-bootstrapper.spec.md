@@ -20,7 +20,7 @@ Not covered: running tests or mutation tools (the developer does), pulling repor
 
 - Package @api/Python-Service/app/bootstrap/: `complexity`, `churn`, `ranking`, `reports`, `verify`, `service`, `http`.
 - Routes: `GET /projects/{id}/test-priorities?revision_id=`; `POST|GET /projects/{id}/regression-checks/{check}/reports`; `DELETE …/reports/{report}`; `GET …/verification`. Web proxy in @web/src/server/regressionRoutes.ts; UI @web/src/components/regression/TestPriorities.vue and VerificationPanel.vue.
-- Language plugins: `python` (@api/Python-Service/app/agent/plugins/languages/python/) and `javascript` (@api/Python-Service/app/agent/plugins/languages/javascript/) with `TEST_CONVENTIONS` and `INSTALLED_PACKAGES`; facts from @api/Python-Service/app/agent/core/python_facts.py and js_facts.py.
+- Language plugins: `python` (@api/Python-Service/app/agent/plugins/languages/python/) and `typescript` (@api/Python-Service/app/agent/plugins/languages/typescript/, covering JavaScript too) with `TEST_CONVENTIONS` and `INSTALLED_PACKAGES`; helpers the JavaScript framework plugins share under @api/Python-Service/app/agent/plugins/languages/javascript/; facts from @api/Python-Service/app/agent/core/python_facts.py and js_facts.py.
 - Framework plugins with `ROUTE_ANALYSIS`, `RUN_HINTS`, `PROBE_HINTS`, `CHARACTERIZATION_TESTS`: django, flask, fastapi, express, nestjs, nextjs; Symfony gains `RUN_HINTS` and `PROBE_HINTS`.
 - New capability `PAGE_ROUTES` with `PageRecord` (framework, path, component, file, line, params), provided by the angular, react and vue plugins through the UI map.
 - Page tests: @api/Python-Service/app/regression/pages.py, a `page_tests` file in the regression test bundle.

@@ -27,7 +27,7 @@ Decisions: @.archcore/test-bootstrapper/python-facts-come-from-the-standard-ast-
    - done when: `... pytest tests/test_python_framework_plugins.py` passes
    - proof: 17 passed, Python 3.12.3, 2026-12-19, outside Docker
 
-2. [x] T2 JavaScript facts (Tree-sitter), the `javascript` language plugin, and Express, NestJS, Next.js plugins
+2. [x] T2 JavaScript facts (Tree-sitter), test listing on the `typescript` language plugin (shared helpers under `languages/javascript/`), and Express, NestJS, Next.js plugins
 
    - files: @api/Python-Service/app/agent/core/js_facts.py @api/Python-Service/app/agent/plugins/languages/javascript/ @api/Python-Service/app/agent/plugins/frameworks/express/ @api/Python-Service/app/agent/plugins/frameworks/nestjs/ @api/Python-Service/app/agent/plugins/frameworks/nextjs/
    - covers: spec#7-8, spec#11
@@ -99,6 +99,7 @@ Decisions: @.archcore/test-bootstrapper/python-facts-come-from-the-standard-ast-
 16. [ ] T16 Type-check the two new Vue components in the full web build (the build here ran out of memory after transforming all modules)
 17. [ ] T17 Pull reports from CI and start checks from pull requests (needs a GitHub token scope the app does not hold)
 18. [ ] T18 Agent tools for priorities and verification next to `regression_check`
+19. [ ] T19 Stop reading source text with regexes (@.archcore/code-quality/language-fact-producers.spec.md rule 1): Django's `DJANGO_SETTINGS_MODULE` from `manage.py` and `languages/python/web.py`'s import lines and `setup.py` text must come from the `ast` facts; both are `retiring` in `tests/test_no_source_regex.py` until then
 
 ## Acceptance Criteria
 
@@ -129,6 +130,8 @@ Decisions: @.archcore/test-bootstrapper/python-facts-come-from-the-standard-ast-
   - Error pages in development mode put the baseline machine's file paths and stack frames into text assertions; `characterize` now skips machine-specific lines for every stack.
   - node:test's JUnit report names neither file nor class; JavaScript tests now sit in a `describe` block named after the bundle so uploads match.
   - A PHP project with a stray script importing Flask, Django or FastAPI would have got Python run hints; run hints and templates now need a found app object or Django settings.
+
+- 2026-12-19: applied onto `release.1.7.0` as branch `feature/legacy-test-bootstrapper`. That base already had `python` and `typescript` language plugins built on `SourceLanguagePlugin`, so the patch's separate `python` and `javascript` plugins were folded in: the `python` plugin gains `test_conventions` and `installed_packages`, the `typescript` plugin gains `test_conventions` (it already gave installed packages, now the single npm lockfile reader), and both detect from a root manifest (0.9 Python, 0.8 `package.json`) besides file share, so small projects reach the 0.5 threshold of `collect`. Bundle names keep `UpgradeBaseline…` for upgrade baselines. The regression page keeps its tabbed layout: "Where to test first" sits above the compare form, "Verify the tests" below the report tabs.
 
 ## Declared Delta
 

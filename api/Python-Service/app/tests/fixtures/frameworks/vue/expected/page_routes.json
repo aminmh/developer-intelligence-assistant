@@ -1,0 +1,36 @@
+[
+ {
+  "component": "AboutView",
+  "file": "src/router/index.ts",
+  "framework": "vue",
+  "line": 8,
+  "params": [],
+  "path": "/about"
+ },
+ {
+  "component": "HomeView",
+  "file": "src/router/index.ts",
+  "framework": "vue",
+  "line": 7,
+  "params": [],
+  "path": "/"
+ },
+ {
+  "component": "OrdersView",
+  "file": "src/router/index.ts",
+  "framework": "vue",
+  "line": 10,
+  "params": [],
+  "path": "/orders"
+ },
+ {
+  "component": "OrdersView",
+  "file": "src/router/index.ts",
+  "framework": "vue",
+  "line": 11,
+  "params": [
+   "id"
+  ],
+  "path": "/orders/{id}"
+ }
+]

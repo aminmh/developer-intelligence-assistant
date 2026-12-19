@@ -29,6 +29,7 @@ from producers.contract import ProducerLimits, ProducerSpec
 
 if TYPE_CHECKING:
     from agent.core.revision import RevisionContext
+    from agent.core.types import DetectionResult, Project
 
 JS_TS_PRODUCER = "js-ts-index"
 JS_TS_VERSION = "js-ts-index-1"
@@ -133,6 +134,26 @@ class TypeScriptLanguagePlugin(SourceLanguagePlugin):
     def __init__(self) -> None:
         super().__init__("typescript", (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".vue"),
                          [*ts_facts.producer_specs(), *js_ts_specs()])
+
+    def detect(self, project: "Project") -> "DetectionResult":
+        """0.8 with a ``package.json`` at the application root, else by share of JS/TS files (at most 0.5).
+
+        PHP and Python projects that ship a front end keep their own runtime: their framework plugins rank higher.
+        """
+        import json
+
+        from agent.core.types import DetectionResult
+
+        manifest = project.root / "package.json"
+        if not manifest.is_file():
+            return super().detect(project)
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, ValueError):
+            data = {}
+        engines = data.get("engines") if isinstance(data, dict) else None
+        version = engines.get("node") if isinstance(engines, dict) else None
+        return DetectionResult(name=self.name, confidence=0.8, version=version)
 
     def provide(self, capability: Capability, context: "RevisionContext") -> list:
         from agent.core.records import MetricProfileRecord

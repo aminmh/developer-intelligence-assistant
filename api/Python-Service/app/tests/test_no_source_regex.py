@@ -58,7 +58,20 @@ ALLOWED: dict[str, tuple[str, str]] = {
     "code_quality/scip_index.py": ("validation", "SCIP symbol strings"),
     "code_quality/service.py": ("validation", "model output fences"),
     "code_quality/taint_analysis.py": ("validation", "taint stub file names"),
+    # -- legacy test bootstrapper (@.archcore/test-bootstrapper/legacy-test-bootstrapper.spec.md) ----
+    "agent/plugins/frameworks/django/routes.py": ("validation", "URL pattern strings from ast facts to path templates"),
+    "agent/plugins/frameworks/fastapi/routes.py": ("validation", "path converters in route strings from ast facts"),
+    "agent/plugins/frameworks/flask/routes.py": ("validation", "URL rule converters in route strings from ast facts"),
+    "agent/plugins/frameworks/frontend/plugin.py": ("validation", "UI map route paths to page templates"),
+    "agent/plugins/frameworks/nextjs/routes.py": ("validation", "file paths of app/ and pages/api routes"),
+    "agent/plugins/frameworks/symfony/probe_hints.py": ("validation", "fixture and factory file names"),
+    "agent/plugins/languages/javascript/testing.py": ("validation", "test file paths and URL strings from Tree-sitter facts"),
+    "agent/plugins/languages/javascript/web.py": ("validation", "route strings, port values and env names from Tree-sitter facts"),
+    "agent/plugins/languages/python/packages.py": ("text-evidence", "requirements pins and lockfile names"),
+    "agent/plugins/languages/python/testing.py": ("validation", "URL strings from ast facts"),
     # -- retiring: still regex over source text ------------------------------------------------
+    "agent/plugins/frameworks/django/plugin.py": ("retiring", "task T19 (legacy test bootstrapper plan): DJANGO_SETTINGS_MODULE from manage.py text"),
+    "agent/plugins/languages/python/web.py": ("retiring", "task T19 (legacy test bootstrapper plan): import lines and setup.py read as text"),
     "code_quality/frontend_checks.py": ("retiring", "task 29: in-house rules with no bundled ESLint equivalent yet"),
 }
 
