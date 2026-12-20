@@ -157,6 +157,19 @@ def _log_prompt(question: str, prompt: str, contexts: Optional[List[Dict[str, An
                       prompt=render_context_window(current_system_prompt(), prompt))
 
 
+def _agent_prompt(question: str, contexts: List[Dict[str, Any]], entities, extra_context, doc_chunks,
+                  project_profile, tool_context: Any) -> str | None:
+    """The prompt for a tool-calling run: no pre-retrieved code chunks, or None when it equals the plain prompt.
+
+    Similarity search ranks chunks by wording, so for a structural question ("services whose constructor takes
+    more than 5 arguments") it returns unrelated code that only misleads the model and costs tokens. A model that
+    can search and read the code itself starts from the question, the project profile and the documents instead.
+    """
+    if tool_context is None or not contexts:
+        return None
+    return build_user_prompt(question, [], entities, extra_context, doc_chunks, project_profile)
+
+
 def _start_agent(prompt: str, tool_context: Any, temperature: float, top_p: float,
                  run_meta: Optional[Dict[str, Any]] = None):
     """Start the tool-calling agent; return ``(first_event, events)`` or None.
@@ -304,8 +317,14 @@ def generate_answer(
     topp = settings.top_p if top_p is None else top_p
 
     started = time.time()
-    agent = _start_agent(prompt, tool_context, temp, topp, _run_meta(question, prompt, route, run_meta))
+    agent_prompt = _agent_prompt(question, contexts, entities, extra_context, doc_chunks, project_profile, tool_context)
+    agent = _start_agent(agent_prompt or prompt, tool_context, temp, topp,
+                         _run_meta(question, agent_prompt or prompt, route, run_meta))
     if agent is not None:
+        sent = agent_prompt or prompt
+        sent_contexts = [] if agent_prompt else contexts
+        if agent_prompt and preview_window is None:
+            window = render_context_window(current_system_prompt(), agent_prompt)
         first, events = agent
         approval_event: Dict[str, Any] | None = None
         for event in itertools.chain([first], events):
@@ -313,11 +332,11 @@ def generate_answer(
                 approval_event = event
             elif event.get("type") == "agent_paused":
                 paused = _agent_paused(event, approval_event, started)
-                _log_prompt(question, prompt, contexts, route, paused.get("usage"))
+                _log_prompt(question, sent, sent_contexts, route, paused.get("usage"))
                 return {**paused, "context_preview": window}
             elif event.get("type") == "agent_done":
-                done = _agent_done(event, question, prompt, route, started)
-                _log_prompt(question, prompt, contexts, route, done.get("usage"))
+                done = _agent_done(event, question, sent, route, started)
+                _log_prompt(question, sent, sent_contexts, route, done.get("usage"))
                 return {**done, "context_preview": window}
     try:
         completion = complete_with_model(
@@ -411,12 +430,22 @@ def generate_answer_stream(
     temp = settings.temperature if temperature is None else temperature
     topp = settings.top_p if top_p is None else top_p
 
+    started = time.time()
+    agent_prompt = _agent_prompt(question, contexts, entities, extra_context, doc_chunks, project_profile, tool_context)
+    agent = _start_agent(agent_prompt or prompt, tool_context, temp, topp,
+                         _run_meta(question, agent_prompt or prompt, route, run_meta))
+    sent = prompt
+    if agent is not None and agent_prompt:
+        # The model never saw the retrieved chunks, so neither the preview nor the log may claim it did.
+        sent = agent_prompt
+        contexts = []
+        if preview_window is None:
+            window = render_context_window(current_system_prompt(), agent_prompt)
     if preview_mode != "off":
         yield {"type": "context", "preview": window}
 
-    started = time.time()
-    agent = _start_agent(prompt, tool_context, temp, topp, _run_meta(question, prompt, route, run_meta))
     if agent is not None:
+        prompt = sent
         first, events = agent
         from runtime.llm import remote_endpoint
 
