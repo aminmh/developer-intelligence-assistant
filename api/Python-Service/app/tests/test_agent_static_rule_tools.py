@@ -97,3 +97,17 @@ def test_save_requires_passing_tests_and_stores_a_project_pack(context, tmp_path
 def test_invalid_rule_is_rejected_before_running(context):
     with pytest.raises(ToolCallRejected, match="unsupported fields"):
         TOOLS["semgrep_search"].handler({"rule_yaml": RULE.replace("    fix:", "    join: {}\n    fix:")}, context)
+
+
+def test_an_ast_grep_wildcard_is_refused_with_the_semgrep_spelling():
+    import pytest
+
+    from agent_tools.static_rules import _rule_from_args
+    from agent_tools.types import ToolCallRejected
+
+    with pytest.raises(ToolCallRejected) as raised:
+        _rule_from_args({"language": "php", "pattern": "public function __construct($A, $B, $$$)"})
+    assert "`...`" in raised.value.message and "code_structural_search" in raised.value.message
+    # A regex may contain the characters, and a Semgrep ellipsis is fine.
+    assert "pattern-regex" in _rule_from_args({"language": "php", "pattern": r"\$\$\$", "regex": True})
+    assert "function __construct" in _rule_from_args({"language": "php", "pattern": "function __construct($A, ...) {...}"})
