@@ -158,6 +158,10 @@ def _content_text(content: Any) -> str:
     return ""
 
 
+# Outcomes that do not say the call itself is wrong: a repeat may succeed (or has its own answer).
+_NOT_REMEMBERED = {"tool_call_limit", "approval_required", "repeated_failure", "timeout"}
+
+
 class _ToolBridge:
     """LangChain tools that send every call through the application's gate."""
 
@@ -170,15 +174,34 @@ class _ToolBridge:
         self.budget.used = calls_used
         # True only when the approval middleware guards side-effecting tools in this agent.
         self.approvals_active = approvals_active
+        # Calls that failed in this run, by name and arguments, with the failure the model was shown.
+        self.failed: dict[str, dict[str, Any]] = {}
 
     def _call(self, name: str, arguments: dict[str, Any]) -> str:
         try:
+            key = f"{name}:{json.dumps(arguments, sort_keys=True, default=str)}"
+        except (TypeError, ValueError):
+            key = ""
+        try:
+            if key in self.failed:
+                # Running the same call again returns the same failure; answer at once and still count the call,
+                # so a model that insists reaches the run's limit instead of looping.
+                self.budget.consume()
+                earlier = self.failed[key]
+                raise ToolCallRejected(
+                    "repeated_failure",
+                    f"This exact call already failed ({earlier['code']}: {earlier['message']}). Do not repeat it: "
+                    "change the arguments or use another tool. If no tool can answer, say what failed; do not "
+                    "conclude that nothing exists.")
             definition, validated = self.registry.resolve_call(self.context.workflow, name, arguments)
             if definition.effect != EFFECT_READ_ONLY and not self.approvals_active:
                 raise ToolCallRejected("approval_required", f"The tool {name} needs user approval.")
             result = execute_call(definition, validated, self.context, self.limits, self.budget)
         except ToolCallRejected as exc:
             result = {"ok": False, "tool": name, "error": {"code": exc.code, "message": exc.message}, "duration_ms": 0}
+        error = result.get("error") if not result.get("ok") else None
+        if key and isinstance(error, dict) and error.get("code") not in _NOT_REMEMBERED:
+            self.failed.setdefault(key, {"code": error.get("code"), "message": str(error.get("message") or "")[:200]})
         # Tool results are project content: quoted as inert data for the model (prompt guardrails spec #8).
         return quote_data(json.dumps(result, ensure_ascii=False), f"tool {name}")
 

@@ -11,7 +11,9 @@ import agent_tools.runtime as runtime
 import rag.answer as answer
 from agent_tools.limits import ToolLimits
 from agent_tools.registry import ToolRegistry
-from agent_tools.types import EFFECT_READ_ONLY, EFFECT_SIDE_EFFECTING, USER_WORKFLOWS, ToolContext, ToolDefinition
+from agent_tools.types import (
+    EFFECT_READ_ONLY, EFFECT_SIDE_EFFECTING, USER_WORKFLOWS, ToolCallRejected, ToolContext, ToolDefinition,
+)
 
 
 class _ToolCallingFake(BaseChatModel):
@@ -378,3 +380,31 @@ def test_a_call_the_run_never_reached_is_closed_not_left_running(monkeypatch):
     done = events[-1]
     assert done["type"] == "agent_done" and done["truncated"] is True
     assert [c["id"] for c in done["tool_calls"]] == ["c9"]
+
+
+def test_an_identical_failed_call_is_not_run_again():
+    runs = []
+
+    def broken(args, ctx):
+        runs.append(args)
+        raise ToolCallRejected("invalid_rule", "Semgrep could not parse this pattern.")
+
+    same = {"q": "x"}
+    events = _run(_model(_call("lookup", same, "c1"), _call("lookup", same, "c2"),
+                         _call("lookup", {"q": "y"}, "c3"), AIMessage(content="answer")),
+                  [_tool(handler=broken)])
+
+    completed = {e["id"]: e["error"] for e in events if e["type"] == "tool_completed"}
+    assert completed == {"c1": "invalid_rule", "c2": "repeated_failure", "c3": "invalid_rule"}
+    assert runs == [{"q": "x"}, {"q": "y"}], "the repeat never reached the tool; different arguments still run"
+
+
+def test_a_repeated_failure_still_counts_toward_the_call_limit():
+    calls = [_call("lookup", {"q": "x"}, call_id=f"c{i}") for i in range(4)]
+    events = _run(_model(*calls, AIMessage(content="stopped")),
+                  [_tool(handler=lambda a, c: (_ for _ in ()).throw(ToolCallRejected("invalid_rule", "bad")))],
+                  limits=ToolLimits(max_calls_per_run=3))
+
+    errors = [e["error"] for e in events if e["type"] == "tool_completed"]
+    assert errors[:3] == ["invalid_rule", "repeated_failure", "repeated_failure"]
+    assert "tool_call_limit" in errors
