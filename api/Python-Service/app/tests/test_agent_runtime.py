@@ -315,6 +315,50 @@ def test_final_answer_retry_respects_the_budget():
     assert captured["chars"] < 2000 * 4
 
 
+_CHUNKS = [{"file": "src/Unrelated.php", "name": "unrelated", "code": "function unrelated() {}"}]
+
+
+def test_a_tool_run_starts_without_pre_retrieved_chunks_and_says_so(monkeypatch):
+    seen = {}
+
+    def fake_agent(prompt, *args, **kwargs):
+        seen["prompt"] = prompt
+        yield {"type": "agent_done", "answer": "done", "model": "m", "provider": "remote",
+               "tool_calls": [], "usage": None, "truncated": False}
+
+    logged = {}
+    monkeypatch.setattr(runtime, "stream_agent_answer", fake_agent)
+    monkeypatch.setattr(answer, "validate_answer", lambda text, q, r: (text, []))
+    monkeypatch.setattr(answer, "_log_prompt", lambda q, p, c, r, u: logged.update(prompt=p, contexts=c))
+    import runtime.llm as llm
+    monkeypatch.setattr(llm, "remote_endpoint", lambda: ("u", "k", "remote-model"))
+
+    events = list(answer.generate_answer_stream("Find big constructors", _CHUNKS, use_remote=True,
+                                                tool_context=CTX, preview_mode="full"))
+    result = answer.generate_answer("Find big constructors", _CHUNKS, use_remote=True, tool_context=CTX)
+
+    assert "Unrelated.php" not in seen["prompt"] and "User question: Find big constructors" in seen["prompt"]
+    preview = next(e["preview"] for e in events if e["type"] == "context")
+    assert "Unrelated.php" not in preview and "Unrelated.php" not in result["context_preview"]
+    assert logged["contexts"] == [] and "Unrelated.php" not in logged["prompt"]
+
+
+def test_the_chunks_are_kept_when_the_agent_cannot_start(monkeypatch):
+    def unavailable(*args, **kwargs):
+        raise runtime.AgentUnavailable("no tools")
+        yield  # pragma: no cover
+
+    prompts = []
+    monkeypatch.setattr(runtime, "stream_agent_answer", unavailable)
+    monkeypatch.setattr(answer, "stream_complete_with_model",
+                        lambda prompt, *a, **k: prompts.append(prompt) or iter([("plain", "m", "remote")]))
+    monkeypatch.setattr(answer, "validate_answer", lambda text, q, r: (text, []))
+
+    list(answer.generate_answer_stream("q", _CHUNKS, use_remote=True, tool_context=CTX))
+
+    assert "Unrelated.php" in prompts[0]
+
+
 def test_a_call_the_run_never_reached_is_closed_not_left_running(monkeypatch):
     from langgraph.errors import GraphRecursionError
 
