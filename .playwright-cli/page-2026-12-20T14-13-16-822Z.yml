@@ -1,0 +1,484 @@
+- generic [active] [ref=f3e1]:
+  - banner [ref=f3e2]:
+    - paragraph [ref=f3e3]: User guide
+    - heading "Coding agents (MCP)" [level=1] [ref=f3e4]
+    - paragraph [ref=f3e5]: "Let Claude Code, Codex or another MCP client read your project's UI map and API contracts before it changes the code: routes, components, operations with their schemas, conformance, and which front ends call an endpoint."
+    - group [ref=f3e6]:
+      - generic "Topics" [ref=f3e7] [cursor=pointer]
+    - group [ref=f3e8]:
+      - generic "On this page" [ref=f3e9] [cursor=pointer]
+  - main [ref=f3e10]:
+    - generic [ref=f3e11]:
+      - strong [ref=f3e12]: In Release 1.2.2 and later.
+      - text: The project-knowledge tools (
+      - 'link "pull request #63" [ref=f3e13] [cursor=pointer]':
+        - /url: https://github.com/aminmh/developer-intelligence-assistant/pull/63
+      - text: ) and the exact list of the front ends that call an endpoint (
+      - 'link "pull request #66" [ref=f3e14] [cursor=pointer]':
+        - /url: https://github.com/aminmh/developer-intelligence-assistant/pull/66
+      - text: ) arrived in
+      - code [ref=f3e15]: release.1.2.2
+      - text: . Screens reached through route resolvers, guards and data functions (
+      - 'link "pull request #69" [ref=f3e16] [cursor=pointer]':
+        - /url: https://github.com/aminmh/developer-intelligence-assistant/pull/69
+      - text: ) arrived in
+      - code [ref=f3e17]: release.1.3.0
+      - text: .
+    - heading "What a coding agent can ask" [level=2] [ref=f3e18]
+    - paragraph [ref=f3e19]: "A coding agent such as Claude Code or Codex can ask Developer Assistant about your project before it changes the code, instead of guessing from the files it happens to open. It reads the same things you see in the app:"
+    - list [ref=f3e20]:
+      - listitem [ref=f3e21]:
+        - strong [ref=f3e22]: "The front end:"
+        - text: the routes of an Angular, React or Vue project, the component each renders, and for any component what it uses, what uses it, its stores and its HTTP requests. This is the
+        - link "UI map" [ref=f3e23] [cursor=pointer]:
+          - /url: frontend-assistant.html
+        - text: .
+      - listitem [ref=f3e24]:
+        - strong [ref=f3e25]: "The API contracts:"
+        - text: every operation of the Swagger or OpenAPI documents the project owns or uses, with its parameters, request body, responses and every schema they reference.
+      - listitem [ref=f3e26]:
+        - strong [ref=f3e27]: "How the code agrees with them:"
+        - text: the same consumer and provider checks as the contract's
+        - strong [ref=f3e28]: Checks
+        - text: panel.
+      - listitem [ref=f3e29]:
+        - strong [ref=f3e30]: "Who calls an endpoint:"
+        - text: for a back-end operation, each front end that calls it, from which files, in which components and on which screens.
+      - listitem [ref=f3e31]:
+        - strong [ref=f3e32]: "Client code:"
+        - text: typed models, an Angular service, React hooks, Vue composables or mock handlers, generated from the contract.
+    - paragraph [ref=f3e33]: The agent talks to a small MCP server that runs on your machine. The server calls Developer Assistant with your IDE token, so the agent sees only the projects you can read, and it cannot change anything through these tools.
+    - heading "Before you start" [level=2] [ref=f3e34]
+    - list [ref=f3e35]:
+      - listitem [ref=f3e36]:
+        - strong [ref=f3e37]: Python 3.9 or newer
+        - text: "on the machine where the agent runs. The server is one file with no dependencies:"
+        - code [ref=f3e38]: ide/mcp/dia_mcp.py
+        - text: in the repository.
+      - listitem [ref=f3e39]:
+        - strong [ref=f3e40]: An indexed project.
+        - text: The UI map, the checks and the list of consumers come from the project's newest ready revision. See
+        - link "Front-End assistant, step 1" [ref=f3e41] [cursor=pointer]:
+          - /url: frontend-assistant.html
+        - text: .
+      - listitem [ref=f3e42]:
+        - strong [ref=f3e43]: A contract attached to the project
+        - text: "for the contract tools: to the front end as consumer and to the back end as provider. See"
+        - link "Front-End assistant, step 2" [ref=f3e44] [cursor=pointer]:
+          - /url: frontend-assistant.html
+        - text: .
+      - listitem [ref=f3e45]:
+        - strong [ref=f3e46]: An address the agent's machine can reach.
+        - text: On the same machine that is
+        - code [ref=f3e47]: http://localhost:3000
+        - text: . From another network, use the IDE gateway described in
+        - link "API change alerts" [ref=f3e48] [cursor=pointer]:
+          - /url: api-change-alerts.html
+        - text: ; it forwards only
+        - code [ref=f3e49]: /api/ide/*
+        - text: .
+    - 'heading "Step 1: Create an IDE token" [level=2] [ref=f3e50]'
+    - list [ref=f3e51]:
+      - listitem [ref=f3e52]:
+        - text: Open Developer Assistant, then
+        - strong [ref=f3e53]: Settings → IDE extension
+        - text: .
+      - listitem [ref=f3e54]:
+        - text: Under
+        - strong [ref=f3e55]: Your tokens
+        - text: ", enter a name such as"
+        - code [ref=f3e56]: Claude Code on my laptop
+        - text: and click
+        - strong [ref=f3e57]: Create token
+        - text: .
+      - listitem [ref=f3e58]:
+        - text: Copy the token (
+        - code [ref=f3e59]: ide_…
+        - text: ).
+        - strong [ref=f3e60]: It is shown only once.
+        - text: Keep it out of the repository.
+    - paragraph [ref=f3e61]:
+      - text: For a front-end developer without an account, a project administrator can issue a token under
+      - strong [ref=f3e62]: Tokens for teammates
+      - text: "instead. A teammate token works with every tool on this page, for the projects it lists. CI tokens do not: they reach only the release gate."
+    - 'heading "Step 2: Connect your agent" [level=2] [ref=f3e63]'
+    - paragraph [ref=f3e64]:
+      - text: Use the path of
+      - code [ref=f3e65]: dia_mcp.py
+      - text: in your copy of the repository and the address from
+      - link "Before you start" [ref=f3e66] [cursor=pointer]:
+        - /url: "#before"
+      - text: .
+    - heading "Claude Code" [level=3] [ref=f3e67]
+    - code [ref=f3e69]: claude mcp add developer-assistant \ --env DIA_URL=http://localhost:3000 --env DIA_TOKEN=ide_… \ -- python3 /path/to/ide/mcp/dia_mcp.py
+    - heading "Codex" [level=3] [ref=f3e70]
+    - paragraph [ref=f3e71]:
+      - text: In
+      - code [ref=f3e72]: ~/.codex/config.toml
+      - text: ":"
+    - code [ref=f3e74]: "[mcp_servers.developer-assistant] command = \"python3\" args = [\"/path/to/ide/mcp/dia_mcp.py\"] env = { DIA_URL = \"http://localhost:3000\", DIA_TOKEN = \"ide_…\" }"
+    - heading "Other MCP clients" [level=3] [ref=f3e75]
+    - paragraph [ref=f3e76]:
+      - text: Start
+      - code [ref=f3e77]: python3 /path/to/ide/mcp/dia_mcp.py
+      - text: as a stdio server with the same two environment variables.
+    - heading "Which project the agent reads" [level=3] [ref=f3e78]
+    - paragraph [ref=f3e79]:
+      - text: The server matches the project from the
+      - code [ref=f3e80]: origin
+      - text: git remote of the folder the agent works in. When the remote does not match, or one repository holds several projects, set
+      - code [ref=f3e81]: DIA_PROJECT
+      - text: to the project slug, or let the agent pass
+      - code [ref=f3e82]: project
+      - text: to a tool.
+    - 'heading "Step 3: Check that it works" [level=2] [ref=f3e83]'
+    - paragraph [ref=f3e84]: "Restart the agent so it loads the server, then ask it something only Developer Assistant knows:"
+    - code [ref=f3e86]: Use developer-assistant to list the routes of this project and the component each one renders.
+    - paragraph [ref=f3e87]:
+      - text: The answer should name your routes and components, with totals. If it does not, see
+      - link "When the agent gets no answer" [ref=f3e88] [cursor=pointer]:
+        - /url: "#troubleshooting"
+      - text: .
+    - 'heading "Step 4: Ask before you change the code" [level=2] [ref=f3e89]'
+    - paragraph [ref=f3e90]: The agent picks the tools itself. These requests show what each is for.
+    - heading "Build a screen from the contract" [level=3] [ref=f3e91]
+    - code [ref=f3e93]: "I need an order detail page. Read GET /orders/{orderId} from the contract, generate the TypeScript models for it, and follow how the existing pages in this project call the API."
+    - paragraph [ref=f3e94]:
+      - text: The agent reads the operation with
+      - code [ref=f3e95]: get_api_operation
+      - text: ", gets typed code from"
+      - code [ref=f3e96]: generate_api_client
+      - text: ", and looks at similar screens with"
+      - code [ref=f3e97]: get_ui_map
+      - text: and
+      - code [ref=f3e98]: get_component
+      - text: . Paths may be templates (
+      - code [ref=f3e99]: "/orders/{orderId}"
+      - text: ) or concrete (
+      - code [ref=f3e100]: /api/orders/42
+      - text: ); the server finds the operation either way.
+    - heading "Change an endpoint on the back end" [level=3] [ref=f3e101]
+    - code [ref=f3e103]: "Before you rename the field \"total\" in GET /orders/{orderId}, find every front end that calls this endpoint and the screens that would change."
+    - paragraph [ref=f3e104]:
+      - text: The agent asks
+      - code [ref=f3e105]: get_api_consumers
+      - text: "from the back-end project. For each front end attached to the contract it gets the request sites, the components that make the call, and the screens that render them. How to read it:"
+      - link "Reading the list of consumers" [ref=f3e106] [cursor=pointer]:
+        - /url: "#reading-consumers"
+      - text: .
+    - heading "Check the front end against the contract" [level=3] [ref=f3e107]
+    - code [ref=f3e109]: Check this project's API calls against the contract and fix the mismatches in the files you changed.
+    - paragraph [ref=f3e110]:
+      - code [ref=f3e111]: check_api_contract
+      - text: compares the newest indexed revision, not your unsaved edits. Re-index after a change to check it again, or verify the change with the tools in
+      - link "Verify the change" [ref=f3e112] [cursor=pointer]:
+        - /url: "#verify"
+      - text: .
+    - heading "Tools" [level=2] [ref=f3e113]
+    - paragraph [ref=f3e114]:
+      - text: Every tool takes an optional
+      - code [ref=f3e115]: project
+      - text: . All of them only read.
+    - table [ref=f3e117]:
+      - rowgroup [ref=f3e118]:
+        - row [ref=f3e119]:
+          - columnheader "Tool" [ref=f3e120]
+          - columnheader "What it returns" [ref=f3e121]
+      - rowgroup [ref=f3e122]:
+        - row [ref=f3e123]:
+          - cell [ref=f3e124]:
+            - code [ref=f3e125]: get_ui_map
+          - cell [ref=f3e126]:
+            - text: The project's routes and the component each renders, with totals. With
+            - code [ref=f3e127]: search
+            - text: (a route, component or file), each matching component with what it uses, what uses it, its stores and its requests.
+        - row [ref=f3e128]:
+          - cell [ref=f3e129]:
+            - code [ref=f3e130]: get_component
+          - 'cell "One component by name or file: the routes that render it, the components it uses and that use it, its stores and its requests." [ref=f3e131]'
+        - row [ref=f3e132]:
+          - cell [ref=f3e133]:
+            - code [ref=f3e134]: list_api_operations
+          - cell [ref=f3e135]:
+            - text: The operations of every contract the project owns or uses, with summaries. Filter with
+            - code [ref=f3e136]: search
+            - text: ; choose a contract with
+            - code [ref=f3e137]: contract
+            - text: .
+        - row [ref=f3e138]:
+          - cell [ref=f3e139]:
+            - code [ref=f3e140]: get_api_operation
+          - cell [ref=f3e141]:
+            - text: One operation (
+            - code [ref=f3e142]: method
+            - text: ","
+            - code [ref=f3e143]: path
+            - text: ) with its parameters, request body, responses and the schemas they reference, nearest first.
+        - row [ref=f3e144]:
+          - cell [ref=f3e145]:
+            - code [ref=f3e146]: check_api_contract
+          - 'cell "For a consumer: requests, parameters, body fields and models against the contract. For a provider: routes. At most 20 findings per contract, most severe first." [ref=f3e147]'
+        - row [ref=f3e148]:
+          - cell [ref=f3e149]:
+            - code [ref=f3e150]: get_api_consumers
+          - 'cell "For an operation of this project''s contracts: each front end that calls it, the request sites, the components and the screens." [ref=f3e151]'
+        - row [ref=f3e152]:
+          - cell [ref=f3e153]:
+            - code [ref=f3e154]: generate_api_client
+          - cell [ref=f3e155]:
+            - text: "Typed code:"
+            - code [ref=f3e156]: models
+            - text: ","
+            - code [ref=f3e157]: angular
+            - text: ","
+            - code [ref=f3e158]: react
+            - text: ","
+            - code [ref=f3e159]: vue
+            - text: or
+            - code [ref=f3e160]: mocks
+            - text: . Pass
+            - code [ref=f3e161]: search
+            - text: for part of a large contract.
+    - 'heading "New after Release 1.3.3 (PR #87)" [level=3] [ref=f3e162]'
+    - generic [ref=f3e163]:
+      - strong [ref=f3e164]: Not merged yet.
+      - text: These tools and answers arrive with
+      - 'link "pull request #87" [ref=f3e165] [cursor=pointer]':
+        - /url: https://github.com/aminmh/developer-intelligence-assistant/pull/87
+      - text: into
+      - code [ref=f3e166]: release.1.3.3
+      - text: . Until it is merged, run the MCP server from the branch
+      - code [ref=f3e167]: plan/frontend-assist-gaps
+      - text: .
+    - table [ref=f3e169]:
+      - rowgroup [ref=f3e170]:
+        - row [ref=f3e171]:
+          - columnheader "Tool" [ref=f3e172]
+          - columnheader "What it returns" [ref=f3e173]
+      - rowgroup [ref=f3e174]:
+        - row [ref=f3e175]:
+          - cell [ref=f3e176]:
+            - code [ref=f3e177]: find_existing_implementation
+          - cell [ref=f3e178]:
+            - text: For a
+            - code [ref=f3e179]: description
+            - text: "of a feature: the existing routes, components, stores, requests and API operations that match it, ranked, each with the words it matched. Ask it before building something new."
+        - row [ref=f3e180]:
+          - cell [ref=f3e181]:
+            - code [ref=f3e182]: get_component_impact
+          - cell [ref=f3e183]:
+            - text: For a
+            - code [ref=f3e184]: component
+            - text: ": the screens that render it (through the components that embed it, or the routes it wraps as a layout), the requests it makes and the API operations they call."
+        - row [ref=f3e185]:
+          - cell [ref=f3e186]:
+            - code [ref=f3e187]: get_quality_report
+          - cell [ref=f3e188]:
+            - text: The newest code quality assessment, or one by
+            - code [ref=f3e189]: report
+            - text: "id: each category's score with its reason, and the most severe findings with file and line. It cannot start an assessment."
+        - row [ref=f3e190]:
+          - cell [ref=f3e191]:
+            - code [ref=f3e192]: get_release_gate
+          - cell [ref=f3e193]:
+            - text: For an
+            - code [ref=f3e194]: environment
+            - text: and a
+            - code [ref=f3e195]: candidate
+            - text: commit or a
+            - code [ref=f3e196]: branch
+            - text: ": the outcome and reason, the findings that block, those that need a person's acceptance, front-end findings with their effect, and every check's status. It cannot accept findings."
+    - paragraph [ref=f3e197]: "Existing tools answer more:"
+    - list [ref=f3e198]:
+      - listitem [ref=f3e199]:
+        - code [ref=f3e200]: get_ui_map
+        - text: and
+        - code [ref=f3e201]: get_component
+        - text: include Svelte projects, each component's inputs, outputs and slots, the routes a layout wraps, and which components nothing uses.
+      - listitem [ref=f3e202]:
+        - code [ref=f3e203]: get_component
+        - text: also gives the response fields the component reads, the test files that import it, and its line coverage when CI uploaded a coverage report (
+        - link "how to upload one" [ref=f3e204] [cursor=pointer]:
+          - /url: frontend-assistant.html#after-1-3-3
+        - text: ).
+      - listitem [ref=f3e205]:
+        - code [ref=f3e206]: get_api_consumers
+        - text: takes an optional
+        - code [ref=f3e207]: field
+        - text: ", such as"
+        - code [ref=f3e208]: customer.name
+        - text: or
+        - code [ref=f3e209]: items[].id
+        - text: ", and lists only the components that read that field or a field below it. Use it before renaming or removing a response field."
+    - code [ref=f3e211]: "Before you rename \"customer.name\" in GET /orders/{orderId}, list the components that read it, and read the release gate for production before you say the change is ready."
+    - paragraph [ref=f3e212]:
+      - text: "Large answers are cut to keep the agent's context small: at most 100 routes, 150 components, 200 operations and 20 request sites. Each cut answer says so, and the agent can narrow it with"
+      - code [ref=f3e213]: search
+      - text: .
+    - heading "Reading the list of consumers" [level=2] [ref=f3e214]
+    - paragraph [ref=f3e215]:
+      - text: Developer Assistant follows what each component's code and template call (functions, object members, hooks, and methods of injected services) through imports, barrel files and inherited classes, down to the code that makes the request.
+      - code [ref=f3e216]: get_api_consumers
+      - text: "splits its answer by how sure that trace is:"
+    - table [ref=f3e218]:
+      - rowgroup [ref=f3e219]:
+        - row [ref=f3e220]:
+          - columnheader "Field" [ref=f3e221]
+          - columnheader "Meaning" [ref=f3e222]
+      - rowgroup [ref=f3e223]:
+        - row [ref=f3e224]:
+          - cell [ref=f3e225]:
+            - code [ref=f3e226]: components_calling
+          - cell "Components that make the request, or call the function or service method that makes it. These are affected." [ref=f3e227]
+        - row [ref=f3e228]:
+          - cell [ref=f3e229]:
+            - code [ref=f3e230]: components_importing
+          - 'cell "Components that import the module making the request where the code does not show which of its functions run: a default-exported object, a service passed on as a whole, or a method declared nowhere the index can see. They may never call this endpoint; check before changing them." [ref=f3e231]'
+        - row [ref=f3e232]:
+          - cell [ref=f3e233]:
+            - code [ref=f3e234]: screens
+          - cell "Routes that render a calling component, directly or through the components above it." [ref=f3e235]
+        - row [ref=f3e236]:
+          - cell [ref=f3e237]:
+            - code [ref=f3e238]: screens_through_imports
+          - cell "Routes reached only through importing components." [ref=f3e239]
+    - paragraph [ref=f3e240]:
+      - text: Importing a module is not enough to count. A component that names a service only as a type, lists it under
+      - code [ref=f3e241]: providers
+      - text: ", or never uses the import is not a consumer. When a base class calls a method that a subclass overrides, the subclass's version is the one followed."
+    - paragraph [ref=f3e242]:
+      - strong [ref=f3e243]: Since Release 1.3.0.
+      - text: "A screen also counts when its route's resolver, guard or data function makes the request:"
+      - code [ref=f3e244]: resolve
+      - text: ","
+      - code [ref=f3e245]: canActivate
+      - text: ","
+      - code [ref=f3e246]: canActivateChild
+      - text: ","
+      - code [ref=f3e247]: canMatch
+      - text: ","
+      - code [ref=f3e248]: canLoad
+      - text: and
+      - code [ref=f3e249]: canDeactivate
+      - text: in Angular,
+      - code [ref=f3e250]: loader
+      - text: and
+      - code [ref=f3e251]: action
+      - text: in React Router, and
+      - code [ref=f3e252]: beforeEnter
+      - text: in Vue Router. Child routes inherit their parents' guards, also through a lazily loaded module.
+      - code [ref=f3e253]: get_api_consumers
+      - text: lists these screens under
+      - code [ref=f3e254]: screens_from_route_hooks
+      - text: and includes them in
+      - code [ref=f3e255]: screens
+      - text: ;
+      - code [ref=f3e256]: get_ui_map
+      - text: shows each route's
+      - code [ref=f3e257]: hooks
+      - text: and the
+      - code [ref=f3e258]: route_requests
+      - text: they make.
+    - paragraph [ref=f3e259]: A front end listed with no request sites uses the contract but never calls this operation. A front end marked unavailable has no indexed revision, or its pinned contract version has no such operation; the reason says which. Front ends you cannot read are left out, and the answer says so; a teammate token sees only the front ends it lists.
+    - heading "Verify the change" [level=2] [ref=f3e260]
+    - paragraph [ref=f3e261]:
+      - text: "The same server can also have the agent's change verified before it says the work is done:"
+      - code [ref=f3e262]: get_impact
+      - text: before the change, and
+      - code [ref=f3e263]: validate_changes
+      - text: ","
+      - code [ref=f3e264]: submit_test_results
+      - text: and
+      - code [ref=f3e265]: get_verification
+      - text: after it. Starting a verification needs a personal token with operator access. To check a release rather than one change, see
+      - link "Release gate, step 5" [ref=f3e266] [cursor=pointer]:
+        - /url: release-gate.html#step-5-let-a-coding-agent-read-the-gate
+      - text: .
+    - heading "Test tools" [level=2] [ref=f3e267]
+    - generic [ref=f3e268]:
+      - strong [ref=f3e269]: "New after Release 1.7.0 (PR #135)."
+      - text: Not merged yet; run the MCP server from the branch
+      - code [ref=f3e270]: feature/agent-test-checks
+      - text: until
+      - 'link "pull request #135" [ref=f3e271] [cursor=pointer]':
+        - /url: https://github.com/aminmh/developer-intelligence-assistant/pull/135
+      - text: is merged.
+    - paragraph [ref=f3e272]:
+      - text: "The same server offers five test tools:"
+      - code [ref=f3e273]: test_targets
+      - text: (what to test first in this commit),
+      - code [ref=f3e274]: test_changes
+      - text: (the tests a change weakened),
+      - code [ref=f3e275]: test_verification
+      - text: (what the uploaded test, coverage and mutation reports show),
+      - code [ref=f3e276]: upload_test_report
+      - text: (send a report from a test run; needs a personal token with operator access) and
+      - code [ref=f3e277]: api_fixtures
+      - text: (MSW handlers and JSON fixtures recorded from the real back end;
+      - code [ref=f3e278]: write_to
+      - text: writes them into a folder). They take
+      - code [ref=f3e279]: project
+      - text: and
+      - code [ref=f3e280]: commit
+      - text: ", defaulting to the folder's"
+      - code [ref=f3e281]: HEAD
+      - text: ". None of them can accept a finding. How to use them:"
+      - link "Tests written by agents" [ref=f3e282] [cursor=pointer]:
+        - /url: agent-tests.html#tools
+      - text: .
+    - heading "When the agent gets no answer" [level=2] [ref=f3e283]
+    - list [ref=f3e284]:
+      - listitem [ref=f3e285]:
+        - strong [ref=f3e286]: "The agent does not list the tools:"
+        - text: restart it after adding the server, and check that
+        - code [ref=f3e287]: python3 /path/to/ide/mcp/dia_mcp.py
+        - text: starts without an error.
+      - listitem [ref=f3e288]:
+        - strong [ref=f3e289]: "401 or \"token\":"
+        - text: the token was revoked, expired, or copied incompletely. Create a new one.
+      - listitem [ref=f3e290]:
+        - strong [ref=f3e291]: "No project matched:"
+        - text: set
+        - code [ref=f3e292]: DIA_PROJECT
+        - text: ", or ask the agent to pass"
+        - code [ref=f3e293]: project
+        - text: .
+      - listitem [ref=f3e294]:
+        - strong [ref=f3e295]: "\"No indexed revision\":"
+        - text: index the project and wait until the revision is
+        - strong [ref=f3e296]: ready
+        - text: .
+      - listitem [ref=f3e297]:
+        - strong [ref=f3e298]: "No contract tools results:"
+        - text: attach a contract version to the project in
+        - strong [ref=f3e299]: Knowledge Base → API contracts
+        - text: .
+      - listitem [ref=f3e300]:
+        - strong [ref=f3e301]: "The answer is out of date:"
+        - text: the tools read the newest ready revision. Re-index or sync the source after your changes.
+    - heading "Limits" [level=2] [ref=f3e302]
+    - list [ref=f3e303]:
+      - listitem [ref=f3e304]:
+        - text: Components whose call cannot be traced to the function that makes the request are listed apart, under
+        - code [ref=f3e305]: components_importing
+        - text: ", not left out."
+      - listitem [ref=f3e306]: The UI map is static analysis. Routes and requests built at run time, or behind imports the index cannot resolve, are missing.
+      - listitem [ref=f3e307]: Contract checks compare routes, parameters, fields and models; they do not run the API.
+      - listitem [ref=f3e308]: The tools read; they never change a contract, a project or the index.
+    - heading "Source" [level=2] [ref=f3e309]
+    - paragraph [ref=f3e310]:
+      - text: These steps follow
+      - code [ref=f3e311]: ide/mcp/README.md
+      - text: and the coding-agent decision in the repository's
+      - code [ref=f3e312]: .archcore/regression/
+      - text: folder on the current release branch, and the front-end assistance plan in
+      - code [ref=f3e313]: .archcore/frontend-assist/
+      - text: .
+  - contentinfo [ref=f3e314]:
+    - paragraph [ref=f3e315]:
+      - text: "Documentation scope:"
+      - strong [ref=f3e316]: Release 1.2.2 and later
+      - text: "(PRs #63 and #66; route guards and resolvers since Release 1.3.0, PR #69)."
+    - paragraph [ref=f3e317]:
+      - link "Back to the user guide" [ref=f3e318] [cursor=pointer]:
+        - /url: index.html

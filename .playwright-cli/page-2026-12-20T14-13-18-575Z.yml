@@ -1,0 +1,372 @@
+- generic [active] [ref=f5e1]:
+  - banner [ref=f5e2]:
+    - paragraph [ref=f5e3]: User guide
+    - heading "Front-End assistant" [level=1] [ref=f5e4]
+    - paragraph [ref=f5e5]: Map a front-end codebase, connect its API contract, check conformance, and generate client code from the indexed release.
+    - group [ref=f5e6]:
+      - generic "Topics" [ref=f5e7] [cursor=pointer]
+  - main [ref=f5e8]:
+    - heading "What this topic covers" [level=2] [ref=f5e9]
+    - paragraph [ref=f5e10]:
+      - text: The Front-End assistant supports Angular, React, and Vue projects (and Svelte,
+      - link "after Release 1.3.3" [ref=f5e11] [cursor=pointer]:
+        - /url: "#after-1-3-3"
+      - text: ) alongside their back-end APIs. It uses the indexed source revision for the UI map and uses a versioned Swagger or OpenAPI document for contract checks and code generation.
+    - generic [ref=f5e12]:
+      - strong [ref=f5e13]: Start with one immutable revision.
+      - text: Upload or sync the front-end project in
+      - strong [ref=f5e14]: Knowledge Base
+      - text: ", wait until indexing is ready, and keep the project revision selected while using the assistant."
+    - 'heading "Step 1: Index the front-end project" [level=2] [ref=f5e15]'
+    - list [ref=f5e16]:
+      - listitem [ref=f5e17]:
+        - text: Open
+        - strong [ref=f5e18]: Knowledge Base → Files and indexing
+        - text: .
+        - 'figure "Knowledge Base: Files and indexing and the ZIP upload form." [ref=f5e19]':
+          - 'img "Knowledge Base: Files and indexing and the ZIP upload form" [ref=f5e20]'
+      - listitem [ref=f5e22]:
+        - text: Enter a stable project slug for the front-end application.
+        - group [ref=f5e23]:
+          - generic "View screenshot" [ref=f5e24]
+      - listitem [ref=f5e25]:
+        - text: Upload the source ZIP or connect the repository source when Git source is enabled.
+        - 'figure "Knowledge Base: GitHub repository and branch settings." [ref=f5e26]':
+          - 'img "Knowledge Base: GitHub repository and branch settings" [ref=f5e27]'
+      - listitem [ref=f5e29]:
+        - text: Enter the full lowercase commit SHA for the source revision.
+        - group [ref=f5e30]:
+          - generic "View screenshot" [ref=f5e31]
+      - listitem [ref=f5e32]:
+        - text: Start parsing and indexing, then wait for the revision to become
+        - strong [ref=f5e33]: ready
+        - text: .
+        - group [ref=f5e34]:
+          - generic "View screenshot" [ref=f5e35]
+      - listitem [ref=f5e36]:
+        - text: Select that revision before opening
+        - strong [ref=f5e37]: UI map
+        - text: or contract tools.
+        - figure "UI map and its project selector." [ref=f5e38]:
+          - img "UI map and its project selector" [ref=f5e39]
+    - figure "Use the same Knowledge Base flow as the main chat workflow. The UI map is built from the ready indexed revision." [ref=f5e41]:
+      - img "Knowledge Base screen with project revision and upload controls" [ref=f5e42]
+    - 'heading "Step 2: Add and attach an API contract" [level=2] [ref=f5e44]'
+    - list [ref=f5e45]:
+      - listitem [ref=f5e46]:
+        - text: Open
+        - strong [ref=f5e47]: Knowledge Base → API contracts
+        - text: .
+        - 'figure "API contracts: choose a document source and manage attachments." [ref=f5e48]':
+          - 'img "API contracts: choose a document source and manage attachments" [ref=f5e49]'
+      - listitem [ref=f5e51]:
+        - text: "Choose how to load the contract: upload a Swagger/OpenAPI file, use a repository path, or provide a URL."
+        - group [ref=f5e52]:
+          - generic "View screenshot" [ref=f5e53]
+      - listitem [ref=f5e54]:
+        - text: Create or select the contract version. Keep the version tied to the API revision it describes.
+        - group [ref=f5e55]:
+          - generic "View screenshot" [ref=f5e56]
+      - listitem [ref=f5e57]:
+        - text: Attach the contract to the front-end consumer project and the back-end provider project.
+        - group [ref=f5e58]:
+          - generic "View screenshot" [ref=f5e59]
+      - listitem [ref=f5e60]:
+        - text: Reopen the contract entry and confirm both project roles are shown before running checks.
+        - group [ref=f5e61]:
+          - generic "View screenshot" [ref=f5e62]
+    - paragraph [ref=f5e63]: Changing contract records requires the project access role that permits administration of project knowledge. If the contract tab is read-only, ask an administrator to attach the version.
+    - 'heading "Step 3: Read the UI map" [level=2] [ref=f5e64]'
+    - list [ref=f5e65]:
+      - listitem [ref=f5e66]:
+        - text: Open
+        - strong [ref=f5e67]: UI map
+        - text: from the application tab bar.
+        - figure "UI map and its project selector." [ref=f5e68]:
+          - img "UI map and its project selector" [ref=f5e69]
+      - listitem [ref=f5e71]:
+        - text: Review indexed routes, components, stores, and HTTP requests.
+        - group [ref=f5e72]:
+          - generic "View screenshot" [ref=f5e73]
+      - listitem [ref=f5e74]:
+        - text: Open a result to inspect its source file and line evidence.
+        - group [ref=f5e75]:
+          - generic "View reference screenshot" [ref=f5e76]
+      - listitem [ref=f5e77]:
+        - text: Use the source-based quality checks to find unresolved imports or incomplete static analysis.
+        - group [ref=f5e78]:
+          - generic "View screenshot" [ref=f5e79]
+    - paragraph [ref=f5e80]: The map reflects what the index can resolve. A missing route or component can mean the source was not indexed, the file is outside the uploaded tree, or an import could not be resolved.
+    - 'heading "Step 4: Check contract conformance" [level=2] [ref=f5e81]'
+    - list [ref=f5e82]:
+      - listitem [ref=f5e83]:
+        - text: Open the contract’s
+        - strong [ref=f5e84]: Checks
+        - text: panel.
+        - figure "Open the contract’s Check panel and choose Requests and models or Change impact." [ref=f5e85]:
+          - img "Open the contract’s Check panel and choose Requests and models or Change impact" [ref=f5e86]
+      - listitem [ref=f5e88]:
+        - text: Run a consumer check to compare front-end calls and models with the contract.
+        - group [ref=f5e89]:
+          - generic "View screenshot" [ref=f5e90]
+      - listitem [ref=f5e91]:
+        - text: Run a provider check to compare back-end routes with the contract.
+        - group [ref=f5e92]:
+          - generic "View screenshot" [ref=f5e93]
+      - listitem [ref=f5e94]:
+        - text: Review each mismatch and open its source evidence before changing code.
+        - group [ref=f5e95]:
+          - generic "View reference screenshot" [ref=f5e96]
+      - listitem [ref=f5e97]:
+        - text: Use impact results to see which front-end code is affected by a contract change.
+        - group [ref=f5e98]:
+          - generic "View screenshot" [ref=f5e99]
+    - paragraph [ref=f5e100]: Runtime contract checks compare observed routes and status codes. They do not compare response bodies, so a passing route check does not prove that every response field is correct.
+    - 'heading "Step 5: Generate client code" [level=2] [ref=f5e101]'
+    - list [ref=f5e102]:
+      - listitem [ref=f5e103]:
+        - text: Open the contract’s
+        - strong [ref=f5e104]: Generation
+        - text: panel.
+        - figure "Open Generate code and select an output type." [ref=f5e105]:
+          - img "Open Generate code and select an output type" [ref=f5e106]
+      - listitem [ref=f5e108]:
+        - text: "Select the output you need: TypeScript models, Angular services, React hooks, Vue composables, or mock handlers."
+        - group [ref=f5e109]:
+          - generic "View screenshot" [ref=f5e110]
+      - listitem [ref=f5e111]:
+        - text: Review the generated files against the selected contract version.
+        - figure "Review the generated sample TypeScript model." [ref=f5e112]:
+          - img "Review the generated sample TypeScript model" [ref=f5e113]
+      - listitem [ref=f5e115]:
+        - text: Run the generated code through your project’s normal lint and test workflow before committing it.
+        - group [ref=f5e116]:
+          - generic "View reference screenshot" [ref=f5e117]
+    - heading "When results look incomplete" [level=2] [ref=f5e118]
+    - list [ref=f5e119]:
+      - listitem [ref=f5e120]:
+        - strong [ref=f5e121]: "No UI map:"
+        - text: confirm the selected revision is ready and refresh the index.
+      - listitem [ref=f5e122]:
+        - strong [ref=f5e123]: "No contract checks:"
+        - text: add a versioned Swagger/OpenAPI document and attach it to both consumer and provider projects.
+      - listitem [ref=f5e124]:
+        - strong [ref=f5e125]: "Many unresolved items:"
+        - text: check the indexed source tree and import paths; static analysis depends on what the index can resolve.
+      - listitem [ref=f5e126]:
+        - strong [ref=f5e127]: "Status checks pass but behavior is wrong:"
+        - text: inspect the application response and add a project-level test because runtime checks do not compare response bodies.
+    - 'heading "New after Release 1.3.3: tests, CI reports and page speed" [level=2] [ref=f5e128]'
+    - generic [ref=f5e129]:
+      - strong [ref=f5e130]: "New after Release 1.3.3 (PR #87)."
+      - text: These features arrive with
+      - 'link "pull request #87" [ref=f5e131] [cursor=pointer]':
+        - /url: https://github.com/aminmh/developer-intelligence-assistant/pull/87
+      - text: into
+      - code [ref=f5e132]: release.1.3.3
+      - text: . It is not merged yet; until it is, use the branch
+      - code [ref=f5e133]: plan/frontend-assist-gaps
+      - text: .
+    - heading "What the UI map now knows about a component" [level=3] [ref=f5e134]
+    - paragraph [ref=f5e135]: "Svelte projects are mapped like Angular, React and Vue. For each component the map now also records:"
+    - list [ref=f5e136]:
+      - listitem [ref=f5e137]:
+        - strong [ref=f5e138]: "Its interface:"
+        - text: inputs (and whether each is required), outputs and slots.
+      - listitem [ref=f5e139]:
+        - strong [ref=f5e140]: The response fields it reads
+        - text: from each request, such as
+        - code [ref=f5e141]: customer.name
+        - text: .
+      - listitem [ref=f5e142]:
+        - strong [ref=f5e143]: Whether anything uses it.
+        - text: A component that no route renders and no other component uses is marked unused.
+      - listitem [ref=f5e144]:
+        - strong [ref=f5e145]: The routes it wraps
+        - text: ", when it is a layout."
+      - listitem [ref=f5e146]:
+        - strong [ref=f5e147]: The test files that import it
+        - text: ", also through"
+        - code [ref=f5e148]: index
+        - text: files that re-export it, at most 20.
+      - listitem [ref=f5e149]:
+        - strong [ref=f5e150]: Its line coverage
+        - text: ", when CI uploads a coverage report for the commit (see Step 6)."
+    - paragraph [ref=f5e151]:
+      - text: A coding agent reads these with
+      - code [ref=f5e152]: get_component
+      - text: and
+      - code [ref=f5e153]: get_component_impact
+      - text: ; see
+      - link "Coding agents" [ref=f5e154] [cursor=pointer]:
+        - /url: coding-agents.html#after-1-3-3
+      - text: . The UI map screen does not show them yet.
+    - 'heading "Step 6: Upload tool reports from CI" [level=3] [ref=f5e155]'
+    - paragraph [ref=f5e156]:
+      - text: Developer Assistant never runs ESLint,
+      - code [ref=f5e157]: tsc
+      - text: ", axe, npm or your tests. Your pipeline runs them, and the CI step uploads each report for the commit. Use the release gate step with"
+      - code [ref=f5e158]: "mode: upload-reports"
+      - text: to upload without reading the gate, or without
+      - code [ref=f5e159]: mode
+      - text: to upload first and then read the gate (
+      - link "set up the step" [ref=f5e160] [cursor=pointer]:
+        - /url: release-gate.html#step-4-add-the-gate-to-ci
+      - text: "):"
+    - code [ref=f5e162]: "- run: npx eslint . --format json --output-file eslint.json || true - run: npx vitest run --coverage # writes coverage/lcov.info - uses: aminmh/developer-intelligence-assistant/ide/ci/release-gate@release.1.3.3 with: url: ${{ vars.DIA_URL }} token: ${{ secrets.DIA_TOKEN }} mode: upload-reports eslint-report: eslint.json coverage-report: coverage/lcov.info"
+    - table [ref=f5e164]:
+      - rowgroup [ref=f5e165]:
+        - row [ref=f5e166]:
+          - columnheader "Input" [ref=f5e167]
+          - columnheader "Variable" [ref=f5e168]
+          - columnheader "File" [ref=f5e169]
+          - columnheader "Shows up as" [ref=f5e170]
+      - rowgroup [ref=f5e171]:
+        - row [ref=f5e172]:
+          - cell [ref=f5e173]:
+            - code [ref=f5e174]: eslint-report
+          - cell [ref=f5e175]:
+            - code [ref=f5e176]: DIA_ESLINT_REPORT
+          - cell [ref=f5e177]:
+            - code [ref=f5e178]: eslint --format json
+          - cell "Findings under accessibility, security or maintainability, by rule." [ref=f5e179]
+        - row [ref=f5e180]:
+          - cell [ref=f5e181]:
+            - code [ref=f5e182]: tsc-report
+          - cell [ref=f5e183]:
+            - code [ref=f5e184]: DIA_TSC_REPORT
+          - cell [ref=f5e185]:
+            - code [ref=f5e186]: tsc --noEmit
+            - text: text output
+          - cell "Reliability findings." [ref=f5e187]
+        - row [ref=f5e188]:
+          - cell [ref=f5e189]:
+            - code [ref=f5e190]: axe-report
+          - cell [ref=f5e191]:
+            - code [ref=f5e192]: DIA_AXE_REPORT
+          - cell "axe-core results JSON" [ref=f5e193]
+          - cell "Accessibility findings." [ref=f5e194]
+        - row [ref=f5e195]:
+          - cell [ref=f5e196]:
+            - code [ref=f5e197]: npm-audit-report
+          - cell [ref=f5e198]:
+            - code [ref=f5e199]: DIA_AUDIT_REPORT
+          - cell [ref=f5e200]:
+            - code [ref=f5e201]: npm audit --json
+          - cell "Security findings, and new vulnerable packages in the release gate." [ref=f5e202]
+        - row [ref=f5e203]:
+          - cell [ref=f5e204]:
+            - code [ref=f5e205]: npm-outdated-report
+          - cell [ref=f5e206]:
+            - code [ref=f5e207]: DIA_OUTDATED_REPORT
+          - cell [ref=f5e208]:
+            - code [ref=f5e209]: npm outdated --json
+          - cell "Maintainability findings." [ref=f5e210]
+        - row [ref=f5e211]:
+          - cell [ref=f5e212]:
+            - code [ref=f5e213]: bundle-stats
+          - cell [ref=f5e214]:
+            - code [ref=f5e215]: DIA_BUNDLE_STATS
+          - cell [ref=f5e216]:
+            - text: webpack
+            - code [ref=f5e217]: stats.json
+            - text: ", or"
+            - code [ref=f5e218]: "{\"assets\": [{\"name\", \"size\"}]}"
+          - cell "Bundle growth in the release gate." [ref=f5e219]
+        - row [ref=f5e220]:
+          - cell [ref=f5e221]:
+            - code [ref=f5e222]: coverage-report
+          - cell [ref=f5e223]:
+            - code [ref=f5e224]: DIA_COVERAGE_REPORT
+          - cell [ref=f5e225]:
+            - code [ref=f5e226]: lcov.info
+            - text: ", Istanbul"
+            - code [ref=f5e227]: coverage-summary.json
+            - text: ", or Cobertura XML"
+          - cell "Line coverage per component." [ref=f5e228]
+    - paragraph [ref=f5e229]:
+      - text: A file that does not exist is skipped, and a report that cannot be read or uploaded never fails the job. Each upload replaces the earlier report of the same kind for that commit. Without a report a tool reads
+      - strong [ref=f5e230]: not measured
+      - text: ", which is not the same as finding nothing. A component whose file no coverage report lists also reads"
+      - emphasis [ref=f5e231]: not measured
+      - text: ", never 0%."
+    - heading "What the front-end checks add" [level=3] [ref=f5e232]
+    - list [ref=f5e233]:
+      - listitem [ref=f5e234]:
+        - strong [ref=f5e235]: Deprecated framework APIs.
+        - text: The UI map's
+        - strong [ref=f5e236]: Checks
+        - text: "section flags 16 deprecated Angular, React, Vue and RxJS APIs under maintainability, each naming its replacement: for example"
+        - code [ref=f5e237]: ComponentFactoryResolver
+        - text: ", class-based route guards,"
+        - code [ref=f5e238]: ReactDOM.render
+        - text: and RxJS
+        - code [ref=f5e239]: toPromise()
+        - text: .
+      - listitem [ref=f5e240]:
+        - strong [ref=f5e241]: Uploaded reports.
+        - text: Their findings join the same section, by area, with the tool that found them.
+      - listitem [ref=f5e242]:
+        - strong [ref=f5e243]: Module coupling.
+        - text: The UI map's API answer counts the imports between modules and lists import cycles. No screen shows it yet.
+    - heading "Page speed per screen" [level=3] [ref=f5e244]
+    - paragraph [ref=f5e245]:
+      - text: When the application runs the browser snippet of
+      - code [ref=f5e246]: indexr-otel-library
+      - text: (installed as its
+      - code [ref=f5e247]: docs/installation.md
+      - text: describes, under
+      - emphasis [ref=f5e248]: Browser telemetry
+      - text: "), the UI map's live screens show two more timings next to LCP, INP and CLS, each as the 75th percentile of the screen's views:"
+    - list [ref=f5e249]:
+      - listitem [ref=f5e250]:
+        - strong [ref=f5e251]: FCP
+        - text: "(First Contentful Paint): good up to 1.8 s, poor above 3 s."
+      - listitem [ref=f5e252]:
+        - strong [ref=f5e253]: TTFB
+        - text: "(Time to First Byte): good up to 0.8 s, poor above 1.8 s."
+    - paragraph [ref=f5e254]:
+      - text: Browsers send FCP and TTFB only from a version of the snippet that records them. That version is on the library branch
+      - code [ref=f5e255]: feature/browser-vitals-neutral-install
+      - text: ", not released yet; until then both read “–”. The same branch lets any PHP application serve the snippet, not only Laravel."
+    - heading "Before a release" [level=3] [ref=f5e256]
+    - paragraph [ref=f5e257]:
+      - text: "The release gate compares the front end of the running commit with the candidate: bundle growth, new environment variables, removed routes, changed route guards, new vulnerable packages and newly used deprecated APIs. See"
+      - link "Front-end findings" [ref=f5e258] [cursor=pointer]:
+        - /url: release-gate.html#frontend
+      - text: .
+    - heading "Get alerts when the API changes" [level=2] [ref=f5e259]
+    - paragraph [ref=f5e260]:
+      - text: To tell front-end developers in VS Code when the contract or the back-end code behind it changes, with who, branch and commit, see
+      - link "API change alerts" [ref=f5e261] [cursor=pointer]:
+        - /url: api-change-alerts.html
+      - text: .
+    - heading "Let a coding agent read the same map" [level=2] [ref=f5e262]
+    - paragraph [ref=f5e263]:
+      - text: Claude Code, Codex and other MCP clients can read the UI map, the contracts and the list of front ends that call an endpoint before they change code. See
+      - link "Coding agents (MCP)" [ref=f5e264] [cursor=pointer]:
+        - /url: coding-agents.html
+      - text: . To check the API mocks in front-end tests against the back end, see
+      - link "Tests written by agents" [ref=f5e265] [cursor=pointer]:
+        - /url: agent-tests.html#both-sides
+      - text: .
+    - heading "Release source" [level=2] [ref=f5e266]
+    - paragraph [ref=f5e267]:
+      - text: "These steps follow the release README and UI overview:"
+      - link "Front-End Assistant" [ref=f5e268] [cursor=pointer]:
+        - /url: https://github.com/aminmh/developer-intelligence-assistant/blob/release.1.0/README.md#front-end-assistant
+      - text: and
+      - link "UI overview" [ref=f5e269] [cursor=pointer]:
+        - /url: https://github.com/aminmh/developer-intelligence-assistant/blob/release.1.0/docs/UI_OVERVIEW.md
+      - text: .
+  - contentinfo [ref=f5e270]:
+    - paragraph [ref=f5e271]:
+      - text: "Documentation scope:"
+      - strong [ref=f5e272]: Release 1.0
+      - text: ; the section
+      - link "New after Release 1.3.3" [ref=f5e273] [cursor=pointer]:
+        - /url: "#after-1-3-3"
+      - text: "follows PR #87, not merged yet."
+    - paragraph [ref=f5e274]:
+      - link "Browse the release source on GitHub" [ref=f5e275] [cursor=pointer]:
+        - /url: https://github.com/aminmh/developer-intelligence-assistant/tree/release.1.0

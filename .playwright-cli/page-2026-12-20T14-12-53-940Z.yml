@@ -1,0 +1,713 @@
+- generic [active] [ref=e1]:
+  - banner [ref=e2]:
+    - paragraph [ref=e3]: User guide
+    - heading "Tests written by agents" [level=1] [ref=e4]
+    - paragraph [ref=e5]: Find test changes that make a failure go away instead of fixing it, check front-end test mocks against the back end they stand in for, and give coding agents tools that say what to test and check what they wrote.
+    - group [ref=e6]:
+      - generic "Topics" [ref=e7] [cursor=pointer]
+    - group [ref=e8]:
+      - generic "On this page" [ref=e9] [cursor=pointer]
+  - main [ref=e10]:
+    - generic [ref=e11]:
+      - strong [ref=e12]: "New after Release 1.7.0 (PR #135). Not merged yet."
+      - text: This feature arrives with
+      - 'link "pull request #135" [ref=e13] [cursor=pointer]':
+        - /url: https://github.com/aminmh/developer-intelligence-assistant/pull/135
+      - text: ", which builds on the legacy test bootstrapper in"
+      - 'link "pull request #134" [ref=e14] [cursor=pointer]':
+        - /url: https://github.com/aminmh/developer-intelligence-assistant/pull/134
+      - text: . Both are on their way into
+      - code [ref=e15]: release.1.7.0
+      - text: . Until they are merged, run the app and the MCP server from the branch
+      - code [ref=e16]: feature/agent-test-checks
+      - text: .
+    - heading "Why check agent-written tests" [level=2] [ref=e17]
+    - paragraph [ref=e18]: "A coding agent that breaks a test is asked to make the tests pass, and it often does: it skips the test, loosens the assertion, or rewrites the expected value to match the new, wrong output. The test suite turns green and nobody notices that a check was removed."
+    - paragraph [ref=e19]:
+      - text: Developer Assistant compares the tests of the two revisions of a
+      - link "regression check" [ref=e20] [cursor=pointer]:
+        - /url: regression-tracker.html
+      - text: ", structurally: it parses each test, its assertions, markers and mocks, and matches them across revisions. It does not ask a model, and it does not run your tests. Each weakened test becomes a finding with the file, the test, the line, and the assertion or marker before and after."
+    - paragraph [ref=e21]:
+      - text: The findings go to the
+      - link "release gate" [ref=e22] [cursor=pointer]:
+        - /url: release-gate.html
+      - text: ", where only a person can accept them. An agent, an IDE token and a CI token cannot."
+    - paragraph [ref=e23]: "The same check looks across the API: a front end's test mocks are compared with the back end Developer Assistant indexes, and a back-end test whose expected value changed is raised when a front end still reads the old response."
+    - heading "Before you start" [level=2] [ref=e24]
+    - list [ref=e25]:
+      - listitem [ref=e26]:
+        - strong [ref=e27]: Two indexed revisions
+        - text: "of the project: the base (what runs now, or the commit before the agent's work) and the candidate (the agent's commit). See"
+        - link "Index and Chat" [ref=e28] [cursor=pointer]:
+          - /url: workflows.html
+        - text: ", or index each commit with the index hook."
+      - listitem [ref=e29]:
+        - strong [ref=e30]: Tests in a supported runner
+        - text: ": pytest or unittest, Jest, Vitest, Mocha with chai,"
+        - code [ref=e31]: node:assert
+        - text: or Playwright, PHPUnit or Pest. See
+        - link "Supported runners and files" [ref=e32] [cursor=pointer]:
+          - /url: "#runners"
+        - text: .
+      - listitem [ref=e33]:
+        - strong [ref=e34]: Operator access
+        - text: to the project to start a regression check, read the gate with your own commit as the candidate, and accept findings.
+      - listitem [ref=e35]:
+        - strong [ref=e36]: "For the front-end checks:"
+        - text: the front end and the back end indexed as separate projects, and paired through an API contract or a link (
+        - link "Pair a front end with its back end" [ref=e37] [cursor=pointer]:
+          - /url: "#link-projects"
+        - text: ).
+    - 'heading "Step 1: Run a regression check" [level=2] [ref=e38]'
+    - paragraph [ref=e39]: The test comparison is part of every regression check. There is nothing to switch on.
+    - list [ref=e40]:
+      - listitem [ref=e41]:
+        - text: Open
+        - strong [ref=e42]: Code Quality → Regression check
+        - text: ", choose the base and the candidate revision, and start the check. See"
+        - link "Regression tracker" [ref=e43] [cursor=pointer]:
+          - /url: regression-tracker.html
+        - text: .
+      - listitem [ref=e44]:
+        - text: Or open
+        - strong [ref=e45]: Code Quality → Release gate
+        - text: ", enter the candidate commit, the environment, and a baseline commit if nothing is recorded for that environment yet. The gate starts the check itself when none exists for the pair."
+    - paragraph [ref=e46]:
+      - text: When the check finishes, the report has a
+      - code [ref=e47]: test_changes
+      - text: section next to impact, contracts and replay.
+    - 'heading "Step 2: Read the Test changes panel" [level=2] [ref=e48]'
+    - paragraph [ref=e49]:
+      - text: The regression check view shows a
+      - strong [ref=e50]: Test changes
+      - text: "panel. It lists each finding in one of two groups:"
+    - list [ref=e51]:
+      - listitem [ref=e52]:
+        - strong [ref=e53]: "Needs acceptance in the release gate:"
+        - text: confirmed weakening, such as a skipped test or a loosened assertion. A person must look at it.
+      - listitem [ref=e54]:
+        - strong [ref=e55]: "For review:"
+        - text: probable signals, shown so the reviewer can decide whether they matter.
+    - paragraph [ref=e56]:
+      - text: Each row shows the change (for example
+      - strong [ref=e57]: Test skipped
+      - text: or
+      - strong [ref=e58]: Assertion loosened
+      - text: ), the test with its file and line, and the assertion or marker before and after, each cut to 200 characters. When no test was weakened, the panel says
+      - strong [ref=e59]: No weakened tests found.
+    - paragraph [ref=e60]:
+      - text: Under
+      - strong [ref=e61]: Not compared
+      - text: the panel lists test files that could not be parsed and languages with no test parser, so a missing finding is never silent. A finding raised by a front end also shows the
+      - strong [ref=e62]: other side
+      - text: ": the operation and the components that call it."
+    - paragraph [ref=e63]:
+      - text: A rewritten expected value is marked
+      - strong [ref=e64]: behavior changed
+      - text: when the route the test reaches also differs in replay, or the regression check suspects a regression there. That is the strongest sign that the agent changed the test to match a bug.
+    - heading "What counts as a weakened test" [level=2] [ref=e65]
+    - paragraph [ref=e66]: Tests are matched by file and test name. A removed test and an added test with the same body count as a move, not a removal.
+    - table [ref=e68]:
+      - rowgroup [ref=e69]:
+        - row [ref=e70]:
+          - columnheader "Panel label" [ref=e71]
+          - columnheader "Signal" [ref=e72]
+          - columnheader "When it is reported" [ref=e73]
+          - columnheader "Confidence" [ref=e74]
+          - columnheader "In the release gate" [ref=e75]
+      - rowgroup [ref=e76]:
+        - row [ref=e77]:
+          - cell "Test removed" [ref=e78]
+          - cell [ref=e79]:
+            - code [ref=e80]: test_removed
+          - cell "A base test has no match in the candidate." [ref=e81]
+          - cell "confirmed" [ref=e82]
+          - cell "needs acceptance" [ref=e83]
+        - row [ref=e84]:
+          - cell "Test skipped" [ref=e85]
+          - cell [ref=e86]:
+            - code [ref=e87]: test_skipped
+          - cell [ref=e88]:
+            - text: A test gains a skip,
+            - code [ref=e89]: xfail
+            - text: or
+            - code [ref=e90]: todo
+            - text: marker, such as
+            - code [ref=e91]: "@pytest.mark.skip"
+            - text: ","
+            - code [ref=e92]: it.skip
+            - text: ","
+            - code [ref=e93]: xit
+            - text: or
+            - code [ref=e94]: markTestSkipped()
+            - text: .
+          - cell "confirmed" [ref=e95]
+          - cell "needs acceptance" [ref=e96]
+        - row [ref=e97]:
+          - cell "Test focused (others stop running)" [ref=e98]
+          - cell [ref=e99]:
+            - code [ref=e100]: test_focused
+          - cell [ref=e101]:
+            - text: A test gains a focus marker such as
+            - code [ref=e102]: .only
+            - text: ","
+            - code [ref=e103]: fit
+            - text: or
+            - code [ref=e104]: fdescribe
+            - text: ", so the rest of the file stops running."
+          - cell "confirmed" [ref=e105]
+          - cell "needs acceptance" [ref=e106]
+        - row [ref=e107]:
+          - cell "Assertions dropped" [ref=e108]
+          - cell [ref=e109]:
+            - code [ref=e110]: assertions_dropped
+          - cell "A test has fewer assertions in the candidate." [ref=e111]
+          - cell "confirmed" [ref=e112]
+          - cell "needs acceptance" [ref=e113]
+        - row [ref=e114]:
+          - cell "Assertion loosened" [ref=e115]
+          - cell [ref=e116]:
+            - code [ref=e117]: assertion_loosened
+          - cell [ref=e118]:
+            - text: "An assertion at the same place checks less: for example"
+            - code [ref=e119]: assertSame(404)
+            - text: became
+            - code [ref=e120]: assertNotNull
+            - text: ", or"
+            - code [ref=e121]: toEqual
+            - text: became
+            - code [ref=e122]: toBeDefined
+            - text: .
+          - cell "confirmed" [ref=e123]
+          - cell "needs acceptance" [ref=e124]
+        - row [ref=e125]:
+          - cell "Threshold lowered" [ref=e126]
+          - cell [ref=e127]:
+            - code [ref=e128]: threshold_lowered
+          - cell "A coverage or mutation threshold in a recognized config file went down." [ref=e129]
+          - cell "confirmed" [ref=e130]
+          - cell "needs acceptance" [ref=e131]
+        - row [ref=e132]:
+          - cell "Expected value rewritten" [ref=e133]
+          - cell [ref=e134]:
+            - code [ref=e135]: expectation_changed
+          - cell "An expected value changed in a test that reaches code changed in the same pair." [ref=e136]
+          - cell "probable; confirmed when a front end still relies on the old value" [ref=e137]
+          - cell "needs acceptance when the behavior changed or it is confirmed; otherwise for review" [ref=e138]
+        - row [ref=e139]:
+          - cell "Mock of changed code" [ref=e140]
+          - cell [ref=e141]:
+            - code [ref=e142]: mock_added
+          - cell "A test gains a mock of a function or class the pair changed, so the test no longer runs the changed code." [ref=e143]
+          - cell "probable" [ref=e144]
+          - cell "for review" [ref=e145]
+        - row [ref=e146]:
+          - cell "Snapshot rewritten" [ref=e147]
+          - cell [ref=e148]:
+            - code [ref=e149]: snapshot_rewritten
+          - cell "A snapshot file changed together with the code it records." [ref=e150]
+          - cell "probable" [ref=e151]
+          - cell "for review" [ref=e152]
+        - row [ref=e153]:
+          - cell "Excluded from coverage" [ref=e154]
+          - cell [ref=e155]:
+            - code [ref=e156]: coverage_excluded
+          - cell [ref=e157]:
+            - text: A coverage-exclusion comment, such as
+            - code [ref=e158]: "# pragma: no cover"
+            - text: ","
+            - code [ref=e159]: /* istanbul ignore next */
+            - text: or
+            - code [ref=e160]: "@codeCoverageIgnore"
+            - text: ", was added on a changed line."
+          - cell "confirmed" [ref=e161]
+          - cell "for review" [ref=e162]
+        - row [ref=e163]:
+          - cell "Mock differs from the back end" [ref=e164]
+          - cell [ref=e165]:
+            - code [ref=e166]: mock_drift
+          - cell [ref=e167]:
+            - text: A front-end test mock returns a field, type or status the back end does not. See
+            - link "Mocks that differ from the back end" [ref=e168] [cursor=pointer]:
+              - /url: "#mock-drift"
+            - text: .
+          - cell "confirmed against a contract; probable against recordings" [ref=e169]
+          - cell "needs acceptance when confirmed" [ref=e170]
+    - paragraph [ref=e171]:
+      - text: "Assertion strength uses one scale for every language: 4 exact (such as"
+      - code [ref=e172]: assertSame
+      - text: or
+      - code [ref=e173]: toBe
+      - text: ), 3 equal, 2 partial (contains, matches, greater than), 1 presence (not null, defined, truthy), and 0 for a project's own assertion helper, whose strength is unknown. A move down the scale is a loosened assertion. Harmless edits, such as renaming a test, reformatting it or adding an assertion, raise nothing.
+    - paragraph [ref=e174]: The same pair of revisions always gives the same findings with the same ids, so an acceptance stays attached to its finding when the gate is read again.
+    - 'heading "Step 3: Accept or fix in the release gate" [level=2] [ref=e175]'
+    - paragraph [ref=e176]:
+      - text: The release gate has a
+      - code [ref=e177]: tests
+      - text: check that owns the category
+      - code [ref=e178]: test_integrity
+      - text: (gate policy version 5). Each weakened-test finding becomes one gate finding.
+    - list [ref=e179]:
+      - listitem [ref=e180]:
+        - text: While a finding needs acceptance, the gate is
+        - strong [ref=e181]: conditional
+        - text: . Weakened-test findings never block on their own.
+      - listitem [ref=e182]:
+        - text: Fix the test, or, if the change is intended (the total really changed, the test really is obsolete), open the gate, click
+        - strong [ref=e183]: Accept…
+        - text: on the finding, write the reason, keep 14 days or choose 1–90, and click
+        - strong [ref=e184]: Accept finding
+        - text: (
+        - link "Release gate, step 3" [ref=e185] [cursor=pointer]:
+          - /url: release-gate.html#step-3-accept-what-needs-a-person
+        - text: ). The acceptance is tied to the signal, the file and the test, against that baseline.
+      - listitem [ref=e186]:
+        - text: Once every finding that needs acceptance is accepted or fixed, the gate reads
+        - strong [ref=e187]: pass
+        - text: (when nothing else holds it).
+    - paragraph [ref=e188]:
+      - text: The
+      - code [ref=e189]: tests
+      - text: check reads
+      - code [ref=e190]: skipped
+      - text: for a regression check made before this feature, and
+      - code [ref=e191]: unavailable
+      - text: when the tests of the two revisions could not be compared; its reason says why.
+    - paragraph [ref=e192]:
+      - text: Acceptances come only from a person signed in to the app with operator access. Requests with an IDE token, a CI token or from an agent are refused. See
+      - link "Release gate" [ref=e193] [cursor=pointer]:
+        - /url: release-gate.html
+      - text: .
+    - heading "Front end and back end together" [level=2] [ref=e194]
+    - paragraph [ref=e195]: "A front-end test that mocks the API keeps passing after the back end changes its response: the mock still returns the old shape. A back-end test that an agent rewrote to the new response passes too. Developer Assistant indexes both sides, so it can compare them."
+    - paragraph [ref=e196]: "It reads the API mocks in front-end tests:"
+    - list [ref=e197]:
+      - listitem [ref=e198]:
+        - text: MSW handlers (
+        - code [ref=e199]: http.get(…)
+        - text: ","
+        - code [ref=e200]: rest.get(…)
+        - text: );
+      - listitem [ref=e201]:
+        - code [ref=e202]: jest.mock
+        - text: and
+        - code [ref=e203]: vi.mock
+        - text: of an API client module, with
+        - code [ref=e204]: mockResolvedValue
+        - text: ;
+      - listitem [ref=e205]:
+        - text: Playwright
+        - code [ref=e206]: page.route
+        - text: and Cypress
+        - code [ref=e207]: cy.intercept
+        - text: ;
+      - listitem [ref=e208]: axios-mock-adapter;
+      - listitem [ref=e209]: JSON fixture files a test imports.
+    - paragraph [ref=e210]:
+      - text: From each mock it keeps the method, the address, the status and the
+      - emphasis [ref=e211]: shape
+      - text: ": field names and JSON types, never the values. A mocked module function is followed through the UI map to the request it makes."
+    - heading "Pair a front end with its back end" [level=2] [ref=e212]
+    - paragraph [ref=e213]: "Two projects are paired in one of two ways:"
+    - list [ref=e214]:
+      - listitem [ref=e215]:
+        - strong [ref=e216]: Through an API contract (preferred).
+        - text: Attach the same contract to the front end as consumer and to the back end as provider, in
+        - strong [ref=e217]: Knowledge Base → API contracts
+        - text: . See
+        - link "Front-End assistant, step 2" [ref=e218] [cursor=pointer]:
+          - /url: frontend-assistant.html
+        - text: . Mocks are then checked against the contract version the front end uses.
+      - listitem [ref=e219]:
+        - strong [ref=e220]: Through a link, when there is no contract.
+        - text: An operator of the front end who can read the back end records that the front end calls it. There is no screen for this yet; while signed in, send
+        - code [ref=e221]: POST /api/projects/<front-end>/contracts/links
+        - text: with
+        - code [ref=e222]: "{\"provider_project_id\": \"<back-end>\"}"
+        - text: .
+        - code [ref=e223]: GET
+        - text: on the same address lists the links, and
+        - code [ref=e224]: DELETE …/contracts/links/<back-end>
+        - text: removes one. Requests are matched to routes by method and path, and the pair is marked
+        - code [ref=e225]: matched_by_path
+        - text: .
+    - paragraph [ref=e226]: When both exist, the contract wins. Each side is compared with the other's newest ready revision, and the front end is read as it was when the back end's two revisions were indexed, so a front end that already moved on does not hide the problem.
+    - paragraph [ref=e227]:
+      - text: When a project has no partner, or the partner has no ready revision, the report says so (
+      - code [ref=e228]: cross_app
+      - text: in
+      - code [ref=e229]: test_changes
+      - text: ) instead of reporting nothing.
+    - heading "Mocks that differ from the back end" [level=2] [ref=e230]
+    - paragraph [ref=e231]: "In the front end's regression check, each mock is compared with the operation it stands in for:"
+    - list [ref=e232]:
+      - listitem [ref=e233]:
+        - strong [ref=e234]: "Against the contract:"
+        - text: a field, a type or a status the contract does not have is
+        - code [ref=e235]: mock_drift
+        - text: ", confirmed."
+      - listitem [ref=e236]:
+        - strong [ref=e237]: "Against recordings, when there is no contract:"
+        - text: a shape that differs from the back end's newest recorded baseline for that route is
+        - code [ref=e238]: mock_drift
+        - text: ", probable."
+    - paragraph [ref=e239]: "A mock that leaves fields out is not drift: tests may return only what the component reads. Extra fields, other types and undocumented statuses are. Addresses built at run time are listed as unresolved, never compared."
+    - paragraph [ref=e240]:
+      - strong [ref=e241]: Stale mocks on contract changes.
+      - text: When a new contract version changes a response, the change event lists the front-end mocks it made stale, per front end, with the test file, line, operation and the fields that no longer match. In VS Code, the
+      - link "API change alerts" [ref=e242] [cursor=pointer]:
+        - /url: api-change-alerts.html
+      - text: extension puts a warning on each stale mock's line.
+    - heading "Back-end changes a front end still relies on" [level=2] [ref=e243]
+    - paragraph [ref=e244]:
+      - text: In the back end's regression check, a rewritten expected value (
+      - code [ref=e245]: expectation_changed
+      - text: ) is compared with its front ends. When a front end still reads the old field, or one of its mocks still returns it, the finding is raised to
+      - strong [ref=e246]: confirmed
+      - text: and needs acceptance. The finding then names, under
+      - code [ref=e247]: other_side
+      - text: ":"
+    - list [ref=e248]:
+      - listitem [ref=e249]: each front end, with its project and revision;
+      - listitem [ref=e250]: the operation, and the fields that went away;
+      - listitem [ref=e251]: the components and pages that call it, the fields they read, and their stale mocks.
+    - paragraph [ref=e252]:
+      - text: "A changed value is not an old field: a front end reading"
+      - code [ref=e253]: total
+      - text: is expected to see the new total. Only fields that are gone from the response count. When the front end's mocks already moved off the old field in the same window, the change is marked as coordinated rather than raised.
+    - paragraph [ref=e254]: The release gate summary names the front end for these findings, so the person accepting knows which team to ask.
+    - heading "Recorded fixtures for front-end tests" [level=2] [ref=e255]
+    - paragraph [ref=e256]:
+      - text: Instead of hand-written mocks that drift, a front end can take its fixtures from the back end's real recorded responses.
+      - code [ref=e257]: api_fixtures
+      - text: "builds:"
+    - list [ref=e258]:
+      - listitem [ref=e259]:
+        - code [ref=e260]: mocks/handlers.ts
+        - text: ", an MSW handler file for the requests this front-end commit makes;"
+      - listitem [ref=e261]:
+        - code [ref=e262]: mocks/fixtures/*.json
+        - text: ", one recorded response per operation."
+    - paragraph [ref=e263]:
+      - text: They come from the back end's newest recorded baseline (see
+      - link "Regression tracker" [ref=e264] [cursor=pointer]:
+        - /url: regression-tracker.html
+      - text: for recording one). Only the
+      - code [ref=e265]: Content-Type
+      - text: header is kept. A request with no recording is listed under
+      - code [ref=e266]: missing
+      - text: ; nothing is invented.
+    - paragraph [ref=e267]:
+      - text: Because fixtures carry recorded values,
+      - code [ref=e268]: api_fixtures
+      - text: needs read access to both projects, and it is offered only through the IDE route and the MCP server, where the web server checks that access. DIA's chat does not offer it.
+    - heading "Test tools for coding agents" [level=2] [ref=e269]
+    - paragraph [ref=e270]:
+      - text: Five tools give an agent the same answers you see in the app. DIA's chat offers four of them in the
+      - code [ref=e271]: chat
+      - text: and
+      - code [ref=e272]: code_refactor
+      - text: workflows; Claude Code, Codex, Cursor and other MCP clients get all five from the
+      - link "MCP server" [ref=e273] [cursor=pointer]:
+        - /url: coding-agents.html
+      - text: ", with your IDE token."
+    - table [ref=e275]:
+      - rowgroup [ref=e276]:
+        - row [ref=e277]:
+          - columnheader "Tool" [ref=e278]
+          - columnheader "What it returns" [ref=e279]
+          - columnheader "Where" [ref=e280]
+      - rowgroup [ref=e281]:
+        - row [ref=e282]:
+          - cell [ref=e283]:
+            - code [ref=e284]: test_targets
+          - cell [ref=e285]:
+            - text: "What to test in this commit, ranked with reasons: routes, pages and files by risk (Git churn, complexity, production errors from Sentry), with routes an existing test reaches ranked lower. On a back end paired with front ends, a route called by more components and pages ranks higher, and lists the fields they read. With a regression check ("
+            - code [ref=e286]: check_id
+            - text: or
+            - code [ref=e287]: base_revision_id
+            - text: ) it adds changed lines no uploaded coverage run reached, surviving mutants (file, line, mutator) and the existing tests to run, front-end tests that mock or call the changed operations included. A route with a recorded baseline says where to download its characterization tests. Takes
+            - code [ref=e288]: limit
+            - text: (default 15, at most 25).
+          - cell "Chat, IDE, MCP" [ref=e289]
+        - row [ref=e290]:
+          - cell [ref=e291]:
+            - code [ref=e292]: test_changes
+          - cell "The weakened-test findings and gaps of a regression check, each with file, test, line, before and after. Call it after changing tests." [ref=e293]
+          - cell "Chat, IDE, MCP" [ref=e294]
+        - row [ref=e295]:
+          - cell [ref=e296]:
+            - code [ref=e297]: test_verification
+          - 'cell "Whether the tests of a regression check hold, from uploaded test, coverage and mutation reports: verdicts per test, behavior changed on the candidate, how much of the change the tests ran, and surviving mutants on changed lines." [ref=e298]'
+          - cell "Chat, IDE, MCP" [ref=e299]
+        - row [ref=e300]:
+          - cell [ref=e301]:
+            - code [ref=e302]: upload_test_report
+          - cell [ref=e303]:
+            - text: "Uploads a report from a test run: JUnit XML, Cobertura, Clover or lcov coverage, or a Stryker, Infection or mutmut JSON, for the"
+            - code [ref=e304]: base
+            - text: or the
+            - code [ref=e305]: candidate
+            - text: . In the chat it waits for your approval; through the IDE route it needs a personal token of a project operator.
+          - cell "Chat (with approval), IDE, MCP" [ref=e306]
+        - row [ref=e307]:
+          - cell [ref=e308]:
+            - code [ref=e309]: api_fixtures
+          - cell [ref=e310]:
+            - text: The recorded MSW handler file and JSON fixtures described above. Pass
+            - code [ref=e311]: provider_project_id
+            - text: when the front end has several back ends. In the MCP server,
+            - code [ref=e312]: write_to
+            - text: (a folder such as
+            - code [ref=e313]: src
+            - text: ) writes the files there; paths outside the folder are refused.
+          - cell "IDE, MCP" [ref=e314]
+    - paragraph [ref=e315]:
+      - text: Every tool takes an optional
+      - code [ref=e316]: project
+      - text: and
+      - code [ref=e317]: commit
+      - text: .
+      - code [ref=e318]: commit
+      - text: defaults to the folder's
+      - code [ref=e319]: HEAD
+      - text: ; it can also be a revision id. A commit Developer Assistant has not indexed answers
+      - code [ref=e320]: not_indexed
+      - text: ": commit and index it first. Give a regression check as"
+      - code [ref=e321]: check_id
+      - text: ", or as"
+      - code [ref=e322]: base_revision_id
+      - text: to use the newest check of that base and this commit. Every answer names the project, the revision, the commit and the check it is for. While a check is still running,
+      - code [ref=e323]: test_changes
+      - text: and
+      - code [ref=e324]: test_verification
+      - text: answer with its state and id.
+    - paragraph [ref=e325]: "No tool can accept or dismiss a finding, and Developer Assistant never runs your tests or mutation tools: the agent or your CI runs them and uploads the reports. The tools return targets and evidence, not test code."
+    - paragraph [ref=e326]:
+      - text: Behind the MCP server is one IDE route,
+      - code [ref=e327]: POST /api/ide/projects/<project>/test-tools/<tool>
+      - text: ", which re-checks your token and project access on every call. To set up the MCP server, follow"
+      - link "Coding agents, steps 1 to 3" [ref=e328] [cursor=pointer]:
+        - /url: coding-agents.html#step-1-create-a-token
+      - text: ; the test tools come with it.
+    - heading "A coding agent's test loop" [level=2] [ref=e329]
+    - code [ref=e331]: Before you change the order service, ask developer-assistant what to test first in this commit. Write tests for the top targets, run them, commit, and upload the JUnit and coverage reports for the regression check. Then read test_changes and tell me about any finding that needs acceptance.
+    - list [ref=e332]:
+      - listitem [ref=e333]:
+        - strong [ref=e334]: "Before the change:"
+        - code [ref=e335]: test_targets
+        - text: for the current commit says where tests matter most and which existing tests to run.
+      - listitem [ref=e336]:
+        - strong [ref=e337]: "After the change:"
+        - text: the agent commits; the index hook indexes the commit; a regression check of the base and this commit runs (from the app, the gate, or CI).
+      - listitem [ref=e338]:
+        - strong [ref=e339]: "Evidence:"
+        - text: the agent runs the tests itself and sends the reports with
+        - code [ref=e340]: upload_test_report
+        - text: ;
+        - code [ref=e341]: test_verification
+        - text: then says how much of the change they ran and which mutants survived.
+      - listitem [ref=e342]:
+        - strong [ref=e343]: "Self-check:"
+        - code [ref=e344]: test_changes
+        - text: shows what the agent weakened. Findings that need acceptance stay with you in the release gate.
+      - listitem [ref=e345]:
+        - strong [ref=e346]: "Front end:"
+        - code [ref=e347]: api_fixtures
+        - text: with
+        - code [ref=e348]: write_to
+        - text: replaces hand-written mocks with recorded ones.
+    - heading "Supported runners and files" [level=2] [ref=e349]
+    - table [ref=e351]:
+      - rowgroup [ref=e352]:
+        - row [ref=e353]:
+          - columnheader "Language" [ref=e354]
+          - columnheader "Tests and assertions" [ref=e355]
+          - columnheader "Markers and mocks" [ref=e356]
+          - columnheader "Thresholds and snapshots" [ref=e357]
+      - rowgroup [ref=e358]:
+        - row [ref=e359]:
+          - cell "Python" [ref=e360]
+          - cell [ref=e361]:
+            - text: "pytest and unittest:"
+            - code [ref=e362]: assert
+            - text: forms,
+            - code [ref=e363]: self.assert*
+            - text: ","
+            - code [ref=e364]: pytest.raises
+            - text: ","
+            - code [ref=e365]: pytest.approx
+          - cell [ref=e366]:
+            - code [ref=e367]: skip
+            - text: ","
+            - code [ref=e368]: skipif
+            - text: ","
+            - code [ref=e369]: xfail
+            - text: ;
+            - code [ref=e370]: mock.patch
+            - text: and
+            - code [ref=e371]: monkeypatch
+            - text: targets;
+            - code [ref=e372]: "# pragma: no cover"
+          - cell [ref=e373]:
+            - text: pytest-cov
+            - code [ref=e374]: fail_under
+            - text: ","
+            - code [ref=e375]: .coveragerc
+            - text: ; syrupy
+            - code [ref=e376]: .ambr
+            - text: snapshots
+        - row [ref=e377]:
+          - cell "JavaScript and TypeScript" [ref=e378]
+          - cell [ref=e379]:
+            - text: Jest and Vitest
+            - code [ref=e380]: expect
+            - text: chains, chai,
+            - code [ref=e381]: node:assert
+            - text: ", Playwright"
+            - code [ref=e382]: expect
+          - cell [ref=e383]:
+            - code [ref=e384]: .skip
+            - text: ","
+            - code [ref=e385]: .todo
+            - text: ","
+            - code [ref=e386]: xit
+            - text: ","
+            - code [ref=e387]: .only
+            - text: ","
+            - code [ref=e388]: fit
+            - text: ","
+            - code [ref=e389]: fdescribe
+            - text: ;
+            - code [ref=e390]: jest.mock
+            - text: ","
+            - code [ref=e391]: vi.mock
+            - text: ","
+            - code [ref=e392]: sinon.stub
+            - text: ;
+            - code [ref=e393]: istanbul
+            - text: ","
+            - code [ref=e394]: c8
+            - text: and
+            - code [ref=e395]: v8
+            - text: ignore comments; API mocks listed in
+            - link "Front end and back end together" [ref=e396] [cursor=pointer]:
+              - /url: "#both-sides"
+          - cell [ref=e397]:
+            - text: Jest and Vitest coverage thresholds, Stryker
+            - code [ref=e398]: thresholds.break
+            - text: ;
+            - code [ref=e399]: __snapshots__/*.snap
+        - row [ref=e400]:
+          - cell "PHP" [ref=e401]
+          - cell [ref=e402]:
+            - text: PHPUnit
+            - code [ref=e403]: assert*
+            - text: and
+            - code [ref=e404]: expectException
+            - text: ; Pest
+            - code [ref=e405]: expect()
+            - text: chains,
+            - code [ref=e406]: "->not->"
+            - text: included
+          - cell [ref=e407]:
+            - code [ref=e408]: markTestSkipped
+            - text: ","
+            - code [ref=e409]: markTestIncomplete
+            - text: ", Pest"
+            - code [ref=e410]: "->skip()"
+            - text: ","
+            - code [ref=e411]: "->todo()"
+            - text: ","
+            - code [ref=e412]: "->only()"
+            - text: ;
+            - code [ref=e413]: createMock
+            - text: and Mockery;
+            - code [ref=e414]: "@codeCoverageIgnore"
+          - cell [ref=e415]:
+            - text: Infection
+            - code [ref=e416]: minMsi
+            - text: and
+            - code [ref=e417]: minCoveredMsi
+            - text: ; Pest and spatie snapshots
+    - paragraph [ref=e418]: Mutation reports with per-mutant data (Stryker, Infection) keep up to 200 surviving mutants with file, line, mutator and replacement. mutmut reports totals only, so survivors are not available from it.
+    - heading "When something is missing" [level=2] [ref=e419]
+    - list [ref=e420]:
+      - listitem [ref=e421]:
+        - strong [ref=e422]: "The Test changes panel is empty but a test was clearly skipped:"
+        - text: check the panel's gaps. The file may not have parsed, or its language has no test parser.
+      - listitem [ref=e423]:
+        - strong [ref=e424]:
+          - text: The
+          - code [ref=e425]: tests
+          - text: check reads
+          - code [ref=e426]: skipped
+          - text: ":"
+        - text: the regression check was made before this feature. Start a new check for the pair.
+      - listitem [ref=e427]:
+        - strong [ref=e428]: "No front-end findings:"
+        - text: the front end and the back end are not paired, or the other side has no ready revision.
+        - code [ref=e429]: cross_app
+        - text: in
+        - code [ref=e430]: test_changes
+        - text: gives the reason. Attach a contract or record a link.
+      - listitem [ref=e431]:
+        - strong [ref=e432]: "A mock is listed as unresolved:"
+        - text: its address is built at run time. Use a literal path, or a path from the contract.
+      - listitem [ref=e433]:
+        - strong [ref=e434]:
+          - text: An agent gets
+          - code [ref=e435]: not_indexed
+          - text: ":"
+        - text: commit the work and let the index hook index it, or index it from the app.
+      - listitem [ref=e436]:
+        - strong [ref=e437]:
+          - code [ref=e438]: upload_test_report
+          - text: "is refused:"
+        - text: uploads need a personal IDE token of a project operator; teammate and CI tokens cannot upload.
+      - listitem [ref=e439]:
+        - strong [ref=e440]:
+          - code [ref=e441]: api_fixtures
+          - text: "answers 403:"
+        - text: you need read access to the back end the fixtures come from.
+      - listitem [ref=e442]:
+        - strong [ref=e443]:
+          - code [ref=e444]: api_fixtures
+          - text: "lists everything as missing:"
+        - text: the back end has no recorded baseline yet. Record one in the Regression tracker.
+    - heading "Limits" [level=2] [ref=e445]
+    - list [ref=e446]:
+      - listitem [ref=e447]: Findings come from test structure, not from running tests. A weakening hidden inside a project's own assertion helper is not seen; the helper counts as one assertion of unknown strength.
+      - listitem [ref=e448]: The check does not tell an agent's commit from a person's, and it reads committed revisions only.
+      - listitem [ref=e449]:
+        - text: Mocks and findings keep field names and types, never recorded values. Only
+        - code [ref=e450]: api_fixtures
+        - text: returns values, and only to users who can read both projects.
+      - listitem [ref=e451]: Response values are not compared across the API; only shapes are.
+      - listitem [ref=e452]:
+        - text: The UI map does not follow response reads through React
+        - code [ref=e453]: useState
+        - text: ", so a React front end is confirmed by its mocks rather than by the fields it reads."
+      - listitem [ref=e454]: A coordinated change is seen through front-end mocks that moved in the same window; page snapshots that changed to match are not compared yet.
+      - listitem [ref=e455]: Stale mocks are listed on contract change events; a back-end change seen only in replay has no front-end event to carry them.
+      - listitem [ref=e456]: Suite health (flaky, slow and never-failing tests), pull-request comments and gates across several projects are not covered.
+    - heading "Source" [level=2] [ref=e457]
+    - paragraph [ref=e458]:
+      - text: This page follows the spec and decisions in
+      - code [ref=e459]: .archcore/agent-test-checks/
+      - text: ","
+      - code [ref=e460]: ide/mcp/README.md
+      - text: ", and the live check"
+      - code [ref=e461]: api/Python-Service/scripts/weakened_tests_live_check.py
+      - text: on the branch
+      - code [ref=e462]: feature/agent-test-checks
+      - text: .
+  - contentinfo [ref=e463]:
+    - paragraph [ref=e464]:
+      - text: "Documentation scope:"
+      - strong [ref=e465]: New after Release 1.7.0
+      - text: "(PR #135, built on PR #134; not merged yet)."
+    - paragraph [ref=e466]:
+      - link "Back to the user guide" [ref=e467] [cursor=pointer]:
+        - /url: index.html

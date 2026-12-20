@@ -1,0 +1,640 @@
+- generic [active] [ref=f2e1]:
+  - banner [ref=f2e2]:
+    - paragraph [ref=f2e3]: User guide
+    - heading "Release gate" [level=1] [ref=f2e4]
+    - paragraph [ref=f2e5]: "One answer your CI job can enforce: may this commit replace what runs in an environment? Set it up with one CI step and one secret; you open the app only to accept a finding."
+    - group [ref=f2e6]:
+      - generic "Topics" [ref=f2e7] [cursor=pointer]
+    - group [ref=f2e8]:
+      - generic "On this page" [ref=f2e9] [cursor=pointer]
+  - main [ref=f2e10]:
+    - generic [ref=f2e11]:
+      - strong [ref=f2e12]: New after Release 1.0.
+      - text: The release gate is on the
+      - code [ref=f2e13]: release.1.0
+      - text: branch (
+      - 'link "pull request #22" [ref=f2e14] [cursor=pointer]':
+        - /url: https://github.com/aminmh/developer-intelligence-assistant/pull/22
+      - text: ). The one-line CI step, project CI tokens, automatic baselines and carried acceptances arrive with
+      - 'link "pull request #24" [ref=f2e15] [cursor=pointer]':
+        - /url: https://github.com/aminmh/developer-intelligence-assistant/pull/24
+      - text: ; until it merges, use the branch
+      - code [ref=f2e16]: feature/release-readiness-gate
+      - text: .
+    - heading "How it works" [level=2] [ref=f2e17]
+    - paragraph [ref=f2e18]:
+      - text: "The gate compares two commits of one project: the"
+      - strong [ref=f2e19]: baseline
+      - text: ", which runs in the environment now, and the"
+      - strong [ref=f2e20]: candidate
+      - text: ", which would replace it. It reads the"
+      - link "regression check" [ref=f2e21] [cursor=pointer]:
+        - /url: regression-tracker.html
+      - text: "between them and answers with one of four outcomes:"
+    - table [ref=f2e23]:
+      - rowgroup [ref=f2e24]:
+        - row [ref=f2e25]:
+          - columnheader "Outcome" [ref=f2e26]
+          - columnheader "Meaning" [ref=f2e27]
+          - columnheader "What CI should do" [ref=f2e28]
+      - rowgroup [ref=f2e29]:
+        - row [ref=f2e30]:
+          - cell [ref=f2e31]:
+            - code [ref=f2e32]: pass
+          - cell "Nothing blocks, and every finding that needs acceptance is accepted." [ref=f2e33]
+          - cell "Deploy." [ref=f2e34]
+        - row [ref=f2e35]:
+          - cell [ref=f2e36]:
+            - code [ref=f2e37]: conditional
+          - cell "Nothing blocks, but some findings wait for an operator to accept them." [ref=f2e38]
+          - cell "Stop and ask an operator, or deploy if your team allows it." [ref=f2e39]
+        - row [ref=f2e40]:
+          - cell [ref=f2e41]:
+            - code [ref=f2e42]: block
+          - cell "A confirmed finding blocks the release." [ref=f2e43]
+          - cell "Stop. Fix the code; a block cannot be accepted." [ref=f2e44]
+        - row [ref=f2e45]:
+          - cell [ref=f2e46]:
+            - code [ref=f2e47]: incomplete
+          - cell "The gate could not decide; the reason says what is missing." [ref=f2e48]
+          - cell "Stop, or wait and read again. It is never a pass." [ref=f2e49]
+    - paragraph [ref=f2e50]: "Only evidence that is deterministic can block a release:"
+    - list [ref=f2e51]:
+      - listitem [ref=f2e52]:
+        - text: a
+        - strong [ref=f2e53]: breaking change
+        - text: to an API contract the project provides;
+      - listitem [ref=f2e54]:
+        - text: a
+        - strong [ref=f2e55]: new Semgrep finding
+        - text: of severity ERROR, HIGH or CRITICAL that the candidate introduces;
+      - listitem [ref=f2e56]:
+        - text: a new dependency that breaks one of the project's
+        - strong [ref=f2e57]: boundary rules
+        - text: .
+    - paragraph [ref=f2e58]:
+      - text: A replayed route whose responses differ, and a risky contract change, need an operator's acceptance. Model judgments, Sentry history and uncovered code are
+      - strong [ref=f2e59]: advisory
+      - text: ": they appear in the answer but never change the outcome."
+    - paragraph [ref=f2e60]: The app assesses; your CI enforces. Developer Assistant never builds, runs or deploys your project.
+    - heading "What you need" [level=2] [ref=f2e61]
+    - list [ref=f2e62]:
+      - listitem [ref=f2e63]:
+        - text: The project indexed in Developer Assistant, with both commits synced from Git or uploaded with their commit SHA. See
+        - link "Index and Chat" [ref=f2e64] [cursor=pointer]:
+          - /url: workflows.html
+        - text: .
+      - listitem [ref=f2e65]:
+        - text: A
+        - strong [ref=f2e66]: project CI token
+        - text: . A project administrator creates it once under
+        - strong [ref=f2e67]: Settings → IDE tokens → Tokens for CI
+        - text: . It reads the project's gate, may start a missing regression check while its creator may operate the project, and records the commit a deploy put in an environment. It never accepts findings, every administrator of the project can revoke it, and it stops working if its creator loses access to the project.
+      - listitem [ref=f2e68]:
+        - text: "For a CI runner outside your network: the IDE gateway and a tunnel, set up as in"
+        - link "API change alerts, part 2" [ref=f2e69] [cursor=pointer]:
+          - /url: api-change-alerts.html#part-2-make-it-reachable-from-outside-your-network
+        - text: . Only
+        - code [ref=f2e70]: /api/ide
+        - text: is exposed.
+      - listitem [ref=f2e71]:
+        - code [ref=f2e72]: bash
+        - text: ","
+        - code [ref=f2e73]: curl
+        - text: and
+        - code [ref=f2e74]: jq
+        - text: on the CI runner. The GitLab template installs them; GitHub's hosted runners have them.
+    - 'heading "Step 1: Tell it what runs where" [level=2] [ref=f2e75]'
+    - paragraph [ref=f2e76]: "The gate picks the baseline in this order:"
+    - list [ref=f2e77]:
+      - listitem [ref=f2e78]:
+        - text: the commit named in the request (
+        - code [ref=f2e79]: baseline=
+        - text: );
+      - listitem [ref=f2e80]: the commit an operator recorded for the environment;
+      - listitem [ref=f2e81]:
+        - text: the one commit the
+        - link "runtime monitor" [ref=f2e82] [cursor=pointer]:
+          - /url: runtime.html
+        - text: reports running in the environment.
+    - paragraph [ref=f2e83]:
+      - text: If several commits run there and none is named or recorded, the answer is
+      - code [ref=f2e84]: incomplete
+      - text: with reason
+      - code [ref=f2e85]: baseline_ambiguous
+      - text: "; the gate never guesses. To record the deployed commit:"
+    - list [ref=f2e86]:
+      - listitem [ref=f2e87]:
+        - text: Open
+        - strong [ref=f2e88]: Code Quality → Release gate
+        - text: and select the project (until
+        - 'link "pull request #49" [ref=f2e89] [cursor=pointer]':
+          - /url: https://github.com/aminmh/developer-intelligence-assistant/pull/49
+        - text: merges, the gate sits under
+        - strong [ref=f2e90]: Code Quality → Regression
+        - text: ", below the regression check)."
+      - listitem [ref=f2e91]:
+        - text: Open
+        - strong [ref=f2e92]: Record the commit running in …
+        - text: .
+      - listitem [ref=f2e93]:
+        - text: Enter the environment name above it (for example
+        - code [ref=f2e94]: production
+        - text: ), paste the full deployed commit SHA, and click
+        - strong [ref=f2e95]: Record baseline
+        - text: .
+    - paragraph [ref=f2e96]:
+      - text: "A recorded commit stays the baseline for that environment until a newer one is recorded. The easiest way to keep it current is to let your deploy job record it: see"
+      - link "Record each deploy" [ref=f2e97] [cursor=pointer]:
+        - /url: "#record-deploys"
+      - text: in step 4. Then nobody records baselines by hand.
+    - paragraph [ref=f2e98]: Once an environment has a recorded baseline, every newly indexed commit of the project starts a regression check against it, so the answer is usually ready before CI asks.
+    - 'heading "Step 2: Read the gate in the app" [level=2] [ref=f2e99]'
+    - list [ref=f2e100]:
+      - listitem [ref=f2e101]:
+        - text: In
+        - strong [ref=f2e102]: Code Quality → Release gate
+        - text: ", select the candidate revision. Its commit fills"
+        - strong [ref=f2e103]: Candidate commit
+        - text: .
+      - listitem [ref=f2e104]:
+        - text: Check the
+        - strong [ref=f2e105]: Environment
+        - text: ", and leave"
+        - strong [ref=f2e106]: Baseline commit
+        - text: empty unless you want to override the recorded or running one.
+      - listitem [ref=f2e107]:
+        - text: Click
+        - strong [ref=f2e108]: Read gate
+        - text: . If no regression check compares the two commits yet, an operator's read starts one, and the panel refreshes until it finishes.
+    - paragraph [ref=f2e109]:
+      - text: The answer shows the outcome and its reason, the baseline and where it came from, every check with its status, and the findings grouped as
+      - strong [ref=f2e110]: Blocks this release
+      - text: ","
+      - strong [ref=f2e111]: Needs acceptance
+      - text: ","
+      - strong [ref=f2e112]: Accepted
+      - text: and
+      - strong [ref=f2e113]: Advisory
+      - text: . Open
+      - strong [ref=f2e114]: Evidence
+      - text: on a finding to see the contract item, Semgrep rule or replayed difference behind it.
+    - 'heading "Step 3: Accept what needs a person" [level=2] [ref=f2e115]'
+    - list [ref=f2e116]:
+      - listitem [ref=f2e117]:
+        - text: On a finding under
+        - strong [ref=f2e118]: Needs acceptance
+        - text: ", click"
+        - strong [ref=f2e119]: Accept…
+        - text: .
+      - listitem [ref=f2e120]: Write why the change is acceptable, for example “The total is rounded on purpose; the mobile app was updated in 4.2.”
+      - listitem [ref=f2e121]:
+        - text: Keep 14 days, or choose 1–90, and click
+        - strong [ref=f2e122]: Accept finding
+        - text: .
+    - paragraph [ref=f2e123]: "An acceptance records who accepted it, the reason and when it expires. It also carries forward: a later candidate that shows the same evidence against the same baseline stays accepted until the acceptance expires, so you are not asked again on every commit. A new baseline (after a deploy) needs new acceptances. Only operators and administrators can accept, and only in the browser. A request made with any token is refused, so a pipeline or a coding agent can never approve its own release."
+    - heading "Without a CI file" [level=2] [ref=f2e124]
+    - generic [ref=f2e125]:
+      - strong [ref=f2e126]: New after Release 1.1.1.
+      - text: This arrives with
+      - 'link "pull request #49" [ref=f2e127] [cursor=pointer]':
+        - /url: https://github.com/aminmh/developer-intelligence-assistant/pull/49
+      - text: into
+      - code [ref=f2e128]: release.1.1.2
+      - text: ; until it merges, use the branch
+      - code [ref=f2e129]: feature/release-gate-automation
+      - text: .
+    - paragraph [ref=f2e130]:
+      - text: When the project has a Git source, Developer Assistant runs the gate on every indexed commit and posts the outcome as a commit status called
+      - code [ref=f2e131]: release-gate/<environment>
+      - text: . Make that status required and you need no CI step.
+    - list [ref=f2e132]:
+      - listitem [ref=f2e133]:
+        - strong [ref=f2e134]: Give the Git source token status access.
+        - text: The token you saved for the Git source also posts the statuses. On GitHub, a fine-grained token needs
+        - emphasis [ref=f2e135]: "Commit statuses: Read and write"
+        - text: ; a classic token needs
+        - code [ref=f2e136]: repo:status
+        - text: . On GitLab, the token needs the
+        - code [ref=f2e137]: api
+        - text: scope. If the token lacks access, the statuses wait in a queue marked
+        - code [ref=f2e138]: token_lacks_access
+        - text: ", and nothing else breaks."
+      - listitem [ref=f2e139]:
+        - strong [ref=f2e140]: Let baselines follow your deploys.
+        - text: If the runtime monitor sees exactly one commit running in an environment, that commit becomes the environment's recorded baseline. For deploys the monitor can't see, add deployment events to the webhook you already have. On GitHub, tick
+        - emphasis [ref=f2e141]: Deployment statuses
+        - text: "on"
+        - code [ref=f2e142]: /api/code-quality/github/webhook
+        - text: . On GitLab, tick
+        - emphasis [ref=f2e143]: Deployment events
+        - text: "on"
+        - code [ref=f2e144]: /api/git/gitlab/webhook
+        - text: .
+      - listitem [ref=f2e145]:
+        - strong [ref=f2e146]: Require the status.
+        - text: In branch protection, require
+        - code [ref=f2e147]: release-gate/production
+        - text: (or your environment's name).
+      - listitem [ref=f2e148]:
+        - strong [ref=f2e149]: Accept from the link.
+        - text: The status links to the gate for that commit and environment. A finding that needs acceptance opens with its accept form ready. Accepting still happens in your browser session, never through a token.
+    - paragraph [ref=f2e150]:
+      - text: Statuses are
+      - code [ref=f2e151]: success
+      - text: for pass,
+      - code [ref=f2e152]: pending
+      - text: while the gate is incomplete or waiting for acceptance, and
+      - code [ref=f2e153]: failure
+      - text: for block. Once a pass or block is posted, it isn't posted again.
+    - 'heading "Step 4: Add the gate to CI in one step" [level=2] [ref=f2e154]'
+    - paragraph [ref=f2e155]:
+      - text: "Store two settings in your CI: the Developer Assistant address as"
+      - code [ref=f2e156]: DIA_URL
+      - text: ", and the project CI token as the secret"
+      - code [ref=f2e157]: DIA_TOKEN
+      - text: . The step works out the rest from the CI run.
+    - paragraph [ref=f2e158]:
+      - strong [ref=f2e159]: GitHub Actions
+      - text: ", as a job your deploy job"
+      - code [ref=f2e160]: needs
+      - text: ":"
+    - code [ref=f2e162]: "release-gate: runs-on: ubuntu-latest permissions: { contents: read, statuses: write } steps: - uses: actions/checkout@v4 - uses: aminmh/developer-intelligence-assistant/ide/ci/release-gate@release.1.0 with: url: ${{ vars.DIA_URL }} token: ${{ secrets.DIA_TOKEN }} environment: production"
+    - paragraph [ref=f2e163]:
+      - strong [ref=f2e164]: GitLab CI
+      - text: ":"
+    - code [ref=f2e166]: "include: - remote: https://raw.githubusercontent.com/aminmh/developer-intelligence-assistant/release.1.0/ide/ci/release-gate/gitlab-ci.yml release-gate: extends: .dia-release-gate stage: test"
+    - paragraph [ref=f2e167]:
+      - strong [ref=f2e168]: Any other CI
+      - text: ": fetch"
+      - code [ref=f2e169]: ide/ci/release-gate/release-gate.sh
+      - text: from the repository and run it with
+      - code [ref=f2e170]: DIA_URL
+      - text: and
+      - code [ref=f2e171]: DIA_TOKEN
+      - text: set.
+    - heading "What the step works out for you" [level=3] [ref=f2e172]
+    - table [ref=f2e174]:
+      - rowgroup [ref=f2e175]:
+        - row [ref=f2e176]:
+          - columnheader "Setting" [ref=f2e177]
+          - columnheader "Taken from, in order" [ref=f2e178]
+      - rowgroup [ref=f2e179]:
+        - row [ref=f2e180]:
+          - cell "Project" [ref=f2e181]
+          - cell [ref=f2e182]:
+            - text: The
+            - code [ref=f2e183]: project
+            - text: input (
+            - code [ref=f2e184]: DIA_PROJECT
+            - text: ); else the repository URL, matched against the project's Git sources.
+        - row [ref=f2e185]:
+          - cell "Commit" [ref=f2e186]
+          - cell [ref=f2e187]:
+            - code [ref=f2e188]: GITHUB_SHA
+            - text: ","
+            - code [ref=f2e189]: CI_COMMIT_SHA
+            - text: ", or"
+            - code [ref=f2e190]: git rev-parse HEAD
+            - text: .
+        - row [ref=f2e191]:
+          - cell "Environment" [ref=f2e192]
+          - cell [ref=f2e193]:
+            - text: The
+            - code [ref=f2e194]: environment
+            - text: input (
+            - code [ref=f2e195]: DEPLOY_ENV
+            - text: ), GitLab's
+            - code [ref=f2e196]: CI_ENVIRONMENT_NAME
+            - text: ", else"
+            - code [ref=f2e197]: production
+            - text: .
+    - paragraph [ref=f2e198]: "The step waits while a regression check runs (up to 30 minutes), prints what blocks or needs acceptance, and fails the job unless the gate passes:"
+    - table [ref=f2e200]:
+      - rowgroup [ref=f2e201]:
+        - row [ref=f2e202]:
+          - columnheader "Exit code" [ref=f2e203]
+          - columnheader "Meaning" [ref=f2e204]
+      - rowgroup [ref=f2e205]:
+        - row [ref=f2e206]:
+          - cell [ref=f2e207]:
+            - code [ref=f2e208]: "0"
+          - cell [ref=f2e209]:
+            - code [ref=f2e210]: pass
+            - text: ", or"
+            - code [ref=f2e211]: conditional
+            - text: with
+            - code [ref=f2e212]: "allow-conditional: true"
+            - text: .
+        - row [ref=f2e213]:
+          - cell [ref=f2e214]:
+            - code [ref=f2e215]: "1"
+          - cell [ref=f2e216]:
+            - code [ref=f2e217]: block
+            - text: or
+            - code [ref=f2e218]: incomplete
+            - text: .
+        - row [ref=f2e219]:
+          - cell [ref=f2e220]:
+            - code [ref=f2e221]: "2"
+          - cell [ref=f2e222]:
+            - code [ref=f2e223]: conditional
+            - text: ": findings wait for an operator."
+        - row [ref=f2e224]:
+          - cell [ref=f2e225]:
+            - code [ref=f2e226]: "3"
+          - cell [ref=f2e227]:
+            - text: The repository matches no project, or several. Set
+            - code [ref=f2e228]: project
+            - text: .
+        - row [ref=f2e229]:
+          - cell [ref=f2e230]:
+            - code [ref=f2e231]: "4"
+          - cell "A setting is missing or invalid." [ref=f2e232]
+    - heading "Upload front-end tool reports" [level=3] [ref=f2e233]
+    - paragraph [ref=f2e234]:
+      - emphasis [ref=f2e235]:
+        - text: New after Release 1.3.3 (
+        - 'link "PR #87" [ref=f2e236] [cursor=pointer]':
+          - /url: https://github.com/aminmh/developer-intelligence-assistant/pull/87
+        - text: ", not merged yet)."
+      - text: The same step uploads ESLint,
+      - code [ref=f2e237]: tsc
+      - text: ", axe,"
+      - code [ref=f2e238]: npm audit
+      - text: ","
+      - code [ref=f2e239]: npm outdated
+      - text: ", bundle-stats and coverage reports your pipeline wrote, before it reads the gate. Name each file with its input, such as"
+      - code [ref=f2e240]: "npm-audit-report: npm-audit.json"
+      - text: . With
+      - code [ref=f2e241]: "mode: upload-reports"
+      - text: "it only uploads. Bundle growth and new vulnerable packages in the gate need the report for both the running commit and the candidate. The inputs and what each report shows:"
+      - link "Front-End assistant, Step 6" [ref=f2e242] [cursor=pointer]:
+        - /url: frontend-assistant.html#after-1-3-3
+      - text: .
+    - heading "See the result on the commit" [level=3] [ref=f2e243]
+    - paragraph [ref=f2e244]:
+      - text: The outcome is posted as a commit status named
+      - code [ref=f2e245]: release-gate/<environment>
+      - text: ", linking to the release gate panel. On GitHub the job's own token posts it (hence"
+      - code [ref=f2e246]: "statuses: write"
+      - text: ); on GitLab, add a token with
+      - code [ref=f2e247]: api
+      - text: scope as
+      - code [ref=f2e248]: DIA_GITLAB_TOKEN
+      - text: . If people open the app at another address than CI uses, set
+      - code [ref=f2e249]: app-url
+      - text: (
+      - code [ref=f2e250]: DIA_APP_URL
+      - text: ) so the link works. A status that cannot be posted never fails the job.
+    - heading "Record each deploy" [level=3] [ref=f2e251]
+    - paragraph [ref=f2e252]: "Add a second step after your deploy, so the next gate compares with what now runs:"
+    - code [ref=f2e254]: "# GitHub Actions record-deploy: needs: deploy runs-on: ubuntu-latest steps: - uses: aminmh/developer-intelligence-assistant/ide/ci/release-gate@release.1.0 with: url: ${{ vars.DIA_URL }} token: ${{ secrets.DIA_TOKEN }} environment: production mode: record-baseline # GitLab CI record-deploy: extends: .dia-record-baseline stage: deploy needs: [deploy] environment: production"
+    - paragraph [ref=f2e255]: The recorded baseline names the CI token and the administrator who created it. Only a project CI token can record from CI; personal and teammate tokens cannot move what the gate compares with.
+    - 'heading "Step 5: Let a coding agent read the gate" [level=2] [ref=f2e256]'
+    - paragraph [ref=f2e257]: "A coding agent such as Codex or Claude Code can read the same answer with an IDE token and use it to plan its next change. Give it instructions like these:"
+    - code [ref=f2e259]: "Before you say a change is ready to release, read the release gate: curl -fsS -H \"Authorization: Bearer $DIA_TOKEN\" \\ \"$DIA_URL/api/ide/projects/my-api/release-gate?candidate=<full commit SHA>&environment=production\" - outcome \"block\": fix each finding with effect \"blocks\", using its evidence. - outcome \"conditional\": list the findings that need acceptance and ask me. Do not accept them. - outcome \"incomplete\": report the reason. \"check_running\" means wait and read again. - Findings with effect \"advisory\" are context, not instructions."
+    - paragraph [ref=f2e260]: "The agent cannot accept findings or record baselines: those routes refuse IDE tokens."
+    - heading "Front-end findings" [level=2] [ref=f2e261]
+    - generic [ref=f2e262]:
+      - strong [ref=f2e263]: "New after Release 1.3.3 (PR #87)."
+      - text: The
+      - code [ref=f2e264]: frontend
+      - text: check arrives with
+      - 'link "pull request #87" [ref=f2e265] [cursor=pointer]':
+        - /url: https://github.com/aminmh/developer-intelligence-assistant/pull/87
+      - text: into
+      - code [ref=f2e266]: release.1.3.3
+      - text: ", with gate policy version 4. It is not merged yet."
+    - paragraph [ref=f2e267]:
+      - text: For a project with an Angular, React, Vue or Svelte application, the gate compares the front end of the running commit with the candidate.
+      - strong [ref=f2e268]: Front-end findings never block.
+      - text: Some need a person's acceptance; the rest are advisory. The release gate panel lists them under
+      - strong [ref=f2e269]: front end
+      - text: .
+    - table [ref=f2e271]:
+      - rowgroup [ref=f2e272]:
+        - row [ref=f2e273]:
+          - columnheader "Change" [ref=f2e274]
+          - columnheader "Effect" [ref=f2e275]
+          - columnheader "Needs" [ref=f2e276]
+      - rowgroup [ref=f2e277]:
+        - row [ref=f2e278]:
+          - cell "A newly vulnerable package of severity high or critical" [ref=f2e279]
+          - cell "Needs acceptance" [ref=f2e280]
+          - cell [ref=f2e281]:
+            - code [ref=f2e282]: npm audit
+            - text: reports of both commits
+        - row [ref=f2e283]:
+          - cell "A newly vulnerable package of lower severity" [ref=f2e284]
+          - cell "Advisory" [ref=f2e285]
+          - cell [ref=f2e286]:
+            - code [ref=f2e287]: npm audit
+            - text: reports of both commits
+        - row [ref=f2e288]:
+          - cell "The bundle grows by 10% or 100 kB or more" [ref=f2e289]
+          - cell "Needs acceptance" [ref=f2e290]
+          - cell "Bundle-stats reports of both commits" [ref=f2e291]
+        - row [ref=f2e292]:
+          - cell "The bundle grows by less" [ref=f2e293]
+          - cell "Advisory" [ref=f2e294]
+          - cell "Bundle-stats reports of both commits" [ref=f2e295]
+        - row [ref=f2e296]:
+          - 'cell "The code reads a new environment variable: set it before releasing" [ref=f2e297]'
+          - cell "Needs acceptance" [ref=f2e298]
+          - cell "Source only" [ref=f2e299]
+        - row [ref=f2e300]:
+          - cell "The code no longer reads an environment variable" [ref=f2e301]
+          - cell "Advisory" [ref=f2e302]
+          - cell "Source only" [ref=f2e303]
+        - row [ref=f2e304]:
+          - cell "A route is removed" [ref=f2e305]
+          - cell "Needs acceptance" [ref=f2e306]
+          - cell "Source only" [ref=f2e307]
+        - row [ref=f2e308]:
+          - cell "A route is added" [ref=f2e309]
+          - cell "Advisory" [ref=f2e310]
+          - cell "Source only" [ref=f2e311]
+        - row [ref=f2e312]:
+          - cell "A route's guards change" [ref=f2e313]
+          - cell "Needs acceptance" [ref=f2e314]
+          - cell "Source only" [ref=f2e315]
+        - row [ref=f2e316]:
+          - cell "A deprecated framework API is newly used" [ref=f2e317]
+          - cell "Advisory" [ref=f2e318]
+          - cell "Source only" [ref=f2e319]
+    - paragraph [ref=f2e320]:
+      - text: The
+      - code [ref=f2e321]: frontend
+      - text: check reads
+      - code [ref=f2e322]: failed
+      - text: while a finding needs acceptance, and
+      - code [ref=f2e323]: unavailable
+      - text: when a report is missing and no front-end finding needs acceptance; its reason names the missing reports, such as
+      - code [ref=f2e324]: "bundle: candidate"
+      - text: . It reads
+      - code [ref=f2e325]: skipped
+      - text: "when the project has no front end, or for a check made before PR #87. Upload the missing reports from CI ("
+      - link "Upload front-end tool reports" [ref=f2e326] [cursor=pointer]:
+        - /url: "#upload-reports"
+      - text: ) and read the gate again.
+    - heading "Weakened tests" [level=2] [ref=f2e327]
+    - generic [ref=f2e328]:
+      - strong [ref=f2e329]: "New after Release 1.7.0 (PR #135)."
+      - text: The
+      - code [ref=f2e330]: tests
+      - text: check arrives with
+      - 'link "pull request #135" [ref=f2e331] [cursor=pointer]':
+        - /url: https://github.com/aminmh/developer-intelligence-assistant/pull/135
+      - text: ", with gate policy version 5. It is not merged yet."
+    - paragraph [ref=f2e332]:
+      - text: The
+      - code [ref=f2e333]: tests
+      - text: check turns each weakened test in the regression check into a finding of category
+      - code [ref=f2e334]: test_integrity
+      - text: . Confirmed weakening (a removed, skipped or focused test, fewer or looser assertions, a lowered threshold, a confirmed mock difference) needs acceptance, and so does a rewritten expected value when the behavior changed or a front end still relies on the old value. Other probable signals and coverage exclusions are advisory. None of them blocks.
+    - paragraph [ref=f2e335]:
+      - text: An acceptance is keyed by the signal, the file and the test. The check reads
+      - code [ref=f2e336]: skipped
+      - text: "for a regression check made before PR #135, and"
+      - code [ref=f2e337]: unavailable
+      - text: "when the tests of the two revisions could not be compared. Every signal, and how front ends are taken into account:"
+      - link "Tests written by agents" [ref=f2e338] [cursor=pointer]:
+        - /url: agent-tests.html
+      - text: .
+    - heading "Reference" [level=2] [ref=f2e339]
+    - heading "Why a gate is incomplete" [level=3] [ref=f2e340]
+    - table [ref=f2e342]:
+      - rowgroup [ref=f2e343]:
+        - row [ref=f2e344]:
+          - columnheader "Reason" [ref=f2e345]
+          - columnheader "What to do" [ref=f2e346]
+      - rowgroup [ref=f2e347]:
+        - row [ref=f2e348]:
+          - cell [ref=f2e349]:
+            - code [ref=f2e350]: candidate_not_indexed
+          - cell "Sync or upload the candidate commit and wait until it is ready." [ref=f2e351]
+        - row [ref=f2e352]:
+          - cell [ref=f2e353]:
+            - code [ref=f2e354]: baseline_unknown
+          - cell [ref=f2e355]:
+            - text: Record the deployed commit (step 1), or name it with
+            - code [ref=f2e356]: baseline=
+            - text: .
+        - row [ref=f2e357]:
+          - cell [ref=f2e358]:
+            - code [ref=f2e359]: baseline_ambiguous
+          - cell "More than one commit runs in the environment. Record or name the baseline." [ref=f2e360]
+        - row [ref=f2e361]:
+          - cell [ref=f2e362]:
+            - code [ref=f2e363]: baseline_not_indexed
+          - cell "Sync or upload the baseline commit." [ref=f2e364]
+        - row [ref=f2e365]:
+          - cell [ref=f2e366]:
+            - code [ref=f2e367]: check_missing
+          - cell "Read the gate with the project CI token (it starts the check), or start a regression check in the app." [ref=f2e368]
+        - row [ref=f2e369]:
+          - cell [ref=f2e370]:
+            - code [ref=f2e371]: check_running
+          - cell "Wait and read again." [ref=f2e372]
+        - row [ref=f2e373]:
+          - cell [ref=f2e374]:
+            - code [ref=f2e375]: check_busy
+          - cell "Another check runs for the project. Read again when it finishes." [ref=f2e376]
+        - row [ref=f2e377]:
+          - cell [ref=f2e378]:
+            - code [ref=f2e379]: check_unavailable
+            - text: ","
+            - code [ref=f2e380]: check_failed
+          - cell "Open the regression check in the app to see why, then start a new one." [ref=f2e381]
+        - row [ref=f2e382]:
+          - cell [ref=f2e383]:
+            - code [ref=f2e384]: impact_unavailable
+          - cell "Change impact could not be computed for the pair, so nothing proves the release is safe." [ref=f2e385]
+        - row [ref=f2e386]:
+          - cell [ref=f2e387]:
+            - code [ref=f2e388]: static_rules_unavailable
+          - cell "The Semgrep rule diff could not run; a blocking finding could be missed." [ref=f2e389]
+    - heading "Checks in every answer" [level=3] [ref=f2e390]
+    - table [ref=f2e392]:
+      - rowgroup [ref=f2e393]:
+        - row [ref=f2e394]:
+          - columnheader "Check" [ref=f2e395]
+          - columnheader "Reads" [ref=f2e396]
+      - rowgroup [ref=f2e397]:
+        - row [ref=f2e398]:
+          - cell [ref=f2e399]:
+            - code [ref=f2e400]: impact
+          - cell [ref=f2e401]:
+            - text: Changed code and what depends on it. Partial coverage marks it
+            - code [ref=f2e402]: unavailable
+            - text: ; the outcome comes from the other checks.
+        - row [ref=f2e403]:
+          - cell [ref=f2e404]:
+            - code [ref=f2e405]: contracts
+          - cell "Breaking and risky changes to API contracts the project provides." [ref=f2e406]
+        - row [ref=f2e407]:
+          - cell [ref=f2e408]:
+            - code [ref=f2e409]: static_rules
+          - cell "Semgrep findings the candidate introduces, with the built-in rules and your rule packs." [ref=f2e410]
+        - row [ref=f2e411]:
+          - cell [ref=f2e412]:
+            - code [ref=f2e413]: replay
+          - cell [ref=f2e414]:
+            - text: Replayed requests against your base and candidate targets;
+            - code [ref=f2e415]: skipped
+            - text: when no replay ran.
+        - row [ref=f2e416]:
+          - cell [ref=f2e417]:
+            - code [ref=f2e418]: boundaries
+          - cell [ref=f2e419]:
+            - text: New module dependencies that break one of the project's boundary rules;
+            - code [ref=f2e420]: unavailable
+            - text: when the dependency graph could not be read,
+            - code [ref=f2e421]: skipped
+            - text: for a check made before the dependency diff.
+        - row [ref=f2e422]:
+          - cell [ref=f2e423]:
+            - code [ref=f2e424]: runtime
+          - cell "Recent Sentry issues on changed code; advisory only." [ref=f2e425]
+        - row [ref=f2e426]:
+          - cell [ref=f2e427]:
+            - code [ref=f2e428]: frontend
+          - cell [ref=f2e429]:
+            - text: Front-end changes between the two commits; never blocks. See
+            - link "Front-end findings" [ref=f2e430] [cursor=pointer]:
+              - /url: "#frontend"
+            - text: ". After PR #87."
+        - row [ref=f2e431]:
+          - cell [ref=f2e432]:
+            - code [ref=f2e433]: tests
+          - cell [ref=f2e434]:
+            - text: "Tests the candidate weakened: removed, skipped or focused tests, fewer or looser assertions, rewritten expected values, lowered thresholds, and front-end mocks that differ from the back end; never blocks. See"
+            - link "Weakened tests" [ref=f2e435] [cursor=pointer]:
+              - /url: "#weakened-tests"
+            - text: ". After PR #135."
+    - paragraph [ref=f2e436]:
+      - text: Each answer carries
+      - code [ref=f2e437]: policy_version
+      - text: . Reading the same commits again under the same policy gives the same outcome and finding IDs.
+    - heading "Limits" [level=2] [ref=f2e438]
+    - list [ref=f2e439]:
+      - listitem [ref=f2e440]: One gate covers one project and one environment. Releases that span several repositories are not covered yet.
+      - listitem [ref=f2e441]: "The gate is only as complete as the regression check behind it: code without tests, replay or runtime data is reported as uncovered, not as safe."
+      - listitem [ref=f2e442]: The contract check reads contracts attached to the project as provider. A contract that is not attached is not compared.
+    - heading "Source" [level=2] [ref=f2e443]
+    - paragraph [ref=f2e444]:
+      - text: These steps follow the release gate decision and specification in the repository's
+      - code [ref=f2e445]: .archcore/release/
+      - text: folder and the
+      - link "regression tracker" [ref=f2e446] [cursor=pointer]:
+        - /url: regression-tracker.html
+      - text: it builds on.
+  - contentinfo [ref=f2e447]:
+    - paragraph [ref=f2e448]:
+      - text: "Documentation scope:"
+      - strong [ref=f2e449]: after Release 1.0
+      - text: "; front-end findings and report uploads follow PR #87, not merged yet."
+    - paragraph [ref=f2e450]:
+      - link "Back to the user guide" [ref=f2e451] [cursor=pointer]:
+        - /url: index.html

@@ -1,0 +1,186 @@
+- generic [active] [ref=f1e1]:
+  - banner [ref=f1e2]:
+    - paragraph [ref=f1e3]: User guide
+    - heading "Developer Intelligence Assistant" [level=1] [ref=f1e4]
+    - paragraph [ref=f1e5]: A practical guide to installing the release, indexing a project, asking code questions, reviewing quality, and connecting runtime telemetry.
+    - group [ref=f1e6]:
+      - generic "Topics" [ref=f1e7] [cursor=pointer]
+  - main [ref=f1e8]:
+    - generic [ref=f1e9]:
+      - strong [ref=f1e10]: Use this guide for Release 1.0.
+      - text: The steps and screenshots below describe the controls shipped in that release.
+    - region [ref=f1e11]:
+      - heading "Why use Developer Assistant?" [level=2] [ref=f1e12]
+      - paragraph [ref=f1e13]: "A coding agent sees the repository it works in, the files it opens and the commands it runs. Many of the facts that decide whether a change is safe live somewhere else: in a front end that calls the endpoint from another repository, in the requests production actually serves, in a rule the team agreed on, or in the commit an environment runs today. Developer Assistant keeps those facts for each indexed revision and ties them to the source. You, your teammates and your coding agent can check them before, during and after a change."
+      - heading "What it adds at each step of a change" [level=3] [ref=f1e14]
+      - generic [ref=f1e15]:
+        - term [ref=f1e16]: Understand the code
+        - definition [ref=f1e17]:
+          - text: In
+          - link "Index and Chat" [ref=f1e18] [cursor=pointer]:
+            - /url: workflows.html
+          - text: ", ask a question in the language of the product, such as “Where is the invoice total calculated?”, and follow the citations to the source. Answers use semantic search and the symbol graph, so the callers and callees of a match come with it. Record what the team has agreed the code should do in"
+          - link "Business rule documents" [ref=f1e19] [cursor=pointer]:
+            - /url: business-rules.html
+          - text: ", and explore the data model in"
+          - link "Database schema" [ref=f1e20] [cursor=pointer]:
+            - /url: schema.html
+          - text: .
+        - term [ref=f1e21]: Plan the change
+        - definition [ref=f1e22]:
+          - text: "Ask what a change affects before you make it: callers, implementations, the routes that reach the code and the tests that cover it. Before you change an endpoint, the"
+          - link "Front-End assistant" [ref=f1e23] [cursor=pointer]:
+            - /url: frontend-assistant.html
+          - text: shows which front ends call it, from which components and on which screens, and checks both sides against the API contract.
+          - link "API change alerts" [ref=f1e24] [cursor=pointer]:
+            - /url: api-change-alerts.html
+          - text: tell front-end developers in VS Code when the back end changes an API they use.
+        - term [ref=f1e25]: Check the result
+        - definition [ref=f1e26]:
+          - text: The
+          - link "Regression tracker" [ref=f1e27] [cursor=pointer]:
+            - /url: regression-tracker.html
+          - text: "compares a base revision with a candidate: changed symbols, impacted routes, contract and package changes, and paths nothing covers."
+          - link "Code Quality" [ref=f1e28] [cursor=pointer]:
+            - /url: quality.html
+          - text: runs a static assessment, your custom rules, business-rule checks and performance tests on one revision, and keeps each report as a snapshot you can compare with later ones.
+        - term [ref=f1e29]: Release it
+        - definition [ref=f1e30]:
+          - text: The
+          - link "Release gate" [ref=f1e31] [cursor=pointer]:
+            - /url: release-gate.html
+          - text: "gives CI one answer: may this commit replace what runs in an environment? Only confirmed findings block. A finding that needs judgment waits until a person accepts it with a reason and an expiry, and missing evidence reads"
+          - code [ref=f1e32]: incomplete
+          - text: instead of passing silently.
+        - term [ref=f1e33]: Follow up in production
+        - definition [ref=f1e34]:
+          - text: For a PHP project,
+          - link "Runtime telemetry" [ref=f1e35] [cursor=pointer]:
+            - /url: runtime.html
+          - text: joins sampled requests to the indexed source, so you can see what ran and what database work it did.
+          - link "Check-ins" [ref=f1e36] [cursor=pointer]:
+            - /url: check-ins.html
+          - text: turn Sentry issues, failed CI runs, stale pull requests and Dependabot alerts into follow-ups with an owner and a due date. They close only when the problem stays gone. The
+          - link "improvement plan" [ref=f1e37] [cursor=pointer]:
+            - /url: improvement-plan.html
+          - text: ranks that evidence into tasks.
+      - heading "Why use it alongside Codex or Claude Code" [level=3] [ref=f1e38]
+      - paragraph [ref=f1e39]: "Codex and Claude Code read a repository, edit files and run tests well. Developer Assistant does not replace them. It gives them, and you, what one agent session cannot see or keep:"
+      - list [ref=f1e40]:
+        - listitem [ref=f1e41]:
+          - strong [ref=f1e42]: Knowledge that outlasts the session.
+          - text: "An agent starts each session by rediscovering the project from the files it happens to open. Developer Assistant has already indexed the revision: the symbol graph, the UI map and the API contracts. The agent asks for what it needs and gets a short, bounded answer instead of filling its context with files."
+        - listitem [ref=f1e43]:
+          - strong [ref=f1e44]: The other side of the API.
+          - text: An agent working in the back-end repository cannot see the front ends that call it. Developer Assistant connects them, so “who reads this field?” has an answer before the rename, not after the bug report.
+        - listitem [ref=f1e45]:
+          - strong [ref=f1e46]: What happens outside the code.
+          - text: Production requests, Sentry issues, failed CI runs and the commit each environment runs are not in the working tree. Developer Assistant records them and links them to the source.
+        - listitem [ref=f1e47]:
+          - strong [ref=f1e48]: A check that is not the author.
+          - text: An agent that writes a change and then judges it is grading its own work. The regression check, the quality report and the release gate come from a separate system, are pinned to commit SHAs, and say what they could not verify. An agent can read the release gate, but it cannot accept a finding. Only a person can.
+        - listitem [ref=f1e49]:
+          - strong [ref=f1e50]: Evidence the team can share.
+          - text: A finding in the app has a revision, a source location and a page anyone on the team can open. A reviewer does not have to rerun someone’s terminal session to see what the agent saw.
+      - paragraph [ref=f1e51]:
+        - text: Connect the two through
+        - link "MCP" [ref=f1e52] [cursor=pointer]:
+          - /url: coding-agents.html
+        - text: . Claude Code, Codex or another MCP client can then read the UI map and the API contracts, check the code against those contracts, list the front ends that call an endpoint and generate a typed client. It can also ask what a change affects before making it and have the change verified afterwards. The project-knowledge tools only read, and an agent sees only the projects its token can read.
+      - paragraph [ref=f1e53]: Developer Assistant does not make the decision for you. Static analysis misses calls built at run time, a sample of requests can miss a path that is still in use, and findings written by a model are advice. You still review the patch and decide whether the tests cover the risk.
+      - 'heading "Example: one change, from question to release" [level=3] [ref=f1e54]'
+      - paragraph [ref=f1e55]: Suppose invoices should display rounded totals, but checkout must keep its current precision.
+      - list [ref=f1e56]:
+        - listitem [ref=f1e57]:
+          - strong [ref=f1e58]: Find the code.
+          - text: Chat cites the method that calculates the total and shows that invoices and checkout both call it.
+        - listitem [ref=f1e59]:
+          - strong [ref=f1e60]: Scope the task.
+          - text: "Give your agent a narrower task: “Round the displayed invoice total only. Leave checkout arithmetic unchanged and add a test for each behavior.” If the total also appears in an API response, the agent can first ask which front ends read it."
+        - listitem [ref=f1e61]:
+          - strong [ref=f1e62]: Check the result.
+          - text: Compare the two revisions in the Regression tracker. A checkout route among the impacted routes tells you where to look. The two tests check what the customer sees and what they pay.
+        - listitem [ref=f1e63]:
+          - strong [ref=f1e64]: Release it.
+          - text: CI reads the release gate for the candidate commit. A breaking change to the API contract would block it. A finding that needs judgment waits for someone to accept it.
+    - heading "Choose a task" [level=2] [ref=f1e65]
+    - generic [ref=f1e66]:
+      - link "Business rule documents Connect an Outline collection and check code changes against project rules." [ref=f1e67] [cursor=pointer]:
+        - /url: business-rules.html
+        - strong [ref=f1e68]: Business rule documents
+        - generic [ref=f1e69]: Connect an Outline collection and check code changes against project rules.
+      - link "Architecture Follow a request from the browser to the source index, models, and runtime evidence." [ref=f1e70] [cursor=pointer]:
+        - /url: architecture.html
+        - strong [ref=f1e71]: Architecture
+        - generic [ref=f1e72]: Follow a request from the browser to the source index, models, and runtime evidence.
+      - link "Install locally Prepare Docker, Ollama, certificates, and the local services." [ref=f1e73] [cursor=pointer]:
+        - /url: install.html
+        - strong [ref=f1e74]: Install locally
+        - generic [ref=f1e75]: Prepare Docker, Ollama, certificates, and the local services.
+      - link "Index and chat Upload a source ZIP, index it, and ask questions with citations." [ref=f1e76] [cursor=pointer]:
+        - /url: workflows.html
+        - strong [ref=f1e77]: Index and chat
+        - generic [ref=f1e78]: Upload a source ZIP, index it, and ask questions with citations.
+      - link "Front-End assistant Map routes, components, stores, HTTP calls, and API contract conformance." [ref=f1e79] [cursor=pointer]:
+        - /url: frontend-assistant.html
+        - strong [ref=f1e80]: Front-End assistant
+        - generic [ref=f1e81]: Map routes, components, stores, HTTP calls, and API contract conformance.
+      - link "API change alerts Tell front-end developers in VS Code when the back end changes an API, even on another network." [ref=f1e82] [cursor=pointer]:
+        - /url: api-change-alerts.html
+        - strong [ref=f1e83]: API change alerts
+        - generic [ref=f1e84]: Tell front-end developers in VS Code when the back end changes an API, even on another network.
+      - link "Database schema View saved ER diagrams or import SQL, DBML, and normalized JSON." [ref=f1e85] [cursor=pointer]:
+        - /url: schema.html
+        - strong [ref=f1e86]: Database schema
+        - generic [ref=f1e87]: View saved ER diagrams or import SQL, DBML, and normalized JSON.
+      - link "Assess quality Run static assessment, custom rules, business-rule checks, or performance." [ref=f1e88] [cursor=pointer]:
+        - /url: quality.html
+        - strong [ref=f1e89]: Assess quality
+        - generic [ref=f1e90]: Run static assessment, custom rules, business-rule checks, or performance.
+      - link "Track regressions Compare a base and candidate revision with static evidence and optional replay." [ref=f1e91] [cursor=pointer]:
+        - /url: regression-tracker.html
+        - strong [ref=f1e92]: Track regressions
+        - generic [ref=f1e93]: Compare a base and candidate revision with static evidence and optional replay.
+      - link "Gate a release Let CI stop a release on confirmed findings, and accept what needs a person." [ref=f1e94] [cursor=pointer]:
+        - /url: release-gate.html
+        - strong [ref=f1e95]: Gate a release
+        - generic [ref=f1e96]: Let CI stop a release on confirmed findings, and accept what needs a person.
+      - link "Give coding agents project knowledge Let Claude Code or Codex read the UI map and API contracts through MCP, and find which front ends call an endpoint. Since Release 1.2.2." [ref=f1e97] [cursor=pointer]:
+        - /url: coding-agents.html
+        - strong [ref=f1e98]: Give coding agents project knowledge
+        - generic [ref=f1e99]: Let Claude Code or Codex read the UI map and API contracts through MCP, and find which front ends call an endpoint. Since Release 1.2.2.
+      - 'link "Check tests written by agents Catch skipped tests, loosened assertions and rewritten expected values, check front-end mocks against the back end, and give coding agents test tools. New after Release 1.7.0 (PR #135)." [ref=f1e100] [cursor=pointer]':
+        - /url: agent-tests.html
+        - strong [ref=f1e101]: Check tests written by agents
+        - generic [ref=f1e102]: "Catch skipped tests, loosened assertions and rewritten expected values, check front-end mocks against the back end, and give coding agents test tools. New after Release 1.7.0 (PR #135)."
+      - link "Follow up on problems Turn Sentry issues, failed CI and stale pull requests into a calendar of owned, dated check-ins." [ref=f1e103] [cursor=pointer]:
+        - /url: check-ins.html
+        - strong [ref=f1e104]: Follow up on problems
+        - generic [ref=f1e105]: Turn Sentry issues, failed CI and stale pull requests into a calendar of owned, dated check-ins.
+      - 'link "Plan improvements Turn check-in evidence into prioritized tasks that close on evidence, and measure the result. New after Release 1.2.1 (PR #59)." [ref=f1e106] [cursor=pointer]':
+        - /url: improvement-plan.html
+        - strong [ref=f1e107]: Plan improvements
+        - generic [ref=f1e108]: "Turn check-in evidence into prioritized tasks that close on evidence, and measure the result. New after Release 1.2.1 (PR #59)."
+      - link "Inspect runtime Connect a PHP project and investigate sampled requests and database work." [ref=f1e109] [cursor=pointer]:
+        - /url: runtime.html
+        - strong [ref=f1e110]: Inspect runtime
+        - generic [ref=f1e111]: Connect a PHP project and investigate sampled requests and database work.
+      - link "Live screens See how each screen of your running front end performs and which API calls it made, with a browser extension and no project changes." [ref=f1e112] [cursor=pointer]:
+        - /url: live-screens.html
+        - strong [ref=f1e113]: Live screens
+        - generic [ref=f1e114]: See how each screen of your running front end performs and which API calls it made, with a browser extension and no project changes.
+    - heading "What the app does" [level=2] [ref=f1e115]
+    - paragraph [ref=f1e116]: The assistant indexes source into searchable code chunks and a symbol graph. Chat combines semantic retrieval with graph neighbors, then validates generated code blocks when language-server support is enabled. The UI also exposes saved schema analyses, code-quality evidence, developer logs, and runtime observations.
+    - heading "Before you begin" [level=2] [ref=f1e117]
+    - list [ref=f1e118]:
+      - listitem [ref=f1e119]: Have a supported macOS or Ubuntu/Debian host with Docker and enough disk and memory.
+      - listitem [ref=f1e120]: Keep the source revision you upload identifiable by its project slug and full Git commit SHA.
+      - listitem [ref=f1e121]: For runtime work, prepare a PHP application that can emit the release telemetry attributes and a matching indexed revision.
+  - contentinfo [ref=f1e122]:
+    - paragraph [ref=f1e123]:
+      - text: "Documentation scope:"
+      - strong [ref=f1e124]: Release 1.0
+      - text: . For changes after this release, check the repository README and release notes.
+    - paragraph [ref=f1e125]:
+      - link "Browse the release source on GitHub" [ref=f1e126] [cursor=pointer]:
+        - /url: https://github.com/aminmh/developer-intelligence-assistant/tree/release.1.0

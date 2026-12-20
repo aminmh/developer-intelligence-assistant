@@ -1,0 +1,194 @@
+- generic [active] [ref=f4e1]:
+  - banner [ref=f4e2]:
+    - paragraph [ref=f4e3]: User guide
+    - heading "Regression tracker" [level=1] [ref=f4e4]
+    - paragraph [ref=f4e5]: Compare a base revision with a candidate revision, review changed routes and symbols, and investigate evidence that suggests a regression.
+    - group [ref=f4e6]:
+      - generic "Topics" [ref=f4e7] [cursor=pointer]
+  - main [ref=f4e8]:
+    - heading "What the tracker checks" [level=2] [ref=f4e9]
+    - paragraph [ref=f4e10]: The tracker compares two ready Git revisions of the same project. It reports changed symbols, impacted routes, API contract changes, package changes, coverage gaps, and verdicts that help you decide where to investigate.
+    - generic [ref=f4e11]:
+      - strong [ref=f4e12]: Read the evidence before acting.
+      - text: A result of
+      - strong [ref=f4e13]: Suspected regression
+      - text: identifies a difference that needs review.
+      - strong [ref=f4e14]: Not covered
+      - text: means the tracker could not verify the behavior with the available code, tests, or runtime evidence.
+    - 'heading "Step 1: Prepare two revisions" [level=2] [ref=f4e15]'
+    - list [ref=f4e16]:
+      - listitem [ref=f4e17]:
+        - text: Upload or sync the project’s base revision and wait until it is ready.
+        - 'figure "Knowledge Base: Files and indexing and the ZIP upload form." [ref=f4e18]':
+          - 'img "Knowledge Base: Files and indexing and the ZIP upload form" [ref=f4e19]'
+      - listitem [ref=f4e21]:
+        - text: Upload or sync the candidate revision and use the same project identity.
+        - group [ref=f4e22]:
+          - generic "View screenshot" [ref=f4e23]
+      - listitem [ref=f4e24]:
+        - text: Confirm both revisions have Git commit identifiers and represent the same application.
+        - figure "Example regression check showing the base, verdicts, and evidence." [ref=f4e25]:
+          - img "Example regression check showing the base, verdicts, and evidence" [ref=f4e26]
+      - listitem [ref=f4e28]:
+        - text: Open the candidate revision in
+        - strong [ref=f4e29]: Code Quality
+        - text: .
+        - group [ref=f4e30]:
+          - generic "View screenshot" [ref=f4e31]
+    - figure "Both revisions must be uploaded or synced through the Knowledge Base before the comparison can start." [ref=f4e32]:
+      - img "Knowledge Base screen with project revision and upload controls" [ref=f4e33]
+    - 'heading "Step 2: Start a regression check" [level=2] [ref=f4e35]'
+    - list [ref=f4e36]:
+      - listitem [ref=f4e37]:
+        - text: Open the
+        - strong [ref=f4e38]: Regression check
+        - text: panel.
+        - figure "Example regression check showing the base, verdicts, and evidence." [ref=f4e39]:
+          - img "Example regression check showing the base, verdicts, and evidence" [ref=f4e40]
+      - listitem [ref=f4e42]:
+        - text: Choose the base revision in the
+        - strong [ref=f4e43]: Base revision
+        - text: selector.
+        - group [ref=f4e44]:
+          - generic "View screenshot" [ref=f4e45]
+      - listitem [ref=f4e46]:
+        - text: Click
+        - strong [ref=f4e47]: Check for regressions
+        - text: .
+        - group [ref=f4e48]:
+          - generic "View screenshot" [ref=f4e49]
+      - listitem [ref=f4e50]:
+        - text: Wait while the app compares changed code and updates the report.
+        - group [ref=f4e51]:
+          - generic "View reference screenshot" [ref=f4e52]
+      - listitem [ref=f4e53]:
+        - text: Use the earlier-check selector to reopen a completed comparison.
+        - group [ref=f4e54]:
+          - generic "View screenshot" [ref=f4e55]
+    - 'heading "Step 3: Read the verdicts" [level=2] [ref=f4e56]'
+    - list [ref=f4e57]:
+      - listitem [ref=f4e58]:
+        - strong [ref=f4e59]: "Unchanged:"
+        - text: the available evidence found no behavior difference.
+      - listitem [ref=f4e60]:
+        - strong [ref=f4e61]: "Changed (expected):"
+        - text: the behavior changed in a way the evidence treats as consistent with the code change.
+      - listitem [ref=f4e62]:
+        - strong [ref=f4e63]: "Suspected regression:"
+        - text: the evidence found a difference that needs developer review.
+      - listitem [ref=f4e64]:
+        - strong [ref=f4e65]: "Not covered:"
+        - text: no sufficient test, route, contract, or runtime evidence was available.
+    - paragraph [ref=f4e66]: Start with the summary counts, then open the detailed rows. The report includes source paths and line numbers where the analyzer can provide them.
+    - 'heading "Step 4: Review routes and changed code" [level=2] [ref=f4e67]'
+    - list [ref=f4e68]:
+      - listitem [ref=f4e69]:
+        - text: Open
+        - strong [ref=f4e70]: Routes
+        - text: and sort your attention toward suspected regressions and uncovered routes.
+        - figure "Example regression check showing the base, verdicts, and evidence." [ref=f4e71]:
+          - img "Example regression check showing the base, verdicts, and evidence" [ref=f4e72]
+      - listitem [ref=f4e74]:
+        - text: Read the handler path, dependencies, replay result, and any span flags.
+        - group [ref=f4e75]:
+          - generic "View screenshot" [ref=f4e76]
+      - listitem [ref=f4e77]:
+        - text: Open
+        - strong [ref=f4e78]: Changed code
+        - text: and inspect the reasons attached to each symbol.
+        - group [ref=f4e79]:
+          - generic "View screenshot" [ref=f4e80]
+      - listitem [ref=f4e81]:
+        - text: Open
+        - strong [ref=f4e82]: API contract changes
+        - text: and check breaking changes before shipping a provider or consumer update.
+        - group [ref=f4e83]:
+          - generic "View reference screenshot" [ref=f4e84]
+      - listitem [ref=f4e85]:
+        - text: Review
+        - strong [ref=f4e86]: Package changes
+        - text: when a dependency version moved; treat upgrade notes as reference material and confirm them against the package release.
+        - group [ref=f4e87]:
+          - generic "View reference screenshot" [ref=f4e88]
+    - 'heading "Step 5: Close coverage gaps" [level=2] [ref=f4e89]'
+    - list [ref=f4e90]:
+      - listitem [ref=f4e91]:
+        - text: Open
+        - strong [ref=f4e92]: Not covered by tests or runtime data
+        - text: .
+        - figure "Example regression check showing the base, verdicts, and evidence." [ref=f4e93]:
+          - img "Example regression check showing the base, verdicts, and evidence" [ref=f4e94]
+      - listitem [ref=f4e96]:
+        - text: For each item, add or update a project test, verify the route manually, or prepare a replay probe.
+        - figure "Replay settings, target selectors, and example request probe." [ref=f4e97]:
+          - img "Replay settings, target selectors, and example request probe" [ref=f4e98]
+      - listitem [ref=f4e100]:
+        - text: Run the comparison again after the evidence is available.
+        - group [ref=f4e101]:
+          - generic "View screenshot" [ref=f4e102]
+      - listitem [ref=f4e103]:
+        - text: Use
+        - strong [ref=f4e104]: Download characterization tests
+        - text: when the report offers a generated test bundle, then review and adapt those tests in your own project workflow.
+        - group [ref=f4e105]:
+          - generic "View screenshot" [ref=f4e106]
+    - heading "Test changes" [level=2] [ref=f4e107]
+    - generic [ref=f4e108]:
+      - strong [ref=f4e109]: "New after Release 1.7.0 (PR #135)."
+      - text: Not merged yet.
+    - paragraph [ref=f4e110]:
+      - text: A finished check also shows a
+      - strong [ref=f4e111]: Test changes
+      - text: "panel: tests the candidate removed, skipped or focused, assertions it dropped or loosened, expected values it rewrote, lowered coverage or mutation thresholds, and front-end mocks that no longer match the back end. Each row has the test, its line, and the assertion or marker before and after. Confirmed rows need a person's acceptance in the"
+      - link "release gate" [ref=f4e112] [cursor=pointer]:
+        - /url: release-gate.html#weakened-tests
+      - text: ". What each change means and how front ends are compared:"
+      - link "Tests written by agents" [ref=f4e113] [cursor=pointer]:
+        - /url: agent-tests.html
+      - text: .
+    - heading "Optional replay" [level=2] [ref=f4e114]
+    - paragraph [ref=f4e115]: Replay is an additional comparison for configured HTTP targets. The developer runs both application versions; the assistant only sends HTTP requests and displays the differences.
+    - list [ref=f4e116]:
+      - listitem [ref=f4e117]:
+        - text: Configure a base target and a candidate target that you can safely call.
+        - figure "Replay settings, target selectors, and example request probe." [ref=f4e118]:
+          - img "Replay settings, target selectors, and example request probe" [ref=f4e119]
+      - listitem [ref=f4e121]:
+        - text: Use read-only routes by default. Write requests are permitted only when the target is explicitly marked disposable.
+        - group [ref=f4e122]:
+          - generic "View screenshot" [ref=f4e123]
+      - listitem [ref=f4e124]:
+        - text: Run or import probes, then review response differences per route.
+        - group [ref=f4e125]:
+          - generic "View screenshot" [ref=f4e126]
+      - listitem [ref=f4e127]:
+        - text: Check p95 and exception/span flags when runtime evidence is attached to the replay.
+        - group [ref=f4e128]:
+          - generic "View reference screenshot" [ref=f4e129]
+      - listitem [ref=f4e130]:
+        - text: "Do not treat replay as a build or test runner: the app does not start your project, execute project code, or run your project’s test suite."
+        - group [ref=f4e131]:
+          - generic "View screenshot" [ref=f4e132]
+    - heading "How to interpret the result" [level=2] [ref=f4e133]
+    - list [ref=f4e134]:
+      - listitem [ref=f4e135]: Investigate every suspected regression before release.
+      - listitem [ref=f4e136]: Document why an expected change is safe when the report shows changed behavior.
+      - listitem [ref=f4e137]: Prioritize uncovered routes and symbols when the change is high risk.
+      - listitem [ref=f4e138]: Keep replay recordings in the app’s storage boundary; they are not runtime telemetry.
+    - heading "Release source" [level=2] [ref=f4e139]
+    - paragraph [ref=f4e140]:
+      - text: "This workflow follows the release implementation and repository guidance:"
+      - link "release README" [ref=f4e141] [cursor=pointer]:
+        - /url: https://github.com/aminmh/developer-intelligence-assistant/blob/release.1.0/README.md
+      - text: and
+      - link "Regression check components" [ref=f4e142] [cursor=pointer]:
+        - /url: https://github.com/aminmh/developer-intelligence-assistant/tree/release.1.0/web/src/components/regression
+      - text: .
+  - contentinfo [ref=f4e143]:
+    - paragraph [ref=f4e144]:
+      - text: "Documentation scope:"
+      - strong [ref=f4e145]: Release 1.0
+      - text: . For changes after this release, check the repository README and release notes.
+    - paragraph [ref=f4e146]:
+      - link "Browse the release source on GitHub" [ref=f4e147] [cursor=pointer]:
+        - /url: https://github.com/aminmh/developer-intelligence-assistant/tree/release.1.0
