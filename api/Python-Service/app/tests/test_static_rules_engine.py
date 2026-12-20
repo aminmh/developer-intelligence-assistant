@@ -169,3 +169,15 @@ def test_rule_tests_pass_and_report_missed_lines():
     failing = engine.test(TAINT, {"cases.py": passing.replace("# ok:", "# ruleid:")})
     assert failing["passed"] is False
     assert failing["rules"]["input-to-shell"]["files"][0]["missed_lines"] == [7]
+
+
+@needs_semgrep
+def test_a_pattern_that_does_not_parse_is_rejected_not_reported_as_an_outage(tmp_path):
+    from static_rules.engine import RuleRejected
+
+    (tmp_path / "a.php").write_text("<?php\nclass A { public function __construct($a, $b) {} }\n", encoding="utf-8")
+    rule = ("rules:\n- id: agent-search\n  message: m\n  severity: INFO\n  languages: [php]\n"
+            "  pattern: public function __construct($$$)\n  metadata: {category: maintainability}\n")
+
+    with pytest.raises(RuleRejected, match="could not parse"):
+        default_engine().scan_directory(tmp_path, rule, lambda _path: True)

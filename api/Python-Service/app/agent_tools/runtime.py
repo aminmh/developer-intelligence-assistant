@@ -468,6 +468,16 @@ def _finish(agent: Any, payload: Any, config: dict[str, Any], state: _RunState, 
                "duration_ms": int((time.monotonic() - started) * 1000)}
         return
 
+    # A model turn that asked for tools when the run stopped (call limit, error) never reached the tools node.
+    # Close those calls so the steps list does not show them as running forever.
+    done_ids = {str(item.get("id")) for item in state.tool_calls}
+    for call_id, call in state.calls_by_id.items():
+        if call_id not in done_ids:
+            summary = {"id": call.get("id"), "name": call.get("name"), "status": "error",
+                       "duration_ms": None, "truncated": False, "error": "not_run"}
+            state.tool_calls.append({**summary, "arguments": call.get("args") or {}})
+            yield {"type": "tool_completed", **summary}
+
     _trace(run_meta, context, registry, state, status="truncated" if state.truncated else "done", model=model_name)
     yield {
         "type": "agent_done",
