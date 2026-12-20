@@ -98,12 +98,13 @@ Decisions: @.archcore/agent-test-checks/weakened-tests-are-found-by-comparing-te
     - note: one route, `POST /api/ide/projects/{p}/test-tools/{tool}`, forwards to `POST /projects/{p}/test-tools/{tool}` in @api/Python-Service/app/testguard/http.py, which resolves the commit and runs the chat's handler. Tests sit in @web/tests/ideTestToolRoutes.test.ts, on the shared IDE harness.
     - proof: `npx tsx --test tests/ideRoutes.test.ts tests/ideTestToolRoutes.test.ts` @ 212dc22
 
-11. [ ] T11 MCP adapter: stdio server, the first four tools, `DIA_URL` and `DIA_TOKEN`, README with Claude Code and Cursor setup
+11. [x] T11 MCP adapter: stdio server, the first four tools, `DIA_URL` and `DIA_TOKEN`, README with Claude Code and Cursor setup
 
     - files: @ide/mcp/
     - covers: spec#30, F5
     - done when: `npm test` in ide/mcp passes, and Claude Code lists and calls the tools against a local stack
-    - note: the adapter is the existing stdlib Python server (@ide/mcp/dia_mcp.py), so its check is `python3 -m unittest ide/mcp/test_dia_mcp.py`. That passes @ f34eece, including the comparison with the built-in schemas, and a stdio `tools/list` names the four tools. Still open: Claude Code calling them against a running local stack with an IDE token.
+    - note: the adapter is the existing stdlib Python server (@ide/mcp/dia_mcp.py), so its check is `python3 -m unittest ide/mcp/test_dia_mcp.py`. That passes @ f34eece, including the comparison with the built-in schemas, and a stdio `tools/list` names the four tools. On 2026-12-20 Claude Code (2.1.345, `claude -p` with only this adapter in `--mcp-config`) connected to it against the local dev stack (web on port 3000, local Keycloak) with a personal IDE token, listed its 22 tools and called `test_targets` for `pizza` at `ff56907`; the answer named `rev_db80ead0457b46609288e76e73799804` and ranked routes and files.
+    - proof: `python3 -m unittest test_dia_mcp` in ide/mcp, and a `claude -p` call of `test_targets` against the local stack @ 6526886
 
 ### Phase 4: front end and back end together
 
@@ -185,7 +186,8 @@ Decisions: @.archcore/agent-test-checks/weakened-tests-are-found-by-comparing-te
 - 2026-12-19: chosen after the bootstrapper: the weakened-test check and agent tools come before suite-health features.
 - 2026-12-19: the user asked to use DIA's indexing of both front-end and back-end apps; phase 4 added (T12-T17) and the live check moved to T18.
 - 2026-12-19: the four ADRs are accepted; implementation starts on `feature/agent-test-checks`, cut from `feature/legacy-test-bootstrapper`. The bootstrapper's `test_verification` and `test_priorities` tools (in `agent_tools/regression.py`) move into `agent_tools/testing.py` in T9; `test_targets` replaces `test_priorities`.
-- 2026-12-20, Phase 5: the live check script passes; T11 and T18 each wait on one step a person runs with the stack signed in.
+- 2026-12-20, Phase 3: Claude Code called the adapter's `test_targets` against the local stack with an IDE token. Phase 3 proven.
+- 2026-12-20, Phase 5: the live check script passes; T18 waits on one step a person runs with the stack signed in.
 - 2026-12-20, Phase 4: a consumer's regression check compares its mocks with each provider (`test_changes.cross_app.providers`); a provider's check escalates its changed expectations by each consumer (`cross_app.consumers`). No partner or no indexed revision is a stated skip. Phase 4 proven.
 - 2026-12-19, Phase 1:
   - The JavaScript provider sits in `languages/javascript/assertions.py` and is served by the `typescript` language plugin, which covers JavaScript on this base.
