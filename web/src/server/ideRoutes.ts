@@ -14,6 +14,9 @@
  *   events for its owner. A personal token of a project operator may also preview an uncommitted contract
  *   edit and share it as a draft alert, and start an agent change verification and upload its JUnit test
  *   results; it never changes a contract. Teammate tokens do neither.
+ * - The test tools (test targets, test changes, verification) read for any reader of the project; uploading a
+ *   test report needs a personal token of a project operator
+ *   (.archcore/agent-test-checks/coding-agents-reach-dia-through-an-mcp-adapter-over-the-ide-api.adr.md).
  * - A project CI token reads only the release gate and project matching, and records the deployed commit
  *   (.archcore/release/projects-have-ci-tokens-that-never-accept.adr.md). It never accepts findings.
  * - `/api/ide-tokens` lets a signed-in user create, list, and revoke their own tokens.
@@ -78,6 +81,9 @@ export const MAX_DRAFT_BYTES = 2 * 1024 * 1024;
 export const MAX_JUNIT_BYTES = 5 * 1024 * 1024;
 export const MAX_TOOL_REPORT_BYTES = 20 * 1024 * 1024;
 const TOOL_REPORT_KINDS = new Set(['eslint', 'tsc', 'axe', 'npm-audit', 'npm-outdated', 'bundle', 'coverage']);
+/** The test tools for coding agents (.archcore/agent-test-checks/agent-written-test-checks.spec.md, clauses 22-29). */
+export const TEST_TOOLS = new Set(['test_targets', 'test_changes', 'test_verification', 'upload_test_report', 'api_fixtures']);
+export const MAX_TEST_REPORT_BYTES = 10 * 1024 * 1024;
 
 /** A git remote URL → GitHub `owner/name`, the form project Git sources are stored in; null otherwise. */
 export function githubRepository(remote: string): string | null {
@@ -538,6 +544,46 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
       `/projects/${encodeURIComponent(projectId)}/verifications/${req.params.verificationId}/test-results`,
       { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-User-Id': user.sub }, body: JSON.stringify({ junit_xml: junit }) },
       60_000);
+    return res.status(response.status).json(data);
+  }));
+
+  // One call of a test tool, answered by the same handler as DIA's chat (agent-written-test-checks clauses 27-28).
+  // The token is authenticated by the /api/ide middleware; project read access is re-checked here on every call.
+  app.post('/api/ide/projects/:projectId/test-tools/:tool', guard('The test tool is unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const tool = req.params.tool || '';
+    if (!TEST_TOOLS.has(tool)) return res.status(404).json({ detail: 'No such test tool.' });
+    const user = userOf(res);
+    if (tool === 'upload_test_report' && (user.issued_by || user.ci || !deps.canOperateProject(user, projectId))) {
+      return res.status(403).json({ detail: 'Uploading test reports needs operator access with a personal IDE token.' });
+    }
+    const source = req.body && typeof req.body === 'object' ? req.body : {};
+    const { commit_sha: commit, revision_id: revision, arguments: args = {} } = source;
+    if (commit !== undefined && (typeof commit !== 'string' || !COMMIT_SHA.test(commit))) {
+      return res.status(400).json({ detail: 'commit_sha must be a full commit SHA.' });
+    }
+    if (revision !== undefined && (typeof revision !== 'string' || !REVISION_ID.test(revision))) {
+      return res.status(400).json({ detail: 'revision_id must be a revision id.' });
+    }
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return res.status(400).json({ detail: 'arguments must be an object.' });
+    // Recorded fixtures come from the back end project: reading them needs access to it too (clause 45).
+    const named = tool === 'api_fixtures' ? (args as { provider_project_id?: unknown }).provider_project_id : undefined;
+    if (typeof named === 'string' && !deps.canAccessProject(user, named)) {
+      return res.status(403).json({ detail: `You need read access to ${named} to use its recordings.` });
+    }
+    const body = JSON.stringify({ commit_sha: commit, revision_id: revision, arguments: args });
+    if (Buffer.byteLength(body) > MAX_TEST_REPORT_BYTES + 64 * 1024) {
+      return res.status(413).json({ detail: 'The report exceeds the 10 MB limit.' });
+    }
+    const { response, data } = await python(`/projects/${encodeURIComponent(projectId)}/test-tools/${tool}`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-User-Id': user.sub }, body }, 120_000);
+    const provider = tool === 'api_fixtures' && data && typeof data === 'object'
+      ? (data as { provider_project_id?: unknown }).provider_project_id : undefined;
+    if (provider !== undefined && (typeof provider !== 'string' || !deps.canAccessProject(user, provider))) {
+      // Checked before anything recorded leaves the server: the back end it came from is named only in Python.
+      return res.status(403).json({ detail: `The fixtures come from back end project ${String(provider)}; you need read access to it.` });
+    }
     return res.status(response.status).json(data);
   }));
 

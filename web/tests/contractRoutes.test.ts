@@ -152,3 +152,22 @@ test('code generation needs a visible contract and forwards only its own fields'
     assert.deepEqual(sent, { target: 'vue', search: 'orders' });
   });
 });
+
+test('consumes links need operator access to the consumer and read access to the provider', async () => {
+  const { call } = setup({ web: 'operator', api: 'viewer', admin: 'viewer' });
+  const route = 'POST /api/projects/:projectId/contracts/links';
+  await withPython((url) => (url.endsWith('/links') ? { links: [
+    { consumer_project_id: 'web', provider_project_id: 'api' },
+    { consumer_project_id: 'web', provider_project_id: 'secret' }] } : { link: {} }), async (calls) => {
+    assert.equal((await call(route, { params: { projectId: 'admin' }, body: { provider_project_id: 'api' } })).statusCode, 403);
+    assert.equal((await call(route, { params: { projectId: 'web' }, body: { provider_project_id: 'secret' } })).statusCode, 403);
+    assert.equal((await call(route, { params: { projectId: 'web' }, body: { provider_project_id: 'web' } })).statusCode, 400);
+    assert.equal(calls.length, 0);
+    assert.equal((await call(route, { params: { projectId: 'web' }, body: { provider_project_id: 'api' } })).statusCode, 200);
+    assert.deepEqual(calls, ['POST http://python-api/contracts/projects/web/links']);
+    const listed = await call('GET /api/projects/:projectId/contracts/links', { params: { projectId: 'web' } });
+    assert.deepEqual(listed.body.links.map((l: any) => l.provider_project_id), ['api']);   // unreadable projects are hidden
+    const removed = await call('DELETE /api/projects/:projectId/contracts/links/:providerId', { params: { projectId: 'web', providerId: 'api' } });
+    assert.equal(removed.statusCode, 200);
+  });
+});

@@ -4,10 +4,13 @@
 Contract: .archcore/regression/agent-change-verification.spec.md (clauses 20-21).
 Decision: .archcore/regression/coding-agents-verify-changes-through-mcp-over-ide-tokens.adr.md.
 
-Two kinds of tools:
+Three kinds of tools:
   - project knowledge, read-only: the front end's UI map and components, the API contracts a project owns or
     uses, how its code agrees with them, which front ends call an operation, and typed client code;
-  - change verification: impact before a change, an independent verdict after it, and test results.
+  - change verification: impact before a change, an independent verdict after it, and test results;
+  - test tools (.archcore/agent-test-checks/agent-written-test-checks.spec.md clause 30): what to test, weakened
+    tests in a check, verdicts on uploaded reports, and uploading a report. Their input schemas are the built-in
+    tools' (api/Python-Service/app/agent_tools/testing.py) plus 'project' and 'commit'.
 
 The agent runs this file locally over stdio (Python 3.9+, standard library only). Every tool calls
 the Developer Assistant IDE API with the user's IDE token; this server holds no project data.
@@ -29,7 +32,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable
 
-SERVER = {"name": "developer-assistant", "version": "0.2.0"}
+SERVER = {"name": "developer-assistant", "version": "0.3.0"}
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 MAX_FINDINGS = 20
 MAX_EXISTING = 20
@@ -43,6 +46,7 @@ MAX_MATCHES = 30
 MAX_OPERATIONS = 200
 MAX_CALLS = 20
 MAX_GENERATED_CHARS = 400_000
+MAX_TEST_REPORT_BYTES = 10 * 1024 * 1024
 
 
 class ToolError(Exception):
@@ -83,6 +87,15 @@ def _git_remote(cwd: str | None = None) -> str | None:
     if out.returncode != 0:
         return None
     return out.stdout.strip() or None
+
+
+def _git_head(cwd: str | None = None) -> str | None:
+    try:
+        out = subprocess.run(["git", "rev-parse", "HEAD"], cwd=cwd, capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    head = out.stdout.strip() if out.returncode == 0 else ""
+    return head if len(head) in (40, 64) else None
 
 
 def resolve_project(client: Client, explicit: Any, remote: Callable[[], str | None] = _git_remote) -> str:
@@ -719,6 +732,104 @@ KNOWLEDGE_TOOLS: list[dict[str, Any]] = [
          "base_url": {"type": "string", "maxLength": 300, "description": "Optional base address; default: from the contract."}}}},
 ]
 
+# --- test tools (agent-written-test-checks spec clauses 22-30) ---------------------------------------------
+# The schemas below repeat the built-in tools' properties exactly (test_dia_mcp.py compares them), plus the
+# adapter's own 'project' and 'commit'; upload_test_report also takes 'report_path' to read the file here.
+
+_ID = {"type": "string", "minLength": 1, "maxLength": 200}
+COMMIT = {"type": "string", "description": "The commit the answer is for; default: this folder's HEAD."}
+TEST_TOOLS: list[dict[str, Any]] = [
+    {"name": "test_targets",
+     "description": ("What to test in this commit, ranked with reasons: routes, pages and files by risk (Git churn, "
+                     "complexity, production errors), with routes an existing test reaches cut down. With a regression "
+                     "check (check_id, or base_revision_id) it adds changed lines no uploaded coverage run reached, "
+                     "surviving mutants (file, line, mutator) and the existing tests to run. A route with a recorded "
+                     "baseline says where its characterization tests can be downloaded."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
+         "project": PROJECT, "commit": COMMIT, "check_id": _ID, "base_revision_id": _ID,
+         "limit": {"type": "integer", "minimum": 1, "maximum": 25, "default": 15,
+                   "description": "Rows to return per list."}}}},
+    {"name": "test_changes",
+     "description": ("Weakened tests in a regression check: removed, skipped or focused tests, fewer or looser "
+                     "assertions, rewritten expected values, new mocks of changed code, rewritten snapshots, coverage "
+                     "exclusions and lowered thresholds, each with file, test, line, before and after. Call it after "
+                     "changing tests: a person must accept each confirmed finding in the release gate."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
+         "project": PROJECT, "commit": COMMIT, "check_id": _ID, "base_revision_id": _ID}}},
+    {"name": "test_verification",
+     "description": ("Whether the tests of a regression check hold, from uploaded test, coverage and mutation "
+                     "reports: per test verdicts, behavior_changed on the candidate, how much of the change the tests "
+                     "ran, the mutation score and survivors on changed lines, and existing tests to run."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
+         "project": PROJECT, "commit": COMMIT, "check_id": _ID, "base_revision_id": _ID}}},
+    {"name": "upload_test_report",
+     "description": ("Upload a report from a test run you made, for a regression check: JUnit XML, Cobertura, "
+                     "Clover or lcov coverage, or a Stryker, Infection or mutmut JSON. role says which version ran: "
+                     "'base' or 'candidate'. Needs a personal IDE token of a project operator. Pass report_path "
+                     "(preferred) or content."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["check_id", "role"], "properties": {
+         "project": PROJECT, "commit": COMMIT, "check_id": _ID,
+         "role": {"type": "string", "enum": ["base", "candidate"]},
+         "kind": {"type": "string", "enum": ["junit", "cobertura", "clover", "lcov", "mutation"]},
+         "label": {"type": "string", "maxLength": 120},
+         "content": {"type": "string", "minLength": 1, "maxLength": MAX_TEST_REPORT_BYTES},
+         "report_path": {"type": "string", "description": "Path to the report file."}}}},
+    {"name": "api_fixtures",
+     "description": ("Fixtures recorded from the real back end for this front end's tests: an MSW handler file "
+                     "(mocks/handlers.ts) and JSON fixtures, from the back end's newest recorded baseline for the "
+                     "requests this commit makes. Requests with no recording are listed in missing, never invented. "
+                     "Needs read access to both projects. Pass write_to (a folder, e.g. src) to have the files "
+                     "written there; otherwise their content is returned."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
+         "project": PROJECT, "commit": COMMIT, "provider_project_id": _ID,
+         "write_to": {"type": "string", "description": "Folder to write the files into, e.g. src."}}}},
+]
+ADAPTER_FIELDS = {"project", "commit", "report_path", "write_to"}
+
+
+def _write_fixtures(result: dict[str, Any], folder: str) -> dict[str, Any]:
+    """Write the returned files under ``folder``; a path that would leave it is refused."""
+    root = os.path.realpath(folder)
+    written = []
+    for item in result.get("files") or []:
+        target = os.path.realpath(os.path.join(root, str(item.get("path") or "")))
+        if not target.startswith(root + os.sep):
+            raise ToolError(f"Refusing to write outside {folder}: {item.get('path')}")
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write(str(item.get("content") or ""))
+        written.append(os.path.relpath(target))
+    return {**{k: v for k, v in result.items() if k != "files"}, "written": written}
+
+
+def _test_tool(name: str, args: dict[str, Any], client: Client, project: str,
+               head: Callable[[], str | None]) -> dict[str, Any]:
+    arguments = {key: value for key, value in args.items() if key not in ADAPTER_FIELDS and value is not None}
+    if name == "upload_test_report":
+        if args.get("report_path"):
+            try:
+                with open(args["report_path"], "rb") as handle:
+                    data = handle.read(MAX_TEST_REPORT_BYTES + 1)
+            except OSError as exc:
+                raise ToolError(f"Cannot read {args['report_path']}: {exc.strerror}") from exc
+            if len(data) > MAX_TEST_REPORT_BYTES:
+                raise ToolError("The report exceeds the 10 MB limit.")
+            arguments["content"] = data.decode("utf-8", errors="replace")
+            arguments.setdefault("label", os.path.basename(args["report_path"])[:120])
+        if not isinstance(arguments.get("content"), str) or not arguments["content"].strip():
+            raise ToolError("Pass report_path or content.")
+    commit = args.get("commit") or head()
+    body: dict[str, Any] = {"arguments": arguments}
+    if isinstance(commit, str) and commit.startswith("rev_"):
+        body["revision_id"] = commit
+    elif commit:
+        body["commit_sha"] = commit
+    result = client.request("POST", f"/api/ide/projects/{_segment(project)}/test-tools/{name}", body, timeout=150)
+    if name == "api_fixtures" and args.get("write_to") and isinstance(result, dict):
+        return _write_fixtures(result, str(args["write_to"]))
+    return result
+
+
 TOOLS: list[dict[str, Any]] = [
     {"name": "validate_changes",
      "description": ("Ask Developer Assistant to independently verify your change before you report it as done. "
@@ -758,7 +869,7 @@ TOOLS: list[dict[str, Any]] = [
      "description": "Read a verification's current verdict, for example after validate_changes returned 'incomplete' while running.",
      "inputSchema": {"type": "object", "additionalProperties": False, "required": ["verification_id"], "properties": {
          "project": PROJECT, "verification_id": {"type": "string"}}}},
-] + KNOWLEDGE_TOOLS
+] + TEST_TOOLS + KNOWLEDGE_TOOLS
 
 
 def _segment(value: str) -> str:
@@ -777,8 +888,11 @@ def _wait(client: Client, project: str, verification: dict[str, Any], seconds: i
 
 
 def call_tool(name: str, args: dict[str, Any], client: Client, *, remote: Callable[[], str | None] = _git_remote,
-              sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
+              sleep: Callable[[float], None] = time.sleep,
+              head: Callable[[], str | None] = _git_head) -> dict[str, Any]:
     project = resolve_project(client, args.get("project"), remote)
+    if any(tool["name"] == name for tool in TEST_TOOLS):
+        return _test_tool(name, args, client, project, head)
     known = _knowledge(name, args, client, project)
     if known is not None:
         return known
@@ -838,7 +952,10 @@ def handle(message: dict[str, Any], client_factory: Callable[[], Client], **tool
                                         "screen is built and what depends on it. Before writing or changing an API call, "
                                         "read the operation with get_api_operation; before changing or removing an "
                                         "endpoint, call get_api_consumers. Call validate_changes before telling the user a "
-                                        "change is finished: only DIA's verdict counts as independent verification.")}
+                                        "change is finished: only DIA's verdict counts as independent verification. Before "
+                                        "writing tests, call test_targets; after changing tests, call test_changes: "
+                                        "removing, skipping or loosening a test to make it pass needs a person's "
+                                        "acceptance.")}
     elif method == "ping":
         result = {}
     elif method == "tools/list":

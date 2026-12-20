@@ -1,6 +1,6 @@
 """Laravel config from PHP facts.
 
-Reads the ``returns`` value the ``php-facts-4`` export records for each
+Reads the ``returns`` value the ``php-facts-5`` export records for each
 ``config/*.php`` file (its top-level ``return [...]`` array, spec:
 language-fact-producers, rule 1) and returns a shallow key tree with value
 *types* and env() references. Actual secret values are never extracted:

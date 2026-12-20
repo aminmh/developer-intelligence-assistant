@@ -96,7 +96,10 @@ def mutation_summary(reports: list[dict[str, Any]]) -> dict[str, Any] | None:
                    key=lambda item: (-item[1].get("survived", 0), item[0]))[:20]
     return {"report_id": latest["report_id"], "role": latest["role"], "tool": summary.get("tool"),
             "totals": summary.get("totals"), "score": summary.get("score"),
-            "files": [{"file": path, **row} for path, row in files]}
+            "files": [{"file": path, **row} for path, row in files],
+            # Older reports were parsed before survivors were kept (spec clause 31); they have none to show.
+            "survivors": summary.get("survivors") or [],
+            **({"survivors_note": summary["survivors_note"]} if summary.get("survivors_note") else {})}
 
 
 # --- change coverage -------------------------------------------------------------------------------------
@@ -158,9 +161,11 @@ def change_coverage(changed: dict[str, set[int]], reports: list[dict[str, Any]])
             "not_in_report": sum(1 for row in rows if row["executable"] is None)}
 
 
-def tests_to_run(report: dict[str, Any], tests: list[Any], changed_files: set[str]) -> list[dict[str, Any]]:
+def tests_to_run(report: dict[str, Any], tests: list[Any], changed_files: set[str],
+                 consumers: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Existing tests to run for this change: the impact engine's tests, plus tests whose paths reach a changed
-    route or that import a changed file."""
+    route or that import a changed file; with ``consumers`` (``crossapp.consumer_views``), the front ends' tests
+    that mock or call a changed route and the tests of the pages that call it."""
     from bootstrap.ranking import _tested
 
     found: dict[str, set[str]] = {}
@@ -174,4 +179,9 @@ def tests_to_run(report: dict[str, Any], tests: list[Any], changed_files: set[st
         for reference in test.references:
             if reference in changed_files:
                 found.setdefault(test.file, set()).add(f"imports {reference}")
-    return [{"file": file, "why": sorted(why)} for file, why in sorted(found.items())]
+    rows = [{"file": file, "why": sorted(why)} for file, why in sorted(found.items())]
+    if consumers:
+        from testguard.crossapp import consumer_tests_to_run
+
+        rows += consumer_tests_to_run(consumers, [r for r in report.get("routes") or [] if r.get("path")])
+    return rows

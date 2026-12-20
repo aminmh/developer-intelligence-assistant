@@ -312,3 +312,15 @@ test('only operators upload or delete reports, and only the documented fields ar
     assert.equal(received[1].url, '/projects/shop/regression-checks/rc_1/reports/rr_1');
   });
 });
+
+test('test changes reach the Python API for project readers, read only', async () => {
+  await withServers('viewer', { status: 200, body: { state: 'done', findings: [] } }, async (url, received) => {
+    const response = await fetch(`${url}/api/regression/projects/shop/checks/rc_1/test-changes`);
+    assert.equal(response.status, 200);
+    assert.equal(received[0].url, '/projects/shop/regression-checks/rc_1/test-changes');
+    assert.equal(received[0].method, 'GET');
+    const write = await fetch(`${url}/api/regression/projects/shop/checks/rc_1/test-changes`, { method: 'POST' });
+    assert.equal(write.status, 404);
+    assert.equal(received.length, 1);
+  });
+});

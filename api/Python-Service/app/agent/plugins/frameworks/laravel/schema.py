@@ -10,7 +10,7 @@ schema so answers know the *real* storage shape:
         ...
     ]}
 
-Reads the ``php-facts-4`` call sites (spec: language-fact-producers, rule 1):
+Reads the ``php-facts-5`` call sites (spec: language-fact-producers, rule 1):
 ``Schema::create/table('t', function (Blueprint $table) {...})`` and every
 ``$table->type('col')->modifier()`` call whose ``parent`` is that Schema call.
 Handles the everyday Blueprint DSL:

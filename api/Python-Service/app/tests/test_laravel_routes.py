@@ -1,6 +1,6 @@
 """Laravel route table from PHP facts + project-profile tests.
 
-Routes are read by ``routes_from_facts`` over the ``php-facts-4`` export (the
+Routes are read by ``routes_from_facts`` over the ``php-facts-5`` export (the
 regex route parser is gone; spec: language-fact-producers, rule 1).
 """
 

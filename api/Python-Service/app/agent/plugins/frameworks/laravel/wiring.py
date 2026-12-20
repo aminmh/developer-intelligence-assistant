@@ -10,7 +10,7 @@ Builds the "how is the app wired" facts:
   * middleware        — aliases/groups/global registered in bootstrap/app.php
                        (withMiddleware) or app/Http/Kernel.php (legacy)
 
-Reads the ``php-facts-4`` export only (spec: language-fact-producers, rule 1).
+Reads the ``php-facts-5`` export only (spec: language-fact-producers, rule 1).
 Absence is first-class: an empty provider body is reported as such.
 
 ``extract_wiring(facts)`` returns ``{"providers": [{name, file, registered,

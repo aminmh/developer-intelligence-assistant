@@ -161,7 +161,7 @@ class LaravelFrameworkPlugin(FrameworkPlugin):
     ) -> AnalysisResult:
         """Structural Laravel analysis from PHP facts: routes, models, schema, wiring, …
 
-        Every PHP-derived slice reads the ``php-facts-4`` export of the Laravel
+        Every PHP-derived slice reads the ``php-facts-5`` export of the Laravel
         root (the app's own sandboxed PHP CLI, exported once per analysis); no
         PHP is parsed here (spec: language-fact-producers, rule 1). When facts
         are unavailable the slices are empty and a warning says why. Runtime

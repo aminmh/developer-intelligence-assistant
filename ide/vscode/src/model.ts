@@ -87,6 +87,36 @@ export interface EventDetail {
   revision_id: string | null;
   entries: ImpactEntry[];
   notes: string[];
+  /** Test mocks of the consumer that the new contract version no longer agrees with (agent-written-test-checks clause 37). */
+  stale_mocks?: StaleMock[];
+}
+
+export interface StaleMock {
+  file: string;
+  test: string;
+  line: number;
+  operation: string;
+  fields: string[];
+  problem: string;
+}
+
+/** One Problems-panel warning per stale mock line, newest event first; a line warned by a newer event is skipped. */
+export function staleMockWarnings(details: EventDetail[]): Array<{ projectId: string; file: string; line: number; message: string; eventId: string }> {
+  const seen = new Set<string>();
+  const out: Array<{ projectId: string; file: string; line: number; message: string; eventId: string }> = [];
+  for (const detail of [...details].sort((a, b) => b.event.seq - a.event.seq)) {
+    if (detail.event.kind !== 'contract') continue;
+    for (const mock of detail.stale_mocks ?? []) {
+      const key = `${mock.file}:${mock.line}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const fields = mock.fields.length ? ` (${mock.fields.join(', ')})` : '';
+      out.push({ projectId: projectOf(detail.event), file: mock.file, line: mock.line, eventId: detail.event.event_id,
+        message: `This mock of ${mock.operation} no longer matches ${detail.contract.name}${fields}: ${mock.problem}. `
+          + `Test "${mock.test}" may pass while the real API differs.` });
+    }
+  }
+  return out;
 }
 
 /** A contract draft judged before it is committed (nothing is stored until it is shared). */

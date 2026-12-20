@@ -1,6 +1,6 @@
 """Tests for the Laravel wiring/behaviors/frontend/errors/packages extractors.
 
-The PHP-reading extractors take PHP facts (``php-facts-4``): each test writes its
+The PHP-reading extractors take PHP facts (``php-facts-5``): each test writes its
 PHP into a temporary project and exports facts with the PHP CLI.
 """
 

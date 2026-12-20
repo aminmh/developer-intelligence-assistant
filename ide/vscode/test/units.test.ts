@@ -157,3 +157,20 @@ test('a generated client is behind when its project follows another version', ()
   assert.equal(clientIsBehind(undefined, 'cv_2'), false);
   assert.equal(clientIsBehind(manifest, null), false);
 });
+
+import { staleMockWarnings, type EventDetail } from '../src/model';
+
+test('stale MSW handlers get a warning on their line, newest event first', () => {
+  const detail = (seq: number, kind: string, problem: string): EventDetail => ({
+    event: { event_id: `ce_${seq}`, seq, kind, consumer_project_id: 'web', items: [] } as any,
+    consumer_project_id: 'web', attachment_id: 'ca_1', contract: { source_id: 'cs_1', name: 'Orders API', project_id: 'api' },
+    revision_id: 'rev_1', entries: [], notes: [],
+    stale_mocks: [{ file: 'src/mocks/handlers.ts', test: 'orders > lists', line: 12, operation: 'GET /orders',
+      fields: ['total'], problem }],
+  });
+  const warnings = staleMockWarnings([detail(1, 'contract', 'old'), detail(2, 'contract', 'total is string, the contract says number'),
+    detail(3, 'draft', 'draft')]);
+  assert.equal(warnings.length, 1);
+  assert.deepEqual([warnings[0].file, warnings[0].line, warnings[0].eventId], ['src/mocks/handlers.ts', 12, 'ce_2']);
+  assert.match(warnings[0].message, /GET \/orders no longer matches Orders API \(total\): total is string/);
+});

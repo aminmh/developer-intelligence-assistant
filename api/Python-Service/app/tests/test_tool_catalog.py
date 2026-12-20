@@ -19,8 +19,9 @@ def test_builtins_are_read_only_and_callable():
 
     names = [e["name"] for e in entries]
     assert "code_text_search" in names and "project_structure" in names and names == sorted(names)
-    # Built-ins are read-only except saving a tested Semgrep rule pack, which waits for the user's approval.
-    approved_writes = {"semgrep_save_rule"}
+    # Built-ins are read-only except saving a tested Semgrep rule pack and storing a test report; both wait for
+    # the user's approval.
+    approved_writes = {"semgrep_save_rule", "upload_test_report"}
     assert all(e["agent"]["callable"] and e["builtin"] for e in entries)
     assert all(e["agent"]["effect"] == ("side_effecting" if e["name"] in approved_writes else "read_only") for e in entries)
     assert all(e["agent"]["input_schema"]["type"] == "object" for e in entries)

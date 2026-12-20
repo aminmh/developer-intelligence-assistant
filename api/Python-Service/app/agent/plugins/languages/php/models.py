@@ -2,7 +2,7 @@
 
 Spec: @.archcore/code-quality/language-fact-producers.spec.md, rules 29 and 32-33. These are PHP's
 own built-ins and widely used packages; framework plugins add their framework's parts.
-Values are matched against PHP CLI facts (``php-facts-4``), never against source text.
+Values are matched against PHP CLI facts (``php-facts-5``), never against source text.
 """
 from __future__ import annotations
 

@@ -1,7 +1,7 @@
 """Symfony data for language-neutral checks: design vocabulary and reachability models.
 
 Spec: @.archcore/code-quality/language-fact-producers.spec.md, rules 29 and 32-33. Matched against
-PHP CLI facts (``php-facts-4``), never against source text.
+PHP CLI facts (``php-facts-5``), never against source text.
 """
 from __future__ import annotations
 

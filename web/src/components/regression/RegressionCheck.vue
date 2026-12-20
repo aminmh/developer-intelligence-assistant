@@ -18,6 +18,7 @@ import RegressionStaticRules, { type RuleSummary } from './RegressionStaticRules
 import TestPriorities from './TestPriorities.vue';
 import UpgradeBaseline from './UpgradeBaseline.vue';
 import VerificationPanel from './VerificationPanel.vue';
+import TestChanges from './TestChanges.vue';
 import { attentionTarget, preselectBase, type AttentionItem, type FrameworkVersion, type Summary, type Tab, type Verdict } from './regressionView';
 
 type Head = { tier: string; coverage: string; notes: string[]; partial: { capability: string; status: string; affects: string; reasons: string[] }[];
@@ -186,6 +187,7 @@ onBeforeUnmount(() => { if (timer) clearTimeout(timer); });
         </KeepAlive>
       </div>
 
+      <TestChanges :project-id="projectId" :check-id="done.check_id" />
       <VerificationPanel :project-id="projectId" :check-id="done.check_id" />
     </template>
     </template>

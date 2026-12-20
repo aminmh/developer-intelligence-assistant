@@ -16,7 +16,7 @@ from producers.runner import Limits, RunnerError, run_native
 # Bump PHP_CLI_VERSION whenever any output of the CLI changes, so worker and API outputs stay comparable.
 PHP_CLI_PRODUCER = "php-cli"
 PHP_CLI_VERSION = "php-cli-4"
-PHP_FACTS_SCHEMA = "php-facts-4"
+PHP_FACTS_SCHEMA = "php-facts-5"
 PHP_CHUNK_SCHEMA = "ast-chunk-v1"
 CODE_METRICS_SCHEMA = "code-metrics-1"
 PHP_METRIC_PROFILE = "php-1"
@@ -144,7 +144,7 @@ class PhpCli:
     def inspect_facts(
         self, project_path: str, exclude: Sequence[str] | None = None
     ) -> dict[str, Any]:
-        """Export language facts for framework plugins (schema ``php-facts-4``)."""
+        """Export language facts for framework plugins (schema ``php-facts-5``)."""
         args = [project_path]
         if exclude:
             args.append(",".join(item for item in exclude if item))

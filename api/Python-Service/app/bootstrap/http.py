@@ -42,6 +42,30 @@ async def test_priorities(project_id: str, request: Request, revision_id: str) -
     return await run_in_threadpool(_call, lambda: priorities(project_id, revision_id))
 
 
+@router.get("/projects/{project_id}/test-targets", summary="What to test in one revision, for coding agents")
+async def test_targets(project_id: str, request: Request, revision_id: str = "", check_id: str | None = None,
+                       base_revision_id: str | None = None, commit_sha: str | None = None, limit: int = 15) -> Any:
+    """The ``test_targets`` tool's answer (@.archcore/agent-test-checks/agent-written-test-checks.spec.md clause 22)."""
+    from agent_tools.testing import test_targets as targets
+    from agent_tools.types import ToolCallRejected, ToolContext
+
+    _authorize(request, project_id)
+    if len(revision_id) > 128:
+        raise HTTPException(422, "revision_id is too long.")
+    args = {key: value for key, value in (("check_id", check_id), ("base_revision_id", base_revision_id),
+                                          ("limit", limit)) if value is not None}
+    context = ToolContext(workflow="chat", project_id=project_id, revision_id=revision_id or None,
+                          commit_sha=commit_sha or None)
+
+    def answer() -> Any:
+        try:
+            return targets(args, context)
+        except ToolCallRejected as exc:
+            raise HTTPException(422, exc.message) from exc
+
+    return await run_in_threadpool(answer)
+
+
 @router.post("/projects/{project_id}/regression-checks/{check_id}/reports", status_code=201,
              summary="Upload a test, coverage or mutation report from the developer's own run")
 async def upload_report(project_id: str, check_id: str, request: Request) -> Any:

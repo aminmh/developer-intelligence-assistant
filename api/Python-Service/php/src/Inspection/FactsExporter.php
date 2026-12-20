@@ -15,7 +15,7 @@ use PhpParser\NodeVisitorAbstract;
 use PhpParser\PrettyPrinter\Standard as PrettyPrinter;
 
 /**
- * Language facts for framework plugins (schema ``php-facts-4``).
+ * Language facts for framework plugins (schema ``php-facts-5``).
  *
  * One pass over a project's PHP files with the real parser. Framework plugins
  * (Python, ``agent/plugins/frameworks``) read these facts instead of parsing
@@ -30,7 +30,7 @@ use PhpParser\PrettyPrinter\Standard as PrettyPrinter;
  * with the call whose closure contains them, and the top-level ``return`` value
  * (configuration files).
  *
- * php-facts-4 adds: every method call (with ``receiver_type`` when a parameter, closure
+ * php-facts-5 adds: every method call (with ``receiver_type`` when a parameter, closure
  * parameter or property type names it), anonymous classes (``class@anonymous:<line>``, so a
  * migration's ``up`` and ``down`` are scopes), ``throws`` and ``catches``, each method's
  * ``statements`` count, request ``inputs`` (superglobals, ``php://input``) and ``eval`` as a
@@ -43,7 +43,7 @@ use PhpParser\PrettyPrinter\Standard as PrettyPrinter;
  */
 final class FactsExporter
 {
-    public const SCHEMA = 'php-facts-4';
+    public const SCHEMA = 'php-facts-5';  // 5: coverage_ignores
     public const MAX_CALLS_PER_FILE = 3000;
 
     private PhpAstParser $parser;
@@ -117,6 +117,10 @@ final class FactsVisitor extends NodeVisitorAbstract
     private array $pushed = [];
     /** @var list<array<string,mixed>> */
     private array $includes = [];
+    /** @var list<array{line: int, text: string}> PHPUnit's @codeCoverageIgnore comments */
+    private array $coverageIgnores = [];
+    /** @var array<int,true> start offsets of comments already read */
+    private array $seenComments = [];
     private mixed $returns = null;
     private bool $hasReturn = false;
     /** @var list<array<string,string>> variable name → declared type, one map per function or closure */
@@ -149,7 +153,8 @@ final class FactsVisitor extends NodeVisitorAbstract
             'throws' => $this->throws,
             'catches' => $this->catches,
             'inputs' => $this->inputs,
-        ] + ($this->hasReturn ? ['returns' => $this->returns] : []);
+        ] + ($this->hasReturn ? ['returns' => $this->returns] : [])
+          + ($this->coverageIgnores ? ['coverage_ignores' => $this->coverageIgnores] : []);
     }
 
     /** Fill ``receiver_type`` of ``$this->prop`` receivers from the class's property types. */
@@ -209,6 +214,14 @@ final class FactsVisitor extends NodeVisitorAbstract
 
     public function enterNode(Node $node): mixed
     {
+        foreach ($node->getComments() as $comment) {
+            $position = $comment->getStartFilePos();
+            if (!isset($this->seenComments[$position]) && str_contains($comment->getText(), '@codeCoverageIgnore')) {
+                $this->seenComments[$position] = true;
+                $this->coverageIgnores[] = ['line' => $comment->getStartLine(),
+                                            'text' => mb_substr(trim($comment->getText()), 0, 200)];
+            }
+        }
         if ($node instanceof Stmt\Declare_) {
             foreach ($node->declares as $declare) {
                 if ($declare->key->toString() === 'strict_types'

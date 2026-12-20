@@ -28,27 +28,28 @@ BLOCKING_RULE_SEVERITIES = {"ERROR", "HIGH", "CRITICAL"}  # as regression.static
 
 # Bumped whenever a rule below changes what a given report yields (clause 19).
 # 2: boundary rule findings (dependency-and-boundary-diff spec); 3: finding origin and inferred contracts;
-# 4: front-end release findings (frontend-release-checks spec)
-POLICY_VERSION = "4"
+# 4: front-end release findings (frontend-release-checks spec); 5: weakened-test findings (agent-written-test-checks spec)
+POLICY_VERSION = "5"
 CONFIRMED_SOURCE, INFERRED = "confirmed_source", "inferred"
 ORIGINS = (CONFIRMED_SOURCE, INFERRED)
 
 PASS, CONDITIONAL, BLOCK, INCOMPLETE = "pass", "conditional", "block", "incomplete"
 PASSED, FAILED, SKIPPED, UNAVAILABLE = "passed", "failed", "skipped", "unavailable"
-CHECKS = ("impact", "contracts", "static_rules", "boundaries", "replay", "runtime", "frontend")
+CHECKS = ("impact", "contracts", "static_rules", "boundaries", "replay", "runtime", "frontend", "tests")
 # The finding categories each check owns; a check fails when one of them needs action.
 _CHECK_CATEGORIES = {"impact": ("equivalence", "coverage"), "contracts": ("api_compatibility", "contract_missing"),
                      "static_rules": ("static_rules", "rules_missing", "investigation_unavailable"), "boundaries": ("boundaries",), "replay": ("replay",),
-                     "runtime": ("runtime",), "frontend": ("frontend",)}
+                     "runtime": ("runtime",), "frontend": ("frontend",), "tests": ("test_integrity",)}
 # Checks whose findings can block: when one could not run, nothing proves the gate may pass.
 _BLOCKING_CHECKS = ("static_rules",)
 
 
 def _finding(check_id: str, category: str, key: str, *, severity: str, confidence: str, effect: str,
-             summary: str, evidence: list[dict[str, Any]], origin: str = CONFIRMED_SOURCE) -> dict[str, Any]:
+             summary: str, evidence: list[dict[str, Any]], origin: str = CONFIRMED_SOURCE,
+             acceptance_basis: str | None = None) -> dict[str, Any]:
     digest = hashlib.sha256(f"{category}\x1f{check_id}\x1f{key}".encode()).hexdigest()[:24]
     # The same evidence on another check of the same baseline shares this key, so an acceptance carries (clause 25).
-    carried = hashlib.sha256(f"{category}\x1f{key}".encode()).hexdigest()[:24]
+    carried = hashlib.sha256(f"{category}\x1f{acceptance_basis or key}".encode()).hexdigest()[:24]
     if origin == INFERRED and effect == BLOCKS:  # inferred evidence never blocks (gap handling ADR)
         effect = NEEDS_ACCEPTANCE
     return {"finding_id": f"fnd_{digest}", "acceptance_key": f"acc_{carried}", "category": category,
@@ -289,12 +290,67 @@ def _frontend(check_id: str, report: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+# Weakened-test signals that are certain from structure (agent-written-test-checks spec clause 18).
+_CERTAIN_TEST_SIGNALS = {"test_removed", "test_skipped", "test_focused", "assertions_dropped", "assertion_loosened",
+                         "threshold_lowered"}
+_TEST_SIGNAL_WORDS = {
+    "test_removed": "was removed", "test_skipped": "is now skipped", "test_focused": "is focused, so the other tests stop running",
+    "assertions_dropped": "lost assertions", "assertion_loosened": "checks less strictly",
+    "threshold_lowered": "was lowered", "expectation_changed": "expects a different value while the code it reaches changed",
+    "mock_added": "now mocks code that changed", "snapshot_rewritten": "was rewritten while the code it records changed",
+    "coverage_excluded": "leaves changed lines out of coverage", "mock_drift": "mocks a response the back end does not send",
+}
+
+
+def test_integrity_effect(row: dict[str, Any]) -> str:
+    """Clauses 18-19: certain weakenings need a person's acceptance; the rest inform. None ever blocks
+    (@.archcore/agent-test-checks/weakened-test-findings-need-a-person-in-the-release-gate.adr.md)."""
+    signal, confidence = row.get("signal"), row.get("confidence")
+    if signal in _CERTAIN_TEST_SIGNALS:
+        return NEEDS_ACCEPTANCE
+    if signal == "mock_drift":
+        return NEEDS_ACCEPTANCE if confidence == "confirmed" else ADVISORY
+    if signal == "expectation_changed" and (row.get("behavior_changed") or confidence == "confirmed"):
+        return NEEDS_ACCEPTANCE
+    return ADVISORY
+
+
+def _test_integrity(check_id: str, report: dict[str, Any]) -> list[dict[str, Any]]:
+    """One finding per weakened-test finding (clause 17); acceptances key by signal, file and test (clause 20)."""
+    section = report.get("test_changes") or {}
+    out = []
+    for row in section.get("findings") or []:
+        signal, file, test_id = str(row.get("signal") or ""), str(row.get("file") or ""), str(row.get("test_id") or "")
+        effect = test_integrity_effect(row)
+        subject = f"{test_id} in {file}" if test_id and signal != "threshold_lowered" else (test_id or file)
+        summary = f"{subject} {_TEST_SIGNAL_WORDS.get(signal, 'changed')}."
+        if row.get("behavior_changed"):
+            summary += " Replay or the other side shows the behavior changed: " + ", ".join(
+                row.get("behavior_routes") or row.get("reaches") or []) + "."
+        other = row.get("other_side") or {}
+        if signal == "expectation_changed" and (other.get("reads_old_field") or other.get("stale_mocks")):
+            # Clause 38: the front end still relies on what the test stopped expecting.
+            summary += (f" Project {other.get('project_id')} still reads or mocks "
+                        f"{', '.join(other.get('fields') or []) or 'the old response'} of {other.get('operation')}.")
+        elif signal == "mock_drift" and other.get("operation"):
+            summary += f" The mock no longer matches {other.get('operation')} in project {other.get('project_id')}."
+        evidence = {"type": "test_change", **{key: row.get(key) for key in (
+            "signal", "confidence", "file", "test_id", "line", "before", "after", "reaches", "behavior_changed",
+            "other_side", "runner")}}
+        out.append(_finding(check_id, "test_integrity", f"{signal}|{file}|{test_id}|{row.get('id')}",
+                            severity=("high" if signal == "test_focused" else "medium") if effect != ADVISORY else "low",
+                            confidence=str(row.get("confidence") or "probable"), effect=effect, summary=summary,
+                            evidence=[evidence], acceptance_basis=f"{signal}|{file}|{test_id}"))
+    return out
+
+
 def findings_from_report(report: dict[str, Any]) -> list[dict[str, Any]]:
     """Every finding a regression check report supports, most severe first, deduplicated by id."""
     check_id = str(report.get("check_id") or "")
     found = [*_contracts(check_id, report), *_inferred_contract(check_id, report), *_static_rules(check_id, report), *_drafted_rules(check_id, report), *_boundaries(check_id, report),
              *_routes(check_id, report),
-             *_symbols(check_id, report), *_uncovered(check_id, report), *_frontend(check_id, report)]
+             *_symbols(check_id, report), *_uncovered(check_id, report), *_frontend(check_id, report),
+             *_test_integrity(check_id, report)]
     unique = list({f["finding_id"]: f for f in found}.values())
     unique.sort(key=lambda f: (EFFECTS.index(f["effect"]), SEVERITIES.index(f["severity"]), f["category"],
                                f["summary"], f["finding_id"]))
@@ -387,7 +443,14 @@ def checks_for(report: dict[str, Any], findings: list[dict[str, Any]]) -> list[d
                               + ". Upload the missing tool reports from CI.")
     else:
         frontend = _check_row("frontend", PASSED)
-    return [impact, contracts, rules, boundaries, replay, runtime, frontend]
+    section = report.get("test_changes")
+    if not section:
+        tests = _check_row("tests", SKIPPED, "This check predates the weakened-test check.")
+    elif section.get("state") != "done":
+        tests = _check_row("tests", UNAVAILABLE, section.get("reason") or "The tests of the two revisions were not compared.")
+    else:
+        tests = judged("tests", "Tests were weakened; a person must accept each change.")
+    return [impact, contracts, rules, boundaries, replay, runtime, frontend, tests]
 
 
 def _result(check: dict[str, Any], outcome: str, reason: str, findings: list[dict[str, Any]],

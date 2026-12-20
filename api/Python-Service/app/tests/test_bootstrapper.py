@@ -294,3 +294,30 @@ def test_symfony_gets_a_run_checklist_and_probe_hints_from_its_file_layout(tmp_p
                      ("command", "php -S 127.0.0.1:8000 -t public"), ("port", "8000")]
     probe = [(h.kind, h.name) for h in registry.collect(Capability.PROBE_HINTS, context).records if h.framework == "symfony"]
     assert probe == [("seeder", "AppFixtures"), ("factory", "OrderFactory"), ("validation", "OrderType")]
+
+
+def test_mutation_survivors_are_kept_with_line_mutator_and_replacement():
+    """agent-written-test-checks spec clause 31 and Failure clause 4."""
+    from bootstrap.verify import mutation_summary
+
+    mutants = [{"status": "Survived", "mutatorName": "EqualityOperator", "replacement": "a <= b" + "x" * 200,
+                "location": {"start": {"line": 7, "column": 3}}}, {"status": "Killed", "mutatorName": "BlockStatement"}]
+    mutants += [{"status": "Survived", "mutatorName": "StringLiteral", "replacement": '""',
+                 "location": {"start": {"line": n}}} for n in range(250)]
+    stryker = reports.parse(json.dumps({"schemaVersion": "1", "files": {"src/a.js": {"mutants": mutants}}}))
+    first = stryker["survivors"][0]
+    assert (first["file"], first["line"], first["mutator"]) == ("src/a.js", 7, "EqualityOperator")
+    assert len(first["replacement"]) == 120 and first["replacement"].startswith("a <= b")
+    assert len(stryker["survivors"]) == 200 and stryker["files"]["src/a.js"]["survived"] == 251
+    infection = reports.parse(json.dumps({"stats": {}, "killed": [], "escaped": [{"mutator": {
+        "originalFilePath": "/x/src/A.php", "originalStartLine": 12, "mutatorName": "GreaterThan"},
+        "diff": "--- Original\n+++ New\n@@ @@\n-        return $a > $b;\n+        return $a >= $b;\n"}]}))
+    assert infection["survivors"] == [{"file": "/x/src/A.php", "line": 12, "mutator": "GreaterThan",
+                                       "replacement": "return $a >= $b;"}]
+    mutmut = reports.parse(json.dumps({"killed": 8, "survived": 2, "total": 10, "no_tests": 0}))
+    assert mutmut["survivors"] == [] and "not available" in mutmut["survivors_note"]
+    summary = mutation_summary([{"report_id": "r1", "role": "candidate", "kind": "mutation", "summary": stryker}])
+    assert summary["survivors"][0]["line"] == 7
+    old = mutation_summary([{"report_id": "r0", "role": "base", "kind": "mutation",
+                             "summary": {"tool": "x", "files": {}, "totals": {}, "score": None}}])
+    assert old["survivors"] == []

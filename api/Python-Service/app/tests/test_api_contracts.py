@@ -464,3 +464,14 @@ def test_agent_tools_read_only_attached_contracts(backend, monkeypatch):
     assert error.value.code == "remote_source_not_allowed"
     with pytest.raises(ToolCallRejected):
         contracts._read_operation({"method": "DELETE", "path": "/pets"}, web)
+
+
+def test_consumes_links_over_http(client):
+    """agent-written-test-checks spec clause 34: an operator pairs a consumer with a provider without a contract."""
+    assert client.post("/contracts/projects/web/links", json={}).status_code == 400
+    assert client.post("/contracts/projects/web/links", json={"provider_project_id": "web"}).status_code == 400
+    made = client.post("/contracts/projects/web/links", json={"provider_project_id": "api", "user_id": "op"})
+    assert made.status_code == 200 and made.json()["link"]["consumer_project_id"] == "web"
+    assert [l["provider_project_id"] for l in client.get("/contracts/projects/api/links").json()["links"]] == ["api"]
+    assert client.delete("/contracts/projects/web/links/api").json() == {"deleted": True}
+    assert client.get("/contracts/projects/web/links").json()["links"] == []

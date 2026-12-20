@@ -24,6 +24,7 @@ from bootstrap.churn import FileChurn
 from bootstrap.complexity import FileComplexity
 
 WEIGHTS = {"churn": 0.4, "complexity": 0.3, "errors": 0.3}
+CONSUMER_WEIGHT = 0.3        # front-end components and pages calling a route (spec agent-written-test-checks#41)
 TESTED_FACTOR = 1 / 3
 MAX_ROWS = 200
 MAX_FILE_ROWS = 30
@@ -44,6 +45,7 @@ class Evidence:
     churn: dict[str, FileChurn] | None      # None: no Git history for this revision
     errors: dict[str, dict[str, int]] | None  # file → {"issues", "events"}; None: Sentry not connected
     history: dict[str, Any] | None = None   # {"commits", "since", "shallow"}
+    consumers: list[dict[str, Any]] | None = None   # testguard.crossapp.consumer_views; None: no front end linked
 
 
 def handler_file(record: Any, files: set[str]) -> tuple[str, str | None]:
@@ -148,15 +150,21 @@ def rank(evidence: Evidence) -> dict[str, Any]:
         found = errors.get(unit["file"]) or {}
         unit["issues"], unit["events"] = found.get("issues", 0), found.get("events", 0)
         unit["tested_by"] = _tested(unit["path"], unit["file"], evidence.tests) if unit["kind"] == "route" else []
+        unit["consumers"] = _consumers(unit, evidence.consumers) if unit["kind"] == "route" else []
+        unit["callers"] = sum(len(u["components"]) + len(u["pages"]) for u in unit["consumers"])
     tops = {"churn": max((u["commits"] for u in units), default=0),
             "complexity": max((u["complexity"] for u in units), default=0),
-            "errors": max((math.log1p(u["events"]) for u in units), default=0)}
+            "errors": max((math.log1p(u["events"]) for u in units), default=0),
+            "consumers": max((u["callers"] for u in units), default=0)}
     weights = {name: weight for name, weight in WEIGHTS.items() if available[name]}
+    if evidence.consumers:
+        weights["consumers"] = CONSUMER_WEIGHT
     total_weight = sum(weights.values()) or 1
     for unit in units:
         factors = {"churn": _scale(unit["commits"], tops["churn"]),
                    "complexity": _scale(unit["complexity"], tops["complexity"]),
-                   "errors": _scale(math.log1p(unit["events"]), tops["errors"])}
+                   "errors": _scale(math.log1p(unit["events"]), tops["errors"]),
+                   "consumers": _scale(unit["callers"], tops["consumers"])}
         risk = sum(factors[name] * weight for name, weight in weights.items()) / total_weight
         untested = not unit["tested_by"]
         unit["factors"] = {name: round(factors[name], 3) for name in weights}
@@ -170,7 +178,8 @@ def rank(evidence: Evidence) -> dict[str, Any]:
     files = _file_rows(evidence, handler_files, churn, errors, weights, total_weight)
     return {"routes": [u for u in units if u["kind"] == "route"][:MAX_ROWS],
             "pages": [u for u in units if u["kind"] == "page"][:MAX_ROWS],
-            "files": files, "factors": {name: name in weights for name in WEIGHTS},
+            "files": files, "factors": {name: name in weights for name in (*WEIGHTS, *(
+                ("consumers",) if evidence.consumers is not None else ()))},
             "weights": weights, "history": evidence.history, "notes": notes,
             "counts": {"routes": sum(1 for u in units if u["kind"] == "route"),
                        "untested_routes": sum(1 for u in units if u["kind"] == "route" and not u["tested_by"]),
@@ -192,7 +201,23 @@ def _reasons(unit: dict[str, Any], history: dict[str, Any] | None) -> list[str]:
                        f"reached by {len(unit['tested_by'])} test file(s), e.g. {unit['tested_by'][0]}")
     else:
         reasons.append("a page: test it in a browser")
+    for usage in unit.get("consumers") or []:
+        names = ", ".join(c["name"] for c in usage["components"][:3])
+        reasons.append(f"called by {len(usage['components'])} component(s) and {len(usage['pages'])} page(s) in "
+                       f"{usage['project_id']}" + (f", e.g. {names}" if names else ""))
+        if usage["fields"]:
+            more = len(usage["fields"]) - 8
+            reasons.append(f"{usage['project_id']} reads {', '.join(usage['fields'][:8])}"
+                           + (f" and {more} more" if more > 0 else ""))
     return reasons
+
+
+def _consumers(unit: dict[str, Any], views: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    if not views:
+        return []
+    from testguard.crossapp import route_usage
+
+    return [usage for view in views if (usage := route_usage(view, unit["method"], unit["path"]))]
 
 
 def _file_rows(evidence: Evidence, handler_files: set[str], churn: dict[str, FileChurn],

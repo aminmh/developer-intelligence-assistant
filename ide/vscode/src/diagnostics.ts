@@ -1,7 +1,7 @@
 /** Problems-panel warnings on the exact front-end lines that call a changed API operation. */
 import * as vscode from 'vscode';
 import { anchorRequest } from './anchor';
-import { projectOf, shownSeverity, title, type EventDetail, type ImpactCall, type ImpactEntry } from './model';
+import { projectOf, shownSeverity, staleMockWarnings, title, type EventDetail, type ImpactCall, type ImpactEntry } from './model';
 
 export const DIAGNOSTIC_SOURCE = 'Developer Assistant';
 
@@ -75,6 +75,20 @@ export class ImpactDiagnostics implements vscode.Disposable {
           byFile.set(uri.toString(), bucket);
         }
       }
+    }
+    // Test mocks the new contract no longer agrees with: a warning on the mock's line.
+    for (const warning of staleMockWarnings(sorted)) {
+      const root = rootFor(warning.projectId);
+      const uri = root ? await resolveFile(root, warning.file) : undefined;
+      if (!uri) continue;
+      const line = Math.max(warning.line - 1, 0);
+      const diagnostic = new vscode.Diagnostic(new vscode.Range(line, 0, line, 0), warning.message, vscode.DiagnosticSeverity.Warning);
+      diagnostic.source = DIAGNOSTIC_SOURCE;
+      diagnostic.code = { value: `${warning.eventId}#mock${line}`, target: vscode.Uri.parse(
+        `command:developerAssistant.showChange?${encodeURIComponent(JSON.stringify([warning.eventId]))}`) };
+      const bucket = byFile.get(uri.toString()) ?? { uri, diagnostics: [] };
+      bucket.diagnostics.push(diagnostic);
+      byFile.set(uri.toString(), bucket);
     }
     this.collection.clear();
     for (const { uri, diagnostics } of byFile.values()) this.collection.set(uri, diagnostics);

@@ -277,6 +277,86 @@ class PageRecord:
 
 
 @dataclass(frozen=True)
+class AssertionRecord:
+    """One assertion inside a test (capability ``test_assertions``).
+
+    ``strength`` is on the scale of @api/Python-Service/app/testguard/strength.py (4 exact, 3 equal,
+    2 partial, 1 presence, 0 a project helper of unknown strength); the language plugin places each
+    runner's assertions on it. ``subject_digest`` and ``expected_digest`` hash the checked value and the
+    expected value without positions, so an assertion can be followed across revisions.
+    """
+
+    kind: str                          # as written: "assertSame", "toEqual", "assert ==", "assertEqual"
+    strength: int
+    line: int
+    subject_digest: str = ""
+    expected_digest: str = ""
+    expected_text: str = ""            # the expected value as written, cut to 200 characters
+    negated: bool = False
+
+
+@dataclass(frozen=True)
+class ApiMockRecord:
+    """One faked API response in a front-end test (capability ``test_assertions``).
+
+    ``shape`` holds field names and JSON types only, never values: ``(("id", "number"), ("items[].price", "number"))``.
+    """
+
+    method: str                        # "GET", or "*" when any method matches
+    address: str                       # the path as written, or "" when it is built at run time
+    status: int | None
+    shape: tuple[tuple[str, str], ...]
+    line: int
+    source: str                        # "msw" | "module_mock" | "page_route" | "cy_intercept" | "axios_mock" | "fixture_file"
+    resolved: bool = True              # False when the address or body is built at run time
+    client: str = ""                   # module mocks: the mocked function, "src/api.ts#getOrders"
+    file: str = ""                     # set when the mock sits in another file than the test (an MSW handlers module)
+
+
+@dataclass(frozen=True)
+class TestCaseRecord:
+    """Capability ``test_assertions``: one test and what is inside it.
+
+    Spec: @.archcore/agent-test-checks/agent-written-test-checks.spec.md (Surface). ``test_id`` is the
+    class and method (``OrderTest::test_total``) or the describe path and title (``orders > totals``);
+    ``marker`` is ``skip``, ``xfail``, ``todo`` or ``focus`` when one applies. ``body_digest`` hashes the
+    test body without positions, so a moved test keeps its match.
+    """
+
+    language: str
+    runner: str
+    file: str
+    test_id: str
+    line: int
+    end_line: int = 0
+    marker: str | None = None
+    marker_text: str = ""
+    assertions: tuple[AssertionRecord, ...] = ()
+    mocks: tuple[str, ...] = ()        # patched or mocked targets, dotted or Class::method
+    body_digest: str = ""
+    api_mocks: tuple[ApiMockRecord, ...] = ()
+
+
+@dataclass(frozen=True)
+class TestFileGapRecord:
+    """Capability ``test_assertions``: a test file the provider could not read, and why."""
+
+    language: str
+    file: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class CoverageIgnoreRecord:
+    """Capability ``test_assertions``: a comment that leaves code out of coverage (``pragma: no cover``)."""
+
+    language: str
+    file: str
+    line: int
+    text: str
+
+
+@dataclass(frozen=True)
 class PackageRecord:
     """Capability ``installed_packages``: one package a lockfile pins, as the project runs it.
 

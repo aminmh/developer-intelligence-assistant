@@ -8,7 +8,7 @@ Answers "what can throw here?", "are custom exceptions used?":
   * handler_configured — bootstrap/app.php ``->withExceptions(...)`` or a
                         legacy app/Exceptions/Handler.php
 
-Reads the ``php-facts-4`` export only (``throws``/``catches`` per file; spec:
+Reads the ``php-facts-5`` export only (``throws``/``catches`` per file; spec:
 language-fact-producers, rule 1). Honest absence: a project with no
 app/Exceptions and no throws reports empty lists.
 

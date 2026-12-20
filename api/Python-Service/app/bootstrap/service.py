@@ -57,9 +57,22 @@ def _history(project_id: str, snapshot: dict[str, Any]) -> tuple[Any, str | None
         return None, f"{exc} Change frequency is left out."
 
 
+def _consumers(project_id: str, notes: list[str]) -> list[dict[str, Any]] | None:
+    """The front ends calling this project (spec agent-written-test-checks#41-43); None when none is linked."""
+    from testguard.crossapp import consumer_views
+
+    try:
+        views = consumer_views(project_id, notes=notes)
+    except Exception:  # noqa: BLE001 — the ranking stands without the front ends
+        notes.append("The linked front ends could not be read, so their calls are left out.")
+        return None
+    return views or None
+
+
 def priorities(project_id: str, revision_id: str, *, loader: Callable[[str, str], Any] | None = None,
                sentry: Callable[[str], list[dict[str, Any]] | None] = _sentry_issues,
-               history: Callable[[str, dict[str, Any]], tuple[Any, str | None]] = _history) -> dict[str, Any]:
+               history: Callable[[str, dict[str, Any]], tuple[Any, str | None]] = _history,
+               consumers: Callable[[str, list[str]], list[dict[str, Any]] | None] = _consumers) -> dict[str, Any]:
     from agent.core.capability import Capability
     from bootstrap.churn import map_paths
     from bootstrap.complexity import GRAMMARS, measure
@@ -86,13 +99,17 @@ def priorities(project_id: str, revision_id: str, *, loader: Callable[[str, str]
                 complexity[path] = measured
     churn, history_note = history(project_id, revision.snapshot)
     issues = sentry(project_id)
+    consumer_notes: list[str] = []
+    views = consumers(project_id, consumer_notes)
     evidence = Evidence(
         files=files, routes=list(collected[Capability.ROUTE_ANALYSIS].records),
         pages=list(collected[Capability.PAGE_ROUTES].records), tests=list(collected[Capability.TEST_CONVENTIONS].records),
         complexity=complexity, churn=map_paths(churn.files, files) if churn else None,
         errors=errors_by_file(issues, files) if issues is not None else None,
-        history={"commits": churn.commits, "since": churn.since, "shallow": churn.shallow} if churn else None)
+        history={"commits": churn.commits, "since": churn.since, "shallow": churn.shallow} if churn else None,
+        consumers=views)
     result = rank(evidence)
+    result["notes"] += consumer_notes
     if history_note:
         result["notes"].insert(0, history_note)
     gaps = [gap["reason"] for capability in (Capability.ROUTE_ANALYSIS, Capability.TEST_CONVENTIONS)
@@ -174,7 +191,21 @@ def _changed(project_id: str, check: dict[str, Any], loader: Callable[[str, str]
     return changed, tests
 
 
-def verification(store: Any, project_id: str, check_id: str, *, loader: Callable[[str, str], Any] | None = None) -> dict[str, Any]:
+def _survivors_on(changed: dict[str, set[int]], survivors: list[dict[str, Any]]) -> dict[str, Any]:
+    """Survivors on the change's lines (agent-written-test-checks spec clause 25). Reports name files by the path
+    the tool saw, often absolute, so a survivor matches a changed file that ends its path."""
+    def lines_of(path: str) -> set[int] | None:
+        path = path.replace("\\", "/")
+        return next((lines for name, lines in changed.items() if path == name or path.endswith("/" + name)), None)
+
+    rows = [row for row in survivors if row.get("line") in (lines_of(str(row.get("file") or "")) or set())]
+    return {"survivors": len(rows), "rows": rows[:40],
+            "note": "Counts survivors the report kept (at most 200); killed mutants are not kept per line, so there is "
+                    "no score for changed lines alone."}
+
+
+def verification(store: Any, project_id: str, check_id: str, *, loader: Callable[[str, str], Any] | None = None,
+                 consumers: Callable[[str, list[str]], list[dict[str, Any]] | None] = _consumers) -> dict[str, Any]:
     from bootstrap.verify import change_coverage, mutation_summary, tests_to_run, verify_tests
 
     if loader is None:
@@ -190,9 +221,14 @@ def verification(store: Any, project_id: str, check_id: str, *, loader: Callable
         changed, tests = _changed(project_id, check, loader)
     except Exception:  # noqa: BLE001 — the verdicts still stand without the change's lines
         notes.append("The two revisions' sources could not be read, so change coverage and tests to run are left out.")
-    result = {"check_id": check_id, **verify_tests(check_id, uploaded), "mutation": mutation_summary(uploaded),
+    views = consumers(project_id, notes) if check["report"].get("routes") else None
+    mutation = mutation_summary(uploaded)
+    if mutation is not None and changed:
+        mutation["changed_lines"] = _survivors_on(changed, mutation.get("survivors") or [])
+    result = {"check_id": check_id, **verify_tests(check_id, uploaded), "mutation": mutation,
               "change_coverage": change_coverage(changed, uploaded),
-              "tests_to_run": tests_to_run(check["report"], tests, set(changed)) if changed or check["report"].get("tests") else [],
+              "tests_to_run": tests_to_run(check["report"], tests, set(changed), views)
+              if changed or check["report"].get("tests") or views else [],
               "changed_files": len(changed), "reports": [_brief(report) for report in uploaded], "notes": notes}
     if not uploaded:
         result["notes"].append("No reports uploaded yet. Run the bundle's tests on the base version with a JUnit "

@@ -51,7 +51,8 @@ MARKERS = ("pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "Pipfi
 
 class PythonLanguagePlugin(SourceLanguagePlugin):
     capabilities = (Capability.LANGUAGE_FACTS, Capability.CODE_METRICS, Capability.DESIGN_VOCABULARY,
-                    Capability.TOOLCHAIN, Capability.TEST_CONVENTIONS, Capability.INSTALLED_PACKAGES)
+                    Capability.TOOLCHAIN, Capability.TEST_CONVENTIONS, Capability.INSTALLED_PACKAGES,
+                    Capability.TEST_ASSERTIONS)
 
     def __init__(self) -> None:
         super().__init__("python", PYTHON_EXTENSIONS, [python_ast_spec()])
@@ -82,6 +83,14 @@ class PythonLanguagePlugin(SourceLanguagePlugin):
             if facts is None:
                 raise CapabilityUnavailable("No Python file of this revision could be parsed, so tests cannot be listed.")
             return provide_tests(context, facts)
+        if capability == Capability.TEST_ASSERTIONS:  # markers, assertions, mocks and body digests per test
+            from agent.plugins.languages.python.assertions import provide_assertions
+
+            facts = context.facts("python")
+            if facts is None:
+                raise CapabilityUnavailable("No Python file of this revision could be parsed, so test assertions "
+                                            "cannot be read.")
+            return provide_assertions(context, facts)
 
         if capability == Capability.CODE_METRICS:
             return [MetricProfileRecord(
