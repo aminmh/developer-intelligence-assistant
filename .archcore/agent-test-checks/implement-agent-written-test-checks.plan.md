@@ -107,41 +107,53 @@ Decisions: @.archcore/agent-test-checks/weakened-tests-are-found-by-comparing-te
 
 ### Phase 4: front end and back end together
 
-12. [ ] T12 API mocks in front-end tests: MSW (`http.*`, `rest.*`), `jest.mock` and `vi.mock` of API client modules with `mockResolvedValue`, Playwright `page.route`, Cypress `cy.intercept`, axios-mock-adapter, and JSON fixtures a test imports; shapes only
+12. [x] T12 API mocks in front-end tests: MSW (`http.*`, `rest.*`), `jest.mock` and `vi.mock` of API client modules with `mockResolvedValue`, Playwright `page.route`, Cypress `cy.intercept`, axios-mock-adapter, and JSON fixtures a test imports; shapes only
 
     - files: @api/Python-Service/app/agent/plugins/languages/javascript/assertions.py @api/Python-Service/app/agent/plugins/languages/javascript/mocks.py
     - covers: spec#32, F7
     - done when: `... pytest tests/test_testguard_crossapp.py -k "msw or module_mock"` passes
+    - note: mock records keep field names and JSON types, never values; `vi.mock`/`jest.mock` factories are recorded as `module_mock` with the client function (`src/api.ts#getOrder`) and reach their request through the UI map. JSON fixtures no test imports are listed as unused. `.cy.` files now count as tests.
+    - proof: `pytest tests/test_testguard_crossapp.py -k "msw or module_mock"` @ 0e169b1
 
-13. [ ] T13 Pairing: consumer and provider through contract attachments, or an operator-set `consumes` link with path matching; the consumer window
+13. [x] T13 Pairing: consumer and provider through contract attachments, or an operator-set `consumes` link with path matching; the consumer window
 
     - files: @api/Python-Service/app/testguard/crossapp.py @api/Python-Service/app/api_contracts/store.py
     - covers: spec#33-34, spec#40, F6
     - done when: `... pytest tests/test_testguard_crossapp.py -k "pairing or window"` passes
+    - note: links live in a new `project_links` table, with `GET/POST/DELETE /contracts/projects/{p}/links`; creating one needs operator rights on the consumer and read access to the provider. Contract pairing wins over a link. In T16, `path_matches` stopped letting an API prefix plus a parameter match an unrelated route (`/api/orders/{id}` against `/invoices`).
+    - proof: `pytest tests/test_testguard_crossapp.py -k "pairing or window"` @ aab6d23
 
-14. [ ] T14 `mock_drift` against the contract and against recordings; `stale_mocks` in contract change events; warnings on mock lines in the VS Code extension
+14. [x] T14 `mock_drift` against the contract and against recordings; `stale_mocks` in contract change events; warnings on mock lines in the VS Code extension
 
     - files: @api/Python-Service/app/testguard/crossapp.py @api/Python-Service/app/api_contracts/events.py @ide/vscode/src/diagnostics.ts
     - covers: spec#35-37
     - done when: `... pytest tests/test_testguard_crossapp.py -k "drift or stale"` passes and the extension test shows a warning on a stale MSW handler
+    - note: `stale_mocks` is computed when a contract event's detail is read (`ContractService.event_detail`), not in `events.py`: the consumer's mocks are read from its newest indexed revision then, and revisions' tests are cached. It covers contract events only; a replay-only change has no consumer event to carry it. A mock missing fields is not drift; extra fields, other types and undocumented statuses are. The extension check is `npm test` in ide/vscode (`staleMockWarnings`), 14 passed.
+    - proof: `pytest tests/test_testguard_crossapp.py -k "drift or stale"` @ 6e26409
 
-15. [ ] T15 Two-sided escalation of `expectation_changed`, with `other_side` in the finding and the gate effect
+15. [x] T15 Two-sided escalation of `expectation_changed`, with `other_side` in the finding and the gate effect
 
     - files: @api/Python-Service/app/testguard/crossapp.py @api/Python-Service/app/release/gate.py
     - covers: spec#18-19, spec#38-39
     - done when: `... pytest tests/test_testguard_crossapp.py -k escalation` passes
+    - note: the old field comes from replay differences (body paths the base had) and from keys the old expected value names that the new one does not. A coordinated change is seen through consumer mocks that moved off the old field in the window; page snapshots that changed to match are not compared yet (known gap of clause 39).
+    - proof: `pytest tests/test_testguard_crossapp.py -k escalation` @ 81e1d2e
 
-16. [ ] T16 Cross-app targets and tests to run: route weight from calling components and pages, fields the consumer's models read, consumer tests and page tests to run
+16. [x] T16 Cross-app targets and tests to run: route weight from calling components and pages, fields the consumer's models read, consumer tests and page tests to run
 
     - files: @api/Python-Service/app/bootstrap/ranking.py @api/Python-Service/app/bootstrap/verify.py @api/Python-Service/app/agent_tools/testing.py
     - covers: spec#41-43
     - done when: `... pytest tests/test_testguard_crossapp.py -k targets` passes
+    - note: callers add a `consumers` factor (weight 0.3) only when a front end is linked, so rankings of unlinked projects do not change. Fields read are traced reads plus the properties of the typed model a request names.
+    - proof: `pytest tests/test_testguard_crossapp.py -k targets` @ 743736f
 
-17. [ ] T17 Recorded fixtures: MSW handler file and JSON fixtures from baseline recordings; `api_fixtures` tool, Python route, IDE route and MCP tool; access to both projects
+17. [x] T17 Recorded fixtures: MSW handler file and JSON fixtures from baseline recordings; `api_fixtures` tool, Python route, IDE route and MCP tool; access to both projects
 
     - files: @api/Python-Service/app/testguard/fixtures.py @api/Python-Service/app/agent_tools/testing.py @web/src/server/ideRoutes.ts @ide/mcp/
     - covers: spec#44-46
     - done when: `... pytest tests/test_testguard_crossapp.py -k fixtures` passes and a generated handler file runs in a sample React app's Vitest suite on the developer's machine
+    - note: Python has no project access model, so `api_fixtures` is not offered to DIA's chat: it runs through the IDE route only, where the web server checks read access to the back end the result names before returning it. The MCP tool can write the files (`write_to`), refusing paths that leave the folder. Vitest check: a generated handler file, with a JSON and a CSV recording, served a fetch-based API module under Vitest 2 + MSW 2 (2 passed); a full React component render was not part of it.
+    - proof: `pytest tests/test_testguard_crossapp.py -k fixtures` @ e87c4ea
 
 ### Phase 5: proof
 
@@ -172,6 +184,7 @@ Decisions: @.archcore/agent-test-checks/weakened-tests-are-found-by-comparing-te
 - 2026-12-19: chosen after the bootstrapper: the weakened-test check and agent tools come before suite-health features.
 - 2026-12-19: the user asked to use DIA's indexing of both front-end and back-end apps; phase 4 added (T12-T17) and the live check moved to T18.
 - 2026-12-19: the four ADRs are accepted; implementation starts on `feature/agent-test-checks`, cut from `feature/legacy-test-bootstrapper`. The bootstrapper's `test_verification` and `test_priorities` tools (in `agent_tools/regression.py`) move into `agent_tools/testing.py` in T9; `test_targets` replaces `test_priorities`.
+- 2026-12-20, Phase 4: a consumer's regression check compares its mocks with each provider (`test_changes.cross_app.providers`); a provider's check escalates its changed expectations by each consumer (`cross_app.consumers`). No partner or no indexed revision is a stated skip. Phase 4 proven.
 - 2026-12-19, Phase 1:
   - The JavaScript provider sits in `languages/javascript/assertions.py` and is served by the `typescript` language plugin, which covers JavaScript on this base.
   - Each runner's strictness order lives in its language plugin. `testguard/strength.py` holds only the shared scale (4 exact, 3 equal, 2 partial, 1 presence, 0 a project helper of unknown strength) and `loosened()`, so core code names no runner.
