@@ -20,7 +20,8 @@ The VS Code extension must read contract change events outside a browser session
   - read the UI map, contract versions and operations, conformance reports, and where consumers call an operation (added 2026-12-07 for the MCP server's project knowledge tools);
   - acknowledge events for its owner;
   - preview and share contract drafts, as described below;
-  - start an agent change verification and upload its test results, when its owner operates the project (added 2026-12-05, @.archcore/regression/coding-agents-verify-changes-through-mcp-over-ide-tokens.adr.md).
+  - start an agent change verification and upload its test results, when its owner operates the project (added 2026-12-05, @.archcore/regression/coding-agents-verify-changes-through-mcp-over-ide-tokens.adr.md);
+  - upload a test, coverage or mutation report through the `upload_test_report` test tool, when its owner operates the project (added 2026-12-20, @.archcore/agent-test-checks/coding-agents-reach-dia-through-an-mcp-adapter-over-the-ide-api.adr.md).
 
   It cannot change contracts or anything else.
 - A workspace is matched to a project by its Git remote, compared with the configured Git sources: `owner/name` on GitHub, `host/path` on other hosts such as a self-hosted GitLab. Otherwise the user chooses the project by hand.

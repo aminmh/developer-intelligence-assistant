@@ -1,6 +1,6 @@
 ---
 title: "Checks for Agent-Written Tests: Weakened Test Changes, Both Sides of the API, and Test Tools for Coding Agents"
-status: draft
+status: accepted
 tags:
   - "api"
   - "regression"
@@ -23,16 +23,16 @@ Not covered: running tests or mutation tools (the developer or their agent does)
 - Capability `TEST_ASSERTIONS` (`test_assertions`) with `TestCaseRecord` in @api/Python-Service/app/agent/core/records.py: `language`, `runner`, `file`, `test_id` (class and method, or describe path and title), `line`, `end_line`, `marker` (`skip`, `xfail`, `todo`, `focus` or none) and `marker_text`, `assertions` (`AssertionRecord`: `kind`, `strength`, `subject_digest`, `expected_digest`, `expected_text` cut to 200 characters, `line`, `negated`), `mocks` (target names), `body_digest`. The capability also returns `TestFileGapRecord` (a test file that could not be read, and why) and `CoverageIgnoreRecord` (a coverage-exclusion comment in any file). Language plugins provide it: `python` from `ast` (pytest, unittest), the `typescript` plugin from Tree-sitter for JavaScript and TypeScript (Jest, Vitest, Mocha with chai, node:test, Playwright test), and `php` from the calls the PHP facts exporter records (PHPUnit, Pest; `php-facts-5` adds `coverage_ignores`).
 - Strength scale in @api/Python-Service/app/testguard/strength.py: 4 exact, 3 equal, 2 partial, 1 presence, 0 a project helper of unknown strength. Each language plugin places its runners' assertions on it.
 - `TestCaseRecord` also carries `api_mocks` for front-end tests (each `method`, `address`, `status`, `shape`, `line`, `source`: `msw`, `module_mock`, `page_route`, `cy_intercept`, `axios_mock`, `fixture_file`); `shape` holds field names and JSON types, never values.
-- Package @api/Python-Service/app/testguard/ [assumption: new]: `strength.py` (strictness order per runner), `config.py` (thresholds and snapshot paths), `compare.py` (matching and signals), `crossapp.py` (consumer and provider pairing, mock drift, escalation), `fixtures.py` (recorded fixtures), `service.py`.
+- Package @api/Python-Service/app/testguard/: `strength.py` (strictness order per runner), `config.py` (thresholds and snapshot paths), `compare.py` (matching and signals), `crossapp.py` (consumer and provider pairing, mock drift, escalation), `fixtures.py` (recorded fixtures), `service.py`.
 - Regression report section `test_changes`: `findings[]` (`signal`, `confidence`, `file`, `test_id`, `line`, `before`, `after`, `reaches[]`, `behavior_changed`, `other_side` with project, revision, operation, components and pages), `gaps[]`, `counts`.
-- A project link `consumes` in @api/Python-Service/app/api_contracts/store.py [assumption: new], set by an operator, pairs a consumer with a provider when no contract does.
+- A project link `consumes` (table `project_links` in @api/Python-Service/app/api_contracts/store.py; `GET|POST|DELETE /contracts/projects/{p}/links`), set by an operator of the consumer who can read the provider, pairs a consumer with a provider when no contract does; contract pairing wins over a link.
 - Contract change events gain `stale_mocks[]` per consumer (file, test, line, operation, the mismatched fields).
 - Release gate: check `tests` owning category `test_integrity` in @api/Python-Service/app/release/gate.py.
 - Mutation summaries gain `survivors[]` (`file`, `line`, `mutator`, `replacement` cut to 120 characters), at most 200, in @api/Python-Service/app/bootstrap/reports.py.
-- Python routes: `GET /projects/{p}/regression-checks/{c}/test-changes`; `GET /projects/{p}/test-targets?revision_id=&base_revision_id=`; `GET /projects/{p}/api-fixtures?revision_id=&operations=`.
-- Tools in @api/Python-Service/app/agent_tools/testing.py [assumption: new]: `test_targets`, `test_changes`, `test_verification`, `api_fixtures` (read only), `upload_test_report` (side effecting); workflows `chat`, `code_refactor`.
-- IDE routes in @web/src/server/ideRoutes.ts: `GET /api/ide/projects/:projectId/test-targets?commit=&base=`, `GET …/test-changes?commit=&base=`, `GET …/regression-checks/:checkId/verification`, `GET …/api-fixtures?commit=&operations=`, `POST …/regression-checks/:checkId/reports`.
-- MCP adapter @ide/mcp/ [assumption: new]: a stdio MCP server exposing the five tools over the IDE routes, configured by `DIA_URL` and `DIA_TOKEN`.
+- Python routes: `GET /projects/{p}/regression-checks/{c}/test-changes`; `GET /projects/{p}/test-targets?revision_id=&base_revision_id=`; `GET /projects/{p}/api-fixtures?revision_id=&operations=`; `POST /projects/{p}/test-tools/{tool}`, which resolves the commit and runs the chat's handler.
+- Tools in @api/Python-Service/app/agent_tools/testing.py: `test_targets`, `test_changes`, `test_verification`, `upload_test_report` (side effecting) in workflows `chat`, `code_refactor`; `api_fixtures` (read only) through the IDE route only, since only the web server can check read access to the back end it names.
+- IDE route in @web/src/server/ideRoutes.ts: `POST /api/ide/projects/:projectId/test-tools/:tool` for all five tools, forwarded to the Python route; for `api_fixtures` it checks read access to the provider before and after the call.
+- MCP adapter @ide/mcp/dia_mcp.py: a stdio MCP server exposing the five tools over the IDE route, configured by `DIA_URL` and `DIA_TOKEN`; `api_fixtures` takes `write_to` to write the files into the agent's folder, refusing paths outside it.
 
 ## Normative Behavior
 
@@ -135,3 +135,10 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 
 - 2026-12-19: the user asked how DIA can help now that coding agents write tests easily, and chose the weakened-test check and agent tools as the next features.
 - 2026-12-19: the user asked to use DIA's indexing of both front-end and back-end apps; added mock drift, recorded fixtures, two-sided escalation and cross-app targets (clauses 32-46).
+- 2026-12-20, shipped on `feature/agent-test-checks` (PR #135); from the implementation plan:
+  - `test_verification` reports `mutation.changed_lines`, the survivors on changed lines matched by path suffix, not a score: reports keep survivors but not killed mutants per line.
+  - `stale_mocks` is computed when a contract event's detail is read (`ContractService.event_detail`), from the consumer's newest indexed revision. It covers contract events only; a replay-only change has no consumer event to carry it. A mock missing fields is not drift; extra fields, other types and undocumented statuses are.
+  - The `consumers` ranking factor (weight 0.3) applies only when a front end is linked, so unlinked projects rank as before.
+  - Known gaps: the UI map does not follow reads through React `useState`, so React is confirmed by its stale mock rather than its reads; page snapshots that changed to match a coordinated change are not compared (clause 39); a project's own assertion helpers have unknown strength.
+  - Live check: `python scripts/weakened_tests_live_check.py [--work DIR] [--php-image php:8.4-cli]` (@api/Python-Service/scripts/weakened_tests_live_check.py). Set the apps up on the host and run the check in the `python-api` container, since the PHP facts exporter cannot run on macOS (`RLIMIT_AS` in `preexec_fn`).
+- 2026-12-20: accepted at the branch review.
