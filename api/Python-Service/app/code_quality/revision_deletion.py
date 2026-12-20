@@ -4,6 +4,7 @@ from __future__ import annotations
 import fcntl
 import re
 import threading
+import time
 from urllib.error import HTTPError, URLError
 
 from telemetry.registry import default_registry
@@ -16,6 +17,43 @@ class RevisionBusy(RuntimeError):
 
 class RevisionStorageUnavailable(RuntimeError):
     pass
+
+
+# How long a removal waits for the index worker to stop this revision's own job.
+WORKER_STOP_WAIT_SECONDS = 60
+
+
+def _take_worker_lock(registry, project_id: str, reference: str, handle, *,
+                      wait: float = WORKER_STOP_WAIT_SECONDS, sleep=time.sleep) -> bool:
+    """Make sure no index job is working on this revision; True when the worker lock is held.
+
+    The worker lock is global, so it is held for as long as any project's job runs. Removal only needs
+    it to keep a job off this revision:
+
+    * lock free: take it;
+    * another revision's job holds it: that job never touches this revision's data, and while it holds
+      the lock no job for this revision can start, so removal goes on without the lock (False);
+    * this revision's own job holds it: cancel it (it stops between batches) and wait for the lock.
+    """
+    def free() -> bool:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            return False
+
+    if free():
+        return True
+    running = registry.running_jobs()
+    if running and (project_id, reference) not in running:
+        return False
+    registry.cancel_index(project_id, reference)
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        if free():
+            return True
+        sleep(0.5)
+    raise RevisionBusy("The indexing job for this revision is stopping. Retry in a minute.")
 
 
 def remove_revision(project_id: str, revision_id: str) -> bool:
@@ -34,10 +72,7 @@ def remove_revision(project_id: str, revision_id: str) -> bool:
     try:
         with registry.lock(project_id, reference, blocking=False):
             with (registry.root / "index-worker.lock").open("a") as worker_lock:
-                try:
-                    fcntl.flock(worker_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError as exc:
-                    raise RevisionBusy("An indexing job is running. Retry when it completes.") from exc
+                holds_worker = _take_worker_lock(registry, project_id, reference, worker_lock)
                 with _locks_guard:
                     rebuild_lock = _locks.setdefault(snapshot.collection, threading.Lock())
                 if not rebuild_lock.acquire(blocking=False):
@@ -49,6 +84,12 @@ def remove_revision(project_id: str, revision_id: str) -> bool:
                     if registry.has_deployment(project_id, reference):
                         raise RevisionBusy("Stop the running deployment for this revision before removing it.")
                     with registry._connect() as db:
+                        db.execute("BEGIN IMMEDIATE")
+                        if not holds_worker and db.execute(
+                                "SELECT 1 FROM index_jobs WHERE project_id=? AND commit_sha=? AND state='running'",
+                                (project_id, reference)).fetchone():
+                            # The other job finished and the worker took this revision before it was marked.
+                            raise RevisionBusy("The indexing job for this revision just started. Retry in a minute.")
                         db.execute("UPDATE snapshots SET state='deleting', updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND revision_id=?", (project_id, revision_id))
                         db.execute("DELETE FROM index_jobs WHERE project_id=? AND commit_sha=?", (project_id, reference))
 
