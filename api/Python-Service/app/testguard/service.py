@@ -53,7 +53,7 @@ def change_from_report(report: dict[str, Any], tests: list[Any]) -> Change:
 
 
 def check_contexts(base: Any, candidate: Any, report: dict[str, Any], *, tests: list[Any] | None = None,
-                   registry: Any = None) -> dict[str, Any]:
+                   registry: Any = None, crossapp: Any = None) -> dict[str, Any]:
     """``test_changes`` for two ``RevisionContext``s and the report's static evidence."""
     from agent.core.capability import Capability
     from agent.core.records import CoverageIgnoreRecord, TestCaseRecord, TestFileGapRecord, TestRecord
@@ -86,8 +86,16 @@ def check_contexts(base: Any, candidate: Any, report: dict[str, Any], *, tests: 
         *compare_snapshots(snapshots, change),
         *compare_coverage_ignores(of(old, CoverageIgnoreRecord), ignores_after, change),
     ]
+    cross_app = None
+    if crossapp is not None:      # this project's test mocks against the back end it calls (clauses 33-36)
+        try:
+            drift, cross_app = crossapp(cases_after)
+            findings += drift
+        except Exception as exc:  # noqa: BLE001 — the single-side findings stand without the other side
+            logger.warning("test_changes_crossapp_failed error_type=%s", type(exc).__name__)
+            cross_app = {"state": "unavailable", "reason": "The back end could not be read to compare test mocks."}
     findings = sort_findings(findings)
-    return {"state": "done", "findings": findings, "counts": counts(findings),
+    return {"state": "done", "findings": findings, "counts": counts(findings), "cross_app": cross_app,
             "gaps": _gaps(new, cases_after, of(new, TestFileGapRecord), tests),
             "tests": {"base": len(of(old, TestCaseRecord)), "candidate": len(cases_after)},
             "base_revision_id": report.get("base_revision_id"),
@@ -105,7 +113,7 @@ def _sha(revision: Any) -> str | None:
 
 
 def check_revisions(base: Any, candidate: Any, report: dict[str, Any], *, tests: list[Any] | None = None,
-                    registry: Any = None) -> dict[str, Any]:
+                    registry: Any = None, crossapp: Any = None) -> dict[str, Any]:
     """``test_changes`` for two loaded revisions (``archive_loader`` each), as the regression check runs it."""
     from code_quality.framework_evidence import archive_context
 
@@ -113,14 +121,53 @@ def check_revisions(base: Any, candidate: Any, report: dict[str, Any], *, tests:
     with ExitStack() as stack:
         old = stack.enter_context(archive_context(base_archive, _names(base_archive), _sha(base)))
         new = stack.enter_context(archive_context(candidate_archive, _names(candidate_archive), _sha(candidate)))
-        return check_contexts(old, new, report, tests=tests, registry=registry)
+        return check_contexts(old, new, report, tests=tests, registry=registry, crossapp=crossapp)
+
+
+_CASES: dict[tuple[str, str], list[Any]] = {}     # a revision never changes, so its tests can be kept
+_CASES_KEPT = 16
+
+
+def test_cases_for(project_id: str, revision_id: str, *, loader: Any = None, registry: Any = None) -> list[Any]:
+    """The ``TestCaseRecord``s of one indexed revision (another project's, for the cross-app checks)."""
+    key = (project_id, revision_id)
+    if loader is None and registry is None and key in _CASES:
+        return _CASES[key]
+    cases = _read_cases(project_id, revision_id, loader=loader, registry=registry)
+    if loader is None and registry is None:
+        if len(_CASES) >= _CASES_KEPT:
+            _CASES.pop(next(iter(_CASES)))
+        _CASES[key] = cases
+    return cases
+
+
+def _read_cases(project_id: str, revision_id: str, *, loader: Any = None, registry: Any = None) -> list[Any]:
+    from agent import default_registry
+    from agent.core.capability import Capability
+    from agent.core.records import TestCaseRecord
+    from code_quality.framework_evidence import archive_context
+
+    if loader is None:
+        from regression.service import _load_revision as loader
+    revision = loader(project_id, revision_id)
+    archive = revision.archive_loader()
+    with archive_context(archive, _names(archive), _sha(revision)) as context:
+        collected = (registry or default_registry()).collect(Capability.TEST_ASSERTIONS, context)
+    return [record for record in collected.records if isinstance(record, TestCaseRecord)]
 
 
 def apply(report: dict[str, Any], base: Any, candidate: Any, *, tests: list[Any] | None = None,
           checker: Any = None) -> None:
     """Fill ``report["test_changes"]``; a failure leaves the rest of the report standing and says why."""
     try:
-        report["test_changes"] = (checker or check_revisions)(base, candidate, report, tests=tests)
+        if checker is None:
+            from testguard.crossapp import consumer_checks
+
+            project_id = report.get("project_id")
+            cross = consumer_checks(project_id, report.get("candidate_revision_id")) if project_id else None
+            report["test_changes"] = check_revisions(base, candidate, report, tests=tests, crossapp=cross)
+        else:
+            report["test_changes"] = checker(base, candidate, report, tests=tests)
     except Exception as exc:  # noqa: BLE001 — the rest of the report stands; the gap is stated
         logger.warning("regression_test_changes_failed error_type=%s", type(exc).__name__)
         report["test_changes"] = {"state": "unavailable", "findings": [], "counts": {}, "gaps": [],

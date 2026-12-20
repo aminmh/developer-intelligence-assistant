@@ -969,7 +969,8 @@ class ContractService:
                 return row
         raise ContractInputError("This project does not consume the contract that changed.")
 
-    def event_detail(self, event_id: str, project_id: str, *, ui_map_loader: Any = None) -> dict[str, Any]:
+    def event_detail(self, event_id: str, project_id: str, *, ui_map_loader: Any = None,
+                     test_loader: Any = None) -> dict[str, Any]:
         """One event with every item and what it touches in the consumer project (file and line of each call)."""
         event = self.store.get_event(event_id)
         if event["kind"] == "usage" or (event["kind"] == "code" and self.role_for(event, project_id) == "provider"):
@@ -1003,10 +1004,38 @@ class ContractService:
             items = by_operation.get(entry["operation"], [])
             entry["items"] = items
             entry["severity"] = min((item["severity"] for item in items), key=order.__getitem__, default="risky")
+        stale = self._stale_mocks(event, attachment, project_id, revision_id, set(by_operation), notes,
+                                  ui_map_loader=ui_map_loader, test_loader=test_loader)
         return {"event": event, "consumer_project_id": project_id, "attachment_id": attachment["attachment_id"],
                 "contract": {"source_id": source["source_id"], "name": source["name"], "project_id": source["project_id"]},
                 "revision_id": revision_id, "call_sites_from": self._revision_summary(project_id, revision_id),
-                "entries": entries, "notes": notes}
+                "entries": entries, "notes": notes, "stale_mocks": stale}
+
+    def _stale_mocks(self, event: dict[str, Any], attachment: dict[str, Any], project_id: str, revision_id: str | None,
+                     operations: set[str], notes: list[str], *, ui_map_loader: Any = None,
+                     test_loader: Any = None) -> list[dict[str, Any]]:
+        """The consumer's test mocks the new contract version no longer agrees with
+        (@.archcore/agent-test-checks/agent-written-test-checks.spec.md clause 37). Empty when unreadable."""
+        if event["kind"] != "contract" or not event.get("to_version_id") or not revision_id:
+            return []
+        from testguard.crossapp import mock_drift
+
+        try:
+            if test_loader is None:
+                from testguard.service import test_cases_for as test_loader
+            cases = test_loader(project_id, revision_id)
+            if not any(getattr(case, "api_mocks", ()) for case in cases):
+                return []
+            _a, _s, ui_map = self._consumer_inputs(attachment["attachment_id"], revision_id, ui_map_loader)
+            model = self.store.get_version(event["to_version_id"], with_model=True)["model"]
+            findings, _unresolved = mock_drift(cases, calls=ui_map.get("http_calls") or [], model=model,
+                                               other={"project_id": event["provider_project_id"]})
+        except Exception:  # noqa: BLE001 — stale mocks are an addition; the event still reads without them
+            notes.append("The project's tests could not be read, so mocks this change made stale are not listed.")
+            return []
+        return [{"file": row["file"], "test": row["test_id"], "line": row["line"],
+                 "operation": row["other_side"]["operation"], "fields": row.get("fields", []), "problem": row["before"]}
+                for row in findings if row["other_side"]["operation"] in operations]
 
     def _revision_summary(self, project_id: str, revision_id: str | None) -> dict[str, Any] | None:
         """Which commit a consumer's call sites were read from, so the IDE can tell how fresh they are."""

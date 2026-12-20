@@ -213,3 +213,128 @@ def test_consumer_window_uses_revisions_newest_when_the_provider_was_indexed():
     assert consumer_window("web", "api", "rev_base", "rev_cand", registry) == {"base": "rev_w1", "candidate": "rev_w2"}
     assert newest_ready("web", registry)["revision_id"] == "rev_w3"
     assert consumer_window("new", "api", "rev_base", "rev_cand", registry) == {"base": None, "candidate": None}
+
+
+# --- T14: mock drift and stale mocks (clauses 35-37, Failure 6-7) -------------------------------------------
+
+from agent.core.records import ApiMockRecord, TestCaseRecord  # noqa: E402
+
+MODEL = {"dialect": "openapi-3.0", "title": "Orders", "api_version": "1", "base_paths": ["/api"], "operations": {
+    "GET /orders/{id}": {"method": "GET", "path": "/orders/{id}",
+                         "responses": {"200": {"content": {"application/json": {"$ref": "#/schemas/Order"}}},
+                                       "404": {"content": {}}}},
+    "GET /orders": {"method": "GET", "path": "/orders", "responses": {"200": {"content": {"application/json": {
+        "type": "array", "items": {"$ref": "#/schemas/Order"}}}}}}},
+    "schemas": {"Order": {"type": "object", "properties": {
+        "id": {"type": "integer"}, "total": {"type": "number"}, "note": {"type": "string", "nullable": True},
+        "items": {"type": "array", "items": {"type": "object", "properties": {"sku": {"type": "string"}}}}}}},
+}
+
+
+def _case(*mocks, test_id="orders > shows"):
+    return TestCaseRecord(language="javascript", runner="vitest", file="src/orders.test.ts", test_id=test_id, line=3,
+                          end_line=20, marker=None, marker_text="", assertions=(), mocks=(), body_digest="d",
+                          api_mocks=tuple(mocks))
+
+
+def _mock(address="/api/orders/{id}", status=200, shape=(("id", "number"),), method="GET", **extra):
+    return ApiMockRecord(method=method, address=address, status=status, shape=tuple(shape), line=7, source="msw", **extra)
+
+
+def _index_model():
+    return json.loads(json.dumps(MODEL))
+
+
+def test_drift_against_the_contract_is_confirmed():
+    from testguard.crossapp import mock_drift
+
+    model = _index_model()
+    good = _mock(shape=(("id", "number"), ("total", "number"), ("note", "null"), ("items", "array"), ("items[].sku", "string")))
+    renamed = _mock(shape=(("id", "number"), ("amount", "number")))
+    retyped = _mock(shape=(("id", "string"),))
+    status = _mock(status=201)
+    listed = _mock(address="/api/orders", shape=(("[].id", "number"), ("[].price", "number")))
+    findings, unresolved = mock_drift([_case(good, renamed, retyped, status, listed)], calls=[], model=model,
+                                      other={"project_id": "api", "revision_id": "rev_api"})
+    assert len(findings) == 4 and unresolved == []
+    assert all(f["signal"] == "mock_drift" and f["confidence"] == "confirmed" for f in findings)
+    assert any("amount is not in the response" in f["before"] for f in findings)
+    assert any("id is string, the contract says number" in f["before"] for f in findings)
+    assert any("status 201 is not a documented response" in f["before"] for f in findings)
+    assert any("[].price is not in the response" in f["before"] for f in findings)
+    assert findings[0]["other_side"]["project_id"] == "api" and findings[0]["other_side"]["operation"].startswith("GET /orders")
+
+
+def test_module_mocks_reach_the_contract_through_the_ui_map():
+    from testguard.crossapp import mock_drift
+
+    mock = ApiMockRecord(method="*", address="", status=200, shape=(("id", "number"), ("customer", "string")), line=4,
+                         source="module_mock", client="src/api.ts#getOrder")
+    calls = [{"id": 1, "method": "GET", "url": "/api/orders/{id}", "file": "src/api.ts", "symbol": "getOrder"}]
+    findings, _ = mock_drift([_case(mock)], calls=calls, model=_index_model(), other={"project_id": "api"})
+    assert [f["fields"] for f in findings] == [["customer"]]
+    orphan = ApiMockRecord(method="*", address="", status=200, shape=(), line=9, source="module_mock", client="src/x.ts#y")
+    built = _mock(address="", resolved=False)
+    _, unresolved = mock_drift([_case(orphan, built)], calls=calls, model=_index_model(), other={})
+    assert [row["line"] for row in unresolved] == [9, 7]
+
+
+def test_drift_against_recordings_is_probable_without_a_contract():
+    from testguard.crossapp import mock_drift
+
+    recorded = [{"method": "GET", "path": "/orders/{order}", "status": 200, "content_type": "application/json",
+                 "body": json.dumps({"id": 1, "total": 4.5, "lines": [{"sku": "a"}], "tags": []}).encode(),
+                 "baseline_id": "bl_1"}]
+    mocks = [_mock(shape=(("id", "number"), ("total", "string"))), _mock(shape=(("id", "number"), ("lines[].price", "number"))),
+             _mock(shape=(("tags[].name", "string"),)), _mock(shape=(("id", "number"), ("total", "number")))]
+    findings, _ = mock_drift([_case(*mocks)], calls=[], recorded=recorded, other={"project_id": "api"})
+    assert {f["confidence"] for f in findings} == {"probable"} and len(findings) == 2
+    assert any("total is string, the recording has number" in f["before"] for f in findings)
+    assert any("lines[].price is not in the recorded response" in f["before"] for f in findings)
+
+
+def test_the_check_step_skips_without_a_provider_and_names_what_it_compared(tmp_path):
+    from api_contracts.store import ContractStore
+    from testguard.crossapp import consumer_checks
+
+    store = ContractStore(tmp_path)
+    registry = _Registry([_rev("api", "rev_api", "2026-12-01T00:00")])
+    step = consumer_checks("web", "rev_web", contracts=store, registry=registry, ui_map_loader=lambda *_: {})
+    findings, section = step([_case(_mock())])
+    assert findings == [] and section["state"] == "skipped" and "No provider is linked" in section["reason"]
+
+    source = store.create_source("api", "upload", "Orders", {})
+    version, _created = store.record_valid(source["source_id"], _index_model(), "hash1")
+    store.attach(source["source_id"], "api", "provider")
+    store.attach(source["source_id"], "web", "consumer")
+    findings, section = step([_case(_mock(shape=(("id", "number"), ("amount", "number"))))])
+    assert [f["signal"] for f in findings] == ["mock_drift"]
+    [compared] = section["providers"]
+    assert (compared["project_id"], compared["revision_id"], compared["against"]) == ("api", "rev_api", "contract")
+    assert findings[0]["other_side"]["revision_id"] == "rev_api"
+    assert version is not None
+
+
+def test_stale_mocks_are_listed_on_the_consumer_event(tmp_path):
+    from api_contracts.service import ContractService
+    from api_contracts.store import ContractStore
+
+    store = ContractStore(tmp_path / "c")
+    service = ContractService(store, registry=_Registry([]), storage=None, fetcher=lambda _u: b"")
+    source = store.create_source("api", "upload", "Orders", {})
+    old, _ = store.record_valid(source["source_id"], _index_model(), "h1")
+    changed = json.loads(json.dumps(MODEL))
+    changed["schemas"]["Order"]["properties"].pop("total")
+    new, _ = store.record_valid(source["source_id"], changed, "h2")
+    store.attach(source["source_id"], "web", "consumer")
+    event = store.record_event(source["source_id"], "api", "contract",
+                               [{"operation": "GET /orders/{id}", "severity": "breaking", "message": "total removed"}],
+                               max_severity="breaking", summary={"breaking": 1}, from_version_id=old["version_id"],
+                               to_version_id=new["version_id"])
+    cases = [_case(_mock(shape=(("id", "number"), ("total", "number"))))]
+    ui_map = {"revision_id": "rev_web", "http_calls": [], "components": [], "notes": []}
+    detail = service.event_detail(event["event_id"], "web", ui_map_loader=lambda *_: ui_map,
+                                  test_loader=lambda *_: cases)
+    assert detail["stale_mocks"] == [{"file": "src/orders.test.ts", "test": "orders > shows", "line": 7,
+                                      "operation": "GET /orders/{id}", "fields": ["total"],
+                                      "problem": "contract: total is not in the response"}]
