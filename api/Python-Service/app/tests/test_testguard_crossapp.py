@@ -608,3 +608,27 @@ def test_fixtures_tool_is_ide_only_and_runs_through_the_ide_route():
         "project_id": p, "revision_id": r, "provider_project_id": "api", "files": [], "operations": [], "missing": []})
     assert out["state"] == "done" and out["provider_project_id"] == "api"
 
+
+def test_escalation_ignores_value_changes_and_names_every_front_end():
+    from testguard.crossapp import escalate, old_fields
+
+    differences = [{"where": "body", "path": "$.total", "base": "number:12", "candidate": "number:13"},
+                   {"where": "body", "path": "$.coupon", "base": "null", "candidate": "<missing>"},
+                   {"where": "body", "path": "$.discount_code", "base": "<missing>", "candidate": "null"}]
+    report = _provider_report(before="assertSame(null, $response->json('coupon'))",
+                              after="assertSame(null, $response->json('discount_code'))", differences=differences)
+    assert old_fields(report["test_changes"]["findings"][0], report["routes"][0]) == ["coupon"]
+    reads = {**ORDER_UI, "components": [{**ORDER_UI["components"][0], "field_reads": [
+        {"call": 0, "path": "coupon", "file": "src/OrderView.tsx", "line": 8, "source": "member"},
+        {"call": 0, "path": "total", "file": "src/OrderView.tsx", "line": 9, "source": "member"}]}]}
+    consumers = [{"project_id": name, "window": {"base": f"{name}_1", "candidate": f"{name}_2"}, "ui_map": reads,
+                  "cases": [], "base_cases": []} for name in ("react", "vue")]
+    escalate(report, consumers=consumers)
+    other = report["test_changes"]["findings"][0]["other_side"]
+    assert other["project_id"] == "react" and other["reads_old_field"] == ["coupon"]
+    assert [row["project_id"] for row in other["also"]] == ["vue"] and "_escalated" not in other
+
+    value_only = _provider_report(before="assertSame(12, $response->json('total'))",
+                                  after="assertSame(13, $response->json('total'))", differences=differences[:1])
+    escalate(value_only, consumers=consumers[:1])
+    assert value_only["test_changes"]["findings"][0]["confidence"] == "probable"

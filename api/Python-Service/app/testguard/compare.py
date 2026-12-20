@@ -113,7 +113,9 @@ def align(base: tuple[Any, ...], candidate: tuple[Any, ...]) -> tuple[list[tuple
 def describe(assertion: Any) -> str:
     strength = NAMES.get(assertion.strength, "unknown")
     expected = f"({assertion.expected_text})" if assertion.expected_text else ""
-    return f"{'not ' if assertion.negated and not assertion.kind.startswith('not') else ''}{assertion.kind}{expected} [{strength}]"
+    # `assertNotNull`, `not.toBe` and `assertIsNot` name their negation already.
+    named = "not" in assertion.kind.lower().replace("nothing", "")
+    return f"{'not ' if assertion.negated and not named else ''}{assertion.kind}{expected} [{strength}]"
 
 
 # ── reach ─────────────────────────────────────────────────────────────────────

@@ -439,12 +439,14 @@ def _quoted_keys(text: str) -> set[str]:
 
 
 def old_fields(finding: dict[str, Any], route: dict[str, Any] | None) -> list[str]:
-    """Response fields the provider's change moved away from: replay differences where the base had the field,
-    and keys the old expected value names that the new one does not."""
+    """Response fields the provider's change took away: replay differences where the base had the field and the
+    candidate does not, and keys the old expected value names that the new one does not. A field whose value
+    changed is not one: a front end reading it is expected to."""
     found: set[str] = set()
     for row in ((route or {}).get("replay") or {}).get("differences") or []:
         for diff in row.get("differences") or []:
-            if diff.get("where") == "body" and diff.get("base") != "<missing>" and str(diff.get("path", "")).startswith("$"):
+            if diff.get("where") == "body" and diff.get("base") != "<missing>" and diff.get("candidate") == "<missing>" \
+                    and str(diff.get("path", "")).startswith("$"):
                 field_path = _field_of_diff(str(diff["path"]))
                 if field_path:
                     found.add(field_path)
@@ -517,11 +519,21 @@ def escalate(report: dict[str, Any], *, consumers: list[dict[str, Any]]) -> list
                          "coordinated": bool(matched), "coordinated_fields": matched}
                 if reads or stale:
                     finding["confidence"] = CONFIRMED
-                finding["other_side"] = other
+                previous = finding.get("other_side")
+                if previous and previous.get("project_id") != other["project_id"] and previous.get("_escalated"):
+                    # More than one front end: the first stays the other side; the rest are named with it.
+                    previous.setdefault("also", []).append({k: other[k] for k in (
+                        "project_id", "revision_id", "reads_old_field", "stale_mocks", "coordinated")})
+                    previous["coordinated"] = previous["coordinated"] or other["coordinated"]
+                else:
+                    finding["other_side"] = {**other, "_escalated": True}
                 if matched:
                     finding["behavior_routes"] = sorted({*finding.get("behavior_routes", []), name})
         compared.append({"project_id": consumer["project_id"], "window": consumer["window"], "state": "done",
                          "findings": touched})
+    for finding in section.get("findings") or []:
+        if isinstance(finding.get("other_side"), dict):
+            finding["other_side"].pop("_escalated", None)
     return compared
 
 
