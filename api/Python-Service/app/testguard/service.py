@@ -124,36 +124,43 @@ def check_revisions(base: Any, candidate: Any, report: dict[str, Any], *, tests:
         return check_contexts(old, new, report, tests=tests, registry=registry, crossapp=crossapp)
 
 
-_CASES: dict[tuple[str, str], list[Any]] = {}     # a revision never changes, so its tests can be kept
+_CASES: dict[tuple[str, str], tuple[list[Any], list[Any]]] = {}   # a revision never changes, so its tests can be kept
 _CASES_KEPT = 16
 
 
-def test_cases_for(project_id: str, revision_id: str, *, loader: Any = None, registry: Any = None) -> list[Any]:
-    """The ``TestCaseRecord``s of one indexed revision (another project's, for the cross-app checks)."""
+def test_records_for(project_id: str, revision_id: str, *, loader: Any = None,
+                     registry: Any = None) -> tuple[list[Any], list[Any]]:
+    """(``TestCaseRecord``s, ``TestRecord``s) of one indexed revision (another project's, for the cross-app checks)."""
     key = (project_id, revision_id)
     if loader is None and registry is None and key in _CASES:
         return _CASES[key]
-    cases = _read_cases(project_id, revision_id, loader=loader, registry=registry)
+    found = _read_records(project_id, revision_id, loader=loader, registry=registry)
     if loader is None and registry is None:
         if len(_CASES) >= _CASES_KEPT:
             _CASES.pop(next(iter(_CASES)))
-        _CASES[key] = cases
-    return cases
+        _CASES[key] = found
+    return found
 
 
-def _read_cases(project_id: str, revision_id: str, *, loader: Any = None, registry: Any = None) -> list[Any]:
-    from agent import default_registry
+def test_cases_for(project_id: str, revision_id: str, *, loader: Any = None, registry: Any = None) -> list[Any]:
+    """The ``TestCaseRecord``s of one indexed revision."""
+    return test_records_for(project_id, revision_id, loader=loader, registry=registry)[0]
+
+
+def _read_records(project_id: str, revision_id: str, *, loader: Any = None,
+                  registry: Any = None) -> tuple[list[Any], list[Any]]:
     from agent.core.capability import Capability
-    from agent.core.records import TestCaseRecord
-    from code_quality.framework_evidence import archive_context
+    from agent.core.records import TestCaseRecord, TestRecord
+    from code_quality.framework_evidence import archive_context, collect_capabilities
 
     if loader is None:
         from regression.service import _load_revision as loader
     revision = loader(project_id, revision_id)
     archive = revision.archive_loader()
     with archive_context(archive, _names(archive), _sha(revision)) as context:
-        collected = (registry or default_registry()).collect(Capability.TEST_ASSERTIONS, context)
-    return [record for record in collected.records if isinstance(record, TestCaseRecord)]
+        collected = collect_capabilities(context, {Capability.TEST_ASSERTIONS, Capability.TEST_CONVENTIONS}, registry)
+    return ([r for r in collected[Capability.TEST_ASSERTIONS].records if isinstance(r, TestCaseRecord)],
+            [r for r in collected[Capability.TEST_CONVENTIONS].records if isinstance(r, TestRecord)])
 
 
 def apply(report: dict[str, Any], base: Any, candidate: Any, *, tests: list[Any] | None = None,
@@ -185,7 +192,7 @@ def apply(report: dict[str, Any], base: Any, candidate: Any, *, tests: list[Any]
     link_behavior(report)
 
 
-__all__ = ["apply", "change_from_report", "check_contexts", "check_revisions", "section_for_check", "test_cases_for"]
+__all__ = ["apply", "change_from_report", "check_contexts", "check_revisions", "section_for_check", "test_cases_for", "test_records_for"]
 
 
 def section_for_check(store: Any, project_id: str, check_id: str) -> dict[str, Any]:

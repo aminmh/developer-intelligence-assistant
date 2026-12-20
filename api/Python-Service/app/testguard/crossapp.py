@@ -92,13 +92,22 @@ def path_matches(address: str, template: str) -> bool:
     """``/api/orders/{id}`` matches the route ``/orders/{order}`` or ``/api/orders/{order}``: parameters match any
     segment, and a consumer's API prefix (``/api``) may sit in front of the provider's route."""
     mine, theirs = _segments(address), _segments(template)
-    if not theirs or len(mine) < len(theirs):
+    if not theirs or len(mine) < len(theirs) or len(mine) - len(theirs) > 2:
         return False
     tail = mine[len(mine) - len(theirs):]
     for a, b in zip(tail, theirs):
-        if not (a == b or (a.startswith("{") and a.endswith("}")) or (b.startswith("{") and b.endswith("}"))):
+        if not (a == b or _param(a) or _param(b)):
             return False
-    return len(mine) == len(theirs) or len(mine) - len(theirs) <= 2
+    if len(mine) == len(theirs):
+        return True
+    # With a prefix in front, the prefix must be fixed text and the route must share some fixed text with the
+    # address: otherwise `/api/orders/{id}` would match `/invoices` through its parameter alone.
+    prefix = mine[:len(mine) - len(theirs)]
+    return not any(_param(part) for part in prefix) and any(a == b and not _param(a) for a, b in zip(tail, theirs))
+
+
+def _param(segment: str) -> bool:
+    return segment.startswith("{") and segment.endswith("}")
 
 
 def match_operation(method: str, address: str, operations: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -568,5 +577,113 @@ def provider_checks(project_id: str, *, contracts: Any = None, registry: Any = N
     return run
 
 
+# --- cross-app targets and tests to run (clauses 41-43) ----------------------------------------------------
+
+def consumer_views(project_id: str, *, contracts: Any = None, registry: Any = None, ui_map_loader: Any = None,
+                   test_loader: Any = None, notes: list[str] | None = None) -> list[dict[str, Any]]:
+    """Each consumer of ``project_id`` at its newest ready revision: UI map, test cases and tests. A consumer that
+    cannot be read is named in ``notes`` and left out."""
+    if contracts is None:
+        from api_contracts.store import default_store
+        contracts = default_store()
+    consumers = [p for p in partners(project_id, contracts) if p.role == "consumer"]
+    if not consumers:
+        return []
+    if registry is None:
+        from telemetry.registry import default_registry
+        registry = default_registry()
+    if ui_map_loader is None:
+        from projects.frontend.service import ui_map_for_revision as ui_map_loader
+    if test_loader is None:
+        from testguard.service import test_records_for as test_loader
+    views = []
+    for partner in consumers:
+        revision = newest_ready(partner.project_id, registry)
+        if revision is None:
+            if notes is not None:
+                notes.append(f"Front end {partner.project_id} has no indexed revision, so its calls are left out.")
+            continue
+        try:
+            ui_map = ui_map_loader(partner.project_id, revision["revision_id"]) or {}
+        except Exception:  # noqa: BLE001 — the other consumers still count
+            if notes is not None:
+                notes.append(f"Front end {partner.project_id} could not be read, so its calls are left out.")
+            continue
+        try:
+            cases, tests = test_loader(partner.project_id, revision["revision_id"])
+        except Exception:  # noqa: BLE001 — calls and pages still count without its tests
+            cases, tests = [], []
+            if notes is not None:
+                notes.append(f"The tests of front end {partner.project_id} could not be read.")
+        views.append({"project_id": partner.project_id, "revision_id": revision["revision_id"],
+                      "matched_by": partner.matched_by, "ui_map": ui_map, "cases": cases, "tests": tests})
+    return views
+
+
+def _sites(ui_map: dict[str, Any], method: str, path: str) -> list[dict[str, Any]]:
+    method = method.upper()
+    return [c for c in ui_map.get("http_calls") or [] if c.get("url")
+            and (method in ("ANY", "*") or str(c.get("method") or "").upper() in (method, "*", ""))
+            and path_matches(str(c["url"]), path)]
+
+
+def route_usage(view: dict[str, Any], method: str, path: str) -> dict[str, Any] | None:
+    """Clauses 41-42: the components and pages of one consumer that call a provider route, and the response
+    fields it reads (traced reads, and the properties of the typed model the request names)."""
+    from api_contracts.conformance import Reach
+
+    ui_map = view.get("ui_map") or {}
+    sites = _sites(ui_map, method, path)
+    if not sites:
+        return None
+    seen = Reach(ui_map).of(sites)
+    ids = {site.get("id") for site in sites}
+    fields = {read["path"] for component in ui_map.get("components") or []
+              for read in component.get("field_reads") or [] if read.get("call") in ids and read.get("path")}
+    models = {model["name"]: model for model in ui_map.get("models") or []}
+    typed = []
+    for site in sites:
+        model = models.get(str(site.get("response_type") or "").removesuffix("[]"))
+        if model:
+            typed.append(model["name"])
+            fields |= {prop["name"] for prop in model.get("properties") or []}
+    return {"project_id": view["project_id"], "revision_id": view.get("revision_id"),
+            "components": [{"name": c["name"], "file": c["file"]} for c in seen["components"]][:20],
+            "pages": seen["routes"][:20], "calls": seen["calls"][:20], "fields": sorted(fields)[:60],
+            "models": sorted(set(typed))}
+
+
+def consumer_tests_to_run(views: list[dict[str, Any]], routes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Clause 43: consumer tests that mock or call a changed operation, and tests of the pages that render the
+    calling components."""
+    from agent.plugins.languages.javascript.mocks import normalize_address
+    from bootstrap.ranking import _tested
+
+    rows = []
+    for view in views:
+        found: dict[str, set[str]] = {}
+        ui_map = view.get("ui_map") or {}
+        calls = ui_map.get("http_calls") or []
+        for route in routes:
+            method, path = str(route.get("method") or "ANY").upper(), str(route.get("path") or "")
+            name = f"{method} {path}"
+            for case, _mock in _mocks_for(view.get("cases") or [], method, path, calls):
+                found.setdefault(case.file, set()).add(f"mocks {name}")
+            usage = route_usage(view, method, path)
+            if usage is None:
+                continue
+            calling = {call["file"] for call in usage["calls"]} | {c["file"] for c in usage["components"]}
+            for test in view.get("tests") or []:
+                if calling & set(test.references):
+                    found.setdefault(test.file, set()).add(f"imports code that calls {name}")
+            page_files = {r.get("path"): r.get("file") or "" for r in ui_map.get("routes") or []}
+            for page in usage["pages"]:
+                for file in _tested(normalize_address(page) or page, page_files.get(page, ""), view.get("tests") or []):
+                    found.setdefault(file, set()).add(f"tests page {page}, which calls {name}")
+        rows += [{"project_id": view["project_id"], "file": file, "why": sorted(why)}
+                 for file, why in sorted(found.items())]
+    return rows
+
+
 __all__ = ["CONTRACT", "MATCHED_BY_PATH", "Partner", "body_shape", "consumer_window", "match_operation",
-           "consumer_checks", "escalate", "mock_address", "mock_drift", "old_fields", "newest_ready", "partners", "path_matches", "provider_checks", "recorded_responses", "skipped"]
+           "consumer_checks", "consumer_tests_to_run", "consumer_views", "escalate", "mock_address", "mock_drift", "old_fields", "newest_ready", "partners", "path_matches", "provider_checks", "route_usage", "recorded_responses", "skipped"]

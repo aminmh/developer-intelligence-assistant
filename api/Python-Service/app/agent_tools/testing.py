@@ -100,6 +100,9 @@ def _find_check(store: Any, context: ToolContext, args: dict[str, Any], *, finis
 def _unit(unit: dict[str, Any], downloads: dict[tuple[str, str], str], project_id: str) -> dict[str, Any]:
     row = {key: unit.get(key) for key in ("rank", "kind", "method", "path", "handler", "file", "function",
                                           "priority", "risk", "reasons", "tested_by")}
+    if unit.get("consumers"):      # front-end components, pages and fields that depend on the route
+        row["consumers"] = [{key: usage.get(key) for key in ("project_id", "revision_id", "components", "pages",
+                                                             "fields", "models")} for usage in unit["consumers"]]
     baseline = downloads.get((str(unit.get("method") or "").upper(), str(unit.get("path") or "")))
     if baseline:
         row["characterization_tests"] = {

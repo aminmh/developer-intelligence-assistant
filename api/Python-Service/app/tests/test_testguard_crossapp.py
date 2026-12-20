@@ -433,3 +433,87 @@ def test_escalation_skips_without_a_consumer_and_uses_the_window(tmp_path):
     [consumer] = report["test_changes"]["cross_app"]["consumers"]
     assert consumer["window"] == {"base": "web_1", "candidate": "web_2"}
     assert ("map", "web_2") in seen and ("tests", "web_1") in seen and ("map", "web_3") not in seen
+
+
+# --- T16: cross-app targets and tests to run (clauses 41-43) ------------------------------------------------
+
+import dataclasses  # noqa: E402
+
+from agent.core.records import TestRecord  # noqa: E402
+
+TARGET_UI = {
+    "http_calls": [{"id": 0, "method": "GET", "url": "/api/orders/{id}", "file": "src/api.ts", "symbol": "getOrder",
+                    "line": 3, "response_type": "Order"},
+                   {"id": 1, "method": "GET", "url": "/api/users", "file": "src/api.ts", "symbol": "getUsers", "line": 9}],
+    "components": [{"id": "c1", "name": "OrderView", "file": "src/OrderView.tsx", "http_calls": [0], "via_imports": [],
+                    "via_imports_unresolved": [], "field_reads": [{"call": 0, "path": "lines[].sku", "file": "src/OrderView.tsx",
+                                                                   "line": 8, "source": "member"}]},
+                   {"id": "c2", "name": "OrderBadge", "file": "src/OrderBadge.tsx", "http_calls": [0], "via_imports": [],
+                    "via_imports_unresolved": [], "field_reads": []}],
+    "routes": [{"path": "/orders/:id", "component": "OrderView", "file": "src/pages/OrderPage.tsx", "http_calls": [0]}],
+    "models": [{"name": "Order", "file": "src/types.ts", "line": 1,
+                "properties": [{"name": "id", "optional": False}, {"name": "total", "optional": False}]}]}
+
+
+def _view():
+    tests = [TestRecord(framework="vitest", file="src/OrderView.test.tsx", test_class="", methods=(), references=("src/OrderView.tsx",)),
+             TestRecord(framework="playwright", file="e2e/orders.spec.ts", test_class="", methods=(), references=("/orders/3",)),
+             TestRecord(framework="vitest", file="src/users.test.ts", test_class="", methods=(), references=("src/Users.tsx",))]
+    mock_case = _case(_mock(address="/api/orders/{id}"), test_id="orders > mock")
+    mock_case = dataclasses.replace(mock_case, file="src/mocks/orders.test.ts")
+    return {"project_id": "web", "revision_id": "web_2", "ui_map": TARGET_UI, "cases": [mock_case], "tests": tests}
+
+
+def test_targets_weigh_routes_by_front_end_callers_and_list_fields_read():
+    from bootstrap.ranking import Evidence, rank
+    from agent.core.records import RouteRecord
+
+    routes = [RouteRecord(framework="laravel", methods=("GET",), path="/orders/{order}", handler="OrderController@show",
+                          file="routes/api.php", line=3),
+              RouteRecord(framework="laravel", methods=("GET",), path="/invoices", handler="InvoiceController@index",
+                          file="routes/api.php", line=4)]
+    evidence = Evidence(files={"routes/api.php"}, routes=routes, pages=[], tests=[], complexity={}, churn=None,
+                        errors=None, consumers=[_view()])
+    result = rank(evidence)
+    top = result["routes"][0]
+    assert (top["method"], top["path"]) == ("GET", "/orders/{order}") and top["priority"] > result["routes"][1]["priority"]
+    [usage] = top["consumers"]
+    assert [c["name"] for c in usage["components"]] == ["OrderView", "OrderBadge"] and usage["pages"] == ["/orders/:id"]
+    assert usage["fields"] == ["id", "lines[].sku", "total"] and usage["models"] == ["Order"]
+    assert any("called by 2 component(s) and 1 page(s) in web" in reason for reason in top["reasons"])
+    assert any(reason.startswith("web reads id, lines[].sku, total") for reason in top["reasons"])
+    assert result["factors"]["consumers"] is True
+    plain = rank(Evidence(files={"routes/api.php"}, routes=routes, pages=[], tests=[], complexity={}, churn=None, errors=None))
+    assert "consumers" not in plain["factors"]
+
+
+def test_targets_tests_to_run_include_consumer_and_page_tests():
+    from bootstrap.verify import tests_to_run
+
+    report = {"routes": [{"method": "GET", "path": "/orders/{order}", "handler_path": "app/Http/OrderController.php"}]}
+    rows = tests_to_run(report, [], set(), [_view()])
+    consumer = {row["file"]: row["why"] for row in rows if row.get("project_id") == "web"}
+    assert consumer["src/mocks/orders.test.ts"] == ["mocks GET /orders/{order}"]
+    assert consumer["src/OrderView.test.tsx"] == ["imports code that calls GET /orders/{order}"]
+    assert consumer["e2e/orders.spec.ts"] == ["tests page /orders/:id, which calls GET /orders/{order}"]
+    assert "src/users.test.ts" not in consumer
+
+
+def test_targets_tool_carries_consumers():
+    from agent_tools.testing import _unit
+
+    row = _unit({"kind": "route", "method": "GET", "path": "/orders/{order}", "consumers": [
+        {"project_id": "web", "revision_id": "web_2", "components": [], "pages": ["/orders/:id"], "fields": ["total"],
+         "models": [], "calls": []}]}, {}, "api")
+    assert row["consumers"] == [{"project_id": "web", "revision_id": "web_2", "components": [], "pages": ["/orders/:id"],
+                                 "fields": ["total"], "models": []}]
+
+
+def test_pairing_prefix_needs_shared_fixed_text():
+    from testguard.crossapp import path_matches
+
+    assert path_matches("/api/orders/{id}", "/orders/{order}")
+    assert path_matches("/api/v1/orders", "/orders")
+    assert not path_matches("/api/orders/{id}", "/invoices")
+    assert not path_matches("/{tenant}/orders", "/orders")
+    assert path_matches("/{a}", "/{b}")
