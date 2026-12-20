@@ -4,6 +4,8 @@ Failure 6-7): API mocks in front-end tests, pairing, mock drift, escalation, cro
 from __future__ import annotations
 
 import json
+
+import pytest
 from pathlib import Path
 
 from tests.test_test_assertions import _cases, _collect, _context
@@ -517,3 +519,92 @@ def test_pairing_prefix_needs_shared_fixed_text():
     assert not path_matches("/api/orders/{id}", "/invoices")
     assert not path_matches("/{tenant}/orders", "/orders")
     assert path_matches("/{a}", "/{b}")
+
+
+# --- T17: recorded fixtures (clauses 44-46) -----------------------------------------------------------------
+
+FIXTURE_UI = {"http_calls": [
+    {"id": 0, "method": "GET", "url": "/api/orders/{id}", "file": "src/api.ts", "symbol": "getOrder", "line": 3},
+    {"id": 1, "method": "GET", "url": "/api/orders/{id}", "file": "src/OrderView.tsx", "symbol": "load", "line": 9},
+    {"id": 2, "method": "GET", "url": "/api/report.csv", "file": "src/api.ts", "symbol": "report", "line": 12},
+    {"id": 3, "method": "DELETE", "url": "/api/orders/{id}", "file": "src/api.ts", "symbol": "remove", "line": 15},
+    {"id": 4, "method": "GET", "url": "/api/huge", "file": "src/api.ts", "symbol": "huge", "line": 18}]}
+
+
+def _recorded():
+    return [{"method": "GET", "path": "/orders/{order}", "status": 404, "content_type": "application/json",
+             "body": b'{"message":"no"}', "baseline_id": "bl_9", "recorded_at": "2026-12-01"},
+            {"method": "GET", "path": "/orders/{order}", "status": 200, "content_type": "application/json; charset=utf-8",
+             "body": json.dumps({"id": 3, "total": 4.5}).encode(), "baseline_id": "bl_9", "recorded_at": "2026-12-01"},
+            {"method": "GET", "path": "/report.csv", "status": 200, "content_type": "text/csv", "body": b"a,b\n1,2\n",
+             "baseline_id": "bl_9", "recorded_at": "2026-12-01"},
+            {"method": "GET", "path": "/huge", "status": 200, "content_type": "application/json", "body": None,
+             "baseline_id": "bl_9", "recorded_at": "2026-12-01"}]
+
+
+def test_fixtures_build_an_msw_handler_file_from_recordings():
+    from testguard.fixtures import build, msw_path
+
+    assert msw_path("/api/orders/{id}") == "*/api/orders/:id"
+    result = build(FIXTURE_UI, _recorded())
+    files = {f["path"]: f["content"] for f in result["files"]}
+    handlers = files["mocks/handlers.ts"]
+    assert "import { http, HttpResponse } from 'msw';" in handlers
+    assert "import getApiOrdersId from './fixtures/get-api-orders-id.json';" in handlers
+    assert "http.get('*/api/orders/:id', () => HttpResponse.json(getApiOrdersId, { status: 200 }))," in handlers
+    assert "new HttpResponse(\"a,b\\n1,2\\n\", { status: 200, headers: { 'Content-Type': \"text/csv\" } })" in handlers
+    assert json.loads(files["mocks/fixtures/get-api-orders-id.json"]) == {"id": 3, "total": 4.5}
+    assert [op["address"] for op in result["operations"]] == ["/api/orders/{id}", "/api/report.csv"]
+    assert result["operations"][0]["content_type"] == "application/json"
+    missing = {(m["method"], m["address"]): m["reason"] for m in result["missing"]}
+    assert "no recording" in missing[("DELETE", "/api/orders/{id}")]
+    assert "only a digest" in missing[("GET", "/api/huge")]
+
+
+def test_fixtures_keep_only_content_type_and_never_invent():
+    from testguard.fixtures import build
+
+    recorded = [{**_recorded()[1], "headers": {"Set-Cookie": "session=secret", "Authorization": "Bearer x"}}]
+    result = build(FIXTURE_UI, recorded)
+    text = "\n".join(f["content"] for f in result["files"])
+    assert "secret" not in text and "Bearer" not in text and "Set-Cookie" not in text
+    assert build({"http_calls": [FIXTURE_UI["http_calls"][3]]}, recorded) == {
+        "files": [], "operations": [],
+        "missing": [{"method": "DELETE", "address": "/api/orders/{id}",
+                     "reason": "The back end's newest baseline has no recording of this route."}]}
+
+
+def test_fixtures_need_a_linked_provider_with_a_recording(tmp_path):
+    from api_contracts.store import ContractStore
+    from testguard.fixtures import FixturesUnavailable, api_fixtures
+
+    store = ContractStore(tmp_path)
+    kwargs = dict(contracts=store, ui_map_loader=lambda *_: FIXTURE_UI, regression_store=object(), recordings=object())
+    with pytest.raises(FixturesUnavailable, match="No back end is linked"):
+        api_fixtures("web", "web_2", **kwargs)
+    store.link("web", "api")
+    import testguard.fixtures as module
+    original = module.recorded_responses
+    try:
+        module.recorded_responses = lambda *_a, **_k: []
+        with pytest.raises(FixturesUnavailable, match="no recorded baseline"):
+            api_fixtures("web", "web_2", **kwargs)
+        module.recorded_responses = lambda *_a, **_k: _recorded()
+        result = api_fixtures("web", "web_2", **kwargs)
+    finally:
+        module.recorded_responses = original
+    assert (result["provider_project_id"], result["baseline_id"]) == ("api", "bl_9")
+    assert result["files"][0]["path"] == "mocks/handlers.ts"
+
+
+def test_fixtures_tool_is_ide_only_and_runs_through_the_ide_route():
+    from agent_tools import testing
+    from testguard import http as test_http
+
+    assert "api_fixtures" not in {d.name for d in testing.TESTING_TOOLS}
+    assert "api_fixtures" in test_http.IDE_TOOLS
+    context = testing.ToolContext(workflow="chat", project_id="web", revision_id="web_2")
+    out = testing.api_fixtures({}, context, build=lambda p, r, provider_project_id=None: {
+        "project_id": p, "revision_id": r, "provider_project_id": "api", "files": [], "operations": [], "missing": []})
+    assert out["state"] == "done" and out["provider_project_id"] == "api"
+

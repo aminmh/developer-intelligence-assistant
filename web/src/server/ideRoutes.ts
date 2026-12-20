@@ -82,7 +82,7 @@ export const MAX_JUNIT_BYTES = 5 * 1024 * 1024;
 export const MAX_TOOL_REPORT_BYTES = 20 * 1024 * 1024;
 const TOOL_REPORT_KINDS = new Set(['eslint', 'tsc', 'axe', 'npm-audit', 'npm-outdated', 'bundle', 'coverage']);
 /** The test tools for coding agents (.archcore/agent-test-checks/agent-written-test-checks.spec.md, clauses 22-29). */
-export const TEST_TOOLS = new Set(['test_targets', 'test_changes', 'test_verification', 'upload_test_report']);
+export const TEST_TOOLS = new Set(['test_targets', 'test_changes', 'test_verification', 'upload_test_report', 'api_fixtures']);
 export const MAX_TEST_REPORT_BYTES = 10 * 1024 * 1024;
 
 /** A git remote URL → GitHub `owner/name`, the form project Git sources are stored in; null otherwise. */
@@ -567,12 +567,23 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
       return res.status(400).json({ detail: 'revision_id must be a revision id.' });
     }
     if (!args || typeof args !== 'object' || Array.isArray(args)) return res.status(400).json({ detail: 'arguments must be an object.' });
+    // Recorded fixtures come from the back end project: reading them needs access to it too (clause 45).
+    const named = tool === 'api_fixtures' ? (args as { provider_project_id?: unknown }).provider_project_id : undefined;
+    if (typeof named === 'string' && !deps.canAccessProject(user, named)) {
+      return res.status(403).json({ detail: `You need read access to ${named} to use its recordings.` });
+    }
     const body = JSON.stringify({ commit_sha: commit, revision_id: revision, arguments: args });
     if (Buffer.byteLength(body) > MAX_TEST_REPORT_BYTES + 64 * 1024) {
       return res.status(413).json({ detail: 'The report exceeds the 10 MB limit.' });
     }
     const { response, data } = await python(`/projects/${encodeURIComponent(projectId)}/test-tools/${tool}`,
       { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-User-Id': user.sub }, body }, 120_000);
+    const provider = tool === 'api_fixtures' && data && typeof data === 'object'
+      ? (data as { provider_project_id?: unknown }).provider_project_id : undefined;
+    if (provider !== undefined && (typeof provider !== 'string' || !deps.canAccessProject(user, provider))) {
+      // Checked before anything recorded leaves the server: the back end it came from is named only in Python.
+      return res.status(403).json({ detail: `The fixtures come from back end project ${String(provider)}; you need read access to it.` });
+    }
     return res.status(response.status).json(data);
   }));
 

@@ -65,3 +65,19 @@ test('commits, revisions, arguments and report size are checked before forwardin
     assert.equal(calls.length, 0);
   });
 });
+
+test('recorded fixtures need read access to the back end project too', async () => {
+  const fixtures = { state: 'done', project_id: 'shop', provider_project_id: 'api', files: [{ path: 'mocks/handlers.ts', content: 'x' }] };
+  await withPython(() => fixtures, async (calls) => {
+    const both = ideApi(['shop', 'api']);
+    const ok = await call(both, 'api_fixtures', { commit_sha: COMMIT });
+    assert.equal(ok.statusCode, 200);
+    assert.equal((ok.body as typeof fixtures).files[0].path, 'mocks/handlers.ts');
+    const frontOnly = ideApi(['shop']);
+    const refused = await call(frontOnly, 'api_fixtures', { commit_sha: COMMIT });
+    assert.equal(refused.statusCode, 403);
+    assert.equal(JSON.stringify(refused.body).includes('handlers'), false);
+    assert.equal((await call(frontOnly, 'api_fixtures', { arguments: { provider_project_id: 'api' } })).statusCode, 403);
+    assert.equal(calls.length, 2);
+  });
+});

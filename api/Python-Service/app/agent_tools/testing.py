@@ -285,6 +285,26 @@ def upload_test_report(args: dict[str, Any], context: ToolContext, *, store: Any
             "next": "Call test_verification for the verdicts that include this report."}
 
 
+# --- api_fixtures (clauses 44-46) ---------------------------------------------------------------------
+
+def api_fixtures(args: dict[str, Any], context: ToolContext, *, build: Any = None) -> dict[str, Any]:
+    """Only through the IDE route: the web server checks read access to the back end project it names before the
+    result leaves it, which DIA's chat cannot (clause 45)."""
+    from projects.frontend.service import UiMapUnavailable
+    from testguard.fixtures import FixturesUnavailable
+    from testguard.fixtures import api_fixtures as build_default
+
+    refused = _not_indexed(context)
+    if refused:
+        return {**refused, "files": [], "operations": [], "missing": []}
+    try:
+        return {"state": "done", **(build or build_default)(context.project_id, context.revision_id,
+                                                             provider_project_id=args.get("provider_project_id"))}
+    except (FixturesUnavailable, UiMapUnavailable) as exc:
+        return {"state": "unavailable", "project_id": context.project_id, "revision_id": context.revision_id,
+                "files": [], "operations": [], "missing": [], "detail": str(exc)}
+
+
 _ID = {"type": "string", "minLength": 1, "maxLength": 200}
 
 TESTING_TOOLS = [
@@ -345,5 +365,21 @@ TESTING_TOOLS = [
             "required": ["check_id", "role", "content"], "additionalProperties": False},
         effect=EFFECT_SIDE_EFFECTING, source=SOURCE_BUILTIN, workflows=WORKFLOWS, handler=upload_test_report,
         timeout_seconds=60,
+    ),
+]
+
+# Offered to coding agents through the IDE route only (see ``api_fixtures``), never to DIA's chat.
+IDE_ONLY_TOOLS = [
+    ToolDefinition(
+        name="api_fixtures",
+        description=(
+            "Fixtures recorded from the real back end for this front end's tests: an MSW handler file "
+            "(mocks/handlers.ts) and JSON fixtures, built from the back end's newest recorded baseline for the "
+            "requests this revision makes. Only Content-Type is kept from recorded headers. Requests with no "
+            "recording are listed in missing, never invented. Needs read access to both projects. Give "
+            "provider_project_id when more than one back end is linked."),
+        input_schema={"type": "object", "properties": {"provider_project_id": _ID}, "additionalProperties": False},
+        effect=EFFECT_READ_ONLY, source=SOURCE_BUILTIN, workflows=frozenset({"chat"}), handler=api_fixtures,
+        timeout_seconds=120,
     ),
 ]

@@ -35,7 +35,7 @@ async def test_changes(project_id: str, check_id: str, request: Request) -> Any:
 
 # --- the test tools over HTTP, for /api/ide and the MCP adapter (spec clauses 27-29, Failure 2) -----------
 
-IDE_TOOLS = ("test_targets", "test_changes", "test_verification", "upload_test_report")
+IDE_TOOLS = ("test_targets", "test_changes", "test_verification", "upload_test_report", "api_fixtures")
 MAX_TOOL_BODY = 11 * 1024 * 1024   # a 10 MB report plus its JSON wrapping
 
 
@@ -61,7 +61,7 @@ def run_tool(project_id: str, tool: str, body: dict[str, Any], user_id: str) -> 
     from agent_tools import testing
     from agent_tools.types import ToolCallRejected, ToolContext
 
-    definition = next(d for d in testing.TESTING_TOOLS if d.name == tool)
+    definition = next(d for d in (*testing.TESTING_TOOLS, *testing.IDE_ONLY_TOOLS) if d.name == tool)
     args = body.get("arguments", {})
     if not isinstance(args, dict):
         raise HTTPException(422, "arguments must be a JSON object.")
@@ -93,3 +93,23 @@ async def call_tool(project_id: str, tool: str, request: Request) -> Any:
     if not isinstance(body, dict):
         raise HTTPException(422, "Send a JSON object.")
     return await run_in_threadpool(run_tool, project_id, tool, body, user_id)
+
+
+@router.get("/projects/{project_id}/api-fixtures",
+            summary="MSW handlers and JSON fixtures from the linked back end's recordings; the web server checks "
+                    "read access to both projects")
+async def get_api_fixtures(project_id: str, request: Request, revision_id: str | None = None,
+                           commit_sha: str | None = None, provider_project_id: str | None = None) -> Any:
+    from testguard.fixtures import FixturesUnavailable, api_fixtures
+
+    _authorize(request, project_id)
+    revision = _revision_for(project_id, revision_id, commit_sha)
+    if revision is None and not revision_id and not commit_sha:      # nothing named: the newest indexed revision
+        from telemetry.registry import default_registry
+        revision = (default_registry().latest_ready(project_id) or {}).get("revision_id")
+    if revision is None:
+        raise HTTPException(409, "This commit is not indexed yet. Sync the project, then ask again.")
+    try:
+        return await run_in_threadpool(api_fixtures, project_id, revision, provider_project_id=provider_project_id)
+    except FixturesUnavailable as exc:
+        raise HTTPException(409, str(exc)) from exc
