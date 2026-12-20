@@ -194,5 +194,5 @@ class TypeScriptLanguagePlugin(SourceLanguagePlugin):
             if facts is None:
                 raise CapabilityUnavailable("No JavaScript or TypeScript file of this revision could be read, so "
                                             "test assertions cannot be read.")
-            return provide_assertions(facts)
+            return provide_assertions(facts, read=lambda path: context.read_text(path, 1_000_000))
         return super().provide(capability, context)

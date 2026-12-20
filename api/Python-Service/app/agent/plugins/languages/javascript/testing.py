@@ -13,7 +13,7 @@ from agent.core.records import TestRecord
 from agent.core.revision import RevisionContext
 from projects.frontend.parsing import call_arguments, call_name, string_value
 
-_TEST_FILE = re.compile(r"(\.(test|spec)\.[cm]?[jt]sx?$)|(/__tests__/)")
+_TEST_FILE = re.compile(r"(\.(test|spec|cy)\.[cm]?[jt]sx?$)|(/__tests__/)")
 _ROUTE = re.compile(r"^/[A-Za-z0-9_{}:\-./]*$")
 _HTTP = {"get", "post", "put", "patch", "delete", "head", "options", "goto", "fetch", "request", "visit"}
 MAX_REFERENCES = 300

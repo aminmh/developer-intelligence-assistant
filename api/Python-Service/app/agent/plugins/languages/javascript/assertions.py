@@ -12,16 +12,19 @@ come from comment nodes. Nothing is run.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from agent.core.js_facts import JsFacts, JsModule
-from agent.core.records import AssertionRecord, CoverageIgnoreRecord, TestCaseRecord, TestFileGapRecord
+from agent.core.records import ApiMockRecord, AssertionRecord, CoverageIgnoreRecord, TestCaseRecord, TestFileGapRecord
+from agent.plugins.languages.javascript.mocks import mocks_in, unused_fixtures
 from agent.plugins.languages.javascript.testing import is_test_file, runner
 from projects.frontend.parsing import Parsed, call_arguments, field, string_value, text, walk
 from testguard.strength import EQUAL, EXACT, PARTIAL, PRESENCE, UNKNOWN, cut, digest
 
 LANGUAGE = "javascript"
 MAX_ASSERTIONS = 200
+MAX_API_MOCKS = 100
 
 _TESTS = {"it": None, "test": None, "specify": None, "xit": "skip", "xtest": "skip", "fit": "focus"}
 _SUITES = {"describe": None, "context": None, "suite": None, "xdescribe": "skip", "xcontext": "skip",
@@ -360,15 +363,40 @@ def _file_mocks(module: JsModule) -> list[str]:
     return found
 
 
-def provide_test_cases(facts: JsFacts) -> list[TestCaseRecord]:
+def _handler_modules(facts: JsFacts, module: JsModule, read: Any) -> list[ApiMockRecord]:
+    """MSW handlers in a non-test module the test file imports (``src/mocks/handlers.ts``), one level deep."""
+    out: list[ApiMockRecord] = []
+    for imported in module.imports.values():
+        target = facts.modules.get(imported.path) if imported.path else None
+        if target is None or is_test_file(target.path) or not any(
+                i.specifier.split("/", 1)[0] == "msw" for i in target.imports.values()):
+            continue
+        for parsed in target.blocks:
+            out += [replace(m, file=target.path) for m in mocks_in(facts, target, parsed, parsed.root, read)]
+    return list(dict.fromkeys(out))
+
+
+def _with_api_mocks(facts: JsFacts, module: JsModule, cases: list[TestCaseRecord], read: Any) -> list[TestCaseRecord]:
+    """Each test's API mocks: those inside it, plus the file's own and imported handlers outside any test."""
+    found = [m for parsed in module.blocks for m in mocks_in(facts, module, parsed, parsed.root, read)]
+    inside = lambda m, case: case.line <= m.line <= case.end_line  # noqa: E731
+    shared = [m for m in found if not any(inside(m, case) for case in cases)] + _handler_modules(facts, module, read)
+    shared += unused_fixtures(module, found + shared, module.blocks[0]) if module.blocks else []
+    return [replace(case, api_mocks=tuple([*shared, *(m for m in found if inside(m, case))][:MAX_API_MOCKS]))
+            for case in cases]
+
+
+def provide_test_cases(facts: JsFacts, read: Any = None) -> list[TestCaseRecord]:
     records: list[TestCaseRecord] = []
     for module in facts.files():
         if not is_test_file(module.path):
             continue
         test_runner = runner(module)
         mocks = _file_mocks(module)
+        cases: list[TestCaseRecord] = []
         for parsed in module.blocks:
-            _visit(module, parsed, parsed.root, [], None, mocks, test_runner, records)
+            _visit(module, parsed, parsed.root, [], None, mocks, test_runner, cases)
+        records += _with_api_mocks(facts, module, cases, read)
     return records
 
 
@@ -387,13 +415,14 @@ def coverage_ignores(facts: JsFacts) -> list[CoverageIgnoreRecord]:
     return records
 
 
-def provide_assertions(facts: JsFacts) -> list:
+def provide_assertions(facts: JsFacts, read: Any = None) -> list:
+    """``read(path)`` gives a revision file's text, for the JSON fixtures mocks use; without it they stay unread."""
     gaps = [TestFileGapRecord(language=LANGUAGE, file=path, reason=reason)
             for path, reason in facts.errors if is_test_file(path)]
     if facts.truncated:
         gaps.append(TestFileGapRecord(language=LANGUAGE, file="", reason="Only the first JavaScript and TypeScript "
                                       "files of this revision were read; later tests are not listed."))
-    return [*provide_test_cases(facts), *gaps, *coverage_ignores(facts)]
+    return [*provide_test_cases(facts, read), *gaps, *coverage_ignores(facts)]
 
 
 __all__ = ["coverage_ignores", "provide_assertions", "provide_test_cases"]

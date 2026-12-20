@@ -309,6 +309,8 @@ class ApiMockRecord:
     line: int
     source: str                        # "msw" | "module_mock" | "page_route" | "cy_intercept" | "axios_mock" | "fixture_file"
     resolved: bool = True              # False when the address or body is built at run time
+    client: str = ""                   # module mocks: the mocked function, "src/api.ts#getOrders"
+    file: str = ""                     # set when the mock sits in another file than the test (an MSW handlers module)
 
 
 @dataclass(frozen=True)
