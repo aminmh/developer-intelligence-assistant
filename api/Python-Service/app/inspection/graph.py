@@ -571,8 +571,18 @@ def node_properties(
         if canonical is not None:
             props["symbol_id"] = canonical
     except ValueError:
-        props["symbol_identity_error"] = "invalid_symbol_identity"
+        # Another language's name can be valid there and still not be a PHP identifier (`visitorSchoolName$`);
+        # that definition simply has no runtime symbol ID. In a PHP file it points at a broken parse.
+        if not foreign_identity(record):
+            props["symbol_identity_error"] = "invalid_symbol_identity"
     return props
+
+
+def foreign_identity(record: dict[str, Any]) -> bool:
+    """Whether the definition is in a file of another language, where a valid name need not be a PHP identifier."""
+    from telemetry.symbols import may_lack_php_identity
+
+    return may_lack_php_identity({"file": record.get("file")})
 
 
 def canonical_definition(record: dict[str, Any]) -> str | None:

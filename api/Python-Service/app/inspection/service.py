@@ -25,6 +25,7 @@ from inspection.graph import (
     InspectionGraph,
     canonical_definition,
     default_origin,
+    foreign_identity,
     language_for_path,
     node_key,
     node_properties,
@@ -106,7 +107,10 @@ class InspectionService:
             for record, node in zip(defs, nodes):
                 if node is None:
                     continue
-                symbol = canonical_definition(record)
+                try:
+                    symbol = canonical_definition(record)
+                except ValueError:
+                    symbol = None  # another language's name (_def_node only lets those through)
                 identity = symbol or f"declaration:{record.get('kind')}:{record.get('fqn')}"
                 scoped = storage_id(snapshot.project_id, snapshot.reference, identity)
                 if scoped in scoped_ids.values() or node["id"] in scoped_ids:
@@ -282,8 +286,15 @@ class InspectionService:
             # Anonymous migration classes have no stable symbol identity and
             # commonly appear once per migration file.
             return None
-        if kind == "method" and canonical_definition(record) is None:
-            return None
+        if kind == "method":
+            try:
+                if canonical_definition(record) is None:
+                    return None
+            except ValueError:
+                # A TypeScript or Vue method such as `visitorSchoolName$` is not a PHP identifier. Keep its node
+                # without a symbol ID; failing here aborted the whole index after the embedding work was done.
+                if not foreign_identity(record):
+                    raise
         if kind in ("property", "class_const") and str(record.get("fqn") or "").startswith("::"):
             # Members of an anonymous class (test doubles, migrations) share the class's lack of identity.
             return None
