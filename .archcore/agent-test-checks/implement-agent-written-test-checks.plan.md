@@ -160,6 +160,7 @@ Decisions: @.archcore/agent-test-checks/weakened-tests-are-found-by-comparing-te
 18. [ ] T18 Live check: an agent weakens tests in sample Laravel, Django and Express apps (a skip, a loosened assertion, a rewritten expected value with a real behavior change), and changes a response field in a back end paired with a React and a Vue front end; each finding appears, stale mocks are listed for both front ends, and the gate is `conditional` until accepted in the browser
 
     - files: @api/Python-Service/scripts/weakened_tests_live_check.py
+    - note: the script passes @ b9a8bde, run in the `python-api` container (PHP 8.4, Python 3.12) with the apps set up on the host (Laravel 13 by composer, Django in a virtualenv, Express 5 by npm): every back end shows `test_skipped`, `assertion_loosened` and `expectation_changed` with `behavior_changed` from replaying both running versions; the contract event lists the stale MSW mock of the React and the Vue front end; a `coupon` expectation is escalated to `confirmed` naming both; the gate is `conditional` with 4 findings to accept on each back end, then `pass`. The PHP facts exporter cannot run on macOS (`RLIMIT_AS` in `preexec_fn`), hence the container. Acceptances were stored through `ReleaseStore.accept`, the store behind the browser's Accept button; still open: accepting them in the browser, which needs the web stack and a Keycloak sign-in. Fixed on the way: a changed value counted as an old field; a second front end replaced the first in `other_side`; `not assertNotNull`. Known gap: React reads through `useState` are not traced by the UI map, so React is confirmed by its stale mock, not its reads.
     - covers: spec#5-21, spec#35-39
     - done when: the script prints the expected findings for every app
 
@@ -184,6 +185,7 @@ Decisions: @.archcore/agent-test-checks/weakened-tests-are-found-by-comparing-te
 - 2026-12-19: chosen after the bootstrapper: the weakened-test check and agent tools come before suite-health features.
 - 2026-12-19: the user asked to use DIA's indexing of both front-end and back-end apps; phase 4 added (T12-T17) and the live check moved to T18.
 - 2026-12-19: the four ADRs are accepted; implementation starts on `feature/agent-test-checks`, cut from `feature/legacy-test-bootstrapper`. The bootstrapper's `test_verification` and `test_priorities` tools (in `agent_tools/regression.py`) move into `agent_tools/testing.py` in T9; `test_targets` replaces `test_priorities`.
+- 2026-12-20, Phase 5: the live check script passes; T11 and T18 each wait on one step a person runs with the stack signed in.
 - 2026-12-20, Phase 4: a consumer's regression check compares its mocks with each provider (`test_changes.cross_app.providers`); a provider's check escalates its changed expectations by each consumer (`cross_app.consumers`). No partner or no indexed revision is a stated skip. Phase 4 proven.
 - 2026-12-19, Phase 1:
   - The JavaScript provider sits in `languages/javascript/assertions.py` and is served by the `typescript` language plugin, which covers JavaScript on this base.
