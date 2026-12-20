@@ -357,3 +357,24 @@ def test_the_chunks_are_kept_when_the_agent_cannot_start(monkeypatch):
     list(answer.generate_answer_stream("q", _CHUNKS, use_remote=True, tool_context=CTX))
 
     assert "Unrelated.php" in prompts[0]
+
+
+def test_a_call_the_run_never_reached_is_closed_not_left_running(monkeypatch):
+    from langgraph.errors import GraphRecursionError
+
+    def drive(agent, payload, config, state):
+        call = {"id": "c9", "name": "lookup", "args": {"q": "x"}}
+        state.calls_by_id["c9"] = call
+        yield {"type": "tool_started", "id": "c9", "name": "lookup", "arguments": {"q": "x"}}
+        yield {"type": "delta", "text": "partial answer"}
+        state.buffer.append("partial answer")
+        raise GraphRecursionError("limit")
+
+    monkeypatch.setattr(runtime, "_drive", drive)
+    events = _run(_model(AIMessage(content="unused")), [_tool()])
+
+    completed = [e for e in events if e["type"] == "tool_completed"]
+    assert [(e["id"], e["status"], e["error"]) for e in completed] == [("c9", "error", "not_run")]
+    done = events[-1]
+    assert done["type"] == "agent_done" and done["truncated"] is True
+    assert [c["id"] for c in done["tool_calls"]] == ["c9"]

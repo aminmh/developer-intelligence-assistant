@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import MarkdownIt from 'markdown-it';
-import { describeToolCall, linkCitations, mergeToolCalls } from '../src/utils/agentTools';
+import { describeToolCall, describeToolError, linkCitations, mergeToolCalls, settleToolCalls } from '../src/utils/agentTools';
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true });
 
@@ -92,4 +92,21 @@ test('agent trace headlines name the outcome, call count and failures', async ()
   assert.equal(describeTraceRevision({ ...agent, revision: { project_id: null, revision_id: null, commit_sha: null,
     workflow: 'chat', source: null, source_error: 'no_source' } }), 'no project source');
   assert.deepEqual(traceArguments('{"q": "cut…'), {});
+});
+
+test('a finished answer settles calls that never reported back', () => {
+  const calls = [
+    { id: 'a', name: 'code_read', status: 'success' as const },
+    { id: 'b', name: 'code_outline', status: 'running' as const },
+  ];
+  const settled = settleToolCalls(calls)!;
+  assert.equal(settled[0].status, 'success');
+  assert.equal(settled[1].status, 'error');
+  assert.equal(describeToolError(settled[1].error), 'not run');
+  assert.equal(settleToolCalls(undefined), undefined);
+  assert.equal(settleToolCalls([calls[0]])![0], calls[0]);
+});
+
+test('an unavailable tool is not described as uninstalled', () => {
+  assert.equal(describeToolError('unavailable'), 'tool unavailable');
 });
