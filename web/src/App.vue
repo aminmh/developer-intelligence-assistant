@@ -27,7 +27,7 @@ import { toast } from './composables/useToasts';
 import { useProjectScope } from './composables/useProjectScope';
 import ToggleCard from './components/ToggleCard.vue';
 import type { RAGConfig, SearchMatch, LLMUsage, ContextUsage, ChatBusinessRuleSource, ToolCallView, ToolAvailability, CitationPreview, ApprovalView } from './types';
-import { mergeToolCalls } from './utils/agentTools';
+import { mergeToolCalls, settleToolCalls } from './utils/agentTools';
 import { describeRevision, relativeAge, type ChatProjectRevisions, type RevisionView } from './utils/chatRevisions';
 import { makeRequest } from './ui/makeRequest';
 import { useProjectFiles } from './composables/useProjectFiles';
@@ -527,7 +527,7 @@ const consumeAnswerStream = async (res: Response, msgId: string) => {
         m.durationMs = evt.duration_ms;
         m.usage = evt.usage || null;
         m.context_usage = evt.context_usage || null;
-        m.toolCalls = mergeToolCalls(m.toolCalls, evt.tool_calls);
+        m.toolCalls = settleToolCalls(mergeToolCalls(m.toolCalls, evt.tool_calls));
         if (evt.tools && typeof evt.tools === 'object') m.tools = evt.tools;
         if (evt.paused && evt.approval) m.approval = toApprovalView(evt.approval);
         if (evt.revision && typeof evt.revision === 'object') m.revision = evt.revision;

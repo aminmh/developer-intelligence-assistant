@@ -366,8 +366,10 @@ class SemgrepCE:
                 command.append(".")
                 return_code = _run(command, directory, root, root / "stdout.txt", timeout=timeout)
                 if return_code not in (0, 1):
+                    self._reject_unparsable_rule(json_file)
                     raise EngineUnavailable("Semgrep could not complete the search.")
                 payload = _read_json(json_file)
+                self._reject_unparsable_rule(json_file, payload)
                 prefix = ".".join(part for part in root.parts if part not in ("/", "\\")) + "."
                 findings, suppressed, truncated = self._normalize(payload, directory, accept, max_results, prefix)
                 errors = payload.get("errors") or []
@@ -376,6 +378,28 @@ class SemgrepCE:
                         "errors": [str((item or {}).get("message", item))[:300] for item in errors[:3]]}
         except OSError as exc:
             raise EngineUnavailable("Semgrep could not prepare the search.") from exc
+
+    @staticmethod
+    def _reject_unparsable_rule(json_file: Path, payload: dict[str, Any] | None = None) -> None:
+        """Turn a Semgrep rule or pattern parse error into a rejection the caller can act on.
+
+        A pattern that is not valid in its language (``validate`` only parses against a Python file, so it
+        cannot catch that) makes Semgrep exit with code 2 and no findings. That is the caller's mistake, not
+        an engine outage, and the message tells the model what to correct.
+        """
+        if payload is None:
+            try:
+                payload = _read_json(json_file)
+            except EngineUnavailable:
+                return
+        for item in payload.get("errors") or []:
+            if not isinstance(item, dict):
+                continue
+            kind = str(item.get("type") or "")
+            if "parse error" in kind.lower() or "invalid rule schema" in kind.lower():
+                detail = " ".join(str(item.get("message") or kind).split())[:300]
+                raise RuleRejected(f"Semgrep could not parse this pattern or rule. Fix the pattern syntax for its "
+                                   f"language and retry. Semgrep said: {detail}")
 
     def dump(self, kind: str, language: str, text: str, max_chars: int = 6_000) -> str:
         """How Semgrep parses a pattern or a code snippet (``semgrep show dump-pattern/-ast``).

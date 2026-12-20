@@ -21,6 +21,12 @@ export function mergeToolCalls(current: ToolCallView[] | undefined, finished: un
   return [...byId.values()];
 }
 
+/** A finished answer has no running tools: close any call that never reported back so the spinner stops. */
+export function settleToolCalls(calls: ToolCallView[] | undefined): ToolCallView[] | undefined {
+  if (!calls?.some((call) => call.status === 'running')) return calls;
+  return calls.map((call) => (call.status === 'running' ? { ...call, status: 'error', error: call.error ?? 'not_run' } : call));
+}
+
 const ERROR_LABELS: Record<string, string> = {
   no_source: 'no project source',
   not_found: 'file not found',
@@ -31,7 +37,9 @@ const ERROR_LABELS: Record<string, string> = {
   timeout: 'timed out',
   binary_file: 'binary file',
   too_large: 'file too large',
-  unavailable: 'tool not installed',
+  unavailable: 'tool unavailable',
+  not_run: 'not run',
+  invalid_rule: 'invalid pattern',
   tool_failed: 'failed',
 };
 
