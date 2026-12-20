@@ -149,3 +149,67 @@ it('renders', () => { render(data); });
 """})
     [mock] = mocks["renders"]
     assert (mock.source, mock.resolved, mock.client) == ("fixture_file", False, "./fixtures/a.json")
+
+
+# --- T13: pairing and the consumer window (clauses 33-34, 40) ---------------------------------------------
+
+class _Registry:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def project_revisions(self, project_id):
+        return [r for r in self.rows if r["project_id"] == project_id]
+
+    def get_by_revision_id(self, project_id, revision_id):
+        return next((r for r in self.rows if r["project_id"] == project_id and r["revision_id"] == revision_id), None)
+
+
+def _rev(project, rev, at, state="ready", kind="git"):
+    return {"project_id": project, "revision_id": rev, "state": state, "updated_at": at, "created_at": at,
+            "source_kind": kind}
+
+
+def test_pairing_by_contract_and_by_operator_link(tmp_path):
+    from api_contracts.store import ContractStore
+    from testguard.crossapp import CONTRACT, MATCHED_BY_PATH, partners
+
+    store = ContractStore(tmp_path)
+    source = store.create_source("api", "upload", "Orders API", {})
+    store.attach(source["source_id"], "api", "provider")
+    store.attach(source["source_id"], "web", "consumer")
+    store.link("admin", "api", user="op")
+    store.link("web", "api", user="op")          # a contract already pairs them; the contract wins
+    from_api = partners("api", store)
+    assert [(p.project_id, p.role, p.matched_by) for p in from_api] == [
+        ("admin", "consumer", MATCHED_BY_PATH), ("web", "consumer", CONTRACT)]
+    web = next(p for p in from_api if p.project_id == "web")
+    assert web.source_id == source["source_id"] and web.consumer_attachment["project_id"] == "web"
+    assert [(p.project_id, p.role, p.matched_by) for p in partners("admin", store)] == [("api", "provider", MATCHED_BY_PATH)]
+    assert partners("lonely", store) == []
+    store.unlink("admin", "api")
+    assert [p.project_id for p in partners("api", store)] == ["web"]
+
+
+def test_addresses_match_routes_by_method_and_path():
+    from testguard.crossapp import match_operation, path_matches
+
+    operations = [{"method": "GET", "path": "/orders"}, {"method": "GET", "path": "/orders/{order}"},
+                  {"method": "POST", "path": "/orders"}, {"method": "GET", "path": "/orders/export"}]
+    assert path_matches("/api/orders/{id}", "/orders/{order}") and not path_matches("/api/users", "/orders")
+    assert match_operation("GET", "/api/orders/{id}", operations)["path"] == "/orders/{order}"
+    assert match_operation("GET", "/api/orders/export", operations)["path"] == "/orders/export"
+    assert match_operation("POST", "/api/orders", operations) == {"method": "POST", "path": "/orders"}
+    assert match_operation("DELETE", "/api/orders", operations) is None
+
+
+def test_consumer_window_uses_revisions_newest_when_the_provider_was_indexed():
+    from testguard.crossapp import consumer_window, newest_ready
+
+    registry = _Registry([
+        _rev("api", "rev_base", "2026-12-01T10:00"), _rev("api", "rev_cand", "2026-12-05T10:00"),
+        _rev("web", "rev_w1", "2026-11-30T09:00"), _rev("web", "rev_w2", "2026-12-03T09:00"),
+        _rev("web", "rev_w3", "2026-12-06T09:00"), _rev("web", "rev_wt", "2026-12-04T09:00", kind="working_tree"),
+        _rev("web", "rev_bad", "2026-12-04T10:00", state="failed")])
+    assert consumer_window("web", "api", "rev_base", "rev_cand", registry) == {"base": "rev_w1", "candidate": "rev_w2"}
+    assert newest_ready("web", registry)["revision_id"] == "rev_w3"
+    assert consumer_window("new", "api", "rev_base", "rev_cand", registry) == {"base": None, "candidate": None}

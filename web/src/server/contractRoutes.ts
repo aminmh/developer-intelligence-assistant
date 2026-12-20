@@ -196,6 +196,41 @@ export function registerContractRoutes(app: Express, deps: ContractDependencies)
       json({ source_id: sourceId, role, mode, pinned_version_id, user_id: scope.user!.sub }));
   }));
 
+  // ── consumes links (agent-written-test-checks spec clause 34) ─────────────
+  // Pairs a front end with the back end it calls when no contract does: operate the consumer, read the provider.
+
+  app.get('/api/projects/:projectId/contracts/links', guard('Project links are unavailable.', async (req, res) => {
+    const scope = enter(req, res, false);
+    if (!scope) return;
+    const { response, data } = await python(`/projects/${encodeURIComponent(scope.projectId)}/links`);
+    if (!response.ok) return res.status(response.status).json(data);
+    const visible = (data.links || []).filter((link: any) => deps.canAccessProject(scope.user,
+      link.consumer_project_id === scope.projectId ? link.provider_project_id : link.consumer_project_id));
+    return res.json({ links: visible });
+  }));
+
+  app.post('/api/projects/:projectId/contracts/links', guard('The link could not be saved.', async (req, res) => {
+    const scope = enter(req, res, true);
+    if (!scope) return;
+    const provider = req.body?.provider_project_id;
+    if (typeof provider !== 'string' || !PROJECT_ID.test(provider) || provider === scope.projectId) {
+      return res.status(400).json({ detail: 'Name the provider project this project calls.' });
+    }
+    if (!deps.canAccessProject(scope.user, provider)) {
+      return res.status(403).json({ detail: 'You need access to the provider project to link it.' });
+    }
+    return forward(res, `/projects/${encodeURIComponent(scope.projectId)}/links`,
+      json({ provider_project_id: provider, user_id: scope.user!.sub }));
+  }));
+
+  app.delete('/api/projects/:projectId/contracts/links/:providerId', guard('The link could not be removed.', async (req, res) => {
+    const scope = enter(req, res, true);
+    if (!scope) return;
+    if (!PROJECT_ID.test(req.params.providerId || '')) return res.status(400).json({ detail: 'Invalid project identity.' });
+    return forward(res, `/projects/${encodeURIComponent(scope.projectId)}/links/${encodeURIComponent(req.params.providerId)}`,
+      { method: 'DELETE' });
+  }));
+
   // Reports for a consumer attachment: how the project's code agrees with the contract, and what a change touches.
   const report = (kind: 'conformance' | 'impact' | 'runtime') => guard('The contract check is unavailable.', async (req, res) => {
     const scope = enter(req, res, false);

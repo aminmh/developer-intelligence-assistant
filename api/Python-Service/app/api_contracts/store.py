@@ -112,6 +112,12 @@ class ContractStore:
                 db.execute("ALTER TABLE contract_versions ADD COLUMN lane TEXT NOT NULL DEFAULT ''")
             if "branch" not in {row[1] for row in db.execute("PRAGMA table_info(contract_attachments)")}:
                 db.execute("ALTER TABLE contract_attachments ADD COLUMN branch TEXT")
+            # An operator-set link: the consumer project calls the provider project's API, with no contract between
+            # them (@.archcore/agent-test-checks/agent-written-test-checks.spec.md clause 34).
+            db.execute("""CREATE TABLE IF NOT EXISTS project_links (
+                consumer_project_id TEXT NOT NULL, provider_project_id TEXT NOT NULL, kind TEXT NOT NULL,
+                created_by TEXT, created_at TEXT NOT NULL,
+                PRIMARY KEY(consumer_project_id, provider_project_id, kind))""")
             db.execute("""CREATE TABLE IF NOT EXISTS contract_change_acks (
                 event_id TEXT NOT NULL, user_id TEXT NOT NULL, acked_at TEXT NOT NULL, PRIMARY KEY(event_id, user_id))""")
 
@@ -422,6 +428,31 @@ class ContractStore:
                 return None
             return version if version["state"] == "valid" else None
         return self.newest_valid_version(attachment["source_id"], with_model=with_model)
+
+    # ── project links (consumes) ─────────────────────────────────────────────
+
+    def link(self, consumer_project_id: str, provider_project_id: str, *, user: str | None = None) -> dict[str, Any]:
+        """Record that ``consumer_project_id`` calls ``provider_project_id``'s API (kind ``consumes``)."""
+        if not consumer_project_id or not provider_project_id or consumer_project_id == provider_project_id:
+            raise ValueError("A link names two different projects: the consumer and the provider.")
+        created = _now()
+        with self._connect() as db:
+            db.execute("INSERT OR IGNORE INTO project_links VALUES (?, ?, 'consumes', ?, ?)",
+                       (consumer_project_id, provider_project_id, user, created))
+        return {"consumer_project_id": consumer_project_id, "provider_project_id": provider_project_id,
+                "kind": "consumes", "created_by": user, "created_at": created}
+
+    def unlink(self, consumer_project_id: str, provider_project_id: str) -> None:
+        with self._connect() as db:
+            db.execute("DELETE FROM project_links WHERE consumer_project_id=? AND provider_project_id=? AND kind='consumes'",
+                       (consumer_project_id, provider_project_id))
+
+    def links(self, project_id: str) -> list[dict[str, Any]]:
+        """The project's ``consumes`` links, as consumer or as provider."""
+        with self._connect() as db:
+            rows = db.execute("SELECT * FROM project_links WHERE kind='consumes' AND (consumer_project_id=? OR "
+                              "provider_project_id=?) ORDER BY created_at", (project_id, project_id)).fetchall()
+        return [dict(row) for row in rows]
 
     # ── generated documents waiting for their commit ─────────────────────────
 

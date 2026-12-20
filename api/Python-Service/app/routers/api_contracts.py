@@ -364,6 +364,37 @@ def create_attachment(project_id: str, body: dict, x_internal_secret: Secret = N
     return {"attachment": contract_service.describe_attachment(attachment)}
 
 
+# --- consumes links: a consumer calls a provider's API with no contract between them ---------------------
+# @.archcore/agent-test-checks/agent-written-test-checks.spec.md clause 34. The web server checks that the user
+# operates the consumer and can read the provider before calling these.
+
+@router.get("/projects/{project_id}/links", summary="This project's consumes links, as consumer or provider")
+def read_links(project_id: str, x_internal_secret: Secret = None) -> dict[str, Any]:
+    _authorize(x_internal_secret)
+    _project(project_id)
+    return {"links": contract_service.store.links(project_id)}
+
+
+@router.post("/projects/{project_id}/links", summary="Record that this project calls another project's API")
+def create_link(project_id: str, body: dict, x_internal_secret: Secret = None) -> dict[str, Any]:
+    _authorize(x_internal_secret)
+    _project(project_id)
+    provider = body.get("provider_project_id")
+    if not isinstance(provider, str):
+        raise HTTPException(400, "provider_project_id is required.")
+    _project(provider)
+    user = body.get("user_id") if isinstance(body.get("user_id"), str) else None
+    return {"link": _guard(lambda: contract_service.store.link(project_id, provider, user=user))}
+
+
+@router.delete("/projects/{project_id}/links/{provider_project_id}", summary="Remove a consumes link")
+def delete_link(project_id: str, provider_project_id: str, x_internal_secret: Secret = None) -> dict[str, Any]:
+    _authorize(x_internal_secret)
+    _project(project_id)
+    contract_service.store.unlink(project_id, provider_project_id)
+    return {"deleted": True}
+
+
 @router.get("/projects/{project_id}/attachments/{attachment_id}/conformance",
             summary="Check the project's requests and models against the attached contract")
 def read_conformance(project_id: str, attachment_id: str, revision_id: str | None = None,
