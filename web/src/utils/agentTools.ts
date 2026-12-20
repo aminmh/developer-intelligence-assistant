@@ -39,6 +39,7 @@ const ERROR_LABELS: Record<string, string> = {
   too_large: 'file too large',
   unavailable: 'tool unavailable',
   not_run: 'not run',
+  repeated_failure: 'same call failed before',
   invalid_rule: 'invalid pattern',
   tool_failed: 'failed',
 };

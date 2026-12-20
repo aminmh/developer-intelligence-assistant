@@ -110,3 +110,7 @@ test('a finished answer settles calls that never reported back', () => {
 test('an unavailable tool is not described as uninstalled', () => {
   assert.equal(describeToolError('unavailable'), 'tool unavailable');
 });
+
+test('a repeated failing call is labelled', () => {
+  assert.equal(describeToolError('repeated_failure'), 'same call failed before');
+});
