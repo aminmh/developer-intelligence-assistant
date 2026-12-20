@@ -385,5 +385,188 @@ def consumer_checks(project_id: str, revision_id: str | None, *, contracts: Any 
     return run
 
 
+# --- the provider side: two-sided escalation (clauses 38-40) -----------------------------------------------
+
+def _field_of_diff(path: str) -> str:
+    """``$.items[0].sku`` → ``items[].sku`` (the notation of mock shapes and field reads)."""
+    out, i, text = [], 0, path[1:] if path.startswith("$") else path
+    while i < len(text):
+        if text[i] == "[":
+            end = text.find("]", i)
+            end = len(text) - 1 if end < 0 else end
+            inner = text[i + 1:end]
+            out.append("[]" if inner.isdigit() else "." + inner.strip('"'))
+            i = end + 1
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out).lstrip(".")
+
+
+def _quoted_keys(text: str) -> set[str]:
+    """Keys written as ``'name' =>``, ``"name":`` or ``name:`` in an expected value."""
+    keys, word, quote = set(), "", ""
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if quote:
+            if char == quote:
+                rest = text[i + 1:].lstrip()
+                if rest.startswith(":") or rest.startswith("=>"):
+                    keys.add(word)
+                quote, word = "", ""
+            else:
+                word += char
+        elif char in "'\"":
+            quote, word = char, ""
+        elif char.isalnum() or char == "_":
+            word += char
+        else:
+            if word and char == ":" and not text[i + 1:i + 2] == ":":
+                keys.add(word)
+            word = ""
+        i += 1
+    return {key for key in keys if key and not key.isdigit()}
+
+
+def old_fields(finding: dict[str, Any], route: dict[str, Any] | None) -> list[str]:
+    """Response fields the provider's change moved away from: replay differences where the base had the field,
+    and keys the old expected value names that the new one does not."""
+    found: set[str] = set()
+    for row in ((route or {}).get("replay") or {}).get("differences") or []:
+        for diff in row.get("differences") or []:
+            if diff.get("where") == "body" and diff.get("base") != "<missing>" and str(diff.get("path", "")).startswith("$"):
+                field_path = _field_of_diff(str(diff["path"]))
+                if field_path:
+                    found.add(field_path)
+    found |= _quoted_keys(str(finding.get("before") or "")) - _quoted_keys(str(finding.get("after") or ""))
+    return sorted(found)[:20]
+
+
+def _mocks_for(cases: list[Any], method: str, path: str, calls: list[dict[str, Any]]) -> list[tuple[Any, Any]]:
+    out = []
+    for case in cases:
+        for mock in getattr(case, "api_mocks", ()) or ():
+            where = mock_address(mock, calls)
+            if where and (where[0] in ("*", method) or method in ("ANY", "*")) and path_matches(where[1], path):
+                out.append((case, mock))
+    return out
+
+
+def _has_field(shape: Any, field_path: str) -> bool:
+    from api_contracts.conformance import reads_field
+
+    return any(reads_field(path, field_path) for path, _kind in shape or ())
+
+
+def escalate(report: dict[str, Any], *, consumers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Clauses 38-39 on the ``test_changes`` findings of a provider check. Each consumer is
+    ``{"project_id", "window": {"base", "candidate"}, "ui_map", "cases", "base_cases"}`` (maps and test cases of
+    its window revisions). Returns what was compared, per consumer."""
+    from api_contracts.conformance import Reach, reads_field
+
+    from testguard.compare import CONFIRMED, EXPECTATION_CHANGED
+
+    section = report.get("test_changes") or {}
+    routes = {f"{r.get('method') or 'ANY'} {r.get('path')}".strip(): r for r in report.get("routes") or []}
+    compared = []
+    for consumer in consumers:
+        ui_map = consumer.get("ui_map") or {}
+        calls = ui_map.get("http_calls") or []
+        reach = Reach(ui_map)
+        touched = 0
+        for finding in section.get("findings") or []:
+            if finding.get("signal") != EXPECTATION_CHANGED:
+                continue
+            for name in finding.get("reaches") or []:
+                method, _, path = name.partition(" ")
+                if not path.startswith("/"):
+                    continue
+                fields = old_fields(finding, routes.get(name))
+                sites = [c for c in calls if c.get("url") and (method in ("ANY", "*") or str(c.get("method", "")).upper()
+                         in (method, "*")) and path_matches(str(c["url"]), path)]
+                mocks_now = _mocks_for(consumer.get("cases") or [], method, path, calls)
+                mocks_before = _mocks_for(consumer.get("base_cases") or [], method, path, calls)
+                if not sites and not mocks_now:
+                    continue
+                seen = reach.of(sites) if sites else {"components": [], "routes": []}
+                reads = sorted({read["path"] for component in ui_map.get("components") or []
+                                for read in component.get("field_reads") or []
+                                if read.get("call") in {s.get("id") for s in sites}
+                                and any(reads_field(read["path"], f) for f in fields)})
+                stale = [{"file": mock.file or case.file, "line": mock.line, "test": case.test_id}
+                         for case, mock in mocks_now if any(_has_field(mock.shape, f) for f in fields)]
+                matched = [f for f in fields if any(_has_field(m.shape, f) for _c, m in mocks_before)
+                           and not any(_has_field(m.shape, f) for _c, m in mocks_now)]
+                if not (reads or stale or matched):
+                    continue
+                touched += 1
+                other = {"project_id": consumer["project_id"], "revision_id": consumer["window"].get("candidate"),
+                         "base_revision_id": consumer["window"].get("base"), "operation": name, "fields": fields,
+                         "components": [{"name": c["name"], "file": c["file"]} for c in seen["components"]][:20],
+                         "pages": seen["routes"][:20], "reads_old_field": reads, "stale_mocks": stale[:20],
+                         "coordinated": bool(matched), "coordinated_fields": matched}
+                if reads or stale:
+                    finding["confidence"] = CONFIRMED
+                finding["other_side"] = other
+                if matched:
+                    finding["behavior_routes"] = sorted({*finding.get("behavior_routes", []), name})
+        compared.append({"project_id": consumer["project_id"], "window": consumer["window"], "state": "done",
+                         "findings": touched})
+    return compared
+
+
+def provider_checks(project_id: str, *, contracts: Any = None, registry: Any = None, ui_map_loader: Any = None,
+                    test_loader: Any = None) -> Callable[[dict[str, Any]], None]:
+    """A step for a provider's regression report: escalate its ``expectation_changed`` findings by what each
+    consumer, in its window, does with the route (Failure clause 6: no consumer or no revision is a stated skip)."""
+
+    def run(report: dict[str, Any]) -> None:
+        nonlocal contracts, registry, ui_map_loader, test_loader
+        section = report.get("test_changes") or {}
+        if section.get("state") != "done":
+            return
+        if not any(f.get("signal") == "expectation_changed" for f in section.get("findings") or []):
+            return
+        if contracts is None:
+            from api_contracts.store import default_store
+            contracts = default_store()
+        consumers = [p for p in partners(project_id, contracts) if p.role == "consumer"]
+        cross = section.setdefault("cross_app", {}) or {}
+        section["cross_app"] = cross
+        if not consumers:
+            cross["consumers"] = []
+            cross["consumers_reason"] = skipped("No front end is linked to this project, so changed expectations "
+                                                "were not compared with what a consumer reads.")["reason"]
+            return
+        if registry is None:
+            from telemetry.registry import default_registry
+            registry = default_registry()
+        if ui_map_loader is None:
+            from projects.frontend.service import ui_map_for_revision as ui_map_loader
+        if test_loader is None:
+            from testguard.service import test_cases_for as test_loader
+        inputs, states = [], []
+        for partner in consumers:
+            window = consumer_window(partner.project_id, project_id, report.get("base_revision_id"),
+                                     report.get("candidate_revision_id"), registry)
+            if not window.get("candidate"):
+                states.append({"project_id": partner.project_id, "window": window, "state": "skipped",
+                               "reason": "The front end had no indexed revision when this revision was indexed."})
+                continue
+            try:
+                inputs.append({"project_id": partner.project_id, "window": window,
+                               "ui_map": ui_map_loader(partner.project_id, window["candidate"]),
+                               "cases": test_loader(partner.project_id, window["candidate"]),
+                               "base_cases": test_loader(partner.project_id, window["base"])
+                               if window.get("base") and window["base"] != window["candidate"] else []})
+            except Exception:  # noqa: BLE001 — one unreadable consumer does not stop the others
+                states.append({"project_id": partner.project_id, "window": window, "state": "unavailable",
+                               "reason": "The front end's revision could not be read."})
+        cross["consumers"] = [*states, *escalate(report, consumers=inputs)]
+
+    return run
+
+
 __all__ = ["CONTRACT", "MATCHED_BY_PATH", "Partner", "body_shape", "consumer_window", "match_operation",
-           "consumer_checks", "mock_address", "mock_drift", "newest_ready", "partners", "path_matches", "recorded_responses", "skipped"]
+           "consumer_checks", "escalate", "mock_address", "mock_drift", "old_fields", "newest_ready", "partners", "path_matches", "provider_checks", "recorded_responses", "skipped"]

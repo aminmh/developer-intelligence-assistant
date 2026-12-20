@@ -311,9 +311,12 @@ def link_behavior(report: dict[str, Any]) -> None:
     for finding in section.get("findings") or []:
         if finding.get("signal") != EXPECTATION_CHANGED:
             continue
-        hits = sorted(route for route in finding.get("reaches") or [] if route in changed_routes)
-        finding["behavior_changed"] = bool(hits) or bool((finding.get("other_side") or {}).get("coordinated"))
-        finding["behavior_routes"] = hits
+        other = finding.get("other_side") or {}
+        hits = {route for route in finding.get("reaches") or [] if route in changed_routes}
+        if other.get("coordinated") and other.get("operation"):      # clause 39: the front end changed to match
+            hits.add(other["operation"])
+        finding["behavior_changed"] = bool(hits)
+        finding["behavior_routes"] = sorted(hits)
 
 
 def counts(findings: list[dict[str, Any]]) -> dict[str, int]:

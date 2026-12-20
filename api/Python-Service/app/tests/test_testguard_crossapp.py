@@ -338,3 +338,98 @@ def test_stale_mocks_are_listed_on_the_consumer_event(tmp_path):
     assert detail["stale_mocks"] == [{"file": "src/orders.test.ts", "test": "orders > shows", "line": 7,
                                       "operation": "GET /orders/{id}", "fields": ["total"],
                                       "problem": "contract: total is not in the response"}]
+
+
+# --- T15: two-sided escalation (clauses 38-40, 18-19) -------------------------------------------------------
+
+def _provider_report(before="assertJson(['total' => 10])", after="assertJson(['amount' => 10])", differences=None):
+    route = {"method": "GET", "path": "/orders/{order}"}
+    if differences:
+        route["replay"] = {"probes": 1, "differing": 1, "differences": [{"path": "/orders/3", "differences": differences}]}
+        route["verdict"] = "suspected_regression"
+    finding = {"id": "f1", "signal": "expectation_changed", "confidence": "probable", "file": "tests/OrderTest.php",
+               "test_id": "OrderTest::test_show", "line": 9, "before": before, "after": after,
+               "reaches": ["GET /orders/{order}"], "behavior_changed": False, "other_side": None}
+    return {"check_id": "chk", "project_id": "api", "base_revision_id": "api_1", "candidate_revision_id": "api_2",
+            "routes": [route], "test_changes": {"state": "done", "findings": [finding], "counts": {}, "gaps": []}}
+
+
+ORDER_UI = {"http_calls": [{"id": 0, "method": "GET", "url": "/api/orders/{id}", "file": "src/api.ts", "symbol": "getOrder", "line": 3}],
+            "components": [{"id": "c1", "name": "OrderView", "file": "src/OrderView.tsx", "http_calls": [0], "via_imports": [],
+                            "via_imports_unresolved": [], "field_reads": [{"call": 0, "path": "total", "file": "src/OrderView.tsx",
+                                                                           "line": 8, "source": "member"}]}],
+            "routes": [{"path": "/orders/:id", "component": "OrderView", "file": "src/routes.tsx", "http_calls": [0]}]}
+
+
+def test_escalation_confirms_when_the_front_end_still_reads_the_old_field():
+    from testguard.crossapp import escalate, old_fields
+
+    report = _provider_report(differences=[{"where": "body", "path": "$.total", "base": "number", "candidate": "<missing>"}])
+    assert old_fields(report["test_changes"]["findings"][0], report["routes"][0]) == ["total"]
+    compared = escalate(report, consumers=[{"project_id": "web", "window": {"base": "web_1", "candidate": "web_2"},
+                                            "ui_map": ORDER_UI, "cases": [], "base_cases": []}])
+    finding = report["test_changes"]["findings"][0]
+    assert finding["confidence"] == "confirmed" and compared[0]["findings"] == 1
+    other = finding["other_side"]
+    assert (other["project_id"], other["revision_id"], other["operation"]) == ("web", "web_2", "GET /orders/{order}")
+    assert other["reads_old_field"] == ["total"] and other["components"][0]["name"] == "OrderView"
+    assert other["coordinated"] is False
+
+
+def test_escalation_confirms_on_a_mock_of_the_old_shape_and_gate_names_it():
+    from release.gate import findings_from_report
+    from testguard.crossapp import escalate
+
+    report = _provider_report()
+    mock = _mock(address="/api/orders/{id}", shape=(("id", "number"), ("total", "number")))
+    ui = {**ORDER_UI, "components": []}
+    escalate(report, consumers=[{"project_id": "web", "window": {"base": "web_2", "candidate": "web_2"},
+                                 "ui_map": ui, "cases": [_case(mock)], "base_cases": []}])
+    finding = report["test_changes"]["findings"][0]
+    assert finding["confidence"] == "confirmed" and finding["other_side"]["stale_mocks"][0]["line"] == 7
+    [gate_row] = [f for f in findings_from_report(report) if f["category"] == "test_integrity"]
+    assert gate_row["effect"] == "needs_acceptance"
+    assert "Project web still reads or mocks total of GET /orders/{order}" in gate_row["summary"]
+
+
+def test_escalation_marks_a_coordinated_change_as_behavior_changed():
+    from testguard.compare import link_behavior
+    from testguard.crossapp import escalate
+
+    report = _provider_report()
+    old_mock = _mock(address="/api/orders/{id}", shape=(("id", "number"), ("total", "number")))
+    new_mock = _mock(address="/api/orders/{id}", shape=(("id", "number"), ("amount", "number")))
+    ui = {**ORDER_UI, "components": [{**ORDER_UI["components"][0], "field_reads": [
+        {"call": 0, "path": "amount", "file": "src/OrderView.tsx", "line": 8, "source": "member"}]}]}
+    escalate(report, consumers=[{"project_id": "web", "window": {"base": "web_1", "candidate": "web_2"},
+                                 "ui_map": ui, "cases": [_case(new_mock)], "base_cases": [_case(old_mock)]}])
+    link_behavior(report)
+    finding = report["test_changes"]["findings"][0]
+    assert finding["confidence"] == "probable"            # nothing on the front end still relies on `total`
+    assert finding["behavior_changed"] is True and finding["behavior_routes"] == ["GET /orders/{order}"]
+    other = finding["other_side"]
+    assert other["coordinated_fields"] == ["total"] and other["pages"] == ["/orders/:id"]
+
+
+def test_escalation_skips_without_a_consumer_and_uses_the_window(tmp_path):
+    from api_contracts.store import ContractStore
+    from testguard.crossapp import provider_checks
+
+    store = ContractStore(tmp_path)
+    registry = _Registry([_rev("api", "api_1", "2026-12-01T00:00"), _rev("api", "api_2", "2026-12-03T00:00"),
+                          _rev("web", "web_1", "2026-11-30T00:00"), _rev("web", "web_2", "2026-12-02T00:00"),
+                          _rev("web", "web_3", "2026-12-04T00:00")])
+    report = _provider_report()
+    seen = []
+    step = provider_checks("api", contracts=store, registry=registry,
+                           ui_map_loader=lambda p, r: seen.append(("map", r)) or ORDER_UI,
+                           test_loader=lambda p, r: seen.append(("tests", r)) or [])
+    step(report)
+    assert "No front end is linked" in report["test_changes"]["cross_app"]["consumers_reason"]
+    assert report["test_changes"]["findings"][0]["other_side"] is None
+
+    store.link("web", "api")
+    step(report)
+    [consumer] = report["test_changes"]["cross_app"]["consumers"]
+    assert consumer["window"] == {"base": "web_1", "candidate": "web_2"}
+    assert ("map", "web_2") in seen and ("tests", "web_1") in seen and ("map", "web_3") not in seen

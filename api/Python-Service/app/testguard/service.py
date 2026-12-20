@@ -173,10 +173,19 @@ def apply(report: dict[str, Any], base: Any, candidate: Any, *, tests: list[Any]
         report["test_changes"] = {"state": "unavailable", "findings": [], "counts": {}, "gaps": [],
                                   "reason": "The tests of the two revisions could not be compared."}
         return
+    if checker is None and report.get("project_id"):
+        try:
+            from testguard.crossapp import provider_checks
+
+            provider_checks(report["project_id"])(report)
+        except Exception as exc:  # noqa: BLE001 — single-side findings stand
+            logger.warning("test_changes_escalation_failed error_type=%s", type(exc).__name__)
+            report["test_changes"]["cross_app"] = {**(report["test_changes"].get("cross_app") or {}),
+                                                   "consumers_reason": "The front ends could not be compared."}
     link_behavior(report)
 
 
-__all__ = ["apply", "change_from_report", "check_contexts", "check_revisions", "section_for_check"]
+__all__ = ["apply", "change_from_report", "check_contexts", "check_revisions", "section_for_check", "test_cases_for"]
 
 
 def section_for_check(store: Any, project_id: str, check_id: str) -> dict[str, Any]:

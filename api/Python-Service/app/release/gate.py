@@ -327,6 +327,13 @@ def _test_integrity(check_id: str, report: dict[str, Any]) -> list[dict[str, Any
         if row.get("behavior_changed"):
             summary += " Replay or the other side shows the behavior changed: " + ", ".join(
                 row.get("behavior_routes") or row.get("reaches") or []) + "."
+        other = row.get("other_side") or {}
+        if signal == "expectation_changed" and (other.get("reads_old_field") or other.get("stale_mocks")):
+            # Clause 38: the front end still relies on what the test stopped expecting.
+            summary += (f" Project {other.get('project_id')} still reads or mocks "
+                        f"{', '.join(other.get('fields') or []) or 'the old response'} of {other.get('operation')}.")
+        elif signal == "mock_drift" and other.get("operation"):
+            summary += f" The mock no longer matches {other.get('operation')} in project {other.get('project_id')}."
         evidence = {"type": "test_change", **{key: row.get(key) for key in (
             "signal", "confidence", "file", "test_id", "line", "before", "after", "reaches", "behavior_changed",
             "other_side", "runner")}}
