@@ -69,6 +69,12 @@ def _rule_from_args(args: dict[str, Any]) -> str:
     pattern, language = args.get("pattern"), args.get("language")
     if not pattern or not language:
         raise ToolCallRejected("invalid_arguments", "Pass pattern with language, or a full rule_yaml.")
+    if "$$$" in str(pattern) and not args.get("regex"):
+        raise ToolCallRejected(
+            "invalid_arguments",
+            "`$$$` is ast-grep syntax and is not valid in Semgrep. In a Semgrep pattern `...` matches any arguments or "
+            "statements, so `function __construct($A, $B, $C, ...) {...}` matches constructors with at least three "
+            "parameters. Retry with `...`, or use code_structural_search, where `$$$` is valid.")
     key = "pattern-regex" if args.get("regex") else "pattern"
     return yaml.safe_dump({"rules": [{
         "id": "agent-search", "message": "Pattern match", "severity": "INFO", "languages": [language],
@@ -189,7 +195,8 @@ STATIC_RULE_TOOLS = [
         "argument order with keywords). Pass a pattern with its language for a quick search, or a full rule_yaml "
         "for pattern-inside/-not, metavariable conditions or taint mode (pattern-sources/-sinks/-sanitizers, which "
         "follows data within one function). Prefer it over code_structural_search when meaning matters more than "
-        "exact syntax.",
+        "exact syntax. Use `...` (never `$$$`, which is ast-grep) for any arguments or statements, and give a method "
+        "its body: `function __construct($A, $B, $C, ...) {...}` matches constructors with at least three parameters.",
         {"type": "object", "properties": {
             "pattern": {"type": "string", "minLength": 1, "maxLength": 2000},
             "language": {"type": "string", "enum": _LANGUAGES},
