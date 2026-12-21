@@ -30,6 +30,7 @@ def sqlite_files() -> dict[str, Path]:
         "sentry": root / "sentry.sqlite",
         "contracts": root / "contracts.sqlite",
         "knowledge_cache": root / "knowledge_cache.sqlite",
+        "handoffs": root / "handoffs.sqlite",
         "settings": settings_db,
         "bug_reports": settings_db.with_name("bug-reports.db"),
         "domain_concepts": Path(os.environ.get("DOMAIN_DB_PATH", "/app/data/domain_concepts.db")),

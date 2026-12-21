@@ -413,6 +413,8 @@ from checkins.plan_http import router as checkin_plan_router  # noqa: E402
 app.include_router(checkin_plan_router)
 from data_admin.http import router as data_admin_router  # noqa: E402 — after app exists
 app.include_router(data_admin_router)
+from handoff.http import router as handoff_router  # noqa: E402 — after app exists
+app.include_router(handoff_router)
 from routers.bug_reporting import router as bug_reporting_router
 app.include_router(bug_reporting_router)
 from routers.framework_updates import router as framework_updates_router  # noqa: E402 — after app exists

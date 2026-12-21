@@ -280,3 +280,29 @@ def test_knowledge_ownership_follows_its_revision():
     assert classify_collection("knowledge_snapshot_abc", owners)["revision_id"] == rev
     assert classify_collection("knowledge_snapshot_gone", owners)["owner"] == "orphan"
     assert classify_collection("proj_knowledge_Archive", owners)["owner"] == "legacy"
+
+
+def test_project_purge_removes_handoff_rows_and_keeps_member_identities(local_stores, tmp_path):
+    from handoff.store import TABLES, HandoffStore
+
+    files = local_stores["files"]
+    files["handoffs"] = tmp_path / "handoffs.sqlite"
+    HandoffStore(files["handoffs"])
+    with sqlite3.connect(files["handoffs"]) as db:
+        for table in TABLES:
+            if table == "handoff_identities":
+                _insert(db, table, subject="alice", email="alice@example.com")
+                continue
+            for project in ("shop", "other"):
+                _insert(db, table, project_id=project)
+    inventory.invalidate()
+    planned = deletion.plan({"kind": "project", "project_id": "shop"})
+    job = deletion.start(planned["target"], planned["hash"], {"sub": "admin"},
+                         journal=local_stores["journal"], background=False)
+    assert local_stores["journal"].job(job["job_id"])["state"] == "succeeded"
+    for table in TABLES:
+        if table == "handoff_identities":
+            assert _count(files["handoffs"], f"SELECT count(*) FROM {table}") == 1
+        else:
+            assert _count(files["handoffs"], f"SELECT count(*) FROM {table} WHERE project_id='shop'") == 0, table
+            assert _count(files["handoffs"], f"SELECT count(*) FROM {table} WHERE project_id='other'") == 1, table
