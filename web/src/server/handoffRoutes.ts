@@ -114,7 +114,7 @@ export function registerHandoffRoutes(app: Express, deps: HandoffDependencies): 
   });
 
   // --- notes, transfers and holds: the caller's role goes along; the service applies the per-note rules.
-  const scoped = (method: 'get' | 'post' | 'patch', route: string, upstream: (params: Record<string, string>) => string,
+  const scoped = (method: 'get' | 'post' | 'patch' | 'delete', route: string, upstream: (params: Record<string, string>) => string,
     fallback: string, options: { admin?: boolean; body?: (body: any) => unknown; query?: string[] } = {}) => {
     app[method](`/api/handoff/projects/:projectId${route}`, async (req, res) => {
       const user = access(res, req.params.projectId, Boolean(options.admin)); if (!user) return;
@@ -145,6 +145,11 @@ export function registerHandoffRoutes(app: Express, deps: HandoffDependencies): 
   // The brief answers for the signed-in caller only (spec clause 44): no member parameter is passed on.
   scoped('get', '/brief', () => '/brief', 'Your brief is unavailable.', { query: ['prose'] });
   scoped('get', '/context', () => '/context', 'Project context is unavailable.');
+  scoped('get', '/work-log', () => '/work-log', 'The work log is unavailable.', { query: ['author', 'since', 'limit'] });
+  scoped('patch', '/work-log/:entryId', (p) => `/work-log/${id(p.entryId)}`, 'The entry could not be saved.', {
+    body: (b) => Object.fromEntries(['goal', 'done', 'decisions', 'dropped', 'open', 'verification_ids', 'commits', 'branch']
+      .filter((k) => k in b).map((k) => [k, b[k]])) });
+  scoped('delete', '/work-log/:entryId', (p) => `/work-log/${id(p.entryId)}`, 'The entry could not be deleted.');
 
   return notifier;
 }

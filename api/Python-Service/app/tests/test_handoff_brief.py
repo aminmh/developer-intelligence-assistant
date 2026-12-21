@@ -33,7 +33,7 @@ class World:
             stores=stores, head=lambda _p: self.revisions[rid(self.head_n)],
             revision=lambda _p, revision_id: self.revisions.get(revision_id), impact=self.impact,
             history=lambda _p, head: self.history_bytes, context=lambda p: {"project_id": p, "sections": {"profile": {}}},
-            sections={"check_ins": lambda p, since, m: [{"since": since, "source": {"kind": "check_in", "id": "c"}}]})
+            sections={"check_ins": lambda p, since, m: [{"since": since, "source": {"kind": "check_in", "id": "c"}}]}, annotators=[])
 
     def impact(self, _project, head_id, base_id):
         self.impact_calls.append((base_id, head_id))
@@ -222,3 +222,28 @@ def test_the_brief_route_answers_only_for_the_caller(tmp_path, monkeypatch, worl
     response = client.get("/handoff/projects/shop/brief?member=bob",
                           headers={"X-Internal-Secret": SECRET, "X-User-Id": "alice"})
     assert response.json() == {"m": "alice"} and asked == ["alice"]
+
+
+def test_an_unavailable_agent_activity_keeps_the_other_sections(world):
+    from handoff import activity
+
+    store = world.store
+    assignments.apply_membership(store, "shop", "alice", "operator", revisions=world.revisions_lookup)
+
+    def unavailable(*_args):
+        raise activity.ActivityUnavailable("regression_store_unavailable")
+
+    world.sources.sections = {**world.sources.sections, "agent_activity": unavailable}
+    brief = compose(store, "shop", "alice", sources=world.sources)
+    assert brief["coverage"]["sections"] == {"check_ins": "complete", "agent_activity": "unavailable"}
+    assert brief["agent_activity"] == [] and brief["check_ins"]
+
+
+def test_agent_attribution_marks_listed_commits(world):
+    store = world.store
+    assignments.apply_membership(store, "shop", "alice", "operator", revisions=world.revisions_lookup)
+    close_with_hold(world, "alice")
+    world.head_n = 9
+    world.sources.annotators = [lambda p, commits: [{**c, "attribution": "agent_assisted"} for c in commits]]
+    brief = compose(store, "shop", "alice", sources=world.sources)
+    assert [c["attribution"] for c in brief["commits"]] == ["agent_assisted"]

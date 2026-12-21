@@ -1892,6 +1892,13 @@ def _coerce_setting(key: str, value):
         return value
     if key == "logDeletionMode":
         return value if value in {"soft", "hard"} else default
+    if key == "agentIdentities":
+        from handoff.attribution import clean_identities
+
+        try:
+            return clean_identities(value)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     if isinstance(default, int) and not isinstance(value, bool):
         try:
             return int(value)

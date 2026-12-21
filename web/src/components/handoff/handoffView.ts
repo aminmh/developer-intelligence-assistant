@@ -91,3 +91,26 @@ export function transferSummary(counts: TransferCounts): string {
 
 export const sourceLabel = (source: Source | undefined) =>
   source ? `${KIND_LABELS[source.kind] || source.kind}${source.id ? ` ${source.id.length > 14 ? source.id.slice(0, 12) + '…' : source.id}` : ''}` : '';
+
+export type WorkLogEntry = {
+  entry_id: string; author_sub: string; client_name: string | null; branch: string | null; goal: string | null;
+  done: string | null; decisions: string[]; dropped: string[]; open: string[]; commits: string[]; created_at: string;
+  edited_at: string | null; deleted: boolean;
+  verifications?: { verification_id: string; verdict: string; tests: string }[];
+};
+
+const VERDICT_TONES: Record<string, string | undefined> = { pass: 'good', attention: 'warn', block: 'bad' };
+
+/** Clause 14: a cited verification is shown with its current verdict and tests, never the entry's claim alone. */
+export function verificationBadge(row: { verdict: string; tests: string }): { label: string; tone?: string } {
+  const tests = row.tests === 'not_run' ? 'tests not run' : `tests ${row.tests}`;
+  return { label: `${row.verdict} · ${tests}`, tone: VERDICT_TONES[row.verdict] };
+}
+
+export function entryByline(entry: WorkLogEntry): string {
+  const parts = [entry.author_sub, entry.created_at.slice(0, 10)];
+  if (entry.client_name) parts.push(`via ${entry.client_name}`);
+  if (entry.branch) parts.push(entry.branch);
+  if (entry.edited_at) parts.push('edited');
+  return parts.join(' · ');
+}

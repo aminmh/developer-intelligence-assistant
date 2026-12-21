@@ -57,6 +57,7 @@ class Stub:
     def __init__(self):
         self.requests: list[dict] = []
         self.reply: dict | None = None      # a test tool's answer, when a test sets one
+        self.handoff: tuple | None = None   # (body, status) for handoff and work-log routes
         self.states = ["pending", "running", "done"]
         self.findings = [{"effect": "blocks", "severity": "blocker", "category": "api_compatibility",
                           "summary": f"finding {i}", "evidence": [{"type": "contract_diff", "operation": "GET /a",
@@ -85,6 +86,8 @@ class Stub:
                     body, status = {"projects": ["shop"] if "acme/shop" in remote else ["a", "b"]}, 200
                 elif not url.path.startswith("/api/ide/projects/shop/"):
                     body, status = {"detail": "Project access denied."}, 403
+                elif any(part in url.path for part in ("/context", "/reentry-brief", "/handoff-notes", "/work-log")):
+                    body, status = stub.handoff or ({"ok": True}, 200)
                 elif "/test-tools/" in url.path:
                     body, status = stub.reply or {"state": "done", "tool": url.path.rsplit("/", 1)[1], "project_id": "shop"}, 200
                 elif url.path.endswith("/impact-predictions"):
@@ -239,7 +242,9 @@ class McpServerTest(unittest.TestCase):
                                  "get_component_impact",
                                  "find_existing_implementation", "get_ui_map",
                                  "get_component", "list_api_operations", "get_api_operation", "check_api_contract",
-                                 "get_api_consumers", "generate_api_client"])
+                                 "get_api_consumers", "generate_api_client", "get_project_context",
+                                 "get_reentry_brief", "get_handoff_notes", "save_handoff_draft", "record_work_log",
+                                 "get_work_log"])
         self.assertIn("get_api_consumers", init["result"]["instructions"])
         unknown = dia_mcp.handle({"jsonrpc": "2.0", "id": 3, "method": "resources/list"}, lambda: self.client)
         self.assertEqual(unknown["error"]["code"], -32601)
@@ -698,3 +703,58 @@ class TestToolsTest(unittest.TestCase):
             refused = self.call("api_fixtures", {"project": "shop", "write_to": folder})
             self.assertTrue(refused["isError"])
             self.assertFalse(os.path.exists(os.path.join(os.path.dirname(folder), "escape.ts")))
+
+
+class HandoffToolsTest(unittest.TestCase):
+    """Project handoff and work-log tools (handoff spec 49-52, work-log spec 7, 16, F3)."""
+    setUp, call = McpServerTest.setUp, McpServerTest.call
+
+    def tearDown(self):
+        dia_mcp.CLIENT_INFO.clear()
+
+    def test_reads_go_to_the_ide_routes_for_the_token_owner(self):
+        self.call("get_reentry_brief", {"project": "shop", "prose": True})
+        self.call("get_project_context", {"project": "shop"})
+        self.call("get_handoff_notes", {"project": "shop", "limit": 5})
+        self.call("get_work_log", {"project": "shop", "author": "alice"})
+        seen = [(r["method"], r["path"], r["query"]) for r in self.stub.requests]
+        self.assertEqual(seen, [("GET", "/api/ide/projects/shop/reentry-brief", {"prose": "true"}),
+                                ("GET", "/api/ide/projects/shop/context", {}),
+                                ("GET", "/api/ide/projects/shop/handoff-notes", {"limit": "5"}),
+                                ("GET", "/api/ide/projects/shop/work-log", {"author": "alice"})])
+        self.assertTrue(all(r["auth"] == "Bearer ide_secret" for r in self.stub.requests))
+
+    def test_a_draft_is_saved_and_never_published(self):
+        result = self.call("save_handoff_draft", {"project": "shop", "sections": {"next_steps": "ship"}, "successor": "nina"})
+        self.assertFalse(result["isError"])
+        self.assertEqual(self.stub.requests[-1]["path"], "/api/ide/projects/shop/handoff-notes/draft")
+        self.assertEqual(self.stub.requests[-1]["body"], {"sections": {"next_steps": "ship"}, "successor": "nina"})
+        self.assertTrue(self.call("save_handoff_draft", {"project": "shop"})["isError"])
+        names = [tool["name"] for tool in dia_mcp.TOOLS]
+        self.assertFalse(any("publish" in name or "transfer" in name for name in names))
+
+    def test_a_work_log_entry_carries_the_client_from_initialize(self):
+        dia_mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                        "params": {"protocolVersion": "2025-06-18", "clientInfo": {"name": "claude-code", "version": "2.1.0"}}},
+                       lambda: self.client)
+        self.call("record_work_log", {"project": "shop", "goal": "g", "done": "d", "commits": ["ab12cd3"],
+                                      "client_name": "spoofed"})
+        self.assertEqual(self.stub.requests[-1]["body"], {"goal": "g", "done": "d", "commits": ["ab12cd3"],
+                                                          "client_name": "claude-code", "client_version": "2.1.0"})
+
+    def test_a_refused_or_unsaved_entry_says_nothing_was_saved(self):
+        self.stub.handoff = ({"detail": {"message": "done looks like it contains a secret; nothing was saved.",
+                                         "field": "done", "reason": "secret_found"}}, 422)
+        refused = self.call("record_work_log", {"project": "shop", "goal": "g", "done": "d"})
+        self.assertTrue(refused["isError"])
+        self.assertIn("done looks like it contains a secret", refused["content"][0]["text"])
+        self.stub.handoff = ({"detail": "Service unavailable."}, 503)
+        down = self.call("record_work_log", {"project": "shop", "goal": "g", "done": "d"})
+        self.assertIn("Nothing was saved.", down["content"][0]["text"])
+
+    def test_the_tool_and_instructions_ask_for_one_entry_after_validation(self):
+        tool = next(tool for tool in dia_mcp.TOOLS if tool["name"] == "record_work_log")
+        self.assertIn("after validate_changes", tool["description"])
+        self.assertIn("finish a task that changed code", tool["description"])
+        init = dia_mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}, lambda: self.client)
+        self.assertIn("record_work_log", init["result"]["instructions"])

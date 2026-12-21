@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { baselineSentence, canEdit, coverageSentence, groupItems, noteIsEmpty, sourceLabel, transferSummary,
+import { baselineSentence, canEdit, entryByline, verificationBadge, coverageSentence, groupItems, noteIsEmpty, sourceLabel, transferSummary,
   type Note } from '../src/components/handoff/handoffView';
 
 test('coverage is never silent about what the brief could not see', () => {
@@ -36,4 +36,13 @@ test('transfer items group by kind and outcomes are all reported', () => {
   assert.equal(transferSummary({ moved: 2, skipped: 1, failed: 0 }), '2 moved, 1 skipped because they no longer belong to the member.');
   assert.equal(transferSummary({ moved: 0, skipped: 0, failed: 3 }), '0 moved, 3 failed.');
   assert.equal(sourceLabel({ kind: 'commit', id: 'a'.repeat(40) }), 'Commit aaaaaaaaaaaa…');
+});
+
+test('a work-log entry shows who and how, and each verification with its current verdict', () => {
+  assert.deepEqual(verificationBadge({ verdict: 'attention', tests: 'not_run' }), { label: 'attention · tests not run', tone: 'warn' });
+  assert.deepEqual(verificationBadge({ verdict: 'pass', tests: 'passed' }), { label: 'pass · tests passed', tone: 'good' });
+  assert.equal(verificationBadge({ verdict: 'unknown', tests: 'not_run' }).tone, undefined);
+  const entry = { entry_id: 'wl', author_sub: 'alice', client_name: 'claude-code', branch: 'fix/cart', goal: 'g', done: 'd',
+    decisions: [], dropped: [], open: [], commits: [], created_at: '2026-12-20T10:00:00Z', edited_at: 'x', deleted: false };
+  assert.equal(entryByline(entry), 'alice · 2026-12-20 · via claude-code · fix/cart · edited');
 });

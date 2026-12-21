@@ -34,12 +34,9 @@ def _result(status: str, reason: str | None = None, **extra: Any) -> dict[str, A
 
 def clean_co_authors(values: list[str]) -> list[str]:
     """At most 10 trailers of at most 200 characters, trimmed (work-log clause 19)."""
-    cleaned = []
-    for value in values:
-        value = " ".join(str(value).split())
-        if value and len(value) <= MAX_CO_AUTHOR and value not in cleaned:
-            cleaned.append(value)
-    return cleaned[:MAX_CO_AUTHORS]
+    from telemetry.commit_meta import clean_co_authors as clean
+
+    return clean(values)
 
 
 def parse_log(output: str) -> list[dict[str, Any]]:

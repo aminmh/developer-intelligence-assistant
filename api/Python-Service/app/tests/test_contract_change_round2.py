@@ -31,7 +31,7 @@ from tests.test_contract_change_events import OLD_ROUTES, breaking_change, contr
 # ── commit metadata ─────────────────────────────────────────────────────────
 
 def test_git_log_output_is_parsed_and_cleaned():
-    assert FORMAT.count("%x1f") == 4
+    assert FORMAT.count("%x1f") == 5  # the sixth field holds the Co-authored-by trailers
     raw = "Amin\x1famin@example.test\x1fAmin\x1f2026-11-29T14:30:00+03:30\x1fDrop  tag\nfrom Pet\n"
     meta = parse_log(raw.encode(), "release.5.6.0")
     assert meta == {"author": "Amin", "author_email": "amin@example.test", "committer": "Amin",

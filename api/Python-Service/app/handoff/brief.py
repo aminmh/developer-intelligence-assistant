@@ -51,6 +51,12 @@ def _history(project_id: str, head: dict[str, Any]) -> bytes | None:
     return load_for_revision(project_id, head)
 
 
+def _attribution(project_id: str, commits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from handoff.attribution import annotate
+
+    return annotate(project_id, commits)
+
+
 def _context(project_id: str) -> dict[str, Any]:
     from handoff.context import project_context
 
@@ -123,7 +129,7 @@ class BriefSources:
     history: Callable[[str, dict[str, Any]], bytes | None] = _history
     context: Callable[[str], dict[str, Any]] = _context
     sections: dict[str, ChangeSection] | None = None
-    annotators: list[CommitAnnotator] = field(default_factory=list)
+    annotators: list[CommitAnnotator] = field(default_factory=lambda: [_attribution])
 
     def change_sections(self) -> dict[str, ChangeSection]:
         if self.sections is not None:

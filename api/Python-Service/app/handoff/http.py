@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 
 from handoff import assignments, holds, notes, transfers
+from handoff import activity
 from handoff.items import Stores
 from handoff.store import HandoffStore
 
@@ -87,6 +88,7 @@ def _on_close(store: HandoffStore, assignment: dict[str, Any]) -> None:
 
 
 assignments.on_close(_on_close)
+activity.register()  # agent activity in briefs and drafts (work-log spec 25-27)
 
 
 @router.post("/memberships/events", summary="Apply one membership change from the web server")
@@ -262,3 +264,57 @@ def get_context(project_id: str, request: Request) -> dict[str, Any]:
 
     _user_project(request, project_id)
     return project_context(project_id)
+
+
+# --- agent work log (work-log spec 2-12) -------------------------------------------------------------------------
+
+
+def _work_log_guard(call, *args, **kwargs):
+    from handoff import work_log
+
+    try:
+        return call(*args, **kwargs)
+    except work_log.WorkLogError as exc:  # the field is named, never the matched text (clause 4)
+        raise HTTPException(422, {"message": str(exc), "field": exc.field, "reason": exc.reason}) from exc
+    except work_log.WorkLogForbidden as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(404, "Not found.") from exc
+    except sqlite3.Error as exc:  # F3: nothing was saved
+        raise HTTPException(503, "The work log cannot be reached; nothing was saved.") from exc
+
+
+@router.post("/projects/{project_id}/work-log", summary="Record a work-log entry for the caller")
+async def record_work_log(project_id: str, request: Request) -> dict[str, Any]:
+    from handoff import work_log
+
+    user = _user_project(request, project_id)
+    body = await request.json()
+    return _work_log_guard(work_log.record, _store(), project_id, user, body)
+
+
+@router.get("/projects/{project_id}/work-log", summary="Work-log entries of the project, newest first")
+def list_work_log(project_id: str, request: Request, author: str | None = None, since: str | None = None,
+                  limit: int = 50) -> dict[str, Any]:
+    from handoff import work_log
+
+    _user_project(request, project_id)
+    listed = _work_log_guard(work_log.entries, _store(), project_id, author=author, since=since, limit=limit)
+    return {"entries": activity.with_verdicts(project_id, listed)}
+
+
+@router.patch("/projects/{project_id}/work-log/{entry_id}", summary="Edit the caller's own entry")
+async def edit_work_log(project_id: str, entry_id: str, request: Request) -> dict[str, Any]:
+    from handoff import work_log
+
+    user = _user_project(request, project_id)
+    body = await request.json()
+    return _work_log_guard(work_log.edit, _store(), project_id, entry_id, user, body)
+
+
+@router.delete("/projects/{project_id}/work-log/{entry_id}", summary="Erase an entry, keeping a tombstone")
+def delete_work_log(project_id: str, entry_id: str, request: Request) -> dict[str, Any]:
+    from handoff import work_log
+
+    user = _user_project(request, project_id)
+    return _work_log_guard(work_log.delete, _store(), project_id, entry_id, user, admin=_admin(request))

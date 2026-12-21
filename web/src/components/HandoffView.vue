@@ -7,24 +7,26 @@ import { useProjectScope } from '../composables/useProjectScope';
 import { makeRequest } from '../ui/makeRequest';
 import {
   SECTIONS, KIND_LABELS, baselineSentence, canEdit, coverageSentence, groupItems, noteIsEmpty, reasonText, sourceLabel,
-  transferSummary, type Note, type NoteSections, type OpenItem, type TransferCounts,
+  transferSummary, entryByline, verificationBadge, type Note, type NoteSections, type OpenItem, type TransferCounts,
+  type WorkLogEntry,
 } from './handoff/handoffView';
 
 const props = defineProps<{ me: string; admin: boolean; source?: string }>();
 const emit = defineEmits<{ (event: 'source-handled'): void }>();
 
-type Tab = 'brief' | 'context' | 'notes' | 'unassigned';
+type Tab = 'brief' | 'context' | 'notes' | 'work-log' | 'unassigned';
 const scope = useProjectScope();
 const projectId = computed(() => scope.projectId.value || '');
 const tab = ref<Tab>('brief');
 const tabs = computed(() => [
   { id: 'brief' as Tab, label: 'What changed' }, { id: 'context' as Tab, label: 'Project context' },
-  { id: 'notes' as Tab, label: 'Handoff notes' }, ...(props.admin ? [{ id: 'unassigned' as Tab, label: 'Unassigned' }] : [])]);
+  { id: 'notes' as Tab, label: 'Handoff notes' }, { id: 'work-log' as Tab, label: 'Work log' }, ...(props.admin ? [{ id: 'unassigned' as Tab, label: 'Unassigned' }] : [])]);
 
 const base = computed(() => `/api/handoff/projects/${encodeURIComponent(projectId.value)}`);
 const error = ref('');
 const busy = ref('');
-const detail = (body: any, fallback: string) => (typeof body?.detail === 'string' ? body.detail : typeof body?.error === 'string' ? body.error : fallback);
+const detail = (body: any, fallback: string) => (typeof body?.detail === 'string' ? body.detail
+  : typeof body?.detail?.message === 'string' ? body.detail.message : typeof body?.error === 'string' ? body.error : fallback);
 
 async function call(path: string, fallback: string, init: RequestInit = {}): Promise<any | null> {
   const response = await makeRequest(`${base.value}${path}`, init.body ? { ...init, headers: { 'Content-Type': 'application/json' } } : init);
@@ -152,6 +154,26 @@ const togglePick = (item: OpenItem) => {
   if (transfer.picked.has(key)) transfer.picked.delete(key); else transfer.picked.add(key);
 };
 
+// --- Work log ----------------------------------------------------------------------------------------------------
+const entries = ref<WorkLogEntry[]>([]);
+const editingEntry = ref<{ id: string; goal: string; done: string } | null>(null);
+async function loadWorkLog() {
+  busy.value = 'work-log';
+  const body = await call('/work-log', 'The work log is unavailable.');
+  entries.value = body?.entries || [];
+  busy.value = '';
+}
+async function saveEntry() {
+  if (!editingEntry.value) return;
+  const { id, goal, done } = editingEntry.value;
+  if (await call(`/work-log/${encodeURIComponent(id)}`, 'The entry could not be saved.', { method: 'PATCH', body: JSON.stringify({ goal, done }) })) {
+    editingEntry.value = null; await loadWorkLog();
+  }
+}
+async function deleteEntry(entry: WorkLogEntry) {
+  if (await call(`/work-log/${encodeURIComponent(entry.entry_id)}`, 'The entry could not be deleted.', { method: 'DELETE' })) await loadWorkLog();
+}
+
 // --- Unassigned (admins) ---------------------------------------------------------------------------------------
 const unassigned = ref<OpenItem[]>([]);
 async function loadUnassigned() {
@@ -165,6 +187,7 @@ function load() {
   if (tab.value === 'brief') return loadBrief();
   if (tab.value === 'context') return loadContext();
   if (tab.value === 'notes') return loadNotes();
+  if (tab.value === 'work-log') return loadWorkLog();
   if (tab.value === 'unassigned') return loadUnassigned();
 }
 watch([projectId, tab], () => { brief.value = null; context.value = null; load(); }, { immediate: true });
@@ -293,6 +316,38 @@ watch(() => props.source, (source) => { if (source && projectId.value) { openTra
               <button v-if="note.status === 'published' && (note.author_sub === me || admin)" type="button" class="rt-link"
                 @click="withdraw(note)">Withdraw</button>
             </div>
+          </article>
+        </div>
+
+        <!-- Work log: claims coding agents (or people) recorded when they finished a task -->
+        <div v-else-if="tab === 'work-log'" role="tabpanel" class="hv-panel">
+          <p class="rt-hint">What coding agents recorded when they finished a task. An entry is a claim: the verdicts shown
+            next to it are DIA's own, read now.</p>
+          <p v-if="busy === 'work-log' && !entries.length" class="rt-hint">Loading the work log…</p>
+          <p v-else-if="!entries.length" class="rt-hint">No entries yet. Agents add them with the record_work_log tool.</p>
+          <article v-for="entry in entries" :key="entry.entry_id" class="hv-note">
+            <p class="rt-hint rt-m0">{{ entryByline(entry) }}</p>
+            <template v-if="editingEntry?.id === entry.entry_id">
+              <label class="hv-field">Goal<input v-model="editingEntry.goal" maxlength="300" /></label>
+              <label class="hv-field">Done<textarea v-model="editingEntry.done" rows="3" maxlength="2000" /></label>
+              <div class="hv-row"><button type="button" class="rt-btn" @click="saveEntry">Save</button>
+                <button type="button" class="rt-btn" @click="editingEntry = null">Cancel</button></div>
+            </template>
+            <template v-else>
+              <p class="rt-m0"><strong>{{ entry.goal }}</strong></p>
+              <p class="rt-m0 hv-prose">{{ entry.done }}</p>
+              <p v-for="field in (['decisions', 'dropped', 'open'] as const)" v-show="entry[field].length" :key="field" class="rt-m0">
+                <strong>{{ { decisions: 'Decisions', dropped: 'Tried and dropped', open: 'Still open' }[field] }}:</strong> {{ entry[field].join('; ') }}</p>
+              <p v-if="entry.verifications?.length" class="rt-m0 hv-row">
+                <span v-for="row in entry.verifications" :key="row.verification_id" class="rt-tag" :data-tone="verificationBadge(row).tone"
+                  :title="row.verification_id">{{ verificationBadge(row).label }}</span></p>
+              <p v-if="entry.commits.length" class="rt-hint rt-m0">Commits: <code v-for="sha in entry.commits" :key="sha">{{ sha.slice(0, 8) }} </code></p>
+              <div class="hv-row">
+                <button v-if="entry.author_sub === me" type="button" class="rt-link"
+                  @click="editingEntry = { id: entry.entry_id, goal: entry.goal || '', done: entry.done || '' }">Edit</button>
+                <button v-if="entry.author_sub === me || admin" type="button" class="rt-link" @click="deleteEntry(entry)">Delete</button>
+              </div>
+            </template>
           </article>
         </div>
 

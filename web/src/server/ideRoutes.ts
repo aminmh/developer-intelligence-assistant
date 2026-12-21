@@ -622,6 +622,64 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     await pipeEventStream(res, `${deps.apiUrl}/contracts/events/stream?projects=${encodeURIComponent(projects.join(','))}`,
       deps.internalSecret);
   });
+
+  // --- project handoff and the agent work log (.archcore/project-handoff/*.spec.md) -----------------------------
+  // Reads need project access (CI tokens are refused by the middleware); every answer is for the token's own user.
+  const handoff = (projectId: string, path: string) => `/handoff/projects/${encodeURIComponent(projectId)}${path}`;
+  const asOwner = async (res: Response, path: string, init: RequestInit = {}) => {
+    const { response, data } = await python(path, {
+      ...init, headers: { 'Content-Type': 'application/json', 'X-User-Id': userOf(res).sub, ...(init.headers as any || {}) },
+    }, 60_000);
+    return res.status(response.status).json(data);
+  };
+  const query = (req: Request, names: string[]) => {
+    const params = new URLSearchParams();
+    for (const name of names) if (typeof req.query[name] === 'string') params.set(name, (req.query[name] as string).slice(0, 200));
+    return params.size ? `?${params}` : '';
+  };
+  app.get('/api/ide/projects/:projectId/context', guard('Project context is unavailable.', async (req, res) => {
+    const projectId = project(req, res); if (!projectId) return;
+    return asOwner(res, handoff(projectId, '/context'));
+  }));
+  // Handoff clause 50: the brief is always the token owner's; no member parameter is passed on.
+  app.get('/api/ide/projects/:projectId/reentry-brief', guard('Your brief is unavailable.', async (req, res) => {
+    const projectId = project(req, res); if (!projectId) return;
+    return asOwner(res, handoff(projectId, `/brief${query(req, ['prose'])}`));
+  }));
+  app.get('/api/ide/projects/:projectId/handoff-notes', guard('Handoff notes are unavailable.', async (req, res) => {
+    const projectId = project(req, res); if (!projectId) return;
+    return asOwner(res, handoff(projectId, `/notes${query(req, ['since', 'limit'])}`));
+  }));
+  // Handoff clause 51: a personal token of a project member saves a draft as its owner's.
+  app.post('/api/ide/projects/:projectId/handoff-notes/draft', guard('The draft could not be saved.', async (req, res) => {
+    const projectId = project(req, res); if (!projectId) return;
+    if (userOf(res).issued_by) return res.status(403).json({ detail: 'Saving a handoff draft needs a personal IDE token.' });
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    return asOwner(res, handoff(projectId, '/notes/agent-draft'), { method: 'POST',
+      body: JSON.stringify({ sections: body.sections, refs: body.refs, successor: body.successor }) });
+  }));
+  // Handoff clause 52: publishing, withdrawing, transferring and undoing are for people in the app.
+  const refuse = (_req: Request, res: Response) =>
+    res.status(403).json({ detail: 'Publish, withdraw, transfer and undo in the Developer Assistant app; IDE tokens cannot.' });
+  for (const path of ['/handoff-notes/:noteId/publish', '/handoff-notes/:noteId/withdraw', '/transfers', '/transfers/:batchId/undo']) {
+    app.post(`/api/ide/projects/:projectId${path}`, refuse);
+  }
+  // Work-log clause 1: a personal token whose owner operates the project; the client is described, never trusted.
+  app.post('/api/ide/projects/:projectId/work-log', guard('The work log could not be reached; nothing was saved.', async (req, res) => {
+    const projectId = project(req, res); if (!projectId) return;
+    const user = userOf(res);
+    if (user.issued_by || !deps.canOperateProject(user, projectId)) {
+      return res.status(403).json({ detail: 'Recording work needs operator access with a personal IDE token.' });
+    }
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const fields = ['goal', 'done', 'decisions', 'dropped', 'open', 'verification_ids', 'commits', 'branch', 'client_name', 'client_version'];
+    return asOwner(res, handoff(projectId, '/work-log'), { method: 'POST',
+      body: JSON.stringify(Object.fromEntries(fields.filter((key) => key in body).map((key) => [key, body[key]]))) });
+  }));
+  app.get('/api/ide/projects/:projectId/work-log', guard('The work log is unavailable.', async (req, res) => {
+    const projectId = project(req, res); if (!projectId) return;
+    return asOwner(res, handoff(projectId, `/work-log${query(req, ['author', 'since', 'limit'])}`));
+  }));
 }
 
 /** Forward a server-sent event stream from the Python service until either side closes. */

@@ -25,6 +25,8 @@ def lookup(_project, revision_id):
 @pytest.fixture
 def store(tmp_path, monkeypatch):
     monkeypatch.setattr(assignments, "_close_listeners", [])
+    monkeypatch.setattr(notes, "_providers", [])  # activity and work-log providers are tested on their own
+    monkeypatch.setattr(notes, "_detail_providers", [])
     return HandoffStore(tmp_path / "handoffs.sqlite")
 
 
