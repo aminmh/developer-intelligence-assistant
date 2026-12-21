@@ -18,6 +18,8 @@ export interface HandoffDependencies {
   getUser: (res: Response) => User;
   canReadProject: (user: User, projectId: string) => boolean;
   isProjectAdmin: (user: User, projectId: string) => boolean;
+  /** The caller's project role, sent to the handoff service; global administrators count as admins. */
+  projectRole: (user: User, projectId: string) => 'viewer' | 'operator' | 'admin' | null;
   /** Every project membership, for reconciliation. */
   memberships: () => Membership[];
   /** 0 turns the scheduler off (tests). Default 10 minutes. */
@@ -35,7 +37,7 @@ export function registerHandoffRoutes(app: Express, deps: HandoffDependencies): 
   const log = deps.log ?? ((message: string) => console.warn(message));
   const call = (path: string, sub: string, init: RequestInit = {}, timeout = 30_000) => fetch(`${deps.apiUrl}${path}`, {
     ...init,
-    headers: { 'X-Internal-Secret': deps.internalSecret, 'X-User-Id': sub,
+    headers: { ...(init.headers as Record<string, string> | undefined), 'X-Internal-Secret': deps.internalSecret, 'X-User-Id': sub,
       ...(init.body ? { 'Content-Type': 'application/json' } : {}) },
     signal: AbortSignal.timeout(timeout),
   });
@@ -76,9 +78,9 @@ export function registerHandoffRoutes(app: Express, deps: HandoffDependencies): 
     }
     return user;
   };
-  const forward = async (res: Response, sub: string, path: string, fallback: string, init: RequestInit = {}) => {
+  const forward = async (res: Response, sub: string, path: string, fallback: string, init: RequestInit = {}, role = '') => {
     try {
-      const upstream = await call(path, sub, init, 60_000);
+      const upstream = await call(path, sub, role ? { ...init, headers: { 'X-Project-Role': role } } : init, 60_000);
       if (upstream.status === 204) return res.status(204).end();
       const data: any = await upstream.json().catch(() => ({ detail: fallback }));
       const body = data && typeof data.detail === 'object' && data.detail ? data.detail : data;
@@ -110,6 +112,36 @@ export function registerHandoffRoutes(app: Express, deps: HandoffDependencies): 
     return forward(res, user.sub, `/handoff/identities?${new URLSearchParams({ email })}`, 'The address could not be removed.',
       { method: 'DELETE' });
   });
+
+  // --- notes, transfers and holds: the caller's role goes along; the service applies the per-note rules.
+  const scoped = (method: 'get' | 'post' | 'patch', route: string, upstream: (params: Record<string, string>) => string,
+    fallback: string, options: { admin?: boolean; body?: (body: any) => unknown; query?: string[] } = {}) => {
+    app[method](`/api/handoff/projects/:projectId${route}`, async (req, res) => {
+      const user = access(res, req.params.projectId, Boolean(options.admin)); if (!user) return;
+      const role = deps.projectRole(user, req.params.projectId) || 'viewer';
+      const query = new URLSearchParams();
+      for (const key of options.query || []) if (typeof req.query[key] === 'string') query.set(key, req.query[key] as string);
+      const path = `${project(req.params.projectId)}${upstream(req.params)}${query.size ? `?${query}` : ''}`;
+      const init: RequestInit = method === 'get' ? {} : { method: method.toUpperCase(),
+        ...(options.body ? { body: JSON.stringify(options.body(req.body && typeof req.body === 'object' ? req.body : {})) } : {}) };
+      return forward(res, user.sub, path, fallback, init, role);
+    });
+  };
+  const id = (value: string) => encodeURIComponent(value);
+  scoped('get', '/notes', () => '/notes', 'Handoff notes are unavailable.', { query: ['since', 'limit'] });
+  scoped('post', '/notes', () => '/notes', 'The handoff could not be started.');
+  scoped('get', '/notes/:noteId', (p) => `/notes/${id(p.noteId)}`, 'The note is unavailable.');
+  scoped('patch', '/notes/:noteId', (p) => `/notes/${id(p.noteId)}`, 'The note could not be saved.', {
+    body: (b) => Object.fromEntries(['sections', 'refs', 'successor_sub'].filter((k) => k in b).map((k) => [k, b[k]])) });
+  scoped('post', '/notes/:noteId/draft', (p) => `/notes/${id(p.noteId)}/draft`, 'The note could not be drafted.');
+  scoped('post', '/notes/:noteId/publish', (p) => `/notes/${id(p.noteId)}/publish`, 'The note could not be published.');
+  scoped('post', '/notes/:noteId/withdraw', (p) => `/notes/${id(p.noteId)}/withdraw`, 'The note could not be withdrawn.');
+  scoped('get', '/transfers/candidates', () => '/transfers/candidates', 'Open items are unavailable.', { query: ['source'] });
+  scoped('post', '/transfers', () => '/transfers', 'The transfer could not be applied.', {
+    body: (b) => ({ source_sub: b.source_sub, target_sub: b.target_sub, items: b.items, note_id: b.note_id }) });
+  scoped('post', '/transfers/:batchId/undo', (p) => `/transfers/${id(p.batchId)}/undo`, 'The transfer could not be undone.');
+  scoped('get', '/unassigned', () => '/unassigned', 'Unassigned items are unavailable.', { admin: true });
+  scoped('get', '/holds', () => '/holds', 'Baseline holds are unavailable.', { admin: true });
 
   return notifier;
 }

@@ -11,7 +11,8 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 
-from handoff import assignments
+from handoff import assignments, holds, notes, transfers
+from handoff.items import Stores
 from handoff.store import HandoffStore
 
 router = APIRouter(prefix="/handoff", tags=["Project Handoff"])
@@ -56,13 +57,36 @@ async def _json(request: Request) -> dict[str, Any]:
     return body
 
 
+def _admin(request: Request) -> bool:
+    """The web server sends the caller's project role; global administrators count as project admins."""
+    return request.headers.get("x-project-role", "") == "admin"
+
+
+def _stores() -> Stores:
+    return Stores()
+
+
 def _guard(call, *args, **kwargs):
     try:
         return call(*args, **kwargs)
-    except assignments.AssignmentError as exc:
+    except (assignments.AssignmentError, notes.NoteError, transfers.TransferError) as exc:
         raise HTTPException(422, str(exc)) from exc
+    except (notes.NoteForbidden, transfers.TransferForbidden) as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except (notes.NoteNotFound, KeyError) as exc:
+        raise HTTPException(404, "Not found.") from exc
     except sqlite3.Error as exc:
         raise HTTPException(503, "The handoff store cannot be read.") from exc
+
+
+def _on_close(store: HandoffStore, assignment: dict[str, Any]) -> None:
+    """Clauses 19 and 29: a closed assignment holds its end revision and gets a pending draft if none was written."""
+    holds.hold(store, assignment["project_id"], assignment["end_revision_id"], "assignment_end",
+               assignment["assignment_id"], assignment["subject"])
+    notes.pending_draft_on_close(store, assignment, stores=_stores())
+
+
+assignments.on_close(_on_close)
 
 
 @router.post("/memberships/events", summary="Apply one membership change from the web server")
@@ -114,3 +138,108 @@ async def put_identity(request: Request) -> dict[str, Any]:
 def delete_identity(request: Request, email: str = "") -> dict[str, Any]:
     user = _authorize(request)
     return {"identities": _guard(assignments.remove_identity, _store(), user, email)}
+
+
+# --- notes (clauses 10-21) -------------------------------------------------------------------------------------
+
+
+def _user_project(request: Request, project_id: str) -> str:
+    user = _authorize(request)
+    _project(project_id)
+    return user
+
+
+@router.get("/projects/{project_id}/notes", summary="List handoff notes: published, and drafts to their author and admins")
+def list_notes(project_id: str, request: Request, since: str | None = None, limit: int = 100) -> dict[str, Any]:
+    user = _user_project(request, project_id)
+    return {"notes": _guard(notes.list_notes, _store(), project_id, user, admin=_admin(request), since=since, limit=limit)}
+
+
+@router.post("/projects/{project_id}/notes", summary="Start a handoff: the caller's draft, created with references if missing")
+def start_note(project_id: str, request: Request) -> dict[str, Any]:
+    user = _user_project(request, project_id)
+    return _guard(notes.start_draft, _store(), project_id, user, stores=_stores())
+
+
+@router.post("/projects/{project_id}/notes/agent-draft", summary="Save a draft written by the caller's coding agent")
+async def agent_draft(project_id: str, request: Request) -> dict[str, Any]:
+    user = _user_project(request, project_id)
+    body = await _json(request)
+    return _guard(notes.save_agent_draft, _store(), project_id, user, body.get("sections"), body.get("refs"),
+                  body.get("successor"), stores=_stores())
+
+
+@router.get("/projects/{project_id}/notes/{note_id}", summary="Read one note with its version list")
+def get_note(project_id: str, note_id: str, request: Request) -> dict[str, Any]:
+    user = _user_project(request, project_id)
+    return _guard(notes.get_note, _store(), project_id, note_id, user, admin=_admin(request))
+
+
+@router.patch("/projects/{project_id}/notes/{note_id}", summary="Edit a draft; the previous text is kept as a version")
+async def edit_note(project_id: str, note_id: str, request: Request) -> dict[str, Any]:
+    user = _user_project(request, project_id)
+    body = await _json(request)
+    change = {key: body[key] for key in ("sections", "refs", "successor_sub") if key in body}
+    return _guard(notes.edit_draft, _store(), project_id, note_id, user, change, admin=_admin(request),
+                  drafted_by="person" if "sections" in change else None)
+
+
+@router.post("/projects/{project_id}/notes/{note_id}/draft", summary="Draft the sections with DIA's model, or say why not")
+def draft_note(project_id: str, note_id: str, request: Request) -> dict[str, Any]:
+    user = _user_project(request, project_id)
+    return _guard(notes.draft_sections, _store(), project_id, note_id, user, admin=_admin(request))
+
+
+@router.post("/projects/{project_id}/notes/{note_id}/publish", summary="Publish a note and record its baseline")
+def publish_note(project_id: str, note_id: str, request: Request) -> dict[str, Any]:
+    user = _user_project(request, project_id)
+    return _guard(notes.publish, _store(), project_id, note_id, user, admin=_admin(request))
+
+
+@router.post("/projects/{project_id}/notes/{note_id}/withdraw", summary="Withdraw a note and release its hold")
+def withdraw_note(project_id: str, note_id: str, request: Request) -> dict[str, Any]:
+    user = _user_project(request, project_id)
+    return _guard(notes.withdraw, _store(), project_id, note_id, user, admin=_admin(request))
+
+
+# --- transfers (clauses 22-28) ---------------------------------------------------------------------------------
+
+
+@router.get("/projects/{project_id}/transfers/candidates", summary="A member's open items that can be transferred")
+def transfer_candidates(project_id: str, request: Request, source: str = "") -> dict[str, Any]:
+    user = _user_project(request, project_id)
+    source = source or user
+    if source != user and not _admin(request):
+        raise HTTPException(403, "Only project admins list another member's items.")
+    return {"items": _guard(transfers.candidates, _stores(), project_id, source)}
+
+
+@router.post("/projects/{project_id}/transfers", summary="Move open items to a successor")
+async def apply_transfer(project_id: str, request: Request) -> dict[str, Any]:
+    user = _user_project(request, project_id)
+    body = await _json(request)
+    return _guard(transfers.apply, _store(), _stores(), project_id, user, admin=_admin(request),
+                  source_sub=body.get("source_sub") or user, target_sub=body.get("target_sub"), items=body.get("items"),
+                  note_id=body.get("note_id"))
+
+
+@router.post("/projects/{project_id}/transfers/{batch_id}/undo", summary="Undo a transfer where the owner is unchanged")
+def undo_transfer(project_id: str, batch_id: str, request: Request) -> dict[str, Any]:
+    user = _user_project(request, project_id)
+    return _guard(transfers.undo, _store(), _stores(), project_id, batch_id, user, admin=_admin(request))
+
+
+@router.get("/projects/{project_id}/unassigned", summary="Open items whose owner left the project (admins)")
+def unassigned(project_id: str, request: Request) -> dict[str, Any]:
+    _user_project(request, project_id)
+    if not _admin(request):
+        raise HTTPException(403, "Project admin access is required.")
+    return {"items": _guard(transfers.unassigned, _store(), _stores(), project_id)}
+
+
+@router.get("/projects/{project_id}/holds", summary="Active baseline holds of the project (admins)")
+def list_holds(project_id: str, request: Request) -> dict[str, Any]:
+    _user_project(request, project_id)
+    if not _admin(request):
+        raise HTTPException(403, "Project admin access is required.")
+    return {"holds": _guard(holds.active_holds, _store(), project_id)}

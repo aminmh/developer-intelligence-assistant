@@ -15,7 +15,8 @@ def revisions(project_id):
 
 
 @pytest.fixture
-def store(tmp_path):
+def store(tmp_path, monkeypatch):
+    monkeypatch.setattr(assignments, "_close_listeners", [])
     return HandoffStore(tmp_path / "handoffs.sqlite")
 
 
@@ -40,12 +41,14 @@ def test_a_role_change_updates_the_open_assignment_and_opens_no_other(store):
 
 def test_a_removal_closes_with_the_end_revision_and_its_commit(store):
     closed = []
-    assignments.on_close(closed.append)
+    listener = lambda _store, assignment: closed.append(assignment)  # noqa: E731
+    monkeypatch_listeners = list(assignments._close_listeners)
+    assignments._close_listeners[:] = [listener]
     try:
         assignments.apply_membership(store, "shop", "alice", "operator", revisions=revisions)
         result = assignments.apply_membership(store, "shop", "alice", None, revisions=revisions)
     finally:
-        assignments._close_listeners.remove(closed.append)
+        assignments._close_listeners[:] = monkeypatch_listeners
     row = result["assignment"]
     assert result["action"] == "closed"
     assert (row["end_revision_id"], row["end_commit_sha"], row["closed_by"]) == (*HEAD["shop"], "membership")
@@ -133,6 +136,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("RAG_CALLBACK_SECRET", SECRET)
     monkeypatch.setenv("TELEMETRY_SNAPSHOT_ROOT", str(tmp_path))
     monkeypatch.setattr(assignments, "newest_commit_revision", revisions)
+    monkeypatch.setattr(assignments, "_close_listeners", [])
     monkeypatch.setattr(assignments.apply_membership, "__kwdefaults__", {"revisions": revisions})
     monkeypatch.setattr(assignments.reconcile, "__kwdefaults__", {"revisions": revisions})
     app = FastAPI()

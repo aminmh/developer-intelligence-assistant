@@ -394,6 +394,7 @@ async function startServer() {
     getUser: (res) => (res.locals as any).authUser,
     canReadProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId))),
     isProjectAdmin: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId) === 'admin')),
+    projectRole: (user, projectId) => (!user ? null : authIsGlobalAdmin(user) ? 'admin' : authRoleFor(user, projectId)),
     memberships: authMemberships,
   });
   authOnMembershipChange((change) => void handoff.membershipChanged(change));

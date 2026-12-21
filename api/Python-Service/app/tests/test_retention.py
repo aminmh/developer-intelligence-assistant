@@ -171,3 +171,31 @@ def test_an_interrupted_removal_is_retried_whatever_the_policy(monkeypatch):
     stuck = rev(1, state="deleting")
     plan = retention.plan_cleanup(registry=Live([rev(2), stuck]), store=Store())
     assert ids(plan["shop"]) == [1]
+
+
+def test_a_revision_held_for_a_project_handoff_is_kept():
+    rows = [rev(n) for n in range(6, 0, -1)]
+    held = {rev(2)["revision_id"]}
+    removable = removable_revisions("shop", registry=Registry(rows), policy=POLICY, reported=set(), git_revisions=set(),
+                                    held=held)
+    assert ids(removable) == [4, 3, 1]
+    usage = retention.revision_usage(rows, registry=Registry(rows), project_id="shop", policy=POLICY, reported=set(),
+                                     git_revisions=set(), held=held)
+    assert usage[rev(2)["revision_id"]] == {"status": "kept", "reasons": [retention.HELD_REASON]}
+
+
+def test_cleanup_reads_holds_and_a_missing_or_unreadable_store_holds_nothing(tmp_path, monkeypatch):
+    from handoff.holds import held_revisions
+    from handoff.store import HandoffStore
+
+    path = tmp_path / "handoffs.sqlite"
+    assert held_revisions("shop", path) == set()
+    store = HandoffStore(path)
+    with store.connect() as db:
+        db.execute("""INSERT INTO handoff_holds(hold_id, project_id, revision_id, reason, ref_id, created_at, expires_at)
+                      VALUES('h1', 'shop', ?, 'assignment_end', 'a1', '2026-01-01', '2999-01-01'),
+                            ('h2', 'shop', ?, 'assignment_end', 'a2', '2026-01-01', '2000-01-01')""",
+                   (rev(2)["revision_id"], rev(3)["revision_id"]))
+    assert held_revisions("shop", path) == {rev(2)["revision_id"]}
+    path.write_bytes(b"not a database" * 100)
+    assert held_revisions("shop", path) == set()

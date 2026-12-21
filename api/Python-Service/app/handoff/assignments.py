@@ -19,8 +19,8 @@ _EMAIL = re.compile(r"^[^@\s<>]{1,64}@[^@\s<>]{1,190}\.[^@\s<>]{1,60}$")
 
 # (project_id) -> (revision_id, commit_sha) of the newest ready commit revision, or (None, None).
 RevisionLookup = Callable[[str], tuple[str | None, str | None]]
-# Called with the closed assignment row after it is committed (holds, pending drafts).
-CloseListener = Callable[[dict[str, Any]], None]
+# Called with the store and the closed assignment row after it is committed (holds, pending drafts).
+CloseListener = Callable[[HandoffStore, dict[str, Any]], None]
 
 _close_listeners: list[CloseListener] = []
 
@@ -91,11 +91,11 @@ def _close(db: sqlite3.Connection, assignment: dict[str, Any], closed_by: str, r
                            (assignment["assignment_id"],)).fetchone())
 
 
-def _notify(closed: Iterable[dict[str, Any]]) -> None:
+def _notify(store: HandoffStore, closed: Iterable[dict[str, Any]]) -> None:
     for assignment in closed:
         for listener in list(_close_listeners):
             try:
-                listener(assignment)
+                listener(store, assignment)
             except Exception:  # noqa: BLE001 — follow-up work never undoes a membership change
                 import logging
 
@@ -124,7 +124,7 @@ def apply_membership(store: HandoffStore, project_id: str, subject: str, role: s
             result = {"action": "updated", "assignment": {**current, "role": role}}
         else:
             result = {"action": "none", "assignment": current}
-    _notify(closed)
+    _notify(store, closed)
     return result
 
 
@@ -162,7 +162,7 @@ def reconcile(store: HandoffStore, memberships: list[dict[str, Any]], *,
                 counts["closed"] += 1
         if backfill:
             db.execute("INSERT OR REPLACE INTO handoff_meta(key, value) VALUES('backfilled_at', ?)", (at,))
-    _notify(closed)
+    _notify(store, closed)
     return {**counts, "backfill": backfill}
 
 
