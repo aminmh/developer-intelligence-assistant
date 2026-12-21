@@ -87,8 +87,8 @@ def prepare(target: dict[str, Any] | None, level: Any, *, bearer_token: str | No
 
     The plan holds credentials for the run and must never be persisted; ``provenance`` gives what a report keeps.
     """
-    from code_quality.performance import (PerformanceError, _auth_config, _validate_resolved_target, is_local_origin,
-                                          ownership_statement, validate_origin)
+    from code_quality.performance import (PerformanceError, _auth_config, is_local_origin, ownership_statement,
+                                          request_target, validate_host_override, validate_origin)
 
     if target is None:
         raise LookupError("The live-check target was not found for this project.")
@@ -106,10 +106,11 @@ def prepare(target: dict[str, Any] | None, level: Any, *, bearer_token: str | No
         if level == 2 and not target.get("disposable"):
             raise LiveError("Level 2 (active testing) sends writes and attacks; it needs a target marked disposable.")
         auth = _auth_config(target, bearer_token, login_credentials)
-        pinned = _validate_resolved_target(origin)
+        # A host override addresses the requests to the app's own host name; ownership stays tied to the saved origin.
+        request_origin, pinned = request_target(origin, validate_host_override(target.get("host_override"), origin))
     except PerformanceError as exc:
         raise LiveError(str(exc)) from exc
-    return {"target_id": target["target_id"], "name": target.get("name") or origin, "origin": origin, "pinned": pinned,
+    return {"target_id": target["target_id"], "name": target.get("name") or origin, "origin": request_origin, "pinned": pinned,
             "level": level, "disposable": bool(target.get("disposable")),
             "reset_path": target.get("reset_path") if target.get("disposable") else None,
             "auth_mode": auth_mode, "auth": auth, "thresholds": dict(target.get("thresholds") or {}),

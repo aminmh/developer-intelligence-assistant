@@ -130,6 +130,7 @@ const targetPayload = () => ({ ...target.value, target_id: target.value.target_i
   browser_hosts: (target.value.browser_hosts || []).map((item) => item.trim()).filter(Boolean),
   reset_path: target.value.disposable ? target.value.reset_path?.trim() || null : null,
   health_path: target.value.health_path?.trim() || null,
+  host_override: isLocalOrigin(target.value.origin) ? target.value.host_override?.trim() || null : null,
   revision_check: revisionPayload(target.value.revision_check ?? null) });
 const saveTarget = async (quiet = false) => {
   saving.value = true; error.value = ''; if (!quiet) message.value = '';

@@ -94,7 +94,7 @@ def send(origin: str, pinned: str | None, method: str, path: str, headers: dict[
 
 def prepare_target(target: dict[str, Any]) -> tuple[str, str | None]:
     """Failure clause 3: origin validation, HTTPS for credentials, and the pinned address."""
-    from code_quality.performance import PerformanceError, _validate_resolved_target, is_local_origin, validate_origin
+    from code_quality.performance import PerformanceError, is_local_origin, request_target, validate_host_override, validate_origin
 
     if target.get("auth_mode") == "http_login":
         raise ReplayError("Replay does not support HTTP-login targets yet. Use a public or Bearer-token target.")
@@ -102,7 +102,7 @@ def prepare_target(target: dict[str, Any]) -> tuple[str, str | None]:
         origin = validate_origin(target.get("origin"))
         if target.get("auth_mode") == "bearer" and origin.startswith("http://") and not is_local_origin(origin):
             raise ReplayError("Use an HTTPS origin when the target needs a token.")
-        return origin, _validate_resolved_target(origin)
+        return request_target(origin, validate_host_override(target.get("host_override"), origin))
     except PerformanceError as exc:
         raise ReplayError(str(exc)) from exc
 
