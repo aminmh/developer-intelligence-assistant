@@ -142,6 +142,9 @@ export function registerHandoffRoutes(app: Express, deps: HandoffDependencies): 
   scoped('post', '/transfers/:batchId/undo', (p) => `/transfers/${id(p.batchId)}/undo`, 'The transfer could not be undone.');
   scoped('get', '/unassigned', () => '/unassigned', 'Unassigned items are unavailable.', { admin: true });
   scoped('get', '/holds', () => '/holds', 'Baseline holds are unavailable.', { admin: true });
+  // The brief answers for the signed-in caller only (spec clause 44): no member parameter is passed on.
+  scoped('get', '/brief', () => '/brief', 'Your brief is unavailable.', { query: ['prose'] });
+  scoped('get', '/context', () => '/context', 'Project context is unavailable.');
 
   return notifier;
 }

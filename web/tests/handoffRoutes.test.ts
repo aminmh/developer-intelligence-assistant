@@ -138,3 +138,14 @@ test('unassigned items and holds are for project admins', async () => {
     assert.equal(received.length, 0);
   });
 });
+
+test('the brief passes only prose on, never a member to read someone else’s brief', async () => {
+  await withServers('bob', { status: 200, body: { ok: true } }, async (url, received) => {
+    assert.equal((await fetch(`${url}/api/handoff/projects/shop/brief?prose=true&member=alice`)).status, 200);
+    assert.equal((await fetch(`${url}/api/handoff/projects/shop/context`)).status, 200);
+    assert.equal(received[0].url, '/handoff/projects/shop/brief?prose=true');
+    assert.equal(received[0].headers['x-user-id'], 'bob');
+    assert.equal(received[1].url, '/handoff/projects/shop/context');
+    assert.equal((await fetch(`${url}/api/handoff/projects/other/brief`)).status, 403);
+  });
+});

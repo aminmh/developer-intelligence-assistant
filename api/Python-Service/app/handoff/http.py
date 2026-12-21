@@ -243,3 +243,22 @@ def list_holds(project_id: str, request: Request) -> dict[str, Any]:
     if not _admin(request):
         raise HTTPException(403, "Project admin access is required.")
     return {"holds": _guard(holds.active_holds, _store(), project_id)}
+
+
+# --- brief and project context (clauses 35-48) ----------------------------------------------------------------
+
+
+@router.get("/projects/{project_id}/brief", summary="The caller's own re-entry brief")
+def get_brief(project_id: str, request: Request, prose: bool = False) -> dict[str, Any]:
+    from handoff.brief import compose
+
+    user = _user_project(request, project_id)
+    return _guard(compose, _store(), project_id, user, prose=prose)
+
+
+@router.get("/projects/{project_id}/context", summary="Project context assembled from DIA's stores")
+def get_context(project_id: str, request: Request) -> dict[str, Any]:
+    from handoff.context import project_context
+
+    _user_project(request, project_id)
+    return project_context(project_id)
