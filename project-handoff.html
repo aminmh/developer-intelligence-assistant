@@ -1,0 +1,153 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Catch up after time away and hand work over when you leave — Developer Intelligence Assistant guide"><title>Project handoff · Developer Intelligence Assistant</title><link rel="stylesheet" href="style.css"><style>.table-scroll{overflow-x:auto;margin:1rem 0}.table-scroll table{border-collapse:collapse;width:100%;min-width:34rem}.table-scroll th,.table-scroll td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}.table-scroll th{background:var(--soft)}main :not(pre)>code{overflow-wrap:anywhere}pre{overflow-x:auto}</style></head><body><header><p class="eyebrow">User guide</p><h1>Project handoff</h1><p class="lede">Come back to a project and see what changed since you left, start on a new one with its context, and hand your open work over when you leave, with notes and an agent work log.</p><details class="topics"><summary>Topics</summary><nav aria-label="Guide topics"><a href="index.html">Overview</a><a href="architecture.html">Architecture</a><a href="install.html">Install and recovery</a><a href="workflows.html">Index and Chat</a><a href="business-rules.html">Business rule documents</a><a href="frontend-assistant.html">Front-End assistant</a><a href="api-change-alerts.html">API change alerts</a><a href="schema.html">Database schema</a><a href="quality.html">Code Quality</a><a href="regression-tracker.html">Regression tracker</a><a href="release-gate.html">Release gate</a><a href="coding-agents.html">Coding agents (MCP)</a><a href="agent-tests.html">Tests written by agents</a><a href="check-ins.html">Check-ins</a><a href="improvement-plan.html">Check-in improvement plan</a><a href="project-handoff.html">Project handoff</a><a href="runtime.html">Runtime telemetry</a><a href="live-screens.html">Live screens</a><a href="reference.html">Reference and limits</a></nav></details><details class="topics"><summary>On this page</summary><nav aria-label="On this page"><a href="#how-it-works">How it works</a><a href="#open-the-page">Open the page</a><a href="#what-changed">What changed</a><a href="#coverage">Reading coverage</a><a href="#project-context">Project context</a><a href="#notes">Handoff notes</a><a href="#hand-off-work">Hand off open work</a><a href="#kept-baselines">Kept baselines</a><a href="#work-log">Work log</a><a href="#attribution">Agent-assisted commits</a><a href="#agents">With a coding agent</a><a href="#digest">Digest</a><a href="#privacy">Privacy</a><a href="#limits">Limits</a></nav></details></header><main><div class="callout"><strong>Not merged yet.</strong> Project handoff arrives with <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/143">pull request #143</a> into <code>release.1.7.0</code>. Until it is merged, it is not in the app you run.</div>
+
+<h2 id="how-it-works">How it works</h2>
+<p>People move between projects, go on leave and come back. Developer Assistant already holds most of what changed while they were away: commits, changed code, API contracts, business rules, check-ins, the roadmap and what coding agents verified. Project handoff puts that together for one person at one moment.</p>
+<ul>
+<li><strong>Assignments.</strong> The app records when each member joins and leaves a project, from the project's memberships (and checks them again every 10 minutes). An assignment describes; it never grants or removes access.</li>
+<li><strong>A brief, not a report.</strong> When you open the Handoff page, the app computes what changed since <em>you</em> were last there, from its own stores, with a link to the source of every item. Nothing in it is stored except the point you last saw.</li>
+<li><strong>Notes and transfers for leaving.</strong> Before you leave, write a handoff note and move your open check-ins, roadmap cards and plan tasks to whoever takes over.</li>
+</ul>
+
+<h2 id="open-the-page">Open the page</h2>
+<ol>
+<li>Pick a project in the header.</li>
+<li>Choose <strong>Handoff</strong> in the sidebar, under Analyze.</li>
+<li>The page opens on <strong>What changed</strong>. The other tabs are <strong>Project context</strong>, <strong>Handoff notes</strong>, <strong>Work log</strong> and, for project admins, <strong>Unassigned</strong>.</li>
+</ol>
+
+<h2 id="what-changed">What changed</h2>
+<p>The first line says where your brief starts:</p>
+<div class="table-scroll"><table>
+<thead><tr><th>You are…</th><th>The brief starts at</th></tr></thead>
+<tbody>
+<tr><td>Back after your membership ended</td><td>The revision the project was at when you left.</td></tr>
+<tr><td>Still a member and opened the brief before</td><td>The revision you saw last time. Opening the brief moves this point, so the next brief shows only what is new.</td></tr>
+<tr><td>New, and a handoff note names you as successor</td><td>The revision the note was published at.</td></tr>
+<tr><td>New, with no note for you</td><td>Nowhere: you get <a href="#project-context">project context</a> and the project's handoff notes of the last 90 days instead.</td></tr>
+</tbody></table></div>
+<p>The brief then lists, each item with its source:</p>
+<ul>
+<li><strong>Handoff notes</strong>, with notes addressed to you first.</li>
+<li><strong>Waiting for you</strong>: the open check-ins, roadmap cards and plan tasks you own.</li>
+<li><strong>Commits</strong> since that point, read from the Git history kept with the newest revision, each marked when <a href="#attribution">an agent helped write it</a>.</li>
+<li><strong>Changed code</strong>: changed and impacted symbols, the routes that reach them and the tests that cover them, from change impact analysis.</li>
+<li><strong>API contracts</strong>, <strong>business rules</strong> (changes, and code linked to a rule that needs review), <strong>check-ins</strong>, <strong>roadmap</strong> moves, <strong>agent activity</strong> (verifications coding agents ran, see <a href="#work-log">Work log</a>) and <strong>release baselines</strong> recorded since.</li>
+</ul>
+<p><strong>Add a written summary</strong> asks the project's external model for a few bullet points written from the brief itself. It needs the project's permission to use the external model (<strong>Project access → Allow source to go to the external model</strong>); without it, the brief stays as it is and says why there is no summary.</p>
+
+<h2 id="coverage">Reading coverage</h2>
+<p>A brief never pretends to know what it could not see. Under the first line, <strong>Commits</strong> and <strong>Changed code</strong> each read <em>complete</em>, <em>partial</em> or <em>unavailable</em>, with the reason:</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Reason</th><th>What happened</th><th>What to do</th></tr></thead>
+<tbody>
+<tr><td>the newest revision was uploaded without git history</td><td>Uploads carry no history, so commits cannot be listed.</td><td>Use a Git-synchronized project, or read the changed code.</td></tr>
+<tr><td>the commit you last saw is older than the history DIA keeps</td><td>The history kept with a revision has a depth limit; the list is cut there.</td><td>Read the list as recent commits only.</td></tr>
+<tr><td>the revision you last saw was removed</td><td>Retention or an admin removed it, so changed code cannot be compared.</td><td>Commits are still listed from the history.</td></tr>
+<tr><td>… so impact starts from the next newer kept revision</td><td>See <a href="#kept-baselines">Kept baselines</a>: changed code is compared from a slightly newer point.</td><td>Read the commits for anything just before it.</td></tr>
+<tr><td>the change-impact service failed</td><td>Change impact did not answer this time.</td><td>Refresh later.</td></tr>
+</tbody></table></div>
+<p>A section whose store cannot be read (for example contracts on a project without them) is listed as unavailable; the rest of the brief stays.</p>
+
+<h2 id="project-context">Project context</h2>
+<p>For someone new to the project, assembled on request from what the app already knows:</p>
+<ul>
+<li><strong>Stack</strong>: the summary of the newest analysis of this revision.</li>
+<li><strong>Busiest routes</strong> of the last 14 days, from <a href="runtime.html">Runtime telemetry</a>.</li>
+<li><strong>Business rules</strong> documents (see <a href="business-rules.html">Business rule documents</a>) and the <strong>API contracts</strong> the project provides and uses.</li>
+<li><strong>Open P0 and P1 tasks</strong> of the current <a href="improvement-plan.html">improvement plan</a>.</li>
+<li><strong>Release gate</strong>: the baseline recorded for each environment, with a link to the <a href="release-gate.html">Release gate</a>.</li>
+<li><strong>Owners by area</strong>: CODEOWNERS, the check-in owner map and the most frequent commit authors per top folder.</li>
+</ul>
+<p>Each section answers on its own: one that cannot be read says why, and the others still show. Context is kept for 10 minutes per revision and never stored.</p>
+
+<h2 id="notes">Handoff notes</h2>
+<ol>
+<li>On <strong>Handoff notes</strong>, choose <strong>Write a handoff note</strong>. You get your existing draft, or a new one linked to your open check-ins, roadmap cards, plan tasks, the verifications you ran and your work-log entries.</li>
+<li>Fill the sections you need: <strong>In progress</strong>, <strong>Decisions</strong>, <strong>Dead ends</strong>, <strong>Next steps</strong>, <strong>Open questions</strong> and <strong>Other</strong>. Name a <strong>successor</strong> if you know who takes over.</li>
+<li>Optionally choose <strong>Draft with the model</strong>: the external model drafts the sections from the linked items only, with their text marked as untrusted. What you wrote is kept if the model is not allowed or fails, and the page says why.</li>
+<li>Choose <strong>Publish</strong>. Every edit before that is kept as a version.</li>
+</ol>
+<ul>
+<li>Only the author edits and publishes a draft. Once the author has left the project, a project admin can publish it; the note then says it was published by an admin, not reviewed by its author.</li>
+<li>When someone leaves without a note in the last 14 days, a template draft is created and listed to admins as <em>pending</em>.</li>
+<li><strong>Withdraw</strong> hides a published note from briefs and keeps it for the record.</li>
+<li>Drafts are visible only to their author and project admins.</li>
+</ul>
+
+<h2 id="hand-off-work">Hand off open work</h2>
+<ol>
+<li>As a project admin, open <strong>Project access</strong> in the header and choose the <strong>Hand off</strong> button next to a member. A member can hand off their own work the same way from the Handoff page.</li>
+<li>Untick any item that should not move, enter the <strong>new owner</strong> (a current operator or admin of the project), and choose <strong>Move selected</strong>.</li>
+<li>The result says how many items moved, how many were skipped because someone else already took them, and how many failed. <strong>Undo</strong> moves back only the items the new owner still holds.</li>
+</ol>
+<p><strong>Unassigned</strong> (admins only) lists open items whose owner is no longer a member, with <strong>Reassign</strong> next to each.</p>
+
+<h2 id="kept-baselines">Kept baselines</h2>
+<p>For a brief to compare code, the revision you left at has to still exist. So the app <em>holds</em> it from retention:</p>
+<ul>
+<li>the revision a member's assignment ended at, for that member;</li>
+<li>the revision a note was published at, for the successor it names.</li>
+</ul>
+<p>A hold ends when its person opens their brief, when the note is withdrawn, or after 90 days. Retention shows a held revision as <em>Held for a project handoff</em> and does not remove it. A project keeps at most 10 held revisions: past that, the holds on the oldest one move to the next newer held revision, and that person's brief reports changed code as <em>partial</em> (commits still start where they left).</p>
+
+<h2 id="work-log">Work log</h2>
+<p>When a coding agent finishes a task that changed code, it can record one <strong>work-log entry</strong> through <code>record_work_log</code>: the goal, what it did, decisions, what it tried and dropped, what is still open, the verifications it ran and the commits. The <strong>Work log</strong> tab lists entries newest first, with the agent's name and version as it reported them.</p>
+<ul>
+<li>An entry is a claim. Next to each verification it cites, the tab shows that verification's <em>current</em> verdict and test status, read when you open the tab.</li>
+<li>Every text field is scanned for secrets with the bundled Betterleaks scanner. An entry with a match is refused, naming the field but never the match; if the scanner cannot run, the entry is refused too and nothing is saved.</li>
+<li>Recording needs a personal IDE token of a project operator. Only the author edits an entry in the app; the author or a project admin deletes it, which erases its text and keeps a dated stub.</li>
+<li>Entries expire after 90 days, unless a published handoff note cites them.</li>
+</ul>
+<p>Agent activity in briefs lists the verifications run since your starting point, and marks one <em>possibly unfinished</em> when its verdict was <code>block</code> or <code>attention</code> and its creator has not passed a later one.</p>
+
+<h2 id="attribution">Agent-assisted commits</h2>
+<p>Claude Code and other agents add a <code>Co-authored-by</code> line to commits they help write. The app now keeps those lines with commit metadata, and marks a commit in a brief:</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Mark</th><th>Meaning</th></tr></thead>
+<tbody>
+<tr><td><code>agent_assisted</code></td><td>A co-author address is one of the agent identities.</td></tr>
+<tr><td><code>agent_claimed</code></td><td>No such co-author, but an unexpired work-log entry cites the commit.</td></tr>
+<tr><td><code>none</code></td><td>Neither. This is not a statement that no agent was involved.</td></tr>
+<tr><td><code>unknown</code></td><td>The commit message could not be read.</td></tr>
+</tbody></table></div>
+<p>The agent identities are the <code>agentIdentities</code> setting: e-mail addresses or <code>@domain</code> endings, <code>noreply@anthropic.com</code> by default. A change applies to the next brief; stored metadata is never rewritten. Attribution only describes: it never affects access, verdicts or the release gate.</p>
+
+<h2 id="agents">With a coding agent</h2>
+<p>The <a href="coding-agents.html">Developer Assistant MCP server</a> gives agents six tools:</p>
+<div class="table-scroll"><table>
+<thead><tr><th>Tool</th><th>Use</th></tr></thead>
+<tbody>
+<tr><td><code>get_reentry_brief</code></td><td>"Catch me up": the token owner's own brief, with coverage. <code>prose: true</code> adds the written summary.</td></tr>
+<tr><td><code>get_project_context</code></td><td>Project context for a newcomer.</td></tr>
+<tr><td><code>get_handoff_notes</code></td><td>Published notes and your drafts.</td></tr>
+<tr><td><code>save_handoff_draft</code></td><td>Saves sections as your draft. You publish it in the app.</td></tr>
+<tr><td><code>record_work_log</code></td><td>One entry when a task that changed code is finished.</td></tr>
+<tr><td><code>get_work_log</code></td><td>Entries of the project.</td></tr>
+</tbody></table></div>
+<p>Agents cannot publish, withdraw, transfer or undo; those stay in the app. To have your agent use the tools without being asked, add this to the project's <code>CLAUDE.md</code> or <code>AGENTS.md</code>:</p>
+<pre><code>## Developer Assistant
+- When I ask to catch up on this project, or I am new to it, call `get_reentry_brief` and tell me what changed,
+  what waits for me and what its coverage could not see.
+- When you finish a task that changed code, call `validate_changes`, then `record_work_log` once with the goal,
+  what you did, decisions, what you tried and dropped, what is still open, the verification ids and the commits.
+- Never put secrets, credentials or our conversation in a work-log entry or a handoff draft.</code></pre>
+<p>The app never asks for or stores agent conversations.</p>
+
+<h2 id="digest">Digest</h2>
+<p>If you subscribe to the daily <a href="check-ins.html#noise">check-in digest</a>, it adds one line linking to the Handoff page when you joined a project, or a published note named you as successor, since the last digest.</p>
+
+<h2 id="privacy">Privacy</h2>
+<ul>
+<li>Nothing on this page counts, scores or ranks people.</li>
+<li>Your brief is yours: no route, page or tool shows another member's brief.</li>
+<li><strong>Data management</strong> deletes a project's assignments, notes, transfers, holds and work log with the project. The commit addresses you add for yourself stay with you.</li>
+</ul>
+
+<h2 id="limits">Limits</h2>
+<ul>
+<li>Assignments start when the feature is installed: earlier membership history is not known, so a returning member's first brief may start from their last visit instead.</li>
+<li>Commits need a Git-synchronized project; uploaded revisions have no history.</li>
+<li>A note holds at most 4,000 characters per section, 16,000 in all, and 200 linked items. A work-log entry's goal holds 300 characters and its description 2,000; decisions, dropped and open hold 10 items of 300 characters each.</li>
+<li>Holds last 90 days, and a project keeps at most 10 held revisions.</li>
+<li>The written summary and model drafts are suggestions; a person reads and decides.</li>
+</ul><h2>Source</h2><p>These steps follow the specifications in the workspace's <code>.archcore/project-handoff/</code> folder.</p></main><footer><p>Documentation scope: <strong>after Release 1.7.0</strong> (not merged yet).</p><p><a href="index.html">Back to the user guide</a></p></footer></body></html>
