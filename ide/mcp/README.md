@@ -120,6 +120,34 @@ To have your agent use these tools without being asked each time, add this to th
 - Never put secrets, credentials or our conversation in a work-log entry or a handoff draft.
 ```
 
+### Optional: Claude Code hooks
+
+To have Claude Code remind itself without the snippet, use the hooks in [`hooks/dia_hooks.py`](hooks/dia_hooks.py) (Python 3, no other dependency). Copy the file into the project, for example to `.claude/hooks/dia_hooks.py`, and add this to the project's `.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [{ "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/dia_hooks.py session-start", "timeout": 10 }]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [{ "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/dia_hooks.py stop", "timeout": 30 }]
+      }
+    ]
+  }
+}
+```
+
+- **SessionStart** adds a line of context saying that `get_reentry_brief` and `record_work_log` are available.
+- **Stop** reads the session transcript. When Claude edited files (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`) after the last `record_work_log` call of the session, it asks Claude to record one entry before it finishes. It asks only once in a row: when Claude is already continuing because of a Stop hook (`stop_hook_active`), it lets it stop, and Claude may decline when the change is unfinished or you asked it not to record.
+- The script never fails a session: on any error it prints nothing.
+- It expects the server registered as `developer-assistant`, as in [Claude Code](#claude-code) above. If you used another name, set `DIA_MCP_SERVER` to it in the hook command, for example `DIA_MCP_SERVER=dia python3 …`.
+- Check that the hooks load with `/hooks` in Claude Code. The format follows the [Claude Code hooks reference](https://code.claude.com/docs/en/hooks), as checked in December 2026.
+
 ## Reading the verdict
 
 - `block`: deterministic evidence says the change is wrong. Examples: a breaking API change the intent ruled out, a new ERROR-level Semgrep finding, a forbidden module dependency, or a failing uploaded test. Fix it.
@@ -132,5 +160,5 @@ Model judgments and Sentry history are advisory: they inform, but they never dec
 ## Test
 
 ```bash
-python3 -m unittest ide/mcp/test_dia_mcp.py
+python3 -m unittest ide/mcp/test_dia_mcp.py ide/mcp/test_dia_hooks.py
 ```
