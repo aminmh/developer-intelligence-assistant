@@ -33,8 +33,32 @@ def _link(app_url: str, item: dict[str, Any]) -> str:
     return f"{app_url.rstrip('/')}/?project={quote(item['project_id'])}&checkin={quote(item['id'])}"
 
 
+# (owner_sub, since) -> project ids where an assignment opened for the owner, or a note named them as successor.
+HandoffNews = Callable[[str, datetime | None], list[str]]
+
+
+def handoff_news(owner_sub: str, since: datetime | None) -> list[str]:
+    """Handoff spec clause 53: projects with a new assignment or a note addressed to the owner since ``since``."""
+    from data_admin.paths import sqlite_files
+
+    path = sqlite_files()["handoffs"]
+    if since is None or not Path(path).is_file():
+        return []
+    after = since.astimezone(timezone.utc).isoformat()
+    try:
+        with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as db:
+            rows = db.execute("""SELECT project_id FROM handoff_assignments WHERE subject=? AND started_at > ?
+                                   AND opened_by != 'backfill'
+                                 UNION SELECT project_id FROM handoff_notes WHERE successor_sub=? AND status='published'
+                                   AND published_at > ?""", (owner_sub, after, owner_sub, after)).fetchall()
+    except sqlite3.Error:  # the digest never fails over the handoff line
+        logger.warning("checkin_digest_handoff_unavailable owner=%s", owner_sub)
+        return []
+    return sorted({row[0] for row in rows})
+
+
 def build_digest(store: CheckInStore, owner_sub: str, *, since: datetime | None, now: datetime | None = None,
-                 app_url: str = "") -> dict[str, Any]:
+                 app_url: str = "", handoff: HandoffNews | None = None) -> dict[str, Any]:
     moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     today = moment.date()
     sections: dict[str, list[dict[str, Any]]] = {name: [] for name, _ in SECTIONS}
@@ -63,8 +87,14 @@ def build_digest(store: CheckInStore, owner_sub: str, *, since: datetime | None,
             lines.append(f"- [{item['severity']}] {item['title']} (project {item['project_id']}{due})")
             lines.append(f"  {_link(app_url, item)}")
         lines.append("")
+    projects = (handoff or handoff_news)(owner_sub, since)
+    if projects:  # one line, whatever the number of projects (handoff spec clause 53)
+        names = ", ".join(projects[:5]) + (f" and {len(projects) - 5} more" if len(projects) > 5 else "")
+        lines.append(f"Handoff: new on {names}; see what changed and the notes for you: "
+                     f"{app_url.rstrip('/')}/?tab=handoff&project={quote(projects[0])}")
+        lines.append("")
     lines.append("Change the address, hour or weekly budget in Runtime > Check-ins > Subscribe.")
-    return {"owner_sub": owner_sub, "sections": sections, "count": sum(counts.values()),
+    return {"owner_sub": owner_sub, "sections": sections, "count": sum(counts.values()), "handoff_projects": projects,
             "subject": subject if any(counts.values()) else "Check-ins: nothing new", "text": "\n".join(lines)}
 
 

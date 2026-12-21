@@ -147,3 +147,31 @@ def test_digest_routes_act_for_the_named_user(tmp_path, monkeypatch):
     assert preview["count"] == 1 and "Check-in late" in preview["text"]
     assert client.delete("/checkins/digest/subscription").json() == {"unsubscribed": True}
     assert client.get("/checkins/digest/subscription", headers={"x-user-id": ""}).status_code == 400
+
+
+def test_handoff_news_adds_one_line_to_the_digest(tmp_path, monkeypatch):
+    from checkins import digest
+    from handoff import assignments
+    from handoff.store import HandoffStore
+
+    monkeypatch.setattr(assignments, "_close_listeners", [])
+    handoffs = HandoffStore(tmp_path / "handoffs.sqlite")
+    monkeypatch.setattr("data_admin.paths.sqlite_files", lambda: {"handoffs": tmp_path / "handoffs.sqlite"})
+    since = NOW - timedelta(days=1)
+    assignments.apply_membership(handoffs, "shop", "amin", "operator", revisions=lambda p: (None, None))
+    assignments.apply_membership(handoffs, "orders", "amin", "viewer", revisions=lambda p: (None, None))
+    assert digest.handoff_news("amin", since) == ["orders", "shop"]
+    assert digest.handoff_news("nina", since) == []
+    store = CheckInStore(tmp_path / "checkins.sqlite")
+    built = build_digest(store, "amin", since=since, now=NOW, app_url=APP)
+    handoff_lines = [line for line in built["text"].splitlines() if line.startswith("Handoff:")]
+    assert handoff_lines == [f"Handoff: new on orders, shop; see what changed and the notes for you: {APP}/?tab=handoff&project=orders"]
+    quiet = build_digest(store, "amin", since=since, now=NOW, app_url=APP, handoff=lambda owner, since: [])
+    assert "Handoff:" not in quiet["text"]
+
+
+def test_handoff_news_ignores_backfill_and_a_missing_store(tmp_path, monkeypatch):
+    from checkins import digest
+
+    monkeypatch.setattr("data_admin.paths.sqlite_files", lambda: {"handoffs": tmp_path / "none.sqlite"})
+    assert digest.handoff_news("amin", NOW) == []
