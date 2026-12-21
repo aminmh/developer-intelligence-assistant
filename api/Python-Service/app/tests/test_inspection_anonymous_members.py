@@ -58,3 +58,20 @@ def test_snapshot_indexing_skips_edges_of_anonymous_classes(tmp_path):
     result = service.index(str(tmp_path), "proj", exported={"definitions": [base, anonymous, member], "references": []},
                            snapshot=Snapshot("pizza", "a" * 40, "c" * 64))
     assert len(graph.nodes) == 1 and graph.declarations == [] and result["nodes"] == 1
+
+
+def test_a_method_of_another_language_that_is_not_a_php_identifier_keeps_its_node():
+    # An RxJS observable or a `#private` member: valid TypeScript, not a PHP identifier. It used to abort the whole
+    # snapshot index (skiplanner-web failed this way on every attempt).
+    for name in ("visitorSchoolName$", "#secret"):
+        node = _node({"kind": "method", "fqn": f"VisitorStore::{name}", "name": name,
+                      "file": "src/stores/visitor.ts", "line": 10})
+        assert node is not None
+        assert "symbol_id" not in node["properties"] and "symbol_identity_error" not in node["properties"]
+
+
+def test_an_invalid_method_name_in_a_php_file_still_fails_the_index():
+    import pytest
+
+    with pytest.raises(ValueError):
+        _node({"kind": "method", "fqn": "App\\Foo::bad$name", "name": "bad$name", "file": "src/Foo.php", "line": 3})
