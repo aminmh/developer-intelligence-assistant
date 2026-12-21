@@ -573,6 +573,12 @@ class SnapshotRegistry:
                                   (project_id, source_ref)).rowcount
         return bool(job or snapshot)
 
+    def running_jobs(self) -> list[tuple[str, str]]:
+        """``(project_id, source_ref)`` of every job marked running (the worker runs one at a time)."""
+        with self._connect() as db:
+            return [(row[0], row[1]) for row in db.execute(
+                "SELECT project_id,commit_sha FROM index_jobs WHERE state='running'")]
+
     def is_cancelled(self, project_id: str, source_ref: str) -> bool:
         with self._connect() as db:
             row = db.execute("SELECT state FROM index_jobs WHERE project_id=? AND commit_sha=?",
