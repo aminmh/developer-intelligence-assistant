@@ -18,13 +18,24 @@ def _agent_runs_dir() -> Path:
 def sqlite_files() -> dict[str, Path]:
     """Logical name -> SQLite file. Missing files are reported, never created."""
     root = snapshot_root()
+    settings_db = Path(os.environ.get("SETTINGS_DB_PATH", "/app/data/settings.db"))
     return {
         "snapshots": root / "snapshots.sqlite",
         "code_quality": root / "code_quality.sqlite",
-        "settings": Path(os.environ.get("SETTINGS_DB_PATH", "/app/data/settings.db")),
+        "frontend_tool_reports": root / "frontend_tool_reports.sqlite",
+        "checkins": root / "checkins.sqlite",
+        "regression": root / "regression.sqlite",
+        "release": root / "release.sqlite",
+        "runs": root / "runs.sqlite",
+        "sentry": root / "sentry.sqlite",
+        "contracts": root / "contracts.sqlite",
+        "knowledge_cache": root / "knowledge_cache.sqlite",
+        "settings": settings_db,
+        "bug_reports": settings_db.with_name("bug-reports.db"),
         "domain_concepts": Path(os.environ.get("DOMAIN_DB_PATH", "/app/data/domain_concepts.db")),
         "agent_runs": _agent_runs_dir() / "agent_runs.sqlite",
         "agent_checkpoints": _agent_runs_dir() / "agent_checkpoints.sqlite",
+        "chat_conversations": _agent_runs_dir() / "chat_conversations.sqlite",
     }
 
 

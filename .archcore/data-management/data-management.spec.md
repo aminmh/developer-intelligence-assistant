@@ -43,6 +43,7 @@ Show every piece of data the app stores (Qdrant, Neo4j, MinIO, ClickHouse, the l
 - Raw tus upload objects and unregistered workspaces stay protected from deletion for 24 hours after their last change.
 - File deletion stays inside the managed directories and never follows symlinks.
 - Registry tables (`snapshots`, `deployments`) change only through revision removal.
+- Every SQLite file the API opens is listed in @api/Python-Service/app/data_admin/paths.py. Rows that belong to a project only through a parent row (`CHILD_ROWS` in `deletion.py`) are removed by a project purge before that parent.
 - Python endpoints require the internal secret. They trust the `X-User-Id` and `X-User-Email` headers only when the secret is present.
 
 ## Failure Behavior
