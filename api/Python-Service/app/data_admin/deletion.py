@@ -24,6 +24,36 @@ PROJECT_SETTINGS_KEYS = ("revisionRetention", "remoteSourceConsent")
 # Revisions and their deployments are removed only through remove_revision, which takes the locks.
 _REGISTRY_TABLES = {"snapshots", "deployments", "deployment_events", "runtime_settings"}
 _start_lock = threading.Lock()
+# Rows that belong to a project only through a parent row (no project_id column of their own), per database.
+# Each condition takes the project id as :p. Order matters: grandchildren before children, all before the parents
+# that the project_id steps remove. Mirrors the stores' own deletes (e.g. ContractStore.delete_source).
+_PLANS = "plan_id IN (SELECT plan_id FROM improvement_plans WHERE project_id=:p)"
+_ROADMAPS = "roadmap_id IN (SELECT roadmap_id FROM improvement_roadmaps WHERE project_id=:p)"
+_CHECK_INS = "check_in_id IN (SELECT id FROM check_ins WHERE project_id=:p)"
+_SOURCES = "source_id IN (SELECT source_id FROM contract_sources WHERE project_id=:p)"
+CHILD_ROWS: dict[str, tuple[tuple[str, str], ...]] = {
+    "checkins": (
+        ("improvement_plan_links", "lineage_id IN (SELECT lineage_id FROM improvement_plan_tasks WHERE " + _PLANS + ")"),
+        ("improvement_plan_tasks", _PLANS),
+        ("improvement_plan_evidence", _PLANS),
+        ("improvement_plan_snapshots", _PLANS),
+        ("improvement_plan_activity", _PLANS),
+        ("improvement_roadmap_cards", _ROADMAPS),
+        ("improvement_roadmap_evidence", _ROADMAPS),
+        ("improvement_roadmap_activity", _ROADMAPS),
+        ("check_in_activity", _CHECK_INS),
+        ("check_in_analyses", _CHECK_INS),
+    ),
+    "contracts": (
+        ("contract_change_acks", "event_id IN (SELECT event_id FROM contract_change_events WHERE " + _SOURCES + ")"),
+        ("contract_change_events", _SOURCES),
+        ("contract_attachments", _SOURCES),  # other projects' attachments to this project's contracts
+        ("contract_revisions", _SOURCES),
+        ("contract_versions", _SOURCES),
+        ("contract_generated", _SOURCES),
+        ("project_links", "consumer_project_id=:p OR provider_project_id=:p"),
+    ),
+}
 
 
 class PlanError(ValueError):
@@ -169,6 +199,17 @@ def _plan_project(project_id: str, inv: dict[str, Any], registry: Any, warnings:
         steps.append(_step("sqlite_delete_project", "sqlite", f"Delete {rows} row(s) from {item['name']}",
                            {"database": logical, "table": table, "project_id": project_id},
                            estimate=rows, project_id=project_id))
+    for database in CHILD_ROWS:
+        rows = _count_child_rows(database, project_id)
+        if not rows:
+            continue
+        child = _step("sqlite_delete_project_children", "sqlite",
+                      f"Delete {rows} dependent row(s) from {database} (activity, versions, links)",
+                      {"database": database, "project_id": project_id}, estimate=rows, project_id=project_id)
+        # Before the parent rows they are found through.
+        first_parent = next((i for i, s in enumerate(steps) if s["action"] == "sqlite_delete_project"
+                             and s["args"]["database"] == database), len(steps))
+        steps.insert(first_parent, child)
     if approvals:
         # Checkpoints are keyed by run id, so they must go before the approvals that name those runs.
         steps.insert(next(i for i, s in enumerate(steps) if s["action"] == "sqlite_delete_project"),
@@ -378,6 +419,44 @@ def _sqlite_delete_project(database: str, table: str, project_id: str) -> int:
         return db.execute(f'DELETE FROM "{table}" WHERE project_id=?', (project_id,)).rowcount
 
 
+def _child_tables(database: str) -> list[tuple[str, str]]:
+    """The dependent tables of a database that exist in its file, with their conditions."""
+    if database not in CHILD_ROWS:
+        raise PlanError("Unknown database.")
+    path = paths.sqlite_files().get(database)
+    if path is None or not path.is_file():
+        return []
+    present = {name for name, _ in inventory.sqlite_tables(path)}
+    # A condition may read a table the file does not have yet (an older store); skip those rows.
+    return [(table, where) for table, where in CHILD_ROWS[database]
+            if table in present and all(ref in present for ref in _tables_in(where))]
+
+
+def _tables_in(where: str) -> list[str]:
+    words = where.replace("(", " ").split()
+    return [words[i + 1] for i, word in enumerate(words[:-1]) if word == "FROM"]
+
+
+def _count_child_rows(database: str, project_id: str) -> int:
+    tables = _child_tables(database)
+    if not tables:
+        return 0
+    with sqlite3.connect(f"file:{_sqlite_path(database)}?mode=ro", uri=True, timeout=10) as db:
+        return sum(db.execute(f'SELECT count(*) FROM "{table}" WHERE {where}', {"p": project_id}).fetchone()[0]
+                   for table, where in tables)
+
+
+def _sqlite_delete_project_children(database: str, project_id: str) -> int:
+    tables = _child_tables(database)
+    if not tables:
+        return 0
+    removed = 0
+    with sqlite3.connect(_sqlite_path(database), timeout=30) as db:  # one transaction: all or nothing
+        for table, where in tables:
+            removed += db.execute(f'DELETE FROM "{table}" WHERE {where}', {"p": project_id}).rowcount
+    return removed
+
+
 def _sqlite_delete_checkpoints(project_id: str) -> int:
     approvals = _sqlite_path("agent_runs")
     checkpoints = _sqlite_path("agent_checkpoints")
@@ -445,6 +524,7 @@ EXECUTORS: dict[str, Callable[..., Any]] = {
     "clickhouse_delete": _clickhouse_delete,
     "sqlite_delete_project": _sqlite_delete_project,
     "sqlite_delete_checkpoints": _sqlite_delete_checkpoints,
+    "sqlite_delete_project_children": _sqlite_delete_project_children,
     "sqlite_delete_orphan_rows": _sqlite_delete_orphan_rows,
     "settings_forget_project": _settings_forget_project,
     "files_remove": _files_remove,

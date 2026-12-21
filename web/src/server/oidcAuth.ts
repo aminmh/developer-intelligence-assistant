@@ -52,6 +52,21 @@ const secureCookie = process.env.SESSION_COOKIE_SECURE !== 'false';
 const developmentUser: User = { sub: 'local-development', name: 'Local development' };
 const developmentMode = () => process.env.NODE_ENV === 'development';
 
+export type MembershipChange = { project_id: string; subject: string; role: Role | null };
+const membershipListeners: Array<(change: MembershipChange) => void> = [];
+const signInListeners: Array<(user: User) => void> = [];
+/** Work that follows a stored membership change (project handoff assignments). Never blocks or fails the change. */
+export function authOnMembershipChange(listener: (change: MembershipChange) => void): void { membershipListeners.push(listener); }
+/** Work that follows a completed sign-in (recording the member's OIDC e-mail). */
+export function authOnSignIn(listener: (user: User) => void): void { signInListeners.push(listener); }
+function notify<T>(listeners: Array<(value: T) => void>, value: T): void {
+  for (const listener of listeners) { try { listener(value); } catch { /* listeners report their own errors */ } }
+}
+/** Every project membership, for reconciling handoff assignments. */
+export function authMemberships(): MembershipChange[] {
+  return readStore().memberships.map(({ project_id, subject, role }) => ({ project_id, subject, role }));
+}
+
 function emptyStore(): Store { return { sessions: {}, flows: {}, memberships: [], global_admins: [], ide_tokens: [], checkin_tokens: [] }; }
 function readStore(): Store {
   try {
@@ -219,6 +234,7 @@ export function installOidcAuth(app: express.Express): void {
       writeStore(next);
       setCookie(res, COOKIE, sid, SESSION_TTL_MS);
       clearCookie(res, FLOW_COOKIE);
+      notify(signInListeners, user);
       return res.redirect('/');
     } catch { clearCookie(res, FLOW_COOKIE); return res.status(401).send('OIDC sign-in failed. Please restart sign-in.'); }
   });
@@ -284,14 +300,17 @@ export function installOidcAuth(app: express.Express): void {
     store.memberships = store.memberships.filter((row) => !(row.project_id === req.params.projectId && row.subject === req.params.subject));
     store.memberships.push({ project_id: req.params.projectId, subject: req.params.subject, role });
     writeStore(store);
+    notify(membershipListeners, { project_id: req.params.projectId, subject: req.params.subject, role });
     res.json({ success: true });
   });
   router.delete('/projects/:projectId/members/:subject', (req, res) => {
     const user = sessionUser(req);
     if (!user || roleFor(user, req.params.projectId) !== 'admin') return res.status(user ? 403 : 401).json({ error: 'Project admin access required.' });
     const store = readStore();
+    const existed = store.memberships.some((row) => row.project_id === req.params.projectId && row.subject === req.params.subject);
     store.memberships = store.memberships.filter((row) => !(row.project_id === req.params.projectId && row.subject === req.params.subject));
     writeStore(store);
+    if (existed) notify(membershipListeners, { project_id: req.params.projectId, subject: req.params.subject, role: null });
     res.json({ success: true });
   });
   app.use('/api/auth', router);
@@ -314,6 +333,8 @@ export function installOidcAuth(app: express.Express): void {
     }
     // A user manages their own IDE tokens; the routes check ownership and the application origin.
     if (req.path === '/ide-tokens' || req.path.startsWith('/ide-tokens/')) return next();
+    // A member manages only their own commit addresses; the handoff service scopes them to the caller.
+    if (req.path === '/handoff/identities') return next();
     const safeRequest = ['GET', 'HEAD'].includes(req.method);
     if (req.path.startsWith('/data-admin') && !safeRequest && !authIsGlobalAdmin(user)) {
       return res.status(403).json({ error: 'Global administrator access required.' });

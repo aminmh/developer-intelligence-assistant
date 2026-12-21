@@ -48,6 +48,9 @@ RAG_CONFIG_DEFAULTS: Dict[str, Any] = {
     "qdrantApiKey": "",
     "temperature": 0.7,
     "topP": 0.9,
+    # Commit co-author addresses (or "@domain" suffixes) that mark a commit agent-assisted; Claude Code's default
+    # co-author is the default (work-log spec, agent identities). Descriptive only.
+    "agentIdentities": ["noreply@anthropic.com"],
 }
 
 # Fields returned masked by GET /settings. They are write-only: a PUT only

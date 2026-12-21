@@ -8,6 +8,7 @@ import {
   LayoutPanelLeft,
   Activity,
   CalendarDays,
+  ArrowRightLeft,
   PanelLeftClose,
   PanelLeftOpen,
   ShieldCheck,
@@ -47,9 +48,13 @@ const CodeQualityView = defineAsyncComponent(() => import('./components/CodeQual
 const DataAdminView = defineAsyncComponent(() => import('./components/DataAdminView.vue'));
 const CheckInsView = defineAsyncComponent(() => import('./components/CheckInsView.vue'));
 const UiMapView = defineAsyncComponent(() => import('./components/UiMapView.vue'));
+const HandoffView = defineAsyncComponent(() => import('./components/HandoffView.vue'));
+// A member whose open work Project access asked to hand off; the Handoff view clears it once opened.
+const handoffSource = ref('');
+const handOff = (subject: string) => { handoffSource.value = subject; memberPanelOpen.value = false; activeTab.value = 'handoff'; };
 
-type AppTab = 'chat' | 'files' | 'config' | 'logs' | 'schema' | 'runtime' | 'code-quality' | 'data' | 'ui-map' | 'check-ins';
-const VALID_TABS: AppTab[] = ['chat', 'files', 'config', 'logs', 'schema', 'runtime', 'code-quality', 'data', 'ui-map', 'check-ins'];
+type AppTab = 'chat' | 'files' | 'config' | 'logs' | 'schema' | 'runtime' | 'code-quality' | 'data' | 'ui-map' | 'check-ins' | 'handoff';
+const VALID_TABS: AppTab[] = ['chat', 'files', 'config', 'logs', 'schema', 'runtime', 'code-quality', 'data', 'ui-map', 'check-ins', 'handoff'];
 const tabFromUrl = (): AppTab => {
   const value = new URLSearchParams(window.location.search).get('tab');
   return VALID_TABS.includes(value as AppTab) ? value as AppTab : 'chat';
@@ -1297,6 +1302,7 @@ const navGroups: Array<{ label: string; items: Array<{ id: AppTab; label: string
     { id: 'code-quality', label: 'Code quality', icon: ShieldCheck },
     { id: 'runtime', label: 'Runtime', icon: Activity },
     { id: 'check-ins', label: 'Check-ins', icon: CalendarDays },
+    { id: 'handoff', label: 'Handoff', icon: ArrowRightLeft },
     { id: 'schema', label: 'Database schema', icon: Database },
     { id: 'ui-map', label: 'UI map', icon: LayoutPanelLeft },
   ] },
@@ -1312,6 +1318,7 @@ const pageMeta: Record<AppTab, { title: string; description: string }> = {
   'code-quality': { title: 'Code quality', description: 'Scores, analyzers and rule reviews' },
   runtime: { title: 'Runtime', description: 'Traces and host telemetry' },
   'check-ins': { title: 'Check-ins', description: 'Follow-ups and Sentry issues for the project' },
+  handoff: { title: 'Handoff', description: 'What changed since you were here, and handing work over' },
   schema: { title: 'Database schema', description: 'Explore and edit the data model' },
   'ui-map': { title: 'UI map', description: 'Routes, components and requests of a front end' },
   data: { title: 'Data management', description: 'Inspect and remove stored data' },
@@ -1503,6 +1510,9 @@ onUnmounted(() => narrowQuery?.removeEventListener('change', syncNarrow));
             <div class="flex flex-wrap gap-1.5">
               <span v-for="member in members" :key="member.subject" class="app-tag">
                 {{ member.subject }} · {{ member.role }}
+                <button v-if="isProjectAdmin" type="button" class="app-icon-btn" :aria-label="`Hand off ${member.subject}'s work`" :title="`Hand off ${member.subject}'s work`" @click="handOff(member.subject)">
+                  <ArrowRightLeft aria-hidden="true" />
+                </button>
                 <button type="button" class="app-icon-btn" :aria-label="`Remove ${member.subject}`" :title="`Remove ${member.subject}`" @click="deleteProjectMember(member.subject)">
                   <X aria-hidden="true" />
                 </button>
@@ -1666,6 +1676,9 @@ onUnmounted(() => narrowQuery?.removeEventListener('change', syncNarrow));
       <UiMapView v-else-if="activeTab === 'ui-map'" />
 
       <CheckInsView v-else-if="activeTab === 'check-ins'" />
+
+      <HandoffView v-else-if="activeTab === 'handoff'" :me="authUser?.sub || ''" :admin="isProjectAdmin"
+        :source="handoffSource" @source-handled="handoffSource = ''" />
 
       <RuntimeView v-else-if="activeTab === 'runtime'" :use-remote="useRemote" />
       <CodeQualityView v-else-if="activeTab === 'code-quality'" :files="files" @open-knowledge-base="activeTab = 'files'" @revision-removed="fetchFiles" @ask-agent="askAgentFromView" />

@@ -413,6 +413,8 @@ from checkins.plan_http import router as checkin_plan_router  # noqa: E402
 app.include_router(checkin_plan_router)
 from data_admin.http import router as data_admin_router  # noqa: E402 — after app exists
 app.include_router(data_admin_router)
+from handoff.http import router as handoff_router  # noqa: E402 — after app exists
+app.include_router(handoff_router)
 from routers.bug_reporting import router as bug_reporting_router
 app.include_router(bug_reporting_router)
 from routers.framework_updates import router as framework_updates_router  # noqa: E402 — after app exists
@@ -1890,6 +1892,13 @@ def _coerce_setting(key: str, value):
         return value
     if key == "logDeletionMode":
         return value if value in {"soft", "hard"} else default
+    if key == "agentIdentities":
+        from handoff.attribution import clean_identities
+
+        try:
+            return clean_identities(value)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     if isinstance(default, int) and not isinstance(value, bool):
         try:
             return int(value)

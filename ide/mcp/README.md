@@ -96,6 +96,58 @@ They take the same arguments as the tools in Developer Assistant's chat, plus `p
 
 Weakened tests go to the release gate. A person accepts each confirmed one there, in the browser; an agent's token cannot.
 
+### Project handoff and work log
+
+| Tool | What it does |
+|---|---|
+| `get_project_context` | What a newcomer needs: the stack, the busiest routes of the last 14 days, business rules, API contracts, open P0/P1 tasks, the release gate and owners per area, each with its source. A section that cannot be read says why. |
+| `get_reentry_brief` | Catch up: what changed since you last looked (commits with agent attribution, changed code, contracts, rules, check-ins, roadmap, agent activity), handoff notes addressed to you first, and the open items waiting for you. Always the token owner's own brief. `coverage` names what could not be seen. `prose: true` adds a short summary from DIA's model. |
+| `get_handoff_notes` | Published handoff notes, newest first, and your own drafts. |
+| `save_handoff_draft` | Saves `sections` (`in_progress`, `decisions`, `dead_ends`, `next_steps`, `open_questions`, `other`) as your draft. Needs a personal IDE token. You review and publish it in the app; agents cannot publish, withdraw or transfer work. |
+| `record_work_log` | Records one entry when a task that changed code is finished: `goal`, `done`, `decisions`, `dropped`, `open`, `verification_ids`, `commits`, `branch`. Needs a personal IDE token of a project operator. Every text field is scanned for secrets; an entry with a match, or when the scanner cannot run, is refused and nothing is saved. Entries expire after 90 days unless a published note cites them. |
+| `get_work_log` | Entries of the project, newest first, filtered by `author` or `since`. An entry is a claim; DIA's verdicts are shown next to the verifications it cites. |
+
+The client name and version your agent sends when it connects are stored with each entry as description only. DIA never asks for or stores agent transcripts.
+
+To have your agent use these tools without being asked each time, add this to the project's `CLAUDE.md` or `AGENTS.md`:
+
+```markdown
+## Developer Assistant
+- When I ask to catch up on this project, or I am new to it, call `get_reentry_brief` and tell me what changed,
+  what waits for me and what its coverage could not see.
+- When you finish a task that changed code, call `validate_changes`, then `record_work_log` once with the goal,
+  what you did, decisions, what you tried and dropped, what is still open, the verification ids and the commits.
+- Never put secrets, credentials or our conversation in a work-log entry or a handoff draft.
+```
+
+### Optional: Claude Code hooks
+
+To have Claude Code remind itself without the snippet, use the hooks in [`hooks/dia_hooks.py`](hooks/dia_hooks.py) (Python 3, no other dependency). Copy the file into the project, for example to `.claude/hooks/dia_hooks.py`, and add this to the project's `.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear|compact",
+        "hooks": [{ "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/dia_hooks.py session-start", "timeout": 10 }]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [{ "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/dia_hooks.py stop", "timeout": 30 }]
+      }
+    ]
+  }
+}
+```
+
+- **SessionStart** adds a line of context saying that `get_reentry_brief` and `record_work_log` are available.
+- **Stop** reads the session transcript. When Claude edited files (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`) after the last `record_work_log` call of the session, it asks Claude to record one entry before it finishes. It asks only once in a row: when Claude is already continuing because of a Stop hook (`stop_hook_active`), it lets it stop, and Claude may decline when the change is unfinished or you asked it not to record.
+- The script never fails a session: on any error it prints nothing.
+- It expects the server registered as `developer-assistant`, as in [Claude Code](#claude-code) above. If you used another name, set `DIA_MCP_SERVER` to it in the hook command, for example `DIA_MCP_SERVER=dia python3 …`.
+- Check that the hooks load with `/hooks` in Claude Code. The format follows the [Claude Code hooks reference](https://code.claude.com/docs/en/hooks), as checked in December 2026.
+
 ## Reading the verdict
 
 - `block`: deterministic evidence says the change is wrong. Examples: a breaking API change the intent ruled out, a new ERROR-level Semgrep finding, a forbidden module dependency, or a failing uploaded test. Fix it.
@@ -108,5 +160,5 @@ Model judgments and Sentry history are advisory: they inform, but they never dec
 ## Test
 
 ```bash
-python3 -m unittest ide/mcp/test_dia_mcp.py
+python3 -m unittest ide/mcp/test_dia_mcp.py ide/mcp/test_dia_hooks.py
 ```

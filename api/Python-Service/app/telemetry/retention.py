@@ -10,7 +10,9 @@ removed by retention when it is:
 - one with a Code Quality report (so N is a floor, not an exact count);
 - one with a running deployment;
 - pinned by a project administrator (the ``pinned`` list);
-- a Git source's last synced revision.
+- a Git source's last synced revision;
+- held for a project handoff (an active row in ``handoff_holds``,
+  @.archcore/project-handoff/project-handoff-and-re-entry.spec.md clause 34).
 
 Ready revisions are chosen by the rules above. A failed or cancelled revision is removed once a
 newer revision is ready (unless it is pinned, reported or deployed), so a push whose indexing
@@ -102,8 +104,12 @@ def set_policy(project_id: str, change: dict[str, Any], *, store: Any = None) ->
     return get_policy(project_id, store=target)
 
 
+HELD_REASON = "Held for a project handoff."
+
+
 def revision_usage(rows: list[dict[str, Any]], *, registry: Any, project_id: str,
-                   policy: dict[str, Any], reported: set[str], git_revisions: set[str]) -> dict[str, dict[str, Any]]:
+                   policy: dict[str, Any], reported: set[str], git_revisions: set[str],
+                   held: set[str] = frozenset()) -> dict[str, dict[str, Any]]:
     """Explain the same protections used by retention, without changing stored data."""
     from telemetry.snapshot import source_reference
 
@@ -122,6 +128,8 @@ def revision_usage(rows: list[dict[str, Any]], *, registry: Any, project_id: str
                     reasons.append("Pinned in Project access.")
                 if revision_id in reported:
                     reasons.append("Has a Code Quality assessment report.")
+                if revision_id in held:
+                    reasons.append(HELD_REASON)
                 if registry.has_deployment(project_id, source_reference(row)):
                     reasons.append("Used by a running deployment.")
                 usage[revision_id] = {"status": "kept" if reasons else "unused",
@@ -139,6 +147,8 @@ def revision_usage(rows: list[dict[str, Any]], *, registry: Any, project_id: str
             reasons.append("Has a Code Quality assessment report.")
         if revision_id in git_revisions:
             reasons.append("Last synced revision of a Git source.")
+        if revision_id in held:
+            reasons.append(HELD_REASON)
         if registry.has_deployment(project_id, source_reference(row)):
             reasons.append("Used by a running deployment.")
         if row.get("source_kind") == "working_tree":
@@ -155,17 +165,26 @@ def revision_usage(rows: list[dict[str, Any]], *, registry: Any, project_id: str
 
 
 def removable_revisions(project_id: str, *, registry: Any, policy: dict[str, Any],
-                        reported: set[str], git_revisions: set[str]) -> list[dict[str, Any]]:
+                        reported: set[str], git_revisions: set[str],
+                        held: set[str] = frozenset()) -> list[dict[str, Any]]:
     """The project's ready revisions retention would remove now, oldest last kept first."""
     rows = registry.project_revisions(project_id)
     usage = revision_usage(rows, registry=registry, project_id=project_id, policy=policy,
-                           reported=reported, git_revisions=git_revisions)
+                           reported=reported, git_revisions=git_revisions, held=held)
     return [row for row in rows if usage[row["revision_id"]]["status"] == "unused"]
 
 
 def project_revision_usage(project_id: str, rows: list[dict[str, Any]], *, registry: Any) -> dict[str, dict[str, Any]]:
     return revision_usage(rows, registry=registry, project_id=project_id, policy=get_policy(project_id),
-                          reported=_reported_revisions(project_id), git_revisions=_git_revisions(registry, project_id))
+                          reported=_reported_revisions(project_id), git_revisions=_git_revisions(registry, project_id),
+                          held=_held_revisions(project_id))
+
+
+def _held_revisions(project_id: str) -> set[str]:
+    """Handoff holds; a missing or unreadable handoffs.sqlite holds nothing and is logged there."""
+    from handoff.holds import held_revisions
+
+    return held_revisions(project_id)
 
 
 def _reported_revisions(project_id: str) -> set[str]:
@@ -196,7 +215,8 @@ def plan_cleanup(*, registry: Any = None, store: Any = None) -> dict[str, list[d
         interrupted = [row for row in registry.project_revisions(project_id) if row.get("state") in ("deleting", "superseded")]
         rows = interrupted + removable_revisions(project_id, registry=registry, policy=get_policy(project_id, store=store),
                                    reported=_reported_revisions(project_id),
-                                   git_revisions=_git_revisions(registry, project_id))
+                                   git_revisions=_git_revisions(registry, project_id),
+                                   held=_held_revisions(project_id))
         if rows:
             plan[project_id] = rows
     return plan

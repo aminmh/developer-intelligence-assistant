@@ -577,3 +577,53 @@ test('contract versions and operations are read only through a project that owns
     assert.equal(calls.at(-1), `GET http://python-api/contracts/sources/${SOURCE}/versions/${VERSION}/operation?method=GET&path=%2Forders%2F7`);
   });
 });
+
+test('handoff reads are the token owner’s, and a brief never names another member', async () => {
+  const { call } = setup(['shop']);
+  await withPython(() => ({ ok: true }), async (calls) => {
+    const brief = await call('GET /api/ide/projects/:projectId/reentry-brief', { params: { projectId: 'shop' }, query: { prose: 'true', member: 'bob' } });
+    assert.equal(brief.statusCode, 200);
+    assert.equal((await call('GET /api/ide/projects/:projectId/context', { params: { projectId: 'shop' } })).statusCode, 200);
+    assert.equal((await call('GET /api/ide/projects/:projectId/handoff-notes', { params: { projectId: 'shop' }, query: { limit: '5' } })).statusCode, 200);
+    assert.deepEqual(calls, ['GET http://python-api/handoff/projects/shop/brief?prose=true',
+      'GET http://python-api/handoff/projects/shop/context', 'GET http://python-api/handoff/projects/shop/notes?limit=5']);
+    assert.equal((await call('GET /api/ide/projects/:projectId/context', { params: { projectId: 'other' } })).statusCode, 403);
+  });
+});
+
+test('a handoff draft needs a personal token and people publish in the app', async () => {
+  const teammate = setup(['shop'], { tokenUser: { sub: 'bob', issued_by: { sub: 'alice' }, projects: ['shop'] } });
+  assert.equal((await teammate.call('POST /api/ide/projects/:projectId/handoff-notes/draft', { params: { projectId: 'shop' } })).statusCode, 403);
+  const { call } = setup(['shop']);
+  await withPython((_url, init) => JSON.parse(String(init?.body)), async (calls) => {
+    const saved = await call('POST /api/ide/projects/:projectId/handoff-notes/draft',
+      { params: { projectId: 'shop' }, body: { sections: { next_steps: 'ship' }, extra: 'dropped', successor: 'nina' } });
+    assert.deepEqual(saved.body, { sections: { next_steps: 'ship' }, successor: 'nina' });
+    assert.deepEqual(calls, ['POST http://python-api/handoff/projects/shop/notes/agent-draft']);
+  });
+  for (const route of ['/handoff-notes/:noteId/publish', '/handoff-notes/:noteId/withdraw', '/transfers', '/transfers/:batchId/undo']) {
+    assert.equal((await call(`POST /api/ide/projects/:projectId${route}`, { params: { projectId: 'shop' } })).statusCode, 403);
+  }
+});
+
+test('work-log entries need an operator’s personal token and CI tokens read nothing', async () => {
+  const viewer = setup(['shop']);
+  assert.equal((await viewer.call('POST /api/ide/projects/:projectId/work-log', { params: { projectId: 'shop' }, body: { goal: 'g' } })).statusCode, 403);
+  const teammate = setup(['shop'], { operate: ['shop'], tokenUser: { sub: 'bob', issued_by: { sub: 'alice' }, projects: ['shop'] } });
+  assert.equal((await teammate.call('POST /api/ide/projects/:projectId/work-log', { params: { projectId: 'shop' }, body: { goal: 'g' } })).statusCode, 403);
+  const { call } = setup(['shop'], { operate: ['shop'] });
+  await withPython((_url, init) => (init?.body ? JSON.parse(String(init.body)) : { entries: [] }), async (calls) => {
+    const saved = await call('POST /api/ide/projects/:projectId/work-log', { params: { projectId: 'shop' },
+      body: { goal: 'g', done: 'd', commits: ['ab12cd3'], client_name: 'claude-code', author_sub: 'mallory' } });
+    assert.deepEqual(saved.body, { goal: 'g', done: 'd', commits: ['ab12cd3'], client_name: 'claude-code' });
+    await call('GET /api/ide/projects/:projectId/work-log', { params: { projectId: 'shop' }, query: { author: 'alice' } });
+    assert.deepEqual(calls, ['POST http://python-api/handoff/projects/shop/work-log',
+      'GET http://python-api/handoff/projects/shop/work-log?author=alice']);
+  });
+  const ci = setup(['shop'], { tokenUser: CI_USER });
+  for (const route of ['GET /api/ide/projects/:projectId/work-log', 'GET /api/ide/projects/:projectId/reentry-brief']) {
+    const [method, path] = route.split(' ');
+    const refused = await ci.call(route, { method, path: path.replace('/api/ide', '').replace(':projectId', 'shop'), params: { projectId: 'shop' } });
+    assert.equal(refused.statusCode, 403);
+  }
+});

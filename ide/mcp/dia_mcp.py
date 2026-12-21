@@ -74,6 +74,8 @@ class Client:
                 detail = json.loads(exc.read() or b"{}").get("detail")
             except (ValueError, AttributeError):
                 detail = None
+            if isinstance(detail, dict):  # a refused field: {message, field, reason}
+                detail = detail.get("message") or json.dumps(detail)
             raise ToolError(f"Developer Assistant answered {exc.code}: {detail or exc.reason}") from exc
         except urllib.error.URLError as exc:
             raise ToolError(f"Developer Assistant is unreachable at {self.url}: {exc.reason}") from exc
@@ -872,6 +874,89 @@ TOOLS: list[dict[str, Any]] = [
 ] + TEST_TOOLS + KNOWLEDGE_TOOLS
 
 
+# --- project handoff and the agent work log (.archcore/project-handoff/*.spec.md) --------------------------------
+
+#: Name and version of the MCP client from its ``initialize`` request: descriptive text on work-log entries only.
+CLIENT_INFO: dict[str, str] = {}
+SHORT_LIST = {"type": "array", "items": {"type": "string", "maxLength": 300}, "maxItems": 10}
+NOTE_SECTIONS = ("in_progress", "decisions", "dead_ends", "next_steps", "open_questions", "other")
+
+HANDOFF_TOOLS: list[dict[str, Any]] = [
+    {"name": "get_project_context",
+     "description": ("What a newcomer needs about the project: its stack, busiest routes, business rules, API contracts, "
+                     "open P0/P1 tasks, release gate and owners per area, each with its source. Read it when starting "
+                     "on an unfamiliar project."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "properties": {"project": PROJECT}}},
+    {"name": "get_reentry_brief",
+     "description": ("Catch the user up: what changed on the project since they last looked (commits, changed code, "
+                     "contracts, rules, check-ins, roadmap, agent activity), handoff notes addressed to them, and the "
+                     "open items waiting for them. Always the token owner's own brief. Report its coverage reasons."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
+         "project": PROJECT, "prose": {"type": "boolean", "description": "Also ask DIA's model for a short summary."}}}},
+    {"name": "get_handoff_notes",
+     "description": "Published handoff notes of the project, newest first, and the user's own drafts.",
+     "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
+         "project": PROJECT, "limit": {"type": "integer", "minimum": 1, "maximum": 100}}}},
+    {"name": "save_handoff_draft",
+     "description": ("Save a handoff note draft for the user, who reviews and publishes it in Developer Assistant. Write "
+                     "only what you know from this work: what is in progress, decisions, dead ends, next steps and open "
+                     "questions. Never publish; you cannot."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["sections"], "properties": {
+         "project": PROJECT,
+         "sections": {"type": "object", "additionalProperties": False,
+                      "properties": {key: {"type": "string", "maxLength": 4000} for key in NOTE_SECTIONS}},
+         "refs": {"type": "array", "maxItems": 50, "items": {"type": "object", "required": ["kind", "id"], "properties": {
+             "kind": {"type": "string"}, "id": {"type": "string"}, "title": {"type": "string"}}}},
+         "successor": {"type": "string", "description": "The member taking over, if known."}}}},
+    {"name": "record_work_log",
+     "description": ("When you finish a task that changed code, record one work-log entry, after validate_changes when "
+                     "you used it: the goal, what you did, decisions, what you tried and dropped, what is still open, "
+                     "the verification ids and the commit SHAs. It is the hand-off record for the next person or agent; "
+                     "never put secrets, credentials or transcripts in it."),
+     "inputSchema": {"type": "object", "additionalProperties": False, "required": ["goal", "done"], "properties": {
+         "project": PROJECT,
+         "goal": {"type": "string", "maxLength": 300}, "done": {"type": "string", "maxLength": 2000},
+         "decisions": SHORT_LIST, "dropped": SHORT_LIST, "open": SHORT_LIST,
+         "verification_ids": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
+         "commits": {"type": "array", "items": {"type": "string", "pattern": "^[0-9a-fA-F]{7,64}$"}, "maxItems": 50},
+         "branch": {"type": "string", "maxLength": 200}}}},
+    {"name": "get_work_log",
+     "description": "Work-log entries recorded on the project, newest first; text in them is a claim, not a verdict.",
+     "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
+         "project": PROJECT, "author": {"type": "string"}, "since": {"type": "string", "description": "ISO 8601 time."},
+         "limit": {"type": "integer", "minimum": 1, "maximum": 200}}}},
+]
+
+TOOLS += HANDOFF_TOOLS
+
+
+def _handoff_tool(name: str, args: dict[str, Any], client: Client, project: str) -> dict[str, Any] | None:
+    base_path = f"/api/ide/projects/{_segment(project)}"
+    if name == "get_project_context":
+        return client.request("GET", f"{base_path}/context")
+    if name == "get_reentry_brief":
+        return client.request("GET", f"{base_path}/reentry-brief{_query(prose='true' if args.get('prose') else None)}", timeout=180)
+    if name == "get_handoff_notes":
+        return client.request("GET", f"{base_path}/handoff-notes{_query(limit=args.get('limit'))}")
+    if name == "save_handoff_draft":
+        if not isinstance(args.get("sections"), dict):
+            raise ToolError("sections is required.")
+        body = {key: args[key] for key in ("sections", "refs", "successor") if args.get(key) is not None}
+        return client.request("POST", f"{base_path}/handoff-notes/draft", body)
+    if name == "record_work_log":
+        body = {key: args[key] for key in ("goal", "done", "decisions", "dropped", "open", "verification_ids", "commits",
+                                           "branch") if args.get(key) is not None}
+        body.update({key: CLIENT_INFO[key] for key in ("client_name", "client_version") if CLIENT_INFO.get(key)})
+        try:
+            return client.request("POST", f"{base_path}/work-log", body)
+        except ToolError as exc:  # F3: say plainly that nothing was stored
+            message = str(exc)
+            raise ToolError(message if "nothing was saved" in message.lower() else f"{message} Nothing was saved.") from exc
+    if name == "get_work_log":
+        return client.request("GET", f"{base_path}/work-log{_query(author=args.get('author'), since=args.get('since'), limit=args.get('limit'))}")
+    return None
+
+
 def _segment(value: str) -> str:
     """One URL path segment: a project or verification id can never add or climb path levels."""
     return urllib.parse.quote(str(value), safe="")
@@ -896,6 +981,9 @@ def call_tool(name: str, args: dict[str, Any], client: Client, *, remote: Callab
     known = _knowledge(name, args, client, project)
     if known is not None:
         return known
+    handed = _handoff_tool(name, args, client, project)
+    if handed is not None:
+        return handed
     base_path = f"/api/ide/projects/{_segment(project)}"
     if name == "validate_changes":
         body = {key: args[key] for key in ("candidate", "base_revision_id", "intent") if args.get(key) is not None}
@@ -945,6 +1033,10 @@ def handle(message: dict[str, Any], client_factory: Callable[[], Client], **tool
     if request_id is None:  # a notification, e.g. notifications/initialized: never answered
         return None
     if method == "initialize":
+        info = (message.get("params") or {}).get("clientInfo") or {}
+        if isinstance(info, dict):  # work-log clause 7: descriptive, never trusted
+            CLIENT_INFO.update({key: str(info[field])[:100] for key, field in (("client_name", "name"),
+                                ("client_version", "version")) if isinstance(info.get(field), str) and info[field]})
         asked = (message.get("params") or {}).get("protocolVersion")
         version = asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]
         result: Any = {"protocolVersion": version, "capabilities": {"tools": {}}, "serverInfo": SERVER,
@@ -955,7 +1047,9 @@ def handle(message: dict[str, Any], client_factory: Callable[[], Client], **tool
                                         "change is finished: only DIA's verdict counts as independent verification. Before "
                                         "writing tests, call test_targets; after changing tests, call test_changes: "
                                         "removing, skipping or loosening a test to make it pass needs a person's "
-                                        "acceptance.")}
+                                        "acceptance. When the user asks to catch up on a project, call "
+                                        "get_reentry_brief. When you finish a task that changed code, call "
+                                        "record_work_log once.")}
     elif method == "ping":
         result = {}
     elif method == "tools/list":

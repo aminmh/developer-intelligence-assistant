@@ -1,4 +1,5 @@
 """Data management: ownership, dry-run plans, project purge of local stores, jobs and internal auth."""
+import itertools
 import sqlite3
 
 import pytest
@@ -121,6 +122,100 @@ def test_project_purge_removes_only_that_projects_rows(local_stores):
     assert journal.audit_entries(project_ids=["nobody"]) == []
 
 
+_placeholders = itertools.count()
+
+
+def _insert(db, table, **values):
+    """One row with the given values and a unique placeholder in every other required column."""
+    for _, name, kind, notnull, default, pk in db.execute(f'PRAGMA table_info("{table}")').fetchall():
+        if name not in values and (notnull or pk) and default is None and kind.upper() != "INTEGER":
+            values[name] = f"{name}-{next(_placeholders)}"
+        elif name not in values and notnull and default is None:
+            values[name] = 0
+    marks = ",".join("?" * len(values))
+    db.execute(f'INSERT INTO "{table}" ({",".join(values)}) VALUES ({marks})', tuple(values.values()))
+
+
+def _seed_dependents(db_check_ins, db_contracts, project, other):
+    """A check-in, plan, roadmap and contract of `project`, each with dependent rows that carry no project id."""
+    p = project
+    _insert(db_check_ins, "check_ins", id=f"ci-{p}", project_id=p)
+    _insert(db_check_ins, "check_in_activity", check_in_id=f"ci-{p}")
+    _insert(db_check_ins, "check_in_analyses", check_in_id=f"ci-{p}")
+    _insert(db_check_ins, "improvement_plans", plan_id=f"plan-{p}", project_id=p)
+    for table in ("improvement_plan_tasks", "improvement_plan_evidence", "improvement_plan_snapshots",
+                  "improvement_plan_activity"):
+        _insert(db_check_ins, table, plan_id=f"plan-{p}", **({"lineage_id": f"lin-{p}"} if table.endswith("tasks") else {}))
+    _insert(db_check_ins, "improvement_plan_links", lineage_id=f"lin-{p}", system="jira")
+    _insert(db_check_ins, "improvement_roadmaps", roadmap_id=f"road-{p}", project_id=p)
+    for table in ("improvement_roadmap_cards", "improvement_roadmap_evidence", "improvement_roadmap_activity"):
+        _insert(db_check_ins, table, roadmap_id=f"road-{p}")
+    _insert(db_contracts, "contract_sources", source_id=f"src-{p}", project_id=p)
+    _insert(db_contracts, "contract_versions", source_id=f"src-{p}")
+    _insert(db_contracts, "contract_revisions", source_id=f"src-{p}")
+    _insert(db_contracts, "contract_generated", source_id=f"src-{p}")
+    _insert(db_contracts, "contract_change_events", event_id=f"ev-{p}", source_id=f"src-{p}", provider_project_id=p)
+    _insert(db_contracts, "contract_change_acks", event_id=f"ev-{p}", user_id="u1")
+    # The other project attached to this project's contract, and linked to it.
+    _insert(db_contracts, "contract_attachments", source_id=f"src-{p}", project_id=other)
+    _insert(db_contracts, "project_links", consumer_project_id=other, provider_project_id=p, kind="consumes")
+
+
+def test_project_purge_removes_rows_that_belong_to_the_project_through_a_parent(local_stores, tmp_path):
+    from api_contracts.store import ContractStore
+    from checkins.plan_store import PlanStore
+    from checkins.roadmap import RoadmapStore
+    from checkins.store import CheckInStore
+
+    files = local_stores["files"]
+    files["checkins"] = tmp_path / "snapshots" / "checkins.sqlite"
+    files["contracts"] = tmp_path / "snapshots" / "contracts.sqlite"
+    CheckInStore(files["checkins"]), PlanStore(files["checkins"]), RoadmapStore(files["checkins"])
+    ContractStore(tmp_path / "snapshots")
+    with sqlite3.connect(files["checkins"]) as checkins, sqlite3.connect(files["contracts"]) as contracts:
+        _seed_dependents(checkins, contracts, "shop", "other")
+        _seed_dependents(checkins, contracts, "other", "third")
+    inventory.invalidate()
+
+    planned = deletion.plan({"kind": "project", "project_id": "shop"})
+    steps = planned["steps"]
+    for database in ("checkins", "contracts"):
+        child = next(i for i, s in enumerate(steps)
+                     if s["action"] == "sqlite_delete_project_children" and s["args"]["database"] == database)
+        parents = [i for i, s in enumerate(steps)
+                   if s["action"] == "sqlite_delete_project" and s["args"]["database"] == database]
+        assert parents and child < min(parents)
+    job = deletion.start(planned["target"], planned["hash"], {"sub": "admin"}, journal=local_stores["journal"],
+                         background=False)
+    assert local_stores["journal"].job(job["job_id"])["state"] == "succeeded"
+
+    for database, tables in deletion.CHILD_ROWS.items():
+        for table, _ in tables:
+            # Every dependent table keeps only the other project's row (and that project's link to "third").
+            assert _count(files[database], f'SELECT count(*) FROM "{table}"') == 1, table
+    assert _count(files["checkins"], "SELECT count(*) FROM check_ins WHERE project_id='shop'") == 0
+    assert _count(files["checkins"], "SELECT count(*) FROM check_in_activity WHERE check_in_id='ci-other'") == 1
+    assert _count(files["contracts"], "SELECT count(*) FROM contract_sources") == 1
+    assert _count(files["contracts"], "SELECT count(*) FROM contract_attachments WHERE source_id='src-other'") == 1
+
+
+def test_every_sqlite_store_the_api_opens_is_known_to_data_management(monkeypatch, tmp_path):
+    """A store missing here is invisible in the inventory and keeps a purged project's rows."""
+    import re
+    from pathlib import Path
+
+    monkeypatch.setenv("TELEMETRY_SNAPSHOT_ROOT", str(tmp_path))
+    known = {path.name for path in paths.sqlite_files().values()}
+    app = Path(deletion.__file__).resolve().parents[1]
+    used = set()
+    for source in app.rglob("*.py"):
+        if "tests" in source.parts:
+            continue
+        used |= set(re.findall(r"[\"']([a-z_-]+\.(?:sqlite|db))[\"']", source.read_text(encoding="utf-8")))
+    not_stores = {"thumbs.db"}  # file names the overview skips as junk
+    assert used - not_stores - known == set()
+
+
 def test_execution_refuses_a_plan_that_changed_since_the_dry_run(local_stores):
     planned = deletion.plan({"kind": "project", "project_id": "shop"})
     with pytest.raises(deletion.PlanChanged):
@@ -185,3 +280,29 @@ def test_knowledge_ownership_follows_its_revision():
     assert classify_collection("knowledge_snapshot_abc", owners)["revision_id"] == rev
     assert classify_collection("knowledge_snapshot_gone", owners)["owner"] == "orphan"
     assert classify_collection("proj_knowledge_Archive", owners)["owner"] == "legacy"
+
+
+def test_project_purge_removes_handoff_rows_and_keeps_member_identities(local_stores, tmp_path):
+    from handoff.store import TABLES, HandoffStore
+
+    files = local_stores["files"]
+    files["handoffs"] = tmp_path / "handoffs.sqlite"
+    HandoffStore(files["handoffs"])
+    with sqlite3.connect(files["handoffs"]) as db:
+        for table in TABLES:
+            if table == "handoff_identities":
+                _insert(db, table, subject="alice", email="alice@example.com")
+                continue
+            for project in ("shop", "other"):
+                _insert(db, table, project_id=project)
+    inventory.invalidate()
+    planned = deletion.plan({"kind": "project", "project_id": "shop"})
+    job = deletion.start(planned["target"], planned["hash"], {"sub": "admin"},
+                         journal=local_stores["journal"], background=False)
+    assert local_stores["journal"].job(job["job_id"])["state"] == "succeeded"
+    for table in TABLES:
+        if table == "handoff_identities":
+            assert _count(files["handoffs"], f"SELECT count(*) FROM {table}") == 1
+        else:
+            assert _count(files["handoffs"], f"SELECT count(*) FROM {table} WHERE project_id='shop'") == 0, table
+            assert _count(files["handoffs"], f"SELECT count(*) FROM {table} WHERE project_id='other'") == 1, table

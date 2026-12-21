@@ -10,7 +10,9 @@ import { openDocument, complete as completeDockerfile, format as formatDockerfil
 import { installOidcAuth, authRoleFor, authIsGlobalAdmin, authCanRunRuntimeSetup, authProjectsFor, authRemoveProjectMemberships,
   authCreateIdeToken, authIssueCiToken, authIssueTeammateToken, authListIdeTokens, authRevokeIdeToken, authUserForIdeToken,
   authIssueEventToken, authListEventTokens, authRevokeEventToken, authEventTokenFor,
-  authIssueFeedToken, authFeedTokenStatus, authRevokeFeedToken, authUserForFeedToken } from './src/server/oidcAuth';
+  authIssueFeedToken, authFeedTokenStatus, authRevokeFeedToken, authUserForFeedToken,
+  authOnMembershipChange, authOnSignIn, authMemberships } from './src/server/oidcAuth';
+import { registerHandoffRoutes } from './src/server/handoffRoutes';
 import { registerDataAdminRoutes } from './src/server/dataAdminRoutes';
 import { createCredentialHelper, registerCodeQualityRoutes } from './src/server/codeQualityRoutes';
 import { registerSentryRoutes } from './src/server/sentryRoutes';
@@ -386,6 +388,17 @@ async function startServer() {
     getUser: (res) => (res.locals as any).authUser,
     canReadProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId))),
   });
+  const handoff = registerHandoffRoutes(app, {
+    apiUrl: PYTHON_API_URL,
+    internalSecret: INTERNAL_SECRET,
+    getUser: (res) => (res.locals as any).authUser,
+    canReadProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId))),
+    isProjectAdmin: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId) === 'admin')),
+    projectRole: (user, projectId) => (!user ? null : authIsGlobalAdmin(user) ? 'admin' : authRoleFor(user, projectId)),
+    memberships: authMemberships,
+  });
+  authOnMembershipChange((change) => void handoff.membershipChanged(change));
+  authOnSignIn((user) => void handoff.signedIn(user));
   registerRegressionRoutes(app, {
     apiUrl: PYTHON_API_URL,
     internalSecret: INTERNAL_SECRET,

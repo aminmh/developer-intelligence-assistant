@@ -136,6 +136,17 @@ class RegressionStore:
                                           "candidate_revision_id", "created_by", "created_at")} | {
             "intent": json.loads(row["intent_json"])}
 
+    def list_verifications(self, project_id: str, *, since: str | None = None, until: str | None = None,
+                           created_by: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
+        """The project's verifications, oldest first, optionally in a time range or by one creator."""
+        sql, params = "SELECT verification_id FROM regression_verifications WHERE project_id=?", [project_id]
+        for clause, value in (("created_at > ?", since), ("created_at <= ?", until), ("created_by = ?", created_by)):
+            if value:
+                sql, params = f"{sql} AND {clause}", [*params, value]
+        with self._connect() as db:
+            ids = [row[0] for row in db.execute(f"{sql} ORDER BY created_at, rowid LIMIT ?", [*params, max(1, limit)])]
+        return [self.get_verification(project_id, verification_id) for verification_id in ids]
+
     def create(self, project_id: str, base_revision_id: str, candidate_revision_id: str,
                created_by: str | None = None, check_id: str | None = None) -> dict[str, Any]:
         check_id = check_id or "rc_" + uuid4().hex
