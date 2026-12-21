@@ -617,13 +617,24 @@ class SnapshotRegistry:
                        (datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f"), project_id, source_ref))
 
     def queue_source_index(self, project_id: str, commit_sha: str) -> bool:
-        """Queue a Git or working-tree snapshot without asserting a Runtime deployment exists."""
+        """Queue a Git or working-tree snapshot without asserting a Runtime deployment exists.
+
+        A revision whose indexing failed is queued again by the next sync, but with a growing pause
+        (``retry_delay_minutes``): a failure that repeats cannot be fixed by trying again, and every attempt
+        holds the single index worker. A person can still re-index it at once (``queue_reindex``).
+        """
         validate_source_ref(project_id, commit_sha)
         with self._connect() as db:
-            row = db.execute("SELECT state,archive_key FROM snapshots WHERE project_id=? AND commit_sha=?",
+            row = db.execute("SELECT state,error_code,archive_key FROM snapshots WHERE project_id=? AND commit_sha=?",
                              (project_id, commit_sha)).fetchone()
             if not row or not row["archive_key"] or row["state"] in ("ready", "deleting"):
                 return False
+            if row["state"] == "failed" and row["error_code"] == "snapshot_indexing_failed":
+                job = db.execute("""SELECT attempts, (julianday('now') - julianday(updated_at)) * 1440 AS minutes
+                    FROM index_jobs WHERE project_id=? AND commit_sha=? AND state='failed'""",
+                                 (project_id, commit_sha)).fetchone()
+                if job and job["minutes"] < retry_delay_minutes(job["attempts"]):
+                    return False
             db.execute("""INSERT INTO index_jobs(project_id,commit_sha,state,source_only)
                 VALUES(?,?,'queued',1) ON CONFLICT(project_id,commit_sha) DO UPDATE SET
                 state=CASE WHEN index_jobs.state='running' THEN index_jobs.state ELSE 'queued' END,
@@ -719,6 +730,19 @@ class SnapshotRegistry:
             db.execute("""UPDATE snapshots SET state=?, archive_key=COALESCE(?, archive_key),
                 error_code=?, updated_at=CURRENT_TIMESTAMP WHERE project_id=? AND commit_sha=? AND state!='deleting'""",
                 (state, archive_key, error_code, snapshot.project_id, snapshot.reference))
+
+
+# Pause before the sync queues a failed revision again: the first two failures retry at the next sync, then the
+# pause doubles from 10 minutes up to 6 hours.
+RETRY_FREE_ATTEMPTS = 2
+RETRY_BASE_MINUTES = 10
+RETRY_MAX_MINUTES = 360
+
+
+def retry_delay_minutes(attempts: int) -> int:
+    if attempts <= RETRY_FREE_ATTEMPTS:
+        return 0
+    return min(RETRY_BASE_MINUTES * 2 ** (attempts - RETRY_FREE_ATTEMPTS - 1), RETRY_MAX_MINUTES)
 
 
 def default_registry() -> SnapshotRegistry:
