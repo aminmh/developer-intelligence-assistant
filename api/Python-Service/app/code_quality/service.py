@@ -519,6 +519,21 @@ def _finding(file: str, line: int, rule: str, category: str, message: str, offse
             "file": file[:300], "line": line, "message": message[:240]}
 
 
+def _framework_findings(rows: list[dict]) -> list[dict]:
+    """Framework check rows as findings. Two rows on one line (two routes to one handler) keep separate ids."""
+    seen: Counter = Counter()
+    found = []
+    for row in rows:
+        if row.get("category") not in CATEGORIES:
+            continue
+        place = (row["file"], row["line"], row["rule"])
+        found.append(_finding(row["file"], row["line"], row["rule"], row["category"], row["message"], seen[place])
+                     | {"severity": row.get("severity", "warning"), "kind": "finding", "tool": row.get("tool"),
+                        "tool_version": row.get("tool_version")})
+        seen[place] += 1
+    return found
+
+
 def _normalize_ai_clean_code_findings(raw: dict[str, Any], evidence: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Accept AI observations only when they cite retrieved Clean Code source snippets."""
     source_by_id = {
@@ -1318,12 +1333,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
         if capability.get("gaps"):
             analyzer_failures.append({"name": f"framework:{capability['capability']}",
                                       "reason": " ".join(gap["reason"] for gap in capability["gaps"])[:240]})
-    framework_findings = [
-        _finding(row["file"], row["line"], row["rule"], row["category"], row["message"])
-        | {"severity": row.get("severity", "warning"), "kind": "finding", "tool": row.get("tool"),
-           "tool_version": row.get("tool_version")}
-        for row in framework_rows if row.get("category") in CATEGORIES
-    ]
+    framework_findings = _framework_findings(framework_rows)
     # Evidence categories are assessed only from their own findings, so the finding limit never drops them.
     findings = ([row for row in framework_findings if row["category"] in EVIDENCE_CATEGORIES] + findings
                 + [row for row in framework_findings if row["category"] not in EVIDENCE_CATEGORIES])[:MAX_FINDINGS]

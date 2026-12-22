@@ -88,7 +88,7 @@ type Report = {
 type FalsePositiveMark = { mark_id: string; scope: 'project' | 'global'; project_id: string | null; rule: string; category: string; file?: string | null; line?: number | null; message?: string | null; reason: string; updated_at?: string };
 type SuppressedFinding = { evidence_id: string; category: CategoryId; rule: string; file?: string; line?: number; message: string; false_positive: { mark_id: string; scope: 'project' | 'global'; reason: string } };
 type ReportFinding = Report['findings'][number];
-type ReportEvidenceRow = { evidenceId: string; evidence: AssessmentEvidence | null; finding: ReportFinding | null };
+type ReportEvidenceRow = { key: string; evidenceId: string; evidence: AssessmentEvidence | null; finding: ReportFinding | null };
 type HistoryRow = Pick<Report, 'report_id' | 'project_id' | 'revision_id' | 'commit_sha' | 'created_at' | 'overall_score' | 'categories' | 'weights' | 'rubric_version' | 'scoring_parameters' | 'model' | 'provider' | 'token_usage'> & { coverage: number; languages: Record<string, number> };
 
 const registeredRevisions = ref<ProjectRevision[]>([]);
@@ -264,16 +264,21 @@ const cleanCodeReviewWithoutFinding = computed(() => {
 const reportEvidenceRows = computed<ReportEvidenceRow[]>(() => {
   const report = currentReport.value;
   if (!report) return [];
-  const findingsById = new Map(report.findings.map((finding) => [finding.evidence_id, finding]));
-  const rows = visibleEvidence.value.map((evidence): ReportEvidenceRow => ({
-    evidenceId: evidence.evidence_id,
-    evidence,
-    finding: findingsById.get(evidence.evidence_id) || null,
-  }));
-  const includedIds = new Set(rows.map((row) => row.evidenceId));
+  // Older reports can repeat an evidence id (two routes to one handler): pair them in order, and give each row
+  // its own key, or the list keeps a stale row on screen when the filter changes.
+  const findingsById = new Map<string, Report['findings']>();
+  for (const finding of report.findings) findingsById.set(finding.evidence_id, [...(findingsById.get(finding.evidence_id) || []), finding]);
+  const seen = new Map<string, number>();
+  const rows = visibleEvidence.value.map((evidence): ReportEvidenceRow => {
+    const id = evidence.evidence_id;
+    const nth = seen.get(id) || 0;
+    seen.set(id, nth + 1);
+    return { key: nth ? `${id}-${nth + 1}` : id, evidenceId: id, evidence, finding: findingsById.get(id)?.[nth] || null };
+  });
+  const includedIds = new Set(seen.keys());
   for (const finding of report.findings) {
     if (!includedIds.has(finding.evidence_id)) {
-      rows.push({ evidenceId: finding.evidence_id, evidence: null, finding });
+      rows.push({ key: finding.evidence_id, evidenceId: finding.evidence_id, evidence: null, finding });
     }
   }
   return rows;
@@ -1465,7 +1470,7 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
               <p v-if="cleanCodeReviewWithoutFinding" class="cq-note">The AI reviewed revision-matched Clean Code excerpts but didn't substantiate a specific Clean Code problem. The excerpts are review context, not findings.</p>
               <p v-if="!reportEvidenceRows.length" class="cq-note">No findings or source-level evidence were emitted. This doesn't establish that the code has no issues.</p>
 
-              <article v-for="(row, evidenceIndex) in visibleEvidenceRows" :id="row.evidenceId" :key="row.evidenceId" :data-export-tags="rowIsAi(row) ? `ai ${rowCategory(row)}` : rowCategory(row)" class="cq-finding" :style="{ '--s': severityColor(row) }">
+              <article v-for="(row, evidenceIndex) in visibleEvidenceRows" :id="row.key" :key="row.key" :data-export-tags="rowIsAi(row) ? `ai ${rowCategory(row)}` : rowCategory(row)" class="cq-finding" :style="{ '--s': severityColor(row) }">
                 <span class="cq-finding-bar" aria-hidden="true"></span>
                 <div class="min-w-0">
                   <div class="cq-finding-top">

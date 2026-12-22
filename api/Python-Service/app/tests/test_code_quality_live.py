@@ -1393,3 +1393,17 @@ def test_a_target_that_reports_no_usable_commit_is_unverified_and_still_checked(
 def test_a_target_without_a_revision_check_is_recorded_as_not_declared():
     result = _run(Site({"/": (200, SECURE, b"ok")}), _plan(level=0), {"commit_sha": COMMIT})
     assert result["provenance"]["revision"]["state"] == "not_declared"
+
+
+def test_two_routes_to_one_handler_keep_separate_findings():
+    from code_quality.live_checks import ROUTE_RULE, _route_findings
+    from code_quality.service import _framework_findings
+
+    rows = [{"file": "A.php", "line": 9, "rule": ROUTE_RULE, "category": "security", "message": f"POST {path} (A::b) has no guard"}
+            for path in ("/2fa_check", "/api/auth/2fa/verify")]
+    findings = _framework_findings(rows)
+    assert len({row["evidence_id"] for row in findings}) == 2
+    decisions = [{"status": "unprotected", "method": "POST", "path": path, "file": "A.php", "line": 9}
+                 for path in ("/2fa_check", "/api/auth/2fa/verify")]
+    pairs = _route_findings({"findings": findings, "planning": {"routes": decisions}})
+    assert [evidence_id for _, evidence_id in pairs] == [row["evidence_id"] for row in findings]

@@ -211,15 +211,19 @@ def unprotected_routes(session: LiveSession, context: dict[str, Any], result: di
 
 def _route_findings(context: dict[str, Any]) -> list[tuple[dict[str, Any], str]]:
     """Unprotected route decisions paired with the static finding each one produced."""
-    by_location = {(row.get("file"), row.get("line")): row["evidence_id"]
-                   for row in context.get("findings") or [] if row.get("rule") == ROUTE_RULE and row.get("evidence_id")}
+    by_location: dict[tuple, list[dict[str, Any]]] = {}
+    for row in context.get("findings") or []:
+        if row.get("rule") == ROUTE_RULE and row.get("evidence_id"):
+            by_location.setdefault((row.get("file"), row.get("line")), []).append(row)
     pairs = []
     for decision in (context.get("planning") or {}).get("routes") or []:
         if decision.get("status") != "unprotected":
             continue
-        evidence_id = by_location.get((decision.get("file"), decision.get("line")))
-        if evidence_id:
-            pairs.append((decision, evidence_id))
+        rows = by_location.get((decision.get("file"), decision.get("line")))
+        if rows:  # several routes can share one handler; each finding's message starts with its own route
+            prefix = f"{decision.get('method')} {decision.get('path')} "
+            row = next((r for r in rows if str(r.get("message") or "").startswith(prefix)), rows[0])
+            pairs.append((decision, row["evidence_id"]))
     # Read methods first so the request limit covers the routes a safe probe can test.
     return sorted(pairs, key=lambda pair: (pair[0]["method"] not in {"GET", "HEAD", "ANY"}, pair[0]["path"]))
 
