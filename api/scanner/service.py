@@ -42,12 +42,15 @@ def _env() -> dict[str, str]:
     """Tool environment: the proxy for every scheme, no host credentials, no inherited tokens."""
     return {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(WORK), "LANG": "C.UTF-8",
             "CHROME_PATH": os.environ.get("CHROME_PATH", "/usr/bin/chromium"),
+            # Python tools ship their own CA list; a local target's certificate is only in the system store.
+            "REQUESTS_CA_BUNDLE": "/etc/ssl/certs/ca-certificates.crt",
             "HTTP_PROXY": PROXY, "HTTPS_PROXY": PROXY, "http_proxy": PROXY, "https_proxy": PROXY, "NO_PROXY": ""}
 
 
 def _run(job: dict[str, Any], command: list[str], cwd: Path, timeout: int) -> int:
-    process = subprocess.Popen(command, cwd=cwd, env=_env(), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                               start_new_session=True)
+    with (cwd / "tool.log").open("wb") as log:
+        process = subprocess.Popen(command, cwd=cwd, env=_env(), stdout=log, stderr=subprocess.PIPE,
+                                   start_new_session=True)
     job["process"] = process
     try:
         _, stderr = process.communicate(timeout=timeout)
@@ -69,24 +72,58 @@ def run_zap(job: dict[str, Any], directory: Path) -> dict[str, Any]:
                "-config", f"network.connection.httpProxy.port={port}"], directory, 900)
     report = directory / "zap-report.json"
     if not report.is_file():
-        raise RuntimeError("ZAP wrote no report.")
+        errors = [line.strip() for line in (directory / "tool.log").read_text("utf-8", "replace").splitlines()
+                  if line.strip().startswith("Job ")]
+        raise RuntimeError("ZAP wrote no report." + (f" {errors[-1]}" if errors else ""))
     return {"report": json.loads(report.read_text(encoding="utf-8"))}
 
 
+# Schemathesis names each failed check by title ("- Server error") inside one block per test case.
+_CHECK_TITLES = {"Server error": "not_a_server_error",
+                 "Undocumented HTTP status code": "status_code_conformance",
+                 "Undocumented Content-Type": "content_type_conformance",
+                 "Missing Content-Type header": "content_type_conformance",
+                 "Response violates schema": "response_schema_conformance",
+                 "Response header does not conform": "response_headers_conformance",
+                 "API accepted schema-violating request": "negative_data_rejection",
+                 "API rejected schema-compliant request": "positive_data_acceptance"}
+
+
 def junit_failures(path: Path) -> list[dict[str, Any]]:
-    """Schemathesis JUnit cases as {method, path, check, status}; one entry per failed check."""
+    """Schemathesis JUnit cases as {method, path, check, status}; one entry per failed check.
+
+    Only ``<failure>`` elements are answers from the target. ``<error>`` elements (network, TLS,
+    schema problems) say nothing about it and are never findings."""
     failures = []
     for case in ElementTree.parse(path).getroot().iter("testcase"):
-        name = case.get("name") or ""
-        method, _, route = name.partition(" ")
-        for failure in [*case.iter("failure"), *case.iter("error")]:
+        method, _, route = (case.get("name") or "").partition(" ")
+        for failure in case.iter("failure"):
             text = f"{failure.get('message') or ''}\n{failure.text or ''}"
-            checks = re.findall(r"\b([a-z_]+_(?:conformance|error|rejection|acceptance))\b", text) or ["not_a_server_error"]
-            status = re.search(r"\b([1-5]\d\d)\b", text)
-            for check in dict.fromkeys(checks):
-                failures.append({"method": method.upper(), "path": route or "/", "check": check,
-                                 "status": int(status.group(1)) if status else None})
+            # Line breaks in an XML attribute are read back as spaces, so nothing here depends on them.
+            for block in re.split(r"\d+\. Test Case ID: ", text):
+                found = re.search(r"\[([1-5]\d\d)\] [^\[\]`]*?:", block)
+                status = int(found.group(1)) if found else None
+                verdict = block[:found.start()] if found else ""   # the response body follows the status line
+                for title, check in _CHECK_TITLES.items():
+                    if f"- {title}" not in verdict:
+                        continue
+                    # A 501 for a method the route does not offer is the server saying so, not a crash.
+                    if check == "not_a_server_error" and (status < 500 or (status == 501 and "Unsupported method" in verdict)):
+                        continue
+                    entry = {"method": method.upper(), "path": route or "/", "check": check, "status": status}
+                    if entry not in failures:
+                        failures.append(entry)
     return failures[:500]
+
+
+def unreachable(path: Path) -> str | None:
+    """Why nothing was tested: every case errored and none got an answer to judge."""
+    cases = list(ElementTree.parse(path).getroot().iter("testcase"))
+    if not cases or any(case.find("error") is None or case.find("failure") is not None for case in cases):
+        return None
+    text = cases[0].find("error")
+    lines = [line.strip() for line in f"{text.text or text.get('message') or ''}".splitlines() if line.strip()]
+    return " ".join(lines[:3])[:160]
 
 
 def run_schemathesis(job: dict[str, Any], directory: Path) -> dict[str, Any]:
@@ -100,6 +137,9 @@ def run_schemathesis(job: dict[str, Any], directory: Path) -> dict[str, Any]:
     reports = sorted(directory.glob("*.xml"))
     if not reports:
         raise RuntimeError("Schemathesis wrote no report.")
+    reason = unreachable(reports[0])
+    if reason:
+        raise RuntimeError(f"Schemathesis tested nothing: {reason}")
     return {"output": {"failures": junit_failures(reports[0])}}
 
 

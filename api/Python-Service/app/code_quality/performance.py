@@ -365,6 +365,8 @@ def _validate_login(value: Any) -> dict:
              "csrf_path": validate_route(login["csrf_path"]) if login.get("csrf_path") else None,
              "csrf_cookie_name": "", "csrf_field_name": "", "csrf_header_name": "",
              "check_path": validate_route(login["check_path"]) if login.get("check_path") else None}
+    if login.get("body") == "json":   # otherwise form fields
+        clean["body"] = "json"
     if csrf_mode != "none":
         cookie = str(login.get("csrf_cookie_name") or "")
         if not _FIELD_NAME.fullmatch(cookie):
@@ -708,6 +710,8 @@ def build_script(origin: str, routes: list[str], workload: dict, auth: dict, *, 
               "hosts": {host: pinned_address} if pinned_address and not export else {}}
     options = {"scenarios": scenarios, "thresholds": k6_thresholds, "discardResponseBodies": True, "hosts": config["hosts"],
                "summaryTrendStats": ["avg", "min", "med", "max", "p(90)", "p(95)", "p(99)"]}
+    if script_auth.get("mode") == "http_login":
+        options["noCookiesReset"] = True   # each virtual user logs in once; k6 would drop the session every iteration
     cfg_json = json.dumps(config, separators=(",", ":"))
     if export:
         cfg_json = (cfg_json.replace('"__ENV_TOKEN__"', "__ENV.BENCHMARK_TOKEN")
@@ -755,7 +759,9 @@ function login() {{
   const headers = Object.assign(baseHeaders(), {{ Referer: cfg.origin + a.login_path, Accept: "text/html,application/json" }});
   if (a.csrf_mode === "field") {{ const token = cookieValue(a.csrf_cookie_name); if (token) payload[a.csrf_field_name] = token; }}
   if (a.csrf_mode === "header") {{ const token = cookieValue(a.csrf_cookie_name); if (token) headers[a.csrf_header_name] = token; }}
-  const response = http.post(cfg.origin + a.login_path, payload, {{ headers, redirects: 0, tags: {{ name: "auth-login" }} }});
+  const body = a.body === "json" ? JSON.stringify(payload) : payload;
+  if (a.body === "json") headers["Content-Type"] = "application/json";
+  const response = http.post(cfg.origin + a.login_path, body, {{ headers, redirects: 0, tags: {{ name: "auth-login" }} }});
   let ok = response.status >= 200 && response.status < 300;
   if (response.status >= 300 && response.status < 400) {{
     const location = response.headers["Location"] || response.headers["location"] || "";

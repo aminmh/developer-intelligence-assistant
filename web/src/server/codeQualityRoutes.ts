@@ -778,29 +778,6 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     }
   });
 
-  // Routes the project declares intentionally public for the route-authorization check.
-  app.get('/api/code-quality/projects/:projectId/public-routes', async (req, res) => {
-    try {
-      const user = allowed(res, req.params.projectId); if (!user) return;
-      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/public-routes`;
-      return await reply(res, await forward(path, user), 'Public routes are unavailable.');
-    } catch {
-      return res.status(502).json({ detail: 'Public routes are unavailable.' });
-    }
-  });
-
-  app.put('/api/code-quality/projects/:projectId/public-routes', async (req, res) => {
-    try {
-      const user = allowed(res, req.params.projectId); if (!user) return;
-      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/public-routes`;
-      return await reply(res, await forward(path, user, {
-        method: 'PUT', body: JSON.stringify({ patterns: req.body?.patterns }),
-      }), 'Public routes could not be saved.');
-    } catch {
-      return res.status(502).json({ detail: 'Public routes could not be saved.' });
-    }
-  });
-
   app.get('/api/code-quality/projects/:projectId/business-rules', async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId); if (!user) return;
@@ -1409,6 +1386,8 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
         const owned = await ownedTarget(req.params.projectId, targetId, user);
         if (!owned.upstream.ok) return res.status(owned.upstream.status).json(owned.data);
         live = { target_id: targetId, level: req.body.live.level };
+        // What the developer gave to authenticate with, for this run only; the API validates it.
+        if (req.body.live.auth !== undefined) live.auth = req.body.live.auth;
         if (owned.target.auth_mode === 'bearer') {
           // Without a readable saved token the run still starts: it pauses and asks the developer to authenticate.
           const credential = await callCredentialHelper(targetId, 'code-quality-benchmark-use', 'POST', {}).catch(() => null);

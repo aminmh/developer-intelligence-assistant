@@ -1021,6 +1021,7 @@ def test_without_the_scanner_profile_level_two_scans_are_unavailable_and_taint_u
     result = _l2_run(Site({"/": (200, SECURE, b"ok")}), _level2(), {"findings": [taint]})
     assert result["scanners"]["zap"]["status"] == "unavailable" and result["outcome"] == "completed"
     assert result["confirmations"]["ev_sql"] == {"state": "not_tested", "reason": "scanner_unavailable"}
+    assert [stage["status"] for stage in result["stages"] if stage["name"] == "zap"] == ["unavailable"]
     with pytest.raises(live_scanner.ScannerUnavailable):
         live_scanner.ScannerClient(token="").run(None, "zap", {}, allow=[], timeout=1)
 
@@ -1096,13 +1097,52 @@ def test_the_scanner_service_reads_schemathesis_junit_reports(tmp_path):
     service = _scanner_module("service")
     report = tmp_path / "junit.xml"
     report.write_text("""<testsuites><testsuite>
-      <testcase name="POST /orders"><failure message="Server error">Received a response with 5xx status code: 500
-        not_a_server_error</failure></testcase>
-      <testcase name="GET /orders/{order}"><failure message="Response violates schema">response_schema_conformance</failure></testcase>
-      <testcase name="GET /ok"/></testsuite></testsuites>""", encoding="utf-8")
+      <testcase name="POST /orders"><failure message="1. Test Case ID: LRTHQg
+
+- Server error
+
+- Unsupported method incorrect response
+
+    Wrong status for unsupported method TRACE (got 501, expected 405)
+
+[501] Not Implemented:
+
+    `x`
+
+2. Test Case ID: 4NgnBj
+
+- Server error
+
+- Undocumented HTTP status code
+
+    Received: 500
+
+[500] Internal Server Error:
+
+    `- Response violates schema`
+"/></testcase>
+      <testcase name="GET /orders/{order}"><failure message="1. Test Case ID: a
+
+- Response violates schema
+
+[200] OK:
+
+    `{}`
+"/></testcase>
+      <testcase name="GET /down"><error type="error">Network Error
+
+SSL verification problem</error></testcase>
+    </testsuite></testsuites>""", encoding="utf-8")
     assert service.junit_failures(report) == [
         {"method": "POST", "path": "/orders", "check": "not_a_server_error", "status": 500},
-        {"method": "GET", "path": "/orders/{order}", "check": "response_schema_conformance", "status": None}]
+        {"method": "POST", "path": "/orders", "check": "status_code_conformance", "status": 500},
+        {"method": "GET", "path": "/orders/{order}", "check": "response_schema_conformance", "status": 200}]
+    assert service.unreachable(report) is None   # some cases did get answers
+    report.write_text("""<testsuites><testsuite><testcase name="GET /a"><error type="error">Network Error
+
+SSL verification problem</error></testcase></testsuite></testsuites>""", encoding="utf-8")
+    assert service.junit_failures(report) == [] and "SSL verification" in service.unreachable(report)
+    assert service._env()["REQUESTS_CA_BUNDLE"].endswith("ca-certificates.crt")
     assert service._env()["HTTPS_PROXY"].startswith("http://") and "TOKEN" not in json.dumps(service._env())
 
 
@@ -1393,3 +1433,70 @@ def test_a_target_that_reports_no_usable_commit_is_unverified_and_still_checked(
 def test_a_target_without_a_revision_check_is_recorded_as_not_declared():
     result = _run(Site({"/": (200, SECURE, b"ok")}), _plan(level=0), {"commit_sha": COMMIT})
     assert result["provenance"]["revision"]["state"] == "not_declared"
+
+
+def test_two_routes_to_one_handler_keep_separate_findings():
+    from code_quality.live_checks import ROUTE_RULE, _route_findings
+    from code_quality.service import _framework_findings
+
+    rows = [{"file": "A.php", "line": 9, "rule": ROUTE_RULE, "category": "security", "message": f"POST {path} (A::b) has no guard"}
+            for path in ("/2fa_check", "/api/auth/2fa/verify")]
+    findings = _framework_findings(rows)
+    assert len({row["evidence_id"] for row in findings}) == 2
+    decisions = [{"status": "unprotected", "method": "POST", "path": path, "file": "A.php", "line": 9}
+                 for path in ("/2fa_check", "/api/auth/2fa/verify")]
+    pairs = _route_findings({"findings": findings, "planning": {"routes": decisions}})
+    assert [evidence_id for _, evidence_id in pairs] == [row["evidence_id"] for row in findings]
+
+
+def test_a_redirect_that_only_adds_the_trailing_slash_is_probed_at_the_route():
+    moved = (301, [("location", "http://shop.test/share/country/")], b"")
+    elsewhere = (301, [("location", "https://shop.test/login")], b"")
+    site = Site({"/": (200, SECURE, b"ok"), "/share/country": moved, "/share/country/": (200, SECURE, b"{}"),
+                 "/account": elsewhere})
+    result = _run(site, context=_route_context(("GET", "/share/country"), ("GET", "/account")))
+    states = {row["route"]: row["state"] for row in result["confirmations"].values()}
+    assert states["/share/country"] == "confirmed" and states["/account"] != "confirmed"
+    assert "/login" not in [request["path"] for request in site.sent]
+
+
+def test_a_limit_answered_as_a_server_error_is_not_reported_as_a_broken_login():
+    routes = {"routes": [{"method": "POST", "path": "/login", "status": "public", "file": "a.php", "line": 1}],
+              "exposure_probes": []}
+    site = Site({"/": (200, SECURE, b"ok"), ("POST", "/login"): (401, [], b"")})
+    calls = []
+
+    class Limited(Site):
+        def __call__(self, *args, **kwargs):
+            response = site(*args, **kwargs)
+            if response["status"] != 401:
+                return response
+            calls.append(1)
+            return ({**response, "status": 500, "body": b'{"message":"Too many login attempts."}'}
+                    if len(calls) == 6 else response)
+
+    result = _l2_run(Limited(site.routes), _level2(), {"planning": routes})
+    assert result["attempt_limits"] == [{"route": "/login", "attempts": 6, "refused": True, "slowed": False,
+                                         "reason": "refused_with_server_error"}]
+    assert "live-no-login-attempt-limit" not in _rules(result)
+
+
+def test_symfony_inline_route_rules_never_reach_a_scanner():
+    routes = [{"method": "GET", "path": "/invoices/{id<\\d{2}>}", "status": "protected"},
+              {"method": "GET", "path": "/blog/{page<\\d+>?1}", "status": "public"},
+              {"method": "GET", "path": "/list/{sort?name}", "status": "public"}]
+    context = {"planning": {"routes": routes}}
+    assert [row["path"] for row in live_scanner._known_routes(context)] == ["/invoices/{id}", "/blog/{page?}", "/list/{sort?}"]
+    requestor = live_scanner.zap_plan(_level2(origin="https://shop.example.test"), context)["jobs"][1]
+    assert not any(set("<>{}\\") & set(request["url"]) for request in requestor["requests"])
+
+
+def test_the_benchmark_keeps_the_session_cookie_across_k6_iterations():
+    from code_quality import performance
+
+    login = performance._validate_login({"login_path": "/login", "username_field": "email", "password_field": "password",
+                                         "csrf_mode": "none"})
+    workload = performance.validate_workload({})
+    cookie = performance.build_script("https://shop.test", ["/me"], workload, {"mode": "http_login", **login, "username": "u", "password": "p"})
+    assert '"noCookiesReset":true' in cookie
+    assert "noCookiesReset" not in performance.build_script("https://shop.test", ["/me"], workload, {"mode": "bearer", "token": "t"})

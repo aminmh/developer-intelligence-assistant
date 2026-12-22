@@ -519,6 +519,21 @@ def _finding(file: str, line: int, rule: str, category: str, message: str, offse
             "file": file[:300], "line": line, "message": message[:240]}
 
 
+def _framework_findings(rows: list[dict]) -> list[dict]:
+    """Framework check rows as findings. Two rows on one line (two routes to one handler) keep separate ids."""
+    seen: Counter = Counter()
+    found = []
+    for row in rows:
+        if row.get("category") not in CATEGORIES:
+            continue
+        place = (row["file"], row["line"], row["rule"])
+        found.append(_finding(row["file"], row["line"], row["rule"], row["category"], row["message"], seen[place])
+                     | {"severity": row.get("severity", "warning"), "kind": "finding", "tool": row.get("tool"),
+                        "tool_version": row.get("tool_version")})
+        seen[place] += 1
+    return found
+
+
 def _normalize_ai_clean_code_findings(raw: dict[str, Any], evidence: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Accept AI observations only when they cite retrieved Clean Code source snippets."""
     source_by_id = {
@@ -1305,12 +1320,10 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     framework_coverage: dict[str, Any] = {"checks": [], "capabilities": []}
     try:
         from code_quality.framework_evidence import run_on_archive as run_framework_checks
-        from code_quality.public_routes import PublicRouteStore
         # Readable evidence files (CI, docs, translations, templates) join the tree for the evidence-category checks.
         evidence_paths = [row["path"] for row in (evidence_inventory or {}).get("files", []) if row["readable"]]
         framework_rows, framework_coverage = run_framework_checks(
-            archive_data, list(dict.fromkeys([*files, *evidence_paths])), snapshot.get("source_archive_sha256"),
-            settings={"public_routes": PublicRouteStore().patterns(project_id)})
+            archive_data, list(dict.fromkeys([*files, *evidence_paths])), snapshot.get("source_archive_sha256"))
     except Exception as exc:  # noqa: BLE001 — a failing check is reported, never fatal
         framework_rows = []
         analyzer_failures.append({"name": "framework-checks", "reason": f"Framework checks failed ({type(exc).__name__})."})
@@ -1318,12 +1331,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
         if capability.get("gaps"):
             analyzer_failures.append({"name": f"framework:{capability['capability']}",
                                       "reason": " ".join(gap["reason"] for gap in capability["gaps"])[:240]})
-    framework_findings = [
-        _finding(row["file"], row["line"], row["rule"], row["category"], row["message"])
-        | {"severity": row.get("severity", "warning"), "kind": "finding", "tool": row.get("tool"),
-           "tool_version": row.get("tool_version")}
-        for row in framework_rows if row.get("category") in CATEGORIES
-    ]
+    framework_findings = _framework_findings(framework_rows)
     # Evidence categories are assessed only from their own findings, so the finding limit never drops them.
     findings = ([row for row in framework_findings if row["category"] in EVIDENCE_CATEGORIES] + findings
                 + [row for row in framework_findings if row["category"] not in EVIDENCE_CATEGORIES])[:MAX_FINDINGS]
@@ -1507,13 +1515,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     live_result = None
     if live_plan is not None:
         from code_quality.live_checks import apply_confirmations, planning_records
-        from code_quality.public_routes import PublicRouteStore
-
-        try:
-            public_routes = PublicRouteStore().patterns(project_id)
-        except Exception:  # noqa: BLE001 — without declared public routes the route decisions are stricter
-            public_routes = []
-        planning = planning_records(archive_data, list(files), snapshot.get("source_archive_sha256"), public_routes)
+        planning = planning_records(archive_data, list(files), snapshot.get("source_archive_sha256"))
         live_result = _run_live_part(live_plan, {"project_id": project_id, "revision_id": revision_id,
                                                  "languages": languages, "findings": findings, "coverage": coverage,
                                                  "planning": planning, "user_id": user_id,

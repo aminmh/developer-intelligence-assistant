@@ -101,8 +101,13 @@ def target_allowance(plan: dict[str, Any]) -> list[dict[str, Any]]:
 
 # --- routes ---------------------------------------------------------------------------------------------
 
+_INLINE_RULE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)(?:<.*?>)?(\?)?[^{}/<>]*\}")
+
+
 def _known_routes(context: dict[str, Any]) -> list[dict[str, Any]]:
-    return [decision for decision in (context.get("planning") or {}).get("routes") or []
+    """Routes with plain ``{name}`` placeholders: Symfony's ``{id<\\d+>}`` or ``{page?1}`` is not a URL."""
+    return [{**decision, "path": _INLINE_RULE.sub(r"{\1\2}", decision["path"])}
+            for decision in (context.get("planning") or {}).get("routes") or []
             if isinstance(decision.get("path"), str) and decision["path"].startswith("/")]
 
 

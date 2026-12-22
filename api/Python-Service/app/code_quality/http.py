@@ -864,39 +864,6 @@ async def put_project_exclusions(project_id: str, request: Request) -> dict:
         raise HTTPException(422, str(exc) or "Assessment exclusion settings are invalid.") from exc
 
 
-@router.get("/projects/{project_id}/public-routes")
-def get_project_public_routes(project_id: str, request: Request) -> dict:
-    """Routes the project declares intentionally public (code_quality/public_routes.py)."""
-    _authorize(request)
-    try:
-        validate_project_id(project_id)
-    except ValueError as exc:
-        raise HTTPException(422, "Invalid project identity.") from exc
-    from code_quality.public_routes import PublicRouteStore
-
-    return {"patterns": PublicRouteStore().patterns(project_id)}
-
-
-@router.put("/projects/{project_id}/public-routes")
-async def put_project_public_routes(project_id: str, request: Request) -> dict:
-    _authorize(request)
-    from code_quality.public_routes import PublicRouteStore
-
-    try:
-        validate_project_id(project_id)
-        raw = await request.body()
-        if len(raw) > MAX_EXCLUSION_REQUEST_BYTES:
-            raise HTTPException(413, "Public route settings exceed the size limit.")
-        payload = json.loads(raw)
-        if not isinstance(payload, dict):
-            raise ValueError("Public route settings must be an object.")
-        return {"patterns": PublicRouteStore().save(project_id, payload.get("patterns"))}
-    except HTTPException:
-        raise
-    except (ValueError, TypeError, json.JSONDecodeError) as exc:
-        raise HTTPException(422, str(exc) or "Public route settings are invalid.") from exc
-
-
 MAX_TOOL_REPORT_BYTES = 21 * 1024 * 1024    # the web server caps the report itself at 20 MB
 _COMMIT_SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 
@@ -1460,6 +1427,15 @@ def _live_plan(user_id: str, project_id: str, value, background: bool) -> dict |
         raise HTTPException(404, str(exc)) from exc
     except live.LiveError as exc:
         raise HTTPException(422, str(exc)) from exc
+    if value.get("auth") is not None:
+        from code_quality import live_auth
+
+        try:
+            answer = live_auth.parse_answer(value["auth"])
+        except live_auth.AuthError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if answer["method"] != "skip":
+            plan["auth_answer"] = answer  # tried by the authenticate stage; the plan is never persisted
     from code_quality.performance import benchmark_profile
 
     # Clause 27: the target's saved benchmark profile, run unchanged; None when it has none here yet.

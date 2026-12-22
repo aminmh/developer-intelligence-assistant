@@ -177,6 +177,9 @@ def _try_login(session: Any, answer: dict[str, Any]) -> dict[str, Any]:
     login = {**saved, "mode": "http_login", **{key: answer[key] for key in (
         "login_path", "username_field", "password_field", "username", "password")}}
     login.pop("missing", None)
+    login.pop("body", None)
+    if answer["body"] == "json":   # every later login is sent the same way
+        login["body"] = "json"
     plan["auth"] = {**saved, "login_path": answer["login_path"]}  # the one write a live session allows
     ok = False
     try:
@@ -211,11 +214,11 @@ def _try_login(session: Any, answer: dict[str, Any]) -> dict[str, Any]:
             ok = result["ok"]
             return {**result, "status": status,
                     "message": "Logged in." if result["ok"] else "Logged in, but " + result["message"]}
-        if answer["body"] == "form" and _cookies(response):
+        if any(_cookies(response).values()):   # the app keeps the session, or its token, in a cookie
             plan["auth"], plan["auth_mode"], ok = {**login, "csrf_mode": "none"}, "http_login", True
             return {"ok": True, "status": status, "message": "Logged in with a session cookie."}
         return {"ok": False, "status": status, "message": (
-            f"The login answered {status} but no token was found in '{answer['token_field']}'. "
+            f"The login answered {status} but no cookie was set and no token was found in '{answer['token_field']}'. "
             "Set the response field that holds the token.")}
     finally:
         if not ok:
@@ -226,9 +229,18 @@ def authenticate(session: Any, context: dict[str, Any], result: dict[str, Any]) 
     """Live stage: before anything authenticated, wait for the developer when authentication is missing."""
     plan = session.plan
     run_id = plan.get("assessment_run_id")
+    given = plan.pop("auth_answer", None)
     if plan["level"] == 0 or not run_id:
         return
-    reason = _needed(session)
+    if given:  # given with the run: try it first, and ask only if the app does not accept it
+        run_progress.step("Live checks", "Authenticating")
+        said = (_try_bearer if given["method"] == "bearer" else _try_login)(session, given)
+        if said["ok"]:
+            result["authentication"] = {"outcome": "authenticated", "mode": plan.get("auth_mode", "public")}
+            return
+        reason = f"The authentication you gave before the run did not work. {said['message']}"
+    else:
+        reason = _needed(session)
     if reason is None:
         return
     auth = plan.get("auth") or {}

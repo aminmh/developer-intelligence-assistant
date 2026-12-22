@@ -23,4 +23,7 @@ RUN mkdir -p /work && chown zap:zap /work
 USER zap
 ENV LIVE_SCANNER_WORK=/work CHROME_PATH=/usr/bin/chromium
 EXPOSE 8090
+# The base image checks for a running ZAP proxy, which this container never has; check the job service instead.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD curl --silent --output /dev/null --fail http://localhost:8090/versions || exit 1
 CMD ["python3", "/opt/scanner/service.py"]

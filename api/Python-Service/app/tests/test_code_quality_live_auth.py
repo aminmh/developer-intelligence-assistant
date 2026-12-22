@@ -130,3 +130,42 @@ def test_answers_are_validated():
     for bad in ({}, {"method": "bearer", "token": "a b"}, {"method": "login", "login_path": "http://x/login"}):
         with pytest.raises(live_auth.AuthError):
             live_auth.parse_answer(bad)
+
+
+def test_authentication_given_with_the_run_is_used_without_asking_and_asked_for_again_when_refused():
+    plan = _plan()
+    plan["auth_answer"] = live_auth.parse_answer({"method": "bearer", "token": TOKEN})
+    _session, result, errors, thread = _start(plan, App())
+    thread.join(5)
+    assert not errors and result["authentication"]["outcome"] == "authenticated" and "auth_answer" not in plan
+    assert plan["auth"] == {"mode": "bearer", "token": TOKEN}
+
+    plan = _plan()
+    plan["auth_answer"] = {"method": "bearer", "token": "wrong"}
+    _session, _result, _errors, thread = _start(plan, App())
+    assert "did not work" in _waiting()["reason"]
+    live_auth.broker.submit(RUN, {"method": "skip"})
+    thread.join(5)
+    assert plan["auth"]["missing"]
+
+
+def test_a_json_login_answered_with_a_cookie_logs_in_and_later_logins_send_json_too():
+    from code_quality import performance
+    from code_quality.live_browser import http_login
+
+    def app(origin, pinned, method, path, headers, body=None):
+        sent.append((method, headers.get("Content-Type"), body))
+        return {"status": 200, "headers": [("set-cookie", "jwt=abc; Path=/; HttpOnly")], "body": b'{"message":"ok"}',
+                "truncated": False, "error": None, "elapsed_ms": 1.0}
+
+    sent = []
+    plan = _plan()
+    plan["auth_answer"] = live_auth.parse_answer({"method": "login", "login_path": "/login", "username_field": "email",
+                                                  "password_field": "password", "username": "a@b.test", "password": "secret-pw"})
+    session, result, errors, thread = _start(plan, app)
+    thread.join(5)
+    assert not errors and result["authentication"] == {"outcome": "authenticated", "mode": "http_login"}
+    assert http_login(session) == {"jwt": "abc"}
+    assert sent[-1][1] == "application/json" and json.loads(sent[-1][2])["email"] == "a@b.test"
+    script = performance.build_script("https://shop.test", ["/me"], performance.validate_workload({}), plan["auth"])
+    assert '"body":"json"' in script and "JSON.stringify(payload)" in script
