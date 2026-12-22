@@ -99,6 +99,8 @@ def attempt_limits(session: LiveSession, context: dict[str, Any], result: dict[s
             status = response.get("status")
             statuses.append(status)
             times.append(float(response.get("elapsed_ms") or 0))
+            if status is not None and status >= 500:   # a broken login handler proves nothing about limits
+                break
             if status in (423, 429) or any(key == "retry-after" for key, _ in response.get("headers") or []):
                 refused = True
                 break
@@ -108,6 +110,8 @@ def attempt_limits(session: LiveSession, context: dict[str, Any], result: dict[s
         entry = {"route": route, "attempts": len(statuses), "refused": refused, "slowed": slowed}
         if csrf:
             entry["reason"] = "csrf_required"
+        elif statuses and statuses[-1] is not None and statuses[-1] >= 500:
+            entry["reason"] = "login_error"
         elif None in statuses:
             entry["reason"] = "target_unreachable"
         elif not refused and not slowed:

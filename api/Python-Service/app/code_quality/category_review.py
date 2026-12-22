@@ -462,11 +462,32 @@ def run_reviews(categories: list[str], leads: dict[str, list[dict[str, Any]]], c
         for question in ((CHECKLISTS.get(category) or (None,)) if config.per_question else (None,))]
     unit_config = (replace(config, max_tool_calls=config.question_tool_calls, max_tokens=config.question_tokens,
                            max_seconds=config.question_seconds) if config.per_question else config)
-    with ThreadPoolExecutor(max_workers=max(1, config.parallel)) as executor:
-        futures = [executor.submit(review_category, category, leads.get(category, []), coverage.get(category, {}),
-                                   context, model, unit_config, pool, registry, read_lines, question,
+    from code_quality import run_progress
+
+    tracker = run_progress.current()   # taken here: the review threads do not inherit it
+    finished = dict.fromkeys(categories, 0)
+    lock = threading.Lock()
+
+    def review(category: str, question: str | None) -> dict[str, Any]:
+        agent = f"{category.replace('_', ' ').capitalize()} reviewer"
+        total = sum(1 for name, _ in units if name == category)
+        with lock:
+            percent = 100 * finished[category] / total if total > 1 else None
+            tracker.step(agent, "Reviewing the code", percent)
+        try:
+            return review_category(category, leads.get(category, []), coverage.get(category, {}), context, model,
+                                   unit_config, pool, registry, read_lines, question,
                                    [item for item in (false_positive_notes or []) if item["category"] == category])
-                   for category, question in units]
+        finally:
+            with lock:
+                finished[category] += 1
+                if finished[category] == total:
+                    tracker.done(agent)
+                elif total > 1:
+                    tracker.step(agent, "Reviewing the code", 100 * finished[category] / total)
+
+    with ThreadPoolExecutor(max_workers=max(1, config.parallel)) as executor:
+        futures = [executor.submit(review, category, question) for category, question in units]
         done = [future.result() for future in futures]
     results = {}
     for category in categories:

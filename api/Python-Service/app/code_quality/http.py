@@ -1499,12 +1499,14 @@ def _run_assessment_in_background(run_id: str, project_id: str, revision_id: str
                                   live_plan: dict | None = None) -> None:
     """Run one assessment on its own thread; the run row, not this request, carries the outcome."""
     from runs.model import CANCELLED, FAILED, SUCCEEDED
+    from code_quality import run_progress
     from runs.store import default_store
 
     store = default_store()
     try:
-        report = _assess_locked(*assessment_args, live_plan=live_plan,
-                                cancel_requested=lambda: store.is_cancel_requested(run_id))
+        with run_progress.tracking(run_id):
+            report = _assess_locked(*assessment_args, live_plan=live_plan,
+                                    cancel_requested=lambda: store.is_cancel_requested(run_id))
         store.finish(run_id, SUCCEEDED, result_ref=str(report.get("report_id") or "") or None)
     except AssessmentCancelled as exc:
         store.finish(run_id, CANCELLED, error=str(exc), error_code="cancelled")
@@ -1548,6 +1550,7 @@ def _start_background_assessment(project_id: str, revision_id: str, user_id: str
     result = {"run_id": run_id, "status": run["status"]}
     if live_plan is not None:
         result["live_run_id"] = live_plan["run_id"]
+        live_plan["assessment_run_id"] = run_id
     threading.Thread(target=_run_assessment_in_background, args=(run_id, project_id, revision_id, *assessment_args),
                      kwargs={"live_plan": live_plan}, name=f"assessment-{run_id}", daemon=True).start()
     return result
@@ -1581,6 +1584,44 @@ async def cancel_assessment_run(project_id: str, revision_id: str, run_id: str, 
         return {"run_id": run_id, "cancel_requested": False, "status": run.get("status")}
     await run_in_threadpool(store.request_cancel, run_id)
     return {"run_id": run_id, "cancel_requested": True, "status": run.get("status")}
+
+
+@router.post("/projects/{project_id}/revisions/{revision_id}/assessment-run/{run_id}/authenticate")
+async def authenticate_assessment_run(project_id: str, revision_id: str, run_id: str, request: Request) -> dict:
+    """Answer a live part waiting for authentication: try a token or a login against the target, or skip."""
+    from code_quality.live_auth import AuthError, AuthNotWaiting, broker, parse_answer
+    from runs.model import ASSESSMENT
+    from runs.store import RunNotFound, default_store
+
+    user_id = _authorize(request)
+    try:
+        validate_project_id(project_id)
+        validate_revision_id(revision_id)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, "Invalid project revision identity.") from exc
+    if not re.fullmatch(r"asr_[0-9a-f]{32}", run_id or ""):
+        raise HTTPException(422, "Invalid assessment run identity.")
+    try:
+        run = await run_in_threadpool(default_store().get, run_id)
+    except RunNotFound as exc:
+        raise HTTPException(404, "The assessment run was not found.") from exc
+    if (run.get("analysis_type") != ASSESSMENT or run.get("project_id") != project_id
+            or run.get("revision_id") != revision_id):
+        raise HTTPException(404, "The assessment run was not found.")
+    if run.get("owner_sub") != user_id:
+        raise HTTPException(403, "Only the user who started this assessment can authenticate it.")
+    raw = await request.body()
+    if len(raw) > 20_000:
+        raise HTTPException(413, "The authentication request is too large.")
+    try:
+        answer = parse_answer(json.loads(raw or b"{}"))
+        return await run_in_threadpool(broker.submit, run_id, answer)
+    except AuthError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except AuthNotWaiting as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, "The authentication request is invalid.") from exc
 
 
 @router.get("/projects/{project_id}/false-positives")
@@ -1641,7 +1682,7 @@ async def latest_assessment_run(project_id: str, revision_id: str, request: Requ
     from runs.model import ASSESSMENT
     from runs.store import default_store
 
-    _authorize(request)
+    user_id = _authorize(request)
     try:
         validate_project_id(project_id)
         validate_revision_id(revision_id)
@@ -1653,7 +1694,15 @@ async def latest_assessment_run(project_id: str, revision_id: str, request: Requ
         return {"run": None}
     keys = ("id", "status", "stage", "percent", "detail", "error", "error_code", "result_ref", "created_at",
             "started_at", "finished_at")
-    return {"run": {key: run.get(key) for key in keys}}
+    from code_quality import run_progress
+
+    view = {key: run.get(key) for key in keys}
+    view["steps"] = run_progress.steps(run["id"])
+    if run.get("owner_sub") == user_id:
+        from code_quality.live_auth import broker
+
+        view["auth_request"] = broker.pending(run["id"])
+    return {"run": view}
 
 
 @router.post("/projects/{project_id}/revisions/{revision_id}/assess")

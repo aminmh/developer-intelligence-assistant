@@ -289,6 +289,8 @@ Assess a selected project revision with source analysis, semantic evidence, and 
 tests. Results show coverage and limitations; an optional remote SonarQube run adds evidence.
 See the [Code Quality guide](docs/code-quality-overview.md) for setup, results, and data handling.
 
+- **Live checks:** optionally test a running target you own. When they need authentication the run pauses and asks for a Bearer token or your app's login, tries it, and continues; nothing you enter is saved.
+- **Progress:** while an assessment runs, each step is listed under the progress bar as agent, task and, where there is a count, percentage.
 - **False positives:** mark a finding with a reason, for this project or all projects. It is left out of the score from the next assessment, listed under the report for transparency, and given to the AI as context for later assessments. **Unmark** reverses it.
 - **Suggest fix:** ask the AI for a proposed fix for one finding. Nothing is applied for you.
 - **Make plan:** the AI orders the whole report's findings into an improvement plan, leaving out false positives. A plan made before a later mark says so and can be remade.

@@ -64,6 +64,10 @@ Normative for the optional live part of a Code Quality assessment: choosing a de
 17. WHEN level 1 or 2 runs, the live part MUST request a fixed list of common leaked paths (for example `/.env`, `/.git/HEAD`, backup and archive names, directory listings) and report each whose response matches its signature as a Security error.
 18. WHEN level 1 or 2 runs, the live part MUST send one GET per sampled route with a foreign `Origin` and report a Security finding when the response allows that origin with credentials, or reflects it.
 19. WHEN a probe needs authentication, the live part MUST use the target's auth mode under the benchmark credential rules (clauses 37–42, 47 and 48 of the assessment spec).
+19a. WHEN level 1 or 2 reaches its first authenticated step without usable authentication, the live part MUST pause and ask the starting user (decision @.archcore/code-quality/live-checks-pause-for-developer-authentication.adr.md).
+19b. WHEN the target uses HTTP login, the live part MUST NOT send a login before the starting user submits one.
+19c. WHEN the starting user submits a Bearer token or a login, the live part MUST try it against the target and return the outcome.
+19d. IF the user declines or ten minutes pass, THEN the live part MUST continue without authentication and apply failure clause 4.
 
 ### Level 2: active testing (disposable targets only)
 

@@ -17,6 +17,7 @@ import SourcePreview from './code-quality/SourcePreview.vue';
 import DirectoryExclusionTree from './code-quality/DirectoryExclusionTree.vue';
 import PublicRouteSettings from './code-quality/PublicRouteSettings.vue';
 import LiveCheckChoice, { type LiveChoice } from './code-quality/LiveCheckChoice.vue';
+import LiveAuthModal, { type LiveAuthRequest } from './code-quality/LiveAuthModal.vue';
 import LiveChecksReport from './code-quality/LiveChecksReport.vue';
 import BusinessRuleReviews from './code-quality/BusinessRuleReviews.vue';
 import ExternalAnalyzerSetup from './code-quality/ExternalAnalyzerSetup.vue';
@@ -760,7 +761,8 @@ const runAssessment = async () => {
   finally { if (!handedOver) assessing.value = false; }
 };
 
-type AssessmentRun = { id: string; status: string; error?: string | null; result_ref?: string | null; finished_at?: string | null };
+type AssessmentRun = { id: string; status: string; error?: string | null; result_ref?: string | null; finished_at?: string | null; auth_request?: LiveAuthRequest | null; steps?: AssessmentStep[] };
+type AssessmentStep = { agent: string; task: string; percent: number | null; state: 'running' | 'done' };
 let assessmentFollow = 0;
 const assessmentRunPath = (projectId: string, revisionId: string) =>
   `/api/code-quality/projects/${encodeURIComponent(projectId)}/revisions/${encodeURIComponent(revisionId)}/assessment-run`;
@@ -778,6 +780,8 @@ const followAssessment = async (projectId: string, revisionId: string) => {
       if (token !== assessmentFollow) return;
       if (run === null) return;
       runningAssessment.value = run && (run.status === 'queued' || run.status === 'running') ? { projectId, revisionId, id: run.id } : null;
+      assessmentSteps.value = run?.steps || [];
+      liveAuth.value = run?.status === 'running' && run.auth_request ? { projectId, revisionId, runId: run.id, request: run.auth_request } : null;
       if (run && run.status === 'succeeded') {
         const reportId = run.result_ref || '';
         const report = reportId ? await loadFullReport(reportId) : null;
@@ -801,7 +805,7 @@ const followAssessment = async (projectId: string, revisionId: string) => {
   } catch (cause: any) {
     if (token === assessmentFollow) { recoveryAction.value = 'assessment'; error.value = cause?.message || 'Assessment failed. Retry the request.'; }
   } finally {
-    if (token === assessmentFollow) { assessing.value = false; runningAssessment.value = null; }
+    if (token === assessmentFollow) { assessing.value = false; runningAssessment.value = null; liveAuth.value = null; assessmentSteps.value = []; }
   }
 };
 // Only the user who started a run may cancel it; the API stops its live checks and saves no report.
@@ -818,7 +822,13 @@ const cancelAssessment = async () => {
   } catch (cause: any) { error.value = cause?.message || 'The assessment could not be cancelled.'; }
   finally { cancellingAssessment.value = false; }
 };
+// What each agent of the running assessment is doing, in the order the tasks started.
+const assessmentSteps = ref<AssessmentStep[]>([]);
+const stepLine = (step: AssessmentStep) => [step.agent, step.task,
+  step.percent !== null ? `${step.percent}%` : step.state === 'done' ? 'done' : ''].filter(Boolean).join(': ');
 const liveChoice = ref<LiveChoice | null>(null);
+// Set while a run's live checks wait for the developer to authenticate.
+const liveAuth = ref<{ projectId: string; revisionId: string; runId: string; request: LiveAuthRequest } | null>(null);
 const rowConfirmation = (row: ReportEvidenceRow): Confirmation | null =>
   row.finding?.confirmation || currentReport.value?.live?.confirmations?.[row.evidenceId] || null;
 const openLiveFinding = (evidenceId: string) => {
@@ -1224,6 +1234,9 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
           <div v-if="assessing" class="cq-running" role="status" aria-live="polite">
             <div class="cq-running-top"><LoaderCircle class="cq-spin" aria-hidden="true" />Assessing {{ selectedProject ? revisionLabel(selectedProject) : '' }}<span class="cq-tag">in progress</span></div>
             <div role="progressbar" aria-label="Project assessment progress" aria-valuetext="Assessment is running" class="cq-track" data-indeterminate="true"></div>
+            <ul v-if="assessmentSteps.length" class="cq-steps" aria-label="Assessment steps" aria-live="polite">
+              <li v-for="(step, index) in assessmentSteps" :key="index" :data-state="step.state">{{ stepLine(step) }}</li>
+            </ul>
             <p>Running source checks and evidence-based scoring. The report appears here when it's done; you can keep using the app.</p>
             <button v-if="runningAssessment" type="button" class="cq-btn cq-btn-sm" :disabled="cancellingAssessment" @click="cancelAssessment"><CircleStop aria-hidden="true" />{{ cancellingAssessment ? 'Cancelling…' : 'Cancel assessment' }}</button>
           </div>
@@ -1652,7 +1665,15 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
         <ExternalAnalyzerSetup :project-id="selectedProject?.project_id || ''" />
       </div>
     </div>
+    <LiveAuthModal v-if="liveAuth" :key="liveAuth.runId" :request="liveAuth.request"
+      :url="`${assessmentRunPath(liveAuth.projectId, liveAuth.revisionId)}/${encodeURIComponent(liveAuth.runId)}/authenticate`"
+      @done="liveAuth = null" />
   </section>
   <ConfirmModal :show="!!deleteTarget" title="Delete assessment report?" :message="deleteTarget ? `This permanently removes the report from ${formatDate(deleteTarget.created_at)} and comparison history. This cannot be undone.` : ''" confirm-label="Delete report" :busy="!!deletingReportId" :error="deleteReportError" @confirm="removeReport" @cancel="deleteTarget = null; deleteReportError = ''" />
   <ConfirmModal :show="!!revisionDeleteTarget" title="Remove project revision?" :message="revisionDeleteTarget ? `Permanently remove ${revisionDeleteTarget.project_id} (${revisionDeleteTarget.revision_id}), its uploaded source, graph, vectors, assessment reports and configured runtime telemetry. Other revisions and shared project settings remain. This cannot be undone.` : ''" confirm-label="Remove revision" :busy="deletingRevision" :error="revisionDeleteError" @confirm="removeRevision" @cancel="revisionDeleteTarget = null; revisionDeleteError = ''" />
 </template>
+
+<style scoped>
+.cq-steps { list-style: none; margin: 0.5rem 0 0; padding: 0; max-height: 12rem; overflow: auto; display: grid; gap: 0.15rem; font-family: var(--font-mono); font-size: 0.75rem; line-height: 1.55; color: var(--shell-text); }
+.cq-steps li[data-state="done"] { color: var(--shell-text-3); }
+</style>

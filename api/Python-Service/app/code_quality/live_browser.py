@@ -83,6 +83,8 @@ def _cookie_header(jar: dict[str, str]) -> str:
 def http_login(session: LiveSession) -> dict[str, str] | None:
     """Log in once like the benchmark does; the session cookies, or None when the login failed."""
     auth = session.plan.get("auth") or {}
+    if auth.get("missing"):
+        return None
     jar: dict[str, str] = {}
     fields = {auth["username_field"]: auth["username"], auth["password_field"]: auth["password"]}
     headers = {"Content-Type": "application/x-www-form-urlencoded"}

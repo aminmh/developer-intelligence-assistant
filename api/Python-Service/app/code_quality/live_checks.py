@@ -425,9 +425,9 @@ def passive(session: LiveSession, context: dict[str, Any], result: dict[str, Any
 def stages(level: int) -> list[Callable[[LiveSession, dict[str, Any], dict[str, Any]], None]]:
     """Safe probes, the benchmark and its spans, then level 2 (reset, writes, attempt limits, scanners);
     passive checks last, so they read every probe response. Level 2 stages return at once below level 2."""
-    from code_quality import live_active, live_browser, live_performance, live_scanner
+    from code_quality import live_active, live_auth, live_browser, live_performance, live_scanner
 
-    return [unprotected_routes, exposure_probes, leaked_paths, cors, *live_performance.stages(),
+    return [unprotected_routes, exposure_probes, leaked_paths, cors, live_auth.authenticate, *live_performance.stages(),
             *live_browser.stages(), *live_active.stages(), *live_scanner.stages(), passive]
 
 
