@@ -15,7 +15,6 @@ import ReleaseGate from './release/ReleaseGate.vue';
 import RuleManager from './code-quality/RuleManager.vue';
 import SourcePreview from './code-quality/SourcePreview.vue';
 import DirectoryExclusionTree from './code-quality/DirectoryExclusionTree.vue';
-import PublicRouteSettings from './code-quality/PublicRouteSettings.vue';
 import LiveCheckChoice, { type LiveChoice } from './code-quality/LiveCheckChoice.vue';
 import LiveAuthModal, { type LiveAuthRequest } from './code-quality/LiveAuthModal.vue';
 import LiveChecksReport from './code-quality/LiveChecksReport.vue';
@@ -1230,7 +1229,6 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
                   </button>
                 </div>
               </div>
-              <PublicRouteSettings :project-id="selectedProject?.project_id" :disabled="assessing" />
               <LiveCheckChoice v-model="liveChoice" :project-id="selectedProject?.project_id" :disabled="assessing" />
             </div>
           </details>

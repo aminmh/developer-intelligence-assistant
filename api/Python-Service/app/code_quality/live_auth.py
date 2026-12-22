@@ -226,9 +226,18 @@ def authenticate(session: Any, context: dict[str, Any], result: dict[str, Any]) 
     """Live stage: before anything authenticated, wait for the developer when authentication is missing."""
     plan = session.plan
     run_id = plan.get("assessment_run_id")
+    given = plan.pop("auth_answer", None)
     if plan["level"] == 0 or not run_id:
         return
-    reason = _needed(session)
+    if given:  # given with the run: try it first, and ask only if the app does not accept it
+        run_progress.step("Live checks", "Authenticating")
+        said = (_try_bearer if given["method"] == "bearer" else _try_login)(session, given)
+        if said["ok"]:
+            result["authentication"] = {"outcome": "authenticated", "mode": plan.get("auth_mode", "public")}
+            return
+        reason = f"The authentication you gave before the run did not work. {said['message']}"
+    else:
+        reason = _needed(session)
     if reason is None:
         return
     auth = plan.get("auth") or {}

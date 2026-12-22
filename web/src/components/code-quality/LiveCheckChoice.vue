@@ -5,10 +5,12 @@
 import { computed, ref, watch } from 'vue';
 import { LoaderCircle } from 'lucide-vue-next';
 import { makeRequest } from '../../ui/makeRequest';
+import LiveAuthFields from './LiveAuthFields.vue';
+import { authFilled, authPayload, newAuthDraft } from './liveAuth';
 import { ownershipRecorded, perfRequest, projectPath, type Target } from './performance/performance';
 
 export type LiveLevel = 0 | 1 | 2;
-export type LiveChoice = { target_id: string; level: LiveLevel };
+export type LiveChoice = { target_id: string; level: LiveLevel; auth?: Record<string, string> };
 
 const props = defineProps<{ projectId?: string | null; disabled?: boolean }>();
 const choice = defineModel<LiveChoice | null>({ default: null });
@@ -19,6 +21,7 @@ const error = ref('');
 const canOperate = ref(false);
 const targetId = ref('');
 const level = ref<LiveLevel>(1);
+const auth = ref(newAuthDraft('bearer'));
 let request = 0;
 
 const LEVELS: { value: LiveLevel; label: string; detail: string }[] = [
@@ -36,8 +39,16 @@ const problem = computed(() => {
   return '';
 });
 
-watch([targetId, level, problem], () => {
-  choice.value = selected.value && !problem.value ? { target_id: selected.value.target_id, level: level.value } : null;
+watch([targetId, level, problem, auth], () => {
+  choice.value = selected.value && !problem.value ? {
+    target_id: selected.value.target_id, level: level.value,
+    ...(level.value === 2 && authFilled(auth.value) ? { auth: authPayload(auth.value) } : {}),
+  } : null;
+}, { deep: true });
+// A secret typed for one target is never sent to another: each target starts with an empty form.
+watch(targetId, () => {
+  const target = selected.value;
+  auth.value = newAuthDraft(target?.auth_mode === 'http_login' ? 'login' : 'bearer', target?.login || {});
 });
 watch(selected, (target) => { if (target && !target.disposable && level.value === 2) level.value = 1; });
 
@@ -86,8 +97,13 @@ watch(() => props.projectId, (projectId) => load(projectId), { immediate: true }
           <span><b>{{ item.value }} · {{ item.label }}</b><span class="cq-hint">{{ item.detail }}</span></span>
         </label>
       </fieldset>
+      <fieldset v-if="selected && level === 2" class="cq-live-auth" :disabled="disabled">
+        <legend class="cq-hint">Authentication</legend>
+        <p class="cq-hint">The run tries this before its authenticated checks. It is used for this run only and never saved. Leave it empty to use the saved Bearer token.</p>
+        <LiveAuthFields v-model="auth" :disabled="disabled" />
+      </fieldset>
       <p v-if="selected && !selected.revision_check" class="cq-hint" data-tone="warn" role="status">This target does not report the commit it runs, so live evidence will not be checked against the assessed revision. Set how it reports it in Performance → target settings.</p>
-      <p v-if="selected && level > 0" class="cq-hint">If your app needs authentication, the run pauses and asks you for a Bearer token or a login. A saved Bearer token your app accepts is used without asking.</p>
+      <p v-if="selected && level > 0" class="cq-hint">If authentication is needed and nothing here works, the run pauses and asks you for a Bearer token or a login.</p>
     </template>
     <p v-if="problem" class="cq-hint" data-tone="warn" role="status">{{ problem }}</p>
     <p v-if="error" class="cq-hint" data-tone="bad" role="alert">{{ error }}</p>
@@ -95,6 +111,7 @@ watch(() => props.projectId, (projectId) => load(projectId), { immediate: true }
 </template>
 
 <style scoped>
+.cq-live-auth { display: grid; gap: 0.5rem; margin-top: 0.6rem; border: 0; padding: 0; min-width: 0; }
 .cq-live-levels { display: grid; gap: 0.4rem; margin-top: 0.6rem; border: 0; padding: 0; }
 .cq-live-level { display: flex; align-items: flex-start; gap: 0.5rem; }
 .cq-live-level input { margin-top: 0.25rem; }

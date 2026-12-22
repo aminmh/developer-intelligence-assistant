@@ -68,7 +68,7 @@ LEAKED_PATHS: tuple[tuple[str, str, Callable[[bytes, str], bool]], ...] = (
 # --- planning -------------------------------------------------------------------------------------------
 
 def planning_records(archive_data: bytes, files: list[str], archive_sha256: str | None,
-                     public_routes: list[str] | None = None, registry: Any = None) -> dict[str, Any]:
+                     registry: Any = None) -> dict[str, Any]:
     """Route decisions and exposure probes from the revision's framework plugins (never raises)."""
     from agent.core.capability import Capability
     from agent.core.records import ExposureProbeRecord
@@ -79,7 +79,7 @@ def planning_records(archive_data: bytes, files: list[str], archive_sha256: str 
     try:
         with archive_context(archive_data, files, archive_sha256) as context:
             collections = collect_capabilities(context, wanted, registry)
-            routes = route_authorization.evaluate(collections, public_routes)
+            routes = route_authorization.evaluate(collections)
             probes = [record for record in collections[Capability.EXPOSURE_PROBES].records
                       if isinstance(record, ExposureProbeRecord)]
     except Exception as exc:  # noqa: BLE001 — probes that cannot be planned are reported as not tested

@@ -1320,12 +1320,10 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     framework_coverage: dict[str, Any] = {"checks": [], "capabilities": []}
     try:
         from code_quality.framework_evidence import run_on_archive as run_framework_checks
-        from code_quality.public_routes import PublicRouteStore
         # Readable evidence files (CI, docs, translations, templates) join the tree for the evidence-category checks.
         evidence_paths = [row["path"] for row in (evidence_inventory or {}).get("files", []) if row["readable"]]
         framework_rows, framework_coverage = run_framework_checks(
-            archive_data, list(dict.fromkeys([*files, *evidence_paths])), snapshot.get("source_archive_sha256"),
-            settings={"public_routes": PublicRouteStore().patterns(project_id)})
+            archive_data, list(dict.fromkeys([*files, *evidence_paths])), snapshot.get("source_archive_sha256"))
     except Exception as exc:  # noqa: BLE001 — a failing check is reported, never fatal
         framework_rows = []
         analyzer_failures.append({"name": "framework-checks", "reason": f"Framework checks failed ({type(exc).__name__})."})
@@ -1517,13 +1515,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     live_result = None
     if live_plan is not None:
         from code_quality.live_checks import apply_confirmations, planning_records
-        from code_quality.public_routes import PublicRouteStore
-
-        try:
-            public_routes = PublicRouteStore().patterns(project_id)
-        except Exception:  # noqa: BLE001 — without declared public routes the route decisions are stricter
-            public_routes = []
-        planning = planning_records(archive_data, list(files), snapshot.get("source_archive_sha256"), public_routes)
+        planning = planning_records(archive_data, list(files), snapshot.get("source_archive_sha256"))
         live_result = _run_live_part(live_plan, {"project_id": project_id, "revision_id": revision_id,
                                                  "languages": languages, "findings": findings, "coverage": coverage,
                                                  "planning": planning, "user_id": user_id,
