@@ -710,6 +710,8 @@ def build_script(origin: str, routes: list[str], workload: dict, auth: dict, *, 
               "hosts": {host: pinned_address} if pinned_address and not export else {}}
     options = {"scenarios": scenarios, "thresholds": k6_thresholds, "discardResponseBodies": True, "hosts": config["hosts"],
                "summaryTrendStats": ["avg", "min", "med", "max", "p(90)", "p(95)", "p(99)"]}
+    if script_auth.get("mode") == "http_login":
+        options["noCookiesReset"] = True   # each virtual user logs in once; k6 would drop the session every iteration
     cfg_json = json.dumps(config, separators=(",", ":"))
     if export:
         cfg_json = (cfg_json.replace('"__ENV_TOKEN__"', "__ENV.BENCHMARK_TOKEN")
