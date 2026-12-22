@@ -9,6 +9,7 @@ list (31g). Lighthouse SEO audits are never scored (31j).
 """
 from __future__ import annotations
 
+import json
 import re
 import statistics
 from typing import Any
@@ -87,7 +88,8 @@ def http_login(session: LiveSession) -> dict[str, str] | None:
         return None
     jar: dict[str, str] = {}
     fields = {auth["username_field"]: auth["username"], auth["password_field"]: auth["password"]}
-    headers = {"Content-Type": "application/x-www-form-urlencoded"}
+    as_json = auth.get("body") == "json"
+    headers = {"Content-Type": "application/json" if as_json else "application/x-www-form-urlencoded"}
     if auth.get("csrf_mode") in {"field", "header"}:
         bootstrap = session.request("GET", auth.get("csrf_path") or auth["login_path"], probe="login-csrf")
         jar.update(_cookies(bootstrap))
@@ -101,7 +103,7 @@ def http_login(session: LiveSession) -> dict[str, str] | None:
     if jar:
         headers["Cookie"] = _cookie_header(jar)
     response = session.request("POST", auth["login_path"], probe="login", headers=headers,
-                               body=urlencode(fields).encode(), login=True)
+                               body=(json.dumps(fields) if as_json else urlencode(fields)).encode(), login=True)
     status = response.get("status")
     if status is None or status >= 400 or (300 <= status < 400 and _redirects_to_login(response)
                                            and urlsplit(_header(response, "location") or "").path == auth["login_path"]):

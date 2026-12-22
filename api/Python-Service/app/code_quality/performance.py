@@ -365,6 +365,8 @@ def _validate_login(value: Any) -> dict:
              "csrf_path": validate_route(login["csrf_path"]) if login.get("csrf_path") else None,
              "csrf_cookie_name": "", "csrf_field_name": "", "csrf_header_name": "",
              "check_path": validate_route(login["check_path"]) if login.get("check_path") else None}
+    if login.get("body") == "json":   # otherwise form fields
+        clean["body"] = "json"
     if csrf_mode != "none":
         cookie = str(login.get("csrf_cookie_name") or "")
         if not _FIELD_NAME.fullmatch(cookie):
@@ -755,7 +757,9 @@ function login() {{
   const headers = Object.assign(baseHeaders(), {{ Referer: cfg.origin + a.login_path, Accept: "text/html,application/json" }});
   if (a.csrf_mode === "field") {{ const token = cookieValue(a.csrf_cookie_name); if (token) payload[a.csrf_field_name] = token; }}
   if (a.csrf_mode === "header") {{ const token = cookieValue(a.csrf_cookie_name); if (token) headers[a.csrf_header_name] = token; }}
-  const response = http.post(cfg.origin + a.login_path, payload, {{ headers, redirects: 0, tags: {{ name: "auth-login" }} }});
+  const body = a.body === "json" ? JSON.stringify(payload) : payload;
+  if (a.body === "json") headers["Content-Type"] = "application/json";
+  const response = http.post(cfg.origin + a.login_path, body, {{ headers, redirects: 0, tags: {{ name: "auth-login" }} }});
   let ok = response.status >= 200 && response.status < 300;
   if (response.status >= 300 && response.status < 400) {{
     const location = response.headers["Location"] || response.headers["location"] || "";

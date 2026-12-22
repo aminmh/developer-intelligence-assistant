@@ -27,6 +27,7 @@ const draft = defineModel<LiveAuthDraft>({ required: true });
         <label class="cq-hint">Password<input v-model="draft.password" class="cq-input" type="password" autocomplete="current-password" :required="required" :disabled="disabled" /></label>
       </div>
       <label class="cq-hint">Response field holding the token<input v-model="draft.token_field" class="cq-input" :disabled="disabled" placeholder="token or data.access_token" /></label>
+      <p class="cq-hint">If your app sets its token or session in a cookie instead, nothing to change here: the cookie is kept and used.</p>
     </template>
   </div>
 </template>
