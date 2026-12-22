@@ -64,6 +64,7 @@ _FIELD_NAME = re.compile(r"^[A-Za-z0-9_.\[\]-]{1,128}$")
 _HEADER_NAME = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 _JSON_FIELD = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _BROWSER_HOST = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::\d{1,5})?$")
+_HOST_OVERRIDE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$")
 MAX_BROWSER_HOSTS = 20
 MAX_BROWSER_PAGES = 10
 logger = logging.getLogger(__name__)
@@ -133,6 +134,44 @@ def is_local_origin(origin: str) -> bool:
     return urlsplit(origin).hostname == LOCAL_DOCKER_HOST
 
 
+def validate_host_override(value: Any, origin: str) -> str | None:
+    """The host name a local Docker app routes on (Traefik, nginx, tenant-by-host apps), sent as Host and SNI.
+
+    Only a local Docker target takes one: its origin stays host.docker.internal, which is where the connection goes.
+    """
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    if not isinstance(value, str) or not _HOST_OVERRIDE.fullmatch(value.strip().lower()):
+        raise PerformanceError("The host override must be a host name such as app.example.localhost, without scheme, port or path.")
+    if not is_local_origin(origin):
+        raise PerformanceError("A host override only applies to a local Docker target (host.docker.internal).")
+    return value.strip().lower()
+
+
+def _local_docker_address() -> str:
+    try:
+        return socket.gethostbyname(LOCAL_DOCKER_HOST)
+    except OSError as exc:
+        raise PerformanceError(f"{LOCAL_DOCKER_HOST} could not be resolved from the API service. "
+                               "Check that the API container can reach the Docker host.") from exc
+
+
+def request_target(origin: str, host_override: str | None = None) -> tuple[str, str | None]:
+    """The origin requests are addressed to and the address they connect to.
+
+    Without an override that is the validated origin and its pinned DNS answer. With one, requests carry the override
+    as host name (Host header, SNI, tenant routing) while the connection goes to host.docker.internal.
+    """
+    if not host_override:
+        return origin, _validate_resolved_target(origin)
+    if not is_local_origin(origin):
+        raise PerformanceError("A host override only applies to a local Docker target (host.docker.internal).")
+    parts = urlsplit(origin)
+    # A default port stays out of the URL: k6 would put it in the Host header, which a browser never does.
+    port = parts.port if parts.port and parts.port != (443 if parts.scheme == "https" else 80) else None
+    return f"{parts.scheme}://{host_override}{':' + str(port) if port else ''}", _local_docker_address()
+
+
 def _validate_resolved_target(origin: str) -> str | None:
     host = urlsplit(origin).hostname or ""
     if host == LOCAL_DOCKER_HOST:
@@ -184,7 +223,9 @@ def fill_route(template: str, values: dict[str, Any]) -> str:
     filled = _ROUTE_PARAM.sub(substitute, template)
     filled = re.sub(r"/{2,}", "/", filled)
     if len(filled) > 1:
-        filled = filled.rstrip("/") or "/"
+        # A slash the route itself ends with is part of its path: without it a trailing-slash route answers 301.
+        keep_slash = template.endswith("/")
+        filled = (filled.rstrip("/") + "/") if keep_slash else (filled.rstrip("/") or "/")
     return validate_route(filled)
 
 
@@ -362,7 +403,8 @@ def validate_target(value: Any) -> dict:
     disposable = value.get("disposable") is True
     reset_path = value.get("reset_path")
     reset_path = validate_route(str(reset_path).strip()) if disposable and reset_path not in (None, "") else None
-    return {"name": name, "origin": origin, **validate_workload(value), "auth_mode": auth_mode, "login": login,
+    return {"name": name, "origin": origin, "host_override": validate_host_override(value.get("host_override"), origin),
+            **validate_workload(value), "auth_mode": auth_mode, "login": login,
             "thresholds": validate_thresholds(value.get("thresholds")), "route_params": route_params,
             # Live checks (live-target-evidence spec): writes only to a target marked disposable, after its reset path.
             "disposable": disposable, "reset_path": reset_path,
@@ -453,6 +495,7 @@ class PerformanceStore:
         config.setdefault("ownership", None)
         config.setdefault("health_path", None)
         config.setdefault("revision_check", None)
+        config.setdefault("host_override", None)
         return {**config, "target_id": row["target_id"], "project_id": row["project_id"], "name": row["name"],
                 "origin": row["origin"], "updated_at": row["updated_at"], "unassigned": row["project_id"] == ""}
 
@@ -977,8 +1020,8 @@ def sanitized_target(target: dict) -> dict:
     login = {key: value for key, value in (target.get("login") or {}).items()
              if key in {"login_path", "username_field", "password_field", "csrf_mode", "csrf_path",
                         "csrf_cookie_name", "csrf_field_name", "csrf_header_name", "check_path"}}
-    return {"name": target.get("name"), "origin": target["origin"], "auth_mode": target.get("auth_mode", "public"),
-            "login": login, "thresholds": target.get("thresholds") or {}}
+    return {"name": target.get("name"), "origin": target["origin"], "host_override": target.get("host_override"),
+            "auth_mode": target.get("auth_mode", "public"), "login": login, "thresholds": target.get("thresholds") or {}}
 
 
 def start_run(store: PerformanceStore, user_id: str, project_id: str, target: dict, selections: Any, revision: dict | None,
@@ -990,7 +1033,8 @@ def start_run(store: PerformanceStore, user_id: str, project_id: str, target: di
     if target.get("auth_mode", "public") != "public" and origin.startswith("http://") and not is_local_origin(origin):
         raise PerformanceError("Use an HTTPS origin when the target needs a token or login; credentials must not travel in clear text.")
     auth = _auth_config(target, bearer_token, login_credentials)
-    pinned = _validate_resolved_target(origin)
+    host_override = validate_host_override(target.get("host_override"), origin)
+    request_origin, pinned = request_target(origin, host_override)
     summary = {"target_name": target.get("name"), "target_origin": origin, "routes": [route["path"] for route in routes],
                "workload": workload, "revision_id": (revision or {}).get("revision_id")}
     run_id, port = store.claim_run(user_id, project_id, target["target_id"], expected_seconds(workload), summary)
@@ -998,7 +1042,7 @@ def start_run(store: PerformanceStore, user_id: str, project_id: str, target: di
 
     def work() -> None:
         try:
-            measured = execute_run(run_id, port, {**target, "origin": origin}, routes, workload, auth, pinned, runner,
+            measured = execute_run(run_id, port, {**target, "origin": request_origin}, routes, workload, auth, pinned, runner,
                                    cancel_requested=store.run_store.is_cancel_requested)
             store.save_run(user_id, project_id, {
                 "run_id": run_id, "project_id": project_id, "state": "completed", "created_at": created_at,
@@ -1007,7 +1051,7 @@ def start_run(store: PerformanceStore, user_id: str, project_id: str, target: di
                 "commit_sha": (revision or {}).get("commit_sha"), "source_ref": (revision or {}).get("source_ref"),
                 "routes": [route["path"] for route in routes], "route_templates": [route["template"] for route in routes],
                 "auth_mode": target.get("auth_mode", "public"), "workload": workload,
-                "thresholds": target.get("thresholds") or {}, "target_config": sanitized_target({**target, "origin": origin}),
+                "thresholds": target.get("thresholds") or {}, "target_config": sanitized_target({**target, "origin": origin, "host_override": host_override}),
                 "baseline": False, **measured})
             store.finish_job(run_id, "completed")
         except PerformanceError as exc:
@@ -1080,7 +1124,11 @@ def export_script(report: dict) -> str:
     if auth["mode"] == "bearer":
         auth["token"] = ""
     workload = validate_workload(report.get("workload") or {})
-    return build_script(target["origin"], list(report.get("routes") or []), workload, auth,
+    origin = target["origin"]
+    if target.get("host_override"):  # the exported script runs in the developer's own environment, where this name resolves
+        parts = urlsplit(origin)
+        origin = f"{parts.scheme}://{target['host_override']}{':' + str(parts.port) if parts.port else ''}"
+    return build_script(origin, list(report.get("routes") or []), workload, auth,
                         thresholds=report.get("thresholds") or target.get("thresholds"), export=True)
 
 

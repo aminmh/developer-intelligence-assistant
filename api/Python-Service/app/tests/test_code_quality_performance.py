@@ -13,6 +13,7 @@ from code_quality.performance import (
     export_script,
     fill_route,
     interpret_output,
+    request_target,
     start_run,
     validate_origin,
     validate_route,
@@ -83,6 +84,9 @@ def test_route_validation_rejects_unsafe_or_unfilled_paths(route):
 def test_route_templates_are_filled_with_single_path_segments():
     assert fill_route("/pizzas/{pizza}", {"pizza": "12"}) == "/pizzas/12"
     assert fill_route("/posts/{post}/comments/{comment?}", {"post": 3}) == "/posts/3/comments"
+    assert fill_route("/api/tenant/clients/", {}) == "/api/tenant/clients/"  # a trailing-slash route keeps its slash
+    assert fill_route("/api/tenant/clients", {}) == "/api/tenant/clients"
+    assert fill_route("/pizzas/{pizza}/", {"pizza": "12"}) == "/pizzas/12/"
     with pytest.raises(PerformanceError, match="Enter a value"):
         fill_route("/pizzas/{pizza}", {})
     with pytest.raises(PerformanceError, match="one URL path segment"):
@@ -308,3 +312,52 @@ def test_time_breakdown_without_k6_match_leaves_network_gap_empty():
     spans = [{"trace_id": "t1", "span_kind": "Server", "timestamp": "2026-11-16 10:00:00", "duration_ms": 50.0, "route": "/menu"}]
     [row] = performance.time_breakdown(spans, [{"path": "/other", "template": "/other", "count": 5, "latency_ms": {"avg": 9}}])
     assert row["app_ms"] == 50.0 and row["client_ms"] is None and row["network_queue_ms"] is None and row["app_cpu_ms"] is None
+
+
+# ----- host override for host-routed local Docker apps ---------------------------------------------
+
+HOST = "snowsportcenter.skiplanner.localhost"
+
+
+def test_host_override_is_a_bare_host_name_on_local_docker_targets_only():
+    assert validate_target(_target(host_override=f" {HOST.upper()} "))["host_override"] == HOST
+    assert validate_target(_target(host_override=""))["host_override"] is None
+    assert validate_target(_target())["host_override"] is None
+    for bad in (f"https://{HOST}", f"{HOST}:443", f"{HOST}/x", "a b", 7):
+        with pytest.raises(PerformanceError, match="host name"):
+            validate_target(_target(host_override=bad))
+    with pytest.raises(PerformanceError, match="local Docker"):
+        validate_target(_target(origin="https://example.com", host_override=HOST))
+
+
+def test_request_target_addresses_the_override_but_connects_to_the_docker_host(monkeypatch):
+    monkeypatch.setattr(performance, "_local_docker_address", lambda: "192.168.65.254")
+    assert request_target("https://host.docker.internal", HOST) == (f"https://{HOST}", "192.168.65.254")
+    assert request_target("http://host.docker.internal:8080", HOST) == (f"http://{HOST}:8080", "192.168.65.254")
+    assert request_target("https://host.docker.internal:443", HOST)[0] == f"https://{HOST}"  # no default port in Host
+    assert request_target("http://host.docker.internal:80", HOST)[0] == f"http://{HOST}"
+    assert request_target("http://host.docker.internal:8080", None) == ("http://host.docker.internal:8080", None)  # resolver patched out
+    with pytest.raises(PerformanceError, match="local Docker"):
+        request_target("https://example.com", HOST)
+
+
+def test_run_with_host_override_sends_the_host_name_and_pins_the_docker_address(tmp_path, monkeypatch):
+    monkeypatch.setattr(performance, "_local_docker_address", lambda: "192.168.65.254")
+    store = PerformanceStore(tmp_path / "quality.sqlite")
+    saved = store.save_target("alice", PROJECT, _target(origin="https://host.docker.internal", host_override=HOST))
+    assert saved["host_override"] == HOST and saved["origin"] == "https://host.docker.internal"
+    captured: dict = {}
+    start_run(store, "alice", PROJECT, saved, ["/a"], REVISION, runner=_runner(_summary(["/a"]), capture=captured), background=False)
+    script = captured["script"]
+    assert f'"origin":"https://{HOST}"' in script
+    assert f'"hosts":{{"{HOST}":"192.168.65.254"}}' in script
+    run = store.history("alice", PROJECT)[0]
+    report = store.get_run("alice", PROJECT, run["run_id"])
+    assert report["target_origin"] == "https://host.docker.internal" and report["target_config"]["host_override"] == HOST
+    assert f"https://{HOST}" in export_script(report) and "192.168.65.254" not in export_script(report)
+
+
+def test_targets_saved_before_the_override_existed_load_without_one(tmp_path):
+    store = PerformanceStore(tmp_path / "quality.sqlite")
+    saved = store.save_target("alice", PROJECT, _target())
+    assert saved["host_override"] is None

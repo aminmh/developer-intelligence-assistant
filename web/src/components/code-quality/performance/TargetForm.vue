@@ -58,6 +58,11 @@ const hostsText = lines('browser_hosts');
       </label>
     </div>
     <p class="-mt-2 text-xs text-slate-500">For an app running in local Docker use <code>host.docker.internal</code> with the port it publishes. A name lets one origin have several profiles (for example public and logged in).</p>
+    <label v-if="isLocalOrigin(target.origin)" class="block text-sm text-slate-300">Host override <span class="text-slate-500">(optional)</span>
+      <input :value="target.host_override ?? ''" maxlength="253" :class="field" placeholder="shop.myapp.localhost"
+        @input="target.host_override = ($event.target as HTMLInputElement).value.trim() || null" />
+      <span class="mt-1 block text-xs text-slate-500">For apps behind Traefik or nginx, or that pick a tenant by host name: requests connect to the origin above but carry this name as their Host header and TLS name. Use the port the proxy publishes in the origin (443 for https).</span>
+    </label>
 
     <fieldset>
       <legend class="text-sm font-medium text-slate-300">Authentication</legend>

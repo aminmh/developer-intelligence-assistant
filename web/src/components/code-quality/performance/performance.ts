@@ -9,7 +9,10 @@ export type LoginConfig = {
 };
 export type Stage = { duration_seconds: number; target: number };
 export type Target = {
-  target_id: string; name: string; origin: string; auth_mode: AuthMode; login: LoginConfig;
+  target_id: string; name: string; origin: string;
+  /** Host name a local Docker app routes on (Traefik, tenant-by-host); sent as Host header and SNI while the connection goes to the origin. */
+  host_override?: string | null;
+  auth_mode: AuthMode; login: LoginConfig;
   executor: Executor; virtual_users: number; duration_seconds: number; think_time_ms: number; warmup_seconds: number;
   rate_per_second?: number; max_virtual_users?: number; stages?: Stage[];
   thresholds: Budgets; route_params: Record<string, Record<string, string>>;
@@ -59,7 +62,7 @@ export type Comparison = {
 export const LOCAL_ORIGIN = 'http://host.docker.internal:80';
 export const emptyLogin = (): LoginConfig => ({ login_path: '/login', username_field: 'email', password_field: 'password',
   csrf_mode: 'header', csrf_path: '/login', csrf_cookie_name: 'XSRF-TOKEN', csrf_field_name: '_token', csrf_header_name: 'X-XSRF-TOKEN', check_path: '' });
-export const emptyTarget = (): Target => ({ target_id: '', name: 'Local Docker', origin: LOCAL_ORIGIN, auth_mode: 'public', login: emptyLogin(),
+export const emptyTarget = (): Target => ({ target_id: '', name: 'Local Docker', origin: LOCAL_ORIGIN, host_override: null, auth_mode: 'public', login: emptyLogin(),
   executor: 'constant_vus', virtual_users: 5, duration_seconds: 30, think_time_ms: 0, warmup_seconds: 5,
   rate_per_second: 10, max_virtual_users: 20, stages: [{ duration_seconds: 10, target: 5 }, { duration_seconds: 20, target: 20 }],
   thresholds: {}, route_params: {}, disposable: false, reset_path: null, browser_hosts: [], browser_pages: [],
