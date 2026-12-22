@@ -20,13 +20,15 @@ import string
 import time
 from typing import Any, Callable, Iterable
 
-from code_quality import run_progress
 from urllib.parse import urlsplit
 from uuid import uuid4
+
+from code_quality import run_progress
 
 LEVELS = (0, 1, 2)
 DEFAULT_LEVEL = 1
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+SLASH_PROBES = {"unprotected-route", "unprotected-write"}
 OUTCOMES = ("completed", "partial", "unavailable", "not_run")
 LIVE_PROBES_VERSION = "live-probes-1"
 USER_AGENT = "DevAssistant-LiveChecks/1"
@@ -224,11 +226,25 @@ class LiveSession:
         if response.get("status") is not None and len(self.observations) < MAX_OBSERVATIONS:
             self.observations.append({"method": method, "path": path, "route": route or path.split("?", 1)[0],
                                       "probe": probe, **response})
+        # A route indexed without its trailing slash answers with a redirect to it: probe the route itself.
+        if probe in SLASH_PROBES and _adds_slash(path, response):
+            bare, mark, query = path.partition("?")
+            return self.request(method, f"{bare}/{mark}{query}", probe=probe, headers=headers,
+                                route=route or bare, body=body, login=login)
         return response
 
     def skip(self, probe: str, reason: str) -> None:
         if len(self.not_sent) < MAX_NOT_SENT:
             self.not_sent.append({"probe": probe, "reason": reason})
+
+
+def _adds_slash(path: str, response: dict[str, Any]) -> bool:
+    """A permanent redirect whose target is this path plus a trailing slash. Only the path is read: the next
+    request goes to the target's origin whatever host or scheme the redirect names."""
+    bare = path.split("?", 1)[0]
+    if response.get("status") not in (301, 308) or bare.endswith("/"):
+        return False
+    return urlsplit(_header(response, "location") or "").path == f"{bare}/"
 
 
 # --- readiness and revision (clauses 6b-6e) --------------------------------------------------------------
@@ -342,7 +358,11 @@ def run(plan: dict[str, Any], context: dict[str, Any], *, run_id: str | None = N
                 run_progress.step("Live checks", name.replace("_", " ").capitalize(), 100 * index / len(stages))
                 try:
                     stage(session, context, result)
-                    result["stages"].append({"name": name, "status": "completed"})
+                    # A scanner that could not run records why and returns; its step did not complete.
+                    entry = result.get("scanners", {}).get(name) or {}
+                    status = entry.get("status", "completed")
+                    result["stages"].append({"name": name, "status": status} if status == "completed" else
+                                            {"name": name, "status": status, "reason": entry.get("reason")})
                 except (LiveCancelled, LiveLimitReached):
                     result["stages"].append({"name": name, "status": "stopped"})
                     raise

@@ -1021,6 +1021,7 @@ def test_without_the_scanner_profile_level_two_scans_are_unavailable_and_taint_u
     result = _l2_run(Site({"/": (200, SECURE, b"ok")}), _level2(), {"findings": [taint]})
     assert result["scanners"]["zap"]["status"] == "unavailable" and result["outcome"] == "completed"
     assert result["confirmations"]["ev_sql"] == {"state": "not_tested", "reason": "scanner_unavailable"}
+    assert [stage["status"] for stage in result["stages"] if stage["name"] == "zap"] == ["unavailable"]
     with pytest.raises(live_scanner.ScannerUnavailable):
         live_scanner.ScannerClient(token="").run(None, "zap", {}, allow=[], timeout=1)
 
@@ -1407,3 +1408,35 @@ def test_two_routes_to_one_handler_keep_separate_findings():
                  for path in ("/2fa_check", "/api/auth/2fa/verify")]
     pairs = _route_findings({"findings": findings, "planning": {"routes": decisions}})
     assert [evidence_id for _, evidence_id in pairs] == [row["evidence_id"] for row in findings]
+
+
+def test_a_redirect_that_only_adds_the_trailing_slash_is_probed_at_the_route():
+    moved = (301, [("location", "http://shop.test/share/country/")], b"")
+    elsewhere = (301, [("location", "https://shop.test/login")], b"")
+    site = Site({"/": (200, SECURE, b"ok"), "/share/country": moved, "/share/country/": (200, SECURE, b"{}"),
+                 "/account": elsewhere})
+    result = _run(site, context=_route_context(("GET", "/share/country"), ("GET", "/account")))
+    states = {row["route"]: row["state"] for row in result["confirmations"].values()}
+    assert states["/share/country"] == "confirmed" and states["/account"] != "confirmed"
+    assert "/login" not in [request["path"] for request in site.sent]
+
+
+def test_a_limit_answered_as_a_server_error_is_not_reported_as_a_broken_login():
+    routes = {"routes": [{"method": "POST", "path": "/login", "status": "public", "file": "a.php", "line": 1}],
+              "exposure_probes": []}
+    site = Site({"/": (200, SECURE, b"ok"), ("POST", "/login"): (401, [], b"")})
+    calls = []
+
+    class Limited(Site):
+        def __call__(self, *args, **kwargs):
+            response = site(*args, **kwargs)
+            if response["status"] != 401:
+                return response
+            calls.append(1)
+            return ({**response, "status": 500, "body": b'{"message":"Too many login attempts."}'}
+                    if len(calls) == 6 else response)
+
+    result = _l2_run(Limited(site.routes), _level2(), {"planning": routes})
+    assert result["attempt_limits"] == [{"route": "/login", "attempts": 6, "refused": True, "slowed": False,
+                                         "reason": "refused_with_server_error"}]
+    assert "live-no-login-attempt-limit" not in _rules(result)

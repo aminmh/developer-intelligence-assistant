@@ -34,6 +34,8 @@ export const OUTCOME_LABELS: Record<string, string> = {
 
 // Why a check could not test something, in the words the report uses (spec clause 38).
 const REASONS: Record<string, string> = {
+  login_error: 'login answered a server error',
+  refused_with_server_error: 'limited, but with a server error instead of 429',
   level_not_selected: 'needs a higher level', write_method_on_non_disposable_target: 'writes need a disposable target',
   not_probed: 'not probed', no_route_mapping: 'no route maps to this code', csrf_required: 'CSRF token required',
   scanner_unavailable: 'scanner not installed', scanner_failed: 'scanner failed', scan_found_no_match: 'scan found no match',

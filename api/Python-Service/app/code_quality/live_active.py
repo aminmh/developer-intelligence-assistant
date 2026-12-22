@@ -17,6 +17,7 @@ from code_quality.live_checks import (CONFIRMED, NOT_REPRODUCED, NOT_TESTED, _fi
                                       _redirects_to_login, _route_findings, confirm, live_finding)
 
 LOGIN_ATTEMPTS = 20           # [assumption] spec clause 22
+LIMIT_MESSAGE = re.compile(rb"too many (\w+ )?(attempts|requests)|rate.?limit", re.I)
 SLOWED_FACTOR = 3.0           # an attempt this many times slower than the first ones counts as slowed
 MAX_WRITE_PROBES = 40
 MAX_LOGIN_ROUTES = 3
@@ -100,6 +101,8 @@ def attempt_limits(session: LiveSession, context: dict[str, Any], result: dict[s
             statuses.append(status)
             times.append(float(response.get("elapsed_ms") or 0))
             if status is not None and status >= 500:   # a broken login handler proves nothing about limits
+                # Except when it says it is limiting: a limiter whose 429 the app turned into a server error.
+                refused = len(statuses) > 1 and bool(LIMIT_MESSAGE.search(bytes(response.get("body") or b"")))
                 break
             if status in (423, 429) or any(key == "retry-after" for key, _ in response.get("headers") or []):
                 refused = True
@@ -111,7 +114,7 @@ def attempt_limits(session: LiveSession, context: dict[str, Any], result: dict[s
         if csrf:
             entry["reason"] = "csrf_required"
         elif statuses and statuses[-1] is not None and statuses[-1] >= 500:
-            entry["reason"] = "login_error"
+            entry["reason"] = "refused_with_server_error" if refused else "login_error"
         elif None in statuses:
             entry["reason"] = "target_unreachable"
         elif not refused and not slowed:
