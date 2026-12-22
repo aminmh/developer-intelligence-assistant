@@ -166,8 +166,7 @@ def test_origin_validation_and_credentials_follow_the_benchmark_rules(tmp_path, 
         live.prepare(target, 1)
     monkeypatch.setenv("APP_DEPLOYMENT_MODE", "developer")
     bearer = {**target, "auth_mode": "bearer"}
-    with pytest.raises(live.LiveError, match="Bearer token"):
-        live.prepare(bearer, 1)
+    assert live.prepare(bearer, 1)["auth"] == {"mode": "bearer", "missing": True}  # the run pauses and asks
     plan = live.prepare(bearer, 1, bearer_token="secret-token")
     assert plan["auth"]["token"] == "secret-token"
     assert "secret-token" not in json.dumps(live.provenance(plan, None, outcome="not_run", reason=None))

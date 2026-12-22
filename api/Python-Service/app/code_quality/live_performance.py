@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import re
 import threading
+import time
 from typing import Any, Callable
 from urllib.error import URLError
 
 from code_quality import performance
+from code_quality import run_progress
 from code_quality.live import LiveCancelled, LiveSession
 from code_quality.live_checks import CONFIRMED, NOT_REPRODUCED, confirm, live_finding
 
@@ -43,8 +45,15 @@ def _run_k6(session: LiveSession, profile: dict[str, Any], port: int, runner: Ca
     """``execute_run`` with a watcher that stops k6 when the assessment is cancelled (failure clause 7)."""
     done, stopped = threading.Event(), threading.Event()
 
+    tracker = run_progress.current()
+    expected = performance.expected_seconds(profile["workload"])
+    began = time.monotonic()
+    tracker.step("Benchmark", f"Load testing {len(profile['routes'])} route(s)", 0)
+
     def watch() -> None:
         while not done.wait(WATCH_INTERVAL):
+            tracker.step("Benchmark", f"Load testing {len(profile['routes'])} route(s)",
+                         min(99, 100 * (time.monotonic() - began) / max(1, expected)))
             if session.cancel_requested():
                 stopped.set()
                 try:
@@ -64,6 +73,7 @@ def _run_k6(session: LiveSession, profile: dict[str, Any], port: int, runner: Ca
     finally:
         done.set()
         watcher.join(timeout=5)
+        tracker.done("Benchmark")
 
 
 def budgets(plan: dict[str, Any]) -> dict[str, float]:
@@ -83,6 +93,9 @@ def benchmark(session: LiveSession, context: dict[str, Any], result: dict[str, A
         return
     if plan.get("k6_port") is None:
         result["benchmark"] = {"status": "not_run", "reason": "no_runner_slot"}
+        return
+    if (plan.get("auth") or {}).get("missing"):   # failure clause 4: no benchmark without its authentication
+        result["benchmark"] = {"status": "not_run", "reason": "login_failed"}
         return
     session.check()
     workload = profile["workload"]

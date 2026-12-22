@@ -8,7 +8,7 @@ import { makeRequest } from '../../ui/makeRequest';
 import { ownershipRecorded, perfRequest, projectPath, type Target } from './performance/performance';
 
 export type LiveLevel = 0 | 1 | 2;
-export type LiveChoice = { target_id: string; level: LiveLevel; login_credentials?: { username: string; password: string } };
+export type LiveChoice = { target_id: string; level: LiveLevel };
 
 const props = defineProps<{ projectId?: string | null; disabled?: boolean }>();
 const choice = defineModel<LiveChoice | null>({ default: null });
@@ -19,8 +19,6 @@ const error = ref('');
 const canOperate = ref(false);
 const targetId = ref('');
 const level = ref<LiveLevel>(1);
-const username = ref('');
-const password = ref('');
 let request = 0;
 
 const LEVELS: { value: LiveLevel; label: string; detail: string }[] = [
@@ -31,20 +29,15 @@ const LEVELS: { value: LiveLevel; label: string; detail: string }[] = [
 
 const selected = computed(() => targets.value.find((item) => item.target_id === targetId.value) || null);
 const owned = computed(() => (selected.value ? ownershipRecorded(selected.value) : false));
-const needsLogin = computed(() => selected.value?.auth_mode === 'http_login');
 const problem = computed(() => {
   if (!selected.value) return '';
   if (!owned.value) return 'Record that you own or may test this target in Performance → target settings first.';
   if (level.value === 2 && !selected.value.disposable) return 'Level 2 needs a target marked disposable.';
-  if (needsLogin.value && (!username.value || !password.value)) return 'Enter the login used for this run; it is not saved.';
   return '';
 });
 
-watch([targetId, level, username, password, problem], () => {
-  choice.value = selected.value && !problem.value ? {
-    target_id: selected.value.target_id, level: level.value,
-    ...(needsLogin.value ? { login_credentials: { username: username.value, password: password.value } } : {}),
-  } : null;
+watch([targetId, level, problem], () => {
+  choice.value = selected.value && !problem.value ? { target_id: selected.value.target_id, level: level.value } : null;
 });
 watch(selected, (target) => { if (target && !target.disposable && level.value === 2) level.value = 1; });
 
@@ -93,12 +86,8 @@ watch(() => props.projectId, (projectId) => load(projectId), { immediate: true }
           <span><b>{{ item.value }} · {{ item.label }}</b><span class="cq-hint">{{ item.detail }}</span></span>
         </label>
       </fieldset>
-      <div v-if="selected && needsLogin" class="cq-live-login">
-        <label class="cq-hint">Login username<input v-model="username" class="cq-input" autocomplete="username" :disabled="disabled" /></label>
-        <label class="cq-hint">Login password<input v-model="password" class="cq-input" type="password" autocomplete="current-password" :disabled="disabled" /></label>
-      </div>
       <p v-if="selected && !selected.revision_check" class="cq-hint" data-tone="warn" role="status">This target does not report the commit it runs, so live evidence will not be checked against the assessed revision. Set how it reports it in Performance → target settings.</p>
-      <p v-if="selected && selected.auth_mode === 'bearer'" class="cq-hint">The saved Bearer token is used for requests; browser audits skip pages behind login.</p>
+      <p v-if="selected && level > 0" class="cq-hint">If your app needs authentication, the run pauses and asks you for a Bearer token or a login. A saved Bearer token your app accepts is used without asking.</p>
     </template>
     <p v-if="problem" class="cq-hint" data-tone="warn" role="status">{{ problem }}</p>
     <p v-if="error" class="cq-hint" data-tone="bad" role="alert">{{ error }}</p>
@@ -110,5 +99,4 @@ watch(() => props.projectId, (projectId) => load(projectId), { immediate: true }
 .cq-live-level { display: flex; align-items: flex-start; gap: 0.5rem; }
 .cq-live-level input { margin-top: 0.25rem; }
 .cq-live-level > span { display: grid; gap: 0.1rem; }
-.cq-live-login { display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); margin-top: 0.6rem; }
 </style>

@@ -1379,6 +1379,18 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
     } catch { return res.status(502).json({ detail: 'The assessment could not be cancelled. Check API availability and retry.' }); }
   });
 
+  // The developer's answer to a live part waiting for authentication. Nothing here stores or logs it.
+  app.post('/api/code-quality/projects/:projectId/revisions/:revisionId/assessment-run/:runId/authenticate', async (req, res) => {
+    try {
+      const user = allowed(res, req.params.projectId); if (!user) return;
+      if (dependencies.canOperateProject && !dependencies.canOperateProject(user, req.params.projectId)) {
+        return res.status(403).json({ detail: 'Operator access is required to run live checks against a target.' });
+      }
+      const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/revisions/${encodeURIComponent(req.params.revisionId)}/assessment-run/${encodeURIComponent(req.params.runId)}/authenticate`;
+      return await reply(res, await forward(path, user, { method: 'POST', body: JSON.stringify(req.body || {}) }), 'Authentication could not be tried.');
+    } catch { return res.status(502).json({ detail: 'Authentication could not be tried. Check API availability and retry.' }); }
+  });
+
   app.post('/api/code-quality/projects/:projectId/revisions/:revisionId/assess', async (req, res) => {
     try {
       const user = allowed(res, req.params.projectId);
@@ -1398,13 +1410,9 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
         if (!owned.upstream.ok) return res.status(owned.upstream.status).json(owned.data);
         live = { target_id: targetId, level: req.body.live.level };
         if (owned.target.auth_mode === 'bearer') {
-          const credential = await callCredentialHelper(targetId, 'code-quality-benchmark-use', 'POST', {});
-          if (!credential.response.ok || typeof credential.data.token !== 'string') {
-            return res.status(credential.response.status === 200 ? 503 : credential.response.status).json(credential.data);
-          }
-          live.bearer_token = credential.data.token;
-        } else if (owned.target.auth_mode === 'http_login') {
-          live.login_credentials = req.body.live.login_credentials;
+          // Without a readable saved token the run still starts: it pauses and asks the developer to authenticate.
+          const credential = await callCredentialHelper(targetId, 'code-quality-benchmark-use', 'POST', {}).catch(() => null);
+          if (credential?.response.ok && typeof credential.data.token === 'string') live.bearer_token = credential.data.token;
         }
       }
       const path = `/code-quality/projects/${encodeURIComponent(req.params.projectId)}/revisions/${encodeURIComponent(req.params.revisionId)}/assess${background}`;

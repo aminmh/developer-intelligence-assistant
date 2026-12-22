@@ -1106,6 +1106,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
         exclusion_patterns = store.exclusions(project_id)
     except Exception as exc:
         raise AssessmentReportStoreUnavailable from exc
+    from code_quality import run_progress
     from code_quality.outline import OutlineConnectionStore, OutlineError, fetch_business_rules
     outline_connection = OutlineConnectionStore().get(project_id)
     outline_sync = {"status": "not_configured", "reason": "Connect an Outline collection to review project business rules."}
@@ -1143,6 +1144,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
         | {"source": "outline"}
         for item in enabled_business_rules
     ]
+    run_progress.step("Static analysis", "Reading the source files")
     languages, findings, files, scan_stats, analyzer_failures = inventory_archive(archive_data, exclusion_patterns)
     false_positive_marks: list[dict[str, Any]] = []
     suppressed_false_positives: list[dict[str, Any]] = []
@@ -1172,6 +1174,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
         except Exception as exc:  # noqa: BLE001 — taint analysis still runs on PHP built-ins
             analyzer_failures.append({"name": "framework:taint_model",
                                       "reason": f"Framework taint models could not be collected ({type(exc).__name__})."})
+    run_progress.step("Static analysis", "Running external analyzers")
     external_settings = ExternalAnalyzerSettingsStore().get(project_id)
     worker_target = effective_worker_target(external_settings)
     worker_failure_reason = None
@@ -1235,6 +1238,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     findings = (findings + sonar_findings + psalm_findings)[:MAX_FINDINGS]
     # Secrets committed to Git history (plan task 12): Git-synchronized revisions keep recent history
     # next to their archive. On the worker when it offers the scanner, otherwise here.
+    run_progress.step("Static analysis", "Scanning commit history for secrets")
     from code_quality import history_secrets
     history_result, history_on_worker = None, False
     try:
@@ -1266,6 +1270,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
            "tool_version": history_result.get("version", "unknown")}
         for row in history_secrets.findings(history_result)
     ] + findings)[:MAX_FINDINGS] if history_result.get("findings") else findings
+    run_progress.step("Static analysis", "Running static rules")
     from code_quality.rules import CustomRuleStore
     custom_rule_sets = CustomRuleStore().enabled(user_id, project_id)
     semgrep_findings, semgrep_failures, semgrep_result = _run_static_rules(archive_data, files, custom_rule_sets)
@@ -1296,6 +1301,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
                 + ", ".join(frontend_result["unavailable_rules"]) + ".")[:240]})
     # Framework-neutral checks over records that framework plugins provide
     # (decision: framework-knowledge-lives-in-plugins-over-language-facts).
+    run_progress.step("Static analysis", "Checking framework and language conventions")
     framework_coverage: dict[str, Any] = {"checks": [], "capabilities": []}
     try:
         from code_quality.framework_evidence import run_on_archive as run_framework_checks
@@ -1321,6 +1327,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     # Evidence categories are assessed only from their own findings, so the finding limit never drops them.
     findings = ([row for row in framework_findings if row["category"] in EVIDENCE_CATEGORIES] + findings
                 + [row for row in framework_findings if row["category"] not in EVIDENCE_CATEGORIES])[:MAX_FINDINGS]
+    run_progress.step("Static analysis", "Measuring design metrics")
     from code_quality.design_metrics import (load_rubric, read_revision_chunks, build_units, select_candidates,
                                              score_design, vocabulary_from_records)
     try:
@@ -1397,6 +1404,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     # Files with many decision points, from the producers' cyclomatic complexity (spec rule 1: no
     # keyword counting over source text). Needs indexed chunks with code-metrics-1.
     findings = (findings + high_branching_findings(design_chunks))[:MAX_FINDINGS]
+    run_progress.step("Static analysis", "Retrieving code context")
     from code_quality.semantic_context import retrieve_revision_context
     if design_mode:
         semantic_summary, semantic_evidence = retrieve_revision_context(
@@ -1407,6 +1415,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
             project_id, revision_id, snapshot, files, enabled_business_rules,
         )
     _suggest_rule_links_from_evidence(project_id, revision_id, semantic_evidence)
+    run_progress.step("Static analysis", "Tracing call flows")
     from code_quality.flow_tracing import retrieve_revision_call_traces
     if design_mode:
         flow_summary, flow_evidence = retrieve_revision_call_traces(
@@ -1493,6 +1502,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
                         for row in framework_coverage.get("checks", []) if row.get("category")}
     coverage = _category_coverage(languages, evidence, scan_stats, analyzer_failures,
                                   {key: value for key, value in evidence_reasons.items() if value})
+    run_progress.done("Static analysis")
     # The live part runs after static evidence and before category reviews (live-target-evidence spec clause 7).
     live_result = None
     if live_plan is not None:
@@ -1524,6 +1534,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
                                           {key: value for key, value in evidence_reasons.items() if value})
         if planning.get("reason"):
             analyzer_failures.append({"name": "live-probe-planning", "reason": planning["reason"]})
+    run_progress.done("Live checks")
     # Budgeted, tool-using review per covered category (plan Phase 4); its cited findings join the evidence.
     category_reviews = _run_category_reviews(project_id, revision_id, snapshot, languages, findings, coverage, design_mode,
                                               prompt_notes(false_positive_marks))
@@ -1535,6 +1546,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
         evidence = [*review_findings, *evidence]
         coverage = _category_coverage(languages, evidence, scan_stats, analyzer_failures,
                                       {key: value for key, value in evidence_reasons.items() if value})
+    run_progress.step("Evaluator", "Scoring categories")
     from code_quality.deterministic_scoring import score_categories
 
     deterministic_categories = score_categories(evidence, coverage, analyzer_failures)
@@ -1545,6 +1557,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
         if design_mode:
             from code_quality.design_judge import PROMPT_HASH, judge_candidates
             from runtime.llm import complete_with_model, remote_configured
+            run_progress.step("Design judge", "Reviewing design candidates")
             candidates, principle_counts = select_candidates(project_id, revision_id, design_units, design_rubric)
             remote = remote_configured()
             judge_model = (settings.llm_remote_model or settings.ollama_llm_model) if remote else (settings.local_llm_model or settings.ollama_llm_model)
@@ -1557,6 +1570,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
                                          "remote" if remote else "local", complete_with_model, token_limit,
                                          usage_for=_assessment_token_usage, usages=judge_usages,
                                          timeout=ASSESSMENT_MODEL_TIMEOUT_SECONDS)
+            run_progress.done("Design judge")
             clean_category, design_provenance, design_observations = score_design(
                 design_units, candidates, verdicts, principle_counts, design_rubric, design_rubric_hash, design_partial,
             )
@@ -1594,6 +1608,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
             coverage = _category_coverage(languages, evidence, scan_stats, analyzer_failures,
                                           {key: value for key, value in evidence_reasons.items() if value})
             score_args = (evidence, coverage, languages, scan_stats, analyzer_failures, rules_for_evaluator)
+        run_progress.step("Evaluator", "Scoring with the model")
         categories, model, provider, token_usage, business_rule_reviews, ai_clean_code_findings = (
             _score(*score_args, **({"false_positive_notes": prompt_notes(false_positive_marks)} if false_positive_marks else {}),
                    **({"live": _live_for_evaluator(live_result)} if live_result is not None else {}))
@@ -1653,6 +1668,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
         business_rule_reviews = [{"rule_id": item["rule_id"], "version": item["version"],
                                   "status": "unknown", "reason": reason, "evidence_ids": []}
                                  for item in business_rule_snapshots]
+    run_progress.step("Evaluator", "Writing the report")
     overall, overall_included, overall_not_applicable = overall_score(categories, weights)
     analyzers = []
     if languages:

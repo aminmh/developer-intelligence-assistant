@@ -19,6 +19,8 @@ import json
 import string
 import time
 from typing import Any, Callable, Iterable
+
+from code_quality import run_progress
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -88,7 +90,7 @@ def prepare(target: dict[str, Any] | None, level: Any, *, bearer_token: str | No
     The plan holds credentials for the run and must never be persisted; ``provenance`` gives what a report keeps.
     """
     from code_quality.performance import (PerformanceError, _auth_config, is_local_origin, ownership_statement,
-                                          request_target, validate_host_override, validate_origin)
+                                          _validate_login, request_target, validate_host_override, validate_origin)
 
     if target is None:
         raise LookupError("The live-check target was not found for this project.")
@@ -105,7 +107,12 @@ def prepare(target: dict[str, Any] | None, level: Any, *, bearer_token: str | No
                             "before running live checks against it.")
         if level == 2 and not target.get("disposable"):
             raise LiveError("Level 2 (active testing) sends writes and attacks; it needs a target marked disposable.")
-        auth = _auth_config(target, bearer_token, login_credentials)
+        if (auth_mode == "bearer" and not bearer_token) or (auth_mode == "http_login" and not login_credentials):
+            # Nothing to authenticate with yet: the run pauses and asks the developer (live_auth).
+            auth = {**(_validate_login(target.get("login")) if auth_mode == "http_login" else {}),
+                    "mode": auth_mode, "missing": True}
+        else:
+            auth = _auth_config(target, bearer_token, login_credentials)
         # A host override addresses the requests to the app's own host name; ownership stays tied to the saved origin.
         request_origin, pinned = request_target(origin, validate_host_override(target.get("host_override"), origin))
     except PerformanceError as exc:
@@ -306,6 +313,7 @@ def run(plan: dict[str, Any], context: dict[str, Any], *, run_id: str | None = N
     appends live findings and confirmation states to the shared result. An unreachable target, a limit
     or a failing stage never fails the assessment (clause 6 of the decision): the outcome says what happened.
     """
+    run_progress.step("Live checks", "Waiting for the target to be ready")
     session = LiveSession(plan, run_id=run_id or plan.get("run_id") or new_run_id(), cancel_requested=cancel_requested, sender=sender,
                           clock=clock, sleep=sleep)
     result: dict[str, Any] = {"findings": [], "confirmations": {}, "stages": []}
@@ -328,8 +336,10 @@ def run(plan: dict[str, Any], context: dict[str, Any], *, run_id: str | None = N
                       f"{str(revision['assessed'] or '')[:12]}; live checks did not run.")
         else:
             context = {**context, "root_response": ready}
-            for stage in stages:
+            stages = list(stages)
+            for index, stage in enumerate(stages):
                 name = getattr(stage, "__name__", "stage")
+                run_progress.step("Live checks", name.replace("_", " ").capitalize(), 100 * index / len(stages))
                 try:
                     stage(session, context, result)
                     result["stages"].append({"name": name, "status": "completed"})
