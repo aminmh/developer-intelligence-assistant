@@ -70,10 +70,21 @@ def test_one_stored_request_is_shown_with_its_queries():
 
 
 def test_several_that_fit_are_candidates_and_none_is_looked_for_again():
-    many = look(Runtime(*[span(mark) for mark in "abcdef0"]))
-    assert many["request"] is None and len(many["candidates"]) == 5 and "retry" not in many
+    many = look(Runtime(*[span(mark, started=AT + 900 - 100 * index) for index, mark in enumerate("abcdef0")]))
+    assert many["request"] is None and many["fits"] == 7 and "retry" not in many
+    assert [item["trace_id"][0] for item in many["candidates"]] == ["0", "f", "e", "d", "c"]            # the nearest in time first
+    assert all(item["duration_ms"] == 412.4 and item["queries"] == 0 for item in many["candidates"])
+    lines = as_lines(many)
+    assert lines[0].startswith("7 stored requests fit") and "not known which one" in lines[0] and lines[5].startswith("Possible request 5: 500 in 412 ms")
     none = look(Runtime(span("a", status=404)))
     assert none["request"] is None and none["retry"] is True and none["missing"][0] == "No stored request matches it yet."
+
+
+def test_details_that_cannot_be_read_are_named():
+    runtime = Runtime(span("a"))
+    runtime.request_detail = lambda *_: {"available": False}
+    found = look(runtime)
+    assert found["request"] is None and found["candidates"] == [] and "details could not be read" in found["missing"][0] and "retry" not in found
 
 
 def test_without_an_answer_on_the_page_any_status_fits():

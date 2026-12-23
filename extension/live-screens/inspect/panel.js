@@ -57,6 +57,10 @@
     .problem.better .mono b { color: #a7f3d0; }
     .good { color: #a7f3d0; font-size: 12px; }
     a { color: #a5f3fc; }
+    details { margin-top: 4px; }
+    summary { cursor: pointer; }
+    summary:focus-visible { outline: 2px solid #67e8f9; outline-offset: 1px; border-radius: 4px; }
+    details > p { margin-left: 14px; }
     p + .row { margin-top: 6px; }
     .method { font-weight: 700; color: #67e8f9; }
     .row { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
@@ -537,6 +541,10 @@
   const time = (ms) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms * 10) / 10} ms`);
   const lastPart = (name) => String(name || '').split('\\').pop();
   const query = (entry) => `${entry.operation || 'Query'}${entry.tables?.length ? ` on ${entry.tables.join(', ')}` : ''}${entry.issued_by ? ` · ${lastPart(entry.issued_by)}` : ''}`;
+  const result = (request) => [h('b', null, `${request.status_code ?? 'No status'} in ${time(request.duration_ms)}`), request.queries ? ` · ${plural(request.queries, 'query', 'queries')} in ${time(request.queries_ms)}` : ' · no queries', request.incomplete && ' (not all of it was stored)'];
+  const queries = (request) => [request.error_type && h('p', { class: 'dim' }, `Error type: ${lastPart(request.error_type)}`),
+    request.slowest && h('p', { class: 'dim' }, `Slowest, ${time(request.slowest.duration_ms)}: ${query(request.slowest)}`),
+    ...request.repeated.map((entry) => h('p', { class: 'dim' }, h('b', null, `${entry.count} times, ${time(entry.total_ms)}: `), query(entry)))];
   function backEnd(item) {
     if (!item.call?.sure || item.before) return null;
     const found = item.evidence;
@@ -545,13 +553,12 @@
     if (found.error) return h('p', { class: 'warn' }, found.error);
     const parts = found.back_ends.flatMap((row) => {
       const { request, candidates = [], issues = [] } = row;
+      const answered = (request || candidates[0])?.status_code;
       return [
-        request && !item.status && h('p', { class: 'warn' }, `The back end did answer, with ${request.status_code}. The browser did not let the page read it: check the allowed origins (CORS).`),
-        request && h('p', null, h('b', null, `${request.status_code} in ${time(request.duration_ms)}`), request.queries ? ` · ${plural(request.queries, 'query', 'queries')} in ${time(request.queries_ms)}` : ' · no queries', request.incomplete ? ' (not all of it was stored)' : ''),
-        request?.error_type && h('p', { class: 'dim' }, `Error type: ${lastPart(request.error_type)}`),
-        request?.slowest && h('p', { class: 'dim' }, `Slowest, ${time(request.slowest.duration_ms)}: ${query(request.slowest)}`),
-        ...(request?.repeated || []).map((entry) => h('p', { class: 'dim' }, h('b', null, `${entry.count} times, ${time(entry.total_ms)}: `), query(entry))),
-        candidates.length > 0 && h('p', { class: 'dim' }, `${candidates.length} stored requests fit this one, so none is shown.`),
+        answered && !item.status && h('p', { class: 'warn' }, `The back end did answer, with ${request || candidates.every((entry) => entry.status_code === answered) ? answered : 'more than one status'}. The browser did not let the page read it: check the allowed origins (CORS).`),
+        ...(request ? [h('p', null, result(request)), ...queries(request)] : []),
+        candidates.length > 0 && h('p', null, `${row.fits} stored requests fit this one${row.fits > candidates.length ? `; these are the ${candidates.length} nearest in time` : ', the nearest in time first'}. Open one for its queries.`),
+        ...candidates.map((entry) => h('details', { open: entry.open, ontoggle: (event) => { entry.open = event.target.open; } }, h('summary', null, result(entry), h('span', { class: 'dim' }, ` · ${entry.started < item.at ? 'just before' : `${time(entry.started - item.at)} after`} it was sent${entry.repeated.length ? ' · repeated queries' : ''}`)), ...queries(entry))),
         ...issues.map((issue) => h('p', null, issue.same_error && h('b', null, 'Same error in Sentry: '), !issue.same_error && 'Sentry: ',
           issue.link ? h('a', { href: issue.link, target: '_blank', rel: 'noreferrer' }, lastPart(issue.type)) : lastPart(issue.type),
           h('span', { class: 'dim' }, ` ${issue.message || ''} · ${plural(issue.count, 'time')}, last ${ago(Date.parse(issue.last_seen) || Date.now())}${issue.environment ? ` in ${issue.environment}` : ''}`))),

@@ -96,17 +96,21 @@ def evidence_of(project_id: str, handler: dict[str, Any], *, status: int, at: in
         from telemetry.runtime import ClickHouseRuntime
         runtime = ClickHouseRuntime()
     result: dict[str, Any] = {"project_id": project_id, "handler": handler["handler"], "route": handler["route"],
-                              "request": None, "candidates": [], "issues": [], "missing": []}
+                              "request": None, "candidates": [], "fits": 0, "issues": [], "missing": []}
     method, _, path = handler["route"].partition(" ")
     if not runtime.configured:
         result["missing"].append("Runtime telemetry is not connected, so the request's queries are not known.")
     else:
         try:
             stored = stored_requests(project_id, method=handler.get("method") or method, route=path, status=status, at=at, ms=ms, runtime=runtime)
-            if len(stored) == 1:
-                result["request"] = _request(project_id, stored[0], runtime)
-            elif stored:
-                result["candidates"] = stored[:MAX_CANDIDATES]
+            nearest = sorted(stored, key=lambda item: abs(item["started"] - at))[:MAX_CANDIDATES]
+            read = [found for item in nearest if (found := _request(project_id, item, runtime))]
+            if len(stored) == 1 and read:
+                result["request"] = read[0]
+            else:
+                result["candidates"], result["fits"] = read, len(stored)
+            if stored and not read:
+                result["missing"].append("A stored request matches it, but its details could not be read.")
             if not stored:
                 result["missing"].append("No stored request matches it yet.")
                 result["retry"] = True                                      # the collector writes in batches
@@ -160,19 +164,24 @@ def as_lines(evidence: dict[str, Any]) -> list[str]:
     """The evidence for the model: counts, times, names and query shapes. Never a value, and nothing of a message Sentry keeps
     beyond its cleaned text."""
     lines: list[str] = []
-    request = evidence.get("request")
     ms = lambda value: f"{float(value or 0):.0f} ms"  # noqa: E731
     place = lambda item: (f"{item.get('operation') or 'query'} on {', '.join(item['tables']) or 'unknown tables'}"  # noqa: E731
                           + (f", issued by {item['issued_by']}" if item.get("issued_by") else "") + (f": {item['shape']}" if item.get("shape") else ""))
-    if request:
-        lines.append(f"The stored request, matched by route, status and time: {request.get('status_code')} in {ms(request.get('duration_ms'))}, "
+
+    def request_lines(request: dict[str, Any], name: str) -> None:
+        lines.append(f"{name}: {request.get('status_code')} in {ms(request.get('duration_ms'))}, "
                      f"{request['queries']} queries in {ms(request['queries_ms'])}"
                      + (f", error type {request['error_type']}" if request.get("error_type") else "") + (" (the trace is incomplete)" if request["incomplete"] else ""))
         if request.get("slowest"):
             lines.append(f"Slowest query, {ms(request['slowest']['duration_ms'])}: {place(request['slowest'])}")
-        lines += [f"Same query {item['count']} times, {ms(item['total_ms'])} together: {place(item)}" for item in request["repeated"]]
+        lines.extend(f"Same query {item['count']} times, {ms(item['total_ms'])} together: {place(item)}" for item in request["repeated"])
+
+    if evidence.get("request"):
+        request_lines(evidence["request"], "The stored request, matched by route, status and time")
     elif evidence.get("candidates"):
-        lines.append(f"{len(evidence['candidates'])} stored requests fit, so none is shown as the one.")
+        lines.append(f"{evidence['fits']} stored requests fit by route, status and time. It is not known which one the page sent; the nearest in time come first.")
+        for number, request in enumerate(evidence["candidates"], 1):
+            request_lines(request, f"Possible request {number}")
     for item in evidence.get("issues") or []:
         lines.append(f"Sentry: {item['type']}{' (the same error)' if item['same_error'] else ''}, {item['count']} times, last {item['last_seen']}"
                      f" in {item.get('environment') or 'an unknown environment'}: {item['message']}")

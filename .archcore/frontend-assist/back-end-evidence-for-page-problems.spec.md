@@ -28,7 +28,7 @@ Not covered: collecting new telemetry, changing Sentry, and problems without a r
 1. WHEN evidence is asked for, the service MUST look only at the route and method of the handler that answers the request, in every stored revision of the back end. Rationale: a local container often runs with an older revision than the newest index.
 2. Traces imported from Sentry MUST NOT count: they come from other environments.
 3. A stored request MUST count only if its method, route and status are equal and it started between 1 second before the page sent its request and 2 seconds after the page got its answer. The answer MUST say `matched_by: time`. WHEN the page got no answer, any status MUST count, and the panel MUST say which status the back end gave.
-4. WHEN exactly one request counts, it MUST be `request`. WHEN several count, they MUST be `candidates`, at most five, and none of them MUST be presented as the one. Rationale: a trace ID would be exact, but the API is often on another origin, where a trace header causes a preflight the API may refuse.
+4. WHEN exactly one request counts, it MUST be `request`. WHEN several count, they MUST be `candidates`, each with its time and queries: the five nearest in time, the nearest first, and `fits` MUST say how many there are. None of them MUST be presented as the one, to the developer, the AI or the agent. Rationale: a trace ID would be exact, but the API is often on another origin, where a trace header causes a preflight the API may refuse.
 5. WHEN nothing counts yet, the panel MUST look again after 5 and 15 seconds, then stop. Rationale: the collector writes in batches.
 
 ### What is shown

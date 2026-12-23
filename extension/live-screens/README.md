@@ -30,7 +30,7 @@ taken out of messages, and what a request sent is never read.
 
 **What the back end did**, on a failed request, shows how long the back end took, its queries (the slowest and the repeated ones)
 and the Sentry issues of the method that answers it. It needs Runtime telemetry or Sentry connected for the back-end project. The
-stored request is found by route, status and time, so when several fit, none is shown.
+stored request is found by route, status and time. When several fit, the nearest five are listed, and you open the one you mean.
 
 **Ask AI** asks Developer Assistant's own model about the component: how it works, why it does something, or how to change
 it. The model gets the component's indexed source, not the page's text, and changes nothing. It needs a personal token, a
