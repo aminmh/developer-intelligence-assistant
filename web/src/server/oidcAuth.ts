@@ -8,7 +8,8 @@ type Role = 'viewer' | 'operator' | 'admin';
 type User = { sub: string; email?: string; name?: string };
 type Store = {
   sessions: Record<string, { user: User; expires: number }>;
-  flows: Record<string, { state: string; nonce: string; verifier: string; expires: number }>;
+  /** `provider` marks a GitLab or GitHub sign-in; without it the flow belongs to the OIDC issuer. */
+  flows: Record<string, { state: string; nonce: string; verifier: string; expires: number; provider?: string }>;
   memberships: Array<{ project_id: string; subject: string; role: Role }>;
   /** Subjects with full access to every project and to data management. */
   global_admins: string[];
@@ -17,7 +18,17 @@ type Store = {
   /** Check-in event and calendar feed tokens; only a hash is kept
    * (.archcore/check-in-calendar/check-in-event-tokens-and-calendar-feed.spec.md). */
   checkin_tokens: CheckinTokenRow[];
+  /** Access read from GitLab or GitHub at sign-in (.archcore/git-sign-in/git-sign-in.spec.md); hand-given roles stay in `memberships`. */
+  git_access: GitAccessRow[];
+  /** Projects added from a Git repository, and the repository whose members may open them. */
+  git_projects: GitProjectRow[];
 };
+export type GitAccessRow = {
+  project_id: string; subject: string; role: 'viewer' | 'operator'; repository: string; name?: string;
+  /** When the provider last confirmed the membership; access pauses GIT_ACCESS_TTL_MS later. */
+  checked_at: string;
+};
+export type GitProjectRow = { project_id: string; repository: string; private: boolean; created_by: string };
 type CheckinTokenRow = {
   token_id: string; kind: 'event' | 'feed'; token_sha256: string; name: string;
   /** Event tokens: the project they post for. */
@@ -37,7 +48,9 @@ type IdeTokenRow = {
 /** Who an IDE token acts for. Teammate and CI tokens carry their project scope and issuer; `ci` marks a CI token. */
 export type IdeTokenUser = User & { projects?: string[]; issued_by?: User; ci?: boolean };
 
+export const GIT_ACCESS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const COOKIE = 'devassistant_session';
+const GIT_FLOW_COOKIE = 'devassistant_git_flow';
 const FLOW_COOKIE = 'devassistant_oidc_flow';
 const SESSION_TTL_MS = Number(process.env.SESSION_TTL_MS || 8 * 60 * 60 * 1000);
 const issuer = (process.env.OIDC_ISSUER || '').replace(/\/+$/, '');
@@ -62,12 +75,21 @@ export function authOnSignIn(listener: (user: User) => void): void { signInListe
 function notify<T>(listeners: Array<(value: T) => void>, value: T): void {
   for (const listener of listeners) { try { listener(value); } catch { /* listeners report their own errors */ } }
 }
-/** Every project membership, for reconciling handoff assignments. */
-export function authMemberships(): MembershipChange[] {
-  return readStore().memberships.map(({ project_id, subject, role }) => ({ project_id, subject, role }));
+const signOutListeners: Array<(sessionKey: string) => void> = [];
+/** Work that follows a sign-out (dropping the session's Git token). */
+export function authOnSignOut(listener: (sessionKey: string) => void): void { signOutListeners.push(listener); }
+/** Every project membership, for reconciling handoff assignments. Paused Git access counts: a holiday ends no assignment. */
+export function authMemberships(): MembershipChange[] { return allMemberships(readStore()); }
+function allMemberships(store: Store, gitRows = store.git_access): Array<{ project_id: string; subject: string; role: Role }> {
+  const byHand = new Set(store.memberships.map((row) => `${row.project_id}\n${row.subject}`));
+  return [...store.memberships, ...gitRows.filter((row) => !byHand.has(`${row.project_id}\n${row.subject}`))]
+    .map(({ project_id, subject, role }) => ({ project_id, subject, role }));
 }
+const gitAccessLive = (row: GitAccessRow, now = Date.now()) => Date.parse(row.checked_at) + GIT_ACCESS_TTL_MS > now;
+/** Memberships that give access now: hand-given roles first, then Git access confirmed in the last 7 days. */
+function liveMemberships(store: Store) { return allMemberships(store, store.git_access.filter((row) => gitAccessLive(row))); }
 
-function emptyStore(): Store { return { sessions: {}, flows: {}, memberships: [], global_admins: [], ide_tokens: [], checkin_tokens: [] }; }
+function emptyStore(): Store { return { sessions: {}, flows: {}, memberships: [], global_admins: [], ide_tokens: [], checkin_tokens: [], git_access: [], git_projects: [] }; }
 function readStore(): Store {
   try {
     const parsed = JSON.parse(fs.readFileSync(storePath, 'utf8')) as Partial<Store>;
@@ -75,6 +97,8 @@ function readStore(): Store {
     if (!Array.isArray(store.global_admins)) store.global_admins = [];
     if (!Array.isArray(store.ide_tokens)) store.ide_tokens = [];
     if (!Array.isArray(store.checkin_tokens)) store.checkin_tokens = [];
+    if (!Array.isArray(store.git_access)) store.git_access = [];
+    if (!Array.isArray(store.git_projects)) store.git_projects = [];
     return store;
   } catch { return emptyStore(); }
 }
@@ -137,7 +161,7 @@ function sessionUser(req: Request): User | null {
 }
 function roleFor(user: User, projectId: string, store = readStore()): Role | null {
   if (isGlobalAdminIn(user, store)) return 'admin';
-  return store.memberships.find((row) => row.project_id === projectId && row.subject === user.sub)?.role ?? null;
+  return liveMemberships(store).find((row) => row.project_id === projectId && row.subject === user.sub)?.role ?? null;
 }
 
 let discoveryCache: { expires: number; value: any } | null = null;
@@ -209,7 +233,7 @@ export function installOidcAuth(app: express.Express): void {
     const flowId = parseCookies(req)[FLOW_COOKIE];
     const store = readStore();
     const flow = flowId ? store.flows[flowId] : undefined;
-    if (!configured() || !flow || flow.expires < Date.now() || req.query.state !== flow.state || typeof req.query.code !== 'string') {
+    if (!configured() || !flow || flow.provider || flow.expires < Date.now() || req.query.state !== flow.state || typeof req.query.code !== 'string') {
       return res.status(401).send('OIDC sign-in could not be validated. Please restart sign-in.');
     }
     delete store.flows[flowId!];
@@ -228,13 +252,8 @@ export function installOidcAuth(app: express.Express): void {
       const tokens = await tokenResponse.json() as any;
       if (!tokenResponse.ok || typeof tokens.id_token !== 'string') throw new Error('Code exchange failed');
       const user = await verifyIdToken(tokens.id_token, flow.nonce, provider.jwks_uri);
-      const sid = crypto.randomBytes(32).toString('base64url');
-      const next = readStore();
-      next.sessions[sessionKey(sid)] = { user, expires: Date.now() + SESSION_TTL_MS };
-      writeStore(next);
-      setCookie(res, COOKIE, sid, SESSION_TTL_MS);
+      authStartSession(res, user);
       clearCookie(res, FLOW_COOKIE);
-      notify(signInListeners, user);
       return res.redirect('/');
     } catch { clearCookie(res, FLOW_COOKIE); return res.status(401).send('OIDC sign-in failed. Please restart sign-in.'); }
   });
@@ -243,6 +262,7 @@ export function installOidcAuth(app: express.Express): void {
     const store = readStore();
     if (sid) delete store.sessions[sessionKey(sid)];
     writeStore(store);
+    if (sid) notify(signOutListeners, sessionKey(sid));
     clearCookie(res, COOKIE);
     res.json({ success: true });
   });
@@ -250,7 +270,7 @@ export function installOidcAuth(app: express.Express): void {
     const user = sessionUser(req);
     if (!user) return res.status(401).json({ error: 'Authentication required.' });
     const store = readStore();
-    const projects = store.memberships.filter((row) => row.subject === user.sub).map(({ project_id, role }) => ({ project_id, role }));
+    const projects: Array<{ project_id: string; role: Role }> = liveMemberships(store).filter((row) => row.subject === user.sub).map(({ project_id, role }) => ({ project_id, role }));
     const globalAdmin = isGlobalAdminIn(user, store);
     if (globalAdmin) projects.push({ project_id: '*', role: 'admin' });
     res.json({ user, projects, globalAdmin, developmentMode: developmentMode() });
@@ -289,7 +309,7 @@ export function installOidcAuth(app: express.Express): void {
   router.get('/projects/:projectId/members', (req, res) => {
     const user = sessionUser(req);
     if (!user || roleFor(user, req.params.projectId) !== 'admin') return res.status(user ? 403 : 401).json({ error: 'Project admin access required.' });
-    res.json({ members: readStore().memberships.filter((row) => row.project_id === req.params.projectId).map(({ subject, role }) => ({ subject, role })) });
+    res.json({ members: projectMembers(readStore(), req.params.projectId) });
   });
   router.put('/projects/:projectId/members/:subject', express.json(), (req, res) => {
     const user = sessionUser(req);
@@ -309,8 +329,11 @@ export function installOidcAuth(app: express.Express): void {
     const store = readStore();
     const existed = store.memberships.some((row) => row.project_id === req.params.projectId && row.subject === req.params.subject);
     store.memberships = store.memberships.filter((row) => !(row.project_id === req.params.projectId && row.subject === req.params.subject));
+    const fromGit = store.git_access.find((row) => row.project_id === req.params.projectId && row.subject === req.params.subject);
+    // Git would grant it again at the next sign-in, so removing it here would only look like it worked.
+    if (!existed && fromGit) return res.status(409).json({ error: 'This access comes from Git. Remove the person from the repository there.' });
     writeStore(store);
-    if (existed) notify(membershipListeners, { project_id: req.params.projectId, subject: req.params.subject, role: null });
+    if (existed) notify(membershipListeners, { project_id: req.params.projectId, subject: req.params.subject, role: fromGit?.role ?? null });
     res.json({ success: true });
   });
   app.use('/api/auth', router);
@@ -325,6 +348,8 @@ export function installOidcAuth(app: express.Express): void {
     const scope = requestProjectScope(req.path, req.body?.project_id, req.query.project_id);
     if ('error' in scope) return res.status(400).json({ error: scope.error });
     const projectId = scope.projectId;
+    // Settings, logs and saved analyses cover the whole server. Naming one's own project must not open them.
+    if (serverWide(req.method, req.path) && !isAdmin(user)) return res.status(403).json({ error: 'Administrator access required.' });
     const readOnlyPost = ['/query', '/query/stream', '/query/result', '/answer', '/code/read', '/code/impact'].includes(req.path)
       || /^\/query\/[^/]+\/evaluate$/.test(req.path);
     if (req.method === 'POST' && req.path === '/runtime/setup-authorization') {
@@ -333,6 +358,8 @@ export function installOidcAuth(app: express.Express): void {
     }
     // A user manages their own IDE tokens; the routes check ownership and the application origin.
     if (req.path === '/ide-tokens' || req.path.startsWith('/ide-tokens/')) return next();
+    // Adding a project from Git: the route checks the repository role, the project ID and the application origin.
+    if (/^\/git-projects(\/repositories)?\/?$/i.test(req.path)) return next();
     // A member manages only their own commit addresses; the handoff service scopes them to the caller.
     if (req.path === '/handoff/identities') return next();
     const safeRequest = ['GET', 'HEAD'].includes(req.method);
@@ -346,12 +373,6 @@ export function installOidcAuth(app: express.Express): void {
         return res.status(403).json({ error: 'Operator access required.' });
       }
     } else {
-      if (req.path.startsWith('/config') && !isAdmin(user)) {
-        return res.status(403).json({ error: 'Administrator access required.' });
-      }
-      if (req.path.startsWith('/runtime/settings') && !isAdmin(user)) {
-        return res.status(403).json({ error: 'Administrator access required.' });
-      }
       const safeMethod = ['GET', 'HEAD'].includes(req.method);
       if (!safeMethod && !(req.method === 'POST' && readOnlyPost) && !isAdmin(user)) {
         return res.status(403).json({ error: 'Project scope or administrator access is required.' });
@@ -361,13 +382,139 @@ export function installOidcAuth(app: express.Express): void {
   });
 }
 
+const SERVER_WIDE = /^\/(config|runtime\/settings|logs|analysis|evaluator)(\/|$)/i;
+const SERVER_WIDE_WRITES = /^\/(tools|chat\/system-prompt|framework-updates|lmstudio|health\/test|docretrieval|structure|code\/index|embeddings\/rebuild-route-feedback)(\/|$)/i;
+/** Whether a request reaches data or settings of the whole server, whatever project it names. Express ignores case, so this does too. */
+export function serverWide(method: string, requestPath: string): boolean {
+  return SERVER_WIDE.test(requestPath) || (!['GET', 'HEAD'].includes(method) && SERVER_WIDE_WRITES.test(requestPath));
+}
+
+// ── GitLab and GitHub sign-in (.archcore/git-sign-in/git-sign-in.spec.md) ──
+
+export function authConfigured(): boolean { return configured(); }
+
+/** Start a browser session for a verified user. Returns the key the session is stored under. */
+export function authStartSession(res: Response, user: User): string {
+  const sid = crypto.randomBytes(32).toString('base64url');
+  const store = readStore();
+  const key = sessionKey(sid);
+  store.sessions[key] = { user, expires: Date.now() + SESSION_TTL_MS };
+  writeStore(store);
+  setCookie(res, COOKIE, sid, SESSION_TTL_MS);
+  notify(signInListeners, user);
+  return key;
+}
+/** The key of the request's session, or null without a session cookie. */
+export function authSessionKey(req: Request): string | null {
+  const sid = parseCookies(req)[COOKIE];
+  return sid ? sessionKey(sid) : null;
+}
+
+/** A sign-in flow for one Git provider: the state and PKCE verifier stay here, tied to this browser by a cookie. */
+export function authStartGitFlow(res: Response, provider: string): { state: string; challenge: string } {
+  const flowId = crypto.randomBytes(32).toString('base64url');
+  const state = crypto.randomBytes(32).toString('base64url');
+  const verifier = crypto.randomBytes(48).toString('base64url');
+  const store = readStore();
+  for (const [id, flow] of Object.entries(store.flows)) if (flow.expires < Date.now()) delete store.flows[id];
+  store.flows[flowId] = { state, nonce: '', verifier, provider, expires: Date.now() + 10 * 60_000 };
+  writeStore(store);
+  setCookie(res, GIT_FLOW_COOKIE, flowId, 10 * 60_000);
+  return { state, challenge: base64url(crypto.createHash('sha256').update(verifier).digest()) };
+}
+/** The verifier of a returning Git flow, once; null when the flow, provider or state does not match or has expired. */
+export function authTakeGitFlow(req: Request, res: Response, provider: string, state: unknown): string | null {
+  const flowId = parseCookies(req)[GIT_FLOW_COOKIE];
+  const store = readStore();
+  const flow = flowId && Object.hasOwn(store.flows, flowId) ? store.flows[flowId] : undefined;
+  clearCookie(res, GIT_FLOW_COOKIE);
+  if (!flow || flow.provider !== provider) return null;
+  delete store.flows[flowId];
+  writeStore(store);
+  return flow.expires >= Date.now() && flow.state === state ? flow.verifier : null;
+}
+
+/** One repository's answer for a user: their role, null when Git says they are not a member, undefined when it could not be asked. */
+export type GitCheck = { project_id: string; repository: string; role: 'viewer' | 'operator' | null | undefined };
+/**
+ * Replace what Git grants a user with fresh answers. An unanswered check keeps the old row and its date, so an
+ * outage neither removes nor extends access; anything not checked any more (source gone or no longer trusted) goes.
+ */
+export function authReplaceGitAccess(user: User, checks: GitCheck[]): void {
+  const store = readStore();
+  const before = allMemberships(store).filter((row) => row.subject === user.sub);
+  const old = store.git_access.filter((row) => row.subject === user.sub);
+  const next: GitAccessRow[] = [];
+  for (const projectId of new Set(checks.map((check) => check.project_id))) {
+    const mine = checks.filter((check) => check.project_id === projectId);
+    const granted = mine.find((check) => check.role === 'operator') ?? mine.find((check) => check.role === 'viewer');
+    if (granted?.role) {
+      next.push({ project_id: projectId, subject: user.sub, role: granted.role, repository: granted.repository,
+        ...(user.name ? { name: user.name } : {}), checked_at: new Date().toISOString() });
+      continue;
+    }
+    const kept = old.find((row) => row.project_id === projectId
+      && mine.some((check) => check.role === undefined && check.repository === row.repository));
+    if (kept) next.push(kept);
+  }
+  store.git_access = [...store.git_access.filter((row) => row.subject !== user.sub), ...next];
+  writeStore(store);
+  const after = allMemberships(store).filter((row) => row.subject === user.sub);
+  for (const row of after) {
+    if (before.find((old) => old.project_id === row.project_id)?.role !== row.role) notify(membershipListeners, row);
+  }
+  for (const row of before) {
+    if (!after.some((now) => now.project_id === row.project_id)) notify(membershipListeners, { ...row, role: null });
+  }
+}
+/** Record a project added from Git and its creator's access. */
+export function authAddGitProject(user: User, project: Omit<GitProjectRow, 'created_by'>): void {
+  const store = readStore();
+  store.git_projects = [...store.git_projects.filter((row) => row.project_id !== project.project_id), { ...project, created_by: user.sub }];
+  store.git_access = store.git_access.filter((row) => !(row.project_id === project.project_id && row.subject === user.sub));
+  store.git_access.push({ project_id: project.project_id, subject: user.sub, role: 'operator', repository: project.repository,
+    ...(user.name ? { name: user.name } : {}), checked_at: new Date().toISOString() });
+  writeStore(store);
+  notify(membershipListeners, { project_id: project.project_id, subject: user.sub, role: 'operator' });
+}
+export function authGitProject(projectId: string): GitProjectRow | null {
+  return readStore().git_projects.find((row) => row.project_id === projectId) ?? null;
+}
+/** Whether any role, token or Git record already names this project. */
+export function authKnowsProject(projectId: string): boolean {
+  const store = readStore();
+  const same = (value?: string) => value?.toLowerCase() === projectId.toLowerCase();
+  return [...store.memberships, ...store.git_access, ...store.git_projects, ...store.checkin_tokens].some((row) => same(row.project_id))
+    || store.ide_tokens.some((row) => same(row.ci_project) || row.projects?.some(same));
+}
+/**
+ * Whether members of this source's repository may open its project. An operator can connect any repository, so only
+ * an administrator's source counts, or the repository a project was added from.
+ */
+export function authTrustsGitSource(source: { project_id: string; user_id: string; repository: string }): boolean {
+  const store = readStore();
+  return source.user_id === developmentUser.sub || roleFor({ sub: source.user_id }, source.project_id, store) === 'admin'
+    || store.git_projects.some((row) => row.project_id === source.project_id && row.repository === source.repository);
+}
+/** A project's members for its administrators; `git` tells access read from Git from a hand-given role. */
+function projectMembers(store: Store, projectId: string) {
+  const fromGit = store.git_access.filter((row) => row.project_id === projectId);
+  return allMemberships(store).filter((row) => row.project_id === projectId).map(({ subject, role }) => {
+    const row = fromGit.find((candidate) => candidate.subject === subject);
+    const byHand = store.memberships.some((candidate) => candidate.project_id === projectId && candidate.subject === subject);
+    return { subject, role, ...(row?.name ? { name: row.name } : {}),
+      ...(row && !byHand ? { git: { provider: subject.split(':')[0], checked_at: row.checked_at, active: gitAccessLive(row) } } : {}) };
+  });
+}
+
 /**
  * The project a request acts on. The URL path wins; a different project_id in the body or query is
  * refused, so a role in one project cannot authorize a write to another.
  */
 export function requestProjectScope(requestPath: string, bodyProject: unknown, queryProject: unknown): { projectId: string } | { error: string } {
   let pathProject = '';
-  const match = /\/projects\/([^/]+)/.exec(requestPath);
+  // `/projects/scope` lists the caller's own projects; `scope` is no project there. The route filters by role.
+  const match = /^\/projects\/scope\/?$/i.test(requestPath) ? null : /\/projects\/([^/]+)/i.exec(requestPath);
   if (match) {
     try { pathProject = decodeURIComponent(match[1]).trim(); } catch { return { error: 'Invalid project identity.' }; }
   }
@@ -589,14 +736,19 @@ export function authStoreSnapshot(): Store { return readStore(); }
 /** Projects the user holds any role in (global admins see every project through other checks). */
 export function authProjectsFor(user: User | null | undefined): string[] {
   if (!user) return [];
-  return [...new Set(readStore().memberships.filter((row) => row.subject === user.sub).map((row) => row.project_id))];
+  return [...new Set(liveMemberships(readStore()).filter((row) => row.subject === user.sub).map((row) => row.project_id))];
 }
 /** Drop every membership of a purged project so a later project with the same id starts with no members. */
 export function authRemoveProjectMemberships(projectId: string): void {
   const store = readStore();
   const kept = store.memberships.filter((row) => row.project_id !== projectId);
-  if (kept.length === store.memberships.length) return;
+  const gitAccess = store.git_access.filter((row) => row.project_id !== projectId);
+  const gitProjects = store.git_projects.filter((row) => row.project_id !== projectId);
+  if (kept.length === store.memberships.length && gitAccess.length === store.git_access.length
+      && gitProjects.length === store.git_projects.length) return;
   store.memberships = kept;
+  store.git_access = gitAccess;
+  store.git_projects = gitProjects;
   writeStore(store);
 }
 export function authIsBootstrapAdmin(user: User): boolean {
@@ -608,7 +760,7 @@ export function authIsGlobalAdmin(user: User | null | undefined): boolean {
 }
 export function authCanRunRuntimeSetup(user: User): boolean {
   if (authIsGlobalAdmin(user)) return true;
-  return readStore().memberships.some((row) => row.subject === user.sub && (row.role === 'operator' || row.role === 'admin'));
+  return liveMemberships(readStore()).some((row) => row.subject === user.sub && (row.role === 'operator' || row.role === 'admin'));
 }
 function isAdmin(user: User): boolean {
   const store = readStore();
@@ -626,6 +778,7 @@ function globalAdminRows(store: Store): Array<{ subject: string; bootstrap: bool
 function knownUsers(store: Store): User[] {
   const bySub = new Map<string, User>();
   for (const session of Object.values(store.sessions)) bySub.set(session.user.sub, session.user);
+  for (const row of store.git_access) if (!bySub.has(row.subject)) bySub.set(row.subject, { sub: row.subject, name: row.name });
   for (const row of store.memberships) if (!bySub.has(row.subject)) bySub.set(row.subject, { sub: row.subject });
   return [...bySub.values()];
 }

@@ -198,6 +198,7 @@ const addedRelations = computed(() => {
   const present = new Set(schema.value ? relationshipKeys(schema.value).values() : []);
   return (shownChanges.value?.relationships ?? []).filter((item) => item.status === 'added' && !present.has(item.key));
 });
+const savedDenied = ref(false);
 const tablesOpen = ref(true);
 const relationsOpen = ref(false);
 const visibleTables = computed(() => {
@@ -213,6 +214,8 @@ const loadAnalyses = async () => {
   try {
     const response = await makeRequest('/api/analysis?limit=100');
     const data = await response.json();
+    savedDenied.value = response.status === 403;
+    if (savedDenied.value) { analyses.value = []; selectedAnalysisId.value = ''; return; }
     if (!response.ok) throw new Error(data.detail || data.error || 'Failed to load saved analyses.');
     analyses.value = (data.analyses || []).filter((item: AnalysisSession) => item.kind !== 'code_index');
     if (!analyses.value.some((analysis) => analysis.id === selectedAnalysisId.value)) selectedAnalysisId.value = analyses.value[0]?.id || '';
@@ -476,7 +479,7 @@ const tableRuntimeMax = computed(() => Math.max(1, ...tableRuntime.value.map((ro
       <div v-else-if="!schema" class="sc-empty">
         <span class="sc-empty-icon"><Table2 aria-hidden="true" /></span>
         <h2>No schema loaded</h2>
-        <p>Choose a saved analysis, or import SQL, DBML or normalized JSON.</p>
+        <p>{{ savedDenied ? 'Saved analyses cover every project, so only an administrator can open them. You can still import SQL, DBML or normalized JSON.' : 'Choose a saved analysis, or import SQL, DBML or normalized JSON.' }}</p>
         <button type="button" class="sc-btn" data-variant="primary" @click="loadSample"><Sparkles aria-hidden="true" />Load sample schema</button>
       </div>
 

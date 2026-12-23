@@ -1086,6 +1086,11 @@
       "source": "clean-uninstall.spec.md",
       "target": "installation/uninstall-never-revokes-at-providers.adr.md",
       "type": "implements"
+    },
+    {
+      "source": "git-sign-in/git-sign-in.spec.md",
+      "target": "git-sign-in/git-sign-in-grants-project-access-from-repository-membership.adr.md",
+      "type": "implements"
     }
   ]
 }

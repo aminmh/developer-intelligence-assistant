@@ -12,7 +12,7 @@ import { deployEventFromGitLab, forwardDeployEvent } from './releaseStatusPublis
  * the only credential, compared in constant time. As with the GitHub webhook, the payload's commits are never
  * trusted: the branch is fetched again and only the repository, branch and pusher name are read from it.
  */
-export type GitTarget = { project_id: string; user_id: string; credential_id: string; branch?: string };
+export type GitTarget = { project_id: string; user_id: string; credential_id: string; branch?: string; remote_url?: string | null };
 
 export type GitWebhookDependencies = {
   apiUrl: string;
@@ -95,8 +95,8 @@ export function registerGitLabWebhook(app: Express, deps: GitWebhookDependencies
     }
     try {
       const pushedBy = typeof payload.user_name === 'string' ? payload.user_name.slice(0, 200) : undefined;
-      const { project_id, user_id, credential_id, branch } = target;
-      if (!await deps.syncGitTarget({ project_id, user_id, credential_id, branch }, pushedBy)) {
+      const { project_id, user_id, credential_id, branch, remote_url } = target;
+      if (!await deps.syncGitTarget({ project_id, user_id, credential_id, branch, ...(remote_url ? { remote_url } : {}) }, pushedBy)) {
         return res.status(503).json({ detail: 'Verified webhook synchronization failed.' });
       }
       return res.status(202).json({ accepted: true });

@@ -22,6 +22,8 @@ from telemetry.registry import SnapshotRegistry, default_registry
 from telemetry.source import SourceService
 
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}\Z")
+# The Git user name sent with a token. GitLab accepts an OAuth sign-in token only as ``oauth2``.
+TOKEN_USERNAMES = ("x-access-token", "oauth2")
 STORED_KEY = re.compile(r"[a-z0-9.-]{1,253}(/[a-z0-9_.-]{1,100}){2,10}\Z")  # host/group/.../name
 BRANCH = re.compile(r"[A-Za-z0-9_./-]{1,200}\Z")
 MAX_GIT_ARCHIVE_BYTES = 64 * 1024 * 1024
@@ -233,10 +235,11 @@ def fetch_branch_archive(repository: str, branch: str, token: str | None = None)
 
 
 def fetch_branch_snapshot(repository: str, branch: str,
-                          token: str | None = None) -> tuple[str, bytes, bytes | None, dict | None]:
+                          token: str | None = None, username: str = TOKEN_USERNAMES[0],
+                          ) -> tuple[str, bytes, bytes | None, dict | None]:
     """The branch head, its tree, its recent history for the secret scan (None when unavailable),
     and who committed it (``telemetry.commit_meta``; None when Git could not say)."""
-    return _fetch(repository, branch, token, with_history=True)
+    return _fetch(repository, branch, token, with_history=True, username=username)
 
 
 def drop_symlinks(archive: bytes) -> bytes:
@@ -256,7 +259,7 @@ def drop_symlinks(archive: bytes) -> bytes:
     return out.getvalue()
 
 
-def _git_env(root: Path, remote: Remote, token: str) -> dict[str, str]:
+def _git_env(root: Path, remote: Remote, token: str, username: str = TOKEN_USERNAMES[0]) -> dict[str, str]:
     env = {key: value for key, value in os.environ.items()
            if key in {"PATH", "HOME", "TMPDIR", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "SSH_AUTH_SOCK"}}
     env.update({"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
@@ -271,11 +274,12 @@ def _git_env(root: Path, remote: Remote, token: str) -> dict[str, str]:
         askpass.write_text(
             "#!/usr/bin/env python3\nimport os, sys\n"
             "prompt = sys.argv[1].lower() if len(sys.argv) > 1 else ''\n"
-            "print('x-access-token' if 'username' in prompt else os.environ['DA_GITHUB_TOKEN'])\n",
+            "print(os.environ['DA_GIT_USERNAME'] if 'username' in prompt else os.environ['DA_GITHUB_TOKEN'])\n",
             encoding="utf-8",
         )
         askpass.chmod(0o700)
-        env.update({"GIT_ASKPASS": str(askpass), "GIT_ASKPASS_REQUIRE": "force", "DA_GITHUB_TOKEN": token})
+        env.update({"GIT_ASKPASS": str(askpass), "GIT_ASKPASS_REQUIRE": "force", "DA_GITHUB_TOKEN": token,
+                    "DA_GIT_USERNAME": username})
     return env
 
 
@@ -289,7 +293,7 @@ _GIT_REMOTE_OPTIONS = ["-c", "http.followRedirects=false"]
 
 
 def _fetch(repository: str, branch: str, token: str | None,
-           *, with_history: bool) -> tuple[str, bytes, bytes | None, dict | None]:
+           *, with_history: bool, username: str = TOKEN_USERNAMES[0]) -> tuple[str, bytes, bytes | None, dict | None]:
     remote = parse_remote(repository)
     branch = validate_branch(branch)
     token = _clean_token(token)
@@ -299,7 +303,7 @@ def _fetch(repository: str, branch: str, token: str | None,
         root = Path(temp)
         work = root / "repo"
         work.mkdir(mode=0o700)
-        env = _git_env(root, remote, token)
+        env = _git_env(root, remote, token, username)
         _git(["init", "--quiet"], str(work), env)
         _git(["remote", "add", "origin", remote.url], str(work), env)
         _git([*_GIT_REMOTE_OPTIONS, "fetch", "--quiet", "--depth=1", "origin", f"refs/heads/{branch}"], str(work), env)
@@ -521,13 +525,16 @@ class GitSourceService:
                 "state": result.get("state")}
 
     def synchronize(self, user_id: str, project_id: str, token: str | None = None, *,
-                    pushed_by: str | None = None) -> dict[str, Any]:
+                    pushed_by: str | None = None, token_username: str | None = None) -> dict[str, Any]:
         source = self.registry.get_git_source(user_id, project_id)
         if source is None:
             raise GitSyncError("git_source_missing", "Configure a GitHub repository before synchronizing.")
+        if token_username is not None and token_username not in TOKEN_USERNAMES:
+            raise GitSyncError("git_credential_invalid", "The Git user name for this token is not supported.")
         self.registry.update_git_source_status(user_id, project_id, status="fetching", error_code=None)
         try:
-            fetched = self.fetcher(source.get("remote_url") or source["repository"], source["branch"], token)
+            fetched = self.fetcher(source.get("remote_url") or source["repository"], source["branch"], token,
+                                   *([token_username] if token_username else []))
             commit_sha, archive = fetched[0], fetched[1]
             from telemetry.commit_meta import merged
             commit = merged(fetched[3] if len(fetched) > 3 else None, branch=source["branch"], pushed_by=pushed_by)

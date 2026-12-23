@@ -24,6 +24,7 @@ const total = ref(0);
 const hasMore = ref(false);
 const deletionMode = ref<'soft' | 'hard'>('soft');
 const autoRefresh = ref(false);
+const denied = ref(false);
 const expanded = ref(new Set<string>());
 const clearTarget = ref<DeveloperLogType | 'all' | null>(null);
 const savingMode = ref(false);
@@ -61,6 +62,8 @@ const load = async (append = false) => {
   try {
     const response = await makeRequest(`/api/logs?${query}`);
     const data = await response.json() as DeveloperLogsResponse & { detail?: string };
+    denied.value = response.status === 403;
+    if (denied.value) { autoRefresh.value = false; events.value = []; total.value = 0; hasMore.value = false; return; }
     if (!response.ok) throw new Error(data.detail || 'Logs unavailable.');
     events.value = append ? [...events.value, ...data.events] : data.events;
     total.value = data.total;
@@ -281,6 +284,11 @@ onBeforeUnmount(() => {
       <div v-if="!events.length && loading" class="lg-stream lg-empty">
         <RefreshCw class="lg-spin lg-empty-spin" />
         <span>Loading logs…</span>
+      </div>
+      <div v-else-if="denied" class="lg-stream lg-empty" role="status">
+        <span class="lg-empty-icon"><SearchX /></span>
+        <b>Only administrators can open the logs</b>
+        <span>They cover every project on this server.</span>
       </div>
       <div v-else-if="!events.length" class="lg-stream lg-empty">
         <span class="lg-empty-icon"><SearchX /></span>

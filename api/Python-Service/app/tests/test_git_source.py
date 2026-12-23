@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import io
+import os
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -193,6 +195,25 @@ class GitSourceTests(unittest.TestCase):
         self.assertEqual(self.registry.claim_job(), ("sample", "a" * 40))
         self.registry.finish_job("sample", "a" * 40, success=True)
         self.assertEqual(self.git.status("user-1", "sample")["status"], "ready")
+
+    def test_a_sign_in_token_carries_its_git_user_name_and_only_known_names_are_accepted(self):
+        seen = []
+        service = GitSourceService(self.registry, self.source_service,
+                                   lambda *args: seen.append(args) or ("a" * 40, self.archived))
+        service.synchronize("user-1", "sample", "oauth-token", token_username="oauth2")
+        self.assertEqual(seen, [("owner/repo", "main", "oauth-token", "oauth2")])
+        with self.assertRaises(GitSyncError):
+            service.synchronize("user-1", "sample", "oauth-token", token_username="someone")
+        self.assertEqual(len(seen), 1)
+
+    def test_git_is_answered_with_the_chosen_user_name_and_the_token(self):
+        remote = git_source.parse_remote("https://git.example.com/team/shop.git")
+        for username in ("x-access-token", "oauth2"):
+            with tempfile.TemporaryDirectory() as temp:
+                env = {**os.environ, **git_source._git_env(Path(temp), remote, "tok", username)}
+                ask = [subprocess.run([env["GIT_ASKPASS"], prompt], env=env, capture_output=True, text=True).stdout.strip()
+                       for prompt in ("Username for 'https://git.example.com':", "Password for 'https://git.example.com':")]
+                self.assertEqual(ask, [username, "tok"])
 
     def test_cancelling_a_queued_index_job_is_never_claimed_and_the_revision_can_be_indexed_again(self):
         self.git.synchronize("user-1", "sample", "read-only-token")
