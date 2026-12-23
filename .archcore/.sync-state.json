@@ -1103,6 +1103,36 @@
       "type": "depends_on"
     },
     {
+      "source": "frontend-assist/page-problems-next-steps.plan.md",
+      "target": "frontend-assist/back-end-evidence-for-page-problems.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "frontend-assist/page-problems-next-steps.plan.md",
+      "target": "frontend-assist/responses-checked-against-the-contract.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "frontend-assist/page-problems-next-steps.plan.md",
+      "target": "frontend-assist/agent-runs-from-the-panel.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "frontend-assist/back-end-evidence-for-page-problems.spec.md",
+      "target": "frontend-assist/page-problems.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "frontend-assist/responses-checked-against-the-contract.spec.md",
+      "target": "frontend-assist/page-problems.spec.md",
+      "type": "extends"
+    },
+    {
+      "source": "frontend-assist/agent-runs-from-the-panel.spec.md",
+      "target": "regression/agent-change-verification.spec.md",
+      "type": "depends_on"
+    },
+    {
       "source": "frontend-assist/ask-about-a-component.spec.md",
       "target": "agent-tools/remote-model-source-access-requires-project-consent.adr.md",
       "type": "depends_on"

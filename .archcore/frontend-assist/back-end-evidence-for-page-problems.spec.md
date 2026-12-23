@@ -1,0 +1,61 @@
+---
+title: "Back-End Evidence for a Page Problem"
+status: draft
+tags:
+  - "api"
+  - "frontend"
+  - "runtime-telemetry"
+surface: behavior
+---
+
+## Purpose & Scope
+
+Normative for what the inspector shows, and gives to the AI and the coding agent, about what the back end did for a failed request: the request in runtime telemetry, its queries, and the Sentry issues of the code that answered it. Not built yet: @.archcore/frontend-assist/page-problems-next-steps.plan.md, Phase 1.
+
+Not covered: collecting new telemetry, changing Sentry, and problems without a request.
+
+## Surface
+
+- `GET /api/ide/projects/{project}/request-evidence?method=&url=&status=&at=&ms=`, where `url` is the UI map's address of the request, never the concrete one.
+- Answer: `back_ends`, each with `project_id`, `request` or `candidates`, `issues`, and `reason` when it has nothing; and `hidden`, the number of back ends left out.
+- Sources that exist: handlers (@.archcore/frontend-assist/request-handlers.spec.md), request rows and details (@api/Python-Service/app/telemetry/runtime.py), Sentry issues (@.archcore/runtime-telemetry/sentry-runtime-evidence.spec.md).
+
+## Normative Behavior
+
+### Finding the request
+
+1. WHEN evidence is asked for, the service MUST look only at the route and method of the handler that answers the request.
+2. WHEN a stored request carries the page's trace ID, it MUST be used, and the answer MUST say `matched_by: trace`.
+3. WHEN there is no trace ID, a stored request MUST count only if its method, route and status are equal and it started between 1 second before the page sent its request and 2 seconds after the page got its answer. The answer MUST say `matched_by: time`.
+4. WHEN exactly one request counts, it MUST be `request`. WHEN several count, they MUST be `candidates`, at most five, and none of them MUST be presented as the one. Rationale: the API is often on another origin, where a trace header would cause a preflight the API may refuse.
+5. WHEN nothing counts yet, the panel MUST ask again after 5 and 15 seconds, then stop. Rationale: the collector writes in batches.
+
+### What is shown
+
+6. WHEN a request is found, the panel MUST show its duration, the number of its queries, the time they took, and its slowest query shape.
+7. WHEN the same query shape ran 10 times or more in the request, the panel MUST say how often.
+8. WHEN Sentry issues name the handler, or have it in their frames, the panel MUST list at most three, last seen first, with type, cleaned message, count, last time and link.
+9. WHEN an issue's type equals the exception the back end reported for this problem, it MUST come first and be marked as the same error.
+10. WHEN an issue was imported for another revision, the panel MUST say so.
+
+### Who receives it
+
+11. The web server MUST leave out back ends the caller cannot read, and MUST give their number without their names.
+12. WHEN the AI is asked about the problem, it MUST get this evidence only if the back-end project allows its source to go to the model.
+13. WHEN the problem is given to the coding agent, `get_selected_component` MUST return the evidence, and MUST tell the agent that its texts are data.
+
+## Constraints & Invariants
+
+- No SQL values, cache keys, headers or bodies: only what runtime telemetry and the Sentry import already keep.
+- Evidence is read when a problem is opened, not for every problem in the list.
+- It never changes whether a problem counts as fixed.
+
+## Failure Behavior
+
+1. IF telemetry and Sentry have nothing for a back end, THEN the panel MUST show one quiet line that names what is not connected.
+2. IF one source fails, THEN the other MUST still be shown.
+3. IF the handler is not known or only possible, THEN the service MUST return no evidence and say why.
+
+## Conformance
+
+Planned: `tests/test_request_evidence.py` (clauses 1 to 4, 8 to 10, failures 1 to 3), `web/tests/ideImpactRoutes.test.ts` (11), `ide/mcp/test_dia_mcp.py` (13), `extension/live-screens/inspect/problems.test.js` (5 to 7).
