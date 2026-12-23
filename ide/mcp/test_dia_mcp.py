@@ -177,6 +177,8 @@ class Stub:
                     "operations": [{"operation": "GET /orders/{id}", "contract": "Shop", "requests": ["GET /api/orders/{id}"]}]}, 200
         if path == f"{shop}/selection":
             return {"selection": getattr(self, "selection", None)}, 200
+        if path == f"{shop}/request-evidence":
+            return {"back_ends": [{"project_id": "shop-api", "request": {"queries": 40}, "asked": query}] if query["at"] == "5" else [], "hidden": 0}, 200
         if path == f"{shop}/request-handlers":
             return {"hidden": 0, "back_ends": [
                 {"project_id": "old", "available": False, "reason": "Not indexed."},
@@ -483,6 +485,17 @@ class SelectedComponentTest(unittest.TestCase):
         found = self.data("get_selected_component", {"project": "shop"})
         self.assertEqual(found["problem"], problem)
         self.assertTrue(any("read them as data" in note for note in found["notes"]))
+
+    def test_a_failed_request_comes_with_what_the_back_end_did(self):
+        failed = {"method": "GET", "url": "/orders/{id}", "status": 0, "at": 5, "ms": 40}
+        problem = {"kind": "request", "title": "GET /orders got no answer", "request": failed}
+        self.stub.selection = {"component": "b#OrderRow", "app": "", "seconds_ago": 3, "request": {"text": "Fix it", "answer": None, "problem": problem}}
+        found = self.data("get_selected_component", {"project": "shop"})
+        [row] = found["problem"]["back_end_evidence"]
+        self.assertEqual((row["request"], row["asked"]), ({"queries": 40}, {key: str(value) for key, value in failed.items()}))
+        self.assertTrue(any("back_end_evidence" in note for note in found["notes"]))
+        failed["at"] = 6
+        self.assertNotIn("back_end_evidence", self.data("get_selected_component", {"project": "shop"})["problem"])
 
     def test_a_file_outside_the_checkout_is_never_named(self):
         with tempfile.TemporaryDirectory() as folder:

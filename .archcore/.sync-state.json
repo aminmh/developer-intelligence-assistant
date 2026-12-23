@@ -1133,6 +1133,11 @@
       "type": "depends_on"
     },
     {
+      "source": "frontend-assist/agent-runs-from-the-panel.spec.md",
+      "target": "frontend-assist/helper-runs-the-developers-agent-after-desktop-approval.adr.md",
+      "type": "depends_on"
+    },
+    {
       "source": "frontend-assist/ask-about-a-component.spec.md",
       "target": "agent-tools/remote-model-source-access-requires-project-consent.adr.md",
       "type": "depends_on"

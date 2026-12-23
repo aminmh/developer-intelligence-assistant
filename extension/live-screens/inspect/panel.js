@@ -56,6 +56,7 @@
     .problem .mono b { color: #fecdd3; }
     .problem.better .mono b { color: #a7f3d0; }
     .good { color: #a7f3d0; font-size: 12px; }
+    a { color: #a5f3fc; }
     p + .row { margin-top: 6px; }
     .method { font-weight: 700; color: #67e8f9; }
     .row { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
@@ -183,7 +184,7 @@
     return section('Inside, from the page down', h('div', { class: 'row' }, rows.reverse().flatMap((row, index) => (index ? [h('span', { class: 'dim' }, '›'), row] : [row]))));
   }
 
-  const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+  const plural = (count, word, many = `${word}s`) => `${count} ${count === 1 ? word : many}`;
   const names = (items) => items.slice(0, 3).map((item) => item.name).join(', ') + (items.length > 3 ? ` and ${items.length - 3} more` : '');
 
   /** The screens a change reaches, and what the map cannot follow to a screen: a short list must not look complete. */
@@ -492,7 +493,7 @@
     }
     const known = problems.find((item) => globalThis.IndexrProblems.sameProblem(item.key, problem.key));
     if (known) problems = problems.filter((item) => item !== known);
-    const item = known ? Object.assign(known, problem.method ? { key: problem.key, method: problem.method, title: problem.title, earlier: false } : {}, { count: known.count + 1, at: problem.at, similar: null, before: false, place: problem.place || known.place, component: known.component || problem.component }) : { ...problem, count: 1 };
+    const item = known ? Object.assign(known, problem.method ? { key: problem.key, method: problem.method, title: problem.title, earlier: false } : {}, { count: known.count + 1, at: problem.at, ms: problem.ms, evidence: null, similar: null, before: false, place: problem.place || known.place, component: known.component || problem.component }) : { ...problem, count: 1 };
     if (item.kind === 'request') item.marks = [...new Set([...(item.marks || []), globalThis.IndexrProblems.markOf(report.url)])].slice(-20);
     else Object.assign(item, { path: pathNow(), alone: pressed <= opened, after: Math.max(0, item.at - opened) });
     problems = [item, ...problems].slice(0, MAX_PROBLEMS);
@@ -517,14 +518,58 @@
     places.push(place);
     return node;
   }
-  const ago = (at) => { const seconds = Math.max(0, Math.round((Date.now() - at) / 1000)); return seconds < 2 ? 'just now' : seconds < 60 ? `${seconds} s ago` : `${Math.round(seconds / 60)} min ago`; };
+  const ago = (at) => { const seconds = Math.max(0, Math.round((Date.now() - at) / 1000)); return seconds < 2 ? 'just now' : seconds < 60 ? `${seconds} s ago` : seconds < 5400 ? `${Math.round(seconds / 60)} min ago` : seconds < 129600 ? `${Math.round(seconds / 3600)} hours ago` : `${Math.round(seconds / 86400)} days ago`; };
   const tail = (file) => (String(file).split('/').length > 5 ? `…/${String(file).split('/').slice(-4).join('/')}` : file);
+
+  /** Reads what the back end did for a failed request. The collector writes in batches, so a request that is not stored yet
+   * is looked for again after 5 and 15 seconds. */
+  async function lookBehind(item, waits = [5000, 10000]) {
+    const { at } = item;
+    if (waits.length === 2) item.evidence = { loading: true };
+    changed();
+    const reply = await ask({ type: 'inspect:evidence', problem: { kind: item.kind, call: item.call, at, ms: item.ms, status: item.status, server: item.server } });
+    if (item.at !== at || !problems.includes(item) || !host.isConnected) return;      // it failed again meanwhile, or is gone
+    const again = !reply.error && waits.length > 0 && reply.evidence.back_ends.some((row) => row.retry);
+    item.evidence = reply.error ? { error: reply.error } : { ...reply.evidence, waiting: again };
+    changed();
+    if (again) setTimeout(() => { if (item.at === at && item.evidence?.waiting && problems.includes(item) && host.isConnected) lookBehind(item, waits.slice(1)); }, waits[0]);
+  }
+  const time = (ms) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms * 10) / 10} ms`);
+  const lastPart = (name) => String(name || '').split('\\').pop();
+  const query = (entry) => `${entry.operation || 'Query'}${entry.tables?.length ? ` on ${entry.tables.join(', ')}` : ''}${entry.issued_by ? ` · ${lastPart(entry.issued_by)}` : ''}`;
+  function backEnd(item) {
+    if (!item.call?.sure || item.before) return null;
+    const found = item.evidence;
+    if (!found) return h('div', { class: 'row gap' }, h('button', { type: 'button', onclick: () => lookBehind(item) }, 'What the back end did'));
+    if (found.loading) return h('p', { class: 'dim' }, 'Reading what the back end did…');
+    if (found.error) return h('p', { class: 'warn' }, found.error);
+    const parts = found.back_ends.flatMap((row) => {
+      const { request, candidates = [], issues = [] } = row;
+      return [
+        request && !item.status && h('p', { class: 'warn' }, `The back end did answer, with ${request.status_code}. The browser did not let the page read it: check the allowed origins (CORS).`),
+        request && h('p', null, h('b', null, `${request.status_code} in ${time(request.duration_ms)}`), request.queries ? ` · ${plural(request.queries, 'query', 'queries')} in ${time(request.queries_ms)}` : ' · no queries', request.incomplete ? ' (not all of it was stored)' : ''),
+        request?.error_type && h('p', { class: 'dim' }, `Error type: ${lastPart(request.error_type)}`),
+        request?.slowest && h('p', { class: 'dim' }, `Slowest, ${time(request.slowest.duration_ms)}: ${query(request.slowest)}`),
+        ...(request?.repeated || []).map((entry) => h('p', { class: 'dim' }, h('b', null, `${entry.count} times, ${time(entry.total_ms)}: `), query(entry))),
+        candidates.length > 0 && h('p', { class: 'dim' }, `${candidates.length} stored requests fit this one, so none is shown.`),
+        ...issues.map((issue) => h('p', null, issue.same_error && h('b', null, 'Same error in Sentry: '), !issue.same_error && 'Sentry: ',
+          issue.link ? h('a', { href: issue.link, target: '_blank', rel: 'noreferrer' }, lastPart(issue.type)) : lastPart(issue.type),
+          h('span', { class: 'dim' }, ` ${issue.message || ''} · ${plural(issue.count, 'time')}, last ${ago(Date.parse(issue.last_seen) || Date.now())}${issue.environment ? ` in ${issue.environment}` : ''}`))),
+        issues.some((issue) => issue.other_code) && h('p', { class: 'dim' }, 'The release behind these issues is not known, so their code may differ from yours.'),
+        ...(row.missing || []).filter((line) => !(found.waiting && row.retry && /^No stored request/.test(line))).map((line) => h('p', { class: 'dim' }, line)),
+      ].filter(Boolean);
+    });
+    return h('div', { class: 'answer gap' }, h('span', { class: 'dim' }, 'What the back end did'), ...parts,
+      found.waiting && h('p', { class: 'dim' }, 'The request is not stored yet. Looking again in a few seconds…'),
+      !found.back_ends.length && h('p', { class: 'dim' }, found.hidden ? 'It is answered by a back end you cannot open in Developer Assistant.' : 'No back end of this project answers this request.'));
+  }
 
   function card(item, current) {
     const target = current || item.component;
     const lines = [];
     if (item.server) lines.push(h('p', null, h('b', null, item.server.exception.split('\\').pop()), `: ${item.server.message}`), item.server.file && h('p', { class: 'mono dim' }, `${tail(item.server.file)}${item.server.line ? `:${item.server.line}` : ''}`));
     for (const handler of item.handlers || []) lines.push(h('div', { class: 'answer' }, h('span', { class: 'dim' }, handler.possible || !item.call?.sure ? 'possibly ' : '→ '), h('b', { class: 'mono' }, handler.handler), h('div', { class: 'dim' }, `${handler.back_end} · ${handler.file || ''}${handler.line ? `:${handler.line}` : ''}`)));
+    lines.push(backEnd(item));
     if (item.place) lines.push(h('p', { class: 'mono dim' }, `${item.kind === 'request' ? 'Sent' : 'Thrown'} from ${tail(item.place.file)}${item.place.fn ? ` · ${item.place.fn}` : ''}`));
     const state = item.before ? h('p', { class: 'good' }, item.kind === 'request' ? 'Not sent again since the page reloaded. It leaves this list when it works.'
       : hidden(item) ? 'Not seen since the page reloaded, but a request fails now that did not before, so it may only be hidden.'

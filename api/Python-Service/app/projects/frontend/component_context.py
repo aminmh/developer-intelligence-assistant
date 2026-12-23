@@ -5,9 +5,12 @@ Spec: @.archcore/frontend-assist/ask-about-a-component.spec.md
 
 from __future__ import annotations
 
+import logging
 import posixpath
 import re
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 MAX_SOURCE_CHARS = 9_000
 MAX_TEMPLATE_CHARS = 6_000
@@ -83,8 +86,21 @@ def _latest_source(project_id: str) -> Any:
     return resolve_source(ToolContext(workflow="chat", project_id=project_id, revision_id=revision["revision_id"]))
 
 
-def _problem(problem: dict[str, Any], latest_source: Any) -> list[str]:
-    """What went wrong on the page, and the back-end code behind it: the method that answers, and where it threw."""
+def _evidence(project_id: str, back_end: str, request: dict[str, Any], exception: str) -> list[str]:
+    """What the back end recorded for the failed request, when that project lets its data go to the model."""
+    from infra.remote_consent import remote_source_allowed
+    from telemetry.request_evidence import as_lines, request_evidence
+
+    if not remote_source_allowed(back_end):
+        return []
+    found = request_evidence(project_id, method=str(request.get("method")), url=str(request.get("url")), status=int(request.get("status") or 0),
+                             at=int(request.get("at") or 0), ms=int(request.get("ms") or 0), exception=exception, only=back_end)
+    return [line for row in found["back_ends"] for line in as_lines(row)]
+
+
+def _problem(project_id: str, problem: dict[str, Any], latest_source: Any, evidence: Any) -> list[str]:
+    """What went wrong on the page, and the back-end code behind it: the method that answers, where it threw, and what
+    the back end recorded."""
     from agent_tools.types import ToolCallRejected
 
     text = lambda value: " ".join(str(value or "").split())  # noqa: E731
@@ -97,6 +113,15 @@ def _problem(problem: dict[str, Any], latest_source: Any) -> list[str]:
     if not handler:
         return lines
     lines.append(f"The request is answered by {text(handler.get('handler'))} in project {text(handler.get('project'))}, {text(handler.get('file'))}:{handler.get('line') or 1}")
+    request = problem.get("request") if isinstance(problem.get("request"), dict) else None
+    if request:
+        try:
+            recorded = evidence(project_id, str(handler.get("project")), request, str(server.get("exception") or ""))
+        except Exception:  # noqa: BLE001 — the question can be answered without it
+            logger.warning("The back-end evidence of a problem could not be read", exc_info=True)
+            recorded = []
+        if recorded:
+            lines += ["What the back end recorded for it:", *(f"- {text(line)}" for line in recorded)]
     try:
         root = latest_source(str(handler.get("project")))
     except (ToolCallRejected, OSError, ValueError):
@@ -119,7 +144,8 @@ def _problem(problem: dict[str, Any], latest_source: Any) -> list[str]:
 
 
 def selected_component(project_id: str, revision_id: str | None, selection: dict[str, Any], *,
-                       ui_map_loader: Any = None, source_resolver: Any = None, latest_source: Any = None) -> dict[str, str]:
+                       ui_map_loader: Any = None, source_resolver: Any = None, latest_source: Any = None,
+                       evidence: Any = None) -> dict[str, str]:
     """``{"name", "file", "text"}`` for the model. ``selection`` holds ``id`` and optionally ``app``, ``element`` and ``problem``."""
     from agent_tools.types import ToolCallRejected, ToolContext
 
@@ -160,7 +186,7 @@ def selected_component(project_id: str, revision_id: str | None, selection: dict
               + (f" and {len(requests) - MAX_REQUESTS} more" if len(requests) > MAX_REQUESTS else "")]
 
     if isinstance(selection.get("problem"), dict):
-        lines += _problem(selection["problem"], latest_source or _latest_source)
+        lines += _problem(project_id, selection["problem"], latest_source or _latest_source, evidence or _evidence)
 
     try:
         root = source_resolver(ToolContext(workflow="chat", project_id=project_id, revision_id=ui_map["revision_id"]))

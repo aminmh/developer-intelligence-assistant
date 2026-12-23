@@ -11,7 +11,7 @@ surface: behavior
 
 Normative for a "Fix it here" action: the local helper starts the coding agent the developer already uses, shows its change on the running page, and lets them keep or undo it. Not built yet: @.archcore/frontend-assist/page-problems-next-steps.plan.md, Phase 3.
 
-**This spec needs a decision first.** @.archcore/regression/agent-change-verification.spec.md says that DIA never builds, runs or edits project code. Nothing here may be built until an ADR changes that rule. The proposed wording: "DIA's services never build, run or edit project code. On the developer's computer, the helper may start the developer's own coding agent in a checkout they chose, after they approve it on the desktop."
+It rests on @.archcore/frontend-assist/helper-runs-the-developers-agent-after-desktop-approval.adr.md.
 
 Not covered: DIA's own model editing files, runs without the developer present, commits and pushes.
 

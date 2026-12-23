@@ -57,10 +57,12 @@ test('a failed request names its component, or asks which one', () => {
 });
 
 test('only cleaned fields leave the browser', () => {
-  const problem = { ...request('/api/orders/77'), handlers: [{ back_end: 'shop-api', handler: 'B@show', file: 'app/B.php', line: 3 }], url: 'x', extra: 'y' };
-  assert.deepEqual(wire(problem), { kind: 'request', title: 'GET /orders/{id} returned 500', handler: { project: 'shop-api', handler: 'B@show', file: 'app/B.php', line: 3 } });
+  const problem = { ...request('/api/orders/77'), at: 1766500000000, ms: 40.4, handlers: [{ back_end: 'shop-api', handler: 'B@show', file: 'app/B.php', line: 3 }], url: 'x', extra: 'y' };
+  assert.deepEqual(wire(problem), { kind: 'request', title: 'GET /orders/{id} returned 500', request: { method: 'GET', url: '/orders/{id}', status: 500, at: 1766500000000, ms: 40 }, handler: { project: 'shop-api', handler: 'B@show', file: 'app/B.php', line: 3 } });
   assert.equal(wire({ ...problem, handlers: [...problem.handlers, ...problem.handlers] }).handler, undefined);   // two possible methods: neither is sent
   assert.equal(wire(null), null);
+  assert.equal(wire(request('/nothing/9')).request, undefined);                 // not in the UI map, so its address stays here
+  assert.equal(wire({ ...problem, call: { ...problem.call, sure: false } }).request, undefined);
 });
 
 test('a line of a bundled script leads to its source file', () => {

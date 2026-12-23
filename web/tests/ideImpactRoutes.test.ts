@@ -17,6 +17,33 @@ test('the back-end code behind requests names only back ends the user can read',
   });
 });
 
+test('what the back end did names only back ends the user can read', async () => {
+  const route = 'GET /api/ide/projects/:projectId/request-evidence';
+  const query = { method: 'GET', url: '/api/orders/{id}', status: '500', at: '1766500000000', ms: '40', exception: 'ErrorException' };
+  await withPython(() => ({ project_id: 'web', back_ends: [{ project_id: 'api', issues: [] }, { project_id: 'payroll', issues: [{ type: 'Secret' }] }] }), async (calls) => {
+    const { call } = ideApi(['web', 'api']);
+    assert.equal((await call(route, { params: { projectId: 'payroll' }, query })).statusCode, 403);
+    assert.deepEqual((await call(route, { params: { projectId: 'web' }, query })).body, { back_ends: [{ project_id: 'api', issues: [] }], hidden: 1 });
+    for (const bad of [{ method: 'get' }, { url: '' }, { at: '0' }, { at: 'x' }, { status: '700' }, { ms: '-1' }, { ms: '1.5' }, { url: ['a', 'b'] }]) {
+      assert.equal((await call(route, { params: { projectId: 'web' }, query: { ...query, ...bad } })).statusCode, 400, JSON.stringify(bad));
+    }
+    assert.deepEqual(calls, [`GET http://python-api/frontend/projects/web/request-evidence?${new URLSearchParams({ method: 'GET', url: '/api/orders/{id}', status: '500', at: '1766500000000', ms: '40', exception: 'ErrorException' })}`]);
+  });
+});
+
+test('a problem keeps its request only when it is complete', async () => {
+  const [PUT, GET] = ['PUT', 'GET'].map((method) => `${method} /api/ide/projects/:projectId/selection`);
+  const { call } = ideApi(['web']);
+  const params = { projectId: 'web' };
+  const request = { method: 'GET', url: '/api/orders/{id}', status: 500, at: 1766500000000, ms: 40 };
+  const kept = async (value: unknown) => {
+    await call(PUT, { params, body: { component: 'a', request: { text: 'Fix', problem: { title: 'GET failed', request: value } } } });
+    return (await call(GET, { params })).body.selection.request.problem.request;
+  };
+  assert.deepEqual(await kept({ ...request, body: 'secret' }), request);
+  for (const bad of [null, 'x', { ...request, at: '1' }, { ...request, method: 'GET /x' }, { ...request, status: 1e6 }]) assert.equal(await kept(bad), undefined);
+});
+
 test('a selection is kept for its owner only, without page text, for an hour', async () => {
   const [PUT, GET] = ['PUT', 'GET'].map((method) => `${method} /api/ide/projects/:projectId/selection`);
   const user: Record<string, any> = { sub: 'alice' };
