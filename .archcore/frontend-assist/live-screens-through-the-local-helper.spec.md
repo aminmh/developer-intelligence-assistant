@@ -14,8 +14,9 @@ How screen views reach the Live tab during local development without any change 
 ## Surface
 
 - Extension to helper: `POST http://127.0.0.1:47831/live-views`, JSON `{v, origin, spans[]}`; each span has `trace_id`, `span_id`, `start_ms`, `duration_ms`, a `path` (or a page-given `route`) and optional `fcp_ms`, `lcp_ms`, `inp_ms`, `cls`, `ttfb_ms`.
-- Live tab to helper, authorized by the helper token: `POST /live-views/site` (register host, project, revision, route templates), `/live-views/sites` (list), `/live-views/site/remove`.
-- Helper health: `GET /health` reports `api_version` 46 or higher and a `live_views` block with received, forwarded and failed counts.
+- Live tab to helper, authorized by the helper token: `POST /live-views/site` (register host or host:port, project, revision, route templates), `/live-views/sites` (list), `/live-views/site/remove`.
+- Extension to helper: `POST /live-views/lookup`, JSON `{origin}`, answers `{project_id, revision_id}` of the registered site or `{project_id: null}`; used by @.archcore/frontend-assist/component-inspector.spec.md.
+- Helper health: `GET /health` reports `api_version` 48 or higher and a `live_views` block with received, forwarded and failed counts.
 - Live tab to Python service: screen views and one view's detail, each with `requests_match` of `trace`, `time` or null.
 
 ## Normative Behavior
@@ -36,6 +37,10 @@ How screen views reach the Live tab during local development without any change 
 14. WHEN the Live tab lists screens, it MUST order them by their latest view, newest first, and MUST offer an All screens entry listing every view newest first.
 15. WHEN a metric column heading or value is hovered, the Live tab MUST show what the metric measures and its good and poor thresholds.
 
+16. WHEN a page's address names a port, the helper MUST use the site registered for that host and port, and only when there is none the site registered for the host without a port.
+17. WHEN a site is registered with a port, the helper MUST remove the same project's registration of that host without a port.
+18. WHEN a lookup comes from another computer or from an origin that is not an extension's (clause 1), the helper MUST answer 403.
+
 ## Constraints & Invariants
 
 - The helper accepts at most 65,536 bytes and 30 spans per post, starts no older than 1 hour and no later than 5 minutes ahead, and caps durations at 30 minutes.
@@ -50,4 +55,4 @@ How screen views reach the Live tab during local development without any change 
 
 ## Conformance
 
-Covered by @api/telemetry-dev/test_live_views_local.py (clauses 1 to 7, failure 1), @extension/live-screens/collector.test.js (8 to 10), @api/Python-Service/app/tests/test_browser_screens.py (11, 12, 14, failures 2 and 3), @api/Python-Service/app/tests/test_route_match.py (3, 4) and @web/tests/uiMapVitals.test.ts (15). Clause 13 and the Live tab layout were checked by hand on skiplanner.
+Covered by @api/telemetry-dev/test_live_views_local.py (clauses 1 to 7, 16, 17, failure 1), @extension/live-screens/collector.test.js (8 to 10), @api/Python-Service/app/tests/test_browser_screens.py (11, 12, 14, failures 2 and 3), @api/Python-Service/app/tests/test_route_match.py (3, 4) and @web/tests/uiMapVitals.test.ts (15). Clause 13 and the Live tab layout were checked by hand on skiplanner. Clause 18 was checked by hand against a running helper for the origin; the other-computer case is not tested.

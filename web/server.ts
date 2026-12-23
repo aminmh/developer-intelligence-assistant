@@ -1830,6 +1830,7 @@ async function startServer() {
             use_remote: !!use_remote,
             route: classification.route,
             business_rules: businessRulesAllowed(res, project_id),
+            selected_component: undefined,                               // may name a second project: only the IDE route checks access to it
           }),
         });
         if (aRes.ok) {
@@ -2077,6 +2078,7 @@ async function startServer() {
           query,
           use_remote: !!use_remote,
           business_rules: businessRulesAllowed(res, project_id),
+          selected_component: undefined,                                 // may name a second project: only the IDE route checks access to it
           route: routeName,
         }),
       });

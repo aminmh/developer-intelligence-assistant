@@ -14,10 +14,10 @@ Not covered: starting assessments or regression checks, accepting gate findings,
 
 ## Surface
 
-- IDE routes: `GET /api/ide/projects/{project}/quality-reports`, `.../quality-reports/latest`, `.../quality-reports/{reportId}`, `.../existing?query=`, `.../components/impact?component=`.
+- IDE routes: `GET /api/ide/projects/{project}/quality-reports`, `.../quality-reports/latest`, `.../quality-reports/{reportId}`, `.../existing?query=`, `.../components/impact?component=`, and `GET` and `PUT .../selection`.
 - Service: `existing_implementations(project_id, query)` and graph writes in @api/Python-Service/app/projects/frontend/service.py; route in @api/Python-Service/app/routers/frontend.py; graph statements in @api/Python-Service/app/inspection/graph.py.
 - Graph labels in the revision's collection: `UiComponent`, `UiRoute`, `UiRequest`; edges `RENDERS` (route to component), `USES` (component to component), `REQUESTS` (component to request), `WRAPS` (layout to route).
-- MCP tools: `get_quality_report`, `get_release_gate`, `find_existing_implementation`, `get_component_impact`.
+- MCP tools: `get_quality_report`, `get_release_gate`, `find_existing_implementation`, `get_component_impact`, `get_selected_component`.
 
 ## Normative Behavior
 
@@ -31,6 +31,10 @@ Not covered: starting assessments or regression checks, accepting gate findings,
 8. WHEN a revision's UI map is built, the service MUST write its components, routes, requests and their edges into the code graph.
 9. WHEN a component's impact is asked for, the contract service MUST return its screens, through embedders and layouts, its requests and their operations.
 10. WHEN `get_component_impact` is called, the MCP server MUST return those screens, requests and operations, and where they came from.
+11. WHEN a token that can read the project saves a selection, the web server MUST keep it for that token's owner and project only, replacing the one before, for one hour and in memory only.
+12. WHEN `get_selected_component` is called, the MCP server MUST return the owner's selected component with its details, screens, operations and the back-end code behind its requests, its file's path when that file is in the agent's checkout, and what the user typed for the agent in the panel.
+13. WHEN nothing is selected, or the component is no longer in the UI map, `get_selected_component` MUST fail with what the user has to do.
+14. WHEN a selection is older than 15 minutes, `get_selected_component` MUST ask the agent to confirm it with the user.
 
 ## Constraints & Invariants
 
@@ -59,3 +63,5 @@ Check map (web: `npx tsx --test`; pytest in the `python_api` container; MCP with
 - 7: `ide/mcp/test_dia_mcp.py` `ExistingImplementationTest`
 - 8, F2: `tests/test_frontend_ui_map.py` `ui_map_in_graph`
 - 9-10, F2: `tests/test_contract_agent_lookups.py` `component_impact`
+- 11: `web/tests/ideImpactRoutes.test.ts` "a selection"
+- 12-14: `ide/mcp/test_dia_mcp.py` `SelectedComponentTest`

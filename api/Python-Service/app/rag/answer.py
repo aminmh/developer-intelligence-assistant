@@ -38,6 +38,9 @@ MAX_CONTEXT_CHARS = 2500
 MAX_DOC_SECTIONS = 6
 MAX_DOC_CHARS = 4000
 
+# The component a developer selected on their running page, with its source (ask-about-a-component spec).
+MAX_FOCUS_CHARS = 32_000
+
 
 def _cap(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit] + "\n… (truncated)"
@@ -84,9 +87,18 @@ def build_user_prompt(
     extra_context: Optional[str] = None,
     doc_chunks: Optional[List[str]] = None,
     project_profile: Optional[Dict[str, Any]] = None,
+    focus: Optional[str] = None,
 ) -> str:
     """Assemble the user-facing prompt: project + docs + tool context + code."""
     sections: List[str] = []
+
+    if focus:
+        sections.append(
+            "The user selected one component on their running page. \"It\", \"this\" and \"here\" in the question mean that "
+            "component. The answer is read in a narrow panel beside the page: be brief, name places as path:line, and for a "
+            "change show only the lines that change. You cannot edit files, so never say that a change was made. The source "
+            "is from the last indexed revision and may be older than the user's working copy.\n\n"
+            + quote_data(_cap(focus, MAX_FOCUS_CHARS), "selected component"))
 
     if extra_context:
         sections.append(quote_data(_cap(extra_context, MAX_CONTEXT_CHARS), "project context"))
@@ -158,7 +170,7 @@ def _log_prompt(question: str, prompt: str, contexts: Optional[List[Dict[str, An
 
 
 def _agent_prompt(question: str, contexts: List[Dict[str, Any]], entities, extra_context, doc_chunks,
-                  project_profile, tool_context: Any) -> str | None:
+                  project_profile, tool_context: Any, focus: Optional[str] = None) -> str | None:
     """The prompt for a tool-calling run: no pre-retrieved code chunks, or None when it equals the plain prompt.
 
     Similarity search ranks chunks by wording, so for a structural question ("services whose constructor takes
@@ -167,7 +179,7 @@ def _agent_prompt(question: str, contexts: List[Dict[str, Any]], entities, extra
     """
     if tool_context is None or not contexts:
         return None
-    return build_user_prompt(question, [], entities, extra_context, doc_chunks, project_profile)
+    return build_user_prompt(question, [], entities, extra_context, doc_chunks, project_profile, focus)
 
 
 def _start_agent(prompt: str, tool_context: Any, temperature: float, top_p: float,
@@ -282,6 +294,7 @@ def generate_answer(
     preview_mode: str = "off",
     tool_context: Any = None,
     run_meta: Optional[Dict[str, Any]] = None,
+    focus: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Generate an answer from retrieved code context + entities.
 
@@ -294,7 +307,7 @@ def generate_answer(
     """
     contexts = contexts or []
     prompt = build_user_prompt(
-        question, contexts, entities, extra_context, doc_chunks, project_profile
+        question, contexts, entities, extra_context, doc_chunks, project_profile, focus
     )
     window = (
         preview_window
@@ -317,7 +330,7 @@ def generate_answer(
     topp = settings.top_p if top_p is None else top_p
 
     started = time.time()
-    agent_prompt = _agent_prompt(question, contexts, entities, extra_context, doc_chunks, project_profile, tool_context)
+    agent_prompt = _agent_prompt(question, contexts, entities, extra_context, doc_chunks, project_profile, tool_context, focus)
     agent = _start_agent(agent_prompt or prompt, tool_context, temp, topp,
                          _run_meta(question, agent_prompt or prompt, route, run_meta))
     if agent is not None:
@@ -393,6 +406,7 @@ def generate_answer_stream(
     preview_mode: str = "off",
     tool_context: Any = None,
     run_meta: Optional[Dict[str, Any]] = None,
+    focus: Optional[str] = None,
 ) -> Any:
     """Generator yielding answer events for SSE streaming.
 
@@ -405,7 +419,7 @@ def generate_answer_stream(
     """
     contexts = contexts or []
     prompt = build_user_prompt(
-        question, contexts, entities, extra_context, doc_chunks, project_profile
+        question, contexts, entities, extra_context, doc_chunks, project_profile, focus
     )
     window = (
         preview_window
@@ -431,7 +445,7 @@ def generate_answer_stream(
     topp = settings.top_p if top_p is None else top_p
 
     started = time.time()
-    agent_prompt = _agent_prompt(question, contexts, entities, extra_context, doc_chunks, project_profile, tool_context)
+    agent_prompt = _agent_prompt(question, contexts, entities, extra_context, doc_chunks, project_profile, tool_context, focus)
     agent = _start_agent(agent_prompt or prompt, tool_context, temp, topp,
                          _run_meta(question, agent_prompt or prompt, route, run_meta))
     sent = prompt

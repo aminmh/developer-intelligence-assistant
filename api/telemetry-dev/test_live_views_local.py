@@ -78,8 +78,25 @@ class Case(unittest.TestCase):
                        "moz-extension://" + "a" * 32, "moz-extension://0A1B2C3D-4e5f-6789-abcd-ef0123456789", "moz-extension://0a1b2c3d-4e5f-6789-abcd-ef0123456789/x"):
             self.assertFalse(lv.extension_origin(origin), origin)
 
+    def test_two_apps_on_localhost_are_two_sites(self):
+        self.sites.register("localhost:3000", "admin", "rev_a", ["/users/:id"])
+        self.sites.register("localhost:5173", "store", "rev_s", ["/orders/:id"])
+        self.assertEqual(self.handle(self.batch(view(), origin="http://localhost:5173")), 1)
+        resource = {a["key"]: a["value"] for a in self.sent[0]["resourceSpans"][0]["resource"]["attributes"]}
+        self.assertEqual(resource["indexer.project_id"], {"stringValue": "store"})
+        self.assertEqual(self.sites.lookup("localhost:3000")[0]["project_id"], "admin")
+        self.assertIsNone(self.sites.lookup("localhost:8080"))               # an unregistered port is not guessed
+        self.assertEqual(self.sites.lookup(lv.site_key("https://shop.example.localhost:4200/x"))[0]["project_id"], "web")
+
+    def test_registering_with_a_port_replaces_the_same_projects_portless_entry(self):
+        self.sites.register("localhost", "store", "rev_1", ["/"])
+        self.sites.register("localhost:3000", "admin", "rev_2", ["/"])
+        self.assertIsNotNone(self.sites.lookup("localhost"))                 # another project's entry stays
+        self.sites.register("localhost:5173", "store", "rev_2", ["/"])
+        self.assertIsNone(self.sites.lookup("localhost"))
+
     def test_registration_checks_its_input_and_survives_a_new_instance(self):
-        for args in (("Bad Host", "web", "r", []), ("x.test", "bad id", "r", []), ("x.test", "web", "r;", []), ("x.test", "web", "r", "no")):
+        for args in (("Bad Host", "web", "r", []), ("x.test:port", "web", "r", []), ("x.test", "bad id", "r", []), ("x.test", "web", "r;", []), ("x.test", "web", "r", "no")):
             with self.assertRaises(ValueError):
                 self.sites.register(*args)
         again = lv.LiveSites(self.sites.path)

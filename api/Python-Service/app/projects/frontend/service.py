@@ -18,7 +18,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-from projects.frontend.ui_map import EXTRACTOR_VERSION, build_ui_map, find_apps
+from projects.frontend.ui_map import EXTRACTOR_VERSION, build_ui_map, find_apps, module_coupling, unresolved_notes
+from projects.frontend.workspace import app_view
 
 _APP_ROOT = re.compile(r"^[A-Za-z0-9_.@-]+(/[A-Za-z0-9_.@-]+){0,3}$")
 
@@ -61,8 +62,14 @@ def ui_map_for_revision(project_id: str, revision_id: str | None = None, app_roo
 
     apps = find_apps(source.path)
     app = next((item for item in apps if item["root"] == app_root), None) if app_root is not None else (apps[0] if apps else None)
+    member = None
     if app_root is not None and app is None:
-        raise ValueError("No front-end application in that folder.")
+        # An application of a workspace: it is cut out of the map of the package.json above it.
+        above = [item for item in apps if not item["root"] or app_root.startswith(item["root"] + "/")]
+        app = max(above, key=lambda item: len(item["root"]), default=None)
+        if app is None:
+            raise ValueError("No front-end application in that folder.")
+        member = app_root[len(app["root"]):].lstrip("/")
     checksum = source.archive_sha256 or revision.get("source_archive_sha256") or ""
     key = hashlib.sha256(f"{checksum}:{app['root'] if app else ''}".encode()).hexdigest()[:32]
     cache = (cache_dir or _cache_dir()) / f"{key}-v{EXTRACTOR_VERSION}.json"
@@ -86,6 +93,16 @@ def ui_map_for_revision(project_id: str, revision_id: str | None = None, app_roo
     if not (checksum and marker.exists()) and write_ui_graph(collection, ui_map, graph=graph) and checksum:
         marker.parent.mkdir(exist_ok=True)
         marker.touch()
+    if member is not None:
+        ui_map = app_view(ui_map, member, coupling=module_coupling, notes=unresolved_notes)
+        if ui_map is None:
+            raise ValueError("No front-end application in that folder.")
+    base = f"{app['root']}/" if app and app["root"] else ""
+    # `apps` lists every choice of the page; `app` is the one this map is for, while files stay relative to `app_root`.
+    choices = [choice for item in ui_map["apps"] for choice in (
+        [item, *({**item, "root": base + part["root"], "name": part["name"], "workspace": item["root"]}
+                 for part in ui_map.get("workspace_apps") or [])] if app and item["root"] == app["root"] else [item])]
+    ui_map = {**ui_map, "apps": choices, "app": app_root if app_root is not None else ui_map.get("app_root") or ""}
     return {"project_id": project_id, "revision_id": revision["revision_id"],
             "revision": {key: revision.get(key) for key in ("revision_id", "commit_sha", "source_kind", "created_at")},
             **ui_map, "components": _with_coverage(ui_map.get("components") or [], project_id, revision.get("commit_sha"),

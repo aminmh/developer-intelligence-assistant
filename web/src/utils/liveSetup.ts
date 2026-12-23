@@ -307,18 +307,19 @@ export async function testSetup(
   return verifySteps(projectId, probe, stored);
 }
 
-/** The first helper that receives views from the Live screens extension (POST /live-views, POST /live-views/site). */
-export const LIVE_VIEWS_HELPER_VERSION = 46;
+/** The first helper that registers sites by host and port, for views from the Live screens extension. */
+export const LIVE_VIEWS_HELPER_VERSION = 48;
 
 export const helperSupportsLiveViews = (health: { ok?: boolean; api_version?: number } | null | undefined): boolean =>
   Boolean(health?.ok) && Number(health?.api_version) >= LIVE_VIEWS_HELPER_VERSION;
 
-/** The host the extension tracks, from what the developer typed: an address or a bare host, without port or path. */
+/** The site to register, from what the developer typed: its host, with the port when it is not the scheme's default, so
+ * two apps on localhost are two sites. */
 export function siteHost(value: string): string {
   const text = value.trim();
   let host = '';
-  try { host = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `http://${text}`).hostname.toLowerCase(); } catch { host = ''; }
-  if (!/^[a-z0-9][a-z0-9.-]{0,252}$/.test(host)) throw new Error('Enter the address of the app, for example https://shop.example.localhost:4200.');
+  try { host = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `http://${text}`).host.toLowerCase(); } catch { host = ''; }
+  if (!/^[a-z0-9][a-z0-9.-]{0,252}(:\d{1,5})?$/.test(host)) throw new Error('Enter the address of the app, for example https://shop.example.localhost:4200.');
   return host;
 }
 

@@ -27,6 +27,8 @@ export interface UiComponent {
   unused?: boolean;
   /** It renders a router outlet; `layout_of` are the routes it wraps. */
   layout?: boolean; layout_of?: string[];
+  /** The workspace applications that contain it; absent when the project holds one application. */
+  apps?: string[];
 }
 export interface UiStore { id: string; name: string; kind: string; file: string; line: number }
 export interface UiHttpCall {
@@ -34,10 +36,16 @@ export interface UiHttpCall {
   /** The type named by the request's generic argument, `get<User>`, or null. */
   response_type?: string | null;
 }
-export interface UiApp { root: string; framework: string; meta_framework: string | null; version: string | null; inertia?: boolean }
+export interface UiApp {
+  root: string; framework: string; meta_framework: string | null; version: string | null; inertia?: boolean;
+  /** An application of an Nx or Angular CLI workspace: its name, and the folder whose map it is a part of. */
+  name?: string; workspace?: string;
+}
 export interface UiMap {
   project_id: string; revision_id: string; framework: string | null; meta_framework: string | null;
   version: string | null; app_root: string; apps: UiApp[]; files_scanned: number;
+  /** The entry of `apps` this map is for; files stay relative to `app_root`. */
+  app?: string;
   routes: UiRoute[]; components: UiComponent[]; stores: UiStore[]; http_calls: UiHttpCall[]; notes: string[];
 }
 
@@ -52,6 +60,17 @@ export const storeKindLabel = (kind: string): string => ({
   pinia: 'Pinia store', redux: 'Redux', store: 'Store', context: 'React context', ngrx: 'NgRx',
   zustand: 'Zustand store', service: 'Service',
 } as Record<string, string>)[kind] || kind;
+
+/** How the application picker names one entry. */
+export const appLabel = (map: Pick<UiMap, 'apps'>, app: UiApp): string => {
+  if (app.name) return app.name;
+  if (map.apps.some((item) => item.workspace === app.root)) return `All applications${app.root ? ` in ${app.root}` : ''}`;
+  return `${app.root || '(project root)'} · ${app.framework}`;
+};
+
+/** Names of the workspace applications that contain a component; empty when the project holds one application. */
+export const appsOf = (map: Pick<UiMap, 'apps' | 'app_root'>, component: Pick<UiComponent, 'apps'>): string[] =>
+  (component.apps || []).map((root) => map.apps.find((app) => app.name && app.root === (map.app_root ? `${map.app_root}/${root}` : root))?.name || root);
 
 /** Components that render the given component, for "used by". */
 export const usedBy = (map: UiMap, componentId: string): UiComponent[] =>

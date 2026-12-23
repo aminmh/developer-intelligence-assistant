@@ -85,18 +85,19 @@ test('testing the setup probes from the helper, then waits for the stored view',
 });
 
 test('a site is registered with its host and the map routes', async () => {
-  assert.equal(siteHost('https://Shop.Example.localhost:4200/tenant/'), 'shop.example.localhost');
-  assert.equal(siteHost('localhost:3000'), 'localhost');
+  assert.equal(siteHost('https://Shop.Example.localhost:4200/tenant/'), 'shop.example.localhost:4200');
+  assert.equal(siteHost('localhost:3000'), 'localhost:3000');
+  assert.equal(siteHost('https://shop.test:443/'), 'shop.test');
   assert.throws(() => siteHost('not a host'), /Enter the address/);
   assert.throws(() => siteHost(''), /Enter the address/);
-  assert.equal(helperSupportsLiveViews({ ok: true, api_version: 46 }), true);
-  assert.equal(helperSupportsLiveViews({ ok: true, api_version: 45 }), false);
+  assert.equal(helperSupportsLiveViews({ ok: true, api_version: 48 }), true);
+  assert.equal(helperSupportsLiveViews({ ok: true, api_version: 47 }), false);
 
   const sent: any[] = [];
   const calls = { token: async () => 't', post: async (path: string, body: unknown) => { sent.push([path, body]); return { ok: true, status: 200, body: { routes: 2 } }; } };
   const result = await registerSite(calls, 'web', 'https://shop.example.localhost:4200', { revision_id: 'rev_1', routes: [{ path: '/' }, { path: '/orders/:id' }, { path: '/' }, { path: 'x' }, {}] });
-  assert.deepEqual(result, { host: 'shop.example.localhost', routes: 2 });
-  assert.deepEqual(sent, [['/live-views/site', { host: 'shop.example.localhost', project_id: 'web', revision_id: 'rev_1', templates: ['/', '/orders/:id'] }]]);
+  assert.deepEqual(result, { host: 'shop.example.localhost:4200', routes: 2 });
+  assert.deepEqual(sent, [['/live-views/site', { host: 'shop.example.localhost:4200', project_id: 'web', revision_id: 'rev_1', templates: ['/', '/orders/:id'] }]]);
   await assert.rejects(registerSite(calls, 'web', 'shop.test', { routes: [] }), /no indexed revision/);
 });
 

@@ -29,8 +29,9 @@ from projects.frontend.parsing import (
     GRAMMARS, Parsed, build_address, build_url, call_arguments, call_name, enclosing_symbol, field, object_keys, object_pairs,
     parse_file, string_value, text, unwrap, url_parts, walk,
 )
+from projects.frontend.workspace import Membership, nearest, workspace_apps
 
-EXTRACTOR_VERSION = 19
+EXTRACTOR_VERSION = 20
 MAX_FILES = 5000
 MAX_FILE_BYTES = 1_000_000
 MAX_ITEMS = 5000
@@ -1086,6 +1087,11 @@ def _root_components(facts: dict[str, "_File"], by_file: dict[str, list[dict[str
     return roots
 
 
+def _same_app(one: dict[str, Any], other: dict[str, Any]) -> bool:
+    """Whether two routes or components can meet: in a workspace, only inside an application both are part of."""
+    return "apps" not in one or "apps" not in other or bool(set(one["apps"]) & set(other["apps"]))
+
+
 def _link_layouts(components: list[dict[str, Any]], routes: list[dict[str, Any]], container_components: dict[tuple, str],
                   route_parents: dict[tuple, tuple | None], roots: list[str]) -> None:
     """`layout_of` on each layout component and `layouts` on each route, from the routes nested under it. A
@@ -1104,6 +1110,8 @@ def _link_layouts(components: list[dict[str, Any]], routes: list[dict[str, Any]]
     for route in routes:
         layouts: list[str] = []
         for root in root_layouts:
+            if not _same_app(by_id[root], route):             # another application's root is around its own routes only
+                continue
             layouts.append(root)
             by_id[root]["layout_of"].append(route["path"])
         key, seen = route.get("_parent"), set()
@@ -1127,21 +1135,18 @@ def _link_layouts(components: list[dict[str, Any]], routes: list[dict[str, Any]]
         route.pop("_parent", None)
     # A layout embedded in another component (`<app-sidebar>` holding the outlet) wraps what its embedders wrap,
     # or the routes they render.
-    routes_by_component: dict[str, list[dict[str, Any]]] = {}
-    for route in routes:
-        routes_by_component.setdefault(route.get("component_id") or "", []).append(route)
     embedders: dict[str, list[str]] = {}
     for component in components:
         for child in component.get("uses") or []:
             embedders.setdefault(child, []).append(component["id"])
-    def wrapped_by(owner: str, depth: int = 0) -> list[str]:
-        """The routes a component's content wraps: all of them for a root, else its routes or its embedders'."""
+    def wrapped_by(owner: str, depth: int = 0) -> set[int]:
+        """Positions of the routes a component's content wraps: its application's for a root, else its routes or its embedders'."""
         if owner in roots:
-            return [route["path"] for route in routes]
-        found = [route["path"] for route in routes if owner in route["layouts"]] \
-            or [route["path"] for route in routes_by_component.get(owner, [])]
+            return {index for index, route in enumerate(routes) if owner not in by_id or _same_app(by_id[owner], route)}
+        found = {index for index, route in enumerate(routes) if owner in route["layouts"]} \
+            or {index for index, route in enumerate(routes) if (route.get("component_id") or "") == owner}
         if not found and depth < 4:
-            found = [path for parent in embedders.get(owner, []) for path in wrapped_by(parent, depth + 1)]
+            found = {index for parent in embedders.get(owner, []) for index in wrapped_by(parent, depth + 1)}
         return found
 
     for component in components:
@@ -1149,8 +1154,8 @@ def _link_layouts(components: list[dict[str, Any]], routes: list[dict[str, Any]]
             continue
         for owner in embedders.get(component["id"], []):
             wrapped = wrapped_by(owner)
-            for route in routes:
-                if route["path"] in wrapped and component["id"] not in route["layouts"]:
+            for index, route in enumerate(routes):
+                if index in wrapped and component["id"] not in route["layouts"]:
                     route["layouts"].append(component["id"])
                     component["layout_of"].append(route["path"])
     for component in components:
@@ -1902,8 +1907,8 @@ def _resolve_redirects(routes: list[dict[str, Any]]) -> None:
     landing: list[dict[str, Any]] = [route for route in routes if route.get("component_id")]
     redirects = [route for route in routes if route.get("redirect") is not None and not route.get("component_id")]
 
-    def land(path: str) -> dict[str, Any] | None:
-        return next((route for route in landing if _segments_match(route["path"], path)), None)
+    def land(path: str, origin: dict[str, Any]) -> dict[str, Any] | None:
+        return next((route for route in landing if _segments_match(route["path"], path) and _same_app(origin, route)), None)
 
     def target_of(route: dict[str, Any]) -> str:
         redirect = route["redirect"]
@@ -1927,11 +1932,12 @@ def _resolve_redirects(routes: list[dict[str, Any]]) -> None:
         target = target_of(route)
         route["redirect_to"] = target
         for _hop in range(5):
-            found = land(target)
+            found = land(target, route)
             if found is not None:
                 route["redirect_component_id"] = found["component_id"]
                 break
-            nxt = next((item for item in redirects if _segments_match(item["path"], target) and item is not route), None)
+            nxt = next((item for item in redirects if _segments_match(item["path"], target) and item is not route
+                        and _same_app(route, item)), None)
             if nxt is None or nxt["redirect"] is None:
                 break
             target = target_of(nxt)
@@ -2160,6 +2166,18 @@ class _CallReach:
             self.unresolved |= self._files_cache[target]
 
 
+def unresolved_notes(http_calls: list[dict[str, Any]], routes: list[dict[str, Any]]) -> list[str]:
+    """What the map could not work out, for the reader of the page."""
+    notes = []
+    unresolved_calls = sum(1 for call in http_calls if call["url"] is None)
+    if unresolved_calls:
+        notes.append(f"{unresolved_calls} HTTP call(s) build their address at run time and have no path template.")
+    unresolved_routes = sum(1 for route in routes if not route["component_id"] and not route["redirect"])
+    if unresolved_routes:
+        notes.append(f"{unresolved_routes} route(s) could not be linked to a component.")
+    return notes
+
+
 def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[str, Any]:
     """The UI map of one front-end application under ``root``.
 
@@ -2245,7 +2263,12 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
     by_name: dict[str, list[dict[str, Any]]] = {}
     for component in components:
         by_name.setdefault(component["name"], []).append(component)
-    by_selector = {c["selector"]: c for c in components if c.get("selector") and re.fullmatch(r"[a-z][\w-]*", c["selector"])}
+    by_selector: dict[str, list[dict[str, Any]]] = {}
+    for component in components:
+        if component.get("selector") and re.fullmatch(r"[a-z][\w-]*", component["selector"]):
+            by_selector.setdefault(component["selector"], []).append(component)
+    # The applications of an Nx or Angular CLI workspace, and which of them each file is part of.
+    membership = Membership(workspace_apps(app_root, known, _read_json), imports, by_file)
 
     stores: list[dict[str, Any]] = []
     for entry in facts.values():
@@ -2332,7 +2355,7 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
             markup = component.get("inline_template") or ""
             if component.get("template_url"):
                 markup += templates.get(posixpath.normpath(posixpath.join(posixpath.dirname(path), component["template_url"])), "")
-            used = [by_selector[tag]["id"] for tag in sorted(set(_TEMPLATE_TAG.findall(markup))) if tag in by_selector]
+            used = [nearest(by_selector[tag], component, membership)["id"] for tag in sorted(set(_TEMPLATE_TAG.findall(markup))) if tag in by_selector]
         component["uses"] = [item for item in dict.fromkeys(used) if item != component["id"]]
         component["stores"] = [store["id"] for target in imports.get(path, []) for store in stores_by_file.get(target, [])
                                if store["name"] in imported_names.get(path, {}).get(target, set())
@@ -2444,6 +2467,30 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
     for path in route_files:
         mounted.setdefault(path, {"": ()})
 
+    def mounts_of(files: set[str]) -> set[tuple[str, str]]:
+        """(route file, prefix) pairs reached from the top-level route files among ``files``."""
+        found: set[tuple[str, str]] = set()
+        todo = [(path, "") for path in route_files if path not in lazy_targets and path in files]
+        while todo and len(found) < 5000:
+            path, prefix = todo.pop()
+            if (path, prefix) in found:
+                continue
+            found.add((path, prefix))
+            for _p, _pf, route_list in (item for item in pending if item[0] == path):
+                for route in route_list:
+                    target = resolver.resolve(route["children_module"], path) if route.get("children_module") else None
+                    for child_file in (routing_files(target) if target else []):
+                        todo.append((child_file, _join_route(prefix, route["path"].lstrip("/")) if prefix else route["path"]))
+        return found
+
+    app_mounts = {root: mounts_of(files) for root, files in membership.files.items()}
+
+    def apps_of_route(path: str, prefix: str) -> list[str]:
+        """The workspace applications that mount this route file at this prefix. One no list mounts counts by its file."""
+        if (path, prefix) not in visited:
+            return membership.of(path)
+        return [root for root, mounts in app_mounts.items() if (path, prefix) in mounts]
+
     for path, _prefix, route_list in pending:
         for prefix in sorted(mounted[path]):
             for route in route_list:
@@ -2472,14 +2519,19 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
                     "group": f"{path}:{route['group']}" if route.get("group") is not None else None,
                     "_hooks": (*mounted[path][prefix], *route.get("hooks", ())),
                     "_key": route.get("_key"), "_parent": route.get("_parent") or mount_parent.get((path, prefix)),
+                    **({"apps": apps_of_route(path, prefix)} if membership.apps else {}),
                 })
     if app.get("meta_framework"):
         for route in _file_routes(paths, app):
             page = by_file.get(route["file"], [])
             routes.append({**{k: route[k] for k in ("path", "file", "source_file", "line", "kind", "lazy", "redirect")},
                            "component": page[0]["name"] if page else None,
-                           "component_id": page[0]["id"] if page else None})
+                           "component_id": page[0]["id"] if page else None,
+                           **({"apps": membership.of(route["file"])} if membership.apps else {})})
     routes.sort(key=lambda route: (route["path"], route["source_file"], route["line"]))
+    if membership.apps:
+        for component in components:
+            component["apps"] = membership.of(component["file"])
     _resolve_redirects(routes)
     _link_layouts(components, routes, container_components, route_parents,
                   _root_components(facts, by_file, resolver, defining_files))
@@ -2506,18 +2558,14 @@ def build_ui_map(root: str | Path, app: dict[str, Any] | None = None) -> dict[st
 
     if app.get("inertia") and not routes:
         notes.append("This application uses Inertia: the back end chooses which page to render, "
-                     "so there are no client-side routes. Pages are listed under Components.")
-    unresolved_calls = sum(1 for call in http_calls if call["url"] is None)
-    if unresolved_calls:
-        notes.append(f"{unresolved_calls} HTTP call(s) build their address at run time and have no path template.")
-    unresolved_routes = sum(1 for route in routes if not route["component_id"] and not route["redirect"])
-    if unresolved_routes:
-        notes.append(f"{unresolved_routes} route(s) could not be linked to a component.")
+                     "so there are no client-side routes.")
+    notes += unresolved_notes(http_calls, routes)
     return {
         "extractor_version": EXTRACTOR_VERSION, "framework": framework, "meta_framework": app.get("meta_framework"),
         "version": app.get("version"), "app_root": app["root"], "apps": apps, "files_scanned": len(facts),
         "routes": routes[:MAX_ITEMS], "components": components, "stores": stores, "http_calls": http_calls,
         "models": models, "imports": {path: targets for path, targets in imports.items() if targets}, "notes": notes,
+        **({"workspace_apps": membership.apps} if membership.apps else {}),
         **({"unused_note": unused_note} if unused_note else {}),
         "coupling": module_coupling(imports, list(facts)),
         "env_vars": _env_vars(facts),

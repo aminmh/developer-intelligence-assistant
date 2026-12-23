@@ -11,7 +11,7 @@ import LiveSetup from './LiveSetup.vue';
 import type { ScreenSetup } from '../utils/liveSetup';
 import { toastMessage } from '../composables/useToasts';
 import {
-  ALL_SCREENS, CHECK_AREAS, COLUMN_HELP, TIME_MATCH_NOTE, componentForScreen, findingsByFile, frameworkLabel, interactionPhases, matches, milliseconds,
+  ALL_SCREENS, CHECK_AREAS, COLUMN_HELP, TIME_MATCH_NOTE, appLabel, appsOf, componentForScreen, findingsByFile, frameworkLabel, interactionPhases, matches, milliseconds,
   percent, requestsOf, routesOf, screenLine, shortRevision, storeKindLabel, usedBy, verdictLabel, verdictTone, vitalTone,
   type CheckArea, type FrontendChecks, type ScreenComparison, type ScreenViewDetail, type ScreenViews, type UiComponent, type UiMap,
 } from '../utils/uiMap';
@@ -23,7 +23,7 @@ const error = toastMessage('error');
 const search = ref('');
 const appRoot = ref('');
 const selectedId = ref('');
-type Section = 'routes' | 'components' | 'requests' | 'checks' | 'live';
+type Section = 'routes' | 'requests' | 'checks' | 'live';
 const section = ref<Section>('routes');
 const checks = ref<FrontendChecks | null>(null);
 const checksLoading = ref(false);
@@ -58,7 +58,7 @@ const load = async () => {
     if (current !== sequence) return;
     if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'The UI map could not be loaded.');
     map.value = data;
-    if (!map.value?.routes.length && map.value?.components.length) section.value = 'components';
+    if (section.value === 'routes' && !map.value?.routes.length && map.value?.http_calls.length) section.value = 'requests';
   } catch (cause: any) {
     if (current === sequence) error.value = cause?.message || 'The UI map could not be loaded.';
   } finally {
@@ -156,11 +156,8 @@ const storesById = computed(() => new Map((map.value?.stores || []).map((store) 
 const selected = computed<UiComponent | null>(() => componentsById.value.get(selectedId.value) || null);
 
 const routes = computed(() => (map.value?.routes || []).filter((route) => matches(search.value, route.path, route.component, route.file)));
-const components = computed(() => (map.value?.components || [])
-  .filter((component) => matches(search.value, component.name, component.file, component.selector))
-  .sort((a, b) => a.name.localeCompare(b.name)));
 const requests = computed(() => (map.value?.http_calls || []).filter((call) => matches(search.value, call.url, call.raw, call.file, call.method)));
-const counts = computed(() => ({ routes: routes.value.length, components: components.value.length, requests: requests.value.length }));
+const counts = computed(() => ({ routes: routes.value.length, requests: requests.value.length }));
 
 const detail = computed(() => {
   if (!map.value || !selected.value) return null;
@@ -208,8 +205,8 @@ const ownersOf = (callId: number) => (map.value?.components || [])
           <span class="kb-stat"><b>{{ map.stores.length }}</b>stores</span>
           <span class="kb-stat"><b>{{ map.http_calls.length }}</b>requests</span>
           <label v-if="map.apps.length > 1" class="um-app"><span class="sr-only">Application</span>
-            <select class="kb-input" :value="map.app_root" @change="chooseApp(($event.target as HTMLSelectElement).value)">
-              <option v-for="app in map.apps" :key="app.root" :value="app.root">{{ app.root || '(project root)' }} · {{ app.framework }}</option>
+            <select class="kb-input" :value="map.app ?? map.app_root" @change="chooseApp(($event.target as HTMLSelectElement).value)">
+              <option v-for="app in map.apps" :key="app.root" :value="app.root">{{ appLabel(map, app) }}</option>
             </select>
           </label>
           <label class="um-search"><Search aria-hidden="true" /><span class="sr-only">Filter</span>
@@ -222,7 +219,6 @@ const ownersOf = (callId: number) => (map.value?.components || [])
           <div class="kb-panel um-list">
             <div class="kb-tabs" role="tablist" aria-label="UI map sections">
               <button type="button" role="tab" :aria-selected="section === 'routes'" @click="section = 'routes'"><Route aria-hidden="true" />Routes ({{ counts.routes }})</button>
-              <button type="button" role="tab" :aria-selected="section === 'components'" @click="section = 'components'"><Boxes aria-hidden="true" />Components ({{ counts.components }})</button>
               <button type="button" role="tab" :aria-selected="section === 'requests'" @click="section = 'requests'"><Waypoints aria-hidden="true" />Requests ({{ counts.requests }})</button>
               <button type="button" role="tab" :aria-selected="section === 'checks'" @click="openChecks"><ShieldCheck aria-hidden="true" />Checks<template v-if="checks"> ({{ checks.findings.length }})</template></button>
               <button type="button" role="tab" :aria-selected="section === 'live'" @click="openLive"><Activity aria-hidden="true" />Live<template v-if="live?.available"> ({{ live.views.length }})</template></button>
@@ -241,16 +237,6 @@ const ownersOf = (callId: number) => (map.value?.components || [])
                 </button>
               </li>
               <li v-if="!routes.length" class="kb-note">No routes match.</li>
-            </ul>
-
-            <ul v-else-if="section === 'components'" class="um-rows" role="tabpanel" aria-label="Components">
-              <li v-for="component in components" :key="component.id">
-                <button type="button" class="um-row" :aria-current="component.id === selectedId ? 'true' : undefined" @click="select(component.id)">
-                  <span class="um-path">{{ component.name }}</span>
-                  <span class="um-sub">{{ component.file }}</span>
-                </button>
-              </li>
-              <li v-if="!components.length" class="kb-note">No components match.</li>
             </ul>
 
             <div v-else-if="section === 'checks'" class="um-rows" role="tabpanel" aria-label="Checks">
@@ -298,7 +284,7 @@ const ownersOf = (callId: number) => (map.value?.components || [])
                 <span class="um-path"><b class="um-method">{{ call.method }}</b> {{ call.url || call.raw }}<span v-if="!call.url" class="kb-tag" data-tone="warn">built at run time</span></span>
                 <span class="um-sub">{{ call.file }}:{{ call.line }}<template v-if="call.symbol"> · {{ call.symbol }}</template></span>
                 <span v-if="ownersOf(call.id).length" class="um-chips">
-                  <button v-for="owner in ownersOf(call.id)" :key="owner.id" type="button" class="um-chip" @click="select(owner.id); section = 'components'">{{ owner.name }}</button>
+                  <button v-for="owner in ownersOf(call.id)" :key="owner.id" type="button" class="um-chip" @click="select(owner.id)">{{ owner.name }}</button>
                 </span>
               </li>
               <li v-if="!requests.length" class="kb-note">No requests match.</li>
@@ -341,7 +327,7 @@ const ownersOf = (callId: number) => (map.value?.components || [])
             </template>
             <template v-else-if="section === 'live'">
               <h2 class="kb-panel-title"><Activity aria-hidden="true" />{{ allScreens ? 'All screen views' : liveRoute || 'Screen views' }}</h2>
-              <p v-if="liveComponent" class="kb-project-meta">Built in <button type="button" class="um-chip" @click="select(liveComponent.id); section = 'components'">{{ liveComponent.name }}</button> {{ liveComponent.file }}</p>
+              <p v-if="liveComponent" class="kb-project-meta">Built in <button type="button" class="um-chip" @click="select(liveComponent.id); section = 'routes'">{{ liveComponent.name }}</button> {{ liveComponent.file }}</p>
               <p class="kb-note">Timings are reported by users' browsers. A view is sampled, so counts are a share of real traffic.</p>
               <table v-if="liveViews.length" class="um-table">
                 <thead><tr>
@@ -411,6 +397,8 @@ const ownersOf = (callId: number) => (map.value?.components || [])
               <h2 class="kb-panel-title"><Boxes aria-hidden="true" />{{ detail.component.name }}</h2>
               <p class="kb-project-meta">{{ detail.component.file }}:{{ detail.component.line }}<template v-if="detail.component.selector"> · &lt;{{ detail.component.selector }}&gt;</template></p>
 
+              <p v-if="map && detail.component.apps?.length" class="kb-project-meta">In {{ appsOf(map, detail.component).join(', ') }}</p>
+
               <h3 class="um-heading"><Route aria-hidden="true" />Shown at</h3>
               <p v-if="detail.routes.length" class="um-chips"><span v-for="route in detail.routes" :key="route.path" class="kb-tag">{{ route.path }}</span></p>
               <p v-else class="kb-note">No route renders this component directly.</p>
@@ -445,7 +433,7 @@ const ownersOf = (callId: number) => (map.value?.components || [])
             <div v-else class="kb-empty um-hint">
               <div class="kb-empty-icon"><LayoutPanelLeft aria-hidden="true" /></div>
               <h3>Select a route or component</h3>
-              <p>See which components it uses, which stores it reads, and which requests it makes.</p>
+              <p>See which components it uses, which stores it reads, and which requests it makes. To look up something you see on screen, press it in the running app with the browser extension.</p>
             </div>
           </div>
         </div>

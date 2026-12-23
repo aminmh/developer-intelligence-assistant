@@ -208,6 +208,8 @@ For a guided walkthrough, use the `add-language-lsp` skill.
 Explore Angular, React, and Vue projects alongside their back-end APIs:
 
 - **UI map:** inspect indexed routes, components, stores, and HTTP requests, plus source-based quality checks.
+  In an Nx or Angular CLI workspace, choose one application or see all of them.
+  The [browser extension](extension/live-screens/README.md) shows the same details for a component you press in your running app.
   Requests and stores are recognized by where their client or factory is imported from (Angular `HttpClient`,
   axios and its instances, generated `request({ path, method })` clients, Pinia, Redux, zustand, `QueryClient`),
   with URLs and route paths followed through constants in other files and tsconfig `extends`/`references`.
@@ -248,7 +250,7 @@ Step-by-step setup, for both the host and an outside developer: [API change aler
 
 Claude Code, Codex and other MCP clients can ask Developer Assistant about the project before they change it, and have their change verified before they call it done. The server is one Python file with no dependencies (`ide/mcp/dia_mcp.py`). It runs on the developer's machine and calls the IDE API with their IDE token, so an agent sees only the projects its user can read.
 
-- **Front end:** `get_ui_map` lists routes and the component each renders; with a search, each matching component comes with what it uses, what uses it, its stores and its HTTP requests. `get_component` gives one component in full.
+- **Front end:** `get_ui_map` lists routes and the component each renders; with a search, each matching component comes with what it uses, what uses it, its stores and its HTTP requests. `get_component` gives one component in full. `get_selected_component` gives the one the developer pressed on the running page with the browser extension's component inspector.
 - **API contracts:** `list_api_operations` and `get_api_operation` read the contracts a project owns or uses, with every schema an operation references. `check_api_contract` compares the project's code with them. `generate_api_client` returns typed models, an Angular service, React hooks, Vue composables or mocks.
 - **Before changing an endpoint:** `get_api_consumers` lists the front ends that call it, from which files and on which screens. A component counts when it calls the function or service method that makes the request; one that imports the module but cannot be traced to the method is listed apart, since it may never make it.
 - **Verifying a change:** `get_impact` before the change; `validate_changes`, `submit_test_results` and `get_verification` after it. Starting a verification needs an operator's personal token; the other tools only read, so a teammate token works too.
