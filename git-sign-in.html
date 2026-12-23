@@ -1,0 +1,50 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Sign in with GitLab or GitHub and open the projects you belong to — Developer Intelligence Assistant guide"><title>Sign in with Git · Developer Intelligence Assistant</title><link rel="stylesheet" href="style.css"><style>.table-scroll{overflow-x:auto;margin:1rem 0}.table-scroll table{border-collapse:collapse;width:100%;min-width:34rem}.table-scroll th,.table-scroll td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}.table-scroll th{background:var(--soft)}main :not(pre)>code{overflow-wrap:anywhere}pre{overflow-x:auto}</style></head><body><header><p class="eyebrow">User guide</p><h1>Sign in with GitLab or GitHub</h1><p class="lede">Developers sign in with the Git account they already have and open the projects whose repository they belong to. They can also add their other repositories.</p><details class="topics"><summary>Topics</summary><nav aria-label="Guide topics"><a href="index.html">Overview</a><a href="architecture.html">Architecture</a><a href="install.html">Install and recovery</a><a href="git-sign-in.html">Sign in with Git</a><a href="workflows.html">Index and Chat</a><a href="business-rules.html">Business rule documents</a><a href="frontend-assistant.html">Front-End assistant</a><a href="api-change-alerts.html">API change alerts</a><a href="schema.html">Database schema</a><a href="quality.html">Code Quality</a><a href="live-checks.html">Live checks</a><a href="regression-tracker.html">Regression tracker</a><a href="release-gate.html">Release gate</a><a href="coding-agents.html">Coding agents (MCP)</a><a href="agent-tests.html">Tests written by agents</a><a href="check-ins.html">Check-ins</a><a href="improvement-plan.html">Check-in improvement plan</a><a href="project-handoff.html">Project handoff</a><a href="runtime.html">Runtime telemetry</a><a href="live-screens.html">Live screens</a><a href="reference.html">Reference and limits</a></nav></details><details class="topics"><summary>On this page</summary><nav aria-label="On this page"><a href="#how-it-works">How it works</a><a href="#open-the-page">Open the page</a><a href="#what-changed">What changed</a><a href="#coverage">Reading coverage</a><a href="#project-context">Project context</a><a href="#notes">Handoff notes</a><a href="#hand-off-work">Hand off open work</a><a href="#kept-baselines">Kept baselines</a><a href="#work-log">Work log</a><a href="#attribution">Agent-assisted commits</a><a href="#agents">With a coding agent</a><a href="#digest">Digest</a><a href="#privacy">Privacy</a><a href="#limits">Limits</a></nav></details></header><main><div class="callout"><strong>Not merged yet.</strong> Sign-in with Git arrives with <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/150">pull request #150</a> into <code>release.1.9.0</code>. Until it is merged, it is not in the app you run.</div>
+
+<h2 id="sign-in">Sign in</h2>
+<ol>
+<li>Open the app and choose <strong>Continue with GitLab</strong> or <strong>Continue with GitHub</strong>. A button appears only when your administrator set that provider up.</li>
+<li>Approve the access on the provider's page. It is read-only.</li>
+<li>Pick a project in the header. The list holds the projects whose Git source is a repository you belong to.</li>
+</ol>
+<p>If you see &ldquo;none of your repositories is connected to a project here&rdquo;, ask an administrator to connect one or to give you access by hand.</p>
+
+<h2 id="access">What you can do</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>Your role in Git</th><th>Your role in the app</th></tr></thead>
+<tbody>
+<tr><td>GitLab Developer or higher; GitHub write, maintain or admin</td><td>Operator: use the project, sync it and run checks.</td></tr>
+<tr><td>GitLab Reporter; GitHub triage, or read on a private repository</td><td>Viewer: read the project and ask questions.</td></tr>
+<tr><td>GitLab Guest; a public repository you do not belong to</td><td>No access.</td></tr>
+</tbody></table></div>
+<ul>
+<li><strong>Admin is given by hand</strong>, never by Git. A role an administrator gave you by hand wins over the one from Git and does not expire.</li>
+<li><strong>Git is checked when you sign in.</strong> Seven days after the last check, access from Git pauses until you sign in again. This includes your editor and coding agent tokens.</li>
+<li><strong>A Git account and an SSO account are separate</strong>, even with the same email address.</li>
+</ul>
+
+<h2 id="add-project">Add a repository as a project</h2>
+<ol>
+<li>Open the project switcher in the header and choose <strong>Add from GitLab</strong> or <strong>Add from GitHub</strong>.</li>
+<li>Pick a repository. The list holds repositories you can write to.</li>
+<li>Keep or change the project ID and choose <strong>Add project</strong>. The default branch is synced and indexed.</li>
+</ol>
+<p>You become an operator of the new project. Other members of the repository get access the next time they sign in.</p>
+<p><strong>Private repositories:</strong> the app uses your Git access only while you are signed in. To keep the project updated afterwards, save an access token under <strong>Knowledge base &rarr; Git source</strong>.</p>
+<p>Were you just added to a repository? Choose <strong>Refresh access</strong> in the same window.</p>
+
+<h2 id="set-up">Set it up (administrators)</h2>
+<p>SSO stays required: the first administrator comes from it. Create the application at your provider, put its values in <code>web/.env</code>, and restart the web service. <code>WEB_ORIGIN</code> is the address people open the app at.</p>
+<h3>GitLab</h3>
+<ol>
+<li>Create a <strong>confidential</strong> OAuth application with the scopes <code>read_api</code> and <code>read_repository</code>.</li>
+<li>Set its callback to <code>&lt;WEB_ORIGIN&gt;/api/auth/git/gitlab/callback</code>.</li>
+<li>Set <code>GITLAB_LOGIN_URL</code>, <code>GITLAB_LOGIN_CLIENT_ID</code> and <code>GITLAB_LOGIN_CLIENT_SECRET</code>. For gitlab.com, also list the allowed groups in <code>GITLAB_LOGIN_GROUPS</code>; without it, nobody can add projects.</li>
+</ol>
+<h3>GitHub</h3>
+<ol>
+<li>Create a <strong>GitHub App</strong>, not an OAuth App, with read-only access to Metadata, Contents and Email addresses.</li>
+<li>Set its callback to <code>&lt;WEB_ORIGIN&gt;/api/auth/git/github/callback</code> and install it on the repositories.</li>
+<li>Set <code>GITHUB_LOGIN_CLIENT_ID</code> and <code>GITHUB_LOGIN_CLIENT_SECRET</code>. List the allowed owners in <code>GITHUB_LOGIN_OWNERS</code>; without it, nobody can add projects.</li>
+</ol>
+<p>A Git source opens a project to its repository's members only when an administrator connected it, or when the project was added from Git. <strong>Project access</strong> shows who came from Git and when they were last checked.</p>
+</main><footer><p>Documentation scope: <strong>after Release 1.8.0</strong> (not released yet).</p><p><a href="index.html">Back to the user guide</a></p></footer></body></html>
