@@ -536,13 +536,14 @@ CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b
         self.assertEqual((self.counts(files)[:2], self.cannot_restore), ([2, 1], 1))
         self.admin(files["drop"] + "DROP TABLE altered;" + ("DROP FUNCTION alter_code();" if self.postgres else ""))
         self.other_time_zone()
+        self.approximate_numbers()
         if not self.postgres:
             self.automatic_timestamps()
+            self.clock_set_back()
             self.unseen_foreign_key()
         else:
             self.partitions()
             self.domains()
-            self.single_precision()
             self.planted_code()
             self.hidden_rows()
             self.extension_type()
@@ -553,7 +554,9 @@ CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b
         check = self.check("required_when", ["at"], {"condition": op("is_not_null", column("id"))}, table="zoned")
         check["namespace"] = self.namespace if self.postgres else None
         moved = "SET TIME ZONE 'Asia/Tehran';" if self.postgres else "SET time_zone = '+03:30';"
-        for repair in ({"rule": "set_column", "column": "at", "source": "plain"}, {"rule": "set_value", "column": "at", "value": {"type": "datetime", "value": "2026-01-01 00:00:00"}}):
+        with self.assertRaisesRegex(runtime.SchemaError, "another type"):
+            self.handle("preview", check={**check, "namespace": self.namespace}, repair={"rule": "set_column", "column": "at", "source": "plain"})
+        for repair in ({"rule": "set_value", "column": "at", "value": {"type": "datetime", "value": "2026-01-01 00:00:00"}},):
             summary, files, _ = self.package(check, repair, 5)
             self.assertIn(summary["time_zone"], checks.sql.UTC)
             self.admin(files["create"])
@@ -566,23 +569,42 @@ CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b
             self.assertEqual(self.counts(files), [1, 1, 0, 5, 0])
             if not self.postgres:
                 self.assertRegex(self.admin(moved + files["verify"]), r"\bNULL\b")
-            self.admin(moved + files["undo"])                  # copies values only, so it works in any time zone
+                with self.assertRaisesRegex(AssertionError, "Run this first: SET"):
+                    self.admin(moved + files["undo"])
+            self.admin((moved if self.postgres else "") + files["undo"])          # PostgreSQL copies the point in time itself
             self.assertEqual(self.counts(files)[:2], [1, 0])
             self.admin(files["drop"])
         without = self.handle("preview", check=self.check("required_when", ["code"], {"condition": op("is_null", column("at"))}, table="zoned"),
                               repair={"rule": "set_value", "column": "code", "value": text("a")})
-        self.assertIn(without["result"]["summary"]["time_zone"], checks.sql.UTC)
-        # A text and a point in time become one another in the zone of the session too. PostgreSQL compares no text with a time.
-        self.admin("ALTER TABLE zoned ADD words text; UPDATE zoned SET code = '20260101', at = " + ("'2026-01-01 00:00:00';" if self.postgres else "NULL;"))
-        if self.postgres:
-            check = self.check("required_when", ["words"], {"condition": op("is_not_null", column("id"))}, table="zoned")
-        summary, files, _ = self.package(check, {"rule": "set_column", "column": "words", "source": "at"} if self.postgres else
-                                         {"rule": "set_column", "column": "at", "source": "code"}, 5)
-        self.assertIn(summary["time_zone"], checks.sql.UTC)
-        self.admin(files["create"])
-        with self.assertRaisesRegex(AssertionError, "Run this first: SET"):
-            self.admin(moved + files["fill"])
-        self.admin(files["drop"] + "DROP TABLE zoned;")
+        self.assertIsNone(without["result"]["summary"]["time_zone"])               # only tested for null
+        self.admin("DROP TABLE zoned;")
+
+    def clock_set_back(self):
+        """00:30 and 01:30 UTC on that day are both 02:30 in Amsterdam. Repaired, kept and key columns have to stay apart."""
+        self.admin("SET time_zone = '+00:00'; CREATE TABLE twice (made timestamp NOT NULL DEFAULT '2026-01-01 00:00:00', id integer, code varchar(9), ends_at timestamp NULL,"
+                   " changed_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (made, id));"
+                   "INSERT INTO twice VALUES ('2026-10-25 00:30:00', 1, 'bad', '2026-10-25 01:30:00', '2026-10-25 01:30:00'), ('2026-10-25 01:30:00', 1, 'bad', '2026-10-25 00:30:00', '2026-10-25 00:30:00');")
+        state = "SET time_zone = '+00:00'; SELECT * FROM twice ORDER BY made;"
+        before = self.admin(state)
+        gone = {**self.check("order", ["changed_at", "ends_at"], table="twice"), "namespace": None}
+        for check, repair in (self.codes("twice"), (gone, {"rule": "set_column", "column": "ends_at", "source": "made"}),
+                              ({**self.check("orphan", ["ends_at"], {"target_table": "customers", "target_columns": ["deleted_at"]}, table="twice"), "namespace": None}, {"rule": "set_null", "column": "ends_at"})):
+            summary, files, _ = self.package(check, repair, 5)
+            self.assertEqual(summary["time_zone"], "UTC")
+            self.admin(files["create"])
+            if summary["rows_to_change"]:
+                with self.assertRaisesRegex(AssertionError, "Run this first: SET"):
+                    self.admin("SET time_zone = 'Europe/Amsterdam';" + files["fill"])
+            self.admin(files["fill"] + files["update"])
+            self.assertEqual((self.counts(files)[1], self.cannot_restore), (summary["rows_to_change"], 0))
+            self.assertEqual([line.split("\t")[-1] for line in self.admin(state).split("\n")], [line.split("\t")[-1] for line in before.split("\n")])
+            if summary["rows_to_change"]:
+                with self.assertRaisesRegex(AssertionError, "Run this first: SET"):
+                    self.admin("SET time_zone = 'Europe/Amsterdam';" + files["undo"])
+            self.admin(files["undo"])
+            self.assertEqual(self.admin(state), before)
+            self.admin(files["drop"])
+        self.admin("DROP TABLE twice;")
 
     def automatic_timestamps(self):
         """The check reads a column that the server sets on every update. Neither the update nor the undo may touch it."""
@@ -609,8 +631,13 @@ CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b
                 check = {**self.check("allowed_values", [name], {"values": [text("good")]}, table="coded"), "namespace": None}
                 answer = self.handle("preview", check=check, repair={"rule": "map_values", "column": name, "mapping": [{"from": text("bad"), "to": text("good")}]})
                 self.assertIs(answer["result"]["summary"]["references_known"], known)
+            # Rights of other accounts, which this one can see now, are not its own.
+            self.admin("GRANT SELECT ON mysql.* TO 'schema_app'@'%';")
+            check = {**self.check("allowed_values", ["code"], {"values": [text("good")]}, table="coded"), "namespace": None}
+            answer = self.handle("preview", check=check, repair={"rule": "map_values", "column": "code", "mapping": [{"from": text("bad"), "to": text("good")}]})
+            self.assertIs(answer["result"]["summary"]["references_known"], False)
         finally:
-            self.admin("DROP DATABASE hidden_one; DROP TABLE coded;")
+            self.admin("DROP DATABASE hidden_one; DROP TABLE coded; REVOKE SELECT ON mysql.* FROM 'schema_app'@'%';")
 
     def partitions(self):
         self.admin("CREATE TABLE parted (id integer PRIMARY KEY, code varchar(20)) PARTITION BY RANGE (id); CREATE TABLE part_one PARTITION OF parted DEFAULT;"
@@ -622,6 +649,8 @@ CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b
         self.admin("CREATE TABLE follower (code varchar(20) REFERENCES part_one (code) ON UPDATE SET NULL);")
         with self.assertRaisesRegex(runtime.SchemaError, "follower refers to code"):
             self.handle("preview", check=check, repair=repair)
+        with self.assertRaisesRegex(runtime.SchemaError, "part of a partitioned"):
+            self.handle("preview", check=self.codes("part_one")[0], repair=repair)
         self.admin("DROP TABLE follower, parted; DROP FUNCTION touch();")
 
     def domains(self):
@@ -629,32 +658,33 @@ CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b
         self.admin("CREATE EXTENSION citext; CREATE DOMAIN short AS varchar(5); CREATE DOMAIN shorter AS short; CREATE DOMAIN moment AS timestamptz; CREATE DOMAIN loose AS citext; CREATE DOMAIN looser AS loose;"
                    "CREATE TABLE typed (id integer PRIMARY KEY, code shorter, at moment, mail looser); INSERT INTO typed VALUES (1, NULL, NULL, NULL);")
         filled = {"condition": op("is_not_null", column("id"))}
-        set_to = lambda name, value: {"rule": "set_value", "column": name, "value": value}
-        for value, changed in (("abcde", {1: (None, "abcde")}), ("abcdef", {})):
-            self.assertEqual(self.preview(set_to("code", text(value)), "required_when", ["code"], filled, table="typed"), (1, changed))
-        check = self.check("required_when", ["at"], filled, table="typed")
-        summary, files, _ = self.package(check, set_to("at", {"type": "datetime", "value": "2026-01-01 00:00:00"}), 5)
-        self.assertIn(summary["time_zone"], checks.sql.UTC)
-        self.admin(files["create"] + files["fill"] + files["update"])
-        self.assertEqual(self.counts(files), [1, 1, 0, 5, 0])
+        self.assertEqual(self.run_check("required_when", ["code"], filled, table="typed")[1], [1])
+        for name, value in (("code", text("abcde")), ("at", {"type": "datetime", "value": "2026-01-01 00:00:00"})):
+            with self.assertRaisesRegex(runtime.SchemaError, f"do not support the type of {name}"):
+                self.handle("preview", check=self.check("required_when", [name], filled, table="typed"), repair={"rule": "set_value", "column": name, "value": value})
         with self.assertRaisesRegex(runtime.SchemaError, "typed.mail comes from an extension"):
             self.handle("check", check=self.check("required_when", ["mail"], filled, table="typed"))
-        self.admin(files["drop"] + "DROP TABLE typed; DROP DOMAIN shorter, short, moment, looser, loose; DROP EXTENSION citext;")
+        self.admin("DROP TABLE typed; DROP DOMAIN shorter, short, moment, looser, loose; DROP EXTENSION citext;")
 
-    def single_precision(self):
-        self.admin("CREATE TABLE singles (id integer PRIMARY KEY, v real, d double precision); INSERT INTO singles VALUES (1, 0.1, 0.1), (2, 0.2, 0.2), (3, 0.3, 0.3);")
-        number = lambda value: {"type": "decimal", "value": value}
-        for name in ("v", "d"):
-            allowed = ["allowed_values", [name], {"values": [number("0.1"), number("0.2")]}]
-            self.assertEqual(self.run_check(*allowed, table="singles")[1], [3])
-            self.assertEqual(self.run_check("range", [name], {"maximum": number("0.2")}, table="singles")[1], [3])
-            self.assertEqual(self.run_check("range", ["id"], {"minimum": {"type": "integer", "value": "9"}}, op("=", column(name), constant("decimal", "0.1")), table="singles")[1], [1])
-            check = self.check(*allowed, table="singles")
-            _, files, _ = self.package(check, {"rule": "map_values", "column": name, "mapping": [{"from": number("0.3"), "to": number("0.1")}]}, 5)
-            self.admin(files["create"] + files["fill"] + files["update"])
-            self.assertEqual((self.counts(files), self.cannot_restore), ([1, 1, 0, 5, 0], 0))
-            self.admin(files["undo"] + files["drop"])
-        self.admin("DROP TABLE singles;")
+    def approximate_numbers(self):
+        """Counts are right for what is allowed, and the rest is refused with a reason."""
+        single, double = ("real", "double precision") if self.postgres else ("float", "double")
+        self.admin(f"CREATE TABLE rough (id integer PRIMARY KEY, v {single}, d {double}, big {double}); INSERT INTO rough VALUES (1, 1234567, 0.1, 1234567890123456), (2, -1, 0.2, 1), (3, 0.5, 0.3, 1);"
+                   "CREATE TABLE rough_parts (rough_id integer, amount decimal(10,2)); INSERT INTO rough_parts VALUES (1, 0.1), (2, 0.1), (2, 0.1), (3, 0.4);")
+        number = lambda value: {"type": "decimal" if "." in value else "integer", "value": value}
+        parts = {"name": "parts", "table": "rough_parts", "columns": ["rough_id"], "parent_columns": ["id"]}
+        amount = {"children": [parts], "expression": op("sum", column("amount"), child="parts")}
+        for expected, *arguments in (([2], "range", ["v"], {"minimum": number("0"), "maximum": number("1234567")}), ([3], "range", ["d"], {"maximum": number("0.2")}),
+                                     ([], "range", ["big"], {"maximum": number("1234567890123456")}), ([3], "allowed_values", ["d"], {"values": [number("0.1"), number("0.2")]}),
+                                     ([3], "aggregate_match", ["d"], {**amount, "tolerance": number("0.01")})):
+            with self.subTest(rough=arguments):
+                self.assertEqual(self.run_check(*arguments, table="rough")[1], expected)
+        for message, *arguments in (("approximate numbers, and", "range", ["v"], {"maximum": number("0.2")}), ("tolerance, such as", "aggregate_match", ["d"], amount)):
+            with self.assertRaisesRegex(runtime.SchemaError, message):
+                self.handle("check", check=self.check(*arguments, table="rough"))
+        with self.assertRaisesRegex(runtime.SchemaError, "d holds approximate"):
+            self.handle("preview", check=self.check("range", ["d"], {"maximum": number("0.2")}, table="rough"), repair={"rule": "set_value", "column": "d", "value": number("0.1")})
+        self.admin("DROP TABLE rough, rough_parts;")
 
     def planted_code(self):
         """Operators and functions of another user, for exactly these types. None of them runs."""
@@ -668,11 +698,23 @@ CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b
                            for number, (kind, sign) in enumerate((("varchar", "="), ("varchar", "<>"))))
                    + "CREATE FUNCTION public.char_length(varchar) RETURNS integer " + body.format("1")
                    + "CREATE FUNCTION public.count_step(bigint, integer) RETURNS bigint " + body.format("$1 + 1")
-                   + "CREATE AGGREGATE public.count(integer) (SFUNC = public.count_step, STYPE = bigint, INITCOND = '0');")
+                   + "CREATE AGGREGATE public.count(integer) (SFUNC = public.count_step, STYPE = bigint, INITCOND = '0');"
+                   # Closer to a name than PostgreSQL's own, so they were chosen in the helper's catalog queries.
+                   "CREATE FUNCTION public.trap() RETURNS void LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'planted code ran'; END $$;"
+                   "CREATE FUNCTION public.names_step(json, name) RETURNS json LANGUAGE sql AS $$ SELECT public.trap(); SELECT $1 $$;"
+                   "CREATE AGGREGATE public.json_agg(name) (SFUNC = public.names_step, STYPE = json);"
+                   "CREATE FUNCTION public.convert_from(bytea, text) RETURNS text LANGUAGE sql AS $$ SELECT public.trap(); SELECT 'x'::text $$;"
+                   "CREATE FUNCTION public.join_name(text, name) RETURNS text LANGUAGE sql AS $$ SELECT public.trap(); SELECT 'x'::text $$;"
+                   "CREATE OPERATOR public.|| (LEFTARG = text, RIGHTARG = name, FUNCTION = public.join_name);"
+                   "CREATE TYPE public.mood AS ENUM ('a'); ALTER TABLE coded ADD feeling public.mood; CREATE INDEX coded_code ON coded (code);")
         try:
             for role in ("detect", "create", "fill", "update", "verify", "undo", "drop"):
                 self.admin(files[role])
             self.assertEqual(self.handle("check", check=check)["result"]["summary"]["bad_rows"], 1)
+            facts = {fact["table"]: fact for fact in self.handle("describe")["result"]["summary"]["facts"]}
+            self.assertEqual(facts["coded"]["enums"], {"feeling": ["a"]})
+            with self.assertRaisesRegex(AssertionError, "planted code ran"):
+                self.admin("SELECT json_agg(relname) FROM pg_class;")
             self.assertRegex(self.admin("SELECT pg_catalog.count(*) FROM planted;"), r"(?m)^\s*0\s*$")
             # Also for a developer whose search path names the built-in schema last. There even whole numbers are at risk.
             for kind, sign, number in (("integer", "=", 5), ("bigint, integer", "<=", 6), ("bigint, integer", ">=", 7), ("bigint", "=", 8), ("bigint", "-", 9)):
@@ -686,7 +728,8 @@ CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b
             self.admin("SELECT code_key = code_key FROM coded;")       # the trap itself works
             self.assertRegex(self.admin("SELECT pg_catalog.count(*) FROM planted;"), r"(?m)^\s*1\s*$")
         finally:
-            self.admin("DROP TABLE coded, planted; DROP AGGREGATE public.count(integer); DROP FUNCTION public.count_step(bigint, integer);"
+            self.admin("DROP TABLE coded, planted; DROP TYPE public.mood; DROP AGGREGATE public.json_agg(name); DROP FUNCTION public.names_step(json, name);"
+                       "DROP FUNCTION public.convert_from(bytea, text); DROP FUNCTION public.join_name(text, name) CASCADE; DROP FUNCTION public.trap(); DROP AGGREGATE public.count(integer); DROP FUNCTION public.count_step(bigint, integer);"
                        "DROP FUNCTION public.char_length(varchar); DROP FUNCTION public.p0(varchar, varchar) CASCADE; DROP FUNCTION public.p1(varchar, varchar) CASCADE;"
                        "DROP FUNCTION IF EXISTS public.p5(integer, integer), public.p6(bigint, integer), public.p7(bigint, integer), public.p8(bigint, bigint), public.p9(bigint, bigint) CASCADE;")
 
@@ -742,7 +785,6 @@ INSERT INTO nodes VALUES ('2026-01-01 00:00:00', 1, NULL, 'open', 'x', '2026-01-
             ("a hostile text", {"rule": "map_values", "column": "label", "mapping": [{"from": text("x"), "to": text(HOSTILE_TEXT)}, {"from": text("good"), "to": text(HOSTILE_TEXT)}]},
                 ["allowed_values", ["label"], {"values": [text(HOSTILE_TEXT)]}], [1, 2]),
             ("a moment", {"rule": "set_column", "column": "ends_at", "source": "starts_at"}, ["order", ["starts_at", "ends_at"]], [1]),
-            ("a floating number", {"rule": "set_value", "column": "amount", "value": constant("decimal", "0.1")}, ["range", ["amount"], {"minimum": {"type": "integer", "value": "0"}}], [1]),
             ("an empty value", {"rule": "set_value", "column": "code", "value": text("né")}, ["required_when", ["code"], {"condition": filled}], [1]),
         ]
         for value in (case[1] for case in cases):

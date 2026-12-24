@@ -55,7 +55,7 @@ def _load(name):
     return importlib.import_module(package + "." + name)
 
 
-model, repairs, sql, receipts = _load("model"), _load("repair"), _load("sql"), _load("receipts")
+model, repairs, sql, fit, receipts = _load("model"), _load("repair"), _load("sql"), _load("fit"), _load("receipts")
 
 
 def use_once(claims):
@@ -241,6 +241,7 @@ def run_check(check, client, discovery, database):
     check, live, problem = in_live_tables(check, client, discovery, database)
     if problem:
         return problem, None
+    refuse_unreliable(check, live, dialect)
     table = live[check.table]
     time_column = check.parameters["time_column"]
     if time_column and not dialect.is_moment(table["columns"][time_column]):
@@ -280,39 +281,53 @@ def run_preview(check, repair, client, discovery, database):
     if problem:
         return problem, None
     table = live[check.table]
+    refuse_unreliable(check, live, dialect)
     facts = catalog.read_update_facts(client, engine, database, check.table)
+    types = {name: found["columns"] for name, found in live.items()}
     try:
         repairs.refuse_unsafe(repair, {**facts, "primary_key": table["primary_key"]})
+        fit.refuse_types(check, repair, types, dialect, domains=facts["domains"], enums=facts["enums"], primary_key=table["primary_key"])
+        copied = [name for name in {repair.column, *table["primary_key"], *facts["on_update"]} if dialect.has_zone(table["columns"][name])]
+        zone = time_zone(fit.needs_zone(check, repair, types, dialect), bool(copied), dialect, facts["time_zone"])
         statements = sql.render_preview(check, repair, engine, table["primary_key"], table["columns"])
     except (repairs.RepairError, sql.RenderError) as exc:
         raise SchemaError(str(exc)) from None
-    rows = read(statements, "preview", client, dialect, database)
+    # In the zone in which the files will run.
+    rows = read([*([dialect.set_zone(zone)] if zone else []), *statements], "preview", client, dialect, database)
     if rows is None:
         return {"status": "timed_out", "detail": _TOO_SLOW}, None
     # The types are signed, because the package creates a table with the same ones.
     described = lambda name: {"name": name, "type": facts["types"][name], "collation": facts["collations"].get(name)}
     # A calculated column can change with the repaired one, so a foreign key to either would matter.
     followed = {repair.column, *facts["calculated"]} & set(facts["indexed"])
-    summary = {**rows[0], "time_zone": time_zone(check, repair, live, dialect, facts["time_zone"]),
+    summary = {**rows[0], "time_zone": zone,
                "on_update": [name for name in facts["on_update"] if name != repair.column],
                "references_known": facts["references_known"] or not followed, "key": [described(name) for name in table["primary_key"]], "column": described(repair.column)}
     return {"status": "ok", "samples": [{key: row[key] for key in ("key", "old", "new")} for row in rows[1:]],
             "update": {key: facts[key] for key in ("triggers", "triggers_known")}}, summary
 
 
-def time_zone(check, repair, live, dialect, session):
-    """The time zone of this session, when a point in time takes part. It meets dates, texts and other times in that zone."""
-    # The time column is only reported, and the package does not read it.
-    parameters = {**check.parameters, "time_column": None}
-    references = model.parse_check({**check.definition, "parameters": parameters}).references()
-    references[check.table] = [*references[check.table], *filter(None, [repair.source])]
-    if not any(dialect.has_zone(live[name]["columns"][column]) for name, columns in references.items() for column in columns):
-        return None
+def refuse_unreliable(check, live, dialect):
+    try:
+        fit.refuse_unreliable(check, {name: found["columns"] for name, found in live.items()}, dialect)
+    except fit.TypeRefused as exc:
+        raise SchemaError(str(exc)) from None
+
+
+def time_zone(matters, copied, dialect, session):
+    """The time zone that the files need: the one of this session if the result depends on it. MySQL and MariaDB also copy a
+    point in time through the zone of the session, which loses an hour where the clock is set back, so there it is a fixed one."""
+    through_zone = copied and dialect.namespace_is_database
+    if not matters:
+        return "UTC" if through_zone else None
     if session == "SYSTEM":
         raise SchemaError("This repair depends on the time zone, and the database server uses the one of its operating system, whose name "
                           "is not reliable. Start the server with a default time zone, such as --default-time-zone=+03:30.")
     if not isinstance(session, str) or not _ZONE.fullmatch(session):
         raise SchemaError("The time zone of the database session has an unusual name, and this repair depends on it.")
+    if through_zone and session not in sql.UTC and not sql.FIXED_ZONE.fullmatch(session):
+        raise SchemaError(f"This repair depends on the time zone {session}, where the clock is set back once a year. {dialect.name} cannot "
+                          "copy a timestamp of that hour without changing it, so there is no repair. The check still finds the rows.")
     return session
 
 

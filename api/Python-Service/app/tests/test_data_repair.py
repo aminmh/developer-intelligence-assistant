@@ -98,12 +98,12 @@ def test_rules_for_a_reference_over_several_columns_only_clear_it():
     ({"primary_key": []}, "no primary key"), ({"primary_key": ["id", "customer_id"]}, "part of the primary key"),
     ({"generated": ["customer_id"]}, "calculates customer_id itself"), ({"nullable": []}, "cannot be empty"),
     ({"on_update": ["id"]}, "undo could not find"),
-    ({"calculated": ["id"]}, "calculates id from other columns"), ({"inherited": True}, "inherit from this one"),
+    ({"calculated": ["id"]}, "calculates id from other columns"), ({"inherited": True}, "inherit from this one"), ({"partition": True}, "part of a partitioned"),
     ({"transactional": False}, "without transactions"), ({"references": [{"column": "customer_id", "table": "invoices"}]}, "invoices refers to"),
     ({"references": [{"column": "sum", "table": "invoices"}]}, "invoices refers to")])
 def test_rules_need_a_row_that_can_be_named_and_a_column_that_can_be_set(change, message):
     table = {"primary_key": ["id"], "generated": [], "nullable": ["customer_id"], "on_update": ["updated_at"], "calculated": ["sum"],
-             "references": [{"column": "number", "table": "invoices"}], "inherited": False, "transactional": True}
+             "references": [{"column": "number", "table": "invoices"}], "inherited": False, "partition": False, "transactional": True}
     empty = parse_repair(REPAIRS["orphan"][0], check_of("orphan"))
     refuse_unsafe(empty, table)
     with pytest.raises(RepairError, match=message):
@@ -230,7 +230,7 @@ def confirmed(client):
         digest = parse_repair(repair, check_of("orphan")).digest(check_of("orphan"))
         fact = lambda name: {"name": name, "type": "bigint", "collation": None}
         envelope = {"operation": "preview", "sub": "alice", "origin": ORIGIN, "expires_at": int(time.time()) + 1700,
-                    "summary": {"kind": "preview", "bad_rows": 3, "rows_to_change": 2, "on_update": [], "references_known": True, "key": [fact("id")], "column": fact("customer_id"), **(summary or {})},
+                    "summary": {"kind": "preview", "rows_checked": 9, "bad_rows": 3, "rows_to_change": 2, "on_update": [], "references_known": True, "key": [fact("id")], "column": fact("customer_id"), **(summary or {})},
                     "provenance": {"project_id": "shop", "repair_sha256": digest, "environment": "staging", "host_id": "h", "container_id": "b" * 64,
                                    "image_id": "i", "engine": "mysql", "engine_version": "8", "database": "app",
                                    "ran_at": "2026-12-24T10:00:00+00:00", **(provenance or {})}, **changes}
@@ -270,7 +270,9 @@ def test_package_says_which_time_zone_it_was_made_in(confirmed):
     files = {item["name"]: item["content"] for item in ask(preview(summary={"time_zone": "Asia/Tehran"})).json()["files"]}
     assert "SET time_zone = 'Asia/Tehran'" in files["00_README.md"]
     assert all("SET time_zone = 'Asia/Tehran'" in files[name] for name in ("01_detect.sql", "03_fill.sql", "04_update.sql", "05_verify.sql"))
-    assert "time_zone" not in files["06_undo.sql"]
+    assert "SET time_zone = 'Asia/Tehran'" in files["06_undo.sql"]          # MySQL copies a timestamp through the zone
+    other = {item["name"]: item["content"] for item in ask(preview(summary={"time_zone": "Asia/Tehran"}, provenance={"engine": "postgresql"})).json().get("files", [])}
+    assert "zone" not in other.get("06_undo.sql", "").lower()
     assert "time_zone" not in "".join(item["content"] for item in ask(preview()).json()["files"])
     assert ask(preview(summary={"time_zone": "x'; DROP TABLE y"})).status_code == 422
 

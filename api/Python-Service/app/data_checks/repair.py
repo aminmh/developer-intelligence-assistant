@@ -126,6 +126,8 @@ def refuse_unsafe(repair: Repair, table: dict[str, Any]) -> None:
     if table["inherited"]:
         raise RepairError("Other tables inherit from this one, and two of their rows can share a key, so an undo could mix them up. "
                           "Make a check for each table.")
+    if table["partition"]:
+        raise RepairError("This table is one part of a partitioned table. Make the check for the whole table instead.")
     if not table["primary_key"]:
         raise RepairError("This table has no primary key, so a repair could not name the rows it changes. The check still finds them.")
     if column in table["primary_key"]:

@@ -31,7 +31,7 @@ FILES = (
 )
 
 
-_ZONED = ("detect", "fill", "update", "verify")          # an undo copies values and compares no dates
+_ZONED = ("detect", "fill", "update", "verify", "undo")
 
 
 @dataclass(frozen=True)
@@ -67,7 +67,7 @@ def render_package(check: Check, repair: Repair, engine: str, key: list[dict[str
                     updating=True, new=note("new_value"), time_zone=time_zone)
     allowed = f"{note('applied_at')} IS NULL AND {same(still.old, note('old_value'))} AND {still.holds(same)}"
     changed_back = f"{note('applied_at')} IS NOT NULL AND {same(still.old, note('new_value'))}"
-    undo_condition = " AND ".join([changed_back, *renderer.guards(zone=False)])
+    undo_condition = " AND ".join([changed_back, *renderer.guards(zone=dialect.namespace_is_database)])
 
     def batches(target: str, value: str, mark: str, condition: str, guarded: bool) -> list[str]:
         statements = []
@@ -113,7 +113,9 @@ def write_files(statements: list[Statement], engine: str, *, limit: int, expecte
                                                        cause=cause, revision=revision, tested_on=tested_on, engine=dialect.name)}]
     for role, name, purpose in FILES:
         own = [statement.sql + ";\n" for statement in statements if statement.role == role]
-        zone = [f"-- Run this first, or the result differs from the preview: {dialect.set_zone(time_zone)};"] if time_zone and role in _ZONED else []
+        # PostgreSQL copies a point in time as it is. MySQL takes it through the zone of the session, also in an undo.
+        zoned = time_zone and role in _ZONED and (role != "undo" or dialect.namespace_is_database)
+        zone = [f"-- Run this first, or dates can change on the way: {dialect.set_zone(time_zone)};"] if zoned else []
         files.append({"name": name, "content": "\n".join([
             f"-- {purpose.format(batch=f'{BATCH:,}')}", *zone, *([dialect.note.rstrip()] if dialect.note else []), "", *own])})
     return files
@@ -127,11 +129,11 @@ def _guide(**facts: Any) -> str:
     }[facts["cause"]]
     shown = lambda name: name.replace("`", "'")
     zone = f"""
-- Dates in this repair depend on the time zone of your session. Run `{facts['zone']};` first in each session. The files
-  stop, or find nothing, in another time zone.""" if facts["zone"] else ""
+- The database reads or copies dates of this repair in the time zone of your session. Run `{facts['zone']};` first in each
+  session. The files stop, or find nothing, in another time zone.""" if facts["zone"] else ""
     postgres = facts["engine"] == "PostgreSQL"
     names = ", ".join(f"`{shown(name)}`" for name in facts["untouched"])
-    kept = (f" The files also keep {names} as it is, so a\n  program that looks for changed rows by time does not notice the repair." if names else "")
+    kept = (f" The files also keep {names} as it is, so a\n  program that looks for changed rows by time does not notice the repair. If such a column holds a date that the server\n  no longer accepts, such as 0000-00-00, `04_update.sql` stops and changes nothing." if names else "")
     transaction = ("You can run all files in one transaction, `05_verify.sql` included, and decide then." if postgres else
                    "`02_create.sql` ends an open transaction, as every CREATE TABLE does here. After it, each statement stands on its own.")
     return f"""# Repair of `{shown(facts['table'])}`

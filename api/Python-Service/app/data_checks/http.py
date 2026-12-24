@@ -90,6 +90,7 @@ class PreviewSummary(Strict):
     """What the helper signs for a preview: counts and types, and no value of a row."""
 
     kind: Literal["preview"]
+    rows_checked: Count
     bad_rows: Count
     rows_to_change: Count
     time_zone: str | None = Field(None, pattern=r"^[A-Za-z0-9_+:/-]{1,64}$")

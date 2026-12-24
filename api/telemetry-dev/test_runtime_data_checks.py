@@ -237,7 +237,7 @@ class DataCheckTests(unittest.TestCase):
         facts = [{"kind": "column", "name": name, "type": kind, "collation": None, "nullable": 1, "generated": 0, "calculated": 0, "on_update": int(name == "updated_at")} for name, kind in (("id", "bigint(20)"), ("discount", "decimal(20,2)"), ("updated_at", "datetime(6)"))]
         self.answers = [*DISCOVERY, LIVE, facts + [{"kind": "trigger", "name": "audit"}, {"kind": "triggers_known", "value": 1}, {"kind": "references_known", "value": "0"},
                                                  {"kind": "indexed", "name": "id"},
-                                                 {"kind": "table", "inherited": 0, "transactional": 1, "time_zone": "UTC"}],
+                                                 {"kind": "table", "inherited": 0, "partition": 0, "transactional": 1, "time_zone": "UTC"}],
                         [{"kind": "preview", "bad_rows": 2, "rows_to_change": 1}, {"kind": "sample", "key": {"id": "1"}, "old": "-1.00", "new": "0.00"}]]
         digest_of_both = checks.repairs.parse_repair(repair, check).digest(check)
         return token("preview", **{"repair_sha256": digest_of_both, **claims})
@@ -259,8 +259,8 @@ class DataCheckTests(unittest.TestCase):
                 checks.receipts.verify(envelope, operation="check", user="alice", origin=ORIGIN)
 
     def test_a_table_whose_facts_are_missing_or_false_as_text_is_not_repaired(self):
-        for facts, message in (({"inherited": "0", "transactional": "0", "time_zone": "UTC"}, "without transactions"),
-                               ({"inherited": "1", "transactional": "1", "time_zone": "UTC"}, "inherit"), (None, "without transactions")):
+        for facts, message in (({"inherited": "0", "partition": "0", "transactional": "0", "time_zone": "UTC"}, "without transactions"),
+                               ({"inherited": "1", "partition": "0", "transactional": "1", "time_zone": "UTC"}, "inherit"), (None, "without transactions")):
             encoded = self.preview()
             self.answers[2] = [row for row in self.answers[2] if row["kind"] != "table"] + ([{"kind": "table", **facts}] if facts else [])
             self.assertIn(message, self.refused(422, encoded, operation="preview"))
@@ -270,20 +270,20 @@ class DataCheckTests(unittest.TestCase):
         self.answers[2].append({"kind": "indexed", "name": "discount"})
         self.assertIs(self.run_check(encoded, operation="preview")["result"]["summary"]["references_known"], False)
 
-    def test_a_point_in_time_takes_part_only_where_its_zone_is_known(self):
-        live = {("app", "t"): {"columns": {"a": "varchar(30)", "at": "timestamp", "n": "int", "seen": "timestamp"}}}
-        dialect = checks.sql.dialect_for("mysql")
-        condition = {"op": "is_not_null", "args": [{"op": "column", "name": "n"}]}
-        check = lambda column: checks.model.parse_check({"kind": "required_when", "namespace": "app", "table": "t", "columns": [column],
-                                                         "parameters": {"condition": condition, "time_column": "seen"}})
-        def zone(column, source, session):
-            return checks.time_zone(check(column), checks.repairs.parse_repair({"rule": "set_column", "column": column, "source": source}, check(column)), live, dialect, session)
-        self.assertIsNone(zone("a", "n", "SYSTEM"))                  # the time column is only reported
-        for column, source in (("a", "at"), ("at", "a")):
-            self.assertEqual(zone(column, source, "+03:30"), "+03:30")
-            for session, message in (("SYSTEM", "operating system"), ("x'; --", "unusual name"), (None, "unusual name")):
-                with self.assertRaisesRegex(runtime.SchemaError, message):
-                    zone(column, source, session)
+    def test_the_time_zone_of_the_files(self):
+        mysql, postgres = checks.sql.dialect_for("mysql"), checks.sql.dialect_for("postgresql")
+        zone = checks.time_zone
+        for session in ("SYSTEM", "Europe/Amsterdam", "+03:30"):
+            self.assertIsNone(zone(False, False, mysql, session))
+            self.assertEqual(zone(False, True, mysql, session), "UTC")            # copied in a zone that never sets its clock back
+        self.assertIsNone(zone(False, True, postgres, "Europe/Amsterdam"))
+        self.assertEqual(zone(True, True, postgres, "Europe/Amsterdam"), "Europe/Amsterdam")
+        self.assertEqual(zone(True, False, mysql, "Europe/Amsterdam"), "Europe/Amsterdam")
+        for session in ("+03:30", "UTC", "+00:00"):
+            self.assertEqual(zone(True, True, mysql, session), session)
+        for session, message in (("Europe/Amsterdam", "set back once a year"), ("SYSTEM", "operating system"), ("x'; --", "unusual name"), (None, "unusual name")):
+            with self.assertRaisesRegex(runtime.SchemaError, message):
+                zone(True, True, mysql, session)
 
     def test_hidden_rows_stop_a_check(self):
         self.answers = [*DISCOVERY, [{**row, "hidden": True} if row["kind"] == "table" else row for row in LIVE]]

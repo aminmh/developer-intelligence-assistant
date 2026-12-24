@@ -34,8 +34,8 @@ const built = computed(() => {
 const summary = computed(() => preview.value?.result?.summary);
 const left = computed(() => summary.value ? summary.value.bad_rows - summary.value.rows_to_change : 0);
 const keys = computed(() => summary.value?.key.map((part: { name: string }) => part.name) ?? []);
-// The larger of the last run and the preview: the rows can have changed in between.
-const broken = computed(() => { const run = props.check.latest_run; return run ? { rows_checked: run.rows_checked, bad_rows: Math.max(run.bad_rows, summary.value?.bad_rows ?? 0) } : null; });
+// The preview counts anew, because the rows can have changed since the last run.
+const broken = computed<{ rows_checked: number; bad_rows: number } | null>(() => summary.value ?? props.check.latest_run ?? null);
 const zoned = computed(() => form.value.rule === 'set_value' && hasTimeZone(typeOf(form.value.column)));
 const rows = computed(() => Number(limit.value));
 const limitProblem = computed(() => !/^\d+$/.test(limit.value.trim()) || rows.value < 1 ? 'Enter a whole number of rows.'
@@ -156,7 +156,7 @@ function save({ archive }: RepairPackage) {
           <p v-else-if="!preview.update.triggers_known">The database account cannot see triggers, so check yourself whether this table has any.</p>
           <p v-if="summary.on_update.length">The files keep <b>{{ summary.on_update.join(', ') }}</b> as it is, so a program that looks for changed rows by time does not notice the repair.</p>
           <p v-if="!summary.references_known">The database account cannot see whether tables of other databases refer to this column. A foreign key with ON UPDATE would change those tables too, and an undo might not restore them. Ask someone with full access first.</p>
-          <p v-if="summary.time_zone">The result depends on the time zone {{ summary.time_zone }}. The files say how to set it.</p>
+          <p v-if="summary.time_zone">The files have to run in the time zone {{ summary.time_zone }}. They say how to set it.</p>
         </div></div>
 
         <div class="dc-line">

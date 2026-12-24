@@ -26,6 +26,7 @@ UTC = ("UTC", "Etc/UTC", "+00:00")            # names of one time zone. GMT can 
 
 # MySQL and MariaDB: the zone of the session. The server's own zone counts only as UTC, because its name is an abbreviation
 # such as CST or +0330, which can mean several zones or none.
+FIXED_ZONE = re.compile(r"[+-]\d{2}:\d{2}")       # never sets its clock back
 SESSION_ZONE = "IF(@@session.time_zone <> 'SYSTEM', @@session.time_zone, IF(@@system_time_zone = 'UTC', 'UTC', 'SYSTEM'))"
 
 
@@ -101,9 +102,22 @@ class Dialect:
 
     among = "IN"
 
-    def number(self, expression: str) -> str:
-        """The expression as it is compared with a number that the check gives."""
-        return expression
+    single = double = ""                   # the types that hold approximate numbers
+
+    def precision(self, column_type: str) -> str | None:
+        """How a type of approximate numbers stores them, or None for every other type."""
+        return {self.single: "single", self.double: "double"}.get(_base(column_type))
+
+    other_families: dict[str, str] = {}
+
+    def family(self, column_type: str) -> str | None:
+        """Types whose values can be copied to one another without a loss that nobody sees. None for a type without repairs."""
+        if self.has_zone(column_type):
+            return "zoned" if self.is_moment(column_type) else None
+        if self.is_moment(column_type):
+            return None if column_type.endswith("]") else "calendar"
+        base = _base(column_type)
+        return "number" if base in self.exact_numbers else "text" if base in self.text_types else self.other_families.get(base)
 
     def subtract(self, left: str, right: str) -> str:
         return f"({left} {self.sign('-')} {right})"
@@ -230,9 +244,8 @@ class PostgreSQL(Dialect):
     def declared(self, column: dict[str, Any]) -> str:
         return super().declared({**column, "type": self._own(column["type"])})
 
-    def number(self, expression: str) -> str:
-        # As numeric, 0.1 of a real column is 0.1. As a double, to which it is widened otherwise, it is 0.100000001.
-        return f"({expression})::numeric"
+    single, double = "real", "double precision"
+    other_families = {"boolean": "boolean", "uuid": "uuid"}
 
     note = "-- Only built-in operators are used, so a type from an extension, such as citext, is compared as plain text.\n"
 
@@ -261,7 +274,7 @@ class PostgreSQL(Dialect):
         return f"SET TIME ZONE '{zone}'"
 
     def has_zone(self, column_type: str) -> bool:
-        return column_type.lower().endswith("with time zone") and column_type.lower().startswith("timestamp")
+        return column_type.lower().removesuffix("[]").endswith("with time zone")
 
     def fits(self, name: str) -> bool:
         return len(name.encode()) <= 63    # a longer name is cut without an error and could match another table
@@ -281,7 +294,8 @@ class PostgreSQL(Dialect):
 
     def divide(self, left: str, right: str) -> str:
         # As numeric, because integers would lose the fraction. No result where the divisor is 0.
-        return (f"(({left})::numeric {self.sign('/')} (CASE WHEN {right} {self.sign('=')} 0 THEN NULL ELSE {right} END))")
+        return (f"(({left})::numeric {self.sign('/')} (CASE WHEN ({right})::numeric {self.sign('=')} 0::numeric THEN NULL "
+                f"ELSE ({right})::numeric END))")
 
     def round(self, value: str, digits: int) -> str:
         return f"{self.call('ROUND')}(({value})::numeric, {digits})"
@@ -318,6 +332,11 @@ class MySQL(Dialect):
     json_object = "JSON_OBJECT"
     moment_types = {"date": "DATE", "datetime": "DATETIME(6)"}
     text_types = ("char", "varchar", "tinytext", "text", "mediumtext", "longtext", "enum", "set")
+    single, double = "float", "double"
+    other_families = {"binary": "binary", "varbinary": "binary"}
+
+    def family(self, column_type: str) -> str | None:
+        return {"enum": "enum", "set": None}.get(_base(column_type), super().family(column_type))
     _integers = {"tinyint": 8, "smallint": 16, "mediumint": 24, "int": 32, "bigint": 64}
     exact_numbers = ("decimal", *_integers)
     moment = "datetime"
@@ -522,7 +541,8 @@ def render_preview(check: Check, repair: Repair, engine: str, primary_key: list[
     change = _Change(check, repair, engine, primary_key, column_types)
     dialect = change.renderer.dialect
     number, eq = dialect.call("COUNT"), dialect.sign("=")
-    count = (f"SELECT {dialect.json_object}('kind', 'preview', 'bad_rows', {number}(*), "
+    checked = f"(SELECT {number}(*) FROM {change.renderer.source()} WHERE {change.renderer.scope()})"
+    count = (f"SELECT {dialect.json_object}('kind', 'preview', 'rows_checked', {checked}, 'bad_rows', {number}(*), "
              f"'rows_to_change', {number}(CASE WHEN r.mended {eq} 1 THEN 1 END)) "
              f"FROM (SELECT CASE WHEN {change.mended()} THEN 1 ELSE 0 END AS mended FROM {change.rows()}) AS r")
     key = ", ".join(f"{dialect.text(name)}, {dialect.output(change.renderer.column(ROW, name), column_types[name])}" for name in primary_key)
@@ -566,8 +586,7 @@ class _Change:
         column, dialect = renderer.column(ROW, self.repair.column), renderer.dialect
         cases = " ".join(
             "WHEN " + (f"{dialect.exact(column)} {dialect.sign('=')} {dialect.exact_text(pair['from']['value'])}" if pair["from"]["type"] == "text"
-                       else f"{dialect.number(column) if pair['from']['type'] in ('integer', 'decimal') else column} "
-                            f"{dialect.sign('=')} {dialect.constant(pair['from'])}") + f" THEN {dialect.constant(pair['to'])}"
+                       else f"{column} {dialect.sign('=')} {dialect.constant(pair['from'])}") + f" THEN {dialect.constant(pair['to'])}"
             for pair in definition["mapping"])
         return f"(CASE {cases} END)"
 
@@ -671,8 +690,6 @@ class _Renderer:
         values = self.check.parameters["values"]
         if values[0]["type"] == "text":
             return self.dialect.none_of(self.dialect.exact(column), [self.dialect.exact_text(item["value"]) for item in values])
-        if values[0]["type"] in ("integer", "decimal"):
-            column = self.dialect.number(column)
         return self.dialect.none_of(column, [self.dialect.constant(item) for item in values])
 
     def _bad_required_when(self) -> str:
@@ -684,7 +701,7 @@ class _Renderer:
         return f"({first} {self.dialect.sign('>')} {second})"
 
     def _bad_range(self) -> str:
-        column = self.dialect.number(self.column(ROW, self.check.columns[0]))
+        column = self.column(ROW, self.check.columns[0])
         sides = [f"{column} {self.dialect.sign(sign)} {self.dialect.constant(limit)}"
                  for sign, limit in (("<", self.check.parameters["minimum"]), (">", self.check.parameters["maximum"]))
                  if limit is not None]
@@ -728,8 +745,6 @@ class _Renderer:
             left, right = (self._exact(item, alias) for item in node["args"])
             return f"({left} {self.dialect.sign(op)} {right})"
         parts = [self.expression(item, alias) for item in node["args"]]
-        if op in ("=", "<>", "<", "<=", ">", ">=") and any(item["op"] == "constant" and item["type"] in ("integer", "decimal") for item in node["args"]):
-            parts = [part if item["op"] == "constant" else self.dialect.number(part) for part, item in zip(parts, node["args"])]
         if op == "is_null":
             return f"({parts[0]} IS NULL)"
         if op == "is_not_null":
