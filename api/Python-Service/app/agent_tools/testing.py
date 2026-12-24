@@ -142,7 +142,7 @@ def test_targets(args: dict[str, Any], context: ToolContext, *, rank: Any = _pri
                      for row in ranked.get("files", [])[:limit]],
            "counts": ranked.get("counts"), "factors": ranked.get("factors"),
            "uncovered_changes": [], "survivors": [], "tests_to_run": [], "notes": notes,
-           "where": "Code Quality > Regression > Test priorities shows the full ranking and downloads it."}
+           "where": "Code Quality > Tests > Where to test first shows the full ranking."}
     if base and not check_id:
         notes.append("No finished regression check for this pair yet; run regression_check for changed lines, "
                      "surviving mutants and tests to run.")

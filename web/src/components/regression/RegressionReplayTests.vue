@@ -64,7 +64,7 @@ function changed() { emit('reportChanged'); void others.load(); }
       <h4 class="text-sm font-semibold">Characterization tests</h4>
       <p class="mt-1 text-xs text-slate-500">
         Tests that pin what the base version returned in the recorded baseline, written for this project's test runner, plus a request
-        file replay can import. Run them on the base version first (they must pass), then on the changed version.
+        file replay can import. Run them on the base version first (they must pass), then on the changed version, and upload the reports in the Tests tab.
         Tests for changed code without a route are written by the model and must be reviewed.
       </p>
       <p v-if="error" class="mt-2 text-xs text-rose-300" role="alert">{{ error }}</p>
