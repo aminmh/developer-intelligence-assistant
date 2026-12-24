@@ -93,12 +93,13 @@ Baseline (2026-12-24, `dc5a31b` on `release.1.9.0`):
    - done when: web `npx tsx --test tests/dataChecks.test.ts` and `npm run lint` pass
    - proof: web `npx tsx --test tests/dataChecks.test.ts` and `npm run lint` @ a4aa6a9
 
-8. [ ] T8 Draft a check from a description, from source in any indexed language
+8. [x] T8 Draft a check from a description, from source in any indexed language
 
    - files: @api/Python-Service/app/data_checks/draft.py @api/Python-Service/app/infra/remote_consent.py @web/src/components/data-checks/CheckForm.vue @api/Python-Service/app/tests/test_data_check_draft.py
    - covers: repair#11-14, repair#F6
    - notes: this is how code knowledge reaches projects whose data library has no plugin. Find source by table name, column names and symbols through the existing retrieval and symbol graph. Follow @api/Python-Service/app/telemetry/index_analysis.py for quoted evidence and secret redaction. Tell the developer not to paste row values into the description.
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_data_check_draft.py` passes, and the discount example gives a check that includes the discount on PHP, Python, TypeScript and Go fixtures
+   - proof: `pytest tests/test_data_check_draft.py` @ 781229a
 
 ### Phase 3: Repair package as SQL
 
@@ -219,6 +220,7 @@ Further libraries (TypeORM, Drizzle, Sequelize, GORM, Hibernate, Entity Framewor
 - 2026-12-24: T7 added `GET /checks/{id}/query`, which renders the detection query as a file for repair#F4. T10 can build on `render_file` in @api/Python-Service/app/data_checks/sql.py.
 - 2026-12-24: T8 finds source by the names of the table and its columns in the text, by symbols, and by the semantic index, and quotes only from the verified archive of the latest indexed Git or uploaded revision. The search is in @api/Python-Service/app/data_checks/evidence.py. An invalid draft goes back to the model once with the reason. The tests use a scripted model.
 - 2026-12-24: T8 measured with one external model on four made-up projects, scored by which rows the drafted SQL finds in MySQL. On the questions the prompt was tuned with, 12 of 24 drafts were right before and 21 to 23 of 24 after. On three sets of new questions, 8, 10 and 4 of 12 were right with the final prompt; the first two of those had also guided a change. Wrong drafts mostly used the wrong kind, such as `range` for a comparison of two columns, and then found no rows. Text search only; the symbol graph and semantic index were not part of the measurement.
+- 2026-12-24: decided by the user after that measurement: the screen warns when an AI-drafted check finds no bad rows, because a draft that misses the problem looks the same as clean data.
 
 ## Declared Delta
 
