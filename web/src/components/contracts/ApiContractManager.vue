@@ -225,7 +225,7 @@ const setMode = (row: ContractAttachment, value: string) => act(`mode:${row.atta
               </select>
             </label>
           </div>
-          <label v-if="kind === 'url'" class="kb-note">
+          <label v-if="kind === 'url'" class="ac-check">
             <input v-model="localDev" type="checkbox" />This is a local development server (<code>*.localhost</code>)
           </label>
           <p class="kb-note">
@@ -236,7 +236,7 @@ const setMode = (row: ContractAttachment, value: string) => act(`mode:${row.atta
             <template v-else-if="localDev">The API reaches your computer through Docker's host gateway, so a <code>*.localhost</code> name that only your browser can resolve works. HTTP and self-signed certificates are accepted. Only <code>localhost</code> and <code>*.localhost</code> names are allowed.</template>
             <template v-else>Must be a public HTTPS address without a password. Internal and private network addresses are refused.</template>
           </p>
-          <div class="kb-btns">
+          <div class="kb-btns ac-actions">
             <button type="button" class="kb-btn" data-variant="primary" :disabled="!!busy || !name.trim() || (kind === 'repo_path' && !path.trim()) || (kind === 'url' && !url.trim())" @click="createSource">
               <LoaderCircle v-if="busy === 'create'" class="kb-spin" aria-hidden="true" /><Plus v-else aria-hidden="true" />Add contract
             </button>
@@ -346,6 +346,9 @@ const setMode = (row: ContractAttachment, value: string) => act(`mode:${row.atta
 
 <style scoped>
 .ac-list { display: flex; flex-direction: column; gap: 0.625rem; margin: 0.875rem 0 0; padding: 0; list-style: none; }
+.ac-check { display: flex; align-items: center; gap: 0.5rem; margin: 0.75rem 0 0; font-size: 0.8125rem; color: var(--shell-text-2); cursor: pointer; }
+.ac-check input { flex: none; margin: 0; accent-color: rgb(var(--shell-grad-a-rgb)); }
+.ac-actions { margin-top: 1rem; }
 .ac-grow { flex: 1 1 12rem; }
 .ac-mode { flex: 0 1 13rem; min-width: 9rem; }
 .ac-source { display: flex; flex-direction: column; gap: 0.5rem; }
