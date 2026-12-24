@@ -212,6 +212,12 @@ class DataCheckTests(unittest.TestCase):
         docker.run.return_value = json.dumps({"kind": "summary"}) + "\r\n" + json.dumps(row, ensure_ascii=False) + "\n"
         self.assertEqual(REAL_QUERY(catalog.Client(docker, SOURCE["container_id"], "mysql"), "SELECT 1;"), [{"kind": "summary"}, row])
 
+    def test_postgresql_answers_in_utf8_whatever_the_database_uses(self):
+        docker = Mock()
+        docker.run.return_value = ""
+        REAL_QUERY(catalog.Client(docker, SOURCE["container_id"], "postgresql"), "SELECT 1;", "app")
+        self.assertIn("PGCLIENTENCODING=UTF8", " ".join(docker.run.call_args.args[0]))
+
     # describe
 
     def test_describe_offers_the_databases_first(self):

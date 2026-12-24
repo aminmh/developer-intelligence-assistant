@@ -46,7 +46,7 @@ class Client:
                       'unset PGHOSTADDR PGSERVICE PGSERVICEFILE; '
                       'case "${PGHOST:-}" in /*) ;; *) PGHOST=/var/run/postgresql;; esac; export PGHOST; '
                       'export PGDATABASE="$1"; '
-                      'export PGCONNECT_TIMEOUT=5 PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=45000 -c lock_timeout=2000 -c standard_conforming_strings=on"; '
+                      'export PGCONNECT_TIMEOUT=5 PGCLIENTENCODING=UTF8 PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=45000 -c lock_timeout=2000 -c standard_conforming_strings=on"; '
                       'exec psql -X -q -A -t -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -U "${POSTGRES_USER:-postgres}"')
             transaction = "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;\n" + sql + "\nCOMMIT;\n"
             args = ["sh", "-c", script, "runtime-catalog", database or "postgres"]

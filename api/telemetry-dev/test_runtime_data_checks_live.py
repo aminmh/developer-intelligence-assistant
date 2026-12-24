@@ -27,6 +27,9 @@ HOSTILE_NAME = "x\"`; DROP TABLE orders; -- /* $$ :orders 'é"
 # As a stored value and as a constant: also client commands, the end of the transaction and unusual line breaks.
 HOSTILE_TEXT = ("'\"`; COMMIT; DROP TABLE orders; -- \\' /* $$ :orders\n\\! touch " + PROBE
                 + "\nsystem touch " + PROBE + "\n\\q\r\t\u2028\u2029\u0085 é 😀 %s {}")
+# A check refuses a name with a backslash, but describe still reads the definition of such a table. The first two would
+# end the quoting for a client that takes the backslash as an escape, and then run a client command.
+BACKSLASH_NAMES = ("a\\`\\! touch " + PROBE + " #", "a\\`\nsystem touch " + PROBE + "\n#", "b\\! touch " + PROBE)
 BIG = "12345678901234567.8901234567"
 
 column = lambda name: {"op": "column", "name": name}
@@ -196,6 +199,35 @@ class LiveDataCheckTests(DisposableDatabase, unittest.TestCase):
         for value in ("plain", BIG, PROBE):
             self.assertNotIn(value, json.dumps(summary))
 
+    def backslash_names(self):
+        def each(statement):
+            """Sent as hexadecimal, so that only the helper's own statements can start a client command."""
+            for name in BACKSLASH_NAMES:
+                quote = '"' if self.postgres else "`"
+                code = statement.format(quote + name.replace(quote, quote * 2) + quote).encode().hex()
+                self.admin(f"DO $$ BEGIN EXECUTE convert_from(decode('{code}', 'hex'), 'UTF8'); END $$;" if self.postgres else
+                           f"SET @code = CONVERT(0x{code} USING utf8mb4); PREPARE code FROM @code; EXECUTE code;")
+
+        each("CREATE TABLE {} (id integer PRIMARY KEY)")
+        summary = self.handle("describe")["result"]["summary"]
+        self.assertLessEqual(set(BACKSLASH_NAMES), {fact["table"] for fact in summary["facts"]})
+        self.assertNotEqual(self.docker("exec", self.container, "test", "-e", PROBE, check=False).returncode, 0)
+        each("DROP TABLE {}")
+
+    def another_encoding(self):
+        """A database that is not UTF-8, and one whose clients are told to use something else."""
+        self.admin("CREATE DATABASE latin ENCODING 'LATIN1' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0;")
+        self.admin("\\connect latin\nSET client_encoding = 'UTF8'; CREATE TABLE \"café\" (id integer PRIMARY KEY, \"né\" text);"
+                   "INSERT INTO \"café\" VALUES (1, 'thé'), (2, 'crème');")
+        check = self.check("allowed_values", ["né"], {"values": [text("thé")]}, table="café")
+        for setting in ("RESET client_encoding", "SET client_encoding = 'LATIN1'", "SET client_encoding = 'SQL_ASCII'"):
+            with self.subTest(setting=setting):
+                self.admin(f"ALTER DATABASE latin {setting};")
+                self.assertEqual(self.handle("check", database="latin", check=check)["samples"],
+                                 [{"key": {"id": "2"}, "values": {"né": "crème"}}])
+                facts = self.handle("describe", database="latin")["result"]["summary"]["facts"]
+                self.assertEqual([fact["table"] for fact in facts], ["café"])
+
     def slow_check_is_stopped(self):
         """The server ends the statement; it does not go on after the client is gone."""
         if self.postgres:
@@ -229,11 +261,14 @@ class LiveDataCheckTests(DisposableDatabase, unittest.TestCase):
         self.hostile_input()
         self.out_of_reach()
         self.described()
+        self.backslash_names()
         self.unusual_server_settings()
         self.every_kind()
         self.hostile_input()
+        self.backslash_names()
         if self.postgres:
             self.admin("ALTER DATABASE app RESET ALL;")
+            self.another_encoding()
         self.assertEqual(self.contents(), before)
         self.assertNotEqual(self.docker("exec", self.container, "test", "-e", PROBE, check=False).returncode, 0)
         self.slow_check_is_stopped()
