@@ -19,6 +19,7 @@ https://github.com/user-attachments/assets/32b5506e-93f9-42e9-baa6-1e068a45313d
 - [Front-End Assistant](#front-end-assistant)
 - [Coding agents (MCP)](#coding-agents-mcp)
 - [Code Quality and analyzers](#code-quality-assessment)
+- [Data checks and repair](#data-checks-and-repair)
 - [Framework version support](#framework-version-support)
 - [Release gate](#release-gate)
 - [Check-ins, improvement plan and roadmap](#check-ins-improvement-plan-and-roadmap)
