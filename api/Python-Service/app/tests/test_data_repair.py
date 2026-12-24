@@ -1,5 +1,6 @@
 """A repair rule fits its check, its values are never guessed, and its preview changes nothing it would not make right."""
 import re
+import time
 
 import pytest
 from fastapi import FastAPI
@@ -92,9 +93,10 @@ def test_rules_for_a_reference_over_several_columns_only_clear_it():
 
 @pytest.mark.parametrize("change,message", [
     ({"primary_key": []}, "no primary key"), ({"primary_key": ["id", "customer_id"]}, "part of the primary key"),
-    ({"generated": ["customer_id"]}, "calculates customer_id itself"), ({"nullable": []}, "cannot be empty")])
+    ({"generated": ["customer_id"]}, "calculates customer_id itself"), ({"nullable": []}, "cannot be empty"),
+    ({"on_update": ["id"]}, "undo could not find")])
 def test_rules_need_a_row_that_can_be_named_and_a_column_that_can_be_set(change, message):
-    table = {"primary_key": ["id"], "generated": [], "nullable": ["customer_id"]}
+    table = {"primary_key": ["id"], "generated": [], "nullable": ["customer_id"], "on_update": ["updated_at"]}
     empty = parse_repair(REPAIRS["orphan"][0], check_of("orphan"))
     refuse_unsafe(empty, table)
     with pytest.raises(RepairError, match=message):
@@ -161,3 +163,119 @@ def test_preview_is_bound_to_the_confirmed_version_and_the_rule(client):
     assert client.post(f"{path}/repair", json={**body, "version": 2}).status_code == 409
     assert client.post(f"{path}/repair", json={**body, "repair": {"rule": "recalculate", "column": "customer_id"}}).status_code == 422
     assert client.post(f"{path}/repair".replace("/shop/", "/other/"), json=body).status_code == 404
+
+
+# --- package -------------------------------------------------------------------------------------------------------
+
+def package_of(kind, engine, limit=1, repair=None):
+    from data_checks.package import render_package
+
+    check = check_of(kind)
+    types = types_for(engine, kind)
+    repair = parse_repair(repair or repairs_of(kind)[0], check)
+    fact = lambda name: {"name": name, "type": types[name], "collation": None}
+    return render_package(check, repair, engine, [fact("id")], fact(repair.column), limit, "dia_repair_1")
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("kind", [kind for kind in KINDS if RULES[kind]])
+def test_package_is_a_list_of_single_statements_in_order(kind, engine):
+    statements = package_of(kind, engine, 2001)
+    assert list(dict.fromkeys(item.role for item in statements)) == ["detect", "create", "fill", "update", "verify", "undo", "drop"]
+    assert all(";" not in item.sql and "@" not in item.sql for item in statements)
+    updates = [item.sql for item in statements if item.role == "update"]
+    assert len(updates) == 3 and all("applied_at = CURRENT_TIMESTAMP" in sql and "<= 2001" in sql for sql in updates)
+    assert "n.seq >= 1001 AND n.seq < 2001" in updates[1] and "n.seq >= 2001 AND n.applied_at" in updates[2]
+    assert any("READ COMMITTED" in item.sql for item in statements) == (engine != "postgresql")
+
+
+def test_package_refuses_too_many_rows_and_a_type_that_is_not_one():
+    from data_checks.package import MAX_ROWS, render_package
+
+    for limit in (0, MAX_ROWS + 1):
+        with pytest.raises(RenderError, match="filter"):
+            package_of("range", "mysql", limit)
+    assert sum(item.role == "update" for item in package_of("range", "mysql", MAX_ROWS)) == 100
+    check = check_of("orphan")
+    for kind in ("int); DROP TABLE x", "int\n", "a\\b"):
+        with pytest.raises(RenderError):
+            render_package(check, parse_repair(REPAIRS["orphan"][0], check), "mysql", [{"name": "id", "type": kind}],
+                           {"name": "customer_id", "type": "int"}, 1, "dia_repair_1")
+    with pytest.raises(RenderError, match="float"):
+        render_package(check_of("range"), parse_repair(repairs_of("range")[1], check_of("range")), "mysql", [{"name": "id", "type": "int"}],
+                       {"name": check_of("range").columns[0], "type": "float"}, 1, "dia_repair_1")
+
+
+ORIGIN = "https://app.example"
+
+
+@pytest.fixture
+def confirmed(client):
+    """A confirmed check, its path, and a function that makes the preview a helper would sign."""
+    from data_checks.receipts import sign
+
+    base = "/data-checks/projects/shop/checks"
+    check = client.post(base, json={"definition": check_of("orphan").definition, "origin": "manual"}).json()["check"]
+    path = f"{base}/{check['check_id']}"
+    client.put(f"{path}/status", json={"status": "confirmed", "version": 1})
+
+    def preview(repair=REPAIRS["orphan"][0], secret=SECRET, summary=None, provenance=None, **changes):
+        digest = parse_repair(repair, check_of("orphan")).digest(check_of("orphan"))
+        fact = lambda name: {"name": name, "type": "bigint", "collation": None}
+        envelope = {"operation": "preview", "sub": "alice", "origin": ORIGIN, "expires_at": int(time.time()) + 1700,
+                    "summary": {"kind": "preview", "bad_rows": 3, "rows_to_change": 2, "key": [fact("id")], "column": fact("customer_id"), **(summary or {})},
+                    "provenance": {"project_id": "shop", "repair_sha256": digest, "environment": "staging", "host_id": "h", "container_id": "b" * 64,
+                                   "image_id": "i", "engine": "mysql", "engine_version": "8", "database": "app",
+                                   "ran_at": "2026-12-24T10:00:00+00:00", **(provenance or {})}, **changes}
+        return {**envelope, "receipt": sign(envelope, secret)}
+
+    def ask(preview, headers=None, **changes):
+        body = {"repair": REPAIRS["orphan"][0], "version": 1, "preview": preview, "row_limit": 50, "cause": "unknown", **changes}
+        return client.post(f"{path}/package", json=body, headers={"X-Application-Origin": ORIGIN, **(headers or {})})
+
+    return client, path, preview, ask
+
+
+def test_package_is_given_for_a_signed_preview_and_recorded(confirmed):
+    client, path, preview, ask = confirmed
+    signed = preview()
+    answer = ask(signed, cause="fixed", cause_revision="v1.9.1").json()
+    assert [item["name"] for item in answer["files"]] == ["00_README.md", "01_detect.sql", "02_create.sql", "03_fill.sql", "04_update.sql",
+                                                         "05_verify.sql", "06_undo.sql", "99_drop.sql"]
+    guide, table = answer["files"][0]["content"], answer["repair"]["repair_table"]
+    assert "`v1.9.1`" in guide and table in guide and "not fixed" not in guide and "skips application code" in guide
+    assert all(table in item["content"] for item in answer["files"][2:])
+    [saved] = client.get(path).json()["repairs"]
+    assert (saved["downloaded_by"], saved["cause"], saved["row_limit"], saved["rows_to_change"]) == ("alice", "fixed", 50, 2)
+    assert ask(signed).json()["repair"]["repair_table"] == table and ask(preview(expires_at=int(time.time()) + 900)).json()["repair"]["repair_table"] != table
+    for cause, words in (("not_fixed", "The cause is not fixed"), ("unknown", "not known whether")):
+        assert words in ask(signed, cause=cause).json()["files"][0]["content"]
+    client.delete(path)
+    assert client.get(path).status_code == 404
+
+
+def test_package_needs_a_preview_of_this_user_check_and_rule(confirmed):
+    client, path, preview, ask = confirmed
+    signed = preview()
+    for bad in (preview(secret="x" * 40), preview(sub="bob"), preview(origin="https://evil.example"), preview(operation="check"),
+                preview(expires_at=1), preview(provenance={"project_id": "other"}), {**signed, "summary": {**signed["summary"], "rows_to_change": 1}}):
+        assert ask(bad).status_code == 403
+    assert ask(signed, headers={"X-User-Id": "bob"}).status_code == 403
+    assert ask(signed, repair=REPAIRS["orphan"][1]).status_code == 409             # another rule than the preview's
+    assert ask(preview(summary={"samples": ["x"]})).status_code == 422
+    assert ask(preview(provenance={"engine": "oracle"})).status_code == 422
+    for change in ({"row_limit": 100_001}, {"row_limit": 0}, {"cause": "fixed"}, {"cause": "unknown", "cause_revision": "v1"},
+                   {"cause": "fixed", "cause_revision": "v1`\n# x"}, {"cause": "maybe"}, {"rows": []}):
+        assert ask(signed, **change).status_code == 422, change
+    changed = {**check_of("orphan").definition, "filter": {"op": "is_null", "args": [{"op": "column", "name": "x"}]}}
+    client.put(path, json={"definition": changed, "version": 1})
+    assert ask(signed).status_code == 409                                          # not the version of the preview
+    client.put(f"{path}/status", json={"status": "confirmed", "version": 2})
+    assert ask(signed, version=2).status_code == 409                               # confirmed again, but another check
+    assert client.get(path).json()["repairs"] == []
+
+
+def test_package_preview_lasts_long_enough_to_fill_in_the_form():
+    from data_checks.receipts import LIFETIME, lifetime
+
+    assert lifetime("preview") == 1800 and lifetime("check") == lifetime("describe") == LIFETIME == 120

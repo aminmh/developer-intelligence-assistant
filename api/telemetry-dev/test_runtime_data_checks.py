@@ -234,7 +234,7 @@ class DataCheckTests(unittest.TestCase):
         repair = {"rule": "set_value", "column": "discount", "value": {"type": "integer", "value": "0"}}
         check = checks.model.parse_check(CHECK)
         self.body = {"source": dict(SOURCE), "database": "app", "check": CHECK, "repair": repair, **claims.pop("body", {})}
-        facts = [{"kind": "column", "name": name, "nullable": 1, "generated": 0, "on_update": int(name == "updated_at")} for name in ("id", "discount", "updated_at")]
+        facts = [{"kind": "column", "name": name, "type": kind, "collation": None, "nullable": 1, "generated": 0, "on_update": int(name == "updated_at")} for name, kind in (("id", "bigint(20)"), ("discount", "decimal(20,2)"), ("updated_at", "datetime(6)"))]
         self.answers = [*DISCOVERY, LIVE, facts + [{"kind": "trigger", "name": "audit"}, {"kind": "triggers_known", "value": 1}],
                         [{"kind": "preview", "bad_rows": 2, "rows_to_change": 1}, {"kind": "sample", "key": {"id": "1"}, "old": "-1.00", "new": "0.00"}]]
         digest_of_both = checks.repairs.parse_repair(repair, check).digest(check)
@@ -247,7 +247,7 @@ class DataCheckTests(unittest.TestCase):
         self.assertEqual(answer["update"], {"triggers": ["audit"], "triggers_known": True, "on_update": ["updated_at"]})
         envelope = answer["result"]
         self.assertEqual(envelope["summary"], {"kind": "preview", "bad_rows": 2, "rows_to_change": 1,
-                         "key": [{"name": "id", "type": "bigint(20)"}], "column": {"name": "discount", "type": "decimal(20,2)"}})
+                         "key": [{"name": "id", "type": "bigint(20)", "collation": None}], "column": {"name": "discount", "type": "decimal(20,2)", "collation": None}})
         self.assertNotIn("-1.00", json.dumps(envelope))
         self.assertNotIn("check_sha256", envelope["provenance"])
         with patch.dict(os.environ, {"RAG_CALLBACK_SECRET": SECRET.decode()}):

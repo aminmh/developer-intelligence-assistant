@@ -120,6 +120,28 @@ class Dialect:
         """The value as a column of this type would keep it."""
         raise NotImplementedError
 
+    # --- the repair package
+
+    moment = ""                            # the type of a point in time
+    sequence = ""                          # the column that numbers the noted rows
+    reads_updated_table = True             # whether a subquery of an update may read the table that it changes
+
+    def declared(self, column: dict[str, Any]) -> str:
+        """The exact type of a column of the live catalog, for a column that keeps copies of its values."""
+        kind, collation = column["type"], column.get("collation") or []
+        if "\\" in kind or ";" in kind or any(unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in kind):
+            raise RenderError("The type of a column has a name that cannot be used in a repair.")
+        return kind + (f" COLLATE {'.'.join(self.identifier(name) for name in collation)}" if collation else "")
+
+    def fill(self, notes: str, names: list[str], found: str, order: str, limit: int) -> list[str]:
+        """Statements that store the found rows, numbered in the order of their key."""
+        raise NotImplementedError
+
+    def update_and_mark(self, source: str, column: str, value: str, notes: str, alias: str, mark: str, same_row: str,
+                        condition: str, limit: int | None) -> str:
+        """One statement that sets the column and marks the noted row, or does neither. Above the limit it does nothing."""
+        raise NotImplementedError
+
     def fits_number(self, stored: str, column_type: str) -> str | None:
         """Whether an integer is in the range of the type, where the cast itself does not refuse it."""
         return None
@@ -175,6 +197,20 @@ class PostgreSQL(Dialect):
     def output(self, expression: str, column_type: str | None = None) -> str:
         return f"({expression})::text"
 
+    moment = "timestamp with time zone"
+    sequence = "seq bigint NOT NULL PRIMARY KEY"
+
+    def fill(self, notes: str, names: list[str], found: str, order: str, limit: int) -> list[str]:
+        return [f"INSERT INTO {notes} (seq, {', '.join(names)})\nSELECT ROW_NUMBER() OVER (ORDER BY {order}), {found.removeprefix('SELECT ')}\n"
+                f"ORDER BY {order}\nLIMIT {limit}"]
+
+    def update_and_mark(self, source: str, column: str, value: str, notes: str, alias: str, mark: str, same_row: str,
+                        condition: str, limit: int | None) -> str:
+        guard = f"\n  AND (SELECT COUNT(*) FROM {notes}) <= {limit}" if limit else ""
+        return (f"WITH changed AS (\n  UPDATE {source} SET {column} = {value}\n  FROM {notes} AS {alias}\n"
+                f"  WHERE {same_row}\n  AND {condition}{guard}\n  RETURNING {alias}.seq\n)\n"
+                f"UPDATE {notes} AS {alias} SET applied_at = {mark} FROM changed WHERE {alias}.seq = changed.seq")
+
     def limits(self, statement_ms: int, lock_ms: int) -> list[str]:
         # The date style is a server setting too, and results must read the same everywhere.
         return [f"SET LOCAL statement_timeout = {int(statement_ms)}", f"SET LOCAL lock_timeout = {int(lock_ms)}",
@@ -193,10 +229,27 @@ class MySQL(Dialect):
     text_types = ("char", "varchar", "tinytext", "text", "mediumtext", "longtext", "enum", "set")
     _integers = {"tinyint": 8, "smallint": 16, "mediumint": 24, "int": 32, "bigint": 64}
     exact_numbers = ("decimal", *_integers)
+    moment = "datetime"
+    sequence = "seq bigint NOT NULL AUTO_INCREMENT PRIMARY KEY"
+    reads_updated_table = False
+
+    def fill(self, notes: str, names: list[str], found: str, order: str, limit: int) -> list[str]:
+        # For the next transaction only. CREATE TABLE has just ended the one before, so this is allowed here.
+        return ["SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+                f"INSERT INTO {notes} ({', '.join(names)})\n{found}\nORDER BY {order}\nLIMIT {limit}"]
+
+    def update_and_mark(self, source: str, column: str, value: str, notes: str, alias: str, mark: str, same_row: str,
+                        condition: str, limit: int | None) -> str:
+        guard = f"\nJOIN (SELECT COUNT(*) AS total FROM {notes}) AS g ON g.total <= {limit}" if limit else ""
+        return (f"UPDATE {source}\nJOIN {notes} AS {alias} ON {same_row}{guard}\n"
+                f"SET {ROW}.{column} = {value}, {alias}.applied_at = {mark}\nWHERE {condition}")
 
     def stored(self, expression: str, column_type: str) -> str:
         base, unsigned = _base(column_type), "unsigned" in column_type.lower()
         digits = re.search(r"\((\d+)(?:,(\d+))?\)", column_type)
+        if base == "float" and expression != "NULL":
+            raise RenderError("A column of the type float does not keep the digits of a value, so a repair could not tell "
+                              "whether it was applied. The check still finds the rows.")
         if base == "decimal":
             return f"CAST({expression} AS DECIMAL({digits[1]},{digits[2] or 0}))"
         if base in self._integers:
@@ -205,6 +258,9 @@ class MySQL(Dialect):
             return f"CAST({expression} AS DATE)"
         if base in ("datetime", "timestamp"):
             return f"CAST({expression} AS DATETIME({digits[1] if digits else 0}))"
+        if base in self.text_types and expression != "NULL":
+            # MySQL 5.7 reads CASE ... IS NOT NULL as a number and then refuses the text, unless it is marked as text.
+            return f"CONVERT({expression} USING utf8mb4)"
         return expression
 
     def fits_number(self, stored: str, column_type: str) -> str | None:
@@ -330,18 +386,23 @@ def render_file(check: Check, engine: str, primary_key: list[str]) -> str:
 
     A check that leaves the database open names none here either, so it runs in the database the client is connected to.
     """
+    count, rows = render_detection(check, engine, primary_key)
+    dialect = dialect_for(engine)
+    return (f"-- A data check from Developer Assistant for {dialect.name}. It only reads.\n{dialect.read_only}\n"
+            f"-- 1. How many rows were checked, and how many are bad.\n{count};\n\n"
+            f"-- 2. The first {FILE_LIMIT} bad rows.\n{rows};\n\nROLLBACK;\n")
+
+
+def render_detection(check: Check, engine: str, primary_key: list[str]) -> list[str]:
+    """The two statements of that file."""
     renderer = _Renderer(check, engine, connected=True)
     names = dict.fromkeys(primary_key + renderer.check.target_columns())
     order = f"\nORDER BY {', '.join(renderer.column(ROW, name) for name in primary_key)}" if primary_key else ""
-    return (f"-- A data check from Developer Assistant for {renderer.dialect.name}. It only reads.\n"
-            f"{renderer.dialect.read_only}\n"
-            "-- 1. How many rows were checked, and how many are bad.\n"
-            f"SELECT COUNT(*) AS rows_checked, COUNT(CASE WHEN r.bad = 1 THEN 1 END) AS bad_rows\n"
+    return [f"SELECT COUNT(*) AS rows_checked, COUNT(CASE WHEN r.bad = 1 THEN 1 END) AS bad_rows\n"
             f"FROM (SELECT CASE WHEN {renderer.bad()} THEN 1 ELSE 0 END AS bad\n"
-            f"FROM {renderer.source()}\nWHERE {renderer.scope()}{renderer.dialect.fence}) AS r;\n\n"
-            f"-- 2. The first {FILE_LIMIT} bad rows.\n"
+            f"FROM {renderer.source()}\nWHERE {renderer.scope()}{renderer.dialect.fence}) AS r",
             f"SELECT {', '.join(renderer.column(ROW, name) for name in names)}\n"
-            f"FROM {renderer.source()}\nWHERE {renderer.scope()} AND {renderer.bad()}{order}\nLIMIT {FILE_LIMIT};\n\nROLLBACK;\n")
+            f"FROM {renderer.source()}\nWHERE {renderer.scope()} AND {renderer.bad()}{order}\nLIMIT {FILE_LIMIT}"]
 
 
 def render_preview(check: Check, repair: Repair, engine: str, primary_key: list[str], column_types: dict[str, str]) -> list[str]:
@@ -367,8 +428,11 @@ def render_preview(check: Check, repair: Repair, engine: str, primary_key: list[
 class _Change:
     """The bad rows with their new value, and which of them the new value makes right."""
 
-    def __init__(self, check: Check, repair: Repair, engine: str, primary_key: list[str], column_types: dict[str, str]):
-        self.engine, self.renderer = engine, _Renderer(check, engine)
+    def __init__(self, check: Check, repair: Repair, engine: str, primary_key: list[str], column_types: dict[str, str],
+                 connected: bool = False, updating: bool = False, new: str | None = None):
+        """``new`` is where an update finds the new value, instead of calculating the column of ``rows``."""
+        self.options = {"connected": connected, "updating": updating}
+        self.engine, self.renderer = engine, _Renderer(check, engine, **self.options)
         renderer = self.renderer
         self.repair = parse_repair(repair.definition, renderer.check)
         self.kind = column_types[self.repair.column]
@@ -377,7 +441,7 @@ class _Change:
         while name in self.columns:
             name += "_"
         self.name = renderer.dialect.identifier(name)
-        self.old, self.new = renderer.column(ROW, self.repair.column), f"{ROW}.{self.name}"
+        self.old, self.new = renderer.column(ROW, self.repair.column), new or f"{ROW}.{self.name}"
 
     def value(self) -> str:
         """The new value before the column's type rounds or cuts it."""
@@ -413,13 +477,22 @@ class _Change:
             if self.repair.rule != "recalculate":          # a calculated value is rounded as the column always rounds it
                 conditions.append(dialect.kept(raw, self.new, self.kind))
         # A text constant keeps its own collation only as a constant, so the comparison reads that and not the column.
-        after = _Renderer(self.renderer.check, self.engine, replaced={self.repair.column: raw if dialect.is_text(self.kind) else self.new})
+        after = _Renderer(self.renderer.check, self.engine, **self.options, replaced={self.repair.column: raw if dialect.is_text(self.kind) else self.new})
         conditions.append(f"CASE WHEN {after.bad()} THEN 0 ELSE 1 END = 1")
         return "(" + " AND ".join(filter(None, conditions)) + ")"
 
 
+    def holds(self, same: Any) -> str:
+        """For an update: the row is still bad, and the rule still gives the noted value, which still makes it right."""
+        renderer = self.renderer
+        again = renderer.dialect.stored(self.value(), self.kind)
+        return f"{renderer.scope()} AND {renderer.bad()} AND {same(again, self.new)} AND {self.mended()}"
+
+
 class _Renderer:
-    def __init__(self, check: Check, engine: str, connected: bool = False, replaced: dict[str, str] | None = None):
+    def __init__(self, check: Check, engine: str, connected: bool = False, updating: bool = False,
+                 replaced: dict[str, str] | None = None):
+        self.updating = updating                       # the statement changes the checked table
         self.replaced = replaced or {}                 # expressions that stand in for columns of the checked row
         self.dialect = dialect_for(engine)
         self.connected = connected                     # an open namespace means the database of the connection
@@ -464,6 +537,11 @@ class _Renderer:
         link = " AND ".join(f"{self.column(PARENT, target)} = {self.column(ROW, name)}"
                             for name, target in zip(self.check.columns, parameters["target_columns"]))
         parent = self.table(parameters["target_namespace"], parameters["target_table"])
+        if (self.updating and not self.dialect.reads_updated_table
+                and (parameters["target_namespace"], parameters["target_table"]) == self.check.table):
+            # A table that refers to itself. DISTINCT makes the server read a copy, which an update may do.
+            read = [*parameters["target_columns"], *filter(None, [parameters["soft_delete_column"]])]
+            parent = f"(SELECT DISTINCT {', '.join(self.dialect.identifier(name) for name in read)} FROM {parent})"
         return f"({' AND '.join(given)} AND NOT EXISTS (SELECT 1 FROM {parent} AS {PARENT} WHERE {link}{extra}))"
 
     def _bad_allowed_values(self) -> str:

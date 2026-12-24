@@ -135,6 +135,19 @@ test('a preview token is bound to the check together with its repair rule', asyn
   assert.equal((await closed.send('POST /authorization', { body: preview })).statusCode, 403);
 });
 
+test('a repair package is asked for by an operator, with nothing but its own fields', async () => {
+  const body = { repair: { rule: 'set_null', column: 'a' }, version: 1, preview: { receipt: 'x' }, row_limit: 10, cause: 'unknown' };
+  const route = 'POST /checks/:checkId/package', params = { checkId };
+  assert.equal((await harness('viewer').send(route, { params, body })).statusCode, 403);
+  const { send, state } = harness('operator');
+  assert.equal((await send(route, { params, body, from: 'https://evil.example' })).statusCode, 403);
+  assert.equal((await send(route, { params, body: { ...body, samples: [1] } })).statusCode, 400);
+  assert.equal((await send(route, { params: { checkId: '../x' }, body })).statusCode, 400);
+  assert.equal(state.calls.length, 0);
+  assert.equal((await send(route, { params, body })).statusCode, 200);
+  assert.deepEqual([state.calls[0].path, state.calls[0].body], [`/data-checks/projects/shop/checks/${checkId}/package`, body]);
+});
+
 test('describe needs no check and may start without a database', async () => {
   const { send } = harness('operator');
   const first = await send('POST /authorization', { body: { operation: 'describe', source } });

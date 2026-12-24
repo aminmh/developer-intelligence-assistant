@@ -118,12 +118,16 @@ def _mapping(value: Any, allowed: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def refuse_unsafe(repair: Repair, table: dict[str, Any]) -> None:
-    """What only the live catalog can tell. ``table`` has primary_key, and for the repaired column nullable and generated."""
+    """What only the live catalog can tell. ``table`` has primary_key, nullable, generated and on_update."""
     column = repair.column
     if not table["primary_key"]:
         raise RepairError("This table has no primary key, so a repair could not name the rows it changes. The check still finds them.")
     if column in table["primary_key"]:
         raise RepairError(f"{column} is part of the primary key, and other rows can refer to it. The check still finds the rows.")
+    moving = [name for name in table["primary_key"] if name in table["on_update"]]
+    if moving:
+        raise RepairError(f"The database sets {moving[0]} to the current time on every update, and it is part of the primary key. "
+                          "An undo could not find the row again. The check still finds the rows.")
     if column in table["generated"]:
         raise RepairError(f"The database calculates {column} itself, so it cannot be set. Repair the columns it is calculated from.")
     if repair.rule == "set_null" and column not in table["nullable"]:

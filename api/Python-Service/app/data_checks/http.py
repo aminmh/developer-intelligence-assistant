@@ -5,6 +5,7 @@ secret only. No endpoint accepts SQL, and the body that stores a run has no fiel
 """
 from __future__ import annotations
 
+import hashlib
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query
@@ -13,7 +14,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from data_checks.draft import DraftFailed, DraftUnavailable, draft_check
 from data_checks.model import Check, CheckError, parse_check
 from data_checks.receipts import InvalidReceipt, verify
-from data_checks.repair import RULES, RepairError, parse_repair
+from data_checks.package import MAX_ROWS, render_package, write_files
+from data_checks.repair import RULES, Repair, RepairError, parse_repair
 from data_checks.sql import DIALECTS, RenderError, render_file
 from data_checks.store import Conflict, DataCheckStore
 from data_checks.suggest import suggest
@@ -65,6 +67,30 @@ class StatusChange(Strict):
 class NewRepair(Strict):
     repair: dict[str, Any]
     version: int = Field(ge=1)
+
+
+class PackageRequest(NewRepair):
+    preview: dict[str, Any]
+    row_limit: int = Field(ge=1)
+    cause: Literal["fixed", "not_fixed", "unknown"]
+    # Shown in the guide of the package, so it has to stay one plain word.
+    cause_revision: str | None = Field(None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_./-]{0,127}$")
+
+
+class ColumnFacts(Strict):
+    name: Text
+    type: str = Field(min_length=1, max_length=65_536)          # an enum lists all of its values
+    collation: list[Text] | None = Field(None, min_length=1, max_length=2)
+
+
+class PreviewSummary(Strict):
+    """What the helper signs for a preview: counts and types, and no value of a row."""
+
+    kind: Literal["preview"]
+    bad_rows: Count
+    rows_to_change: Count
+    key: list[ColumnFacts] = Field(min_length=1, max_length=32)
+    column: ColumnFacts
 
 
 class EnvironmentSetting(Strict):
@@ -126,6 +152,19 @@ class DraftRequest(Strict):
     tables: list[SchemaTable] = Field(min_length=1, max_length=5000)
 
 
+class PreviewProvenance(Strict):
+    project_id: Text
+    repair_sha256: Digest
+    environment: Text
+    host_id: Text
+    container_id: Digest
+    image_id: Text
+    engine: Text
+    engine_version: Text
+    database: Text
+    ran_at: Moment
+
+
 def _store() -> DataCheckStore:
     return DataCheckStore()
 
@@ -165,12 +204,54 @@ def create_check(project_id: ProjectId, body: NewCheck, user: UserId) -> dict[st
 def get_check(project_id: ProjectId, check_id: CheckId) -> dict[str, Any]:
     store = _store()
     check = _found(store.get, project_id, check_id)
-    return {"check": check, "runs": _found(store.runs, project_id, check_id), "repair_rules": RULES[check["kind"]]}
+    return {"check": check, "runs": _found(store.runs, project_id, check_id), "repair_rules": RULES[check["kind"]],
+            "repairs": _found(store.repairs, project_id, check_id)}
 
 
 @router.post("/checks/{check_id}/repair")
 def check_repair(project_id: ProjectId, check_id: CheckId, body: NewRepair) -> dict[str, Any]:
     """Whether a repair rule fits this version of the check, and the digest that a preview of both is bound to."""
+    check, repair = _repair(project_id, check_id, body)
+    return {"repair": repair.definition, "digest": repair.digest(check)}
+
+
+@router.post("/checks/{check_id}/package")
+def download_package(project_id: ProjectId, check_id: CheckId, body: PackageRequest, user: UserId, origin: Origin = "") -> dict[str, Any]:
+    """The repair as SQL files, for a preview of exactly this check and rule that the helper signed for this user."""
+    try:
+        receipt = verify(body.preview, operation="preview", user=user, origin=origin)
+        summary = PreviewSummary.model_validate(body.preview["summary"])
+        provenance = PreviewProvenance.model_validate(body.preview["provenance"])
+    except InvalidReceipt as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except ValidationError as exc:
+        raise HTTPException(422, "The signed preview does not have the expected form.") from exc
+    if provenance.project_id != project_id:
+        raise HTTPException(403, "This preview belongs to another project.")
+    check, repair = _repair(project_id, check_id, body)
+    if provenance.repair_sha256 != repair.digest(check):
+        raise HTTPException(409, "The check or the repair changed after this preview. Make a new preview.")
+    if body.row_limit > MAX_ROWS:
+        raise HTTPException(422, f"A repair can change at most {MAX_ROWS:,} rows. Add a filter to the check, so that the work is split.")
+    if (body.cause == "fixed") != (body.cause_revision is not None):
+        raise HTTPException(422, "Name the revision or commit that fixed the cause, and only then.")
+    repair_table = f"dia_repair_{hashlib.sha256(receipt.encode()).hexdigest()[:12]}"
+    try:
+        statements = render_package(check, repair, provenance.engine, [part.model_dump() for part in summary.key],
+                                    summary.column.model_dump(), body.row_limit, repair_table)
+    except RenderError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    files = write_files(statements, provenance.engine, limit=body.row_limit, expected=summary.rows_to_change, repair_table=repair_table,
+                        table=check.table[1], cause=body.cause, revision=body.cause_revision, tested_on=provenance.environment)
+    saved = _found(_store().record_repair, project_id, check_id, version=body.version, actor=user, digest=provenance.repair_sha256,
+                   rule=repair.rule, column_name=repair.column, repair_table=repair_table, row_limit=body.row_limit,
+                   rows_to_change=summary.rows_to_change, cause=body.cause, cause_revision=body.cause_revision,
+                   environment=provenance.environment, engine=provenance.engine, database=provenance.database,
+                   previewed_at=provenance.ran_at)
+    return {"repair": saved, "files": files}
+
+
+def _repair(project_id: str, check_id: str, body: NewRepair) -> tuple[Check, Repair]:
     saved = _found(_store().get, project_id, check_id)
     if saved["version"] != body.version:
         raise HTTPException(409, "Someone changed this check. Reload it and try again.")
@@ -178,10 +259,9 @@ def check_repair(project_id: ProjectId, check_id: CheckId, body: NewRepair) -> d
         raise HTTPException(409, "Confirm the check before you repair its rows.")
     check = _definition(saved["definition"])
     try:
-        repair = parse_repair(body.repair, check)
+        return check, parse_repair(body.repair, check)
     except RepairError as exc:
         raise HTTPException(422, str(exc)) from exc
-    return {"repair": repair.definition, "digest": repair.digest(check)}
 
 
 @router.get("/checks/{check_id}/query")

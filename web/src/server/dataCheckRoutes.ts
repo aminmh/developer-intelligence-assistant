@@ -176,6 +176,10 @@ export function registerDataCheckRoutes(app: Express, dependencies: DataCheckDep
   route('post', '/checks/:checkId/runs', 'operator', async (req, res, user, project) =>
     reply(res, await call(checkPath(req, project, '/runs'), user, 'POST', bodyOf(req, RESULT_FIELDS))));
 
+  // The API verifies that the preview was signed for this user and for exactly this check and rule.
+  route('post', '/checks/:checkId/package', 'operator', async (req, res, user, project) =>
+    reply(res, await call(checkPath(req, project, '/package'), user, 'POST', bodyOf(req, ['repair', 'version', 'preview', 'row_limit', 'cause', 'cause_revision']))));
+
   route('post', '/suggestions', 'operator', async (req, res, user, project) =>
     reply(res, await call(projectPath(project, '/suggestions'), user, 'POST', bodyOf(req, RESULT_FIELDS), MAX_CATALOG)));
 

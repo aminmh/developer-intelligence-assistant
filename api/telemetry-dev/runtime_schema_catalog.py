@@ -204,13 +204,15 @@ def read_update_facts(client, engine, database, name):
     if engine == "postgresql":
         where = "n.nspname=" + literal(space) + " AND c.relname=" + literal(table)
         source = " FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
-        sql = ("SELECT json_build_object('kind','column','name',a.attname,'nullable',NOT a.attnotnull,'generated',a.attgenerated<>'' OR a.attidentity='a','on_update',false)" + source + "JOIN pg_attribute a ON a.attrelid=c.oid WHERE a.attnum>0 AND NOT a.attisdropped AND " + where + " ORDER BY a.attnum;"
+        # With this search path a type from another schema comes with the name of its schema.
+        sql = ("SET LOCAL search_path = pg_catalog;"
+               "SELECT json_build_object('kind','column','name',a.attname,'type',format_type(a.atttypid,a.atttypmod),'collation',(SELECT json_build_array(cn.nspname,co.collname) FROM pg_collation co JOIN pg_namespace cn ON cn.oid=co.collnamespace JOIN pg_type ct ON ct.oid=a.atttypid WHERE co.oid=a.attcollation AND a.attcollation<>ct.typcollation),'nullable',NOT a.attnotnull,'generated',a.attgenerated<>'' OR a.attidentity='a','on_update',false)" + source + "JOIN pg_attribute a ON a.attrelid=c.oid WHERE a.attnum>0 AND NOT a.attisdropped AND " + where + " ORDER BY a.attnum;"
                # Bit 16 of tgtype is UPDATE. An internal trigger only checks a constraint.
                "SELECT json_build_object('kind','trigger','name',t.tgname)" + source + "JOIN pg_trigger t ON t.tgrelid=c.oid WHERE NOT t.tgisinternal AND t.tgenabled<>'D' AND (t.tgtype::integer & 16)<>0 AND " + where + " ORDER BY t.tgname;"
                "SELECT json_build_object('kind','triggers_known','value',true);")
     else:
         space, table = mysql_literal(space), mysql_literal(table)
-        sql = ("SELECT JSON_OBJECT('kind','column','name',COLUMN_NAME,'nullable',IS_NULLABLE='YES','generated',EXTRA LIKE '%GENERATED%' AND EXTRA NOT LIKE '%DEFAULT_GENERATED%' OR EXTRA LIKE '%PERSISTENT%','on_update',EXTRA LIKE '%on update%') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=" + space + " AND TABLE_NAME=" + table + " ORDER BY ORDINAL_POSITION;"
+        sql = ("SELECT JSON_OBJECT('kind','column','name',COLUMN_NAME,'type',COLUMN_TYPE,'collation',COLLATION_NAME,'nullable',IS_NULLABLE='YES','generated',EXTRA LIKE '%GENERATED%' AND EXTRA NOT LIKE '%DEFAULT_GENERATED%' OR EXTRA LIKE '%PERSISTENT%','on_update',EXTRA LIKE '%on update%') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=" + space + " AND TABLE_NAME=" + table + " ORDER BY ORDINAL_POSITION;"
                "SELECT JSON_OBJECT('kind','trigger','name',TRIGGER_NAME) FROM information_schema.TRIGGERS WHERE EVENT_MANIPULATION='UPDATE' AND EVENT_OBJECT_SCHEMA=" + space + " AND EVENT_OBJECT_TABLE=" + table + " ORDER BY TRIGGER_NAME;"
                # Without the TRIGGER privilege the list above is empty and says nothing.
                "SELECT JSON_OBJECT('kind','triggers_known','value',EXISTS(SELECT 1 FROM information_schema.USER_PRIVILEGES WHERE PRIVILEGE_TYPE='TRIGGER')"
@@ -218,7 +220,11 @@ def read_update_facts(client, engine, database, name):
                " OR EXISTS(SELECT 1 FROM information_schema.TABLE_PRIVILEGES WHERE PRIVILEGE_TYPE='TRIGGER' AND TABLE_SCHEMA=" + space + " AND TABLE_NAME=" + table + "));")
     rows = client.query(sql, database)
     named = lambda key: [row["name"] for row in rows if row["kind"] == "column" and row[key]]
-    return {"nullable": named("nullable"), "generated": named("generated"), "on_update": named("on_update"),
+    columns = [row for row in rows if row["kind"] == "column"]
+    as_list = lambda collation: collation if isinstance(collation, list) else [collation]
+    return {"types": {row["name"]: row["type"] for row in columns},
+            "collations": {row["name"]: as_list(row["collation"]) for row in columns if row.get("collation")},
+            "nullable": named("nullable"), "generated": named("generated"), "on_update": named("on_update"),
             "triggers": [row["name"] for row in rows if row["kind"] == "trigger"],
             "triggers_known": any(row["kind"] == "triggers_known" and row["value"] for row in rows)}
 

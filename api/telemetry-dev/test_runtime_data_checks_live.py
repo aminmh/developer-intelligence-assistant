@@ -22,6 +22,8 @@ import runtime_setup as setup
 import test_runtime_data_checks as unit
 from test_runtime_schema_live import DisposableDatabase
 
+package = checks._load("package")
+
 PROBE = "/tmp/dia-probe"
 # As a table or column name: ends the quoting of either engine family, a statement, a comment, a psql variable.
 HOSTILE_NAME = "x\"`; DROP TABLE orders; -- /* $$ :orders 'é"
@@ -374,6 +376,11 @@ CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b
             for table, name, message in refused + ([("set_off", "serial", "calculates serial itself")] if self.postgres else []):
                 with self.subTest(refused=message), self.assertRaisesRegex(runtime.SchemaError, message):
                     self.handle("preview", check=self.check("range", [name], low, table=table), repair=to(name))
+            if not self.postgres:
+                self.admin("CREATE TABLE moving (at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, id integer, b integer, PRIMARY KEY (at, id));")
+                with self.assertRaisesRegex(runtime.SchemaError, "undo could not find"):
+                    self.handle("preview", check=self.check("range", ["b"], low, table="moving"), repair=to("b"))
+                self.admin("DROP TABLE moving;")
             with self.assertRaisesRegex(runtime.SchemaError, "cannot be empty"):
                 self.handle("preview", check=self.check("orphan", ["a"], {"target_table": "customers", "target_columns": ["id"]}, table="set_off"),
                             repair={"rule": "set_null", "column": "a"})
@@ -383,6 +390,138 @@ CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b
             self.assertEqual(answer["samples"], [{"key": {"id": "1"}, "old": "-1", "new": "5"}])
         finally:
             self.admin("DROP TABLE unkeyed, set_off;" + (" DROP FUNCTION touch();" if self.postgres else ""))
+
+    def package(self, check, repair, limit):
+        """The statements by role, made from what the helper signs, as the API makes them."""
+        summary = self.handle("preview", check=check, repair=repair)["result"]["summary"]
+        parsed = checks.model.parse_check(check)
+        statements = package.render_package(parsed, checks.repairs.parse_repair(repair, parsed), self.engine, summary["key"], summary["column"],
+                                            limit, "dia_repair_test")
+        files = package.write_files(statements, self.engine, limit=limit, expected=summary["rows_to_change"], repair_table="dia_repair_test",
+                                    table=check["table"], cause="unknown", revision=None, tested_on="test")
+        return summary, {role: next(file["content"] for file in files if file["name"] == name) for role, name, _ in package.FILES}, statements
+
+    def counts(self, files):
+        """What 05_verify.sql reports: noted, applied, skipped, limit, bad rows left."""
+        return [int(value) for value in re.findall(r"\b\d+\b", self.admin(files["verify"]).split("bad_rows_left", 1)[1])][:5]
+
+    def rows(self, sql):
+        return self.admin(sql).split("\n")
+
+    def package_on_many_rows(self):
+        """2,400 bad rows with a key of two columns, one of them text with its own collation, in three update statements."""
+        collation = 'COLLATE "C"' if self.postgres else "CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"
+        values = lambda rows: ", ".join(rows)
+        create = (f"CREATE TABLE bulk (tenant integer, code varchar(20) {collation}, total decimal(10,2), discount decimal(10,2), PRIMARY KEY (tenant, code));"
+                  "CREATE TABLE bulk_items (tenant integer, code varchar(20), price decimal(10,2));"
+                  # Row k0 has no value yet, k2400 to k2409 are right.
+                  "INSERT INTO bulk VALUES " + values(f"(1, 'k{n}', {'NULL' if n == 0 else 50 if n < 2400 else 48}, 2)" for n in range(2410)) + ";"
+                  "INSERT INTO bulk_items VALUES " + values(f"(1, 'k{n}', 50)" for n in range(2410)) + ";")
+        child = {"name": "items", "table": "bulk_items", "columns": ["tenant", "code"], "parent_columns": ["tenant", "code"]}
+        expression = op("-", op("coalesce", op("sum", column("price"), child="items"), constant("integer", "0")), column("discount"))
+        check = self.check("aggregate_match", ["total"], {"children": [child], "expression": expression}, table="bulk", namespace=self.namespace)
+        if not self.postgres:
+            check["namespace"] = None
+            collate = "ALTER TABLE bulk_items MODIFY code varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;"
+        else:
+            collate = ""
+        repair = {"rule": "recalculate", "column": "total"}
+        state = "SELECT tenant, code, total FROM bulk ORDER BY tenant, code;"
+        self.admin(create + collate)
+        try:
+            before = self.rows(state)
+            summary, files, statements = self.package(check, repair, 2500)
+            self.assertEqual((summary["bad_rows"], summary["rows_to_change"]), (2400, 2400))
+            self.assertEqual([item.role for item in statements].count("update"), 3)
+            self.assertRegex(self.admin(files["detect"]), r"2410\s*\|?\s*2400")
+            self.admin(files["create"] + files["fill"])
+            self.admin(files["fill"])                       # a second fill notes nothing twice
+            self.assertEqual(self.counts(files), [2400, 0, 2400, 2500, 2400])
+            self.assertEqual(self.rows(state), before)
+            # The numbers follow the key.
+            self.assertRegex(self.admin("SELECT seq, key_2 FROM dia_repair_test ORDER BY seq LIMIT 3;"), r"1\s*\|?\s*k0\s+2\s*\|?\s*k1\s+3\s*\|?\s*k10\b")
+            self.admin("UPDATE bulk SET total = 7 WHERE code = 'k5'; UPDATE bulk_items SET price = 60 WHERE code = 'k6';")
+            self.admin(files["update"])
+            self.assertEqual(self.counts(files), [2400, 2398, 2, 2500, 2])
+            applied = self.rows(state)
+            self.assertEqual(len([line for line in applied if re.search(r"\b48\.00\b", line)]), 2408)
+            self.admin(files["update"])                     # a second run changes nothing
+            self.assertEqual(self.rows(state), applied)
+            self.admin("UPDATE bulk SET total = 9 WHERE code = 'k7';")
+            self.admin(files["undo"])
+            self.assertEqual(self.counts(files)[:2], [2400, 1])          # k7 was changed again since, so it stays
+            self.admin("UPDATE bulk SET total = 50 WHERE code IN ('k5', 'k7'); UPDATE bulk_items SET price = 50 WHERE code = 'k6';")
+            self.assertEqual(self.rows(state), before)
+            self.admin(files["drop"])
+
+            _, files, _ = self.package(check, repair, 10)
+            self.admin(files["create"] + files["fill"] + files["update"])
+            self.assertEqual(self.counts(files), [11, 0, 11, 10, 2400])
+            self.assertEqual(self.rows(state), before)
+            self.admin(files["drop"])
+
+            _, _, statements = self.package(check, repair, 2400)
+            one = "".join(item.sql + ";\n" for item in statements if item.role in ("create", "fill", "update"))
+            self.admin(("BEGIN;" if self.postgres else "SET autocommit = 0; START TRANSACTION;") + one + "COMMIT;")
+            self.assertEqual(self.counts(files), [2400, 2400, 0, 10, 0])
+            self.assertEqual(len([line for line in self.rows(state) if re.search(r"\b48\.00\b", line)]), 2410)
+            self.admin("".join(item.sql + ";\n" for item in statements if item.role in ("undo", "drop")))
+            self.assertEqual(self.rows(state), before)
+        finally:
+            self.admin("DROP TABLE IF EXISTS dia_repair_test; DROP TABLE bulk, bulk_items;")
+
+    def package_of_every_rule(self):
+        """Each rule, applied and undone. The table refers to itself, and the repaired types are the awkward ones."""
+        named = "CREATE SCHEMA other; CREATE TYPE other.\"st ate\" AS ENUM ('open', 'paid', 'Paid');" if self.postgres else ""
+        state = 'other."st ate"' if self.postgres else "enum('open','paid','it''s') CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+        wrong = "Paid" if self.postgres else "it's"
+        moment = "timestamp with time zone" if self.postgres else "timestamp"
+        self.admin(f"""{named}
+CREATE TABLE nodes (made {moment} NOT NULL DEFAULT CURRENT_TIMESTAMP, id integer NOT NULL, parent_id integer NULL, state {state}, label varchar(500), starts_at {moment} NULL,
+ ends_at {moment} NULL, {'amount double precision' if self.postgres else 'amount double'}, code varchar(8), PRIMARY KEY (made, id));
+INSERT INTO nodes VALUES ('2026-01-01 00:00:00', 1, NULL, 'open', 'x', '2026-01-02 00:00:00', '2026-01-01 00:00:00', -1.1, NULL),
+ ('2026-01-01 00:00:00', 2, 1, '{wrong.replace("'", "''")}', 'good', NULL, NULL, 5, 'a'),
+ ('2026-01-02 00:00:00', 3, 77, 'paid', {checks.sql.dialect_for(self.engine).text(HOSTILE_TEXT)}, NULL, NULL, 5, 'b');""")
+        parent = ["orphan", ["parent_id"], {"target_table": "nodes", "target_columns": ["id"]}]
+        filled = op("is_not_null", column("id"))
+        cases = [
+            ("cleared", {"rule": "set_null", "column": "parent_id"}, parent, [3]),
+            ("another parent in the same table", {"rule": "set_value", "column": "parent_id", "value": constant("integer", "1")}, parent, [3]),
+            ("an enum", {"rule": "map_values", "column": "state", "mapping": [{"from": text(wrong), "to": text("paid")}]},
+                ["allowed_values", ["state"], {"values": [text("open"), text("paid")]}], [2]),
+            ("a hostile text", {"rule": "map_values", "column": "label", "mapping": [{"from": text("x"), "to": text(HOSTILE_TEXT)}, {"from": text("good"), "to": text(HOSTILE_TEXT)}]},
+                ["allowed_values", ["label"], {"values": [text(HOSTILE_TEXT)]}], [1, 2]),
+            ("a moment", {"rule": "set_column", "column": "ends_at", "source": "starts_at"}, ["order", ["starts_at", "ends_at"]], [1]),
+            ("a floating number", {"rule": "set_value", "column": "amount", "value": constant("decimal", "0.1")}, ["range", ["amount"], {"minimum": {"type": "integer", "value": "0"}}], [1]),
+            ("an empty value", {"rule": "set_value", "column": "code", "value": text("né")}, ["required_when", ["code"], {"condition": filled}], [1]),
+        ]
+        for value in (case[1] for case in cases):
+            if "value" in value:
+                value["value"].pop("op", None)
+        table = "SELECT * FROM nodes ORDER BY id;"
+        try:
+            # The source moved after the fill. The noted value would still make the row right, but the rule no longer gives it.
+            moved = {**self.check("required_when", ["code"], {"condition": filled}, table="nodes"), **({} if self.postgres else {"namespace": None})}
+            _, files, _ = self.package(moved, {"rule": "set_column", "column": "code", "source": "label"}, 5)
+            self.admin(files["create"] + files["fill"] + "UPDATE nodes SET label = 'y' WHERE id = 1;" + files["update"])
+            self.assertEqual(self.counts(files), [1, 0, 1, 5, 1])
+            self.admin(files["drop"] + "UPDATE nodes SET label = 'x' WHERE id = 1;")
+            for case, repair, check, changed in cases:
+                with self.subTest(package=case):
+                    before = self.admin(table)
+                    definition = self.check(*check, table="nodes")
+                    definition["namespace"] = definition["namespace"] if self.postgres else None
+                    summary, files, _ = self.package(definition, repair, 100)
+                    self.assertEqual(summary["rows_to_change"], len(changed))
+                    self.admin(files["create"] + files["fill"] + files["update"])
+                    self.assertEqual(self.counts(files), [len(changed), len(changed), 0, 100, summary["bad_rows"] - len(changed)])
+                    self.assertNotEqual(self.admin(table), before)
+                    self.assertEqual(self.handle("check", check=definition)["result"]["summary"]["bad_rows"], summary["bad_rows"] - len(changed))
+                    self.admin(files["undo"])
+                    self.assertEqual(self.admin(table), before)
+                    self.admin(files["drop"])
+        finally:
+            self.admin("DROP TABLE IF EXISTS dia_repair_test; DROP TABLE nodes;" + ("DROP SCHEMA other CASCADE;" if self.postgres else ""))
 
     def downloaded_file(self):
         """The file a developer runs by hand finds the same rows, and code that another user planted does not run."""
@@ -421,6 +560,8 @@ CREATE OPERATOR public.= (LEFTARG = varchar, RIGHTARG = varchar, FUNCTION = publ
         self.downloaded_file()
         self.previews()
         self.tables_that_cannot_be_repaired()
+        self.package_on_many_rows()
+        self.package_of_every_rule()
         self.unusual_server_settings()
         self.every_kind()
         self.hostile_input()

@@ -18,7 +18,8 @@ from .model import Check, parse_check
 
 ORIGINS = ("database", "data_library", "drafted_by_ai", "manual")
 STATUSES = ("draft", "confirmed", "dismissed")
-TABLES = ("data_checks", "data_check_runs", "data_check_environments")
+TABLES = ("data_checks", "data_check_runs", "data_check_environments", "data_repairs")
+CAUSES = ("fixed", "not_fixed", "unknown")
 
 _COUNTS = ("rows_checked", "bad_rows", "missing_parents", "soft_deleted_parents")
 _TIMES = ("earliest", "latest")
@@ -59,6 +60,14 @@ class DataCheckStore:
                 host_id TEXT NOT NULL, container_id TEXT NOT NULL, image_id TEXT NOT NULL, engine TEXT NOT NULL,
                 engine_version TEXT NOT NULL, database TEXT NOT NULL, ran_at TEXT NOT NULL, ran_by TEXT NOT NULL)""")
             db.execute("CREATE INDEX IF NOT EXISTS data_check_runs_check ON data_check_runs(project_id, check_id, ran_at)")
+            # Who took which package. The values that a developer typed into the rule are in the package only.
+            db.execute("""CREATE TABLE IF NOT EXISTS data_repairs (
+                repair_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, check_id TEXT NOT NULL,
+                check_version INTEGER NOT NULL, digest TEXT NOT NULL, rule TEXT NOT NULL, column_name TEXT NOT NULL,
+                repair_table TEXT NOT NULL, row_limit INTEGER NOT NULL, rows_to_change INTEGER NOT NULL,
+                cause TEXT NOT NULL, cause_revision TEXT, environment TEXT NOT NULL, engine TEXT NOT NULL,
+                database TEXT NOT NULL, previewed_at TEXT NOT NULL, downloaded_by TEXT NOT NULL, downloaded_at TEXT NOT NULL)""")
+            db.execute("CREATE INDEX IF NOT EXISTS data_repairs_check ON data_repairs(project_id, check_id, downloaded_at)")
             db.execute("""CREATE TABLE IF NOT EXISTS data_check_environments (
                 project_id TEXT NOT NULL, environment TEXT NOT NULL, enabled INTEGER NOT NULL,
                 changed_by TEXT NOT NULL, changed_at TEXT NOT NULL, PRIMARY KEY (project_id, environment))""")
@@ -145,6 +154,7 @@ class DataCheckStore:
         with self._connect() as db:
             self._get(db, project_id, check_id)
             db.execute("DELETE FROM data_check_runs WHERE project_id=? AND check_id=?", (project_id, check_id))
+            db.execute("DELETE FROM data_repairs WHERE project_id=? AND check_id=?", (project_id, check_id))
             db.execute("DELETE FROM data_checks WHERE project_id=? AND check_id=?", (project_id, check_id))
 
     # runs
@@ -173,6 +183,25 @@ class DataCheckStore:
     def runs(self, project_id: str, check_id: str, limit: int = 50) -> list[dict[str, Any]]:
         with self._connect() as db:
             return self._runs(db, self._get(db, project_id, check_id), limit)
+
+    # repairs
+
+    def record_repair(self, project_id: str, check_id: str, *, version: int, actor: str, **facts: Any) -> dict[str, Any]:
+        """One download. The check has to be the confirmed version that the package was made for."""
+        with self._connect() as db:
+            check = self._expect(db, project_id, check_id, version)
+            if check["status"] != "confirmed":
+                raise Conflict("Confirm the check before you repair its rows.")
+            values = {"repair_id": f"dr_{uuid4().hex}", "project_id": project_id, "check_id": check_id, "check_version": version,
+                      "downloaded_by": actor, "downloaded_at": _now(), **facts}
+            db.execute(f"INSERT INTO data_repairs ({','.join(values)}) VALUES ({','.join('?' * len(values))})", tuple(values.values()))
+        return values
+
+    def repairs(self, project_id: str, check_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        with self._connect() as db:
+            self._get(db, project_id, check_id)
+            return [dict(row) for row in db.execute("""SELECT * FROM data_repairs WHERE project_id=? AND check_id=?
+                                                       ORDER BY downloaded_at DESC, rowid DESC LIMIT ?""", (project_id, check_id, limit))]
 
     # environments
 

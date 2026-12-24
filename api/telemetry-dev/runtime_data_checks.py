@@ -145,7 +145,7 @@ def handle(operation, body, token, origin, helper):
 
 def sign(operation, summary, provenance, claims, helper):
     envelope = {"operation": operation, "summary": summary, "provenance": provenance, "sub": claims["sub"],
-                "origin": claims["origin"], "expires_at": int(time.time()) + receipts.LIFETIME}
+                "origin": claims["origin"], "expires_at": int(time.time()) + receipts.lifetime(operation)}
     return {**envelope, "receipt": receipts.sign(envelope, helper.shared_secret().decode())}
 
 
@@ -280,8 +280,8 @@ def run_preview(check, repair, client, discovery, database):
     if rows is None:
         return {"status": "timed_out", "detail": _TOO_SLOW}, None
     # The types are signed, because the package creates a table with the same ones.
-    summary = {**rows[0], "key": [{"name": name, "type": table["columns"][name]} for name in table["primary_key"]],
-               "column": {"name": repair.column, "type": table["columns"][repair.column]}}
+    described = lambda name: {"name": name, "type": facts["types"][name], "collation": facts["collations"].get(name)}
+    summary = {**rows[0], "key": [described(name) for name in table["primary_key"]], "column": described(repair.column)}
     return {"status": "ok", "samples": [{key: row[key] for key in ("key", "old", "new")} for row in rows[1:]],
             "update": {key: facts[key] for key in ("triggers", "triggers_known", "on_update")}}, summary
 

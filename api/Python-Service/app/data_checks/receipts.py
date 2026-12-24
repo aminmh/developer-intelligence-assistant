@@ -14,11 +14,17 @@ from typing import Any
 
 KEY_LABEL = b"devassistant-data-check-result-v1"
 LIFETIME = 120
+# A developer reads a preview and fills in the package form before they use it.
+_LIFETIMES = {"preview": 30 * 60}
 _FIELDS = {"operation", "summary", "provenance", "sub", "origin", "expires_at", "receipt"}
 
 
 class InvalidReceipt(ValueError):
     """The result is not a valid, current result of this user. Nothing in it may be stored."""
+
+
+def lifetime(operation: str) -> int:
+    return _LIFETIMES.get(operation, LIFETIME)
 
 
 def sign(envelope: dict[str, Any], secret: str) -> str:
@@ -41,7 +47,7 @@ def verify(payload: dict[str, Any], *, operation: str, user: str, origin: str) -
     if not hmac.compare_digest(payload["receipt"].encode("utf-8", "replace"), expected.encode()):
         raise InvalidReceipt("The signature of this result is not valid.")
     expires, now = payload["expires_at"], time.time()
-    if type(expires) is not int or not now < expires <= now + LIFETIME + 5:
+    if type(expires) is not int or not now < expires <= now + lifetime(operation) + 5:
         raise InvalidReceipt("This result has expired. Run the check again.")
     if not origin or payload["origin"] != origin or payload["sub"] != user or payload["operation"] != operation:
         raise InvalidReceipt("This result belongs to another user, application or operation.")
