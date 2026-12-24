@@ -34,6 +34,8 @@ const built = computed(() => {
 const summary = computed(() => preview.value?.result?.summary);
 const left = computed(() => summary.value ? summary.value.bad_rows - summary.value.rows_to_change : 0);
 const keys = computed(() => summary.value?.key.map((part: { name: string }) => part.name) ?? []);
+// The larger of the last run and the preview: the rows can have changed in between.
+const broken = computed(() => { const run = props.check.latest_run; return run ? { rows_checked: run.rows_checked, bad_rows: Math.max(run.bad_rows, summary.value?.bad_rows ?? 0) } : null; });
 const zoned = computed(() => form.value.rule === 'set_value' && hasTimeZone(typeOf(form.value.column)));
 const rows = computed(() => Number(limit.value));
 const limitProblem = computed(() => !/^\d+$/.test(limit.value.trim()) || rows.value < 1 ? 'Enter a whole number of rows.'
@@ -93,7 +95,7 @@ function save({ archive }: RepairPackage) {
     <div class="sc-row dc-wide"><b>Repair</b><button type="button" class="sc-btn sc-btn-sm sc-btn-icon sc-push" aria-label="Close the repair" @click="emit('close')"><X aria-hidden="true" /></button></div>
     <p class="sc-hint sc-m0">Developer Assistant writes SQL files for you to review and run. It never changes the database itself.</p>
 
-    <p v-if="mayBeAWrongRule(check.latest_run)" class="sc-banner" data-tone="warn"><AlertTriangle aria-hidden="true" /><span><b>Is the rule right?</b> {{ check.latest_run!.bad_rows.toLocaleString() }} of {{ check.latest_run!.rows_checked.toLocaleString() }} rows break it. That many can also mean that the rule is wrong and the data is not. Look at some of these rows, and ask someone who knows the rule, before you repair them.</span></p>
+    <p v-if="broken && mayBeAWrongRule(broken)" class="sc-banner" data-tone="warn"><AlertTriangle aria-hidden="true" /><span><b>Is the rule right?</b> {{ broken.bad_rows.toLocaleString() }} of {{ broken.rows_checked.toLocaleString() }} rows break it. That many can also mean that the rule is wrong and the data is not. Look at some of these rows, and ask someone who knows the rule, before you repair them.</span></p>
 
     <template v-if="rules && !rules.length">
       <p class="dc-words">Which of the repeated rows is the right one cannot be calculated, so there is no repair for this check.</p>
@@ -152,16 +154,17 @@ function save({ archive }: RepairPackage) {
           <p>The update skips the application: model hooks, caches and search indexes do not notice it.</p>
           <p v-if="preview.update.triggers.length">It fires {{ preview.update.triggers.length === 1 ? 'this trigger' : 'these triggers' }}: <b>{{ preview.update.triggers.join(', ') }}</b>. An undo fires {{ preview.update.triggers.length === 1 ? 'it' : 'them' }} again and does not take back what {{ preview.update.triggers.length === 1 ? 'it' : 'they' }} did.</p>
           <p v-else-if="!preview.update.triggers_known">The database account cannot see triggers, so check yourself whether this table has any.</p>
-          <p v-if="preview.update.on_update.length">The database sets <b>{{ preview.update.on_update.join(', ') }}</b> to the time of the repair.</p>
+          <p v-if="summary.on_update.length">The files keep <b>{{ summary.on_update.join(', ') }}</b> as it is, so a program that looks for changed rows by time does not notice the repair.</p>
+          <p v-if="!summary.references_known">The database account cannot see whether tables of other databases refer to this column. A foreign key with ON UPDATE would change those tables too, and an undo might not restore them. Ask someone with full access first.</p>
           <p v-if="summary.time_zone">The result depends on the time zone {{ summary.time_zone }}. The files say how to set it.</p>
         </div></div>
 
         <div class="dc-line">
-          <label class="dc-field">Change at most this many rows<input v-model="limit" class="sc-input" inputmode="numeric" aria-describedby="dc-limit-hint" /></label>
+          <label class="dc-field">Change at most this many rows<input v-model="limit" class="sc-input" :disabled="!!busy" inputmode="numeric" aria-describedby="dc-limit-hint" /></label>
           <label class="dc-field">Is the cause fixed?
-            <select v-model="cause" class="sc-input"><option disabled value="">Choose an answer</option><option value="fixed">Yes, it is fixed</option><option value="not_fixed">No, not yet</option><option value="unknown">I do not know</option></select>
+            <select v-model="cause" class="sc-input" :disabled="!!busy"><option disabled value="">Choose an answer</option><option value="fixed">Yes, it is fixed</option><option value="not_fixed">No, not yet</option><option value="unknown">I do not know</option></select>
           </label>
-          <label v-if="cause === 'fixed'" class="dc-field">In which commit or release?<input v-model="revision" class="sc-input" placeholder="4f2a9c1 or v1.9.0" /></label>
+          <label v-if="cause === 'fixed'" class="dc-field">In which commit or release?<input v-model="revision" class="sc-input" :disabled="!!busy" placeholder="4f2a9c1 or v1.9.0" /></label>
         </div>
         <p v-if="limitProblem" class="sc-hint sc-m0" data-tone="bad">{{ limitProblem }}</p>
         <p id="dc-limit-hint" class="sc-hint sc-m0">If there are more rows, the files change nothing. For another environment, such as production, run the file of this check’s “Download query” there first, and enter a number that fits its count.</p>

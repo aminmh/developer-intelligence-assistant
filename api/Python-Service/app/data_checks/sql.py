@@ -21,7 +21,12 @@ SAMPLE_LIMIT = 20
 FILE_LIMIT = 100                          # rows the downloaded query lists
 
 
-UTC = ("UTC", "Etc/UTC", "GMT", "+00:00")     # names of one time zone
+UTC = ("UTC", "Etc/UTC", "+00:00")            # names of one time zone. GMT can be the winter time of London
+
+
+# MySQL and MariaDB: the zone of the session. The server's own zone counts only as UTC, because its name is an abbreviation
+# such as CST or +0330, which can mean several zones or none.
+SESSION_ZONE = "IF(@@session.time_zone <> 'SYSTEM', @@session.time_zone, IF(@@system_time_zone = 'UTC', 'UTC', 'SYSTEM'))"
 
 
 class RenderError(ValueError):
@@ -95,6 +100,10 @@ class Dialect:
         return f"({value} NOT IN ({', '.join(constants)}))"
 
     among = "IN"
+
+    def number(self, expression: str) -> str:
+        """The expression as it is compared with a number that the check gives."""
+        return expression
 
     def subtract(self, left: str, right: str) -> str:
         return f"({left} {self.sign('-')} {right})"
@@ -174,8 +183,10 @@ class Dialect:
         raise NotImplementedError
 
     def update_and_mark(self, source: str, column: str, value: str, notes: str, alias: str, mark: str, same_row: str,
-                        condition: str, limit: int | None) -> str:
-        """One statement that sets the column and marks the noted row, or does neither. Above the limit it does nothing."""
+                        condition: str, limit: int | None, untouched: list[str]) -> str:
+        """One statement that sets the column and marks the noted row, or does neither. Above the limit it does nothing.
+
+        ``untouched`` are columns that the database would set to the current time by itself. They keep their value."""
         raise NotImplementedError
 
     def fits_number(self, stored: str, column_type: str) -> str | None:
@@ -186,7 +197,7 @@ class Dialect:
         """Whether a column of this type keeps the value as it was given, or None when every value fits."""
         if self.is_text(column_type):
             length = re.search(r"\((\d+)\)", column_type)
-            return f"{self.call('CHAR_LENGTH')}({raw}) <= {length[1]}" if length and _base(column_type) not in ("enum", "set") else None
+            return f"{self.call('CHAR_LENGTH')}({raw}) {self.sign('<=')} {length[1]}" if length and _base(column_type) not in ("enum", "set") else None
         return f"{stored} {self.sign('=')} {raw}" if _base(column_type) in self.exact_numbers or self.is_moment(column_type) else None
 
 
@@ -198,7 +209,7 @@ class PostgreSQL(Dialect):
     quote = '"'
     json_object = "pg_catalog.json_build_object"
     fence = " OFFSET 0"
-    moment_types = {"date": "date", "datetime": "timestamp"}
+    moment_types = {"date": "pg_catalog.date", "datetime": "timestamp"}
     text_types = ("text", "character varying", "character")
     exact_numbers = ("smallint", "integer", "bigint", "numeric")
 
@@ -206,7 +217,22 @@ class PostgreSQL(Dialect):
         # The catalog writes the type, quoted where it has to be. A backslash could still start a client command.
         if "\\" in column_type or any(unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in column_type):
             raise RenderError("The type of the column has a name that cannot be used in a repair.")
-        return f"CAST({expression} AS {column_type})"
+        return f"CAST({expression} AS {self._own(column_type)})"
+
+    # Words of the SQL standard. PostgreSQL reads them as its own types, whatever the search path says.
+    _standard = {"bigint", "bit", "boolean", "character", "integer", "interval", "numeric", "real", "smallint", "time", "timestamp"}
+
+    def _own(self, column_type: str) -> str:
+        """The catalog names the schema of a type unless it is PostgreSQL's own."""
+        plain = re.fullmatch(r"[a-z_][a-z0-9_]*(\[\])?", column_type)
+        return f"pg_catalog.{column_type}" if plain and column_type.removesuffix("[]") not in self._standard else column_type
+
+    def declared(self, column: dict[str, Any]) -> str:
+        return super().declared({**column, "type": self._own(column["type"])})
+
+    def number(self, expression: str) -> str:
+        # As numeric, 0.1 of a real column is 0.1. As a double, to which it is widened otherwise, it is 0.100000001.
+        return f"({expression})::numeric"
 
     note = "-- Only built-in operators are used, so a type from an extension, such as citext, is compared as plain text.\n"
 
@@ -248,35 +274,34 @@ class PostgreSQL(Dialect):
         return f"COALESCE(({left} {self.sign('=')} {right}), {left} IS NULL AND {right} IS NULL)"
 
     def exact(self, expression: str) -> str:
-        return f'(({expression})::text COLLATE "C")'
+        return f'(({expression})::pg_catalog.text COLLATE pg_catalog."C")'
 
     def exact_text(self, value: str) -> str:
         return self.text(value)
 
     def divide(self, left: str, right: str) -> str:
         # As numeric, because integers would lose the fraction. No result where the divisor is 0.
-        return (f"(({left})::numeric {self.sign('/')} (CASE WHEN ({right})::numeric {self.sign('=')} 0::numeric THEN NULL "
-                f"ELSE ({right})::numeric END))")
+        return (f"(({left})::numeric {self.sign('/')} (CASE WHEN {right} {self.sign('=')} 0 THEN NULL ELSE {right} END))")
 
     def round(self, value: str, digits: int) -> str:
         return f"{self.call('ROUND')}(({value})::numeric, {digits})"
 
     def output(self, expression: str, column_type: str | None = None) -> str:
-        return f"({expression})::text"
+        return f"({expression})::pg_catalog.text"
 
     moment = "timestamp with time zone"
     sequence = "seq bigint NOT NULL PRIMARY KEY"
 
     def fill(self, notes: str, names: list[str], found: str, order: str, limit: int) -> list[str]:
-        return [f"INSERT INTO {notes} (seq, {', '.join(names)})\nSELECT ROW_NUMBER() OVER (ORDER BY {order}), {found.removeprefix('SELECT ')}\n"
+        return [f"INSERT INTO {notes} (seq, {', '.join(names)})\nSELECT {self.call('ROW_NUMBER')}() OVER (ORDER BY {order}), {found.removeprefix('SELECT ')}\n"
                 f"ORDER BY {order}\nLIMIT {limit}"]
 
     def update_and_mark(self, source: str, column: str, value: str, notes: str, alias: str, mark: str, same_row: str,
-                        condition: str, limit: int | None) -> str:
-        guard = f"\n  AND (SELECT COUNT(*) FROM {notes}) <= {limit}" if limit else ""
+                        condition: str, limit: int | None, untouched: list[str]) -> str:
+        guard = f"\n  AND (SELECT {self.call('COUNT')}(*) FROM {notes}) {self.sign('<=')} {limit}" if limit else ""
         return (f"WITH changed AS (\n  UPDATE {source} SET {column} = {value}\n  FROM {notes} AS {alias}\n"
                 f"  WHERE {same_row}\n  AND {condition}{guard}\n  RETURNING {alias}.seq\n)\n"
-                f"UPDATE {notes} AS {alias} SET applied_at = {mark} FROM changed WHERE {alias}.seq = changed.seq")
+                f"UPDATE {notes} AS {alias} SET applied_at = {mark} FROM changed WHERE {alias}.seq {self.sign('=')} changed.seq")
 
     def limits(self, statement_ms: int, lock_ms: int) -> list[str]:
         # The date style is a server setting too, and results must read the same everywhere.
@@ -305,7 +330,7 @@ class MySQL(Dialect):
         return f"CAST(CASE WHEN {condition} THEN {self.text(message)} ELSE '1' END AS SIGNED) = 1"
 
     def other_zone(self, zones: list[str]) -> str:
-        return self.none_of("IF(@@session.time_zone = 'SYSTEM', @@system_time_zone, @@session.time_zone)", [f"'{zone}'" for zone in zones])
+        return self.none_of(SESSION_ZONE, [f"'{zone}'" for zone in zones])
 
     def set_zone(self, zone: str) -> str:
         return f"SET time_zone = '{'+00:00' if zone in UTC else zone}'"
@@ -319,10 +344,11 @@ class MySQL(Dialect):
                 f"INSERT INTO {notes} ({', '.join(names)})\n{found}\nORDER BY {order}\nLIMIT {limit}"]
 
     def update_and_mark(self, source: str, column: str, value: str, notes: str, alias: str, mark: str, same_row: str,
-                        condition: str, limit: int | None) -> str:
+                        condition: str, limit: int | None, untouched: list[str]) -> str:
         guard = f"\nJOIN (SELECT COUNT(*) AS total FROM {notes}) AS g ON g.total <= {limit}" if limit else ""
+        keep = "".join(f"{ROW}.{name} = {ROW}.{name}, " for name in untouched)
         return (f"UPDATE {source}\nJOIN {notes} AS {alias} ON {same_row}{guard}\n"
-                f"SET {ROW}.{column} = {value}, {alias}.applied_at = {mark}\nWHERE {condition}")
+                f"SET {ROW}.{column} = {value}, {keep}{alias}.applied_at = {mark}\nWHERE {condition}")
 
     def stored(self, expression: str, column_type: str) -> str:
         base, unsigned = _base(column_type), "unsigned" in column_type.lower()
@@ -426,16 +452,16 @@ def render_summary(check: Check, engine: str) -> str:
     renderer = _Renderer(check, engine)
     dialect, parameters = renderer.dialect, renderer.check.parameters
     inner = [f"CASE WHEN {renderer.bad()} THEN 1 ELSE 0 END AS bad"]
-    count = dialect.call("COUNT")
-    fields = ["'kind', 'summary'", f"'rows_checked', {count}(*)", f"'bad_rows', {count}(CASE WHEN r.bad = 1 THEN 1 END)"]
+    count, eq = dialect.call("COUNT"), dialect.sign("=")
+    fields = ["'kind', 'summary'", f"'rows_checked', {count}(*)", f"'bad_rows', {count}(CASE WHEN r.bad {eq} 1 THEN 1 END)"]
     if renderer.check.kind == "orphan" and parameters["soft_delete_column"]:
         inner.append(f"CASE WHEN {renderer.missing_parent()} THEN 1 ELSE 0 END AS missing")
-        fields.append(f"'missing_parents', {count}(CASE WHEN r.missing = 1 THEN 1 END)")
-        fields.append(f"'soft_deleted_parents', {count}(CASE WHEN r.bad = 1 AND r.missing = 0 THEN 1 END)")
+        fields.append(f"'missing_parents', {count}(CASE WHEN r.missing {eq} 1 THEN 1 END)")
+        fields.append(f"'soft_deleted_parents', {count}(CASE WHEN r.bad {eq} 1 AND r.missing {eq} 0 THEN 1 END)")
     if parameters["time_column"]:
         inner.append(f"{renderer.column(ROW, parameters['time_column'])} AS seen")
         for field, function in (("earliest", "MIN"), ("latest", "MAX")):
-            fields.append(f"'{field}', " + dialect.output(f"{dialect.call(function)}(CASE WHEN r.bad = 1 THEN r.seen END)"))
+            fields.append(f"'{field}', " + dialect.output(f"{dialect.call(function)}(CASE WHEN r.bad {eq} 1 THEN r.seen END)"))
     return (f"SELECT {dialect.json_object}({', '.join(fields)}) FROM "
             f"(SELECT {', '.join(inner)} FROM {renderer.source()} WHERE {renderer.scope()}{dialect.fence}) AS r")
 
@@ -477,10 +503,10 @@ def render_file(check: Check, engine: str, primary_key: list[str]) -> str:
 def render_detection(check: Check, engine: str, primary_key: list[str], time_zone: str | None = None) -> list[str]:
     """The two statements of that file."""
     renderer = _Renderer(check, engine, connected=True, time_zone=time_zone)
-    count = renderer.dialect.call("COUNT")
+    count, eq = renderer.dialect.call("COUNT"), renderer.dialect.sign("=")
     names = dict.fromkeys(primary_key + renderer.check.target_columns())
     order = f"\nORDER BY {', '.join(renderer.column(ROW, name) for name in primary_key)}" if primary_key else ""
-    return [f"SELECT {count}(*) AS rows_checked, {count}(CASE WHEN r.bad = 1 THEN 1 END) AS bad_rows\n"
+    return [f"SELECT {count}(*) AS rows_checked, {count}(CASE WHEN r.bad {eq} 1 THEN 1 END) AS bad_rows\n"
             f"FROM (SELECT CASE WHEN {renderer.bad()} THEN 1 ELSE 0 END AS bad\n"
             f"FROM {renderer.source()}\nWHERE {renderer.scope()}{renderer.dialect.fence}) AS r",
             f"SELECT {', '.join(renderer.column(ROW, name) for name in names)}\n"
@@ -495,9 +521,9 @@ def render_preview(check: Check, repair: Repair, engine: str, primary_key: list[
     """
     change = _Change(check, repair, engine, primary_key, column_types)
     dialect = change.renderer.dialect
-    number = dialect.call("COUNT")
+    number, eq = dialect.call("COUNT"), dialect.sign("=")
     count = (f"SELECT {dialect.json_object}('kind', 'preview', 'bad_rows', {number}(*), "
-             f"'rows_to_change', {number}(CASE WHEN r.mended = 1 THEN 1 END)) "
+             f"'rows_to_change', {number}(CASE WHEN r.mended {eq} 1 THEN 1 END)) "
              f"FROM (SELECT CASE WHEN {change.mended()} THEN 1 ELSE 0 END AS mended FROM {change.rows()}) AS r")
     key = ", ".join(f"{dialect.text(name)}, {dialect.output(change.renderer.column(ROW, name), column_types[name])}" for name in primary_key)
     order = ", ".join(change.renderer.column(ROW, name) for name in primary_key)
@@ -540,7 +566,8 @@ class _Change:
         column, dialect = renderer.column(ROW, self.repair.column), renderer.dialect
         cases = " ".join(
             "WHEN " + (f"{dialect.exact(column)} {dialect.sign('=')} {dialect.exact_text(pair['from']['value'])}" if pair["from"]["type"] == "text"
-                       else f"{column} {dialect.sign('=')} {dialect.constant(pair['from'])}") + f" THEN {dialect.constant(pair['to'])}"
+                       else f"{dialect.number(column) if pair['from']['type'] in ('integer', 'decimal') else column} "
+                            f"{dialect.sign('=')} {dialect.constant(pair['from'])}") + f" THEN {dialect.constant(pair['to'])}"
             for pair in definition["mapping"])
         return f"(CASE {cases} END)"
 
@@ -561,7 +588,7 @@ class _Change:
                 conditions.append(dialect.kept(raw, self.new, self.kind))
         # A text constant keeps its own collation only as a constant, so the comparison reads that and not the column.
         after = _Renderer(self.renderer.check, self.engine, **self.options, replaced={self.repair.column: raw if dialect.is_text(self.kind) else self.new})
-        conditions.append(f"CASE WHEN {after.bad()} THEN 0 ELSE 1 END = 1")
+        conditions.append(f"CASE WHEN {after.bad()} THEN 0 ELSE 1 END {dialect.sign('=')} 1")
         return "(" + " AND ".join(filter(None, conditions)) + ")"
 
     def holds(self, same: Any) -> str:
@@ -600,7 +627,7 @@ class _Renderer:
 
     def scope(self, alias: str = ROW) -> str:
         """The rows the check is about."""
-        rows = "(1 = 1)" if self.check.filter is None else self.expression(self.check.filter, alias)
+        rows = "TRUE" if self.check.filter is None else self.expression(self.check.filter, alias)
         return " AND ".join([*(self.guards() if alias == ROW and self.connected else []), rows])
 
     def guards(self, zone: bool = True) -> list[str]:
@@ -644,6 +671,8 @@ class _Renderer:
         values = self.check.parameters["values"]
         if values[0]["type"] == "text":
             return self.dialect.none_of(self.dialect.exact(column), [self.dialect.exact_text(item["value"]) for item in values])
+        if values[0]["type"] in ("integer", "decimal"):
+            column = self.dialect.number(column)
         return self.dialect.none_of(column, [self.dialect.constant(item) for item in values])
 
     def _bad_required_when(self) -> str:
@@ -655,7 +684,7 @@ class _Renderer:
         return f"({first} {self.dialect.sign('>')} {second})"
 
     def _bad_range(self) -> str:
-        column = self.column(ROW, self.check.columns[0])
+        column = self.dialect.number(self.column(ROW, self.check.columns[0]))
         sides = [f"{column} {self.dialect.sign(sign)} {self.dialect.constant(limit)}"
                  for sign, limit in (("<", self.check.parameters["minimum"]), (">", self.check.parameters["maximum"]))
                  if limit is not None]
@@ -683,7 +712,7 @@ class _Renderer:
         row = ", ".join(self.column(ROW, name) for name in self.check.columns)
         among = self.dialect.among
         return (f"(({row}) {among} (SELECT {', '.join(keys)} FROM {self.table(*self.check.table)} AS {other} "
-                f"WHERE {rows} GROUP BY {', '.join(keys)} HAVING {self.dialect.call('COUNT')}(*) > 1))")
+                f"WHERE {rows} GROUP BY {', '.join(keys)} HAVING {self.dialect.call('COUNT')}(*) {self.dialect.sign('>')} 1))")
 
     # expressions
 
@@ -699,6 +728,8 @@ class _Renderer:
             left, right = (self._exact(item, alias) for item in node["args"])
             return f"({left} {self.dialect.sign(op)} {right})"
         parts = [self.expression(item, alias) for item in node["args"]]
+        if op in ("=", "<>", "<", "<=", ">", ">=") and any(item["op"] == "constant" and item["type"] in ("integer", "decimal") for item in node["args"]):
+            parts = [part if item["op"] == "constant" else self.dialect.number(part) for part, item in zip(parts, node["args"])]
         if op == "is_null":
             return f"({parts[0]} IS NULL)"
         if op == "is_not_null":

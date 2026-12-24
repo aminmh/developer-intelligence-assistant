@@ -14,7 +14,7 @@ from data_checks.model import KINDS, parse_check
 from data_checks.repair import RULES, RepairError, parse_repair, refuse_unsafe
 from data_checks.sql import DIALECTS, RenderError, render_preview
 from data_checks.store import DataCheckStore
-from tests.test_data_check_sql import EXAMPLES, text
+from tests.test_data_check_sql import EXAMPLES, plain, text
 
 ENGINES = sorted(DIALECTS)
 SECRET = "s" * 40
@@ -190,7 +190,7 @@ def test_package_is_a_list_of_single_statements_in_order(kind, engine):
     statements = package_of(kind, engine, 2001)
     assert list(dict.fromkeys(item.role for item in statements)) == ["detect", "create", "fill", "update", "verify", "undo", "drop"]
     assert all(";" not in item.sql and not re.search(r"(?<!@)@(?!@)", item.sql) for item in statements)
-    updates = [item.sql for item in statements if item.role == "update"]
+    updates = [plain(item.sql) for item in statements if item.role == "update"]
     assert len(updates) == 3 and all("applied_at = CURRENT_TIMESTAMP" in sql and "<= 2001" in sql for sql in updates)
     assert "n.seq >= 1001 AND n.seq < 2001" in updates[1] and "n.seq >= 2001 AND n.applied_at" in updates[2]
     assert any("READ COMMITTED" in item.sql for item in statements) == (engine != "postgresql")
@@ -230,7 +230,7 @@ def confirmed(client):
         digest = parse_repair(repair, check_of("orphan")).digest(check_of("orphan"))
         fact = lambda name: {"name": name, "type": "bigint", "collation": None}
         envelope = {"operation": "preview", "sub": "alice", "origin": ORIGIN, "expires_at": int(time.time()) + 1700,
-                    "summary": {"kind": "preview", "bad_rows": 3, "rows_to_change": 2, "key": [fact("id")], "column": fact("customer_id"), **(summary or {})},
+                    "summary": {"kind": "preview", "bad_rows": 3, "rows_to_change": 2, "on_update": [], "references_known": True, "key": [fact("id")], "column": fact("customer_id"), **(summary or {})},
                     "provenance": {"project_id": "shop", "repair_sha256": digest, "environment": "staging", "host_id": "h", "container_id": "b" * 64,
                                    "image_id": "i", "engine": "mysql", "engine_version": "8", "database": "app",
                                    "ran_at": "2026-12-24T10:00:00+00:00", **(provenance or {})}, **changes}
@@ -273,6 +273,18 @@ def test_package_says_which_time_zone_it_was_made_in(confirmed):
     assert "time_zone" not in files["06_undo.sql"]
     assert "time_zone" not in "".join(item["content"] for item in ask(preview()).json()["files"])
     assert ask(preview(summary={"time_zone": "x'; DROP TABLE y"})).status_code == 422
+
+
+def test_package_keeps_automatic_timestamps_and_says_what_was_not_seen(confirmed):
+    _, _, preview, ask = confirmed
+    files = {item["name"]: item["content"] for item in ask(preview(summary={"on_update": ["updated_at"], "references_known": False})).json()["files"]}
+    for name in ("04_update.sql", "06_undo.sql"):
+        assert "t.`updated_at` = t.`updated_at`, " in files[name]
+    guide = files["00_README.md"]
+    assert "keep `updated_at` as it is" in guide and "could not see whether tables of other databases" in guide
+    plain = ask(preview()).json()["files"][0]["content"]
+    assert "as it is, so" not in plain and "could not see" not in plain and "storage engine" in plain
+    assert ask(preview(summary={"on_update": "updated_at"})).status_code == 422
 
 
 def test_package_files_hold_no_transaction_of_their_own(confirmed):

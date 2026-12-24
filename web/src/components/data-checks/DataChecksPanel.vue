@@ -227,7 +227,7 @@ const edit = (definition: Definition, check: SavedCheck | null, suggestion: Sugg
 // A repair starts from bad rows in the database that is loaded, not from a count of another one.
 const badRowsHere = (check: SavedCheck) => {
   const run = outcomes.value[check.check_id]?.run ?? check.latest_run, database = live.value;
-  return !!run && !!database && run.bad_rows > 0 && !run.older_version && run.database === database.name && run.environment === database.source.environment;
+  return !!run && !!database && run.bad_rows > 0 && !run.older_version && run.database === database.name && run.container_id === database.source.container_id;
 };
 const startCheck = (check: SavedCheck) => {
   const database = live.value;

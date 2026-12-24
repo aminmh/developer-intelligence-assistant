@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hmac
 import importlib.util
-import json
 import re
 import sys
 import tempfile
@@ -225,6 +224,9 @@ def in_live_tables(check, client, discovery, database, extra=()):
     missing = missing_parts(references, live)
     if not missing:
         for name, columns in references.items():
+            if live[name].get("hidden"):
+                raise SchemaError(f"Row security hides rows of {name[1]} from the database account of the helper, so the result would be "
+                                  "wrong. Use an account that sees all rows.")
             foreign = [column for column in columns if column in live[name].get("extension", [])]
             if foreign:
                 raise SchemaError(f"The type of {name[1]}.{foreign[0]} comes from an extension with its own way to compare values, "
@@ -289,22 +291,26 @@ def run_preview(check, repair, client, discovery, database):
         return {"status": "timed_out", "detail": _TOO_SLOW}, None
     # The types are signed, because the package creates a table with the same ones.
     described = lambda name: {"name": name, "type": facts["types"][name], "collation": facts["collations"].get(name)}
-    zone = time_zone(check, repair, live, dialect, facts["time_zone"])
-    summary = {**rows[0], "time_zone": zone, "key": [described(name) for name in table["primary_key"]], "column": described(repair.column)}
+    # A calculated column can change with the repaired one, so a foreign key to either would matter.
+    followed = {repair.column, *facts["calculated"]} & set(facts["indexed"])
+    summary = {**rows[0], "time_zone": time_zone(check, repair, live, dialect, facts["time_zone"]),
+               "on_update": [name for name in facts["on_update"] if name != repair.column],
+               "references_known": facts["references_known"] or not followed, "key": [described(name) for name in table["primary_key"]], "column": described(repair.column)}
     return {"status": "ok", "samples": [{key: row[key] for key in ("key", "old", "new")} for row in rows[1:]],
-            "update": {key: facts[key] for key in ("triggers", "triggers_known", "on_update")}}, summary
+            "update": {key: facts[key] for key in ("triggers", "triggers_known")}}, summary
 
 
 def time_zone(check, repair, live, dialect, session):
-    """The time zone of this session, if another one would give another result: a point in time meets a plain date or time."""
-    references = check.references()
+    """The time zone of this session, when a point in time takes part. It meets dates, texts and other times in that zone."""
+    # The time column is only reported, and the package does not read it.
+    parameters = {**check.parameters, "time_column": None}
+    references = model.parse_check({**check.definition, "parameters": parameters}).references()
     references[check.table] = [*references[check.table], *filter(None, [repair.source])]
-    kinds = [live[name]["columns"][column] for name, columns in references.items() for column in columns]
-    zoned = [kind for kind in kinds if dialect.has_zone(kind)]
-    plain = [kind for kind in kinds if dialect.is_moment(kind) and not dialect.has_zone(kind)]
-    text = json.dumps([check.definition, repair.definition])
-    if not zoned or not (plain or re.search(r'"type": "date(time)?"', text)):
+    if not any(dialect.has_zone(live[name]["columns"][column]) for name, columns in references.items() for column in columns):
         return None
+    if session == "SYSTEM":
+        raise SchemaError("This repair depends on the time zone, and the database server uses the one of its operating system, whose name "
+                          "is not reliable. Start the server with a default time zone, such as --default-time-zone=+03:30.")
     if not isinstance(session, str) or not _ZONE.fullmatch(session):
         raise SchemaError("The time zone of the database session has an unusual name, and this repair depends on it.")
     return session

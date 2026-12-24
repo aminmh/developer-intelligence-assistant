@@ -15,7 +15,7 @@ export type Definition = {
 export type CheckRun = {
   run_id: string; check_version: number; older_version: boolean; rows_checked: number; bad_rows: number;
   missing_parents: number | null; soft_deleted_parents: number | null; earliest: string | null; latest: string | null;
-  environment: string; engine: string; engine_version: string; database: string; ran_at: string; ran_by: string;
+  environment: string; container_id: string; engine: string; engine_version: string; database: string; ran_at: string; ran_by: string;
 };
 export type SavedCheck = {
   check_id: string; version: number; status: 'draft' | 'confirmed' | 'dismissed'; origin: string; kind: CheckKind;
@@ -54,7 +54,7 @@ export type Repair = { rule: RepairRule; column: string; value?: Constant; sourc
 export type RepairPreview = {
   status: 'ok' | 'timed_out' | 'schema_mismatch'; detail: string; result: SignedResult | null;
   samples: Array<{ key: Record<string, string>; old: string | null; new: string | null }>;
-  update: { triggers: string[]; triggers_known: boolean; on_update: string[] };
+  update: { triggers: string[]; triggers_known: boolean };
 };
 export type PackageRecord = { repair_id: string; rule: RepairRule; column_name: string; repair_table: string; row_limit: number; downloaded_by: string; downloaded_at: string };
 export type RepairPackage = { repair: PackageRecord; files: Array<{ name: string; content: string }>; archive: { name: string; base64: string } };
@@ -119,7 +119,7 @@ export async function previewRepair(request: Request, projectId: string, check: 
   const answer = await askHelper(request, helper, projectId, 'preview', { source, database },
     { check_id: check.check_id, version: check.version, repair }, { check: check.definition, repair });
   return { status: answer.status, detail: answer.detail || '', samples: answer.samples ?? [], result: answer.result ? signedPart(answer.result) : null,
-    update: answer.update ?? { triggers: [], triggers_known: false, on_update: [] } };
+    update: answer.update ?? { triggers: [], triggers_known: false } };
 }
 
 export const requestPackage = (request: Request, projectId: string, check: SavedCheck, repair: Repair, preview: SignedResult, rowLimit: number,

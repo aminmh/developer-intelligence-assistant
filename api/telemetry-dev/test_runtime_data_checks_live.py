@@ -385,7 +385,8 @@ CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b
                 self.handle("preview", check=self.check("orphan", ["a"], {"target_table": "customers", "target_columns": ["id"]}, table="set_off"),
                             repair={"rule": "set_null", "column": "a"})
             answer = self.handle("preview", check=self.check("range", ["b"], low, table="set_off"), repair=to("b"))
-            self.assertEqual(answer["update"], {"triggers": ["on_change"], "triggers_known": True, "on_update": [] if self.postgres else ["changed_at"]})
+            self.assertEqual(answer["update"], {"triggers": ["on_change"], "triggers_known": True})
+            self.assertEqual(answer["result"]["summary"]["on_update"], [] if self.postgres else ["changed_at"])
             self.assertEqual(answer["result"]["summary"]["column"]["name"], "b")
             self.assertEqual(answer["samples"], [{"key": {"id": "1"}, "old": "-1", "new": "5"}])
         finally:
@@ -396,7 +397,7 @@ CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b
         summary = self.handle("preview", check=check, repair=repair)["result"]["summary"]
         parsed = checks.model.parse_check(check)
         statements = package.render_package(parsed, checks.repairs.parse_repair(repair, parsed), self.engine, summary["key"], summary["column"],
-                                            limit, "dia_repair_test", summary["time_zone"])
+                                            limit, "dia_repair_test", summary["time_zone"], summary["on_update"])
         files = package.write_files(statements, self.engine, limit=limit, expected=summary["rows_to_change"], bad_rows=summary["bad_rows"], time_zone=summary["time_zone"], repair_table="dia_repair_test",
                                     table=check["table"], cause="unknown", revision=None, tested_on="test")
         return summary, {role: next(file["content"] for file in files if file["name"] == name) for role, name, _ in package.FILES}, statements
@@ -535,7 +536,13 @@ CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b
         self.assertEqual((self.counts(files)[:2], self.cannot_restore), ([2, 1], 1))
         self.admin(files["drop"] + "DROP TABLE altered;" + ("DROP FUNCTION alter_code();" if self.postgres else ""))
         self.other_time_zone()
-        if self.postgres:
+        if not self.postgres:
+            self.automatic_timestamps()
+            self.unseen_foreign_key()
+        else:
+            self.partitions()
+            self.domains()
+            self.single_precision()
             self.planted_code()
             self.hidden_rows()
             self.extension_type()
@@ -564,8 +571,90 @@ CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b
             self.admin(files["drop"])
         without = self.handle("preview", check=self.check("required_when", ["code"], {"condition": op("is_null", column("at"))}, table="zoned"),
                               repair={"rule": "set_value", "column": "code", "value": text("a")})
-        self.assertIsNone(without["result"]["summary"]["time_zone"])
-        self.admin("DROP TABLE zoned;")
+        self.assertIn(without["result"]["summary"]["time_zone"], checks.sql.UTC)
+        # A text and a point in time become one another in the zone of the session too. PostgreSQL compares no text with a time.
+        self.admin("ALTER TABLE zoned ADD words text; UPDATE zoned SET code = '20260101', at = " + ("'2026-01-01 00:00:00';" if self.postgres else "NULL;"))
+        if self.postgres:
+            check = self.check("required_when", ["words"], {"condition": op("is_not_null", column("id"))}, table="zoned")
+        summary, files, _ = self.package(check, {"rule": "set_column", "column": "words", "source": "at"} if self.postgres else
+                                         {"rule": "set_column", "column": "at", "source": "code"}, 5)
+        self.assertIn(summary["time_zone"], checks.sql.UTC)
+        self.admin(files["create"])
+        with self.assertRaisesRegex(AssertionError, "Run this first: SET"):
+            self.admin(moved + files["fill"])
+        self.admin(files["drop"] + "DROP TABLE zoned;")
+
+    def automatic_timestamps(self):
+        """The check reads a column that the server sets on every update. Neither the update nor the undo may touch it."""
+        self.admin("CREATE TABLE periods (id integer PRIMARY KEY, starts_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, ends_at datetime NULL,"
+                   " changed_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP);"
+                   "INSERT INTO periods VALUES (1, '2026-01-05', '2026-01-02', '2026-01-06');")
+        check = {**self.check("order", ["starts_at", "ends_at"], table="periods"), "namespace": None}
+        state = "SELECT * FROM periods;"
+        before = self.admin(state)
+        summary, files, _ = self.package(check, {"rule": "set_column", "column": "ends_at", "source": "starts_at"}, 5)
+        self.assertEqual(sorted(summary["on_update"]), ["changed_at", "starts_at"])
+        self.admin(files["create"] + files["fill"] + files["update"])
+        self.assertEqual((self.counts(files), self.cannot_restore), ([1, 1, 0, 5, 0], 0))
+        self.assertEqual(self.admin(state), before.replace("2026-01-02", "2026-01-05"))
+        self.admin(files["undo"])
+        self.assertEqual(self.admin(state), before)
+        self.admin(files["drop"] + "DROP TABLE periods;")
+
+    def unseen_foreign_key(self):
+        self.admin("CREATE TABLE coded (id integer PRIMARY KEY, code varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin UNIQUE, plain varchar(20)); INSERT INTO coded VALUES (1, 'bad', 'bad'); CREATE DATABASE hidden_one;"
+                   "CREATE TABLE hidden_one.follower (code varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin, FOREIGN KEY (code) REFERENCES app.coded (code) ON UPDATE SET NULL);")
+        try:
+            for name, known in (("code", False), ("plain", True)):
+                check = {**self.check("allowed_values", [name], {"values": [text("good")]}, table="coded"), "namespace": None}
+                answer = self.handle("preview", check=check, repair={"rule": "map_values", "column": name, "mapping": [{"from": text("bad"), "to": text("good")}]})
+                self.assertIs(answer["result"]["summary"]["references_known"], known)
+        finally:
+            self.admin("DROP DATABASE hidden_one; DROP TABLE coded;")
+
+    def partitions(self):
+        self.admin("CREATE TABLE parted (id integer PRIMARY KEY, code varchar(20)) PARTITION BY RANGE (id); CREATE TABLE part_one PARTITION OF parted DEFAULT;"
+                   "ALTER TABLE part_one ADD UNIQUE (code); INSERT INTO parted VALUES (1, 'bad');"
+                   "CREATE FUNCTION touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;"
+                   "CREATE TRIGGER only_here BEFORE UPDATE ON part_one FOR EACH ROW EXECUTE FUNCTION touch();")
+        check, repair = self.codes("parted")
+        self.assertEqual(self.handle("preview", check=check, repair=repair)["update"]["triggers"], ["only_here"])
+        self.admin("CREATE TABLE follower (code varchar(20) REFERENCES part_one (code) ON UPDATE SET NULL);")
+        with self.assertRaisesRegex(runtime.SchemaError, "follower refers to code"):
+            self.handle("preview", check=check, repair=repair)
+        self.admin("DROP TABLE follower, parted; DROP FUNCTION touch();")
+
+    def domains(self):
+        """A domain is judged by the type below it, through more than one level."""
+        self.admin("CREATE EXTENSION citext; CREATE DOMAIN short AS varchar(5); CREATE DOMAIN shorter AS short; CREATE DOMAIN moment AS timestamptz; CREATE DOMAIN loose AS citext; CREATE DOMAIN looser AS loose;"
+                   "CREATE TABLE typed (id integer PRIMARY KEY, code shorter, at moment, mail looser); INSERT INTO typed VALUES (1, NULL, NULL, NULL);")
+        filled = {"condition": op("is_not_null", column("id"))}
+        set_to = lambda name, value: {"rule": "set_value", "column": name, "value": value}
+        for value, changed in (("abcde", {1: (None, "abcde")}), ("abcdef", {})):
+            self.assertEqual(self.preview(set_to("code", text(value)), "required_when", ["code"], filled, table="typed"), (1, changed))
+        check = self.check("required_when", ["at"], filled, table="typed")
+        summary, files, _ = self.package(check, set_to("at", {"type": "datetime", "value": "2026-01-01 00:00:00"}), 5)
+        self.assertIn(summary["time_zone"], checks.sql.UTC)
+        self.admin(files["create"] + files["fill"] + files["update"])
+        self.assertEqual(self.counts(files), [1, 1, 0, 5, 0])
+        with self.assertRaisesRegex(runtime.SchemaError, "typed.mail comes from an extension"):
+            self.handle("check", check=self.check("required_when", ["mail"], filled, table="typed"))
+        self.admin(files["drop"] + "DROP TABLE typed; DROP DOMAIN shorter, short, moment, looser, loose; DROP EXTENSION citext;")
+
+    def single_precision(self):
+        self.admin("CREATE TABLE singles (id integer PRIMARY KEY, v real, d double precision); INSERT INTO singles VALUES (1, 0.1, 0.1), (2, 0.2, 0.2), (3, 0.3, 0.3);")
+        number = lambda value: {"type": "decimal", "value": value}
+        for name in ("v", "d"):
+            allowed = ["allowed_values", [name], {"values": [number("0.1"), number("0.2")]}]
+            self.assertEqual(self.run_check(*allowed, table="singles")[1], [3])
+            self.assertEqual(self.run_check("range", [name], {"maximum": number("0.2")}, table="singles")[1], [3])
+            self.assertEqual(self.run_check("range", ["id"], {"minimum": {"type": "integer", "value": "9"}}, op("=", column(name), constant("decimal", "0.1")), table="singles")[1], [1])
+            check = self.check(*allowed, table="singles")
+            _, files, _ = self.package(check, {"rule": "map_values", "column": name, "mapping": [{"from": number("0.3"), "to": number("0.1")}]}, 5)
+            self.admin(files["create"] + files["fill"] + files["update"])
+            self.assertEqual((self.counts(files), self.cannot_restore), ([1, 1, 0, 5, 0], 0))
+            self.admin(files["undo"] + files["drop"])
+        self.admin("DROP TABLE singles;")
 
     def planted_code(self):
         """Operators and functions of another user, for exactly these types. None of them runs."""
@@ -585,11 +674,21 @@ CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b
                 self.admin(files[role])
             self.assertEqual(self.handle("check", check=check)["result"]["summary"]["bad_rows"], 1)
             self.assertRegex(self.admin("SELECT pg_catalog.count(*) FROM planted;"), r"(?m)^\s*0\s*$")
+            # Also for a developer whose search path names the built-in schema last. There even whole numbers are at risk.
+            for kind, sign, number in (("integer", "=", 5), ("bigint, integer", "<=", 6), ("bigint, integer", ">=", 7), ("bigint", "=", 8), ("bigint", "-", 9)):
+                left, _, right = kind.partition(", ")
+                gives = "bigint" if sign == "-" else "boolean"
+                self.admin(f"CREATE FUNCTION public.p{number}({left}, {right or left}) RETURNS {gives} " + body.format(f"$1 OPERATOR(pg_catalog.{sign}) $2")
+                           + f"CREATE OPERATOR public.{sign} (LEFTARG = {left}, RIGHTARG = {right or left}, FUNCTION = public.p{number});")
+            for role in ("detect", "create", "fill", "update", "verify", "undo", "drop"):
+                self.admin("SET search_path = public, pg_catalog;" + files[role])
+            self.assertRegex(self.admin("SELECT pg_catalog.count(*) FROM planted;"), r"(?m)^\s*0\s*$")
             self.admin("SELECT code_key = code_key FROM coded;")       # the trap itself works
             self.assertRegex(self.admin("SELECT pg_catalog.count(*) FROM planted;"), r"(?m)^\s*1\s*$")
         finally:
             self.admin("DROP TABLE coded, planted; DROP AGGREGATE public.count(integer); DROP FUNCTION public.count_step(bigint, integer);"
-                       "DROP FUNCTION public.char_length(varchar); DROP FUNCTION public.p0(varchar, varchar) CASCADE; DROP FUNCTION public.p1(varchar, varchar) CASCADE;")
+                       "DROP FUNCTION public.char_length(varchar); DROP FUNCTION public.p0(varchar, varchar) CASCADE; DROP FUNCTION public.p1(varchar, varchar) CASCADE;"
+                       "DROP FUNCTION IF EXISTS public.p5(integer, integer), public.p6(bigint, integer), public.p7(bigint, integer), public.p8(bigint, bigint), public.p9(bigint, bigint) CASCADE;")
 
     def hidden_rows(self):
         self.admin("CREATE TABLE owners (id integer PRIMARY KEY, tenant integer); INSERT INTO owners VALUES (1, 1), (2, 2);"

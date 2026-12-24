@@ -237,7 +237,7 @@ test('every repair can be written and read in plain words', () => {
 
 test('a preview is bound to its rule, and no old or new value goes back to the API', async () => {
   const repair = { rule: 'set_null' as const, column: 'status' };
-  const net = network({ status: 'ok', samples: [{ key: { id: '1' }, old: SECRET_VALUE, new: null }], update: { triggers: ['t'], triggers_known: true, on_update: [] },
+  const net = network({ status: 'ok', samples: [{ key: { id: '1' }, old: SECRET_VALUE, new: null }], update: { triggers: ['t'], triggers_known: true },
     result: { ...ok.result, operation: 'preview', summary: { rows_to_change: 1 } } });
   const preview = await previewRepair(net.request, 'shop', saved, repair, source, 'app', net.local);
   assert.deepEqual(net.api[0].body, { operation: 'preview', source, database: 'app', check_id: saved.check_id, version: 2, repair });
@@ -251,7 +251,7 @@ test('a preview is bound to its rule, and no old or new value goes back to the A
 
   const refused = network({ status: 'timed_out', detail: 'slow' });
   assert.deepEqual(await previewRepair(refused.request, 'shop', saved, repair, source, 'app', refused.local),
-    { status: 'timed_out', detail: 'slow', samples: [], result: null, update: { triggers: [], triggers_known: false, on_update: [] } });
+    { status: 'timed_out', detail: 'slow', samples: [], result: null, update: { triggers: [], triggers_known: false } });
 });
 
 test('many bad rows raise the question whether the rule is right', () => {

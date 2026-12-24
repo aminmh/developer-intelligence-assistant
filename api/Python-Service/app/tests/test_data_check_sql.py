@@ -268,7 +268,7 @@ def test_a_stored_value_is_compared_null_safe(engine, operator):
 
 @pytest.mark.parametrize("engine", ENGINES)
 def test_text_is_compared_by_bytes(engine):
-    exact = "AS BINARY)" if engine in MYSQL_FAMILY else 'COLLATE "C"'
+    exact = "AS BINARY)" if engine in MYSQL_FAMILY else 'COLLATE pg_catalog."C"'
     assert exact in summary(engine)
     assert exact in summary(engine, filter={"op": "<>", "args": [constant("text", "paid"), column("status")]})
     assert exact not in summary(engine, parameters={"values": [{"type": "integer", "value": 1}]})
@@ -287,7 +287,7 @@ def test_samples_hold_the_key_and_used_columns_as_text(engine):
     check = parse_check(definition("range"))
     sql = render_samples(check, engine, ["id"], {"id": "bigint", "discount": "decimal(20,4)", "secret": "text"})
     assert "secret".encode().hex() not in sql and "secret" not in sql
-    assert sql.count("::text" if engine == "postgresql" else "AS CHAR)") == 2
+    assert sql.count("::pg_catalog.text" if engine == "postgresql" else "AS CHAR)") == 2
     assert sql.endswith("LIMIT 20")
     with pytest.raises(RenderError):
         render_samples(check, engine, ["id"], {"id": "bigint"})
@@ -367,8 +367,8 @@ def test_postgresql_uses_only_operators_and_functions_of_the_database_itself(kin
     check = parse_check({"kind": kind, "namespace": "shop", "table": "orders", "columns": columns, "parameters": parameters, "filter": condition})
     types = {name: "numeric" for name in check.target_columns()} | {"id": "bigint"}
     for sql in (render_summary(check, "postgresql"), render_samples(check, "postgresql", ["id"], types), render_file(check, "postgresql", ["id"])):
-        rest = re.sub(r"(?m)^--.*$|'[^']*'|OPERATOR\(pg_catalog\.[^)]+\)|::numeric", " ", sql)
-        rest = re.sub(r"(r\.\w+|\(1|count\(\*\)|END) (=|>) [01]\b", " ", rest)                      # integers only: the built-in one always wins
+        rest = re.sub(r"(?m)^--.*$|'[^']*'|OPERATOR\(pg_catalog\.[^)]+\)|::numeric|::pg_catalog\.text|COLLATE pg_catalog\.\S+", " ", sql)
+        assert not re.search(r"::(?!numeric|pg_catalog)", sql)          # numeric is a word of the standard, text is not
         assert not re.search(r"[=<>+*/]| - |\bIN \(|DISTINCT FROM|NULLIF|BETWEEN", rest.replace("(*)", "")), rest
         assert set(re.findall(r"(?<!pg_catalog\.)\b([a-z_]+)\(", rest)) == set(), rest
         assert not re.search(r"\b(COUNT|SUM|MIN|MAX|ABS|ROUND|CHAR_LENGTH)\(", rest), rest

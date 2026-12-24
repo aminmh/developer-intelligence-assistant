@@ -235,7 +235,8 @@ class DataCheckTests(unittest.TestCase):
         check = checks.model.parse_check(CHECK)
         self.body = {"source": dict(SOURCE), "database": "app", "check": CHECK, "repair": repair, **claims.pop("body", {})}
         facts = [{"kind": "column", "name": name, "type": kind, "collation": None, "nullable": 1, "generated": 0, "calculated": 0, "on_update": int(name == "updated_at")} for name, kind in (("id", "bigint(20)"), ("discount", "decimal(20,2)"), ("updated_at", "datetime(6)"))]
-        self.answers = [*DISCOVERY, LIVE, facts + [{"kind": "trigger", "name": "audit"}, {"kind": "triggers_known", "value": 1},
+        self.answers = [*DISCOVERY, LIVE, facts + [{"kind": "trigger", "name": "audit"}, {"kind": "triggers_known", "value": 1}, {"kind": "references_known", "value": "0"},
+                                                 {"kind": "indexed", "name": "id"},
                                                  {"kind": "table", "inherited": 0, "transactional": 1, "time_zone": "UTC"}],
                         [{"kind": "preview", "bad_rows": 2, "rows_to_change": 1}, {"kind": "sample", "key": {"id": "1"}, "old": "-1.00", "new": "0.00"}]]
         digest_of_both = checks.repairs.parse_repair(repair, check).digest(check)
@@ -245,9 +246,10 @@ class DataCheckTests(unittest.TestCase):
         encoded = self.preview()
         answer = self.run_check(encoded, operation="preview")
         self.assertEqual(answer["samples"], [{"key": {"id": "1"}, "old": "-1.00", "new": "0.00"}])
-        self.assertEqual(answer["update"], {"triggers": ["audit"], "triggers_known": True, "on_update": ["updated_at"]})
+        self.assertEqual(answer["update"], {"triggers": ["audit"], "triggers_known": True})
         envelope = answer["result"]
         self.assertEqual(envelope["summary"], {"kind": "preview", "bad_rows": 2, "rows_to_change": 1, "time_zone": None,
+                         "on_update": ["updated_at"], "references_known": True,      # no index, so no foreign key refers to it
                          "key": [{"name": "id", "type": "bigint(20)", "collation": None}], "column": {"name": "discount", "type": "decimal(20,2)", "collation": None}})
         self.assertNotIn("-1.00", json.dumps(envelope))
         self.assertNotIn("check_sha256", envelope["provenance"])
@@ -262,6 +264,30 @@ class DataCheckTests(unittest.TestCase):
             encoded = self.preview()
             self.answers[2] = [row for row in self.answers[2] if row["kind"] != "table"] + ([{"kind": "table", **facts}] if facts else [])
             self.assertIn(message, self.refused(422, encoded, operation="preview"))
+
+    def test_a_foreign_key_that_the_account_cannot_see_is_not_called_absent(self):
+        encoded = self.preview()
+        self.answers[2].append({"kind": "indexed", "name": "discount"})
+        self.assertIs(self.run_check(encoded, operation="preview")["result"]["summary"]["references_known"], False)
+
+    def test_a_point_in_time_takes_part_only_where_its_zone_is_known(self):
+        live = {("app", "t"): {"columns": {"a": "varchar(30)", "at": "timestamp", "n": "int", "seen": "timestamp"}}}
+        dialect = checks.sql.dialect_for("mysql")
+        condition = {"op": "is_not_null", "args": [{"op": "column", "name": "n"}]}
+        check = lambda column: checks.model.parse_check({"kind": "required_when", "namespace": "app", "table": "t", "columns": [column],
+                                                         "parameters": {"condition": condition, "time_column": "seen"}})
+        def zone(column, source, session):
+            return checks.time_zone(check(column), checks.repairs.parse_repair({"rule": "set_column", "column": column, "source": source}, check(column)), live, dialect, session)
+        self.assertIsNone(zone("a", "n", "SYSTEM"))                  # the time column is only reported
+        for column, source in (("a", "at"), ("at", "a")):
+            self.assertEqual(zone(column, source, "+03:30"), "+03:30")
+            for session, message in (("SYSTEM", "operating system"), ("x'; --", "unusual name"), (None, "unusual name")):
+                with self.assertRaisesRegex(runtime.SchemaError, message):
+                    zone(column, source, session)
+
+    def test_hidden_rows_stop_a_check(self):
+        self.answers = [*DISCOVERY, [{**row, "hidden": True} if row["kind"] == "table" else row for row in LIVE]]
+        self.assertIn("Row security hides rows of orders", self.refused(422))
 
     def test_a_preview_needs_a_token_for_this_check_and_this_rule(self):
         other = {"rule": "set_value", "column": "discount", "value": {"type": "integer", "value": "1"}}
