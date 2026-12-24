@@ -91,6 +91,8 @@ class Dialect:
         """A value as text, so a large number keeps its digits."""
         raise NotImplementedError
 
+    read_only = ""                         # opens a transaction that cannot write, for a file run by hand
+
     def limits(self, statement_ms: int, lock_ms: int) -> list[str]:
         """Statements that make the server itself stop a slow query. They run inside the read-only transaction."""
         raise NotImplementedError
@@ -113,6 +115,9 @@ class PostgreSQL(Dialect):
     json_object = "json_build_object"
     fence = " OFFSET 0"
     moment_types = {"date": "date", "datetime": "timestamp"}
+    # Without the search path, an operator that another user made in "public" can run its code with the reader's rights.
+    read_only = ("-- Only built-in operators are used, so a type from an extension, such as citext, is compared as plain text.\n"
+                 "BEGIN READ ONLY;\nSET LOCAL search_path = pg_catalog;\n")
 
     def fits(self, name: str) -> bool:
         return len(name.encode()) <= 63    # a longer name is cut without an error and could match another table
@@ -150,6 +155,7 @@ class MySQL(Dialect):
     name = "MySQL"
     quote = "`"
     namespace_is_database = True
+    read_only = "START TRANSACTION READ ONLY;\n"
     json_object = "JSON_OBJECT"
     moment_types = {"date": "DATE", "datetime": "DATETIME(6)"}
     _binary_types = ("binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob")
@@ -266,14 +272,15 @@ def render_file(check: Check, engine: str, primary_key: list[str]) -> str:
     renderer = _Renderer(check, engine, connected=True)
     names = dict.fromkeys(primary_key + renderer.check.target_columns())
     order = f"\nORDER BY {', '.join(renderer.column(ROW, name) for name in primary_key)}" if primary_key else ""
-    return (f"-- A data check from Developer Assistant for {renderer.dialect.name}. Both statements only read.\n\n"
+    return (f"-- A data check from Developer Assistant for {renderer.dialect.name}. It only reads.\n"
+            f"{renderer.dialect.read_only}\n"
             "-- 1. How many rows were checked, and how many are bad.\n"
             f"SELECT COUNT(*) AS rows_checked, COUNT(CASE WHEN r.bad = 1 THEN 1 END) AS bad_rows\n"
             f"FROM (SELECT CASE WHEN {renderer.bad()} THEN 1 ELSE 0 END AS bad\n"
             f"FROM {renderer.source()}\nWHERE {renderer.scope()}{renderer.dialect.fence}) AS r;\n\n"
             f"-- 2. The first {FILE_LIMIT} bad rows.\n"
             f"SELECT {', '.join(renderer.column(ROW, name) for name in names)}\n"
-            f"FROM {renderer.source()}\nWHERE {renderer.scope()} AND {renderer.bad()}{order}\nLIMIT {FILE_LIMIT};\n")
+            f"FROM {renderer.source()}\nWHERE {renderer.scope()} AND {renderer.bad()}{order}\nLIMIT {FILE_LIMIT};\n\nROLLBACK;\n")
 
 
 class _Renderer:

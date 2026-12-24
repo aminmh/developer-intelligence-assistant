@@ -15,12 +15,18 @@ from dataclasses import dataclass
 from typing import Any, Iterable, Iterator
 
 from data_checks.suggest import _singulars, _words
+from guardrails.secrets import redact_or_block
 
 WINDOW, LEAD = 60, 5                       # lines per excerpt, and how many of them come before the first match
 MAX_EXCERPTS, MAX_PER_FILE, MAX_CHARS = 8, 2, 16_000
-MAX_LINE = 400
+MAX_LINE, MAX_BYTES = 400, 1024 * 1024
 _IDENTIFIER = re.compile(r"[^\W\d]\w*")
 _TEST = re.compile(r"(^|/)(tests?|spec|specs|__tests__|fixtures?)/|[._-](test|spec)\.|_test\.", re.IGNORECASE)
+# Formats that hold exported rows. Row values never go to a model, and none of these says how a value is calculated.
+_EXPORTS = (".csv", ".tsv", ".psv", ".json", ".jsonl", ".ndjson", ".dump", ".bak")
+_SQL = (".sql", ".psql", ".pgsql", ".mysql")
+_ROWS = re.compile(r"\bvalues\s*\(|^\s*copy\b[^;]*\bfrom\s+stdin|<(table_data|row|pma_xml_export)\b", re.IGNORECASE | re.MULTILINE)
+_PRIVATE_KEY = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)", re.DOTALL)
 _EVERYWHERE = {("id",), ("name",), ("type",), ("created", "at"), ("updated", "at"), ("deleted", "at")}
 logger = logging.getLogger(__name__)
 
@@ -105,15 +111,30 @@ def choose(root: Any, matches: dict[str, dict[int, set[Term]]], terms: dict[Term
 
 
 def _read(root: Any, file: str, start: int) -> Excerpt | None:
-    from agent_tools.navigation import _read_window
+    """One window of a file. Secrets are removed from the whole file first: a pattern cannot see one that is cut in half."""
     from agent_tools.types import ToolCallRejected
 
     try:
-        window = _read_window(root, root.resolve_file(file), {"start_line": start, "end_line": start + WINDOW - 1})
+        path = root.resolve_file(file)
+        if path.stat().st_size > MAX_BYTES:
+            return None
+        text = path.read_text(encoding="utf-8", errors="replace")
     except (ToolCallRejected, OSError):
         return None
-    lines = tuple(line.split(": ", 1)[1][:MAX_LINE] for line in window["content"].split("\n") if ": " in line)
-    return Excerpt(window["path"], window["start_line"], lines) if lines else None
+    if "\0" in text or holds_rows(file, text):
+        return None
+    whole = _PRIVATE_KEY.sub(lambda key: "[REDACTED:private_key]" + "\n" * key.group().count("\n"), text)
+    clean = redact_or_block(whole).text.split("\n")
+    if len(clean) != text.count("\n") + 1:
+        return None                        # the line numbers would no longer be right
+    lines = tuple(line.rstrip("\r")[:MAX_LINE] for line in clean[start - 1:start - 1 + WINDOW])
+    return Excerpt(root.relative(path), start, lines) if any(lines) else None
+
+
+def holds_rows(file: str, text: str) -> bool:
+    """Whether the file looks like exported data instead of source."""
+    name = file.lower()
+    return name.endswith(_EXPORTS) or (name.endswith((*_SQL, ".xml")) and _ROWS.search(text) is not None)
 
 
 # --- by name -------------------------------------------------------------------------------------------------------

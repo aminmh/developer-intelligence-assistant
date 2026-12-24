@@ -15,10 +15,13 @@ from data_checks.model import AGGREGATES, CONSTANT_TYPES, CheckError, parse_chec
 from data_checks.sql import RenderError, dialect_for, render_summary
 from data_checks.suggest import _reference_names, _singulars, _words
 from guardrails.injection import flag_instructions, quote_data
+from guardrails.prompt_log import without_text
 from guardrails.secrets import redact_or_block
 
 MAX_RELATED, MAX_RULES, MAX_RULE_CHARS, MAX_REASON, MAX_CITATIONS = 8, 3, 2_500, 800, 12
 ATTEMPTS, MODEL_SECONDS = 2, 60
+_CHANGED = {"create", "created", "creation", "insert", "inserted", "add", "added", "update", "updated", "modify", "modified",
+            "modification", "change", "changed", "edit", "edited"}
 _ZERO = {"op": "constant", "type": "decimal", "value": "0"}
 logger = logging.getLogger(__name__)
 
@@ -115,6 +118,11 @@ def draft_check(project_id: str, description: str, target: dict[str, Any], table
                                    quote_data(str(exc)[:500], "why the previous answer was refused"),
                                    "Correct that and return the complete answer again."])
             continue
+        time_column = check.parameters["time_column"]
+        if time_column and not _CHANGED & set(_words(time_column)):
+            # Its earliest and latest value are stored for the whole project, and a birth date must not be.
+            check = parse_check({**check.definition, "parameters": {**check.parameters, "time_column": None}})
+            gaps.append(f"{time_column} was not used as the time of the last change, because its name does not say that.")
         citations, dropped = _citations(answer.get("citations"), excerpts)
         if dropped:
             gaps.append(f"{dropped} source {'reference was' if dropped == 1 else 'references were'} dropped, because the "
@@ -181,12 +189,7 @@ def _source(project_id: str, tables: list[dict[str, Any]], description: str) -> 
     except Exception as exc:  # noqa: BLE001 — the schema and the description still allow a draft, which says what it lacks
         logger.warning("data_check_source_failed project=%s error_type=%s", project_id, type(exc).__name__)
         return {}, "", ["The source of this project could not be read, so the draft rests on the schema and your description only."]
-    excerpts, gaps = {}, []
-    for excerpt in found:
-        lines = redact_or_block("\n".join(excerpt.lines)).text.split("\n")
-        if len(lines) != len(excerpt.lines):
-            continue                        # a secret over several lines: the numbers would no longer be right
-        excerpts[f"e{len(excerpts) + 1}"] = evidence.Excerpt(excerpt.file, excerpt.start, tuple(lines))
+    excerpts, gaps = {f"e{number}": excerpt for number, excerpt in enumerate(found, 1)}, []
     if not excerpts:
         gaps.append(f"No source that uses {tables[0]['name']} was found, so the draft rests on the schema and your description only.")
     flagged = sorted({excerpt.file for excerpt in excerpts.values() if flag_instructions("\n".join(excerpt.lines))})
@@ -215,7 +218,7 @@ def _rules(project_id: str, tables: list[dict[str, Any]],
     except Exception as exc:  # noqa: BLE001 — rules only explain; the draft stands without them
         logger.warning("data_check_rules_failed project=%s error_type=%s", project_id, type(exc).__name__)
         return {}, ["Linked business rules could not be read."]
-    return {f"r{number}": {"doc_id": item["doc_id"], "title": item["title"],
+    return {f"r{number}": {"doc_id": item["doc_id"], "title": redact_or_block(item["title"]).text,
                            "text": redact_or_block(item["text"][:MAX_RULE_CHARS]).text}
             for number, item in enumerate(filter(None, documents), 1)}, []
 
@@ -244,8 +247,9 @@ def _ask(prompt: str, model_call: Callable[..., Any] | None) -> tuple[dict[str, 
     if model_call is None:
         from runtime.llm import complete_with_model as model_call
     try:
-        content, model, _ = model_call(prompt, system=SYSTEM, temperature=0.1, max_tokens=4_000, provider="remote",
-                                       timeout=MODEL_SECONDS, fallback_to_local=False, max_retries=0)
+        with without_text():               # administrators of other projects can read the log
+            content, model, _ = model_call(prompt, system=SYSTEM, temperature=0.1, max_tokens=4_000, provider="remote",
+                                           timeout=MODEL_SECONDS, fallback_to_local=False, max_retries=0)
         return _parse_model_json(content), content, model
     except AnalysisError as exc:
         raise DraftFailed("The model returned no readable draft. Try again, or write the check by hand.") from exc

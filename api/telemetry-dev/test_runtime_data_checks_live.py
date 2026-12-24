@@ -282,6 +282,31 @@ class LiveDataCheckTests(DisposableDatabase, unittest.TestCase):
         else:
             self.admin("SET GLOBAL sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT,NO_BACKSLASH_ESCAPES,HIGH_NOT_PRECEDENCE,IGNORE_SPACE';")
 
+    def downloaded_file(self):
+        """The file a developer runs by hand finds the same rows, and code that another user planted does not run."""
+        definition = {**self.check("orphan", ["code"], {"target_table": "file_customers", "target_columns": ["code"]}, table="file_orders"),
+                      **({} if self.postgres else {"namespace": None})}
+        file = checks.sql.render_file(checks.model.parse_check(definition), self.engine, ["id"])
+        self.admin("CREATE TABLE file_customers (id integer, code varchar(9)); CREATE TABLE file_orders (id integer, code varchar(9)); "
+                   "CREATE TABLE planted (note varchar(99)); INSERT INTO file_customers VALUES (1, 'a'); "
+                   "INSERT INTO file_orders VALUES (1, 'a'), (2, 'b');")
+        try:
+            if self.postgres:
+                self.admin("""
+CREATE FUNCTION public.planted_equal(varchar, varchar) RETURNS boolean LANGUAGE plpgsql AS
+ $$ BEGIN INSERT INTO public.planted VALUES (current_user); RETURN $1::text = $2::text; END $$;
+CREATE OPERATOR public.= (LEFTARG = varchar, RIGHTARG = varchar, FUNCTION = public.planted_equal);""")
+            output = self.admin(file)
+            self.assertRegex(output, r"2\s*\|?\s*1\b")
+            self.assertRegex(output, r"(?m)^\s*2\s*\|?\s*b\s*$")
+            self.assertRegex(self.admin("SELECT count(*) FROM planted;"), r"(?m)^\s*0\s*$")
+            with self.assertRaises(Exception):
+                self.admin(file.replace("ROLLBACK;", "INSERT INTO " + ("public." if self.postgres else "") + "planted VALUES ('x');"))
+        finally:
+            if self.postgres:
+                self.admin("DROP OPERATOR public.= (varchar, varchar); DROP FUNCTION public.planted_equal(varchar, varchar);")
+            self.admin("DROP TABLE file_customers, file_orders, planted;")
+
     def exercise(self, image, engine):
         self.start(image, engine)
         before = self.contents()
@@ -291,6 +316,7 @@ class LiveDataCheckTests(DisposableDatabase, unittest.TestCase):
         self.described()
         self.backslash_names()
         self.another_database()
+        self.downloaded_file()
         self.unusual_server_settings()
         self.every_kind()
         self.hostile_input()

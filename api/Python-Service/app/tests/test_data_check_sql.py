@@ -324,9 +324,11 @@ def test_the_file_counts_and_lists_and_does_nothing_else(kind, engine):
     check = parse_check({"kind": kind, "namespace": "shop", "table": "orders", "columns": columns, "parameters": parameters})
     sql = render_file(check, engine, ["id"])
     statements = [part for part in re.sub(r"(?m)^--.*$", "", sql).split(";") if part.strip()]
-    assert len(statements) == 2 and all(part.strip().startswith("SELECT ") for part in statements)
+    *opening, count, rows, closing = (part.strip() for part in statements)
+    assert opening == (["BEGIN READ ONLY", "SET LOCAL search_path = pg_catalog"] if engine == "postgresql" else ["START TRANSACTION READ ONLY"])
+    assert count.startswith("SELECT ") and rows.startswith("SELECT ") and closing == "ROLLBACK"
     quote = dialect_for(engine).quote
-    assert f"ORDER BY t.{quote}id{quote}\nLIMIT 100" in statements[1]
+    assert f"ORDER BY t.{quote}id{quote}\nLIMIT 100" in rows
 
 
 def test_a_file_for_an_open_database_names_none():

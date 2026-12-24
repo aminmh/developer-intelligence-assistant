@@ -40,6 +40,12 @@ test('every kind of check can be written, read in plain words and opened again',
   }
 });
 
+test('the words name the time column, because its values are saved for the project', () => {
+  const words = (timeColumn: string) => explainCheck(build('range', { columns: ['discount'], minimum: '0', timeColumn }));
+  assert.match(words('updated_at'), /The earliest and latest updated_at of the bad rows are saved with the counts\.$/);
+  assert.doesNotMatch(words(''), /saved with/);
+});
+
 test('a check leaves the database open on MySQL and MariaDB and names the schema on PostgreSQL', () => {
   const change = FORMS[0][1];
   const named = build('orphan', change, 'postgresql');

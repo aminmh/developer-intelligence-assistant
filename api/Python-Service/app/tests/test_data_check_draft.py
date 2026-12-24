@@ -343,3 +343,96 @@ def test_the_route_says_why_and_stores_nothing(client, project, monkeypatch):
     for change in ({"table": 9}, {"engine": "oracle"}, {"description": "x"}, {"rows": [1]}):
         assert client.post(url, json={**body, **change}).status_code == 422
     assert client.post(url, json=body, headers={"X-Internal-Secret": "wrong"}).status_code == 401
+
+
+KEY = "-----BEGIN RSA PRIVATE KEY-----\n" + "\n".join(f"{number:02d}ab/cd+ef" * 6 for number in range(25)) + "\nshort1/x+Yz==\n-----END RSA PRIVATE KEY-----"
+USE = "order.total = lines - order.discount"
+
+
+@needs_search
+@pytest.mark.parametrize("lines_after", [0, 1, 3, 10])
+def test_no_part_of_a_key_gets_out_wherever_the_excerpt_starts(project, lines_after):
+    before = ["x = 1"] * 100
+    source_text = "\n".join([*before, 'KEY = """' + KEY + '"""', *["y = 1"] * lines_after, USE, ""])
+    project.write({"src/a.py": source_text})
+    model = Model(says(RANGE))
+    run(model)
+    assert [line for line in KEY.split("\n") if line in model.prompts[0]] == []
+    [(_, lines)] = quoted(model.prompts[0]).values()
+    [number] = [number for number, text in lines.items() if text == USE]
+    assert source_text.split("\n")[number - 1] == USE          # the numbers are still those of the file
+
+
+@needs_search
+def test_a_token_is_removed_before_a_long_line_is_cut(project):
+    token = "ghp_" + "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hJ6"
+    project.write({"src/a.py": USE + " # " + "x" * (evidence.MAX_LINE - len(USE) - 3 - 20) + " " + token + "\n"})
+    model = Model(says(RANGE))
+    run(model)
+    assert token[:12] not in model.prompts[0]
+
+
+PERSON = "jane.doe@example.org"
+EXPORTS = {
+    "backup/shop.sql": f"INSERT INTO orders (id, total, discount) VALUES\n(1, 18.00, 2.00);\nINSERT INTO customers VALUES (7, '{PERSON}');\n",
+    "db/dump.SQL": f"COPY public.orders (id, total, discount, email) FROM stdin;\n1\t18.00\t2.00\t{PERSON}\n\\.\n",
+    "export/orders.csv": f"order_id,total,discount,email\n1,18,2,{PERSON}\n",
+    "export/orders.json": f'[{{"total": 18, "discount": 2, "email": "{PERSON}"}}]\n',
+    "export/orders.xml": f"<row><total>18</total><discount>2</discount><email>{PERSON}</email></row>\n",
+}
+
+
+@needs_search
+@pytest.mark.parametrize("file", EXPORTS)
+def test_exported_rows_never_reach_the_model(project, file):
+    project.write({file: EXPORTS[file], "src/a.py": USE + "\n"})
+    model = Model(says(RANGE))
+    run(model)
+    assert PERSON not in model.prompts[0] and [name for name, _ in quoted(model.prompts[0]).values()] == ["src/a.py"]
+
+
+@needs_search
+def test_sql_and_mappings_without_rows_are_still_source(project):
+    project.write({"db/totals.sql": "CREATE VIEW totals AS SELECT total - discount AS net FROM orders;\n",
+                   "config/Order.orm.xml": '<entity table="orders"><field name="discount"/></entity>\n'})
+    model = Model(says(RANGE))
+    run(model)
+    assert {name for name, _ in quoted(model.prompts[0]).values()} == {"db/totals.sql", "config/Order.orm.xml"}
+
+
+@pytest.mark.parametrize("column_name,kept", [("updated_at", True), ("creationDate", True), ("birth_date", False), ("appointment_at", False)])
+def test_only_a_creation_or_change_time_is_read_from_bad_rows(column_name, kept):
+    orders = table("orders", {"discount": "decimal(10,2)", column_name: "datetime"})
+    parameters = {**RANGE["parameters"], "time_column": column_name}
+    result = run(Model(says({**RANGE, "parameters": parameters})), target=orders, tables=[orders])
+    assert result["definition"]["parameters"]["time_column"] == (column_name if kept else None)
+    assert any(column_name in gap for gap in result["gaps"]) is not kept
+
+
+def test_a_draft_leaves_no_text_in_the_prompt_log(project, monkeypatch, tmp_path):
+    import guardrails.prompt_log as log
+    import runtime.llm as llm
+
+    monkeypatch.setattr(log, "log_path", lambda: tmp_path / "prompts.log")
+    modes = {"mode": "summary", "debug_until": None}
+    monkeypatch.setattr(log, "current_config", lambda: modes)
+    client_of = lambda reply: SimpleNamespace(base_url="https://model.example", with_options=lambda **_: client_of(reply),
+                                              chat=SimpleNamespace(completions=SimpleNamespace(create=reply)))
+    good = lambda **_: SimpleNamespace(usage=None, choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(says(RANGE))))])
+
+    def bad(**_):
+        raise RuntimeError("refused: " + DESCRIPTION)
+
+    monkeypatch.setattr(llm, "remote_configured", lambda: True)
+    for mode in ("summary", "debug"):
+        modes["mode"] = mode
+        monkeypatch.setattr(llm, "_get_remote_client", lambda: client_of(good))
+        run(None)
+        monkeypatch.setattr(llm, "_get_remote_client", lambda: client_of(bad))
+        with pytest.raises(DraftFailed):
+            run(None)
+    entries = [json.loads(line) for line in (tmp_path / "prompts.log").read_text().splitlines()]
+    assert len(entries) == 4 and all("prompt" not in entry and "response" not in entry for entry in entries)
+    assert DESCRIPTION not in json.dumps(entries) and entries[1]["error"] == "RuntimeError"
+    log.record_call(model="m", provider="remote", prompt="another feature", response="answer")
+    assert json.loads((tmp_path / "prompts.log").read_text().splitlines()[-1])["prompt"] == "another feature"

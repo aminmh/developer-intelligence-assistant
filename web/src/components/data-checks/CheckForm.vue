@@ -115,7 +115,7 @@ function save() {
     </template>
 
     <CheckConditions v-model="form.filter" :table="table" legend="Check only some rows (optional)" add-label="Filter" />
-    <label class="dc-field">Column that says when a row changed (optional)
+    <label class="dc-field">Column that says when a row was created or changed (optional)
       <select v-model="form.timeColumn" class="sc-input"><option value="">None</option><option v-for="column in moments" :key="column.name" :value="column.name">{{ column.name }}</option></select>
     </label>
 

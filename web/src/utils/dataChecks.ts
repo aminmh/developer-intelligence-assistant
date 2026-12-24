@@ -404,7 +404,9 @@ export function explainCheck({ kind, namespace, columns, parameters, table, filt
     aggregate_match: () => `${names} differs from ${explain(parameters.expression, parameters.children.map((child: any) => ({ ...child, table: place(child.namespace, child.table) })))}${/[1-9]/.test(parameters.tolerance.value) ? ` by more than ${parameters.tolerance.value}` : ''}`,
     duplicate: () => `another row has the same ${names}`,
   };
-  return `A row of ${table} is bad when ${bad[kind]()}.${filter ? ` Only rows where ${explain(filter, [])} are checked.` : ''}`;
+  return [`A row of ${table} is bad when ${bad[kind]()}.`, filter && `Only rows where ${explain(filter, [])} are checked.`,
+    // Stored for everyone in the project, so it belongs to what a developer confirms.
+    parameters.time_column && `The earliest and latest ${parameters.time_column} of the bad rows are saved with the counts.`].filter(Boolean).join(' ');
 }
 
 function explain(node: Expression, children: any[]): string {

@@ -162,6 +162,10 @@ Expressions in `parameters` and `filter` allow only: columns of the target or of
 
 - DIA never writes to an analyzed database and never runs a repair package.
 - Row values never reach DIA's API, store, logs, telemetry or any model. They pass from the helper to the browser of the user who started the run. The one exception is the earliest and latest time in a run's signed summary (clause 29), which the API stores for the warning in clause 33. These two times never reach logs, telemetry, a model or an MCP tool.
+- Source quoted to a model leaves out files that hold exported rows: CSV, JSON and similar formats, and SQL or XML files with rows in them. Secrets are removed from a whole file before a part of it is quoted.
+- The prompt and the answer of a draft never reach the prompt log, in any mode, because administrators of other projects can read that log.
+- The words a developer confirms name the time column, because its earliest and latest value are stored. In an AI draft it can only be a column whose name says creation or change.
+- A query file runs in a read-only transaction. For PostgreSQL it also uses built-in operators only, so code that another database user planted does not run.
 - A repair package can contain values the developer typed, such as a mapping. It never contains row values read from a database.
 - The helper accepts a check, never SQL. Both `psql` and the `mysql` and `mariadb` clients read statements from standard input, where `\!` and `system` start a shell and `COMMIT` ends the read-only transaction, so filtering SQL text is not a safe substitute.
 - A plugin reads project files as data. It never imports, builds or runs project code, and never connects to a database.
