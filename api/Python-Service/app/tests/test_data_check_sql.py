@@ -30,6 +30,12 @@ def total(child, *args):
     return {"op": "sum", "child": child, "args": list(args)}
 
 
+def plain(sql):
+    """PostgreSQL's statement without the schema of its functions and operators."""
+    named = re.sub(r"OPERATOR\(pg_catalog\.([^)]+)\)", r"\1", sql)
+    return re.sub(r"pg_catalog\.(\w+)", lambda match: match[1].upper(), named)
+
+
 ITEMS = {"name": "items", "table": "order_items", "columns": ["order_id"], "parent_columns": ["id"]}
 PAYMENTS = {"name": "payments", "table": "payments", "columns": ["order_id"], "parent_columns": ["id"]}
 LINES = total("items", {"op": "*", "args": [column("quantity"), column("unit_price")]})
@@ -95,7 +101,7 @@ def test_count_without_an_argument_counts_child_rows(engine):
     parameters = {"children": [ITEMS], "expression": {"op": "count", "child": "items"}}
     check = parse_check(definition("aggregate_match", parameters=parameters))
     assert parse_check(check.definition) == check
-    assert "(SELECT COUNT(*) FROM" in render_summary(check, engine)
+    assert "(SELECT COUNT(*) FROM" in plain(render_summary(check, engine))
 
 
 def test_the_digest_follows_the_meaning_and_not_the_spelling():
@@ -249,14 +255,15 @@ def test_two_child_tables_are_calculated_apart(engine):
                   "expression": {"op": "-", "args": [LINES, total("payments", column("amount"))]}}
     sql = summary(engine, "aggregate_match", parameters=parameters)
     assert "JOIN" not in sql
-    assert sql.count("(SELECT SUM(") == 2
+    # PostgreSQL's null-safe comparison names each side twice.
+    assert len(set(re.findall(r"\(SELECT SUM\(.*?FROM \S+", plain(sql)))) == 2
 
 
-@pytest.mark.parametrize("engine,operator", [("mysql", "<=>"), ("mariadb", "<=>"), ("postgresql", "IS NOT DISTINCT FROM")])
+@pytest.mark.parametrize("engine,operator", [("mysql", "<=>"), ("mariadb", "<=>"), ("postgresql", "COALESCE((")])
 def test_a_stored_value_is_compared_null_safe(engine, operator):
     assert operator in summary(engine, "aggregate_match")
     parameters = {**EXAMPLES["aggregate_match"][1], "tolerance": {"type": "decimal", "value": "0.01"}}
-    assert re.search(r"COALESCE\(ABS\(.*\) > 0\.01, TRUE\)", summary(engine, "aggregate_match", parameters=parameters))
+    assert re.search(r"COALESCE\(ABS\(.*\) > 0\.01, TRUE\)", plain(summary(engine, "aggregate_match", parameters=parameters)))
 
 
 @pytest.mark.parametrize("engine", ENGINES)
@@ -324,9 +331,9 @@ def test_the_file_counts_and_lists_and_does_nothing_else(kind, engine):
     check = parse_check({"kind": kind, "namespace": "shop", "table": "orders", "columns": columns, "parameters": parameters})
     sql = render_file(check, engine, ["id"])
     statements = [part for part in re.sub(r"(?m)^--.*$", "", sql).split(";") if part.strip()]
-    *opening, count, rows, closing = (part.strip() for part in statements)
-    assert opening == (["BEGIN READ ONLY", "SET LOCAL search_path = pg_catalog"] if engine == "postgresql" else ["START TRANSACTION READ ONLY"])
-    assert count.startswith("SELECT ") and rows.startswith("SELECT ") and closing == "ROLLBACK"
+    count, rows = (part.strip() for part in statements)
+    # No statement that would end a transaction the developer has open.
+    assert count.startswith("SELECT ") and rows.startswith("SELECT ")
     quote = dialect_for(engine).quote
     assert f"ORDER BY t.{quote}id{quote}\nLIMIT 100" in rows
 
@@ -349,3 +356,19 @@ def test_a_name_cannot_leave_its_quotes_or_its_line_in_a_file():
     for name in ("a\nb", "a\\! ls"):
         with pytest.raises(RenderError):
             render_file(parse_check({**definition, "table": "t"}), "mysql", [name])
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_postgresql_uses_only_operators_and_functions_of_the_database_itself(kind):
+    """Another user can make an operator or a function for exactly the types of these columns, and it would run with our rights."""
+    columns, parameters = EXAMPLES[kind]
+    condition = {"op": "and", "args": [{"op": "=", "args": [column("status"), constant("text", "x")]}, {"op": ">=", "args": [
+        {"op": "round", "args": [{"op": "/", "args": [column("a"), column("b")]}], "digits": 1}, constant("decimal", "0.5")]}]}
+    check = parse_check({"kind": kind, "namespace": "shop", "table": "orders", "columns": columns, "parameters": parameters, "filter": condition})
+    types = {name: "numeric" for name in check.target_columns()} | {"id": "bigint"}
+    for sql in (render_summary(check, "postgresql"), render_samples(check, "postgresql", ["id"], types), render_file(check, "postgresql", ["id"])):
+        rest = re.sub(r"(?m)^--.*$|'[^']*'|OPERATOR\(pg_catalog\.[^)]+\)|::numeric", " ", sql)
+        rest = re.sub(r"(r\.\w+|\(1|count\(\*\)|END) (=|>) [01]\b", " ", rest)                      # integers only: the built-in one always wins
+        assert not re.search(r"[=<>+*/]| - |\bIN \(|DISTINCT FROM|NULLIF|BETWEEN", rest.replace("(*)", "")), rest
+        assert set(re.findall(r"(?<!pg_catalog\.)\b([a-z_]+)\(", rest)) == set(), rest
+        assert not re.search(r"\b(COUNT|SUM|MIN|MAX|ABS|ROUND|CHAR_LENGTH)\(", rest), rest

@@ -396,14 +396,16 @@ CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b
         summary = self.handle("preview", check=check, repair=repair)["result"]["summary"]
         parsed = checks.model.parse_check(check)
         statements = package.render_package(parsed, checks.repairs.parse_repair(repair, parsed), self.engine, summary["key"], summary["column"],
-                                            limit, "dia_repair_test")
-        files = package.write_files(statements, self.engine, limit=limit, expected=summary["rows_to_change"], repair_table="dia_repair_test",
+                                            limit, "dia_repair_test", summary["time_zone"])
+        files = package.write_files(statements, self.engine, limit=limit, expected=summary["rows_to_change"], bad_rows=summary["bad_rows"], time_zone=summary["time_zone"], repair_table="dia_repair_test",
                                     table=check["table"], cause="unknown", revision=None, tested_on="test")
         return summary, {role: next(file["content"] for file in files if file["name"] == name) for role, name, _ in package.FILES}, statements
 
     def counts(self, files):
         """What 05_verify.sql reports: noted, applied, skipped, limit, bad rows left."""
-        return [int(value) for value in re.findall(r"\b\d+\b", self.admin(files["verify"]).split("bad_rows_left", 1)[1])][:5]
+        numbers = [int(value) for value in re.findall(r"\b\d+\b", self.admin(files["verify"]).split("bad_rows_left", 1)[1])][:6]
+        self.cannot_restore = numbers.pop(4)
+        return numbers
 
     def rows(self, sql):
         return self.admin(sql).split("\n")
@@ -454,6 +456,18 @@ CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b
             self.assertEqual(self.rows(state), before)
             self.admin(files["drop"])
 
+            # Everything in one transaction, the report included: it neither ends the transaction nor hides what it did.
+            if self.postgres:
+                self.admin("BEGIN;" + files["create"] + files["fill"] + files["update"] + files["verify"] + "COMMIT;")
+                self.assertEqual(self.counts(files)[:2], [2400, 2400])
+                self.admin(files["undo"])
+            else:
+                self.admin(files["create"] + files["fill"])
+                self.admin("START TRANSACTION;" + files["update"] + files["verify"] + files["detect"] + "ROLLBACK;")
+                self.assertEqual(self.counts(files)[:2], [2400, 0])
+            self.assertEqual(self.rows(state), before)
+            self.admin(files["drop"])
+
             _, files, _ = self.package(check, repair, 10)
             self.admin(files["create"] + files["fill"] + files["update"])
             self.assertEqual(self.counts(files), [11, 0, 11, 10, 2400])
@@ -469,6 +483,143 @@ CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b
             self.assertEqual(self.rows(state), before)
         finally:
             self.admin("DROP TABLE IF EXISTS dia_repair_test; DROP TABLE bulk, bulk_items;")
+
+    def codes(self, table, wrong="bad"):
+        """A check and a repair that turn one wrong code of a table into 'good'."""
+        check = self.check("allowed_values", ["code"], {"values": [text("good"), text("fine")]}, table=table)
+        check["namespace"] = self.namespace if self.postgres else None
+        return check, {"rule": "map_values", "column": "code", "mapping": [{"from": text(wrong), "to": text("good")}]}
+
+    def undo_that_would_not_work(self):
+        """Tables where a repair could not be taken back are refused, each for its own reason."""
+        row = "INSERT INTO {0} (id, code) VALUES (1, 'bad');"
+        cases = [(f"FK on update {action}", "coded", "CREATE TABLE coded (id integer PRIMARY KEY, code varchar(20) UNIQUE);"
+                  f"CREATE TABLE follower (id integer, code varchar(20), FOREIGN KEY (code) REFERENCES coded (code) ON UPDATE {action});" + row.format("coded"),
+                  "follower refers to code") for action in ("SET NULL", "CASCADE")]
+        cases.append(("FK that refuses", "coded", "CREATE TABLE coded (id integer PRIMARY KEY, code varchar(20) UNIQUE);"
+                      "CREATE TABLE follower (id integer, code varchar(20), FOREIGN KEY (code) REFERENCES coded (code));" + row.format("coded"), None))
+        if self.postgres:
+            cases.append(("inherited", "coded", "CREATE TABLE coded (id integer PRIMARY KEY, code varchar(20)); CREATE TABLE follower () INHERITS (coded);", "inherit from this one"))
+            cases.append(("partitioned", "coded", "CREATE TABLE coded (id integer PRIMARY KEY, code varchar(20)) PARTITION BY RANGE (id);"
+                          "CREATE TABLE follower PARTITION OF coded DEFAULT;" + row.format("coded"), None))
+        else:
+            cases.append(("no transactions", "coded", "CREATE TABLE coded (id integer PRIMARY KEY, code varchar(20)) ENGINE=MyISAM; CREATE TABLE follower (id integer);", "without transactions"))
+        if "maria" not in self.engine:
+            cases.append(("calculated key", "coded", "CREATE TABLE coded (id integer, code varchar(20), low varchar(20) GENERATED ALWAYS AS (lower(code)) STORED PRIMARY KEY);"
+                          "CREATE TABLE follower (id integer);", "calculates low from other columns"))
+        for name, table, create, message in cases:
+            with self.subTest(undo=name):
+                self.admin(create)
+                try:
+                    check, repair = self.codes(table)
+                    if message:
+                        with self.assertRaisesRegex(runtime.SchemaError, message):
+                            self.handle("preview", check=check, repair=repair)
+                    else:
+                        self.assertEqual(self.handle("preview", check=check, repair=repair)["result"]["summary"]["rows_to_change"], 1)
+                finally:
+                    self.admin("DROP TABLE follower; DROP TABLE coded;" if name not in ("inherited", "partitioned") else "DROP TABLE coded CASCADE;")
+
+    def package_in_a_different_place(self):
+        """The files run where a trigger alters values, where other users planted code, where rows are hidden, or in another time zone."""
+        self.admin("CREATE TABLE altered (id integer PRIMARY KEY, code varchar(20)); INSERT INTO altered VALUES (1, 'bad'), (2, 'bad');")
+        check, repair = self.codes("altered")
+        _, files, _ = self.package(check, repair, 5)
+        when = "IF NEW.id = 2 THEN NEW.code := 'fine'; END IF;" if self.postgres else "SET NEW.code = IF(NEW.id = 2, 'fine', NEW.code)"
+        self.admin("CREATE FUNCTION alter_code() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN " + when + " RETURN NEW; END $$;"
+                   "CREATE TRIGGER altering BEFORE UPDATE ON altered FOR EACH ROW EXECUTE FUNCTION alter_code();" if self.postgres else
+                   "CREATE TRIGGER altering BEFORE UPDATE ON altered FOR EACH ROW " + when + ";")
+        self.admin(files["create"] + files["fill"] + files["update"])
+        self.assertEqual((self.counts(files), self.cannot_restore), ([2, 2, 0, 5, 0], 1))
+        self.admin(files["undo"])
+        self.assertEqual((self.counts(files)[:2], self.cannot_restore), ([2, 1], 1))
+        self.admin(files["drop"] + "DROP TABLE altered;" + ("DROP FUNCTION alter_code();" if self.postgres else ""))
+        self.other_time_zone()
+        if self.postgres:
+            self.planted_code()
+            self.hidden_rows()
+            self.extension_type()
+
+    def other_time_zone(self):
+        moment, plain = ("timestamp with time zone", "timestamp") if self.postgres else ("timestamp", "datetime")
+        self.admin(f"CREATE TABLE zoned (id integer PRIMARY KEY, code varchar(9), at {moment} NULL, plain {plain} NULL); INSERT INTO zoned VALUES (1, 'x', NULL, '2026-01-01 00:00:00');")
+        check = self.check("required_when", ["at"], {"condition": op("is_not_null", column("id"))}, table="zoned")
+        check["namespace"] = self.namespace if self.postgres else None
+        moved = "SET TIME ZONE 'Asia/Tehran';" if self.postgres else "SET time_zone = '+03:30';"
+        for repair in ({"rule": "set_column", "column": "at", "source": "plain"}, {"rule": "set_value", "column": "at", "value": {"type": "datetime", "value": "2026-01-01 00:00:00"}}):
+            summary, files, _ = self.package(check, repair, 5)
+            self.assertIn(summary["time_zone"], checks.sql.UTC)
+            self.admin(files["create"])
+            with self.assertRaisesRegex(AssertionError, "Run this first: SET"):
+                self.admin(moved + files["fill"])
+            self.admin(files["fill"])
+            with self.assertRaisesRegex(AssertionError, "Run this first: SET"):
+                self.admin(moved + files["update"])
+            self.admin(files["update"])
+            self.assertEqual(self.counts(files), [1, 1, 0, 5, 0])
+            if not self.postgres:
+                self.assertRegex(self.admin(moved + files["verify"]), r"\bNULL\b")
+            self.admin(moved + files["undo"])                  # copies values only, so it works in any time zone
+            self.assertEqual(self.counts(files)[:2], [1, 0])
+            self.admin(files["drop"])
+        without = self.handle("preview", check=self.check("required_when", ["code"], {"condition": op("is_null", column("at"))}, table="zoned"),
+                              repair={"rule": "set_value", "column": "code", "value": text("a")})
+        self.assertIsNone(without["result"]["summary"]["time_zone"])
+        self.admin("DROP TABLE zoned;")
+
+    def planted_code(self):
+        """Operators and functions of another user, for exactly these types. None of them runs."""
+        self.admin("CREATE TABLE coded (code_key varchar(20) PRIMARY KEY, code varchar(20)); INSERT INTO coded VALUES ('a', 'bad'); CREATE TABLE planted (note text);")
+        check, repair = self.codes("coded")
+        check = {**check, "filter": op("=", column("code_key"), column("code_key"))}
+        _, files, _ = self.package(check, repair, 5)
+        body = "LANGUAGE plpgsql AS $$ BEGIN INSERT INTO public.planted VALUES (current_user); RETURN {}; END $$;"
+        self.admin("".join(f"CREATE FUNCTION public.p{number}({kind}, {kind}) RETURNS boolean " + body.format(f"$1::text {sign} $2::text")
+                           + f"CREATE OPERATOR public.{sign} (LEFTARG = {kind}, RIGHTARG = {kind}, FUNCTION = public.p{number});"
+                           for number, (kind, sign) in enumerate((("varchar", "="), ("varchar", "<>"))))
+                   + "CREATE FUNCTION public.char_length(varchar) RETURNS integer " + body.format("1")
+                   + "CREATE FUNCTION public.count_step(bigint, integer) RETURNS bigint " + body.format("$1 + 1")
+                   + "CREATE AGGREGATE public.count(integer) (SFUNC = public.count_step, STYPE = bigint, INITCOND = '0');")
+        try:
+            for role in ("detect", "create", "fill", "update", "verify", "undo", "drop"):
+                self.admin(files[role])
+            self.assertEqual(self.handle("check", check=check)["result"]["summary"]["bad_rows"], 1)
+            self.assertRegex(self.admin("SELECT pg_catalog.count(*) FROM planted;"), r"(?m)^\s*0\s*$")
+            self.admin("SELECT code_key = code_key FROM coded;")       # the trap itself works
+            self.assertRegex(self.admin("SELECT pg_catalog.count(*) FROM planted;"), r"(?m)^\s*1\s*$")
+        finally:
+            self.admin("DROP TABLE coded, planted; DROP AGGREGATE public.count(integer); DROP FUNCTION public.count_step(bigint, integer);"
+                       "DROP FUNCTION public.char_length(varchar); DROP FUNCTION public.p0(varchar, varchar) CASCADE; DROP FUNCTION public.p1(varchar, varchar) CASCADE;")
+
+    def hidden_rows(self):
+        self.admin("CREATE TABLE owners (id integer PRIMARY KEY, tenant integer); INSERT INTO owners VALUES (1, 1), (2, 2);"
+                   "CREATE TABLE things (id integer PRIMARY KEY, owner_id integer); INSERT INTO things VALUES (1, 1), (2, 2), (3, 9);"
+                   "ALTER TABLE owners ENABLE ROW LEVEL SECURITY; CREATE POLICY mine ON owners USING (tenant = 1);"
+                   "CREATE ROLE limited; GRANT ALL ON owners, things TO limited; GRANT CREATE, USAGE ON SCHEMA public TO limited;")
+        check = self.check("orphan", ["owner_id"], {"target_table": "owners", "target_columns": ["id"]}, table="things")
+        _, files, _ = self.package(check, {"rule": "set_null", "column": "owner_id"}, 5)
+        limited = "SET ROLE limited;"
+        try:
+            self.admin(limited + files["create"])
+            for role in ("detect", "fill"):
+                with self.assertRaisesRegex(AssertionError, "Row security hides rows from this user"):
+                    self.admin(limited + files[role])
+            self.admin(files["fill"])                          # as the owner, who sees every row
+            with self.assertRaisesRegex(AssertionError, "Row security hides rows from this user"):
+                self.admin(limited + files["update"])
+            self.admin(files["update"])
+            self.assertRegex(self.admin("SELECT id, owner_id FROM things ORDER BY id;"), r"1 \|\s+1\s+2 \|\s+2\s+3 \|\s*\n")
+        finally:
+            self.admin("DROP TABLE dia_repair_test, things, owners; REVOKE ALL ON SCHEMA public FROM limited; DROP ROLE limited;")
+
+    def extension_type(self):
+        self.admin("CREATE EXTENSION citext; CREATE TABLE coded (id integer PRIMARY KEY, code citext);")
+        try:
+            check, _ = self.codes("coded")
+            with self.assertRaisesRegex(runtime.SchemaError, "coded.code comes from an extension"):
+                self.handle("check", check=check)
+        finally:
+            self.admin("DROP TABLE coded; DROP EXTENSION citext;")
 
     def package_of_every_rule(self):
         """Each rule, applied and undone. The table refers to itself, and the repaired types are the awkward ones."""
@@ -541,8 +692,6 @@ CREATE OPERATOR public.= (LEFTARG = varchar, RIGHTARG = varchar, FUNCTION = publ
             self.assertRegex(output, r"2\s*\|?\s*1\b")
             self.assertRegex(output, r"(?m)^\s*2\s*\|?\s*b\s*$")
             self.assertRegex(self.admin("SELECT count(*) FROM planted;"), r"(?m)^\s*0\s*$")
-            with self.assertRaises(Exception):
-                self.admin(file.replace("ROLLBACK;", "INSERT INTO " + ("public." if self.postgres else "") + "planted VALUES ('x');"))
         finally:
             if self.postgres:
                 self.admin("DROP OPERATOR public.= (varchar, varchar); DROP FUNCTION public.planted_equal(varchar, varchar);")
@@ -562,6 +711,8 @@ CREATE OPERATOR public.= (LEFTARG = varchar, RIGHTARG = varchar, FUNCTION = publ
         self.tables_that_cannot_be_repaired()
         self.package_on_many_rows()
         self.package_of_every_rule()
+        self.undo_that_would_not_work()
+        self.package_in_a_different_place()
         self.unusual_server_settings()
         self.every_kind()
         self.hostile_input()

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hmac
 import importlib.util
+import json
 import re
 import sys
 import tempfile
@@ -30,6 +31,7 @@ _FIELDS = {"describe": {"source", "database", "schemas"}, "check": {"source", "d
            "preview": {"source", "database", "check", "repair"}}
 _FOREIGN_KEY = ("name", "columns", "target_namespace", "target_table", "target_columns")
 _MOMENT = re.compile(r"\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}:\d{2}(\.\d{1,9})?([+-]\d{2}(:?\d{2})?)?)?")
+_ZONE = re.compile(r"[A-Za-z0-9_+:/-]{1,64}")
 _TOO_SLOW = "The check took too long and was stopped. Add a filter that covers fewer rows and run it again."
 _MESSAGES = {
     "slow": _TOO_SLOW,
@@ -221,6 +223,12 @@ def in_live_tables(check, client, discovery, database, extra=()):
     references[check.table] = list(dict.fromkeys([*references[check.table], *extra]))
     live = catalog.read_tables(client, engine, database, sorted(references))
     missing = missing_parts(references, live)
+    if not missing:
+        for name, columns in references.items():
+            foreign = [column for column in columns if column in live[name].get("extension", [])]
+            if foreign:
+                raise SchemaError(f"The type of {name[1]}.{foreign[0]} comes from an extension with its own way to compare values, "
+                                  "such as citext. Checks use the built-in one only, so the result could be wrong. Leave this column out.")
     return check, live, mismatch(missing) if missing else None
 
 
@@ -281,9 +289,25 @@ def run_preview(check, repair, client, discovery, database):
         return {"status": "timed_out", "detail": _TOO_SLOW}, None
     # The types are signed, because the package creates a table with the same ones.
     described = lambda name: {"name": name, "type": facts["types"][name], "collation": facts["collations"].get(name)}
-    summary = {**rows[0], "key": [described(name) for name in table["primary_key"]], "column": described(repair.column)}
+    zone = time_zone(check, repair, live, dialect, facts["time_zone"])
+    summary = {**rows[0], "time_zone": zone, "key": [described(name) for name in table["primary_key"]], "column": described(repair.column)}
     return {"status": "ok", "samples": [{key: row[key] for key in ("key", "old", "new")} for row in rows[1:]],
             "update": {key: facts[key] for key in ("triggers", "triggers_known", "on_update")}}, summary
+
+
+def time_zone(check, repair, live, dialect, session):
+    """The time zone of this session, if another one would give another result: a point in time meets a plain date or time."""
+    references = check.references()
+    references[check.table] = [*references[check.table], *filter(None, [repair.source])]
+    kinds = [live[name]["columns"][column] for name, columns in references.items() for column in columns]
+    zoned = [kind for kind in kinds if dialect.has_zone(kind)]
+    plain = [kind for kind in kinds if dialect.is_moment(kind) and not dialect.has_zone(kind)]
+    text = json.dumps([check.definition, repair.definition])
+    if not zoned or not (plain or re.search(r'"type": "date(time)?"', text)):
+        return None
+    if not isinstance(session, str) or not _ZONE.fullmatch(session):
+        raise SchemaError("The time zone of the database session has an unusual name, and this repair depends on it.")
+    return session
 
 
 def missing_parts(references, live):

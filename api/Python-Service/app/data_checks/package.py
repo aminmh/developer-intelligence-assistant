@@ -14,7 +14,7 @@ from typing import Any
 
 from .model import Check
 from .repair import Repair
-from .sql import FILE_LIMIT, ROW, RenderError, _Change, dialect_for, render_detection
+from .sql import ROW, UTC, RenderError, _Change, dialect_for, render_detection
 
 MAX_ROWS, BATCH = 100_000, 1_000
 NOTE = "n"                                 # alias of a row of the repair table
@@ -31,6 +31,9 @@ FILES = (
 )
 
 
+_ZONED = ("detect", "fill", "update", "verify")          # an undo copies values and compares no dates
+
+
 @dataclass(frozen=True)
 class Statement:
     role: str
@@ -38,12 +41,12 @@ class Statement:
 
 
 def render_package(check: Check, repair: Repair, engine: str, key: list[dict[str, Any]], column: dict[str, Any], limit: int,
-                   repair_table: str) -> list[Statement]:
+                   repair_table: str, time_zone: str | None = None) -> list[Statement]:
     """``key`` and ``column`` are the name, type and collation of the primary key and the repaired column in the live catalog."""
     if not 1 <= limit <= MAX_ROWS:
         raise RenderError(f"A repair can change at most {MAX_ROWS:,} rows. Add a filter to the check, so that the work is split.")
     keys = [part["name"] for part in key]
-    change = _Change(check, repair, engine, keys, {part["name"]: part["type"] for part in [*key, column]}, connected=True)
+    change = _Change(check, repair, engine, keys, {part["name"]: part["type"] for part in [*key, column]}, connected=True, time_zone=time_zone)
     renderer, dialect = change.renderer, change.renderer.dialect
     notes = renderer.table(check.table[0], repair_table)
     names = [f"key_{number}" for number in range(1, len(keys) + 1)]
@@ -57,13 +60,14 @@ def render_package(check: Check, repair: Repair, engine: str, key: list[dict[str
              f"FROM {change.rows()}\nWHERE {change.mended()} AND NOT EXISTS (SELECT 1 FROM {notes} AS {NOTE})")
     order = ", ".join(renderer.column(ROW, name) for name in keys)
 
-    same_row = " AND ".join(f"{renderer.column(ROW, name)} = {note(kept)}" for name, kept in zip(keys, names))
+    same_row = " AND ".join(f"{renderer.column(ROW, name)} {dialect.sign('=')} {note(kept)}" for name, kept in zip(keys, names))
     text = dialect.is_text(column["type"])
     same = lambda left, right: dialect.same(dialect.exact(left), dialect.exact(right)) if text else dialect.same(left, right)
     still = _Change(check, repair, engine, keys, {part["name"]: part["type"] for part in [*key, column]}, connected=True,
-                    updating=True, new=note("new_value"))
+                    updating=True, new=note("new_value"), time_zone=time_zone)
     allowed = f"{note('applied_at')} IS NULL AND {same(still.old, note('old_value'))} AND {still.holds(same)}"
     changed_back = f"{note('applied_at')} IS NOT NULL AND {same(still.old, note('new_value'))}"
+    undo_condition = " AND ".join([changed_back, *renderer.guards(zone=False)])
 
     def batches(target: str, value: str, mark: str, condition: str, guarded: bool) -> list[str]:
         statements = []
@@ -76,31 +80,39 @@ def render_package(check: Check, repair: Repair, engine: str, key: list[dict[str
         return statements
 
     target = dialect.identifier(column["name"])
+    count = dialect.call("COUNT")
+    applied = f"{count}({note('applied_at')})"
+    restorable = f"(SELECT {count}(*) FROM {notes} AS {NOTE} JOIN {renderer.source()} ON {same_row} WHERE {changed_back})"
     left = f"(SELECT COUNT(*) FROM {renderer.source()} WHERE {renderer.scope()} AND {renderer.bad()})"
+    if time_zone and dialect.namespace_is_database:
+        # A SELECT of MySQL and MariaDB only warns, and would report 0 rows. No number is better than a wrong one.
+        zones = list(UTC) if time_zone in UTC else [time_zone]
+        left = f"CASE WHEN {dialect.other_zone(zones)} THEN NULL ELSE {left} END"
     return [
-        *(Statement("detect", sql) for sql in render_detection(check, engine, keys)),
-        Statement("create", f"CREATE TABLE {notes} (\n  " + ",\n  ".join(fields) + "\n)"),
+        *(Statement("detect", sql) for sql in render_detection(check, engine, keys, time_zone)),
+        Statement("create", f"CREATE TABLE {notes} (\n  " + ",\n  ".join(fields) + f"\n){dialect.table_options}"),
         *(Statement("fill", sql) for sql in dialect.fill(notes, [*names, "old_value", "new_value"], found, order, limit + 1)),
         *(Statement("update", sql) for sql in batches(target, note("new_value"), "CURRENT_TIMESTAMP", allowed, True)),
-        Statement("verify", f"SELECT COUNT(*) AS noted_rows, COUNT({note('applied_at')}) AS applied_rows,\n"
-                            f"  COUNT(*) - COUNT({note('applied_at')}) AS skipped_rows, {limit} AS row_limit,\n"
+        Statement("verify", f"SELECT {count}(*) AS noted_rows, {applied} AS applied_rows,\n"
+                            f"  {count}(*) - {applied} AS skipped_rows, {limit} AS row_limit,\n"
+                            f"  {applied} - {restorable} AS undo_cannot_restore,\n"
                             f"  {left} AS bad_rows_left\nFROM {notes} AS {NOTE}"),
-        *(Statement("undo", sql) for sql in batches(target, note("old_value"), "NULL", changed_back, False)),
+        *(Statement("undo", sql) for sql in batches(target, note("old_value"), "NULL", undo_condition, False)),
         Statement("drop", f"DROP TABLE {notes}"),
     ]
 
 
-def write_files(statements: list[Statement], engine: str, *, limit: int, expected: int, repair_table: str, table: str,
-                cause: str, revision: str | None, tested_on: str) -> list[dict[str, str]]:
+def write_files(statements: list[Statement], engine: str, *, limit: int, expected: int, bad_rows: int, repair_table: str, table: str,
+                cause: str, revision: str | None, tested_on: str, time_zone: str | None = None) -> list[dict[str, str]]:
     """The canonical form: a guide, and one numbered SQL file per role."""
     dialect = dialect_for(engine)
-    files = [{"name": "00_README.md", "content": _guide(limit=limit, expected=expected, repair_table=repair_table, table=table,
+    files = [{"name": "00_README.md", "content": _guide(limit=limit, expected=expected, bad_rows=bad_rows, zone=dialect.set_zone(time_zone) if time_zone else None, repair_table=repair_table, table=table,
                                                        cause=cause, revision=revision, tested_on=tested_on, engine=dialect.name)}]
     for role, name, purpose in FILES:
         own = [statement.sql + ";\n" for statement in statements if statement.role == role]
-        reads = role in ("detect", "verify")
+        zone = [f"-- Run this first, or the result differs from the preview: {dialect.set_zone(time_zone)};"] if time_zone and role in _ZONED else []
         files.append({"name": name, "content": "\n".join([
-            f"-- {purpose.format(batch=f'{BATCH:,}')}", *([dialect.read_only] if reads else [""]), *own, *(["ROLLBACK;\n"] if reads else [])])})
+            f"-- {purpose.format(batch=f'{BATCH:,}')}", *zone, *([dialect.note.rstrip()] if dialect.note else []), "", *own])})
     return files
 
 
@@ -111,6 +123,12 @@ def _guide(**facts: Any) -> str:
         "unknown": "**It is not known whether the cause is fixed.** If it is not, new bad rows will appear after this repair. Find out first.",
     }[facts["cause"]]
     shown = lambda name: name.replace("`", "'")
+    zone = f"""
+- Dates in this repair depend on the time zone of your session. Run `{facts['zone']};` first in each session. The files
+  stop, or find nothing, in another time zone.""" if facts["zone"] else ""
+    postgres = facts["engine"] == "PostgreSQL"
+    transaction = ("You can run all files in one transaction, `05_verify.sql` included, and decide then." if postgres else
+                   "`02_create.sql` ends an open transaction, as every CREATE TABLE does here. After it, each statement stands on its own.")
     return f"""# Repair of `{shown(facts['table'])}`
 
 For {facts['engine']}. Developer Assistant wrote these files and does not run them. Review them, and have a backup.
@@ -119,22 +137,33 @@ For {facts['engine']}. Developer Assistant wrote these files and does not run th
 
 ## Before you run it
 
-- The preview on {facts['tested_on']} found {facts['expected']:,} rows to change. Run `01_detect.sql` where the repair will run and compare.
+- The preview on {facts['tested_on']} found {facts['bad_rows']:,} bad rows, and this repair would change {facts['expected']:,} of them. Run
+  `01_detect.sql` where the repair will run, and compare its `bad_rows`.
+- The tables have to be defined there as they are on {facts['tested_on']}: the same columns, types, keys, foreign keys and
+  triggers. The checks that make an undo possible were made on {facts['tested_on']} only.
+- Run the files as a user who sees all rows of the tables.{zone}
 - The package changes at most {facts['limit']:,} rows. If there are more, `04_update.sql` changes nothing. Then ask for a package with
   a higher limit, or split the work with a filter.
 - The update skips application code: model hooks, caches and search indexes do not notice it. Triggers and automatic
-  timestamps of the table do run.
+  timestamps of the table do run{", and a trigger function runs with your rights" if postgres else ""}.
 
 ## Order
 
 {chr(10).join(f"{number}. `{name}`: {purpose.format(batch=f'{BATCH:,}')}" for number, (_, name, purpose) in enumerate(FILES[:5], 1))}
 
-Stop at the first error. In `05_verify.sql`, `noted_rows` is what the fill found, and `skipped_rows` were noted but not
-changed, because they changed in the meantime or because there were more rows than the limit.
+{transaction} Stop at the first error. `05_verify.sql` reports:
+
+- `noted_rows`: what the fill found
+- `applied_rows` and `skipped_rows`: noted rows that were changed, and those that were not, because they changed in the
+  meantime or because there were more rows than the limit
+- `undo_cannot_restore`: changed rows that no longer hold the new value, because a trigger or a different column type
+  altered it, or because they were changed again. It should be 0.
+- `bad_rows_left`: what the check still finds{", or NULL in the wrong time zone" if facts["zone"] and not postgres else ""}
 
 ## Afterwards
 
-- To take the repair back, run `06_undo.sql`. It leaves a row alone that was changed again since. The database refuses it
-  where an old value breaks a constraint, such as a foreign key.
+- To take the repair back, run `06_undo.sql`. It puts the old values of the repaired column back, except in the rows of
+  `undo_cannot_restore`. It does not restore automatic timestamps or anything that a trigger did, and it sets both off
+  again. The database refuses it where an old value breaks a constraint, such as a foreign key.
 - The table `{facts['repair_table']}` holds copies of real values. When you no longer need the undo, run `99_drop.sql`.
 """

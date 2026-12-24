@@ -94,9 +94,13 @@ def test_rules_for_a_reference_over_several_columns_only_clear_it():
 @pytest.mark.parametrize("change,message", [
     ({"primary_key": []}, "no primary key"), ({"primary_key": ["id", "customer_id"]}, "part of the primary key"),
     ({"generated": ["customer_id"]}, "calculates customer_id itself"), ({"nullable": []}, "cannot be empty"),
-    ({"on_update": ["id"]}, "undo could not find")])
+    ({"on_update": ["id"]}, "undo could not find"),
+    ({"calculated": ["id"]}, "calculates id from other columns"), ({"inherited": True}, "inherit from this one"),
+    ({"transactional": False}, "without transactions"), ({"references": [{"column": "customer_id", "table": "invoices"}]}, "invoices refers to"),
+    ({"references": [{"column": "sum", "table": "invoices"}]}, "invoices refers to")])
 def test_rules_need_a_row_that_can_be_named_and_a_column_that_can_be_set(change, message):
-    table = {"primary_key": ["id"], "generated": [], "nullable": ["customer_id"], "on_update": ["updated_at"]}
+    table = {"primary_key": ["id"], "generated": [], "nullable": ["customer_id"], "on_update": ["updated_at"], "calculated": ["sum"],
+             "references": [{"column": "number", "table": "invoices"}], "inherited": False, "transactional": True}
     empty = parse_repair(REPAIRS["orphan"][0], check_of("orphan"))
     refuse_unsafe(empty, table)
     with pytest.raises(RepairError, match=message):
@@ -182,7 +186,7 @@ def package_of(kind, engine, limit=1, repair=None):
 def test_package_is_a_list_of_single_statements_in_order(kind, engine):
     statements = package_of(kind, engine, 2001)
     assert list(dict.fromkeys(item.role for item in statements)) == ["detect", "create", "fill", "update", "verify", "undo", "drop"]
-    assert all(";" not in item.sql and "@" not in item.sql for item in statements)
+    assert all(";" not in item.sql and not re.search(r"(?<!@)@(?!@)", item.sql) for item in statements)
     updates = [item.sql for item in statements if item.role == "update"]
     assert len(updates) == 3 and all("applied_at = CURRENT_TIMESTAMP" in sql and "<= 2001" in sql for sql in updates)
     assert "n.seq >= 1001 AND n.seq < 2001" in updates[1] and "n.seq >= 2001 AND n.applied_at" in updates[2]
@@ -243,6 +247,7 @@ def test_package_is_given_for_a_signed_preview_and_recorded(confirmed):
     assert [item["name"] for item in answer["files"]] == ["00_README.md", "01_detect.sql", "02_create.sql", "03_fill.sql", "04_update.sql",
                                                          "05_verify.sql", "06_undo.sql", "99_drop.sql"]
     guide, table = answer["files"][0]["content"], answer["repair"]["repair_table"]
+    assert "found 3 bad rows, and this repair would change 2" in guide
     assert "`v1.9.1`" in guide and table in guide and "not fixed" not in guide and "skips application code" in guide
     assert all(table in item["content"] for item in answer["files"][2:])
     [saved] = client.get(path).json()["repairs"]
@@ -252,6 +257,24 @@ def test_package_is_given_for_a_signed_preview_and_recorded(confirmed):
         assert words in ask(signed, cause=cause).json()["files"][0]["content"]
     client.delete(path)
     assert client.get(path).status_code == 404
+
+
+def test_package_says_which_time_zone_it_was_made_in(confirmed):
+    _, _, preview, ask = confirmed
+    files = {item["name"]: item["content"] for item in ask(preview(summary={"time_zone": "Asia/Tehran"})).json()["files"]}
+    assert "SET time_zone = 'Asia/Tehran'" in files["00_README.md"]
+    assert all("SET time_zone = 'Asia/Tehran'" in files[name] for name in ("01_detect.sql", "03_fill.sql", "04_update.sql", "05_verify.sql"))
+    assert "time_zone" not in files["06_undo.sql"]
+    assert "time_zone" not in "".join(item["content"] for item in ask(preview()).json()["files"])
+    assert ask(preview(summary={"time_zone": "x'; DROP TABLE y"})).status_code == 422
+
+
+def test_package_files_hold_no_transaction_of_their_own(confirmed):
+    """One would end the transaction that a developer has open, and cancel or fix the repair."""
+    _, _, preview, ask = confirmed
+    for engine in ENGINES:
+        for item in ask(preview(provenance={"engine": engine})).json()["files"][1:]:
+            assert not re.search(r"(?im)^\s*(BEGIN|START|COMMIT|ROLLBACK)\b", item["content"]), (engine, item["name"])
 
 
 def test_package_needs_a_preview_of_this_user_check_and_rule(confirmed):

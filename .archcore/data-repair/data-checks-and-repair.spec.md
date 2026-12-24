@@ -167,10 +167,14 @@ Expressions in `parameters` and `filter` allow only: columns of the target or of
 - Source quoted to a model leaves out files that hold exported rows: CSV, JSON and similar formats, and SQL or XML files with rows in them. Secrets are removed from a whole file before a part of it is quoted.
 - The prompt and the answer of a draft never reach the prompt log, in any mode, because administrators of other projects can read that log.
 - The words a developer confirms name the time column, because its earliest and latest value are stored. In an AI draft it can only be a column whose name says creation or change.
-- A query file runs in a read-only transaction. For PostgreSQL it also uses built-in operators only, so code that another database user planted does not run.
+- Every PostgreSQL statement names the schema of its operators and functions, so code that another database user planted does not run. A column whose type comes from an extension, such as `citext`, is therefore refused in checks and repairs.
+- No file holds a transaction statement of its own, because one would end the transaction that a developer has open.
 - A repair changes a row only if that makes it right: a bad row stays as it is when the rule has no value for it, when its new value would be bad too, or when the column could not keep the value unchanged. The preview counts all bad rows and the rows to change, so the difference is what the rule leaves.
 - The signed preview summary also names the types of the key and of the repaired column, because the package creates its repair table from them.
-- A repair is refused when the database sets a column of the primary key on every update, because an undo could not find the row again. MySQL 5.7 does this to the first `timestamp` column of a table without being asked.
+- A repair is refused where an undo could not work: the database sets or calculates a column of the primary key, a foreign key of another table follows the repaired column on update, other PostgreSQL tables inherit from the table, or its storage engine has no transactions. MySQL 5.7 sets the first `timestamp` column of a table on every update without being asked.
+- These refusals look at the previewed database only. The guide tells the developer that the tables must be defined the same way where the files run.
+- A file stops where PostgreSQL's row security hides rows from the user. Where a result depends on the time zone, the preview signs the zone of its session, and the files stop, or find nothing, in another one.
+- The verification counts the changed rows that an undo cannot restore, for example because a trigger altered the new value.
 - A repair of a `float` column in MySQL and MariaDB is refused, except to null, because the column does not keep the digits that the update compares.
 - MySQL and MariaDB show triggers only to an account with the `TRIGGER` privilege. Without it, the preview says that the triggers are not known.
 - A repair package can contain values the developer typed, such as a mapping. It never contains row values read from a database.

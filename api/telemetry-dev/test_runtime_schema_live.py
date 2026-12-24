@@ -25,7 +25,7 @@ class DisposableDatabase:
     def docker(self, *args, data=None, check=True):
         result = subprocess.run(["docker", *args], input=data, capture_output=True, timeout=60)
         if check and result.returncode:
-            self.fail("Disposable database command failed: " + result.stderr.decode(errors="replace")[:1000])
+            self.fail("Disposable database command failed: " + result.stderr.decode(errors="replace")[-3000:])
         return result
 
     def fixture(self, image, engine):

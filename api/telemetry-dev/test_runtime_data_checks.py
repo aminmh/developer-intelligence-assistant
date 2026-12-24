@@ -234,8 +234,9 @@ class DataCheckTests(unittest.TestCase):
         repair = {"rule": "set_value", "column": "discount", "value": {"type": "integer", "value": "0"}}
         check = checks.model.parse_check(CHECK)
         self.body = {"source": dict(SOURCE), "database": "app", "check": CHECK, "repair": repair, **claims.pop("body", {})}
-        facts = [{"kind": "column", "name": name, "type": kind, "collation": None, "nullable": 1, "generated": 0, "on_update": int(name == "updated_at")} for name, kind in (("id", "bigint(20)"), ("discount", "decimal(20,2)"), ("updated_at", "datetime(6)"))]
-        self.answers = [*DISCOVERY, LIVE, facts + [{"kind": "trigger", "name": "audit"}, {"kind": "triggers_known", "value": 1}],
+        facts = [{"kind": "column", "name": name, "type": kind, "collation": None, "nullable": 1, "generated": 0, "calculated": 0, "on_update": int(name == "updated_at")} for name, kind in (("id", "bigint(20)"), ("discount", "decimal(20,2)"), ("updated_at", "datetime(6)"))]
+        self.answers = [*DISCOVERY, LIVE, facts + [{"kind": "trigger", "name": "audit"}, {"kind": "triggers_known", "value": 1},
+                                                 {"kind": "table", "inherited": 0, "transactional": 1, "time_zone": "UTC"}],
                         [{"kind": "preview", "bad_rows": 2, "rows_to_change": 1}, {"kind": "sample", "key": {"id": "1"}, "old": "-1.00", "new": "0.00"}]]
         digest_of_both = checks.repairs.parse_repair(repair, check).digest(check)
         return token("preview", **{"repair_sha256": digest_of_both, **claims})
@@ -246,7 +247,7 @@ class DataCheckTests(unittest.TestCase):
         self.assertEqual(answer["samples"], [{"key": {"id": "1"}, "old": "-1.00", "new": "0.00"}])
         self.assertEqual(answer["update"], {"triggers": ["audit"], "triggers_known": True, "on_update": ["updated_at"]})
         envelope = answer["result"]
-        self.assertEqual(envelope["summary"], {"kind": "preview", "bad_rows": 2, "rows_to_change": 1,
+        self.assertEqual(envelope["summary"], {"kind": "preview", "bad_rows": 2, "rows_to_change": 1, "time_zone": None,
                          "key": [{"name": "id", "type": "bigint(20)", "collation": None}], "column": {"name": "discount", "type": "decimal(20,2)", "collation": None}})
         self.assertNotIn("-1.00", json.dumps(envelope))
         self.assertNotIn("check_sha256", envelope["provenance"])
@@ -254,6 +255,13 @@ class DataCheckTests(unittest.TestCase):
             checks.receipts.verify(envelope, operation="preview", user="alice", origin=ORIGIN)
             with self.assertRaises(checks.receipts.InvalidReceipt):
                 checks.receipts.verify(envelope, operation="check", user="alice", origin=ORIGIN)
+
+    def test_a_table_whose_facts_are_missing_or_false_as_text_is_not_repaired(self):
+        for facts, message in (({"inherited": "0", "transactional": "0", "time_zone": "UTC"}, "without transactions"),
+                               ({"inherited": "1", "transactional": "1", "time_zone": "UTC"}, "inherit"), (None, "without transactions")):
+            encoded = self.preview()
+            self.answers[2] = [row for row in self.answers[2] if row["kind"] != "table"] + ([{"kind": "table", **facts}] if facts else [])
+            self.assertIn(message, self.refused(422, encoded, operation="preview"))
 
     def test_a_preview_needs_a_token_for_this_check_and_this_rule(self):
         other = {"rule": "set_value", "column": "discount", "value": {"type": "integer", "value": "1"}}

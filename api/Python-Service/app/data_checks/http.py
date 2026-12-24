@@ -89,6 +89,7 @@ class PreviewSummary(Strict):
     kind: Literal["preview"]
     bad_rows: Count
     rows_to_change: Count
+    time_zone: str | None = Field(None, pattern=r"^[A-Za-z0-9_+:/-]{1,64}$")
     key: list[ColumnFacts] = Field(min_length=1, max_length=32)
     column: ColumnFacts
 
@@ -238,10 +239,11 @@ def download_package(project_id: ProjectId, check_id: CheckId, body: PackageRequ
     repair_table = f"dia_repair_{hashlib.sha256(receipt.encode()).hexdigest()[:12]}"
     try:
         statements = render_package(check, repair, provenance.engine, [part.model_dump() for part in summary.key],
-                                    summary.column.model_dump(), body.row_limit, repair_table)
+                                    summary.column.model_dump(), body.row_limit, repair_table, summary.time_zone)
     except RenderError as exc:
         raise HTTPException(422, str(exc)) from exc
-    files = write_files(statements, provenance.engine, limit=body.row_limit, expected=summary.rows_to_change, repair_table=repair_table,
+    files = write_files(statements, provenance.engine, limit=body.row_limit, expected=summary.rows_to_change, bad_rows=summary.bad_rows,
+                        repair_table=repair_table, time_zone=summary.time_zone,
                         table=check.table[1], cause=body.cause, revision=body.cause_revision, tested_on=provenance.environment)
     saved = _found(_store().record_repair, project_id, check_id, version=body.version, actor=user, digest=provenance.repair_sha256,
                    rule=repair.rule, column_name=repair.column, repair_table=repair_table, row_limit=body.row_limit,
