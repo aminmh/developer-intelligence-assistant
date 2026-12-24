@@ -9,7 +9,7 @@ tags:
 
 ## Purpose & Scope
 
-This specification makes the official Clean Code category score a versioned, reproducible function of metrics computed from one immutable revision's indexed code chunks. The model never produces a numeric Clean Code score. It only returns a closed verdict (`violation`, `acceptable`, `uncertain`) for a fixed, ranked set of candidate design violations, and those verdicts are cached by content. Assessing the same revision twice must yield an identical Clean Code result. Re-assessing a later revision must reuse verdicts for unchanged code.
+This specification defines the Clean Code design-metric score: a versioned, reproducible function of metrics computed from one immutable revision's indexed code chunks. As judge, the model returns only a closed verdict (`violation`, `acceptable`, `uncertain`) for a fixed, ranked set of candidate design violations, and those verdicts are cached by content. The official Clean Code category score comes from the scoring model, which receives the design-metric result as evidence (clauses 24 and 28). Assessing the same revision twice must yield an identical design-metric result. Re-assessing a later revision must reuse verdicts for unchanged code.
 
 In scope: PHP chunk metrics, Qdrant payload indexes, the metrics stage, candidate selection, compact candidate context, model-as-judge verdicts and their cache, Clean Code scoring, and report provenance. The metric format is language-neutral; PHP is the first producer and Python (profile `python-1`, syntax tier) the second. Per-language vocabulary, metric profiles and skipped rules follow @.archcore/code-quality/language-fact-producers.spec.md.
 

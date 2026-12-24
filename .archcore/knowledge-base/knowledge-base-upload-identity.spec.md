@@ -1,6 +1,6 @@
 ---
 title: "Knowledge Base upload revision identity"
-status: draft
+status: accepted
 tags:
   - "frontend"
 ---
