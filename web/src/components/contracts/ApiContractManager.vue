@@ -346,6 +346,9 @@ const setMode = (row: ContractAttachment, value: string) => act(`mode:${row.atta
 
 <style scoped>
 .ac-list { display: flex; flex-direction: column; gap: 0.625rem; margin: 0.875rem 0 0; padding: 0; list-style: none; }
+.ac-check { display: flex; align-items: center; gap: 0.5rem; margin: 0.75rem 0 0; font-size: 0.8125rem; color: var(--shell-text-2); cursor: pointer; }
+.ac-check input { flex: none; margin: 0; accent-color: rgb(var(--shell-grad-a-rgb)); }
+.ac-actions { margin-top: 1rem; }
 .ac-grow { flex: 1 1 12rem; }
 .ac-mode { flex: 0 1 13rem; min-width: 9rem; }
 .ac-source { display: flex; flex-direction: column; gap: 0.5rem; }
