@@ -32,6 +32,7 @@ const name = ref('');
 const path = ref('');
 const url = ref('');
 const refreshMinutes = ref(0);
+const localDev = ref(false);
 // New attachment form
 const attachSourceId = ref('');
 const attachRole = ref<'consumer' | 'provider'>('consumer');
@@ -110,10 +111,14 @@ const changeBranch = (source: ContractSource) => {
 const createSource = () => act('create', async () => {
   const body: Record<string, unknown> = { kind: kind.value, name: name.value.trim() };
   if (kind.value === 'repo_path') body.path = path.value.trim();
-  if (kind.value === 'url') { body.url = url.value.trim(); if (refreshMinutes.value) body.refresh_minutes = refreshMinutes.value; }
+  if (kind.value === 'url') {
+    body.url = url.value.trim();
+    if (localDev.value) body.local = true;
+    if (refreshMinutes.value) body.refresh_minutes = refreshMinutes.value;
+  }
   const created = await request(`${base.value}/sources`, send('POST', body));
   const label = name.value.trim();
-  name.value = ''; path.value = ''; url.value = '';
+  name.value = ''; path.value = ''; url.value = ''; localDev.value = false;
   if (kind.value === 'upload') return `${label} created. Upload its document to make the first version.`;
   if (kind.value === 'generated') return `${label} created. Its first version arrives with the next commit the project uploads it for.`;
   // Read the first version straight away, so the contract is usable without a second step.
@@ -210,7 +215,7 @@ const setMode = (row: ContractAttachment, value: string) => act(`mode:${row.atta
           </div>
           <label v-if="kind === 'repo_path'" class="kb-field">Path in the project<input v-model="path" autocomplete="off" class="kb-input" placeholder="docs/openapi.yaml" /></label>
           <div v-if="kind === 'url'" class="kb-row3">
-            <label class="kb-field">HTTPS address<input v-model="url" type="url" autocomplete="off" class="kb-input" placeholder="https://api.example.com/openapi.json" /></label>
+            <label class="kb-field">{{ localDev ? 'Address' : 'HTTPS address' }}<input v-model="url" type="url" autocomplete="off" class="kb-input" :placeholder="localDev ? 'https://api.myapp.localhost/doc.json' : 'https://api.example.com/openapi.json'" /></label>
             <label class="kb-field">Check for changes
               <select v-model.number="refreshMinutes" class="kb-input">
                 <option :value="0">Only when I ask</option>
@@ -220,11 +225,15 @@ const setMode = (row: ContractAttachment, value: string) => act(`mode:${row.atta
               </select>
             </label>
           </div>
+          <label v-if="kind === 'url'" class="kb-note">
+            <input v-model="localDev" type="checkbox" />This is a local development server (<code>*.localhost</code>)
+          </label>
           <p class="kb-note">
             <template v-if="kind === 'upload'">Upload the document after creating the contract. It must be one self-contained file of at most 10 MB.</template>
             <template v-else-if="kind === 'repo_path'">Read from every new Git or ZIP revision of this project. Working-tree syncs are skipped. The file may reference other files in the same revision.</template>
             <template v-else-if="kind === 'generated'">For projects whose OpenAPI document comes from a library (Nelmio, L5-Swagger, FastAPI…). The project's own generator uploads it for each commit, for example from the commit hook:
               <code>just install-index-hook ~/Projects/{{ project }} {{ project }} --contract-cmd "bin/console nelmio:apidoc:dump --format=yaml" --contract-source "{{ name.trim() || 'Orders API' }}"</code></template>
+            <template v-else-if="localDev">The API reaches your computer through Docker's host gateway, so a <code>*.localhost</code> name that only your browser can resolve works. HTTP and self-signed certificates are accepted. Only <code>localhost</code> and <code>*.localhost</code> names are allowed.</template>
             <template v-else>Must be a public HTTPS address without a password. Internal and private network addresses are refused.</template>
           </p>
           <div class="kb-btns">
