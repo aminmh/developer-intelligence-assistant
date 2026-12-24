@@ -103,11 +103,12 @@ Baseline (2026-12-24, `dc5a31b` on `release.1.9.0`):
 
 ### Phase 3: Repair package as SQL
 
-9. [ ] T9 Repair rules and the helper's `preview` operation
+9. [x] T9 Repair rules and the helper's `preview` operation
 
    - files: @api/Python-Service/app/data_checks/repair.py @api/Python-Service/app/data_checks/sql.py @api/telemetry-dev/runtime_data_checks.py @api/Python-Service/app/tests/test_data_repair.py
    - covers: repair#37-41
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_data_repair.py -k "rules or preview"` passes
+   - proof: `pytest tests/test_data_repair.py -k "rules or preview"` @ 50f2330
 
 10. [ ] T10 SQL package, with a download tied to the preview
 
