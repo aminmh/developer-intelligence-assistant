@@ -169,7 +169,7 @@ test('members read checks, and only operators change them', async () => {
   const params = { checkId };
   const writes: [string, object][] = [['POST /checks', { definition: {}, origin: 'manual' }], ['PUT /checks/:checkId', { definition: {}, version: 1 }],
     ['PUT /checks/:checkId/status', { status: 'confirmed', version: 1 }], ['DELETE /checks/:checkId', {}],
-    ['POST /checks/:checkId/runs', { receipt: 'x' }]];
+    ['POST /checks/:checkId/runs', { receipt: 'x' }], ['POST /suggestions', { receipt: 'x' }]];
   const viewer = harness('viewer');
   for (const [route, body] of writes) assert.equal((await viewer.send(route, { params, body })).statusCode, 403, route);
   assert.equal(viewer.state.calls.length, 0);
@@ -203,4 +203,14 @@ test('an unreachable or malformed API is an outage, not an empty list', async ()
   assert.equal((await send('POST /authorization', { body: run })).statusCode, 502);
   state.down = true;
   assert.equal((await send('GET /checks')).statusCode, 502);
+});
+
+test('suggestions take the signed catalog of a large database and nothing else', async () => {
+  const { send, state } = harness('operator');
+  const signed = { operation: 'describe', summary: { schema: 'x'.repeat(2 * 1024 * 1024) }, receipt: 'x' };
+  assert.equal((await send('POST /suggestions', { body: signed })).statusCode, 200);
+  assert.equal(state.calls[0].path, '/data-checks/projects/shop/suggestions');
+  assert.deepEqual(state.calls[0].body, signed);
+  assert.equal((await send('POST /suggestions', { body: { ...signed, samples: [] } })).statusCode, 400);
+  assert.equal((await send('POST /checks', { body: { definition: signed } })).statusCode, 413);
 });

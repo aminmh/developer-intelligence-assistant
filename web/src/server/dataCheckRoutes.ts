@@ -27,6 +27,8 @@ type SavedCheck = { digest: string; status: string; version: number };
 
 const TOKEN_SECONDS = 120;
 const MAX_BODY = 256 * 1024;
+// The helper reads at most 4 MiB of catalog. The signed result repeats part of it.
+const MAX_CATALOG = 12 * 1024 * 1024;
 const BASE = '/api/runtime/projects/:projectId/data-checks';
 const SLUG = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const CHECK_ID = /^dc_[0-9a-f]{32}$/;
@@ -76,9 +78,9 @@ export function registerDataCheckRoutes(app: Express, dependencies: DataCheckDep
     return { user, project };
   }
 
-  const call = (path: string, user: NonNullable<User>, method = 'GET', body?: unknown) => {
+  const call = (path: string, user: NonNullable<User>, method = 'GET', body?: unknown, limit = MAX_BODY) => {
     const text = body === undefined ? undefined : JSON.stringify(body);
-    if (text !== undefined && text.length > MAX_BODY) throw new Refusal(413, 'The request is too large.');
+    if (text !== undefined && text.length > limit) throw new Refusal(413, 'The request is too large.');
     return fetch(`${dependencies.apiUrl}${path}`, {
       method, body: text, signal: AbortSignal.timeout(10_000),
       headers: { 'X-Internal-Secret': dependencies.internalSecret, 'X-User-Id': user.sub,
@@ -162,6 +164,9 @@ export function registerDataCheckRoutes(app: Express, dependencies: DataCheckDep
 
   route('post', '/checks/:checkId/runs', 'operator', async (req, res, user, project) =>
     reply(res, await call(checkPath(req, project, '/runs'), user, 'POST', bodyOf(req, RESULT_FIELDS))));
+
+  route('post', '/suggestions', 'operator', async (req, res, user, project) =>
+    reply(res, await call(projectPath(project, '/suggestions'), user, 'POST', bodyOf(req, RESULT_FIELDS), MAX_CATALOG)));
 
   // Environments
 

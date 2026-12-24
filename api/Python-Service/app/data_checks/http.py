@@ -14,6 +14,7 @@ from data_checks.model import Check, CheckError, parse_check
 from data_checks.receipts import InvalidReceipt, verify
 from data_checks.sql import DIALECTS
 from data_checks.store import Conflict, DataCheckStore
+from data_checks.suggest import suggest
 from telemetry.http import authorize_internal
 
 router = APIRouter(prefix="/data-checks/projects/{project_id}", tags=["Data checks"],
@@ -168,6 +169,22 @@ def store_run(project_id: ProjectId, check_id: CheckId, body: dict[str, Any], us
         raise HTTPException(422, "The result holds a time, but the check names no time column.")
     return {"run": _found(store.record_run, project_id, check_id, digest=provenance.check_sha256, receipt=receipt,
                           summary=summary.model_dump(), source=provenance.model_dump(), actor=user)}
+
+
+@router.post("/suggestions")
+def list_suggestions(project_id: ProjectId, body: dict[str, Any], user: UserId, origin: Origin = "") -> dict[str, Any]:
+    """Checks to offer for the live catalog the helper just signed. Nothing is stored, and a check that the project
+    already has, dismissed ones too, is not suggested again."""
+    try:
+        verify(body, operation="describe", user=user, origin=origin)
+    except InvalidReceipt as exc:
+        raise HTTPException(403, str(exc)) from exc
+    catalog, provenance = body["summary"], body["provenance"]
+    if provenance["project_id"] != project_id:
+        raise HTTPException(403, "This result belongs to another project.")
+    known = {check["digest"] for check in _store().list(project_id)}
+    return {"suggestions": [item for item in suggest(catalog["schema"], catalog["facts"], provenance["engine"])
+                            if item["digest"] not in known]}
 
 
 @router.get("/environments")

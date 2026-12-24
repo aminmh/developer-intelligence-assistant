@@ -51,6 +51,7 @@ INSERT INTO orders VALUES
  (5, 1, 'open', NULL, '2026-01-01 00:00:00', '2026-01-01 00:00:00', '2026-01-01', true, {big}, 7, 0, 1, NULL, 'plain', {bytes}, NULL);
 CREATE TABLE order_items (id integer PRIMARY KEY, order_id bigint, quantity {count}, price decimal(30,10));
 INSERT INTO order_items VALUES (1, 1, 2, 5), (2, 1, 1, 10), (3, 5, 1, 12345678901234574.8901234567);
+ALTER TABLE order_items ADD CONSTRAINT items_order FOREIGN KEY (order_id) REFERENCES orders (id){deferrable};
 CREATE TABLE payments (id integer PRIMARY KEY, order_id bigint, amount decimal(20,2));
 INSERT INTO payments VALUES (1, 1, 2), (2, 1, 3);
 CREATE VIEW order_view AS SELECT * FROM orders;
@@ -71,6 +72,7 @@ class LiveDataCheckTests(DisposableDatabase, unittest.TestCase):
         self.container, self.source, self.command, _ = self.fixture(image, engine)
         dialect = checks.sql.dialect_for(engine)
         ddl = SCHEMA.format(
+            deferrable=" DEFERRABLE INITIALLY DEFERRED" if self.postgres else "",
             moment="timestamp" if self.postgres else "datetime", count="integer" if self.postgres else "integer unsigned",
             binary="bytea" if self.postgres else "binary(2)", bytes="'\\xff00'" if self.postgres else "x'ff00'",
             hostile=dialect.text(HOSTILE_TEXT), hostile_name=dialect.identifier(HOSTILE_NAME), big=BIG)
@@ -196,6 +198,9 @@ class LiveDataCheckTests(DisposableDatabase, unittest.TestCase):
         self.assertTrue(facts["orders"]["base_table"])
         self.assertFalse(facts["order_view"]["base_table"])
         self.assertIn(HOSTILE_NAME, facts)
+        self.assertEqual(facts["order_items"]["foreign_keys"], [{
+            "name": "items_order", "columns": ["order_id"], "target_namespace": self.namespace, "target_table": "orders",
+            "target_columns": ["id"], "validated": True}])
         for value in ("plain", BIG, PROBE):
             self.assertNotIn(value, json.dumps(summary))
 

@@ -27,6 +27,7 @@ TOKEN_SECONDS = 120
 
 _PACKAGE = Path(__file__).resolve().parent.parent / "Python-Service" / "app" / "data_checks"
 _FIELDS = {"describe": {"source", "database", "schemas"}, "check": {"source", "database", "check"}}
+_FOREIGN_KEY = ("name", "columns", "target_namespace", "target_table", "target_columns")
 _MOMENT = re.compile(r"\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}:\d{2}(\.\d{1,9})?([+-]\d{2}(:?\d{2})?)?)?")
 _TOO_SLOW = "The check took too long and was stopped. Add a filter that covers fewer rows and run it again."
 _MESSAGES = {
@@ -148,18 +149,28 @@ def table_facts(rows, enums):
             facts[row["namespace"], row["table"]] = {
                 "namespace": row["namespace"], "table": row["table"],
                 "base_table": row.get("relation_kind") in ("r", "p", "BASE TABLE"),
-                "enums": {}, "checks": [], "foreign_keys_not_validated": []}
+                "partition": bool(row.get("partition")),
+                "enums": {}, "checks": [], "foreign_keys": []}
+    parts = {}
     for row in rows:
         fact = facts.get((row.get("namespace"), row.get("table")))
         if fact is None:
             continue
         if row.get("kind") == "constraint" and row.get("constraint_type") == "c":
             fact["checks"].append(row["definition"])
-        elif row.get("kind") == "constraint" and row.get("constraint_type") == "f" and row.get("validated") is False:
-            fact["foreign_keys_not_validated"].append(
-                {key: row.get(key) for key in ("name", "columns", "target_namespace", "target_table", "target_columns")})
+        elif row.get("kind") == "constraint" and row.get("constraint_type") == "f":
+            # All of them: the normalized schema leaves out one that is deferrable or points outside the chosen schemas.
+            fact["foreign_keys"].append({**{key: row.get(key) for key in _FOREIGN_KEY}, "validated": row.get("validated") is not False})
+        elif row.get("kind") == "fk_part":
+            parts.setdefault((row["namespace"], row["table"], row["name"]), []).append(row)
         elif row.get("kind") == "metadata" and str(row["definition"]).startswith("CREATE TABLE"):
             fact["checks"] += [line.strip().rstrip(",") for line in row["definition"].splitlines() if " CHECK (" in line]
+    for (namespace, table, name), rows_of_key in parts.items():
+        rows_of_key.sort(key=lambda row: row["ordinal"])
+        facts[namespace, table]["foreign_keys"].append({
+            "name": name, "columns": [row["column"] for row in rows_of_key],
+            "target_namespace": rows_of_key[0]["target_namespace"], "target_table": rows_of_key[0]["target_table"],
+            "target_columns": [row["target_column"] for row in rows_of_key], "validated": True})
     for row in enums:
         if (row["namespace"], row["table"]) in facts:
             facts[row["namespace"], row["table"]]["enums"][row["column"]] = row["values"]

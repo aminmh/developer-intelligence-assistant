@@ -236,8 +236,8 @@ class DataCheckTests(unittest.TestCase):
         with patch.object(catalog.Client, "show_create", return_value=definition):
             envelope = self.run_check(operation="describe")["result"]
         self.assertEqual(envelope["summary"]["facts"], [{
-            "namespace": "app", "table": "orders", "base_table": True, "enums": {"status": ["a", "it's"]},
-            "checks": ["CONSTRAINT `positive` CHECK (`id` > 0)"], "foreign_keys_not_validated": []}])
+            "namespace": "app", "table": "orders", "base_table": True, "partition": False, "enums": {"status": ["a", "it's"]},
+            "checks": ["CONSTRAINT `positive` CHECK (`id` > 0)"], "foreign_keys": []}])
         self.assertEqual(envelope["summary"]["schema"]["tables"][0]["name"], "orders")
         with patch.dict(os.environ, {"RAG_CALLBACK_SECRET": SECRET.decode()}):
             checks.receipts.verify(envelope, operation="describe", user="alice", origin=ORIGIN)
@@ -247,8 +247,17 @@ class DataCheckTests(unittest.TestCase):
                 {"kind": "constraint", "namespace": "public", "table": "a", "name": "fk", "constraint_type": "f", "columns": ["b_id"],
                  "target_namespace": "public", "target_table": "b", "target_columns": ["id"], "validated": False}]
         fact = checks.table_facts(rows, [])[0]
-        self.assertEqual(fact["foreign_keys_not_validated"][0]["target_table"], "b")
-        self.assertEqual(checks.table_facts([rows[0], {**rows[1], "validated": True}], [])[0]["foreign_keys_not_validated"], [])
+        self.assertEqual((fact["foreign_keys"][0]["target_table"], fact["foreign_keys"][0]["validated"]), ("b", False))
+        self.assertEqual(checks.table_facts([rows[0], {**rows[1], "validated": True}], [])[0]["foreign_keys"][0]["validated"], True)
+
+    def test_every_foreign_key_is_reported_with_its_columns_in_order(self):
+        table = {"kind": "table", "namespace": "app", "table": "a", "relation_kind": "BASE TABLE"}
+        part = {"kind": "fk_part", "namespace": "app", "table": "a", "name": "fk", "target_namespace": "app", "target_table": "b"}
+        rows = [{**part, "column": "b_id", "target_column": "id", "ordinal": 2},
+                {**part, "column": "tenant", "target_column": "tenant_id", "ordinal": 1}, table]
+        self.assertEqual(checks.table_facts(rows, [])[0]["foreign_keys"], [{
+            "name": "fk", "columns": ["tenant", "b_id"], "target_namespace": "app", "target_table": "b",
+            "target_columns": ["tenant_id", "id"], "validated": True}])
 
     # HTTP and independence
 
