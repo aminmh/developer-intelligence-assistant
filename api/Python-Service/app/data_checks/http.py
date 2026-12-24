@@ -5,7 +5,10 @@ secret only. No endpoint accepts SQL, and the body that stores a run has no fiel
 """
 from __future__ import annotations
 
+import base64
 import hashlib
+import io
+import zipfile
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query
@@ -250,7 +253,15 @@ def download_package(project_id: ProjectId, check_id: CheckId, body: PackageRequ
                    rows_to_change=summary.rows_to_change, cause=body.cause, cause_revision=body.cause_revision,
                    environment=provenance.environment, engine=provenance.engine, database=provenance.database,
                    previewed_at=provenance.ran_at)
-    return {"repair": saved, "files": files}
+    return {"repair": saved, "files": files, "archive": {"name": f"{repair_table}.zip", "base64": _zip(files)}}
+
+
+def _zip(files: list[dict[str, str]]) -> str:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for item in files:
+            archive.writestr(item["name"], item["content"])
+    return base64.b64encode(buffer.getvalue()).decode()
 
 
 def _repair(project_id: str, check_id: str, body: NewRepair) -> tuple[Check, Repair]:

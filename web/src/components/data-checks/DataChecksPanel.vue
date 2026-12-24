@@ -10,6 +10,7 @@ import ConfirmModal from '../ConfirmModal.vue';
 import CheckCard from './CheckCard.vue';
 import CheckForm from './CheckForm.vue';
 import DraftRequest from './DraftRequest.vue';
+import RepairDialog from './RepairDialog.vue';
 
 const props = defineProps<{ projectId: string; schema: NormalizedSchema | null; selectedTable: ErdTable | null }>();
 
@@ -38,6 +39,7 @@ const drafting = ref(false);
 const draft = ref<Suggestion | null>(null);
 const draftNote = ref('');
 const removing = ref<SavedCheck | null>(null);
+const repairing = ref('');
 const fileEngine = ref('mysql');
 
 // Every answer belongs to the project it was asked for.
@@ -92,7 +94,7 @@ watch(() => props.projectId, projectId => {
   forgetDatabase();
   if (projectId) void run('Loading data checks…', refresh);
 }, { immediate: true });
-function forgetDatabase() { live.value = null; suggestions.value = []; outcomes.value = {}; chosen.value = ''; wantedSchemas.value = []; }
+function forgetDatabase() { live.value = null; repairing.value = ''; suggestions.value = []; outcomes.value = {}; chosen.value = ''; wantedSchemas.value = []; }
 
 // The table chosen in the explorer is chosen here too.
 watch(() => props.selectedTable, selected => {
@@ -222,6 +224,11 @@ const edit = (definition: Definition, check: SavedCheck | null, suggestion: Sugg
   const own = tableOf(definition);
   if (own) editing.value = { check, suggestion, table: own, initial: definition };
 };
+// A repair starts from bad rows in the database that is loaded, not from a count of another one.
+const badRowsHere = (check: SavedCheck) => {
+  const run = outcomes.value[check.check_id]?.run ?? check.latest_run, database = live.value;
+  return !!run && !!database && run.bad_rows > 0 && !run.older_version && run.database === database.name && run.environment === database.source.environment;
+};
 const startCheck = (check: SavedCheck) => {
   const database = live.value;
   if (!database) return;
@@ -333,8 +340,10 @@ const remove = () => {
         <p v-else-if="differences === null" class="sc-hint sc-m0">The schema on this page has no table in common with this database.</p>
 
         <ul v-if="active.length" class="dc-list" aria-label="Saved checks">
-          <CheckCard v-for="check in active" :key="check.check_id" :check="check" :outcome="outcomes[check.check_id]" :can-operate="canOperate" :can-run="!!live" :can-edit="canEdit(check.definition)" can-download :busy="!!busy" :running="running === check.check_id"
-            @confirm="decide(check, 'confirmed')" @dismiss="decide(check, 'dismissed')" @edit="edit(check.definition, check, null)" @run="startCheck(check)" @download="download(check)" @remove="removing = check" />
+          <CheckCard v-for="check in active" :key="check.check_id" :check="check" :outcome="outcomes[check.check_id]" :can-operate="canOperate" :can-run="!!live" :can-edit="canEdit(check.definition)" can-download :busy="!!busy" :running="running === check.check_id" :can-repair="check.status === 'confirmed' && badRowsHere(check)" :repairing="repairing === check.check_id"
+            @repair="repairing = repairing === check.check_id ? '' : check.check_id" @confirm="decide(check, 'confirmed')" @dismiss="decide(check, 'dismissed')" @edit="edit(check.definition, check, null)" @run="startCheck(check)" @download="download(check)" @remove="removing = check">
+            <RepairDialog v-if="live && repairing === check.check_id && check.status === 'confirmed'" :key="check.check_id + check.version" :project-id="projectId" :check="check" :table="tableOf(check.definition) ?? null" :database="live" :checking="!!busy" @close="repairing = ''" @recheck="startCheck(check)" />
+          </CheckCard>
         </ul>
         <template v-if="shownSuggestions.length">
           <h3 class="dc-sub">Suggestions</h3>

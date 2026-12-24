@@ -49,6 +49,15 @@ export type RunOutcome = {
   /** Null when nothing was counted, or when the counts could not be stored. */
   run: CheckRun | null;
 };
+export type RepairRule = 'set_null' | 'set_value' | 'set_column' | 'map_values' | 'recalculate';
+export type Repair = { rule: RepairRule; column: string; value?: Constant; source?: string; mapping?: Array<{ from: Constant; to: Constant }> };
+export type RepairPreview = {
+  status: 'ok' | 'timed_out' | 'schema_mismatch'; detail: string; result: SignedResult | null;
+  samples: Array<{ key: Record<string, string>; old: string | null; new: string | null }>;
+  update: { triggers: string[]; triggers_known: boolean; on_update: string[] };
+};
+export type PackageRecord = { repair_id: string; rule: RepairRule; column_name: string; repair_table: string; row_limit: number; downloaded_by: string; downloaded_at: string };
+export type RepairPackage = { repair: PackageRecord; files: Array<{ name: string; content: string }>; archive: { name: string; base64: string } };
 type Request = (url: string, init?: RequestInit) => Promise<Response>;
 
 const SIGNED_FIELDS = ['operation', 'summary', 'provenance', 'sub', 'origin', 'expires_at', 'receipt'] as const;
@@ -66,7 +75,7 @@ export async function dataCheckRequest<T = any>(request: Request, projectId: str
   return response.status === 204 ? undefined as T : jsonResponse(response);
 }
 
-async function askHelper(request: Request, helper: Request, projectId: string, operation: 'describe' | 'check', scope: object, extra: object, body: object): Promise<any> {
+async function askHelper(request: Request, helper: Request, projectId: string, operation: 'describe' | 'check' | 'preview', scope: object, extra: object, body: object): Promise<any> {
   const { token } = await dataCheckRequest<{ token: string }>(request, projectId, '/authorization', 'POST', { operation, ...scope, ...extra });
   let response: Response;
   try {
@@ -104,6 +113,18 @@ export async function runCheck(request: Request, projectId: string, check: Saved
     return { ...found, detail: `The counts were not saved: ${cause.message}`, run: null };
   }
 }
+
+/** What a repair would change, calculated on this computer. The rows stay with the caller, and only the signed part goes on. */
+export async function previewRepair(request: Request, projectId: string, check: SavedCheck, repair: Repair, source: RuntimeSchemaSource, database: string, helper: Request = fetch): Promise<RepairPreview> {
+  const answer = await askHelper(request, helper, projectId, 'preview', { source, database },
+    { check_id: check.check_id, version: check.version, repair }, { check: check.definition, repair });
+  return { status: answer.status, detail: answer.detail || '', samples: answer.samples ?? [], result: answer.result ? signedPart(answer.result) : null,
+    update: answer.update ?? { triggers: [], triggers_known: false, on_update: [] } };
+}
+
+export const requestPackage = (request: Request, projectId: string, check: SavedCheck, repair: Repair, preview: SignedResult, rowLimit: number,
+  cause: 'fixed' | 'not_fixed' | 'unknown', revision: string) => dataCheckRequest<RepairPackage>(request, projectId, `/checks/${check.check_id}/package`, 'POST',
+  { repair, version: check.version, preview: signedPart(preview), row_limit: rowLimit, cause, ...(cause === 'fixed' ? { cause_revision: revision } : {}) });
 
 /** Asks the external model for a check. It gets the structure of the tables and never a row. */
 export const draftCheck = (request: Request, projectId: string, description: string, table: CheckTable, tables: CheckTable[], engine: string) =>
@@ -188,6 +209,8 @@ export function constantType(columnType: string): 'integer' | 'decimal' | 'boole
   return /^(timestamp|datetime)/.test(type) ? 'datetime' : 'text';
 }
 export const isMoment = (type: string) => ['date', 'datetime'].includes(constantType(type));
+/** A point in time, which reads differently in each time zone. */
+export const hasTimeZone = (type: string) => /^timestamp\b.*with time zone$/i.test(type) || /^timestamp(\(\d\))?$/i.test(type);
 export const isNumber = (type: string) => ['integer', 'decimal'].includes(constantType(type));
 
 /** A likely "last changed" column. It lets a result say when the bad rows were written. */
@@ -378,6 +401,41 @@ function withPlainNames(definition: Definition): Definition {
 // An integer and a decimal constant with the same digits give the same SQL, so they count as the same check.
 const canonical = (value: unknown): string => JSON.stringify(value, (key, item) => key === 'type' && item === 'integer' ? 'decimal' : item && typeof item === 'object' && !Array.isArray(item)
   ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : 1)) : item);
+
+// ---- Repair --------------------------------------------------------------------------------------------------------
+
+export const MAX_REPAIR_ROWS = 100_000;
+export const REPAIR_LABELS: Record<RepairRule, string> = {
+  set_null: 'Make it empty', set_value: 'Set one value', set_column: 'Copy another column', map_values: 'Replace wrong values', recalculate: 'Calculate it again',
+};
+/** `to` is the position of an allowed value. */
+export type RepairForm = { rule: RepairRule | ''; column: string; value: string; source: string; mapping: Array<{ from: string; to: string }> };
+export const emptyRepair = ({ columns }: Definition): RepairForm => ({ rule: '', column: columns.length === 1 ? columns[0] : '', value: '', source: '', mapping: [{ from: '', to: '' }] });
+
+/** The rule as the API reads it. Throws FormError while something is missing. */
+export function buildRepair(form: RepairForm, { parameters }: Definition, table: CheckTable | null): Repair {
+  if (!form.rule) throw new FormError('Choose what should happen with the bad rows.');
+  const repair: Repair = { rule: form.rule, column: need(form.column, 'Choose the column to change.') };
+  const type = table?.columns.find(item => item.name === form.column)?.type ?? '';
+  if (form.rule === 'set_value') return { ...repair, value: constant(need(form.value, 'Enter the new value.'), type) };
+  if (form.rule === 'set_column') return { ...repair, source: need(form.source, 'Choose the column to copy.') };
+  if (form.rule === 'map_values') {
+    return { ...repair, mapping: form.mapping.map(pair => ({ from: constant(need(pair.from, 'Enter each wrong value.'), parameters.values[0].type === 'text' ? 'text' : type),
+      to: parameters.values[Number(need(pair.to, 'Choose the right value for each wrong one.'))] })) };
+  }
+  return repair;
+}
+
+export function explainRepair(repair: Repair, { parameters }: Definition): string {
+  const what: Record<RepairRule, () => string> = {
+    set_null: () => `Make ${repair.column} empty`,
+    set_value: () => `Set ${repair.column} to ${quoted(repair.value!)}`,
+    set_column: () => `Set ${repair.column} to the value of ${repair.source} in the same row`,
+    map_values: () => `In ${repair.column}, change ${listed(repair.mapping!.map(pair => `${quoted(pair.from)} to ${quoted(pair.to)}`), 'and')}`,
+    recalculate: () => `Set ${repair.column} to ${explain(parameters.expression, parameters.children)}`,
+  };
+  return `${what[repair.rule]()}, in the bad rows that this makes right.`;
+}
 
 // ---- Plain words ---------------------------------------------------------------------------------------------------
 

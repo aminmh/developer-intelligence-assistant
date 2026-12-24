@@ -1,14 +1,14 @@
 <script setup lang="ts">
-import { Check, FileDown, LoaderCircle, Pencil, Play, Trash2, X } from 'lucide-vue-next';
+import { Check, FileDown, LoaderCircle, Pencil, Play, Trash2, Wrench, X } from 'lucide-vue-next';
 import CheckResult from './CheckResult.vue';
 import { explainCheck, KIND_LABELS, ORIGIN_LABELS, type RunOutcome, type SavedCheck, type Suggestion } from '../../utils/dataChecks';
 
 // A saved check, or a suggestion that is not saved yet.
 defineProps<{
   check?: SavedCheck; suggestion?: Suggestion; outcome?: RunOutcome | null; canOperate: boolean; canRun: boolean; canEdit: boolean;
-  canDownload: boolean; busy: boolean; running?: boolean;
+  canDownload: boolean; busy: boolean; running?: boolean; canRepair?: boolean; repairing?: boolean;
 }>();
-const emit = defineEmits<{ confirm: []; dismiss: []; edit: []; run: []; download: []; remove: [] }>();
+const emit = defineEmits<{ confirm: []; dismiss: []; edit: []; run: []; download: []; remove: []; repair: [] }>();
 </script>
 
 <template>
@@ -30,12 +30,14 @@ const emit = defineEmits<{ confirm: []; dismiss: []; edit: []; run: []; download
       <template v-if="canOperate">
         <button v-if="check?.status === 'confirmed'" type="button" class="sc-btn sc-btn-sm" data-variant="primary" :disabled="busy || !canRun" :title="canRun ? undefined : 'Load a database first'" @click="emit('run')"><LoaderCircle v-if="running" class="sc-spin" aria-hidden="true" /><Play v-else aria-hidden="true" />{{ running ? 'Checking…' : 'Run check' }}</button>
         <button v-else type="button" class="sc-btn sc-btn-sm" data-variant="primary" :disabled="busy" @click="emit('confirm')"><Check aria-hidden="true" />{{ check?.status === 'dismissed' ? 'Use it after all' : 'This is right' }}</button>
+        <button v-if="canRepair" type="button" class="sc-btn sc-btn-sm" :disabled="busy" :aria-expanded="repairing" @click="emit('repair')"><Wrench aria-hidden="true" />Repair</button>
         <button v-if="canEdit" type="button" class="sc-btn sc-btn-sm" :disabled="busy" @click="emit('edit')"><Pencil aria-hidden="true" />Change</button>
         <button v-if="check?.status !== 'dismissed' && check?.origin !== 'manual'" type="button" class="sc-btn sc-btn-sm" :disabled="busy" @click="emit('dismiss')"><X aria-hidden="true" />Dismiss</button>
       </template>
       <button v-if="check?.status === 'confirmed' && canDownload" type="button" class="sc-btn sc-btn-sm" :disabled="busy" @click="emit('download')"><FileDown aria-hidden="true" />Download query</button>
       <button v-if="check && canOperate" type="button" class="sc-btn sc-btn-sm sc-btn-icon sc-push" data-variant="danger" :disabled="busy" :aria-label="`Delete this check of ${check.table}`" title="Delete check" @click="emit('remove')"><Trash2 aria-hidden="true" /></button>
     </div>
+    <slot />
   </li>
 </template>
 

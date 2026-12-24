@@ -177,6 +177,7 @@ Expressions in `parameters` and `filter` allow only: columns of the target or of
 - The verification counts the changed rows that an undo cannot restore, for example because a trigger altered the new value.
 - A repair of a `float` column in MySQL and MariaDB is refused, except to null, because the column does not keep the digits that the update compares.
 - MySQL and MariaDB show triggers only to an account with the `TRIGGER` privilege. Without it, the preview says that the triggers are not known.
+- The repair screen never fills in a value from a sample row. A value in a repair rule reaches the API, so the developer has to type it.
 - A repair package can contain values the developer typed, such as a mapping. It never contains row values read from a database.
 - The helper accepts a check, never SQL. Both `psql` and the `mysql` and `mariadb` clients read statements from standard input, where `\!` and `system` start a shell and `COMMIT` ends the read-only transaction, so filtering SQL text is not a safe substitute.
 - A plugin reads project files as data. It never imports, builds or runs project code, and never connects to a database.

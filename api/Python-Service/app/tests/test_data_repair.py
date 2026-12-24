@@ -1,6 +1,9 @@
 """A repair rule fits its check, its values are never guessed, and its preview changes nothing it would not make right."""
+import base64
+import io
 import re
 import time
+import zipfile
 
 import pytest
 from fastapi import FastAPI
@@ -247,6 +250,9 @@ def test_package_is_given_for_a_signed_preview_and_recorded(confirmed):
     assert [item["name"] for item in answer["files"]] == ["00_README.md", "01_detect.sql", "02_create.sql", "03_fill.sql", "04_update.sql",
                                                          "05_verify.sql", "06_undo.sql", "99_drop.sql"]
     guide, table = answer["files"][0]["content"], answer["repair"]["repair_table"]
+    with zipfile.ZipFile(io.BytesIO(base64.b64decode(answer["archive"]["base64"]))) as archive:
+        assert {name: archive.read(name).decode() for name in archive.namelist()} == {item["name"]: item["content"] for item in answer["files"]}
+    assert answer["archive"]["name"] == f"{table}.zip"
     assert "found 3 bad rows, and this repair would change 2" in guide
     assert "`v1.9.1`" in guide and table in guide and "not fixed" not in guide and "skips application code" in guide
     assert all(table in item["content"] for item in answer["files"][2:])

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import './samples.css';
 import { computed } from 'vue';
 import { AlertTriangle, CircleCheck } from 'lucide-vue-next';
 import { mayMissTheProblem, mayStillHappen, type CheckRun, type RunOutcome, type SavedCheck } from '../../utils/dataChecks';
@@ -58,9 +59,4 @@ const when = (value: string) => new Date(value).toLocaleString();
 .dc-count[data-tone="bad"] svg { color: #fb7185; }
 .dc-count[data-tone="warn"] svg { color: #fcd34d; }
 .dc-count[data-tone="ok"] svg { color: #34d399; }
-.dc-samples { max-height: 20rem; overflow: auto; border: 1px solid var(--shell-line); border-radius: .625rem; }
-.dc-samples table { width: 100%; border-collapse: collapse; font-family: var(--font-mono); font-size: .75rem; }
-.dc-samples :is(th, td) { padding: .375rem .625rem; border-bottom: 1px solid var(--shell-line); text-align: left; white-space: pre; max-width: 24rem; overflow: hidden; text-overflow: ellipsis; }
-.dc-samples th { position: sticky; top: 0; background: var(--sc-solid); color: var(--shell-text-3); font-weight: 600; }
-.dc-samples i { color: var(--shell-text-3); }
 </style>

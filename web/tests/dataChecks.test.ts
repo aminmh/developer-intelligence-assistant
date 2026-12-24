@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { belongsTo, buildDefinition, compareTables, constantType, describeDatabase, draftCheck, emptyForm, emptyTerm, explainCheck, formFrom, FormError, HelperUnavailable,
-  likelyTimeColumn, liveTables, mayMissTheProblem, mayStillHappen, newCheck, runCheck, savedTables, tableKey, type CheckForm, type CheckKind, type CheckTable, type SavedCheck } from '../src/utils/dataChecks';
+import { belongsTo, buildDefinition, buildRepair, compareTables, constantType, describeDatabase, draftCheck, emptyForm, emptyRepair, emptyTerm, explainCheck, explainRepair, formFrom, FormError, hasTimeZone, HelperUnavailable,
+  likelyTimeColumn, liveTables, mayMissTheProblem, mayStillHappen, newCheck, previewRepair, requestPackage, runCheck, savedTables, tableKey, type CheckForm, type CheckKind, type CheckTable, type SavedCheck } from '../src/utils/dataChecks';
 
 const table = (name: string, columns: Record<string, string>, namespace: string | null = 'app'): CheckTable => ({ namespace, name, primaryKey: ['id'], enums: {}, foreignKeys: [],
   columns: Object.entries({ id: 'bigint', ...columns }).map(([column, type]) => ({ name: column, type })) });
@@ -207,4 +207,49 @@ test('no bad rows raise a doubt only for a check that AI drafted', () => {
   assert.equal(mayMissTheProblem({ origin: 'drafted_by_ai' }, { bad_rows: 1 }), false);
   assert.equal(mayMissTheProblem({ origin: 'drafted_by_ai' }, null), false);
   for (const origin of ['manual', 'database', 'data_library']) assert.equal(mayMissTheProblem({ origin }, { bad_rows: 0 }), false);
+});
+
+test('every repair can be written and read in plain words', () => {
+  const of = (index: number) => build(FORMS[index][0], FORMS[index][1]);
+  const cases: Array<[number, object, object, string]> = [
+    [0, { rule: 'set_null' }, { rule: 'set_null', column: 'customer_id' }, 'Make customer_id empty'],
+    [0, { rule: 'set_value', value: '7' }, { rule: 'set_value', column: 'customer_id', value: { type: 'integer', value: '7' } }, 'Set customer_id to 7'],
+    [1, { rule: 'map_values', mapping: [{ from: 'Paid', to: '0' }, { from: ' x', to: '1' }] }, { rule: 'map_values', column: 'status',
+      mapping: [{ from: { type: 'text', value: 'Paid' }, to: { type: 'text', value: 'paid' } }, { from: { type: 'text', value: ' x' }, to: { type: 'text', value: 'open' } }] },
+      'In status, change “Paid” to “paid” and “ x” to “open”'],
+    [3, { rule: 'set_column', column: 'ends_at', source: 'starts_at' }, { rule: 'set_column', column: 'ends_at', source: 'starts_at' }, 'Set ends_at to the value of starts_at in the same row'],
+    [5, { rule: 'recalculate' }, { rule: 'recalculate', column: 'total' }, 'Set total to the sum of quantity × unit_price in its order_items rows (order_id = id) (0 when empty) minus discount (0 when empty)'],
+  ];
+  for (const [index, change, repair, words] of cases) {
+    const definition = of(index);
+    const built = buildRepair({ ...emptyRepair(definition), ...change } as any, definition, orders);
+    assert.deepEqual(built, repair);
+    assert.equal(explainRepair(built, definition), `${words}, in the bad rows that this makes right.`);
+  }
+  const missing: Array<[number, object, RegExp]> = [[0, {}, /what should happen/], [3, { rule: 'set_null' }, /column to change/], [0, { rule: 'set_value' }, /new value/], [0, { rule: 'set_value', value: 'x' }, /plain number/],
+    [3, { rule: 'set_column', column: 'ends_at' }, /column to copy/], [1, { rule: 'map_values' }, /each wrong value/], [1, { rule: 'map_values', mapping: [{ from: 'a', to: '' }] }, /right value/]];
+  for (const [index, change, message] of missing) {
+    const definition = of(index);
+    assert.throws(() => buildRepair({ ...emptyRepair(definition), ...change } as any, definition, orders), error => error instanceof FormError && message.test(error.message));
+  }
+  assert.deepEqual(['timestamp with time zone', 'timestamp(3) with time zone', 'timestamp', 'timestamp without time zone', 'datetime', 'date'].map(hasTimeZone), [true, true, true, false, false, false]);
+});
+
+test('a preview is bound to its rule, and no old or new value goes back to the API', async () => {
+  const repair = { rule: 'set_null' as const, column: 'status' };
+  const net = network({ status: 'ok', samples: [{ key: { id: '1' }, old: SECRET_VALUE, new: null }], update: { triggers: ['t'], triggers_known: true, on_update: [] },
+    result: { ...ok.result, operation: 'preview', summary: { rows_to_change: 1 } } });
+  const preview = await previewRepair(net.request, 'shop', saved, repair, source, 'app', net.local);
+  assert.deepEqual(net.api[0].body, { operation: 'preview', source, database: 'app', check_id: saved.check_id, version: 2, repair });
+  assert.deepEqual(net.helper[0], { url: 'http://127.0.0.1:47831/runtime-data-checks/preview', body: { source, database: 'app', check: saved.definition, repair }, token: 'Bearer one-use' });
+  assert.equal(preview.samples[0].old, SECRET_VALUE);
+  await requestPackage(net.request, 'shop', saved, repair, { ...preview.result!, samples: [SECRET_VALUE] } as any, 5, 'fixed', 'v1');
+  await requestPackage(net.request, 'shop', saved, repair, preview.result!, 5, 'unknown', 'v1');
+  assert.deepEqual(Object.keys(net.api[1].body).sort(), ['cause', 'cause_revision', 'preview', 'repair', 'row_limit', 'version']);
+  assert.equal('cause_revision' in net.api[2].body, false);
+  assert.equal(JSON.stringify(net.api).includes(SECRET_VALUE), false);
+
+  const refused = network({ status: 'timed_out', detail: 'slow' });
+  assert.deepEqual(await previewRepair(refused.request, 'shop', saved, repair, source, 'app', refused.local),
+    { status: 'timed_out', detail: 'slow', samples: [], result: null, update: { triggers: [], triggers_known: false, on_update: [] } });
 });

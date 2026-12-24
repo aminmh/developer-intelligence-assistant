@@ -227,6 +227,8 @@ Further libraries (TypeORM, Drizzle, Sequelize, GORM, Hibernate, Entity Framewor
 - 2026-12-24: T9 has no screen yet; T12 builds it. The API gives the rules of a check as `repair_rules` in `GET /checks/{id}`, and the web server issues a `preview` token. T10 can build the fill statement on `_Change` in @api/Python-Service/app/data_checks/sql.py, which decides what the preview counts, so the package changes the same rows. On PostgreSQL, a value too large for the column makes the database refuse the whole preview instead of leaving that row.
 - 2026-12-24: T10 was built together with the live tests of T11, because the SQL is worth nothing untested. `package_on_many_rows` and `package_of_every_rule` in @api/telemetry-dev/test_runtime_data_checks_live.py cover the notes of T11. The API returns the files as JSON; T12 decides how the browser saves them.
 - 2026-12-24: a review of T9 and T10 found ten ways in which a repair could harm data or mislead, all fixed with live tests. T12 has to show the refusals, `triggers`, `on_update` and `time_zone` of a preview, and that a date the developer types is read in that time zone.
+- 2026-12-24: T12 was tried in a browser on a trial page with throwaway MySQL and PostgreSQL databases: check, preview, download, files applied, check again, undo. The try on two real local projects in different languages is still open. The API also returns the files as one zip. The form does not fill in wrong values from sample rows, because that would send row values to the API that no developer typed.
+- 2026-12-24: the second half of repair#33 is still open: DIA does not record when a revision was deployed, only when a container last reported, so a bad row cannot be compared with the time of the fix.
 
 ## Declared Delta
 
