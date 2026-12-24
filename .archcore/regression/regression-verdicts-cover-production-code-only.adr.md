@@ -1,6 +1,6 @@
 ---
 title: "Regression Verdicts Cover Production Code Only; Code Roles Come from Framework Capabilities"
-status: draft
+status: accepted
 tags:
   - "api"
   - "code-quality"
@@ -18,7 +18,7 @@ Test, migration and generated code changes are real changes, but "does productio
 - Every changed symbol carries a `role`: `production`, `test`, `migration` or `generated`.
 - Roles come from a new framework capability `CODE_ROLES` that yields path-pattern records (`CodeRoleRecord(pattern, role, source)`). Symfony and Laravel providers read their own conventions (for example the `autoload-dev` entries in `composer.json`, `phpunit.xml(.dist)` test suites, Doctrine and Laravel migration paths).
 - A path no record matches is `production`. Classifying something as safe by mistake would hide risk, so the default stays conservative.
-- Only `production` symbols get verdicts, verdict counts, `uncovered` entries, equivalence review and release-gate findings. Other roles are kept in the stored report with their change kind, counted per role, and shown in a collapsed "Tests & migrations" group.
+- Only `production` symbols get verdicts, verdict counts, `uncovered` entries, equivalence review and release-gate findings. Other roles are kept in the stored report with their change kind, counted per role, and shown apart from production code, behind one button per role.
 - The stored report stays complete; consumers (web summary, agent tool, release gate) filter by role.
 
 Decided by the user on 2026-12-04 ("Separate group"), in the regression report clean-up plan.
