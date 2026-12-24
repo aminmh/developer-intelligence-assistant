@@ -65,10 +65,13 @@ def clean_source_input(kind: Any, name: Any, body: dict[str, Any]) -> tuple[str,
     if kind == "repo_path":
         config["path"] = clean_repo_path(body.get("path"))
     elif kind == "url":
+        local = body.get("local") is True
         try:
-            config["url"] = validate_url(body.get("url"))[0]
+            config["url"] = validate_url(body.get("url"), local=local)[0]
         except FetchRefused as exc:
             raise ContractInputError(str(exc)) from exc
+        if local:
+            config["local"] = True
         minutes = body.get("refresh_minutes")
         if minutes is not None:
             if type(minutes) is not int or not MIN_REFRESH_MINUTES <= minutes <= MAX_REFRESH_MINUTES:
@@ -101,7 +104,7 @@ def _archive_reader(archive: bytes) -> Callable[[str], bytes | None]:
 
 class ContractService:
     def __init__(self, store: ContractStore | None = None, *, registry: Any = None, storage: Any = None,
-                 fetcher: Callable[[str], bytes] = fetch_contract) -> None:
+                 fetcher: Callable[..., bytes] = fetch_contract) -> None:
         self._store = store
         self._registry = registry
         self._storage = storage
@@ -217,7 +220,10 @@ class ContractService:
         source = self.store.get_source(source_id)
         if source["kind"] == "url":
             try:
-                data = self._fetcher(source["config"]["url"])
+                if source["config"].get("local"):
+                    data = self._fetcher(source["config"]["url"], local=True)
+                else:
+                    data = self._fetcher(source["config"]["url"])
             except (FetchRefused, FetchFailed) as exc:
                 attempt = self.store.record_failure(source_id, "failed", [str(exc)])
                 return {"outcome": "failed", "retriable": isinstance(exc, FetchFailed), "version": attempt}

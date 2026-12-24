@@ -32,7 +32,7 @@ export interface ContractVersion {
 export interface SourceSummary { source_id: string; project_id: string; kind: SourceKind; name: string; status: SourceStatus }
 
 export interface ContractSource extends SourceSummary {
-  config: { path?: string; url?: string; refresh_minutes?: number };
+  config: { path?: string; url?: string; refresh_minutes?: number; local?: boolean };
   last_errors: string[];
   last_checked_at: string | null;
   current_version: ContractVersion | null;
@@ -65,7 +65,7 @@ export const sourceDetail = (source: ContractSource): string => {
   const minutes = source.config.refresh_minutes;
   const every = !minutes ? 'checked on request' : minutes % 1440 === 0 ? `checked every ${minutes / 1440} day(s)`
     : minutes % 60 === 0 ? `checked every ${minutes / 60} hour(s)` : `checked every ${minutes} minutes`;
-  return `${source.config.url || ''} · ${every}`;
+  return `${source.config.url || ''} · ${source.config.local ? 'local development · ' : ''}${every}`;
 };
 
 export const statusTone = (status: SourceStatus): 'ok' | 'warn' | 'bad' =>

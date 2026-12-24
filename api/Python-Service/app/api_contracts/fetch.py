@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import http.client
 import ipaddress
+import os
 import socket
 import ssl
 import time
@@ -32,6 +33,16 @@ _REDIRECTS = {301, 302, 303, 307, 308}
 
 Resolver = Callable[[str, int], list[str]]
 
+# Local development mode: a contract served by the developer's own machine (``api.shop.localhost`` behind
+# Traefik or Caddy). Such a name resolves only in the developer's browser, so the API reaches the Docker host
+# instead. Only ``*.localhost`` names qualify and only the host's address is ever connected to.
+LOCAL_DEV_HOST = "host.docker.internal"
+_LOCAL_SUFFIX = ".localhost"
+
+
+def local_urls_enabled() -> bool:
+    return os.environ.get("CONTRACT_LOCAL_DEV_URLS", "1").strip().lower() not in ("0", "false", "no", "off")
+
 
 class FetchRefused(ValueError):
     """The URL is not allowed; retrying the same URL cannot succeed."""
@@ -41,8 +52,15 @@ class FetchFailed(RuntimeError):
     """The download did not complete; a later retry may succeed."""
 
 
-def validate_url(url: object) -> tuple[str, str, int]:
-    """Return ``(normalised url, host, port)`` or raise ``FetchRefused``."""
+def is_local_host(host: str) -> bool:
+    return host == "localhost" or host.endswith(_LOCAL_SUFFIX)
+
+
+def validate_url(url: object, *, local: bool = False) -> tuple[str, str, int]:
+    """Return ``(normalised url, host, port)`` or raise ``FetchRefused``.
+
+    ``local`` is the development mode: the host must be ``localhost`` or ``*.localhost`` and HTTP is allowed.
+    """
     if not isinstance(url, str) or not url.strip() or len(url) > MAX_URL_LENGTH:
         raise FetchRefused("A contract URL is required (at most 2000 characters).")
     url = url.strip()
@@ -51,13 +69,21 @@ def validate_url(url: object) -> tuple[str, str, int]:
         port = parts.port or 443
     except ValueError as exc:
         raise FetchRefused("The contract URL is not valid.") from exc
-    if parts.scheme.lower() != "https":
+    if local and not local_urls_enabled():
+        raise FetchRefused("Local development addresses are turned off on this server.")
+    if local and parts.scheme.lower() not in ("http", "https"):
+        raise FetchRefused("The contract URL must use HTTP or HTTPS.")
+    if local:
+        port = parts.port or (80 if parts.scheme.lower() == "http" else 443)
+    if not local and parts.scheme.lower() != "https":
         raise FetchRefused("The contract URL must use HTTPS.")
     if parts.username is not None or parts.password is not None:
         raise FetchRefused("The contract URL must not contain credentials.")
     host = (parts.hostname or "").rstrip(".").lower()
     if not host:
         raise FetchRefused("The contract URL has no host.")
+    if local and not is_local_host(host):
+        raise FetchRefused("A local development contract must be on localhost or a *.localhost name.")
     return url, host, port
 
 
@@ -95,8 +121,13 @@ def public_addresses(host: str, port: int, resolver: Resolver | None = None) -> 
 class _PinnedConnection(http.client.HTTPSConnection):
     """HTTPS to one already-checked address, verifying the certificate for the original host."""
 
-    def __init__(self, host: str, port: int, address: str, timeout: float) -> None:
-        super().__init__(host, port, timeout=timeout, context=ssl.create_default_context())
+    def __init__(self, host: str, port: int, address: str, timeout: float, *, verify: bool = True) -> None:
+        context = ssl.create_default_context()
+        if not verify:
+            # Development servers use self-signed certificates for *.localhost.
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+        super().__init__(host, port, timeout=timeout, context=context)
         self._address = address
 
     def connect(self) -> None:
@@ -104,16 +135,32 @@ class _PinnedConnection(http.client.HTTPSConnection):
         self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
 
 
-def _request(url: str, host: str, port: int, address: str, deadline: float) -> tuple[int, str | None, bytes]:
+class _PinnedPlainConnection(http.client.HTTPConnection):
+    """HTTP to one already-chosen address (local development only)."""
+
+    def __init__(self, host: str, port: int, address: str, timeout: float) -> None:
+        super().__init__(host, port, timeout=timeout)
+        self._address = address
+
+    def connect(self) -> None:
+        self.sock = socket.create_connection((self._address, self.port), self.timeout)
+
+
+def _request(url: str, host: str, port: int, address: str, deadline: float,
+             local: bool = False) -> tuple[int, str | None, bytes]:
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise FetchFailed("The contract download timed out.")
     parts = urlsplit(url)
     target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
-    connection = _PinnedConnection(host, port, address, remaining)
+    if local and parts.scheme.lower() == "http":
+        connection: http.client.HTTPConnection = _PinnedPlainConnection(host, port, address, remaining)
+    else:
+        connection = _PinnedConnection(host, port, address, remaining, verify=not local)
+    default_port = 80 if parts.scheme.lower() == "http" else 443
     try:
         connection.request("GET", target, headers={
-            "Host": host if port == 443 else f"{host}:{port}",
+            "Host": host if port == default_port else f"{host}:{port}",
             "Accept": "application/json, application/yaml, text/yaml, text/plain, */*",
             "Accept-Encoding": "identity", "User-Agent": "contract-fetcher", "Connection": "close"})
         response = connection.getresponse()
@@ -145,15 +192,34 @@ def _request(url: str, host: str, port: int, address: str, deadline: float) -> t
         connection.close()
 
 
-def fetch_contract(url: str, *, resolver: Resolver | None = None,
-                   request: Callable[[str, str, int, str, float], tuple[int, str | None, bytes]] | None = None) -> bytes:
-    """Download the document, re-checking the address after every redirect."""
+def local_address(port: int, resolver: Resolver | None = None) -> str:
+    """The Docker host's address, where a ``*.localhost`` development server is reachable from the API."""
+    try:
+        addresses = (resolver or _system_resolver)(LOCAL_DEV_HOST, port)
+    except FetchFailed as exc:
+        raise FetchFailed(f"The API could not reach {LOCAL_DEV_HOST}. Local development addresses need "
+                          "Docker's host gateway (extra_hosts: host.docker.internal:host-gateway).") from exc
+    if not addresses:
+        raise FetchFailed(f"The API could not reach {LOCAL_DEV_HOST}.")
+    return addresses[0]
+
+
+def fetch_contract(url: str, *, local: bool = False, resolver: Resolver | None = None,
+                   request: Callable[..., tuple[int, str | None, bytes]] | None = None) -> bytes:
+    """Download the document, re-checking the address after every redirect.
+
+    ``local`` fetches a ``*.localhost`` development server through the Docker host instead of a public address.
+    """
     deadline = time.monotonic() + TIMEOUT_SECONDS
     send = request or _request
     for _hop in range(MAX_REDIRECTS + 1):
-        url, host, port = validate_url(url)
-        address = public_addresses(host, port, resolver)[0]
-        status, location, body = send(url, host, port, address, deadline)
+        url, host, port = validate_url(url, local=local)
+        if local:
+            address = local_address(port, resolver)
+            status, location, body = send(url, host, port, address, deadline, True)
+        else:
+            address = public_addresses(host, port, resolver)[0]
+            status, location, body = send(url, host, port, address, deadline)
         if status == 200:
             return body
         if not location:

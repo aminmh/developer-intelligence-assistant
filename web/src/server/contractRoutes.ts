@@ -130,9 +130,9 @@ export function registerContractRoutes(app: Express, deps: ContractDependencies)
   app.post('/api/projects/:projectId/contracts/sources', guard('The contract could not be created.', async (req, res) => {
     const scope = enter(req, res, true);
     if (!scope) return;
-    const { kind, name, path, url, refresh_minutes } = req.body || {};
+    const { kind, name, path, url, refresh_minutes, local } = req.body || {};
     return forward(res, `/projects/${encodeURIComponent(scope.projectId)}/sources`,
-      json({ kind, name, path, url, refresh_minutes, user_id: scope.user!.sub }));
+      json({ kind, name, path, url, refresh_minutes, local, user_id: scope.user!.sub }));
   }));
 
   app.delete('/api/projects/:projectId/contracts/sources/:sourceId', guard('The contract could not be removed.', async (req, res) => {
