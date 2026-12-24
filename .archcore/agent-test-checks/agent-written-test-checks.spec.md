@@ -125,7 +125,7 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 
 - 1-4: test_test_assertions.py: python, javascript, php, gaps, moves
 - 5-16: test_testguard.py: one test per signal, with a base and candidate fixture per runner
-- 17-21: test_release_gate.py -k test_integrity
+- 17-21: test_release_gate.py -k test_integrity; the web copy of clauses 18-19 (@web/src/components/regression/testChanges.ts): web/tests/testChanges.test.ts
 - 22-26, 29, 31: test_agent_testing_tools.py
 - 27-28: web/tests/ideRoutes.test.ts (test tools)
 - 30, F5: ide/mcp/test/adapter.test.ts
