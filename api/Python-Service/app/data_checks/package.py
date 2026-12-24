@@ -133,7 +133,7 @@ def _guide(**facts: Any) -> str:
   session. The files stop, or find nothing, in another time zone.""" if facts["zone"] else ""
     postgres = facts["engine"] == "PostgreSQL"
     names = ", ".join(f"`{shown(name)}`" for name in facts["untouched"])
-    kept = (f" The files also keep {names} as it is, so a\n  program that looks for changed rows by time does not notice the repair. If such a column holds a date that the server\n  no longer accepts, such as 0000-00-00, `04_update.sql` stops and changes nothing." if names else "")
+    kept = (f" The files also keep {names} as it is, so a\n  program that looks for changed rows by time does not notice the repair. If such a column holds a date that the server\n  no longer accepts, such as 0000-00-00, `04_update.sql` stops there. Statements before it\n  stay applied: run `05_verify.sql`, and `06_undo.sql` to take them back." if names else "")
     transaction = ("You can run all files in one transaction, `05_verify.sql` included, and decide then." if postgres else
                    "`02_create.sql` ends an open transaction, as every CREATE TABLE does here. After it, each statement stands on its own.")
     return f"""# Repair of `{shown(facts['table'])}`

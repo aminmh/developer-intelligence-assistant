@@ -48,6 +48,11 @@ equal = lambda left, right: {"op": "=", "args": [left, right]}
     (True, check("required_when", ["d"], {"condition": FILLED})), (True, check("required_when", ["d"], {"condition": FILLED}, filter=equal(col("s"), const("text", "x")))),
     (False, check("allowed_values", ["n"], {"values": [{"type": "text", "value": "5"}]})), (False, check("allowed_values", ["at"], {"values": [{"type": "text", "value": "5"}]})),
     (True, check("allowed_values", ["e"], {"values": [{"type": "text", "value": "a"}]})),
+    (False, check("orphan", ["s"], {"target_table": "kid", "target_columns": ["id"]})), (True, check("orphan", ["s"], {"target_table": "kid", "target_columns": ["s"]})),
+    (False, check("allowed_values", ["s"], {"values": [num("1")]})), (False, check("order", ["s", "day"])),
+    (False, check("required_when", ["n"], {"condition": equal(col("s"), const("integer", "1"))})), (False, check("required_when", ["n"], {"condition": equal(col("s"), const("boolean", True))})),
+    (False, total("n", added("s"))), (True, total("n", {"op": "count", "child": "kid", "args": [col("s")]})),
+    (True, check("required_when", ["n"], {"condition": equal({"op": "coalesce", "args": [col("s"), const("text", "")]}, const("text", ""))})),
 ])
 def test_a_check_is_refused_only_where_the_database_would_compare_wrongly(engine, trusted, item):
     known = types(engine)
@@ -64,6 +69,19 @@ def repair_of(engine, column, rule="set_null", key="id", domains=(), enums=("e",
         "orphan", [column], {"target_table": "kid", "target_columns": ["id"]})
     rule = parse_repair({"rule": rule, "column": column, **more}, item)
     refuse_types(item, rule, types(engine), dialect_for(engine), domains=list(domains), enums=list(enums) if engine == "postgresql" else [], primary_key=[key])
+
+
+def test_an_enum_is_not_compared_with_a_number():
+    """MySQL takes the number for the position of the value: 1 is the first one, which here is '0'."""
+    known = types("mysql")
+    known[ROW] = {**known[ROW], "e": "enum('0','1')"}
+    for value, trusted in ((const("integer", "1"), False), (const("text", "1"), True)):
+        item = check("required_when", ["s"], {"condition": equal(col("e"), value)})
+        if trusted:
+            refuse_unreliable(item, known, dialect_for("mysql"))
+        else:
+            with pytest.raises(TypeRefused, match="e holds text"):
+                refuse_unreliable(item, known, dialect_for("mysql"))
 
 
 @pytest.mark.parametrize("engine", ["mysql", "postgresql"])

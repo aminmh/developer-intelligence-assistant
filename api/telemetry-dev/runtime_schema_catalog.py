@@ -126,7 +126,7 @@ def postgres_sql(schemas):
         "SELECT json_build_object('kind','metadata','namespace',c.nspname,'table',c.relname,'definition',pg_get_viewdef(c.oid,true)) FROM selected c WHERE c.relkind IN ('v','m')",
         "SELECT json_build_object('kind','metadata','namespace',c.nspname,'table',c.relname,'definition','policy: '||p.polname||' USING '||coalesce(pg_get_expr(p.polqual,p.polrelid),'')||' CHECK '||coalesce(pg_get_expr(p.polwithcheck,p.polrelid),'')) FROM selected c JOIN pg_policy p ON p.polrelid=c.oid",
         "SELECT json_build_object('kind','metadata','namespace',c.nspname,'table',c.relname,'definition','User-defined type: '||tn.nspname||'.'||t.typname||' kind='||t.typtype::text||' base='||format_type(t.typbasetype,t.typtypmod)||' labels='||coalesce((SELECT string_agg(e.enumlabel,', ' ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid=t.oid),'')||' constraints='||coalesce((SELECT string_agg(pg_get_constraintdef(k.oid,true),'; ') FROM pg_constraint k WHERE k.contypid=t.oid),'')) FROM selected c JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped JOIN pg_type t ON t.oid=a.atttypid JOIN pg_namespace tn ON tn.oid=t.typnamespace WHERE tn.nspname<>'pg_catalog'",
-        "SELECT json_build_object('kind','metadata','namespace',c.nspname,'table',c.relname,'definition','Sequence for '||a.attname||': '||row_to_json(s)::text) FROM selected c JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped JOIN pg_sequence s ON s.seqrelid=pg_get_serial_sequence(format('%I.%I',c.nspname,c.relname),a.attname)::regclass",
+        "SELECT json_build_object('kind','metadata','namespace',c.nspname,'table',c.relname,'definition','Sequence for '||a.attname||': '||row_to_json(s)::text) FROM selected c JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped JOIN pg_sequence s ON s.seqrelid OPERATOR(pg_catalog.=) pg_get_serial_sequence(format('%I.%I',c.nspname,c.relname),a.attname)::regclass::oid",
     ]
     return own_functions(";\n".join(prefix + query for query in queries) + ";")
 
@@ -182,10 +182,11 @@ def read_enums(client, engine, database, schemas):
              "values": [value.replace("''", "'") for value in re.findall(r"'((?:[^']|'')*)'", row["type"])]} for row in rows]
 
 
-# The type below a domain, with its length or precision, and whether an extension or a user made it.
+# The type below a domain, with its length or precision, and whether it brings code of its own: a type of an extension, or an
+# enum whose owner made a conversion for it.
 _BASE_TYPE = ("CROSS JOIN LATERAL (WITH RECURSIVE below(oid,modifier) AS (SELECT a.atttypid,a.atttypmod UNION ALL "
               "SELECT d.typbasetype,d.typtypmod FROM below JOIN pg_type d ON d.oid=below.oid WHERE d.typtype='d') "
-              "SELECT format_type(below.oid,below.modifier) AS name, y.typtype='b' AND y.typcategory<>'A' AND yn.nspname<>'pg_catalog' AS foreign_type, y.typcollation "
+              "SELECT format_type(below.oid,below.modifier) AS name, yn.nspname<>'pg_catalog' AND (y.typtype='b' AND y.typcategory<>'A' OR EXISTS(SELECT 1 FROM pg_cast WHERE castfunc<>0 AND y.oid IN (castsource,casttarget))) AS foreign_type, y.typcollation "
               "FROM below JOIN pg_type y ON y.oid=below.oid JOIN pg_namespace yn ON yn.oid=y.typnamespace WHERE y.typtype<>'d') base ")
 
 

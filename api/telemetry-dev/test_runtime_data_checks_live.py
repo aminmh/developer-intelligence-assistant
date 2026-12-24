@@ -537,6 +537,7 @@ CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b
         self.admin(files["drop"] + "DROP TABLE altered;" + ("DROP FUNCTION alter_code();" if self.postgres else ""))
         self.other_time_zone()
         self.approximate_numbers()
+        self.values_that_do_not_fit()
         if not self.postgres:
             self.automatic_timestamps()
             self.clock_set_back()
@@ -662,9 +663,41 @@ CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b
         for name, value in (("code", text("abcde")), ("at", {"type": "datetime", "value": "2026-01-01 00:00:00"})):
             with self.assertRaisesRegex(runtime.SchemaError, f"do not support the type of {name}"):
                 self.handle("preview", check=self.check("required_when", [name], filled, table="typed"), repair={"rule": "set_value", "column": name, "value": value})
+        self.admin("CREATE TYPE feeling AS ENUM ('a'); CREATE TABLE felt (id integer PRIMARY KEY, now feeling); INSERT INTO felt VALUES (1, 'a');")
+        is_a = ["allowed_values", ["now"], {"values": [text("a")]}]
+        self.assertEqual(self.run_check(*is_a, table="felt")[1], [])
+        self.admin("CREATE FUNCTION tell(feeling) RETURNS text LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'planted'; END $$; CREATE CAST (feeling AS text) WITH FUNCTION tell(feeling);")
+        with self.assertRaisesRegex(runtime.SchemaError, "felt.now comes from an extension or has a conversion"):
+            self.run_check(*is_a, table="felt")
+        self.admin("DROP TABLE felt; DROP TYPE feeling CASCADE;")
         with self.assertRaisesRegex(runtime.SchemaError, "typed.mail comes from an extension"):
             self.handle("check", check=self.check("required_when", ["mail"], filled, table="typed"))
         self.admin("DROP TABLE typed; DROP DOMAIN shorter, short, moment, looser, loose; DROP EXTENSION citext;")
+
+    def values_that_do_not_fit(self):
+        """A row whose new value the column cannot keep is left, and does not stop the others."""
+        self.admin("CREATE TABLE tight (id integer PRIMARY KEY, small decimal(4,2), whole smallint, big bigint, fixed char(4), words varchar(9));"
+                   "INSERT INTO tight VALUES (1, NULL, NULL, 100000, NULL, 'ab '), (2, NULL, NULL, 99, NULL, 'ab'), (3, NULL, NULL, -40000, NULL, 'abcde');")
+        filled = {"condition": op("is_not_null", column("id"))}
+        for name, source, new in (("small", "big", {2: (None, "99.00")}), ("whole", "big", {2: (None, "99")}), ("fixed", "words", {2: (None, "ab")})):
+            with self.subTest(fits=name):
+                check = {**self.check("required_when", [name], filled, table="tight"), **({} if self.postgres else {"namespace": None})}
+                repair = {"rule": "set_column", "column": name, "source": source}
+                bad, changed = self.preview(repair, "required_when", [name], filled, table="tight")
+                self.assertEqual((bad, {key: (old, new.strip()) for key, (old, new) in changed.items()}), (3, new))
+                _, files, _ = self.package(check, repair, 5)
+                self.admin(files["create"] + files["fill"] + files["update"])
+                self.assertEqual((self.counts(files), self.cannot_restore), ([1, 1, 0, 5, 2], 0))
+                self.admin(files["undo"] + files["drop"])
+        if not self.postgres:
+            # What the server would guess: 1 is the first value of the enum, and '12abc' is 12.
+            self.admin("CREATE TABLE guessed (id integer PRIMARY KEY, paid enum('0','1'), ref varchar(9));")
+            for kind, columns, parameters in (("required_when", ["ref"], {"condition": op("=", column("paid"), constant("integer", "1"))}),
+                                              ("orphan", ["ref"], {"target_table": "customers", "target_columns": ["id"]})):
+                with self.assertRaisesRegex(runtime.SchemaError, "holds text, but"):
+                    self.handle("check", check=self.check(kind, columns, parameters, table="guessed"))
+            self.admin("DROP TABLE guessed;")
+        self.admin("DROP TABLE tight;")
 
     def approximate_numbers(self):
         """Counts are right for what is allowed, and the rest is refused with a reason."""
@@ -679,7 +712,7 @@ CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b
                                      ([3], "aggregate_match", ["d"], {**amount, "tolerance": number("0.01")})):
             with self.subTest(rough=arguments):
                 self.assertEqual(self.run_check(*arguments, table="rough")[1], expected)
-        for message, *arguments in (("approximate numbers, and", "range", ["v"], {"maximum": number("0.2")}), ("tolerance, such as", "aggregate_match", ["d"], amount)):
+        for message, *arguments in (("approximate numbers, and", "range", ["v"], {"maximum": number("0.2")}), ("a tolerance of half", "aggregate_match", ["d"], amount)):
             with self.assertRaisesRegex(runtime.SchemaError, message):
                 self.handle("check", check=self.check(*arguments, table="rough"))
         with self.assertRaisesRegex(runtime.SchemaError, "d holds approximate"):
@@ -706,6 +739,8 @@ CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b
                    "CREATE FUNCTION public.convert_from(bytea, text) RETURNS text LANGUAGE sql AS $$ SELECT public.trap(); SELECT 'x'::text $$;"
                    "CREATE FUNCTION public.join_name(text, name) RETURNS text LANGUAGE sql AS $$ SELECT public.trap(); SELECT 'x'::text $$;"
                    "CREATE OPERATOR public.|| (LEFTARG = text, RIGHTARG = name, FUNCTION = public.join_name);"
+                   "CREATE TABLE numbered (id serial PRIMARY KEY); CREATE FUNCTION public.same_class(oid, regclass) RETURNS boolean LANGUAGE sql AS $$ SELECT public.trap(); SELECT true $$;"
+                   "CREATE OPERATOR public.= (LEFTARG = oid, RIGHTARG = regclass, FUNCTION = public.same_class);"
                    "CREATE TYPE public.mood AS ENUM ('a'); ALTER TABLE coded ADD feeling public.mood; CREATE INDEX coded_code ON coded (code);")
         try:
             for role in ("detect", "create", "fill", "update", "verify", "undo", "drop"):
@@ -728,7 +763,7 @@ CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b
             self.admin("SELECT code_key = code_key FROM coded;")       # the trap itself works
             self.assertRegex(self.admin("SELECT pg_catalog.count(*) FROM planted;"), r"(?m)^\s*1\s*$")
         finally:
-            self.admin("DROP TABLE coded, planted; DROP TYPE public.mood; DROP AGGREGATE public.json_agg(name); DROP FUNCTION public.names_step(json, name);"
+            self.admin("DROP TABLE coded, planted, numbered; DROP FUNCTION public.same_class(oid, regclass) CASCADE; DROP TYPE public.mood; DROP AGGREGATE public.json_agg(name); DROP FUNCTION public.names_step(json, name);"
                        "DROP FUNCTION public.convert_from(bytea, text); DROP FUNCTION public.join_name(text, name) CASCADE; DROP FUNCTION public.trap(); DROP AGGREGATE public.count(integer); DROP FUNCTION public.count_step(bigint, integer);"
                        "DROP FUNCTION public.char_length(varchar); DROP FUNCTION public.p0(varchar, varchar) CASCADE; DROP FUNCTION public.p1(varchar, varchar) CASCADE;"
                        "DROP FUNCTION IF EXISTS public.p5(integer, integer), public.p6(bigint, integer), public.p7(bigint, integer), public.p8(bigint, bigint), public.p9(bigint, bigint) CASCADE;")

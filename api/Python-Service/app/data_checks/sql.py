@@ -203,14 +203,37 @@ class Dialect:
         ``untouched`` are columns that the database would set to the current time by itself. They keep their value."""
         raise NotImplementedError
 
-    def fits_number(self, stored: str, column_type: str) -> str | None:
-        """Whether an integer is in the range of the type, where the cast itself does not refuse it."""
-        return None
+    integers: dict[str, int] = {}
+
+    def _if_in_range(self, expression: str, column_type: str, cast: str) -> str:
+        """The cast value, or null for a number that the column cannot hold. A row without a value is left as it is."""
+        fits = None if expression == "NULL" else self.in_range(expression, column_type)
+        return f"(CASE WHEN {fits} THEN {cast} END)" if fits else cast
+
+    def in_range(self, expression: str, column_type: str) -> str | None:
+        """Whether a number fits the type. A cast of one that does not would end the whole statement."""
+        base = _base(column_type)
+        value, (at_least, at_most, below) = f"({expression})", map(self.sign, (">=", "<=", "<"))
+        if base in self.integers:
+            bits, unsigned = self.integers[base], "unsigned" in column_type.lower()
+            low, high = (0, 2 ** bits - 1) if unsigned else (-2 ** (bits - 1), 2 ** (bits - 1) - 1)
+            rounded = self.round(value, 0)
+            return f"{rounded} {at_least} {f'({low})' if low else 0} AND {rounded} {at_most} {high}"
+        digits = re.search(r"\((\d+)(?:,(\d+))?\)", column_type)
+        if base not in self.exact_numbers or not digits:
+            return None
+        scale = int(digits[2] or 0)
+        return f"{self.call('ABS')}({self.round(value, scale)}) {below} 1{'0' * (int(digits[1]) - scale)}"
 
     def kept(self, raw: str, stored: str, column_type: str) -> str | None:
         """Whether a column of this type keeps the value as it was given, or None when every value fits."""
         if self.is_text(column_type):
             length = re.search(r"\((\d+)\)", column_type)
+            if _base(column_type) in ("char", "character"):
+                # Such a column drops the spaces at the end, so a value with some is not kept.
+                size = self.call("CHAR_LENGTH")
+                return (f"{size}({raw}) {self.sign('<=')} {length[1] if length else 1} AND "
+                        f"{size}({raw}) {self.sign('=')} {size}({self.call('RTRIM')}({raw}))")
             return f"{self.call('CHAR_LENGTH')}({raw}) {self.sign('<=')} {length[1]}" if length and _base(column_type) not in ("enum", "set") else None
         return f"{stored} {self.sign('=')} {raw}" if _base(column_type) in self.exact_numbers or self.is_moment(column_type) else None
 
@@ -225,13 +248,15 @@ class PostgreSQL(Dialect):
     fence = " OFFSET 0"
     moment_types = {"date": "pg_catalog.date", "datetime": "timestamp"}
     text_types = ("text", "character varying", "character")
-    exact_numbers = ("smallint", "integer", "bigint", "numeric")
+    integers = {"smallint": 16, "integer": 32, "bigint": 64}
+    exact_numbers = (*integers, "numeric")
 
     def stored(self, expression: str, column_type: str) -> str:
         # The catalog writes the type, quoted where it has to be. A backslash could still start a client command.
         if "\\" in column_type or any(unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in column_type):
             raise RenderError("The type of the column has a name that cannot be used in a repair.")
-        return f"CAST({expression} AS {self._own(column_type)})"
+        cast = f"CAST({expression} AS {self._own(column_type)})"
+        return self._if_in_range(expression, column_type, cast)
 
     # Words of the SQL standard. PostgreSQL reads them as its own types, whatever the search path says.
     _standard = {"bigint", "bit", "boolean", "character", "integer", "interval", "numeric", "real", "smallint", "time", "timestamp"}
@@ -337,8 +362,8 @@ class MySQL(Dialect):
 
     def family(self, column_type: str) -> str | None:
         return {"enum": "enum", "set": None}.get(_base(column_type), super().family(column_type))
-    _integers = {"tinyint": 8, "smallint": 16, "mediumint": 24, "int": 32, "bigint": 64}
-    exact_numbers = ("decimal", *_integers)
+    integers = {"tinyint": 8, "smallint": 16, "mediumint": 24, "int": 32, "bigint": 64}
+    exact_numbers = ("decimal", *integers)
     moment = "datetime"
     sequence = "seq bigint NOT NULL AUTO_INCREMENT PRIMARY KEY"
     table_options = " ENGINE=InnoDB"
@@ -376,9 +401,9 @@ class MySQL(Dialect):
             raise RenderError("A column of the type float does not keep the digits of a value, so a repair could not tell "
                               "whether it was applied. The check still finds the rows.")
         if base == "decimal":
-            return f"CAST({expression} AS DECIMAL({digits[1]},{digits[2] or 0}))"
-        if base in self._integers:
-            return f"CAST(ROUND({expression}, 0) AS {'UNSIGNED' if unsigned else 'SIGNED'})"
+            return self._if_in_range(expression, column_type, f"CAST({expression} AS DECIMAL({digits[1]},{digits[2] or 0}))")
+        if base in self.integers:
+            return self._if_in_range(expression, column_type, f"CAST(ROUND({expression}, 0) AS {'UNSIGNED' if unsigned else 'SIGNED'})")
         if base == "date":
             return f"CAST({expression} AS DATE)"
         if base in ("datetime", "timestamp"):
@@ -387,13 +412,6 @@ class MySQL(Dialect):
             # MySQL 5.7 reads CASE ... IS NOT NULL as a number and then refuses the text, unless it is marked as text.
             return f"CONVERT({expression} USING utf8mb4)"
         return expression
-
-    def fits_number(self, stored: str, column_type: str) -> str | None:
-        bits = self._integers.get(_base(column_type))
-        if bits is None:
-            return None
-        low, high = (0, 2 ** bits - 1) if "unsigned" in column_type.lower() else (-2 ** (bits - 1), 2 ** (bits - 1) - 1)
-        return f"{stored} BETWEEN {low} AND {high}"
 
     _binary_types = ("binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob")
 
@@ -602,7 +620,6 @@ class _Change:
         conditions = []
         if self.repair.rule != "set_null":
             conditions.append(f"{self.new} IS NOT NULL")
-            conditions.append(dialect.fits_number(self.new, self.kind))
             if self.repair.rule != "recalculate":          # a calculated value is rounded as the column always rounds it
                 conditions.append(dialect.kept(raw, self.new, self.kind))
         # A text constant keeps its own collation only as a constant, so the comparison reads that and not the column.

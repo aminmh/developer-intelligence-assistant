@@ -167,7 +167,7 @@ Expressions in `parameters` and `filter` allow only: columns of the target or of
 - Source quoted to a model leaves out files that hold exported rows: CSV, JSON and similar formats, and SQL or XML files with rows in them. Secrets are removed from a whole file before a part of it is quoted.
 - The prompt and the answer of a draft never reach the prompt log, in any mode, because administrators of other projects can read that log.
 - The words a developer confirms name the time column, because its earliest and latest value are stored. In an AI draft it can only be a column whose name says creation or change.
-- Every PostgreSQL statement names the schema of its operators and functions, so code that another database user planted does not run. A column whose type comes from an extension, such as `citext`, is therefore refused in checks and repairs.
+- Every PostgreSQL statement names the schema of its operators and functions, so code that another database user planted does not run. A column whose type comes from an extension, such as `citext`, or has a conversion that a user made, is therefore refused in checks and repairs.
 - No file holds a transaction statement of its own, because one would end the transaction that a developer has open.
 - A repair changes a row only if that makes it right: a bad row stays as it is when the rule has no value for it, when its new value would be bad too, or when the column could not keep the value unchanged. The preview counts all bad rows and the rows to change, so the difference is what the rule leaves.
 - The signed preview summary also names the types of the key and of the repaired column, because the package creates its repair table from them.
@@ -180,7 +180,7 @@ Expressions in `parameters` and `filter` allow only: columns of the target or of
 - PostgreSQL checks judge a domain by the type below it. Triggers and foreign keys of partitions count as those of their table, and a single partition has no repair of its own.
 - The verification counts the changed rows that an undo cannot restore, for example because a trigger altered the new value.
 - Rare types are refused instead of being handled one by one (@api/Python-Service/app/data_checks/fit.py). Repairs support whole and decimal numbers, texts, enums, dates and times of day with a date, booleans, and `uuid`; a binary column can only be set to null. A value is copied only between columns of one kind. Approximate numbers (`real`, `float`, `double`), domains and all other types have no repair.
-- A check on approximate numbers is refused where the database would compare them wrongly: a total without a tolerance, a single-precision column against a fraction, or a calculation in a condition.
+- A check on approximate numbers is refused where the database would compare them wrongly: a total without a tolerance, a single-precision column against a fraction, or a calculation in a condition. A check that compares a text or enum column with a number or a date is refused too, because MySQL and MariaDB guess what the text means.
 - MySQL and MariaDB show triggers only to an account with the `TRIGGER` privilege. Without it, the preview says that the triggers are not known.
 - The repair screen never fills in a value from a sample row. A value in a repair rule reaches the API, so the developer has to type it.
 - A repair package can contain values the developer typed, such as a mapping. It never contains row values read from a database.

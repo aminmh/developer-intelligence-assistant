@@ -231,6 +231,7 @@ Further libraries (TypeORM, Drizzle, Sequelize, GORM, Hibernate, Entity Framewor
 - 2026-12-24: the second half of repair#33 is still open: DIA does not record when a revision was deployed, only when a container last reported, so a bad row cannot be compared with the time of the fix.
 - 2026-12-24: a second independent review, of those fixes and the repair screen, found twelve more problems, all fixed with tests. The serious one: an `ON UPDATE` column that the check reads was overwritten by the update, and the undo could not restore it.
 - 2026-12-24: a third review found sixteen problems, the worst one in a fix of the second: a number conversion reported right rows as bad. Decided by the user: simplify, and refuse rare types in repairs instead of supporting each of them.
+- 2026-12-24: a fourth review found nothing serious and seven small problems, all fixed. @api/telemetry-dev/test_runtime_data_repair_random_live.py (new, opt-in) applies and undoes random repairs on PostgreSQL, MySQL and MariaDB and compares the whole table after each step. PostgreSQL 12 to 15 are untested.
 
 ## Declared Delta
 

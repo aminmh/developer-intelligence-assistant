@@ -229,8 +229,8 @@ def in_live_tables(check, client, discovery, database, extra=()):
                                   "wrong. Use an account that sees all rows.")
             foreign = [column for column in columns if column in live[name].get("extension", [])]
             if foreign:
-                raise SchemaError(f"The type of {name[1]}.{foreign[0]} comes from an extension with its own way to compare values, "
-                                  "such as citext. Checks use the built-in one only, so the result could be wrong. Leave this column out.")
+                raise SchemaError(f"The type of {name[1]}.{foreign[0]} comes from an extension or has a conversion of its own, "
+                                  "such as citext. Checks use the built-in ones only, so the result could be wrong. Leave this column out.")
     return check, live, mismatch(missing) if missing else None
 
 

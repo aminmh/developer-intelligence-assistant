@@ -284,6 +284,7 @@ def test_package_keeps_automatic_timestamps_and_says_what_was_not_seen(confirmed
         assert "t.`updated_at` = t.`updated_at`, " in files[name]
     guide = files["00_README.md"]
     assert "keep `updated_at` as it is" in guide and "could not see whether tables of other databases" in guide
+    assert "Statements before it" in guide and "changes nothing.\"" not in guide
     plain = ask(preview()).json()["files"][0]["content"]
     assert "as it is, so" not in plain and "could not see" not in plain and "storage engine" in plain
     assert ask(preview(summary={"on_update": "updated_at"})).status_code == 422

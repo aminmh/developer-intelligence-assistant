@@ -41,8 +41,10 @@ def _meetings(check: Check, repair: Repair | None, types: dict) -> Iterator[tupl
     def side(node: dict[str, Any], owner: str | None, table: Any) -> Side:
         if node["op"] == "constant":
             return Side(constant=node)
+        # A number of rows is a whole number, whatever the counted column holds.
+        counted = {id(item) for part, _ in _walk(node, owner) if part["op"] == "count" for item, _ in _walk(part)}
         found = tuple((item["name"], types[children.get(at, table)][item["name"]])
-                      for item, at in _walk(node, owner) if item["op"] == "column")
+                      for item, at in _walk(node, owner) if item["op"] == "column" and id(item) not in counted)
         return Side(found, plain=node["op"] == "column")
 
     def inside(root: dict[str, Any] | None, table: Any = row) -> Iterator[tuple[str, list[Side]]]:
@@ -94,11 +96,18 @@ def refuse_unreliable(check: Check, types: dict, dialect: Any) -> None:
                 and (dialect.precision(kind) or dialect.family(kind) in ("number", "calendar", "zoned"))]
         if operator in _COMPARE and text:
             raise TypeRefused(f"This check compares {text[0]} with a text, but it holds numbers or dates. Change the check.")
+        # MySQL and MariaDB guess here: "12abc" is 12, and an enum counts as the position of its value.
+        written = [name for name, kind in columns if dialect.family(kind) in ("text", "enum", "binary")]
+        other = [side for side in sides if side.constant and side.constant["type"] != "text"
+                 or any(dialect.precision(kind) or dialect.family(kind) in ("number", "calendar", "zoned") for _, kind in side.columns)]
+        if written and other and operator != "coalesce":
+            raise TypeRefused(f"{written[0]} holds text, but this check compares it with a number or a date, and the database would guess "
+                              "what the text means. Compare it with a text, or with a column of the same type.")
         if not rough:
             continue
         if operator == "match" and not check.parameters["tolerance"]["value"].strip("0."):
             raise TypeRefused(f"{rough[0]} holds approximate numbers, so equal amounts can differ in the last digits. "
-                              "Give this check a tolerance, such as 0.01.")
+                              "Give this check a tolerance of half the smallest amount, such as 0.005.")
         if operator in _COMPARE and not _exact_enough(sides, dialect):
             raise TypeRefused(f"{rough[0]} holds approximate numbers, and this comparison would be wrong for some rows. Compare it with a "
                               "whole number, or use a check with a tolerance.")
