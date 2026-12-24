@@ -1,0 +1,11 @@
+--- a/src/KernelSubscriber.php	2026-12-13 13:33:52
++++ b/src/KernelSubscriber.php	2026-12-13 13:33:52
+@@ -87,6 +87,8 @@
+                 $parent,
+             );
+             $this->state->request()->tagBenchmark($request->headers->get(ServerRequestSpan::BENCHMARK_HEADER));
++            // The Live screens view that sent the request: recorded as attributes, the request stays its own trace.
++            $this->state->request()->tagBrowserView($request->headers->get('traceparent'));
+         } catch (Throwable) {
+         }
+     }

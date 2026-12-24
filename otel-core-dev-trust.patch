@@ -1,0 +1,144 @@
+diff -ruN a/docs/installation.md b/docs/installation.md
+--- a/docs/installation.md	2026-12-12 23:07:16
++++ b/docs/installation.md	2026-12-12 23:07:16
+@@ -148,6 +148,7 @@
+ `serve()` answers `GET /{path}/script` and `POST /{path}` and returns `true`; for every other request it returns `false` and reads nothing. To answer from a controller instead, call `handle($method, $uri, $headers, $cookies, $body)`: it returns `{status, headers, body}`, or `null` for a request that is not a browser telemetry request.
+ 
+ - **Session cookie.** The relay accepts a batch only when the request carries the application's session cookie. It defaults to PHP's `session_name()` (`PHPSESSID`); set `INDEXER_OTEL_BROWSER_SESSION_COOKIE` when the application names its cookie differently (Symfony's `framework.session.name`, for example).
++- **Local development.** Behind a dev server whose proxy does not carry the cookie, set `INDEXER_OTEL_BROWSER_DEV_TRUST=true` in your local environment file (never in an example file or in production). The relay then accepts views the browser marks same-origin without the session cookie. It applies only when `APP_ENV` (or `APP_ENVIRONMENT`, `SYMFONY_ENV`) is `local`, `dev`, `development`, `test` or `testing`; otherwise it is ignored and one warning is logged.
+ - **Rate limit.** `BrowserEndpoint` does not rate-limit. Limit `POST /{path}` in the web server or proxy, as the Laravel adapter does with 120 requests a minute.
+ - **The resource** (project, revision) comes from `OTEL_RESOURCE_ATTRIBUTES` or `INDEXER_PROJECT_ID` and the revision variables, as for server spans. Set `INDEXER_OTEL_PROJECT_ROOT` to read the Git revision from another folder.
+ 
+diff -ruN a/src/BrowserEndpoint.php b/src/BrowserEndpoint.php
+--- a/src/BrowserEndpoint.php	2026-12-12 23:07:16
++++ b/src/BrowserEndpoint.php	2026-12-12 23:07:16
+@@ -33,6 +33,7 @@
+         private readonly ?string $frontendRevisionId = null,
+         private readonly string $sessionCookie = 'PHPSESSID',
+         private readonly ?string $projectRoot = null,
++        private readonly bool $devTrust = false,
+     ) {
+     }
+ 
+@@ -63,11 +64,39 @@
+             $read('INDEXER_OTEL_BROWSER_PROJECT_ID'),
+             $read('INDEXER_OTEL_BROWSER_REVISION_ID'),
+             $cookie,
+-            $read('INDEXER_OTEL_PROJECT_ROOT')
++            $read('INDEXER_OTEL_PROJECT_ROOT'),
++            self::devTrust($read)
+         );
+     }
+ 
++    private const DEV_ENVIRONMENTS = ['local', 'dev', 'development', 'test', 'testing'];
++    private static bool $warned = false;
++
+     /**
++     * `INDEXER_OTEL_BROWSER_DEV_TRUST` lets same-origin views without the session cookie through, for a local dev
++     * server whose proxy does not carry it. It applies only when the environment (`APP_ENV`, `APP_ENVIRONMENT`
++     * or `SYMFONY_ENV`) is named as a development one; in any other case, production included, it is ignored and
++     * one warning is logged.
++     *
++     * @param callable(string): ?string $read
++     */
++    private static function devTrust(callable $read): bool
++    {
++        if (!in_array(strtolower((string) $read('INDEXER_OTEL_BROWSER_DEV_TRUST')), ['1', 'true', 'yes', 'on'], true)) {
++            return false;
++        }
++        $environment = strtolower((string) ($read('APP_ENV') ?? $read('APP_ENVIRONMENT') ?? $read('SYMFONY_ENV')));
++        if (in_array($environment, self::DEV_ENVIRONMENTS, true)) {
++            return true;
++        }
++        if (!self::$warned) {
++            self::$warned = true;
++            error_log('developer-assistant-otel: INDEXER_OTEL_BROWSER_DEV_TRUST is ignored outside a development environment.');
++        }
++        return false;
++    }
++
++    /**
+      * The response for a browser telemetry request, or null when the request is not one and belongs to the application.
+      *
+      * @param array<string, string|list<string>> $headers Request headers; names in any case.
+@@ -102,6 +131,7 @@
+             $fromOwnPage = BrowserTelemetry::trustsRequest(
+                 is_array($headers['sec-fetch-site'] ?? null) ? ($headers['sec-fetch-site'][0] ?? null) : ($headers['sec-fetch-site'] ?? null),
+                 isset($cookies[$this->sessionCookie]) && $cookies[$this->sessionCookie] !== '',
++                $this->devTrust,
+             );
+             if ($fromOwnPage) {
+                 $resource = (new ResourceDetector($this->projectRoot))->detect($environment ?? []);
+diff -ruN a/src/BrowserTelemetry.php b/src/BrowserTelemetry.php
+--- a/src/BrowserTelemetry.php	2026-12-12 23:07:16
++++ b/src/BrowserTelemetry.php	2026-12-12 23:07:16
+@@ -37,10 +37,13 @@
+      * same-origin (a header scripts cannot set) and it carries the application's session cookie.
+      *
+      * Only such requests may post browser spans or name the screen view they belong to.
++     *
++     * With $devTrust (a local development setting, see BrowserEndpoint) the cookie is not required; the request must
++     * still be marked same-origin by the browser.
+      */
+-    public static function trustsRequest(mixed $secFetchSite, bool $hasSessionCookie): bool
++    public static function trustsRequest(mixed $secFetchSite, bool $hasSessionCookie, bool $devTrust = false): bool
+     {
+-        return $hasSessionCookie && $secFetchSite === 'same-origin';
++        return ($hasSessionCookie || $devTrust) && $secFetchSite === 'same-origin';
+     }
+ 
+     /**
+diff -ruN a/tests/DevTrustTest.php b/tests/DevTrustTest.php
+--- a/tests/DevTrustTest.php	1970-01-01 03:30:00
++++ b/tests/DevTrustTest.php	2026-12-12 23:07:16
+@@ -0,0 +1,50 @@
++<?php
++
++declare(strict_types=1);
++
++namespace Indexr\Otel\Core\Tests;
++
++use Indexr\Otel\Core\BrowserEndpoint;
++use Indexr\Otel\Core\BrowserTelemetry;
++use PHPUnit\Framework\TestCase;
++
++final class DevTrustTest extends TestCase
++{
++    private const BASE = ['INDEXER_OTEL_BROWSER' => 'true', 'INDEXER_OTEL_BROWSER_SESSION_COOKIE' => 'jwt'];
++
++    private function relayed(array $environment, array $cookies, string $site = 'same-origin'): bool
++    {
++        $sent = false;
++        $endpoint = BrowserEndpoint::fromEnvironment($environment + self::BASE);
++        self::assertNotNull($endpoint);
++        $endpoint->handle('POST', '/_indexer/browser', ['Sec-Fetch-Site' => $site], $cookies, '{"v":1,"spans":[]}', $environment + self::BASE,
++            static function () use (&$sent): bool { $sent = true; return true; });
++        return $sent;
++    }
++
++    public function testTheCookieIsRequiredByDefault(): void
++    {
++        self::assertTrue(BrowserTelemetry::trustsRequest('same-origin', true));
++        self::assertFalse(BrowserTelemetry::trustsRequest('same-origin', false));
++        self::assertFalse(BrowserTelemetry::trustsRequest('same-origin', false, false));
++    }
++
++    public function testDevTrustSkipsTheCookieButNotTheSameOriginMark(): void
++    {
++        self::assertTrue(BrowserTelemetry::trustsRequest('same-origin', false, true));
++        self::assertFalse(BrowserTelemetry::trustsRequest('cross-site', false, true));
++        self::assertFalse(BrowserTelemetry::trustsRequest(null, false, true));
++    }
++
++    public function testTheSettingAppliesOnlyInADevelopmentEnvironment(): void
++    {
++        foreach (['local', 'dev', 'test'] as $env) {
++            self::assertTrue($this->relayed(['INDEXER_OTEL_BROWSER_DEV_TRUST' => 'true', 'APP_ENV' => $env], []), $env);
++        }
++        foreach (['prod', 'production', 'staging', ''] as $env) {
++            self::assertFalse($this->relayed(['INDEXER_OTEL_BROWSER_DEV_TRUST' => 'true', 'APP_ENV' => $env], []), "'$env'");
++        }
++        self::assertFalse($this->relayed(['INDEXER_OTEL_BROWSER_DEV_TRUST' => 'true'], []), 'no environment named');
++        self::assertFalse($this->relayed(['APP_ENV' => 'local'], []), 'setting off');
++    }
++}
