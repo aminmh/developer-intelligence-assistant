@@ -77,12 +77,13 @@ Baseline (2026-12-24, `dc5a31b` on `release.1.9.0`):
 
 ### Phase 2: In the Schema view, for any language
 
-6. [ ] T6 Suggestions from the live catalog
+6. [x] T6 Suggestions from the live catalog
 
    - files: @api/Python-Service/app/data_checks/suggest.py @api/Python-Service/app/tests/test_data_check_suggest.py
    - covers: repair#4, repair#8, repair#14
    - notes: match a column to a table by name in singular and plural and by equal key type; never suggest a relationship the database already enforces. Measure wrong guesses on two real schemas and drop a rule that is wrong more often than right.
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_data_check_suggest.py` passes with no indexed source in the fixture
+   - proof: `pytest tests/test_data_check_suggest.py` @ 5f546b6
 
 7. [ ] T7 Data checks section: tables from the database, suggestions, manual form, environment choice, results and samples
 
