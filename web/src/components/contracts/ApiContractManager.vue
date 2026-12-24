@@ -226,7 +226,7 @@ const setMode = (row: ContractAttachment, value: string) => act(`mode:${row.atta
             </label>
           </div>
           <label v-if="kind === 'url'" class="kb-note">
-            <input v-model="localDev" type="checkbox" />This is a local development server (<code>*.localhost</code>)
+            <input style="vertical-align: text-top;" class="mr-1" v-model="localDev" type="checkbox" />This is a local development server (<code>*.localhost</code>)
           </label>
           <p class="kb-note">
             <template v-if="kind === 'upload'">Upload the document after creating the contract. It must be one self-contained file of at most 10 MB.</template>
@@ -236,7 +236,7 @@ const setMode = (row: ContractAttachment, value: string) => act(`mode:${row.atta
             <template v-else-if="localDev">The API reaches your computer through Docker's host gateway, so a <code>*.localhost</code> name that only your browser can resolve works. HTTP and self-signed certificates are accepted. Only <code>localhost</code> and <code>*.localhost</code> names are allowed.</template>
             <template v-else>Must be a public HTTPS address without a password. Internal and private network addresses are refused.</template>
           </p>
-          <div class="kb-btns">
+          <div class="kb-btns mt-2">
             <button type="button" class="kb-btn" data-variant="primary" :disabled="!!busy || !name.trim() || (kind === 'repo_path' && !path.trim()) || (kind === 'url' && !url.trim())" @click="createSource">
               <LoaderCircle v-if="busy === 'create'" class="kb-spin" aria-hidden="true" /><Plus v-else aria-hidden="true" />Add contract
             </button>
