@@ -4,7 +4,7 @@ import { computed, onMounted, ref, shallowRef, watch } from 'vue';
 import { AlertTriangle, Eye, FileDown, LoaderCircle, Play, Plus, X } from 'lucide-vue-next';
 import { makeRequest } from '../../ui/makeRequest';
 import type { RuntimeSchemaSource } from '../../types';
-import { buildRepair, constantType, dataCheckRequest, emptyRepair, explainRepair, hasTimeZone, isMoment, MAX_REPAIR_ROWS, previewRepair, REPAIR_LABELS, requestPackage,
+import { buildRepair, constantType, dataCheckRequest, emptyRepair, explainRepair, hasTimeZone, isMoment, MAX_REPAIR_ROWS, mayBeAWrongRule, previewRepair, REPAIR_LABELS, requestPackage,
   type CheckTable, type Constant, type PackageRecord, type RepairPackage, type RepairPreview, type RepairRule, type SavedCheck } from '../../utils/dataChecks';
 
 // From the bad rows of one check to the files that repair them. Old and new values stay in this component.
@@ -92,6 +92,8 @@ function save({ archive }: RepairPackage) {
   <section class="dc-form" aria-label="Repair the bad rows">
     <div class="sc-row dc-wide"><b>Repair</b><button type="button" class="sc-btn sc-btn-sm sc-btn-icon sc-push" aria-label="Close the repair" @click="emit('close')"><X aria-hidden="true" /></button></div>
     <p class="sc-hint sc-m0">Developer Assistant writes SQL files for you to review and run. It never changes the database itself.</p>
+
+    <p v-if="mayBeAWrongRule(check.latest_run)" class="sc-banner" data-tone="warn"><AlertTriangle aria-hidden="true" /><span><b>Is the rule right?</b> {{ check.latest_run!.bad_rows.toLocaleString() }} of {{ check.latest_run!.rows_checked.toLocaleString() }} rows break it. That many can also mean that the rule is wrong and the data is not. Look at some of these rows, and ask someone who knows the rule, before you repair them.</span></p>
 
     <template v-if="rules && !rules.length">
       <p class="dc-words">Which of the repeated rows is the right one cannot be calculated, so there is no repair for this check.</p>

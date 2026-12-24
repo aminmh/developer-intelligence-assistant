@@ -489,6 +489,13 @@ function explain(node: Expression, children: any[]): string {
 }
 
 /**
+ * Whether so many rows break the rule that the rule itself may be wrong: more than 1,000, or more than 1 in 100 when it is
+ * at least 10. A real bug can reach these numbers too, so this only asks for a second look.
+ */
+export const mayBeAWrongRule = (run: Pick<CheckRun, 'rows_checked' | 'bad_rows'> | null | undefined) =>
+  !!run && (run.bad_rows > 1000 || (run.bad_rows >= 10 && run.bad_rows > run.rows_checked / 100));
+
+/**
  * Whether finding nothing may mean that the check is wrong. The model often picks a check that fits the words but not the
  * problem, and such a check mostly finds no rows.
  */

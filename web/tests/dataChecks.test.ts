@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { belongsTo, buildDefinition, buildRepair, compareTables, constantType, describeDatabase, draftCheck, emptyForm, emptyRepair, emptyTerm, explainCheck, explainRepair, formFrom, FormError, hasTimeZone, HelperUnavailable,
-  likelyTimeColumn, liveTables, mayMissTheProblem, mayStillHappen, newCheck, previewRepair, requestPackage, runCheck, savedTables, tableKey, type CheckForm, type CheckKind, type CheckTable, type SavedCheck } from '../src/utils/dataChecks';
+  likelyTimeColumn, liveTables, mayBeAWrongRule, mayMissTheProblem, mayStillHappen, newCheck, previewRepair, requestPackage, runCheck, savedTables, tableKey, type CheckForm, type CheckKind, type CheckTable, type SavedCheck } from '../src/utils/dataChecks';
 
 const table = (name: string, columns: Record<string, string>, namespace: string | null = 'app'): CheckTable => ({ namespace, name, primaryKey: ['id'], enums: {}, foreignKeys: [],
   columns: Object.entries({ id: 'bigint', ...columns }).map(([column, type]) => ({ name: column, type })) });
@@ -252,4 +252,12 @@ test('a preview is bound to its rule, and no old or new value goes back to the A
   const refused = network({ status: 'timed_out', detail: 'slow' });
   assert.deepEqual(await previewRepair(refused.request, 'shop', saved, repair, source, 'app', refused.local),
     { status: 'timed_out', detail: 'slow', samples: [], result: null, update: { triggers: [], triggers_known: false, on_update: [] } });
+});
+
+test('many bad rows raise the question whether the rule is right', () => {
+  const ask = (bad_rows: number, rows_checked: number) => mayBeAWrongRule({ bad_rows, rows_checked });
+  assert.deepEqual([ask(1206, 114678), ask(1001, 9_000_000), ask(10, 999), ask(500, 600)], [true, true, true, true]);
+  // A few rows, also in a small table, and a small share of a large one.
+  assert.deepEqual([ask(7, 264210), ask(435, 264210), ask(9, 10), ask(10, 1000), ask(0, 0)], [false, false, false, false, false]);
+  assert.equal(mayBeAWrongRule(null), false);
 });
