@@ -1,4 +1,4 @@
-"""Database client execution and catalog normalization; no application rows are read."""
+"""Database client execution and catalog normalization. The queries in this module read no application rows."""
 from __future__ import annotations
 
 import hashlib
@@ -40,13 +40,14 @@ class Client:
 
     def query(self, sql, database=None, *, raw_output=False):
         if self.engine == "postgresql":
+            # standard_conforming_strings: a server can turn it off, and then the ESCAPE '\' in discover() does not parse.
             script = ('export PGPASSWORD="${POSTGRES_PASSWORD:-${PGPASSWORD:-}}"; '
                       'if [ -n "${POSTGRES_PASSWORD_FILE:-}" ]; then export PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")"; fi; '
                       'unset PGHOSTADDR PGSERVICE PGSERVICEFILE; '
                       'case "${PGHOST:-}" in /*) ;; *) PGHOST=/var/run/postgresql;; esac; export PGHOST; '
                       'export PGDATABASE="$1"; '
-                      'export PGCONNECT_TIMEOUT=5 PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=45000 -c lock_timeout=2000"; '
-                      'exec psql -X -q -A -t -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}"')
+                      'export PGCONNECT_TIMEOUT=5 PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=45000 -c lock_timeout=2000 -c standard_conforming_strings=on"; '
+                      'exec psql -X -q -A -t -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -U "${POSTGRES_USER:-postgres}"')
             transaction = "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;\n" + sql + "\nCOMMIT;\n"
             args = ["sh", "-c", script, "runtime-catalog", database or "postgres"]
         else:
@@ -65,7 +66,8 @@ class Client:
         if raw_output:
             return raw
         try:
-            rows = [json.loads(line) for line in raw.splitlines() if line.strip()]
+            # Not splitlines(): JSON leaves U+2028 and U+0085 as they are, and a value can hold them.
+            rows = [json.loads(line) for line in raw.split("\n") if line.strip()]
             if any(not isinstance(row, dict) for row in rows):
                 raise ValueError
             return rows
@@ -143,6 +145,10 @@ SELECT JSON_OBJECT('kind','metadata','namespace',TABLE_SCHEMA,'table',TABLE_NAME
 
 
 def extract(client, source, engine, database, schemas):
+    return normalize(read_catalog(client, engine, database, schemas), source, engine, database)
+
+
+def read_catalog(client, engine, database, schemas):
     rows = client.query(postgres_sql(schemas) if engine == "postgresql" else mysql_sql(database), database)
     if engine != "postgresql":
         # SHOW CREATE is catalog-only, and preserves CHECK constraints and vendor attributes
@@ -154,7 +160,42 @@ def extract(client, source, engine, database, schemas):
                 definition = client.show_create(quoted)
                 if definition:
                     rows.append({"kind": "metadata", "namespace": database, "table": row["table"], "definition": definition})
-    return normalize(rows, source, engine, database)
+    return rows
+
+
+def read_enums(client, engine, database, schemas):
+    """Columns with a fixed list of values, as rows of namespace, table, column and values."""
+    if engine == "postgresql":
+        scope = ",".join(literal(item) for item in schemas)
+        return client.query("SELECT json_build_object('namespace',n.nspname,'table',c.relname,'column',a.attname,'values',(SELECT json_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid=t.oid)) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped JOIN pg_type t ON t.oid=a.atttypid WHERE t.typtype='e' AND c.relkind IN ('r','p') AND n.nspname IN (" + scope + ") ORDER BY n.nspname,c.relname,a.attnum;", database)
+    rows = client.query("SELECT JSON_OBJECT('namespace',TABLE_SCHEMA,'table',TABLE_NAME,'column',COLUMN_NAME,'type',COLUMN_TYPE) FROM information_schema.COLUMNS WHERE DATA_TYPE='enum' AND TABLE_SCHEMA=" + mysql_literal(database) + " ORDER BY TABLE_NAME,ORDINAL_POSITION;", database)
+    return [{**{key: row[key] for key in ("namespace", "table", "column")},
+             "values": [value.replace("''", "'") for value in re.findall(r"'((?:[^']|'')*)'", row["type"])]} for row in rows]
+
+
+def read_tables(client, engine, database, names):
+    """Only the named tables: whether each is a base table, its columns with their types, and its primary key."""
+    if engine == "postgresql":
+        chosen = " OR ".join("(n.nspname=" + literal(space) + " AND c.relname=" + literal(table) + ")" for space, table in names)
+        source = " FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+        sql = ("SELECT json_build_object('kind','table','namespace',n.nspname,'table',c.relname,'base',c.relkind IN ('r','p'))" + source + "WHERE " + chosen + ";"
+               "SELECT json_build_object('kind','column','namespace',n.nspname,'table',c.relname,'name',a.attname,'type',format_type(a.atttypid,a.atttypmod))" + source + "JOIN pg_attribute a ON a.attrelid=c.oid WHERE a.attnum>0 AND NOT a.attisdropped AND (" + chosen + ") ORDER BY a.attnum;"
+               "SELECT json_build_object('kind','key','namespace',n.nspname,'table',c.relname,'name',a.attname)" + source + "JOIN pg_index i ON i.indrelid=c.oid AND i.indisprimary CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY u(num,ord) JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=u.num WHERE " + chosen + " ORDER BY u.ord;")
+    else:
+        chosen = " OR ".join("(TABLE_SCHEMA=" + mysql_literal(space) + " AND TABLE_NAME=" + mysql_literal(table) + ")" for space, table in names)
+        sql = ("SELECT JSON_OBJECT('kind','table','namespace',TABLE_SCHEMA,'table',TABLE_NAME,'base',TABLE_TYPE='BASE TABLE') FROM information_schema.TABLES WHERE " + chosen + ";"
+               "SELECT JSON_OBJECT('kind','column','namespace',TABLE_SCHEMA,'table',TABLE_NAME,'name',COLUMN_NAME,'type',COLUMN_TYPE) FROM information_schema.COLUMNS WHERE " + chosen + " ORDER BY ORDINAL_POSITION;"
+               "SELECT JSON_OBJECT('kind','key','namespace',TABLE_SCHEMA,'table',TABLE_NAME,'name',COLUMN_NAME) FROM information_schema.STATISTICS WHERE INDEX_NAME='PRIMARY' AND (" + chosen + ") ORDER BY SEQ_IN_INDEX;")
+    tables = {}
+    for row in client.query(sql, database):
+        name = (row["namespace"], row["table"])
+        if row["kind"] == "table":
+            tables[name] = {"base": bool(row["base"]), "columns": {}, "primary_key": []}
+        elif name in tables and row["kind"] == "column":
+            tables[name]["columns"][row["name"]] = row["type"]
+        elif name in tables:
+            tables[name]["primary_key"].append(row["name"])
+    return tables
 
 
 def constant_default(expression, *, postgres=False):
