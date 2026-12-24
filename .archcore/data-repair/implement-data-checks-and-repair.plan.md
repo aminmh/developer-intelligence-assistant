@@ -85,12 +85,13 @@ Baseline (2026-12-24, `dc5a31b` on `release.1.9.0`):
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_data_check_suggest.py` passes with no indexed source in the fixture
    - proof: `pytest tests/test_data_check_suggest.py` @ 5f546b6
 
-7. [ ] T7 Data checks section: tables from the database, suggestions, manual form, environment choice, results and samples
+7. [x] T7 Data checks section: tables from the database, suggestions, manual form, environment choice, results and samples
 
    - files: @web/src/components/data-checks/DataChecksPanel.vue @web/src/components/data-checks/CheckForm.vue @web/src/components/data-checks/CheckResult.vue @web/src/components/DatabaseSchemaView.vue @web/src/utils/dataChecks.ts @web/tests/dataChecks.test.ts
    - covers: repair#2-4, repair#7, repair#14, repair#31, repair#33, repair#F4-F5
    - notes: a project with no saved analysis must be able to start from "load tables from the database". `DatabaseSchemaView.vue` is already over 600 lines; add one component tag there and nothing else. Test that the request that saves a run holds no sample value.
    - done when: web `npx tsx --test tests/dataChecks.test.ts` and `npm run lint` pass
+   - proof: web `npx tsx --test tests/dataChecks.test.ts` and `npm run lint` @ a4aa6a9
 
 8. [ ] T8 Draft a check from a description, from source in any indexed language
 
