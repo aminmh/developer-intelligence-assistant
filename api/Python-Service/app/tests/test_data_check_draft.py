@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import agent_tools.navigation  # noqa: F401 — takes its own reference to resolve_source, before a test replaces it
 import agent_tools.source as source
 import infra.remote_consent as consent
 from data_checks import draft, evidence, http
@@ -434,5 +435,6 @@ def test_a_draft_leaves_no_text_in_the_prompt_log(project, monkeypatch, tmp_path
     entries = [json.loads(line) for line in (tmp_path / "prompts.log").read_text().splitlines()]
     assert len(entries) == 4 and all("prompt" not in entry and "response" not in entry for entry in entries)
     assert DESCRIPTION not in json.dumps(entries) and entries[1]["error"] == "RuntimeError"
+    # Debug mode does keep the text of other calls.
     log.record_call(model="m", provider="remote", prompt="another feature", response="answer")
     assert json.loads((tmp_path / "prompts.log").read_text().splitlines()[-1])["prompt"] == "another feature"
