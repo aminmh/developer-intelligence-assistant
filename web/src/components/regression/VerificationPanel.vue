@@ -9,7 +9,7 @@ import { makeRequest } from '../../ui/makeRequest';
 type Report = { report_id: string; kind: string; role: string; label: string | null; created_at: string;
   counts?: Record<string, number>; rate?: number | null; score?: number | null };
 type TestRow = { kind: string; name: string; verdict: string; base_runs: number; candidate: string | null; behavior_changed: boolean };
-type CoverageRow = { file: string; changed: number; executable: number | null; covered: number | null; missed_lines: number[]; note?: string };
+type CoverageRow = { file: string; changed: number | null; executable: number | null; covered: number | null; missed_lines: number[]; note?: string };
 type Verification = { bundle: string; tests: TestRow[]; counts: Record<string, number>; runs: Record<string, number>;
   mutation: { tool: string; score: number | null; totals: Record<string, number>; files: Array<{ file: string; killed: number; survived: number }> } | null;
   change_coverage: { rate: number | null; executable: number; covered: number; files: CoverageRow[]; not_in_report: number } | null;

@@ -15,7 +15,7 @@ MAX_PAGES = 50
 PLAYWRIGHT_MINIMUM = "1.49"     # Locator.ariaSnapshot() first shipped in Playwright 1.49
 # A real run passed on @playwright/test 1.49.1 and 1.66.1 with a Vite React app: snapshots recorded on the base
 # build, a second base run passed, and a changed page failed (2026-12-19, scripts/javascript_templates_live_check.py).
-DEFAULT_PORTS = (("@angular/core", 4200), ("vite", 5173), ("next", 3000), ("nuxt", 3000), ("@vue/cli-service", 8080))
+DEFAULT_ORIGIN = "http://localhost:3000"     # when no page record says where its dev server listens
 
 _HEADER = '''// Page characterization tests from a Developer Assistant regression check.
 //
@@ -53,10 +53,9 @@ def _quote(value: str) -> str:
     return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
-def page_origin(installed: dict[str, str]) -> str:
-    """Where a front end's dev server listens by default, from its installed packages."""
-    port = next((port for package, port in DEFAULT_PORTS if package in installed), 3000)
-    return f"http://localhost:{port}"
+def page_origin(pages: list[Any]) -> str:
+    """Where the front end's dev server listens by default, as its framework plugin says on the page records."""
+    return next((page.origin for page in pages if page.origin), DEFAULT_ORIGIN)
 
 
 def page_tests(pages: list[Any], name: str, origin: str) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:

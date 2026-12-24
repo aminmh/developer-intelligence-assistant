@@ -164,31 +164,36 @@ def list_reports(store: Any, project_id: str, check_id: str) -> list[dict[str, A
     return [_brief(report) for report in store.reports(project_id, check_id)]
 
 
-def _changed(project_id: str, check: dict[str, Any], loader: Callable[[str, str], Any]) -> tuple[dict[str, set[int]], list[Any]]:
-    """Changed candidate lines per file, and the candidate's tests (``test_conventions``)."""
+def _changed(project_id: str, check: dict[str, Any], loader: Callable[[str, str], Any],
+             reports: list[dict[str, Any]]) -> tuple[dict[str, set[int]], list[str], list[Any]]:
+    """Changed candidate lines per file, the changed files past the limit, and the candidate's tests
+    (``test_conventions``). Files the uploaded reports name come first, so the limit drops the least."""
     from agent.core.capability import Capability
-    from bootstrap.verify import MAX_CHANGED_FILES, MAX_FILE_BYTES, changed_lines
+    from bootstrap.verify import MAX_CHANGED_FILES, MAX_FILE_BYTES, changed_lines, reported_files
     from code_quality.framework_evidence import archive_context, collect_capabilities
 
     base = loader(project_id, check["base_revision_id"]).archive_loader()
     candidate = loader(project_id, check["candidate_revision_id"]).archive_loader()
     changed: dict[str, set[int]] = {}
+    uncounted: list[str] = []
     with ExitStack() as stack:
         old = stack.enter_context(archive_context(base, _names(base)))
         new = stack.enter_context(archive_context(candidate, _names(candidate)))
         tests = list(collect_capabilities(new, {Capability.TEST_CONVENTIONS})[Capability.TEST_CONVENTIONS].records)
         old_files = set(old.files)
-        for path in sorted(new.files):
-            if len(changed) >= MAX_CHANGED_FILES:
-                break
+        named = reported_files(reports, set(new.files))
+        for path in sorted(new.files, key=lambda file: (file not in named, file)):
             after = new.read_text(path, MAX_FILE_BYTES)
             before = old.read_text(path, MAX_FILE_BYTES) if path in old_files else None
             if after is None or after == before:
                 continue
+            if len(changed) >= MAX_CHANGED_FILES:
+                uncounted.append(path)
+                continue
             lines = changed_lines(before, after)
             if lines:
                 changed[path] = lines
-    return changed, tests
+    return changed, uncounted, tests
 
 
 def _survivors_on(changed: dict[str, set[int]], survivors: list[dict[str, Any]]) -> dict[str, Any]:
@@ -216,20 +221,24 @@ def verification(store: Any, project_id: str, check_id: str, *, loader: Callable
     uploaded = store.reports(project_id, check_id)
     notes = []
     changed: dict[str, set[int]] = {}
+    uncounted: list[str] = []
     tests: list[Any] = []
     try:
-        changed, tests = _changed(project_id, check, loader)
+        changed, uncounted, tests = _changed(project_id, check, loader, uploaded)
     except Exception:  # noqa: BLE001 — the verdicts still stand without the change's lines
         notes.append("The two revisions' sources could not be read, so change coverage and tests to run are left out.")
+    if uncounted:
+        notes.append(f"{len(changed) + len(uncounted)} files changed. Changed lines are counted for {len(changed)} of "
+                     f"them, files your reports name first; the other {len(uncounted)} are listed without line counts.")
     views = consumers(project_id, notes) if check["report"].get("routes") else None
     mutation = mutation_summary(uploaded)
     if mutation is not None and changed:
         mutation["changed_lines"] = _survivors_on(changed, mutation.get("survivors") or [])
     result = {"check_id": check_id, **verify_tests(check_id, uploaded), "mutation": mutation,
-              "change_coverage": change_coverage(changed, uploaded),
-              "tests_to_run": tests_to_run(check["report"], tests, set(changed), views)
+              "change_coverage": change_coverage(changed, uploaded, uncounted),
+              "tests_to_run": tests_to_run(check["report"], tests, {*changed, *uncounted}, views)
               if changed or check["report"].get("tests") or views else [],
-              "changed_files": len(changed), "reports": [_brief(report) for report in uploaded], "notes": notes}
+              "changed_files": len(changed) + len(uncounted), "reports": [_brief(report) for report in uploaded], "notes": notes}
     if not uploaded:
         result["notes"].append("No reports uploaded yet. Run the bundle's tests on the base version with a JUnit "
                                "reporter and upload the report with role 'base'.")

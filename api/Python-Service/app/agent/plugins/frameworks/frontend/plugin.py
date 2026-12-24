@@ -16,6 +16,17 @@ from agent.core.types import AnalysisFinding, AnalysisResult, AnalysisScope, Det
 from agent.interfaces.validator import Validator
 
 FRONTEND_CONFIDENCE = 0.8
+# The first package an app depends on directly decides where its dev server listens by default.
+DEV_SERVER_PORTS = (("@angular/core", 4200), ("vite", 5173), ("next", 3000), ("nuxt", 3000), ("@vue/cli-service", 8080))
+
+
+def dev_origin(app_dir) -> str:
+    """The default dev server address of the app in ``app_dir``, or "" when no known package tells."""
+    from agent.plugins.languages.typescript.packages import manifest_dependencies
+
+    direct, _dev = manifest_dependencies(app_dir)
+    port = next((port for package, port in DEV_SERVER_PORTS if package in direct), None)
+    return f"http://localhost:{port}" if port else ""
 
 
 class _FrontendFrameworkPlugin:
@@ -37,6 +48,7 @@ class _FrontendFrameworkPlugin:
             return []
         ui_map = build_ui_map(context.root, app)
         prefix = f"{app['root']}/" if app.get("root") else ""
+        origin = dev_origin(context.root / app["root"])
         records = []
         for route in ui_map["routes"]:
             path = route.get("path") or ""
@@ -45,7 +57,8 @@ class _FrontendFrameworkPlugin:
             template = re.sub(r":(\w+)\??", r"{\1}", path)
             records.append(PageRecord(framework=self.name, path=template, component=route.get("component"),
                                       file=prefix + (route.get("source_file") or route.get("file") or ""),
-                                      line=route.get("line") or 1, params=tuple(re.findall(r"\{(\w+)\}", template))))
+                                      line=route.get("line") or 1, params=tuple(re.findall(r"\{(\w+)\}", template)),
+                                      origin=origin))
         return list({record.path: record for record in records}.values())
 
     def _app(self, root) -> dict | None:

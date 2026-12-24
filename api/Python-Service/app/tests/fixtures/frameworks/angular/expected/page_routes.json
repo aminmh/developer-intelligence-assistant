@@ -4,6 +4,7 @@
   "file": "src/app/app-routing.module.ts",
   "framework": "angular",
   "line": 8,
+  "origin": "http://localhost:4200",
   "params": [],
   "path": "/orders"
  },
@@ -12,6 +13,7 @@
   "file": "src/app/app-routing.module.ts",
   "framework": "angular",
   "line": 9,
+  "origin": "http://localhost:4200",
   "params": [
    "id"
   ],

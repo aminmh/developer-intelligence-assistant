@@ -371,7 +371,7 @@ def build_bundle(check: dict[str, Any], probes: list[dict[str, Any]], baseline: 
     if pages:
         from regression.pages import page_origin, page_tests
 
-        page_file, page_skipped = page_tests(pages, name, page_origin(installed or {}))
+        page_file, page_skipped = page_tests(pages, name, page_origin(pages))
         files += [page_file] if page_file else []
         skipped += page_skipped
     if probes:
