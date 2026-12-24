@@ -419,6 +419,8 @@ from routers.bug_reporting import router as bug_reporting_router
 app.include_router(bug_reporting_router)
 from routers.framework_updates import router as framework_updates_router  # noqa: E402 — after app exists
 app.include_router(framework_updates_router)
+from data_checks.http import router as data_checks_router  # noqa: E402 — after app exists
+app.include_router(data_checks_router)
 
 app.add_middleware(
     CORSMiddleware,

@@ -306,3 +306,32 @@ def test_project_purge_removes_handoff_rows_and_keeps_member_identities(local_st
         else:
             assert _count(files["handoffs"], f"SELECT count(*) FROM {table} WHERE project_id='shop'") == 0, table
             assert _count(files["handoffs"], f"SELECT count(*) FROM {table} WHERE project_id='other'") == 1, table
+
+
+def test_project_purge_removes_data_checks_their_runs_and_environments(local_stores, tmp_path):
+    from data_checks.store import TABLES, DataCheckStore
+
+    files = local_stores["files"]
+    files["data_checks"] = tmp_path / "data_checks.sqlite"
+    DataCheckStore(files["data_checks"])
+    with sqlite3.connect(files["data_checks"]) as db:
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        assert tables == set(TABLES)
+        for table in TABLES:
+            for project in ("shop", "other"):
+                _insert(db, table, project_id=project)
+    inventory.invalidate()
+    planned = deletion.plan({"kind": "project", "project_id": "shop"})
+    job = deletion.start(planned["target"], planned["hash"], {"sub": "admin"},
+                         journal=local_stores["journal"], background=False)
+    assert local_stores["journal"].job(job["job_id"])["state"] == "succeeded"
+    for table in TABLES:
+        assert _count(files["data_checks"], f"SELECT count(*) FROM {table} WHERE project_id='shop'") == 0, table
+        assert _count(files["data_checks"], f"SELECT count(*) FROM {table} WHERE project_id='other'") == 1, table
+
+
+def test_the_data_check_store_is_the_file_data_management_lists(tmp_path, monkeypatch):
+    from data_checks.store import DataCheckStore
+
+    monkeypatch.setenv("TELEMETRY_SNAPSHOT_ROOT", str(tmp_path))
+    assert DataCheckStore().path == paths.sqlite_files()["data_checks"] == tmp_path / "data_checks.sqlite"
