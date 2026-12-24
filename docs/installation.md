@@ -80,6 +80,12 @@ marked `/etc/hosts` block, preserving unrelated entries. Conflicting existing
 hostname mappings stop installation. Firefox or another separate browser profile
 may need its own `mkcert -install` trust setup.
 
+Sign-in with GitLab or GitHub is optional and off by default. The installer does
+not configure it: add the provider's values to `web/.env` as described under
+"Sign in with GitLab or GitHub" in the README, then restart the web service. The
+callback uses the application hostname above, for example
+`https://app.localhost.dev/api/auth/git/gitlab/callback`.
+
 Application and provider URLs, redirects/origins, secure cookies, uploads, MinIO
 console, draw.io and Outline addresses follow the selected configuration. On
 resume the installer reconciles persisted OIDC client addresses after checking

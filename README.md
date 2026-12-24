@@ -372,6 +372,35 @@ secret and bootstrap administrator subject before starting the web service. The 
 can grant project roles (`viewer`, `operator`, `admin`) from the Project access control in the UI.
 The Python service has no host-published port; browser calls go through the authenticated web API.
 
+#### Sign in with GitLab or GitHub
+
+Developers can also sign in with GitLab or GitHub, beside OIDC. They then open the projects whose Git
+source is a repository they belong to, and can add their other repositories from the project switcher.
+OIDC stays required: the first administrator comes from it.
+
+| Role in Git | Role in the app |
+|---|---|
+| GitLab Developer or higher; GitHub write, maintain or admin | `operator` |
+| GitLab Reporter; GitHub triage, or read on a private repository | `viewer` |
+| GitLab Guest; a public repository the person does not belong to | No access |
+
+- Git never grants `admin`. A role given by hand in Project access wins and does not expire.
+- Membership is checked at each sign-in. Access from Git pauses 7 days after the last check, until the
+  person signs in again.
+- A Git source grants access only when an administrator connected it, or when the project was added from Git.
+- Git tokens stay in server memory for the session and are never written to disk. To keep a private
+  repository in sync after sign-out, save an access token under **Knowledge base → Git source**.
+- A Git account and an OIDC account are separate people to the app, even with the same email address.
+
+Set up the provider, put its values in `web/.env`, and restart the web service:
+
+- **GitLab:** create a confidential OAuth application with the scopes `read_api` and `read_repository` and
+  the callback `<WEB_ORIGIN>/api/auth/git/gitlab/callback`.
+- **GitHub:** create a GitHub App (not an OAuth App) with read-only access to Metadata, Contents and Email
+  addresses and the callback `<WEB_ORIGIN>/api/auth/git/github/callback`. Install it on the repositories.
+
+Settings, logs, saved analyses and the evaluator cover every project, so only administrators can open them.
+
 ### Runtime telemetry
 
 Runtime shows opted-in containers and sampled requests for an indexed project revision, including
@@ -578,6 +607,11 @@ Key environment variables / flags (with defaults):
 | `SESSION_COOKIE_SECURE` | `true` | Set `false` only for local HTTP development |
 | `AUTH_STORE_PATH` | `data/auth-store.json` | Persisted server-side sessions and project memberships |
 | `WEB_ORIGIN` | `http://localhost:3000` | Allowed browser origin for credentialed API requests |
+| `GITLAB_LOGIN_URL` | `https://gitlab.com` | GitLab address for sign-in; HTTPS, without a path |
+| `GITLAB_LOGIN_CLIENT_ID` / `GITLAB_LOGIN_CLIENT_SECRET` | unset | GitLab OAuth application; both are needed to show the button |
+| `GITLAB_LOGIN_GROUPS` | unset | Comma-separated groups whose repositories people may add; required for gitlab.com |
+| `GITHUB_LOGIN_CLIENT_ID` / `GITHUB_LOGIN_CLIENT_SECRET` | unset | GitHub App; both are needed to show the button |
+| `GITHUB_LOGIN_OWNERS` | unset | Comma-separated owners whose repositories people may add; unset turns adding off |
 
 Most UI-visible settings are stored in SQLite and editable from the app — see `api/Python-Service/app/settings_store.py`.
 

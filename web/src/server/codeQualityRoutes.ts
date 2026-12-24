@@ -1,4 +1,5 @@
 import type { Express, Response } from 'express';
+import { syncFields, type SignInToken } from './gitLoginRoutes';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { RAGService } from './rag';
 import { deployEventFromGitHub, forwardDeployEvent } from './releaseStatusPublisher';
@@ -26,6 +27,11 @@ type RouteDependencies = {
   /** How long the handshake waits for a test delivery (default 30 s), and how often it looks. */
   handshakeDeliveryTimeoutMs?: number;
   handshakePollMs?: number;
+  /** The configuring user's own Git token while they are signed in with Git, for a source without a saved token
+   * (.archcore/git-sign-in/git-sign-in.spec.md). */
+  signInToken?: (sub: string, source: { remote_url?: string | null }) => SignInToken | null;
+  /** Whether a project was added from a private repository, which cannot be fetched without a token. */
+  isPrivateGitProject?: (projectId: string) => boolean;
 };
 
 /** Signed requests to the desktop OS credential helper (Bearer tokens of saved benchmark targets). */
@@ -434,8 +440,15 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
       const data = await config.json().catch(() => ({})) as any;
       const credentialId = data.source?.credential_id;
       if (!config.ok || typeof credentialId !== 'string') return res.status(config.status || 404).json(data);
+      const signIn = dependencies.signInToken?.(user.sub, data.source) ?? null;
       const credentialStatus = await callGitCredentialHelper(req.params.projectId, credentialId,
-        'code-quality-github-manage', 'POST', { action: 'status' });
+        'code-quality-github-manage', 'POST', { action: 'status' }).catch((error) => { if (signIn) return null; throw error; });
+      if (signIn && (!credentialStatus?.response.ok || credentialStatus.data.saved !== true)) {
+        const synced = await forward(`/telemetry/git/projects/${encodeURIComponent(req.params.projectId)}/sync`, user,
+          { method: 'POST', body: JSON.stringify(syncFields(signIn)) });
+        return await reply(res, synced, 'Git source synchronization failed.');
+      }
+      if (!credentialStatus) return res.status(503).json({ detail: 'The desktop OS credential helper is unavailable.' });
       if (!credentialStatus.response.ok) return res.status(credentialStatus.response.status).json(credentialStatus.data);
       let token: string | undefined;
       if (credentialStatus.data.saved === true) {
@@ -452,19 +465,23 @@ export function registerCodeQualityRoutes(app: Express, dependencies: RouteDepen
 
   // Fetch the branch with the saved token (from the desktop helper) and sync it as the configuring user.
   // The webhook and the scheduled reconcile share this; neither trusts a pushed commit on its own.
-  type GitTarget = { project_id: string; user_id: string; credential_id: string; branch?: string };
+  type GitTarget = { project_id: string; user_id: string; credential_id: string; branch?: string; remote_url?: string | null };
   const syncGitTarget = async (target: GitTarget, pushedBy?: string): Promise<boolean> => {
+    const signIn = dependencies.signInToken?.(target.user_id, target) ?? null;
     const credentialStatus = await callGitCredentialHelper(target.project_id, target.credential_id,
-      'code-quality-github-manage', 'POST', { action: 'status' });
-    if (!credentialStatus.response.ok) return false;
+      'code-quality-github-manage', 'POST', { action: 'status' }).catch((error) => { if (signIn) return null; throw error; });
+    const useSignIn = signIn && (!credentialStatus?.response.ok || credentialStatus.data.saved !== true);
+    if (!useSignIn && !credentialStatus?.response.ok) return false;
+    // Without any token a private repository can only fail; its last good state stays until a token is there.
+    if (!useSignIn && credentialStatus?.data.saved !== true && dependencies.isPrivateGitProject?.(target.project_id)) return false;
     let token: string | undefined;
-    if (credentialStatus.data.saved === true) {
+    if (!useSignIn && credentialStatus?.data.saved === true) {
       const credential = await callGitCredentialHelper(target.project_id, target.credential_id, 'code-quality-github-fetch', 'POST', {});
       if (!credential.response.ok || typeof credential.data.token !== 'string') return false;
       token = credential.data.token;
     }
     const sync = await forward(`/telemetry/git/projects/${encodeURIComponent(target.project_id)}/sync`,
-      { sub: target.user_id }, { method: 'POST', body: JSON.stringify({ ...(token ? { token } : {}),
+      { sub: target.user_id }, { method: 'POST', body: JSON.stringify({ ...(useSignIn ? syncFields(signIn) : token ? { token } : {}),
         ...(pushedBy ? { pushed_by: pushedBy } : {}) }) });
     return sync.ok;
   };

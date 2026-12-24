@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
-import { Check, ChevronsUpDown, Link2, LoaderCircle, Plus, RefreshCw, Search, TriangleAlert, Users } from 'lucide-vue-next';
+import { Check, ChevronsUpDown, GitBranch, Link2, LoaderCircle, Plus, RefreshCw, Search, TriangleAlert, Users } from 'lucide-vue-next';
 import { useProjectScope, type ScopeProject, type ScopeRevision } from '../composables/useProjectScope';
 import { describeRevision, relativeAge } from '../utils/chatRevisions';
 import { validateUploadIdentity } from '../services/uploadIdentity';
 
-defineProps<{ canManageAccess?: boolean }>();
-const emit = defineEmits<{ (e: 'openAccess'): void }>();
+defineProps<{ canManageAccess?: boolean; gitLabel?: string }>();
+const emit = defineEmits<{ (e: 'openAccess'): void; (e: 'addFromGit'): void }>();
 
 const scope = useProjectScope();
 const open = ref(false);
@@ -158,6 +158,9 @@ onBeforeUnmount(() => { document.removeEventListener('pointerdown', onPointerDow
             <button v-if="newProjectId" type="button" class="ps-new" :disabled="!!newProjectError" @click="chooseNew">
               <Plus aria-hidden="true" />
               <span>Start new project <b>{{ newProjectId }}</b><em v-if="newProjectError">{{ newProjectError }}</em></span>
+            </button>
+            <button v-if="gitLabel" type="button" class="ps-new" @click="hide(true); emit('addFromGit')">
+              <GitBranch aria-hidden="true" /><span>Add from {{ gitLabel }}</span>
             </button>
           </div>
 

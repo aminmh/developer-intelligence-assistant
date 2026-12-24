@@ -7,11 +7,13 @@ import dotenv from 'dotenv';
 import { RAGService } from './src/server/rag';
 import { UploadedFile } from './src/types';
 import { openDocument, complete as completeDockerfile, format as formatDockerfile, closeSession as closeDockerfileSession, closeAllSessions, bridgeStatus } from './src/server/dockerfileLanguageBridge';
+import { registerGitSignIn } from './src/server/gitLoginRoutes';
+import { loginProviders } from './src/server/gitLogin';
 import { installOidcAuth, authRoleFor, authIsGlobalAdmin, authCanRunRuntimeSetup, authProjectsFor, authRemoveProjectMemberships,
   authCreateIdeToken, authIssueCiToken, authIssueTeammateToken, authListIdeTokens, authRevokeIdeToken, authUserForIdeToken,
   authIssueEventToken, authListEventTokens, authRevokeEventToken, authEventTokenFor,
   authIssueFeedToken, authFeedTokenStatus, authRevokeFeedToken, authUserForFeedToken,
-  authOnMembershipChange, authOnSignIn, authMemberships } from './src/server/oidcAuth';
+  authOnMembershipChange, authOnSignIn, authMemberships, authGitProject } from './src/server/oidcAuth';
 import { registerHandoffRoutes } from './src/server/handoffRoutes';
 import { registerDataAdminRoutes } from './src/server/dataAdminRoutes';
 import { createCredentialHelper, registerCodeQualityRoutes } from './src/server/codeQualityRoutes';
@@ -371,7 +373,12 @@ async function startServer() {
   const gitSync: { run?: (target: GitTarget, pushedBy?: string) => Promise<boolean> } = {};
   registerGitLabWebhook(app, { apiUrl: PYTHON_API_URL, internalSecret: INTERNAL_SECRET,
     syncGitTarget: async (target, pushedBy) => (gitSync.run ? gitSync.run(target, pushedBy) : false) });
+  // Git sign-in runs before sessions exist; its project routes sit behind the session check below
+  // (.archcore/git-sign-in/git-sign-in.spec.md).
+  const gitLogin = registerGitSignIn(app, { apiUrl: PYTHON_API_URL, internalSecret: INTERNAL_SECRET,
+    webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000', providers: loginProviders(), getUser: (res) => (res.locals as any).authUser });
   installOidcAuth(app);
+  gitLogin.registerProjects();
   const bugReporter = registerBugReporting(app, PYTHON_API_URL, INTERNAL_SECRET, res => Boolean(res.locals.authUser && authIsGlobalAdmin(res.locals.authUser)));
   process.on('uncaughtExceptionMonitor', error => bugReporter.capture(error, 'process'));
   registerIdeTokenRoutes(app, ide);
@@ -746,6 +753,8 @@ async function startServer() {
   });
 
   const codeQuality = registerCodeQualityRoutes(app, {
+    signInToken: (sub, source) => gitLogin.tokenFor(sub, source),
+    isPrivateGitProject: (projectId) => authGitProject(projectId)?.private === true,
     apiUrl: PYTHON_API_URL,
     internalSecret: INTERNAL_SECRET,
     helperUrl: process.env.RUNTIME_HELPER_URL || 'http://127.0.0.1:47831',

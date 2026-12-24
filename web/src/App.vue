@@ -20,9 +20,12 @@ import {
   GitCommitHorizontal,
   FolderSync,
   HardDrive,
+  GitBranch,
 } from 'lucide-vue-next';
 import BrandLogo from './components/BrandLogo.vue';
 import ProjectSwitcher from './components/ProjectSwitcher.vue';
+import GitProjectPicker from './components/GitProjectPicker.vue';
+import { gitMemberNote, providerOf, signInMessage, type GitProvider } from './utils/gitSignIn';
 import ToastStack from './components/ToastStack.vue';
 import { toast } from './composables/useToasts';
 import { useProjectScope } from './composables/useProjectScope';
@@ -71,7 +74,13 @@ const authProjects = ref<Array<{ project_id: string; role: 'viewer' | 'operator'
 const memberPanelOpen = ref(false);
 const memberSubject = ref('');
 const memberRole = ref<'viewer' | 'operator' | 'admin'>('viewer');
-const members = ref<Array<{ subject: string; role: 'viewer' | 'operator' | 'admin' }>>([]);
+const members = ref<Array<{ subject: string; role: 'viewer' | 'operator' | 'admin'; name?: string;
+  git?: { provider: string; checked_at: string; active: boolean } }>>([]);
+// Sign-in with GitLab or GitHub, beside SSO. A Git account can also add its repositories as projects.
+const gitProviders = ref<GitProvider[]>([]);
+const gitProvider = computed(() => providerOf(authUser.value?.sub, gitProviders.value));
+const gitPickerOpen = ref(false);
+const signInNotice = ref('');
 // Per-project consent for sending source to the external model; null = not loaded.
 const remoteSourceAllowed = ref<boolean | null>(null);
 const remoteSourceSaving = ref(false);
@@ -250,6 +259,32 @@ const saveProjectMember = async () => {
 const deleteProjectMember = async (subject: string) => {
   const response = await makeRequest(`/api/auth/projects/${encodeURIComponent(uploadProjectId.value.trim())}/members/${encodeURIComponent(subject)}`, { method: 'DELETE' });
   if (response.ok) await loadProjectMembers();
+  else triggerToast((await response.json().catch(() => ({}))).error || 'The member could not be removed.', false);
+};
+const loadIdentity = async () => {
+  const response = await makeRequest('/api/auth/me');
+  if (!response.ok) return;
+  const identity = await response.json();
+  authUser.value = identity.user;
+  developmentAuth.value = identity.developmentMode === true;
+  authProjects.value = identity.projects ?? [];
+};
+const loadGitProviders = async () => {
+  try {
+    const response = await makeRequest('/api/auth/providers');
+    if (response.ok) gitProviders.value = (await response.json()).providers ?? [];
+  } catch { /* SSO is still offered */ }
+};
+const takeSignInNotice = () => {
+  const url = new URL(window.location.href);
+  signInNotice.value = signInMessage(url.searchParams.get('signin'));
+  if (!url.searchParams.has('signin')) return;
+  url.searchParams.delete('signin');
+  window.history.replaceState(window.history.state, '', url);
+};
+const openAddedProject = async (projectId: string) => {
+  await Promise.all([loadIdentity().catch(() => undefined), scope.load()]);
+  scope.select(projectId);
 };
 const logout = async () => {
   await makeRequest('/api/auth/logout', { method: 'POST' });
@@ -1270,17 +1305,12 @@ const restoreConversation = async () => {
 
 onMounted(async () => {
   window.addEventListener('popstate', syncTabFromHistory);
-  try {
-    const authResponse = await makeRequest('/api/auth/me');
-    if (authResponse.ok) {
-      const identity = await authResponse.json();
-      authUser.value = identity.user;
-      developmentAuth.value = identity.developmentMode === true;
-      authProjects.value = identity.projects ?? [];
-    }
-  } catch { /* the sign-in surface below handles an unavailable API */ }
+  takeSignInNotice();
+  // An unavailable API leaves the sign-in surface below.
+  await Promise.all([loadIdentity().catch(() => undefined), loadGitProviders()]);
   authChecked.value = true;
   if (!authUser.value) return;
+  if (signInNotice.value) triggerToast(signInNotice.value, false);
   sidebarCollapsed.value = localStorage.getItem('dev-assistant-sidebar-collapsed') === 'true';
   fetchConfig();
   void restoreConversation();
@@ -1368,8 +1398,14 @@ onUnmounted(() => narrowQuery?.removeEventListener('change', syncNarrow));
     <div class="app-gate-card app-glass">
       <span class="brand-logo mx-auto block"><BrandLogo /></span>
       <h1 class="mt-5 text-lg font-semibold" style="color: var(--shell-text)">Sign in to <span class="font-mono">dev<span class="brand-title-dot">.</span>assistant</span></h1>
-      <p class="mt-2 text-sm" style="color: var(--shell-text-2)">Use your organization's identity provider to continue.</p>
-      <a href="/api/auth/login" class="app-btn-primary mt-6 h-10 px-5 text-sm">Continue with SSO</a>
+      <p class="mt-2 text-sm" style="color: var(--shell-text-2)">{{ gitProviders.length ? 'Use your organization account, or the Git account that can open your repositories.' : "Use your organization's identity provider to continue." }}</p>
+      <p v-if="signInNotice" role="alert" class="gate-notice">{{ signInNotice }}</p>
+      <div class="gate-actions">
+        <a href="/api/auth/login" class="app-btn-primary h-10 justify-center px-5 text-sm">Continue with SSO</a>
+        <a v-for="item in gitProviders" :key="item.provider" :href="`/api/auth/git/${item.provider}/login`" class="gate-git">
+          <GitBranch class="h-4 w-4" aria-hidden="true" />Continue with {{ item.label }}<small v-if="item.provider === 'gitlab'">{{ item.host }}</small>
+        </a>
+      </div>
       <p class="mt-4 text-xs" style="color: var(--shell-text-3)">If sign-in isn't available, the server administrator needs to configure OIDC and the bootstrap admin subject.</p>
     </div>
   </div>
@@ -1465,7 +1501,7 @@ onUnmounted(() => narrowQuery?.removeEventListener('change', syncNarrow));
           <p class="app-page-desc hidden truncate md:block">{{ currentPage.description }}</p>
         </div>
         <div class="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
-          <ProjectSwitcher :can-manage-access="isProjectAdmin" @open-access="openProjectAccess" />
+          <ProjectSwitcher :can-manage-access="isProjectAdmin" :git-label="gitProvider?.label" @open-access="openProjectAccess" @add-from-git="gitPickerOpen = true" />
           <button
             v-if="isProjectAdmin"
             type="button"
@@ -1482,6 +1518,8 @@ onUnmounted(() => narrowQuery?.removeEventListener('change', syncNarrow));
           </span>
         </div>
       </header>
+
+      <GitProjectPicker v-if="gitPickerOpen && gitProvider" :provider="gitProvider" @close="gitPickerOpen = false" @added="openAddedProject" />
 
       <!-- Project access: members, external model consent, retention, folder sync -->
       <Transition name="app-panel">
@@ -1509,11 +1547,12 @@ onUnmounted(() => narrowQuery?.removeEventListener('change', syncNarrow));
             </div>
             <div class="flex flex-wrap gap-1.5">
               <span v-for="member in members" :key="member.subject" class="app-tag">
-                {{ member.subject }} · {{ member.role }}
+                <button type="button" class="member-name" :title="`${member.subject}. Click to set the role by hand.`" @click="memberSubject = member.subject; memberRole = member.role">{{ member.name || member.subject }} · {{ member.role }}</button>
+                <small v-if="member.git" :data-paused="!member.git.active">{{ gitMemberNote(member.git) }}</small>
                 <button v-if="isProjectAdmin" type="button" class="app-icon-btn" :aria-label="`Hand off ${member.subject}'s work`" :title="`Hand off ${member.subject}'s work`" @click="handOff(member.subject)">
                   <ArrowRightLeft aria-hidden="true" />
                 </button>
-                <button type="button" class="app-icon-btn" :aria-label="`Remove ${member.subject}`" :title="`Remove ${member.subject}`" @click="deleteProjectMember(member.subject)">
+                <button v-if="!member.git" type="button" class="app-icon-btn" :aria-label="`Remove ${member.subject}`" :title="`Remove ${member.subject}`" @click="deleteProjectMember(member.subject)">
                   <X aria-hidden="true" />
                 </button>
               </span>

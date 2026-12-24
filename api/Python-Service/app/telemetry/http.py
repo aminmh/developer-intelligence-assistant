@@ -149,7 +149,7 @@ async def synchronize_git_source(project_id: str, request: Request) -> dict:
         payload = await _read_git_source_json(request)
         pushed_by = payload.get("pushed_by") if isinstance(payload.get("pushed_by"), str) else None
         result = await run_in_threadpool(lambda: GitSourceService().synchronize(
-            user_id, project_id, payload.get("token"), pushed_by=pushed_by))
+            user_id, project_id, payload.get("token"), pushed_by=pushed_by, token_username=payload.get("token_username")))
         return result
     except GitSyncError as exc:
         raise HTTPException(422 if exc.code in {"git_source_missing", "git_credential_invalid"} else 503,
@@ -164,7 +164,7 @@ def git_sources(request: Request) -> dict:
     authorize_internal(request)
     return {"sources": [{"project_id": row["project_id"], "user_id": row["user_id"],
                          "repository": row["repository"], "branch": row["branch"],
-                         "credential_id": row["credential_id"]}
+                         "credential_id": row["credential_id"], "remote_url": row["remote_url"]}
                         for row in get_registry().list_git_sources()]}
 
 
@@ -241,7 +241,7 @@ def git_webhook_target(repository: str, request: Request) -> dict:
     material = verification_material(source, get_registry().root) or {"provider": provider_for(source)}
     return {"project_id": source["project_id"], "user_id": source["user_id"],
             "repository": source["repository"], "branch": source["branch"],
-            "credential_id": source["credential_id"], **material}
+            "credential_id": source["credential_id"], "remote_url": source.get("remote_url"), **material}
 
 
 @git_router.post("/projects/{project_id}/webhook-secret")

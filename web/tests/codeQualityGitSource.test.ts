@@ -3,17 +3,17 @@ import test from 'node:test';
 import { createHmac } from 'node:crypto';
 import { registerCodeQualityRoutes } from '../src/server/codeQualityRoutes';
 
-function routeHarness() {
+function routeHarness(more: Record<string, unknown> = {}) {
   const handlers = new Map<string, (...args: any[]) => Promise<unknown>>();
   const app = Object.fromEntries(['get', 'post', 'put', 'delete', 'patch'].map((method) => [method,
     (path: string, handler: (...args: any[]) => Promise<unknown>) => handlers.set(`${method.toUpperCase()} ${path}`, handler)]));
-  registerCodeQualityRoutes(app as any, {
+  const routes = registerCodeQualityRoutes(app as any, {
     apiUrl: 'http://python-api', internalSecret: 'x'.repeat(40), helperUrl: 'http://127.0.0.1:47831',
-    webOrigin: 'http://localhost:3000', getUser: () => ({ sub: 'alice' }), canAccessProject: () => true,
-  });
+    webOrigin: 'http://localhost:3000', getUser: () => ({ sub: 'alice' }), canAccessProject: () => true, ...more,
+  } as any);
   const response = { statusCode: 200, body: undefined as any,
     status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return this; } };
-  return { handlers, response };
+  return { handlers, response, routes };
 }
 
 test('Git synchronization forwards a one-use project-scoped OS token without returning it', async () => {
@@ -67,6 +67,50 @@ test('public Git repositories synchronize without retrieving a stored token', as
     await handler({ params: { projectId: 'pizza' } }, response);
     assert.equal(response.statusCode, 200);
     assert.equal(calls.some((call) => call.url.endsWith('/code-quality-github-use')), false);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('without a saved token, sync uses the signed-in user\'s own Git token, even when the desktop helper is down', async () => {
+  const originalFetch = globalThis.fetch;
+  const run = async (helper: () => Response, signIn: unknown) => {
+    const asked: any[] = [];
+    const { handlers, response } = routeHarness({ signInToken: (sub: string, source: any) => { asked.push([sub, source.remote_url]); return signIn; } });
+    let sent: any;
+    globalThis.fetch = (async (input: any, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/projects/pizza')) return new Response(JSON.stringify({ source: { credential_id: 'c', remote_url: 'https://git.example.com/a/b.git' } }));
+      if (url.endsWith('/code-quality-github')) return helper();
+      if (url.endsWith('/code-quality-github-use')) return new Response(JSON.stringify({ token: 'saved' }));
+      sent = JSON.parse(String(init?.body)); return new Response('{}');
+    }) as typeof fetch;
+    await handlers.get('POST /api/code-quality/projects/:projectId/git-source/sync')!({ params: { projectId: 'pizza' } }, response);
+    assert.deepEqual(asked, [['alice', 'https://git.example.com/a/b.git']]);
+    return { sent, status: response.statusCode };
+  };
+  const token = { token: 'mine', username: 'oauth2' };
+  const mine = { token: 'mine', token_username: 'oauth2' };
+  try {
+    assert.deepEqual((await run(() => new Response('{"saved":false}'), token)).sent, mine);
+    assert.deepEqual((await run(() => { throw new Error('down'); }, token)).sent, mine);
+    assert.deepEqual((await run(() => new Response('{"saved":true}'), token)).sent, { token: 'saved' }, 'a saved token still comes first');
+    assert.equal((await run(() => { throw new Error('down'); }, null)).sent, undefined);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('a private project added from Git is skipped, not failed, while no token is available', async () => {
+  const originalFetch = globalThis.fetch;
+  const { routes } = routeHarness({ isPrivateGitProject: (id: string) => id === 'private' });
+  const synced: string[] = [];
+  globalThis.fetch = (async (input: any) => {
+    const url = String(input);
+    if (url.endsWith('/code-quality-github')) return new Response('{"saved":false}');
+    synced.push(url); return new Response('{}');
+  }) as typeof fetch;
+  try {
+    const target = { user_id: 'alice', credential_id: 'c' };
+    assert.equal(await routes.syncGitTarget({ ...target, project_id: 'private' }), false);
+    assert.deepEqual(synced, []);
+    assert.equal(await routes.syncGitTarget({ ...target, project_id: 'public' }), true);
   } finally { globalThis.fetch = originalFetch; }
 });
 
