@@ -26,6 +26,8 @@ type Source = {
 type SavedCheck = { digest: string; status: string; version: number };
 
 const TOKEN_SECONDS = 120;
+// Two answers of the external model, each within the 60 seconds the API gives it, and the search before them.
+const DRAFT_MS = 150_000;
 const MAX_BODY = 256 * 1024;
 // The helper reads at most 4 MiB of catalog. The signed result repeats part of it.
 const MAX_CATALOG = 12 * 1024 * 1024;
@@ -78,11 +80,11 @@ export function registerDataCheckRoutes(app: Express, dependencies: DataCheckDep
     return { user, project };
   }
 
-  const call = (path: string, user: NonNullable<User>, method = 'GET', body?: unknown, limit = MAX_BODY) => {
+  const call = (path: string, user: NonNullable<User>, method = 'GET', body?: unknown, limit = MAX_BODY, timeout = 10_000) => {
     const text = body === undefined ? undefined : JSON.stringify(body);
     if (text !== undefined && text.length > limit) throw new Refusal(413, 'The request is too large.');
     return fetch(`${dependencies.apiUrl}${path}`, {
-      method, body: text, signal: AbortSignal.timeout(10_000),
+      method, body: text, signal: AbortSignal.timeout(timeout),
       headers: { 'X-Internal-Secret': dependencies.internalSecret, 'X-User-Id': user.sub,
         'X-Application-Origin': dependencies.webOrigin, ...(text === undefined ? {} : { 'Content-Type': 'application/json' }) },
     });
@@ -175,6 +177,9 @@ export function registerDataCheckRoutes(app: Express, dependencies: DataCheckDep
 
   route('post', '/suggestions', 'operator', async (req, res, user, project) =>
     reply(res, await call(projectPath(project, '/suggestions'), user, 'POST', bodyOf(req, RESULT_FIELDS), MAX_CATALOG)));
+
+  route('post', '/draft', 'operator', async (req, res, user, project) =>
+    reply(res, await call(projectPath(project, '/draft'), user, 'POST', bodyOf(req, ['description', 'engine', 'table', 'tables']), MAX_CATALOG, DRAFT_MS)));
 
   // Environments
 

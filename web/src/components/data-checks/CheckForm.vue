@@ -138,7 +138,7 @@ function save() {
 .dc-group { display: grid; gap: .5rem; justify-items: start; min-width: 0; max-width: 100%; margin: 0; padding: 0; border: 0; }
 .dc-group > legend { margin-bottom: .35rem; padding: 0; font-size: .8rem; color: var(--shell-text-2); }
 .dc-add { justify-self: start; }
-.dc-values { width: 100%; height: auto; padding: .5rem .625rem; resize: vertical; }
+textarea.dc-values { width: 100%; height: auto; padding: .5rem .625rem; resize: vertical; }
 .dc-term { padding-bottom: .5rem; border-bottom: 1px dashed var(--shell-line); }
 .dc-words { margin: 0; font-size: .8125rem; line-height: 1.55; color: var(--shell-text); }
 .dc-words[data-problem="true"] { color: #fb7185; }

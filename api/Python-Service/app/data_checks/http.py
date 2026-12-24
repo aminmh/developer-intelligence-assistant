@@ -10,11 +10,13 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from data_checks.draft import DraftFailed, DraftUnavailable, draft_check
 from data_checks.model import Check, CheckError, parse_check
 from data_checks.receipts import InvalidReceipt, verify
 from data_checks.sql import DIALECTS, RenderError, render_file
 from data_checks.store import Conflict, DataCheckStore
 from data_checks.suggest import suggest
+from guardrails.secrets import GuardrailError
 from telemetry.http import authorize_internal
 
 router = APIRouter(prefix="/data-checks/projects/{project_id}", tags=["Data checks"],
@@ -86,6 +88,36 @@ class RunProvenance(Strict):
     engine_version: Text
     database: Text
     ran_at: Moment
+
+
+class SchemaColumn(Strict):
+    name: Text
+    type: Text
+
+
+class SchemaKey(Strict):
+    columns: list[Text] = Field(min_length=1, max_length=16)
+    target_namespace: Text | None = None
+    target_table: Text
+    target_columns: list[Text] = Field(min_length=1, max_length=16)
+
+
+class SchemaTable(Strict):
+    namespace: Text | None = None
+    name: Text
+    columns: list[SchemaColumn] = Field(max_length=2000)
+    primary_key: list[Text] = Field(default_factory=list, max_length=16)
+    foreign_keys: list[SchemaKey] = Field(default_factory=list, max_length=200)
+    enums: dict[Text, list[str]] = Field(default_factory=dict)
+
+
+class DraftRequest(Strict):
+    """The schema comes from the browser. It only narrows what a draft can name: a run compares it with the live catalog."""
+
+    description: str = Field(min_length=5, max_length=2000)
+    engine: str = Field(max_length=32)
+    table: int = Field(ge=0)                 # its place in tables
+    tables: list[SchemaTable] = Field(min_length=1, max_length=5000)
 
 
 def _store() -> DataCheckStore:
@@ -202,6 +234,22 @@ def _subject(definition: dict[str, Any]) -> str:
     """What the check is about, without what a developer adds to narrow it."""
     parameters = {**definition["parameters"], "time_column": None}
     return Check({**definition, "parameters": parameters, "filter": None}).digest()
+
+
+@router.post("/draft")
+def draft(project_id: ProjectId, body: DraftRequest) -> dict[str, Any]:
+    """A check drafted by the external model from a description. Nothing is stored until a person saves it."""
+    if body.table >= len(body.tables):
+        raise HTTPException(422, "Choose a table of the schema.")
+    tables = [table.model_dump() for table in body.tables]
+    try:
+        return draft_check(project_id, body.description, tables[body.table], tables, body.engine)
+    except (DraftUnavailable, GuardrailError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except DraftFailed as exc:
+        raise HTTPException(502, str(exc)) from exc
+    except RenderError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.get("/environments")

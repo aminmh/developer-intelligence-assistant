@@ -217,6 +217,8 @@ Further libraries (TypeORM, Drizzle, Sequelize, GORM, Hibernate, Entity Framewor
 - 2026-12-24: decided by the user: a MySQL or MariaDB check can run on a differently named database. Its `namespace` is null, and suggestions leave it null. The form in T7 does the same, and the SQL files in T10 leave the database name out for such a check.
 - 2026-12-24: T7 warns when the latest bad row changed within 24 hours of the run (38 hours when the time has no zone). The other half of repair#33, a bad row newer than the deployed fix, needs the fix revision that repair#42 records, so it belongs to the task that builds repair#42.
 - 2026-12-24: T7 added `GET /checks/{id}/query`, which renders the detection query as a file for repair#F4. T10 can build on `render_file` in @api/Python-Service/app/data_checks/sql.py.
+- 2026-12-24: T8 finds source by the names of the table and its columns in the text, by symbols, and by the semantic index, and quotes only from the verified archive of the latest indexed Git or uploaded revision. The search is in @api/Python-Service/app/data_checks/evidence.py. An invalid draft goes back to the model once with the reason. The tests use a scripted model.
+- 2026-12-24: T8 measured with one external model on four made-up projects, scored by which rows the drafted SQL finds in MySQL. On the questions the prompt was tuned with, 12 of 24 drafts were right before and 21 to 23 of 24 after. On three sets of new questions, 8, 10 and 4 of 12 were right with the final prompt; the first two of those had also guided a change. Wrong drafts mostly used the wrong kind, such as `range` for a comparison of two columns, and then found no rows. Text search only; the symbol graph and semantic index were not part of the measurement.
 
 ## Declared Delta
 

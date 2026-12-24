@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { belongsTo, buildDefinition, compareTables, constantType, describeDatabase, emptyForm, emptyTerm, explainCheck, formFrom, FormError, HelperUnavailable,
-  likelyTimeColumn, liveTables, mayStillHappen, runCheck, savedTables, tableKey, type CheckForm, type CheckKind, type CheckTable, type SavedCheck } from '../src/utils/dataChecks';
+import { belongsTo, buildDefinition, compareTables, constantType, describeDatabase, draftCheck, emptyForm, emptyTerm, explainCheck, formFrom, FormError, HelperUnavailable,
+  likelyTimeColumn, liveTables, mayMissTheProblem, mayStillHappen, newCheck, runCheck, savedTables, tableKey, type CheckForm, type CheckKind, type CheckTable, type SavedCheck } from '../src/utils/dataChecks';
 
-const table = (name: string, columns: Record<string, string>, namespace: string | null = 'app'): CheckTable => ({ namespace, name, primaryKey: ['id'], enums: {},
+const table = (name: string, columns: Record<string, string>, namespace: string | null = 'app'): CheckTable => ({ namespace, name, primaryKey: ['id'], enums: {}, foreignKeys: [],
   columns: Object.entries({ id: 'bigint', ...columns }).map(([column, type]) => ({ name: column, type })) });
 const orders = table('orders', { customer_id: 'bigint', status: 'varchar(20)', total: 'decimal(10,2)', discount: 'decimal(10,2)', paid_at: 'datetime', starts_at: 'date', ends_at: 'date', open: 'boolean', created_at: 'datetime', updated_at: 'datetime' });
 const customers = table('customers', { email: 'varchar(255)', deleted_at: 'datetime' });
@@ -65,6 +65,17 @@ test('a check the form cannot show completely is not opened in it', () => {
   const total = build('aggregate_match', FORMS[5][1]);
   total.parameters.children[0].filter = { op: 'is_null', args: [column] };
   assert.equal(formFrom(total, orders, tables, 'mysql'), null);
+});
+
+test('a draft opens in the form whatever it calls its child rows and its numbers', () => {
+  const draft = structuredClone(build('aggregate_match', { ...FORMS[5][1], tolerance: '0' }));
+  draft.parameters.children[0].name = 'items';
+  draft.parameters.expression.args[0].args[0].child = 'items';
+  draft.parameters.tolerance = { type: 'decimal', value: '0' };
+  draft.parameters.expression.args[1].args[1].type = 'integer';
+  assert.ok(formFrom(draft, orders, tables, 'mysql'));
+  draft.parameters.expression.args[1].args[1].value = '1';
+  assert.equal(formFrom(draft, orders, tables, 'mysql'), null);
 });
 
 test('an incomplete form says what is missing', () => {
@@ -141,17 +152,18 @@ test('a helper that does not answer is told apart from a refusal, which never re
 
 test('only base tables of the live database are offered', () => {
   const live = (name: string, extra = {}) => ({ table: { namespace: 'public', name, columns: [{ id: `${name}1`, name: 'id', type: 'integer' }], keys: [{ kind: 'unique', column_ids: [`${name}1`] }, { kind: 'primary', column_ids: [`${name}1`] }] },
-    fact: { namespace: 'public', table: name, base_table: true, partition: false, enums: {}, ...extra } });
+    fact: { namespace: 'public', table: name, base_table: true, partition: false, enums: {}, foreign_keys: [{ name: 'fk', validated: true, columns: ['a'], target_namespace: 'public', target_table: 'b', target_columns: ['id'] }], ...extra } });
   const all = [live('orders'), live('a_view', { base_table: false }), live('orders_2026', { partition: true })];
   assert.deepEqual(liveTables({ schema: { tables: all.map(item => item.table) }, facts: all.map(item => item.fact) }),
-    [{ namespace: 'public', name: 'orders', columns: [{ name: 'id', type: 'integer' }], primaryKey: ['id'], enums: {} }]);
+    [{ namespace: 'public', name: 'orders', columns: [{ name: 'id', type: 'integer' }], primaryKey: ['id'], enums: {}, foreignKeys: [{ columns: ['a'], target_namespace: 'public', target_table: 'b', target_columns: ['id'] }] }]);
 });
 
 test('the page says where its schema differs from the database, unless they are unrelated', () => {
   const page = savedTables({ tables: [
     { id: '1', name: 'Orders', fields: [{ id: 'a', name: 'ID', type: 'int', nullable: false, primaryKey: true }, { id: 'b', name: 'coupon', type: 'text', nullable: true, primaryKey: false }] },
-    { id: '2', name: 'old', fields: [] }], refs: [], warnings: [], source: {} } as any);
+    { id: '2', name: 'old', fields: [] }], refs: [{ id: 'r', sourceTable: '1', sourceColumn: 'coupon', targetTable: '2', targetColumn: 'id' }], warnings: [], source: {} } as any);
   assert.deepEqual(page[0].primaryKey, ['ID']);
+  assert.deepEqual(page.map(item => item.foreignKeys.length), [1, 0]);
   const live = [table('orders', { status: 'text' }), table('extra', {})];
   assert.deepEqual(compareTables(page, live), [{ table: 'Orders', missing: false, onlySaved: ['coupon'], onlyLive: ['status'] }, { table: 'old', missing: true, onlySaved: [], onlyLive: [] }]);
   assert.equal(compareTables(page, [table('other', {})]), null);
@@ -170,4 +182,23 @@ test('bad rows that changed shortly before the run raise the warning', () => {
   for (const latest of ['2026-12-24 11:00:00+00', '2026-12-23 16:00:00+03:30', '2026-12-24 15:29:00.5', '2026-12-23 12:30:00.123456', '2026-12-23']) assert.equal(run(latest), true, latest);
   for (const latest of ['2026-12-23 11:00:00+00', '2026-12-23 15:00:00+03:30', '2026-12-22 12:00:00', '2026-12-21', null]) assert.equal(run(latest), false, String(latest));
   assert.equal(run('2026-12-24 11:00:00+00', 0), false);
+});
+
+test('a draft is asked for with the structure of the tables, and its evidence is saved with it', async () => {
+  const calls: any[] = [];
+  await draftCheck(async (url, init) => { calls.push([url, JSON.parse(init!.body as string)]); return reply({ status: 'none', reason: '', gaps: [] }); }, 'shop', 'totals are wrong', items, tables, 'mysql');
+  const [[url, body]] = calls;
+  assert.equal(url, '/api/runtime/projects/shop/data-checks/draft');
+  assert.deepEqual([body.description, body.engine, body.tables[body.table].name], ['totals are wrong', 'mysql', 'order_items']);
+  assert.deepEqual(Object.keys(body.tables[0]).sort(), ['columns', 'enums', 'foreign_keys', 'name', 'namespace', 'primary_key']);
+  const draft = { definition: saved.definition, digest: 'd', origin: 'drafted_by_ai' as const, reason: 'r', gaps: ['g'], revision_id: 'rev', source_references: [{ file: 'a', line: 3 }], rule_document_id: 'doc', rule_title: 't' };
+  assert.deepEqual(newCheck(draft), { definition: saved.definition, origin: 'drafted_by_ai', source_references: [{ file: 'a', line: 3 }], revision_id: 'rev', rule_document_id: 'doc' });
+  assert.deepEqual(newCheck({ definition: saved.definition, digest: 'd', origin: 'database', guessed_from: 'names', reason: 'r' }), { definition: saved.definition, origin: 'database' });
+});
+
+test('no bad rows raise a doubt only for a check that AI drafted', () => {
+  assert.equal(mayMissTheProblem({ origin: 'drafted_by_ai' }, { bad_rows: 0 }), true);
+  assert.equal(mayMissTheProblem({ origin: 'drafted_by_ai' }, { bad_rows: 1 }), false);
+  assert.equal(mayMissTheProblem({ origin: 'drafted_by_ai' }, null), false);
+  for (const origin of ['manual', 'database', 'data_library']) assert.equal(mayMissTheProblem({ origin }, { bad_rows: 0 }), false);
 });

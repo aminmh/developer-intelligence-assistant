@@ -41,6 +41,7 @@ Worked example: `orders.total` must equal the sum of `order_items.quantity * ord
 ## Surface
 
 - Core: @api/Python-Service/app/data_checks/ (new module): check model, SQL renderer with dialects, suggestions, repairs, store and routes. The check model is `data_checks/model.py` and the renderer is `data_checks/sql.py`. Both use the standard library only, because the helper loads the same package by path to validate and render a check itself, as @api/telemetry-dev/live_views_local.py does with `route_match.py`.
+- Drafting: @api/Python-Service/app/data_checks/draft.py asks the model and validates its answer, and @api/Python-Service/app/data_checks/evidence.py finds the source to quote. `POST /draft` stores nothing.
 - Execution: @api/telemetry-dev/runtime_data_checks.py (new), reusing `Budget`, source verification and host association from @api/telemetry-dev/runtime_schema.py and `Client` from @api/telemetry-dev/runtime_schema_catalog.py. Helper operations: `describe`, `check`, `preview`.
 - Routes and execution tokens: @web/src/server/dataCheckRoutes.ts (new), modelled on @web/src/server/runtimeSchemaRoutes.ts.
 - UI: a "Data checks" section of its own in @web/src/components/DatabaseSchemaView.vue, so it also works when no schema is loaded there. It follows the table selected on the page. Its components are under @web/src/components/data-checks/, and its calls, form logic and plain words are in @web/src/utils/dataChecks.ts.

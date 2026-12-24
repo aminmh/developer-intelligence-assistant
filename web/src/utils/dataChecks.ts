@@ -20,12 +20,19 @@ export type CheckRun = {
 export type SavedCheck = {
   check_id: string; version: number; status: 'draft' | 'confirmed' | 'dismissed'; origin: string; kind: CheckKind;
   namespace: string; table: string; definition: Definition; latest_run?: CheckRun | null;
-  source_references: Array<{ file: string; line: number; symbol?: string | null }>; updated_by: string;
+  source_references: SourceReference[]; updated_by: string;
 };
-export type Suggestion = { definition: Definition; digest: string; origin: 'database'; guessed_from: 'structure' | 'names'; reason: string };
+export type SourceReference = { file: string; line: number; symbol?: string | null };
+/** A check that is not saved yet: guessed from the database, or drafted by the model with its evidence. */
+export type Suggestion = {
+  definition: Definition; digest: string; origin: 'database' | 'drafted_by_ai'; reason: string; guessed_from?: 'structure' | 'names';
+  source_references?: SourceReference[]; revision_id?: string; rule_document_id?: string | null; rule_title?: string | null; gaps?: string[];
+};
+export type DraftAnswer = (Suggestion & { status: 'draft'; gaps: string[] }) | { status: 'none'; reason: string; gaps: string[] };
 export type CheckTable = {
   namespace: string | null; name: string; columns: Array<{ name: string; type: string }>; primaryKey: string[];
   enums: Record<string, string[]>;
+  foreignKeys: Array<{ columns: string[]; target_namespace: string | null; target_table: string; target_columns: string[] }>;
 };
 export type EnvironmentSettings = {
   environments: Array<{ environment: string; enabled: boolean }>; can_operate: boolean; can_administer: boolean;
@@ -98,6 +105,16 @@ export async function runCheck(request: Request, projectId: string, check: Saved
   }
 }
 
+/** Asks the external model for a check. It gets the structure of the tables and never a row. */
+export const draftCheck = (request: Request, projectId: string, description: string, table: CheckTable, tables: CheckTable[], engine: string) =>
+  dataCheckRequest<DraftAnswer>(request, projectId, '/draft', 'POST', { description, engine, table: tables.indexOf(table),
+    tables: tables.map(({ namespace, name, columns, primaryKey, foreignKeys, enums }) => ({ namespace, name, columns, primary_key: primaryKey, foreign_keys: foreignKeys, enums })) });
+
+/** What the API stores for an accepted suggestion or draft. */
+export const newCheck = (from: Suggestion, definition = from.definition) => ({ definition, origin: from.origin,
+  ...(from.source_references?.length ? { source_references: from.source_references, revision_id: from.revision_id ?? '' } : {}),
+  ...(from.rule_document_id ? { rule_document_id: from.rule_document_id } : {}) });
+
 // ---- Tables --------------------------------------------------------------------------------------------------------
 
 /** On MySQL and MariaDB a namespace is the name of the database, which a check leaves open. */
@@ -113,6 +130,7 @@ export function liveTables(summary: { schema: any; facts: any[] }): CheckTable[]
     const names = new Map(table.columns.map((column: any) => [column.id, column.name]));
     const primary = table.keys.find((key: any) => key.kind === 'primary');
     return [{ namespace: table.namespace, name: table.name, enums: fact.enums,
+      foreignKeys: fact.foreign_keys.map(({ columns, target_namespace, target_table, target_columns }: any) => ({ columns, target_namespace, target_table, target_columns })),
       columns: table.columns.map((column: any) => ({ name: column.name, type: column.type })),
       primaryKey: (primary?.column_ids ?? []).map((id: string) => names.get(id)) }];
   });
@@ -120,8 +138,13 @@ export function liveTables(summary: { schema: any; facts: any[] }): CheckTable[]
 
 /** The schema on the page, for a developer whose database is out of reach. */
 export function savedTables(schema: NormalizedSchema | null): CheckTable[] {
+  const byId = new Map((schema?.tables ?? []).map(table => [table.id, table]));
   return (schema?.tables ?? []).map(table => ({ namespace: table.schema || null, name: table.name, enums: {},
     columns: table.fields.map(field => ({ name: field.name, type: field.type })),
+    foreignKeys: (schema?.refs ?? []).flatMap(ref => {
+      const target = byId.get(ref.targetTable);
+      return ref.sourceTable === table.id && target ? [{ columns: [ref.sourceColumn], target_namespace: target.schema || null, target_table: target.name, target_columns: [ref.targetColumn] }] : [];
+    }),
     primaryKey: table.fields.filter(field => field.primaryKey).map(field => field.name) }));
 }
 
@@ -297,7 +320,7 @@ export function formFrom(definition: Definition, table: CheckTable, tables: Chec
   const wanted = namesSchema(engine) ? definition : withoutNamespaces(definition);
   try {
     const form = readForm(wanted, table, tables);
-    return canonical(buildDefinition(form, table, tables, engine)) === canonical(wanted) ? form : null;
+    return canonical(buildDefinition(form, table, tables, engine)) === canonical(withPlainNames(wanted)) ? form : null;
   } catch { return null; }
 }
 
@@ -343,7 +366,17 @@ function withoutNamespaces(definition: Definition): Definition {
   if (parameters.children) parameters.children = parameters.children.map((child: any) => ({ ...child, namespace: null }));
   return { ...definition, namespace: null, parameters };
 }
-const canonical = (value: unknown): string => JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
+/** Child tables named as the form names them. The names only connect the parts of one check. */
+function withPlainNames(definition: Definition): Definition {
+  const { children } = definition.parameters;
+  if (!children) return definition;
+  const names = new Map<string, string>(children.map((child: any, index: number) => [child.name, `c${index + 1}`]));
+  const rename = (node: Expression): Expression => ({ ...node, ...(node.child ? { child: names.get(node.child) } : {}), ...(node.args ? { args: node.args.map(rename) } : {}) });
+  return { ...definition, parameters: { ...definition.parameters, expression: rename(definition.parameters.expression),
+    children: children.map((child: any) => ({ ...child, name: names.get(child.name) })) } };
+}
+// An integer and a decimal constant with the same digits give the same SQL, so they count as the same check.
+const canonical = (value: unknown): string => JSON.stringify(value, (key, item) => key === 'type' && item === 'integer' ? 'decimal' : item && typeof item === 'object' && !Array.isArray(item)
   ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : 1)) : item);
 
 // ---- Plain words ---------------------------------------------------------------------------------------------------
@@ -394,6 +427,13 @@ function explain(node: Expression, children: any[]): string {
   const word = ({ '+': 'plus', '-': 'minus', '*': '×', '/': '÷' } as Record<string, string>)[node.op] ?? node.op;
   return parts.map((_, index) => grouped(index)).join(` ${word} `);
 }
+
+/**
+ * Whether finding nothing may mean that the check is wrong. The model often picks a check that fits the words but not the
+ * problem, and such a check mostly finds no rows.
+ */
+export const mayMissTheProblem = (check: Pick<SavedCheck, 'origin'>, counts: { bad_rows: number } | null) =>
+  check.origin === 'drafted_by_ai' && counts?.bad_rows === 0;
 
 /**
  * Whether bad rows were still written shortly before the run (clause 33). A time without a zone is the database's own

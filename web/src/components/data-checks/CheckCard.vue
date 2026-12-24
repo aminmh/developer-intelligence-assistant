@@ -16,13 +16,15 @@ const emit = defineEmits<{ confirm: []; dismiss: []; edit: []; run: []; download
     <div class="sc-row">
       <b class="dc-table">{{ (check ?? suggestion)!.definition.table }}</b>
       <span class="sc-tag">{{ KIND_LABELS[(check ?? suggestion)!.definition.kind] }}</span>
-      <span class="sc-tag" :data-tone="(check ?? suggestion)!.origin === 'manual' ? undefined : 'warn'">{{ suggestion ? `guessed from ${suggestion.guessed_from}` : ORIGIN_LABELS[check!.origin] ?? check!.origin }}</span>
+      <span class="sc-tag" :data-tone="(check ?? suggestion)!.origin === 'manual' ? undefined : 'warn'">{{ suggestion?.guessed_from ? `guessed from ${suggestion.guessed_from}` : ORIGIN_LABELS[(check ?? suggestion)!.origin] ?? (check ?? suggestion)!.origin }}</span>
       <span v-if="check?.status === 'draft'" class="sc-tag" data-tone="warn">not confirmed</span>
       <span v-if="check?.status === 'dismissed'" class="sc-tag">dismissed</span>
     </div>
     <p class="dc-words">{{ explainCheck((check ?? suggestion)!.definition) }}</p>
     <p v-if="suggestion" class="sc-hint sc-m0">Why: {{ suggestion.reason }}</p>
-    <p v-for="reference in check?.source_references ?? []" :key="reference.file + reference.line" class="sc-hint sc-m0">Source: {{ reference.file }}:{{ reference.line }}</p>
+    <p v-for="reference in (check ?? suggestion)!.source_references ?? []" :key="reference.file + reference.line" class="sc-hint sc-m0">Source: {{ reference.file }}:{{ reference.line }}</p>
+    <p v-if="suggestion?.rule_title" class="sc-hint sc-m0">Business rule: {{ suggestion.rule_title }}</p>
+    <p v-for="gap in suggestion?.gaps ?? []" :key="gap" class="sc-hint sc-m0" data-tone="warn">{{ gap }}</p>
     <CheckResult v-if="check && (outcome || check.latest_run)" :check="check" :run="outcome ? outcome.run : check.latest_run ?? null" :outcome="outcome ?? null" />
     <div v-if="canOperate || canDownload" class="sc-row">
       <template v-if="canOperate">

@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue';
-import { AlertTriangle, ChevronDown, Database, ListChecks, Plus, RefreshCw } from 'lucide-vue-next';
+import { AlertTriangle, ChevronDown, Database, ListChecks, Plus, RefreshCw, Sparkles } from 'lucide-vue-next';
 import { makeRequest } from '../../ui/makeRequest';
 import { toast } from '../../composables/useToasts';
 import type { ErdTable, NormalizedSchema, RuntimeSchemaSource } from '../../types';
-import { belongsTo, compareTables, dataCheckRequest, describeDatabase, formFrom, HelperUnavailable, isAbout, liveTables, namesSchema, runCheck, savedTables, tableKey,
+import { belongsTo, compareTables, dataCheckRequest, describeDatabase, draftCheck, formFrom, HelperUnavailable, isAbout, liveTables, namesSchema, newCheck, runCheck, savedTables, tableKey,
   type CheckTable, type DatabaseChoices, type Definition, type EnvironmentSettings, type RunOutcome, type SavedCheck, type Suggestion } from '../../utils/dataChecks';
 import ConfirmModal from '../ConfirmModal.vue';
 import CheckCard from './CheckCard.vue';
 import CheckForm from './CheckForm.vue';
+import DraftRequest from './DraftRequest.vue';
 
 const props = defineProps<{ projectId: string; schema: NormalizedSchema | null; selectedTable: ErdTable | null }>();
 
@@ -33,6 +34,9 @@ const helperDown = ref(false);
 const table = ref('');
 const editing = ref<{ check: SavedCheck | null; suggestion: Suggestion | null; table: CheckTable; initial: Definition | null } | null>(null);
 const enabling = ref('');
+const drafting = ref(false);
+const draft = ref<Suggestion | null>(null);
+const draftNote = ref('');
 const removing = ref<SavedCheck | null>(null);
 const fileEngine = ref('mysql');
 
@@ -97,9 +101,9 @@ watch(() => props.selectedTable, selected => {
     ?? tables.value.find(item => item.name.toLowerCase() === selected.name.toLowerCase());
   if (match) table.value = tableKey(match);
 });
-watch(table, () => { editing.value = null; });
+watch(table, () => { editing.value = null; dropDraft(); });
 watch(tables, (next, previous) => {
-  editing.value = null;
+  editing.value = null; dropDraft();
   // The same table can be listed under another schema name, or none, by the page and by the database.
   const name = previous.find(item => tableKey(item) === table.value)?.name;
   if (table.value && !currentTable.value) table.value = next.filter(item => item.name === name).map(tableKey)[0] ?? '';
@@ -176,12 +180,25 @@ const setStatus = async (check: SavedCheck, status: SavedCheck['status'], curren
 };
 const decide = (check: SavedCheck, status: SavedCheck['status']) => run('Saving…', current => setStatus(check, status, current));
 const accept = (suggestion: Suggestion, status: 'confirmed' | 'dismissed', definition = suggestion.definition) => run('Saving…', async current => {
-  const { check } = await api<{ check: SavedCheck }>('/checks', 'POST', { definition, origin: suggestion.origin });
+  const { check } = await api<{ check: SavedCheck }>('/checks', 'POST', newCheck(suggestion, definition));
   if (!current()) return;
   put(check); editing.value = null;
+  if (suggestion === draft.value) dropDraft();
   suggestions.value = suggestions.value.filter(item => item !== suggestion);
   await setStatus(check, status, current);
 });
+function dropDraft() { drafting.value = false; draft.value = null; draftNote.value = ''; }
+const askForDraft = (description: string) => {
+  const target = currentTable.value, asked = tables.value;
+  if (!target) return;
+  draft.value = null; draftNote.value = '';
+  void run('Reading the source and drafting a check. This can take a minute or two…', async current => {
+    const answer = await draftCheck(makeRequest, props.projectId, description, target, asked, formEngine.value);
+    if (!current() || currentTable.value !== target) return;
+    if (answer.status === 'draft') draft.value = answer;
+    else draftNote.value = [`No check was drafted: ${answer.reason}`, ...answer.gaps].join(' ');
+  });
+};
 const saveForm = (definition: Definition) => {
   const target = editing.value;
   if (!target) return;
@@ -291,12 +308,20 @@ const remove = () => {
               <select v-model="fileEngine" class="sc-input"><option value="mysql">MySQL</option><option value="mariadb">MariaDB</option><option value="postgresql">PostgreSQL</option></select>
             </label>
             <button v-if="canOperate && !editing" type="button" class="sc-btn" :disabled="!currentTable || !!busy" :title="currentTable ? undefined : 'Choose a table first'" @click="editing = { check: null, suggestion: null, table: currentTable!, initial: null }"><Plus aria-hidden="true" />New check</button>
+            <button v-if="canOperate && !editing" type="button" class="sc-btn" :aria-expanded="drafting" :disabled="!currentTable || !!busy" :title="currentTable ? undefined : 'Choose a table first'" @click="drafting = !drafting"><Sparkles aria-hidden="true" />Describe a problem</button>
           </div>
           <p v-if="!live && tables.length" class="sc-hint sc-m0">These tables come from the schema on this page, not from the database. You can write a check and download its query to run it yourself.</p>
           <p v-if="helperDown && !tables.length" class="sc-hint sc-m0">To write a new check without the helper, load a saved analysis or import a schema on this page.</p>
         </template>
         <p v-else-if="!busy && found?.length" class="sc-hint sc-m0">Choose the database to check.</p>
         <p v-else-if="!busy" class="sc-hint sc-m0">Load the tables from the database{{ anyEnabled ? '' : ' once an environment is allowed' }}, or choose a saved analysis or import a schema on this page.</p>
+
+        <DraftRequest v-if="drafting && currentTable && !editing" :table="currentTable.name" :busy="!!busy" :note="draftNote" @draft="askForDraft" />
+        <template v-if="draft && !editing">
+          <h3 class="dc-sub">Draft</h3>
+          <p class="sc-hint sc-m0">Written by the model and not saved. Check the words and the source before you accept it.</p>
+          <ul class="dc-list" aria-label="Drafted check"><CheckCard :suggestion="draft" :can-operate="canOperate" :can-run="false" :can-edit="canEdit(draft.definition)" :can-download="false" :busy="!!busy" @confirm="accept(draft, 'confirmed')" @dismiss="draft = null" @edit="edit(draft.definition, null, draft)" /></ul>
+        </template>
 
         <CheckForm v-if="editing" :key="(editing.check?.check_id ?? editing.suggestion?.digest ?? 'new') + tableKey(editing.table)" :table="editing.table" :tables="tables" :engine="formEngine" :initial="editing.initial" :busy="!!busy" @save="saveForm" @cancel="editing = null" />
 

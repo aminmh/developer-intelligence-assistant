@@ -95,6 +95,17 @@ test('the query of a check is rendered by the API for a named engine and key', a
   assert.equal(state.calls.length, 1);
 });
 
+test('only an operator asks for a draft, and only its own fields are passed on', async () => {
+  const body = { description: 'totals are wrong', engine: 'mysql', table: 0, tables: [] };
+  assert.equal((await harness('viewer').send('POST /draft', { body })).statusCode, 403);
+  const { send, state } = harness('operator');
+  assert.equal((await send('POST /draft', { body, from: 'https://evil.example' })).statusCode, 403);
+  assert.equal((await send('POST /draft', { body: { ...body, samples: [1] } })).statusCode, 400);
+  assert.equal(state.calls.length, 0);
+  assert.equal((await send('POST /draft', { body })).statusCode, 200);
+  assert.deepEqual([state.calls[0].path, state.calls[0].body], ['/data-checks/projects/shop/draft', body]);
+});
+
 test('describe needs no check and may start without a database', async () => {
   const { send } = harness('operator');
   const first = await send('POST /authorization', { body: { operation: 'describe', source } });
