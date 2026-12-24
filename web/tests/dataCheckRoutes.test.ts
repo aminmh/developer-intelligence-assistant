@@ -71,6 +71,30 @@ test('a check token is bound to the user, container, database and the saved hash
   assert.ok(state.calls.every(call => call.headers['X-User-Id'] === 'alice' && call.headers['X-Internal-Secret'] === secret));
 });
 
+test('the environments come with what the user may do and which ones report', async () => {
+  for (const [role, operate, administer] of [['viewer', false, false], ['operator', true, false], ['admin', true, true]] as const) {
+    const { send, state } = harness(role);
+    state.sources = [source, { ...source, container_id: 'e'.repeat(64) }, { ...source, environment: 'prod-eu' }, { ...source, project_id: 'other', environment: 'secret' }];
+    assert.deepEqual((await send('GET /environments')).body, { environments: state.environments, can_operate: operate, can_administer: administer,
+      reporting: operate ? [{ environment: 'prod-eu', production_name: true }, { environment: 'staging', production_name: false }] : null });
+  }
+  const { send, state } = harness('operator');
+  state.sources = 'unavailable';
+  const answer = await send('GET /environments');
+  assert.equal(answer.statusCode, 200);
+  assert.equal(answer.body.reporting, null);
+});
+
+test('the query of a check is rendered by the API for a named engine and key', async () => {
+  const { send, state } = harness('viewer');
+  assert.equal((await send('GET /checks/:checkId/query', { params: { checkId }, query: { engine: 'mysql', key: ['id', 'a&b'] } })).statusCode, 200);
+  assert.equal(state.calls[0].path, `/data-checks/projects/shop/checks/${checkId}/query?engine=mysql&key=id&key=a%26b`);
+  for (const query of [{}, { engine: ['mysql'] }, { engine: 'mysql', key: { a: 'b' } }, { engine: 'mysql', key: Array(17).fill('id') }]) {
+    assert.equal((await send('GET /checks/:checkId/query', { params: { checkId }, query })).statusCode, 400);
+  }
+  assert.equal(state.calls.length, 1);
+});
+
 test('describe needs no check and may start without a database', async () => {
   const { send } = harness('operator');
   const first = await send('POST /authorization', { body: { operation: 'describe', source } });

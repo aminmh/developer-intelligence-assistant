@@ -131,7 +131,7 @@ def describe(client, source, discovery, database, schemas):
                                                "configured_schemas")}
     if not database:
         return {"status": "ok", **choices}, None
-    schemas = schemas or discovery["configured_schemas"]
+    schemas = schemas or discovery["configured_schemas"] or discovery["schemas"]     # not every database has "public"
     if not schemas or not set(schemas) <= set(discovery["schemas"]):
         raise SchemaError("Choose existing non-system schemas from the discovered database.")
     engine = discovery["engine"]

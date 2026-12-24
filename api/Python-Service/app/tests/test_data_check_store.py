@@ -224,3 +224,13 @@ def test_a_failed_change_leaves_the_store_as_it_was(store):
     with pytest.raises(Conflict):
         store.change("shop", check["check_id"], parse_check(OTHER), version=9, actor="bob")
     assert store.get("shop", check["check_id"]) == check
+
+
+def test_the_query_of_a_check_can_be_downloaded_for_a_known_engine(client):
+    check = create(client)
+    path = f"{BASE}/checks/{check['check_id']}/query"
+    answer = client.get(path, params={"engine": "mysql", "key": ["id"]}).json()
+    assert answer["filename"].endswith(".sql") and "ORDER BY t.`id`" in answer["sql"]
+    assert client.get(path, params={"engine": "oracle"}).status_code == 422
+    assert client.get(path, params={"engine": "mysql", "key": ["a\\b"]}).status_code == 422
+    assert client.get(path.replace("/shop/", "/other/"), params={"engine": "mysql"}).status_code == 404

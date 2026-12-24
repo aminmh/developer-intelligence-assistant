@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from data_checks.model import Check, CheckError, parse_check
 from data_checks.receipts import InvalidReceipt, verify
-from data_checks.sql import DIALECTS
+from data_checks.sql import DIALECTS, RenderError, render_file
 from data_checks.store import Conflict, DataCheckStore
 from data_checks.suggest import suggest
 from telemetry.http import authorize_internal
@@ -129,6 +129,17 @@ def get_check(project_id: ProjectId, check_id: CheckId) -> dict[str, Any]:
     return {"check": _found(store.get, project_id, check_id), "runs": _found(store.runs, project_id, check_id)}
 
 
+@router.get("/checks/{check_id}/query")
+def download_query(project_id: ProjectId, check_id: CheckId, engine: Annotated[str, Query(max_length=32)],
+                   key: Annotated[list[Text], Query(max_length=16)] = []) -> dict[str, Any]:
+    """The query to run by hand where the helper cannot. ``key`` is the primary key, which the check does not know."""
+    check = _found(_store().get, project_id, check_id)
+    try:
+        return {"filename": f"data-check-{check_id[3:11]}.sql", "sql": render_file(_definition(check["definition"]), engine, key)}
+    except RenderError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @router.put("/checks/{check_id}")
 def change_check(project_id: ProjectId, check_id: CheckId, body: ChangedCheck, user: UserId) -> dict[str, Any]:
     return {"check": _found(_store().change, project_id, check_id, _definition(body.definition),
@@ -174,7 +185,7 @@ def store_run(project_id: ProjectId, check_id: CheckId, body: dict[str, Any], us
 @router.post("/suggestions")
 def list_suggestions(project_id: ProjectId, body: dict[str, Any], user: UserId, origin: Origin = "") -> dict[str, Any]:
     """Checks to offer for the live catalog the helper just signed. Nothing is stored, and a check that the project
-    already has, dismissed ones too, is not suggested again."""
+    already has, dismissed ones too, is not suggested again. A filter or time column added to it changes nothing there."""
     try:
         verify(body, operation="describe", user=user, origin=origin)
     except InvalidReceipt as exc:
@@ -182,9 +193,15 @@ def list_suggestions(project_id: ProjectId, body: dict[str, Any], user: UserId, 
     catalog, provenance = body["summary"], body["provenance"]
     if provenance["project_id"] != project_id:
         raise HTTPException(403, "This result belongs to another project.")
-    known = {check["digest"] for check in _store().list(project_id)}
+    known = {_subject(check["definition"]) for check in _store().list(project_id)}
     return {"suggestions": [item for item in suggest(catalog["schema"], catalog["facts"], provenance["engine"])
-                            if item["digest"] not in known]}
+                            if _subject(item["definition"]) not in known]}
+
+
+def _subject(definition: dict[str, Any]) -> str:
+    """What the check is about, without what a developer adds to narrow it."""
+    parameters = {**definition["parameters"], "time_column": None}
+    return Check({**definition, "parameters": parameters, "filter": None}).digest()
 
 
 @router.get("/environments")

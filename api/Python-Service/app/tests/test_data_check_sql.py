@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from data_checks.model import KINDS, Check, CheckError, parse_check
-from data_checks.sql import DIALECTS, RenderError, UnsupportedEngine, dialect_for, render_samples, render_summary
+from data_checks.sql import DIALECTS, RenderError, UnsupportedEngine, dialect_for, render_file, render_samples, render_summary
 
 ENGINES = sorted(DIALECTS)
 MYSQL_FAMILY = ["mariadb", "mysql"]
@@ -315,3 +315,35 @@ def test_the_package_loads_by_path_with_the_standard_library_only():
     done = subprocess.run([sys.executable, "-I", "-S", "-c", script, str(folder)], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
     assert "HAVING COUNT(*) > 1" in done.stdout
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_file_counts_and_lists_and_does_nothing_else(kind, engine):
+    columns, parameters = EXAMPLES[kind]
+    check = parse_check({"kind": kind, "namespace": "shop", "table": "orders", "columns": columns, "parameters": parameters})
+    sql = render_file(check, engine, ["id"])
+    statements = [part for part in re.sub(r"(?m)^--.*$", "", sql).split(";") if part.strip()]
+    assert len(statements) == 2 and all(part.strip().startswith("SELECT ") for part in statements)
+    quote = dialect_for(engine).quote
+    assert f"ORDER BY t.{quote}id{quote}\nLIMIT 100" in statements[1]
+
+
+def test_a_file_for_an_open_database_names_none():
+    check = parse_check({"kind": "orphan", "namespace": None, "table": "orders", "columns": ["customer_id"],
+                         "parameters": {"target_table": "customers", "target_columns": ["id"]}})
+    for engine in MYSQL_FAMILY:
+        sql = render_file(check, engine, [])
+        assert "FROM `orders` AS t" in sql and "FROM `customers` AS p" in sql and "ORDER BY" not in sql
+        with pytest.raises(RenderError):
+            render_summary(check, engine)          # what the helper runs always names its database
+    with pytest.raises(RenderError):
+        render_file(check, "postgresql", [])
+
+
+def test_a_name_cannot_leave_its_quotes_or_its_line_in_a_file():
+    definition = {"kind": "duplicate", "namespace": None, "table": "a`; DROP TABLE b", "columns": ["c"]}
+    assert "FROM `a``; DROP TABLE b` AS t" in render_file(parse_check(definition), "mysql", [])
+    for name in ("a\nb", "a\\! ls"):
+        with pytest.raises(RenderError):
+            render_file(parse_check({**definition, "table": "t"}), "mysql", [name])

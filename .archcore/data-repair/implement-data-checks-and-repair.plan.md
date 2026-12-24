@@ -214,6 +214,8 @@ Further libraries (TypeORM, Drizzle, Sequelize, GORM, Hibernate, Entity Framewor
 - 2026-12-24: the package pattern was tried on MariaDB 10.11 and PostgreSQL 16. With five orders: row limit, value and input guards, a null old value, and undo. With 2,400 bad rows: three update statements split by sequence number, a second run that changed nothing, and the same result inside one transaction. MySQL itself and every migration tool are untested.
 - 2026-12-24: agreed by the user after a review of the spec: the earliest and latest time of bad rows are the one row value the API may store; the preview token and the signed preview summary cover the repair rule as well as the check; a download requires that signed summary.
 - 2026-12-24: decided by the user: a MySQL or MariaDB check can run on a differently named database. Its `namespace` is null, and suggestions leave it null. The form in T7 does the same, and the SQL files in T10 leave the database name out for such a check.
+- 2026-12-24: T7 warns when the latest bad row changed within 24 hours of the run (38 hours when the time has no zone). The other half of repair#33, a bad row newer than the deployed fix, needs the fix revision that repair#42 records, so it belongs to the task that builds repair#42.
+- 2026-12-24: T7 added `GET /checks/{id}/query`, which renders the detection query as a file for repair#F4. T10 can build on `render_file` in @api/Python-Service/app/data_checks/sql.py.
 
 ## Declared Delta
 

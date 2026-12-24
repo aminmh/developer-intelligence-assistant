@@ -252,6 +252,13 @@ class DataCheckTests(unittest.TestCase):
         with patch.dict(os.environ, {"RAG_CALLBACK_SECRET": SECRET.decode()}):
             checks.receipts.verify(envelope, operation="describe", user="alice", origin=ORIGIN)
 
+    def test_a_database_without_a_default_schema_is_described_as_a_whole(self):
+        discovery = {"engine": "postgresql", "version": "16", "databases": ["app"], "configured_database": "app",
+                     "schemas": ["billing", "shop"], "configured_schemas": []}
+        with patch.object(catalog, "read_catalog", return_value=[]) as read, patch.object(catalog, "read_enums", return_value=[]):
+            checks.describe(None, SOURCE, discovery, "app", [])
+        self.assertEqual(read.call_args.args[3], ["billing", "shop"])
+
     def test_a_foreign_key_the_engine_did_not_validate_is_reported(self):
         rows = [{"kind": "table", "namespace": "public", "table": "a", "relation_kind": "r"},
                 {"kind": "constraint", "namespace": "public", "table": "a", "name": "fk", "constraint_type": "f", "columns": ["b_id"],

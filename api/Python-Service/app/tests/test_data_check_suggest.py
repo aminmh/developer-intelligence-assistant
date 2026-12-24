@@ -204,3 +204,12 @@ def test_only_this_users_signed_catalog_of_this_project_is_read(client):
     for body in (changed, described(sub="bob"), described(operation="check"), described(expires_at=1),
                  described(provenance={"project_id": "other", "engine": "postgresql"})):
         assert client.post(URL, json=body).status_code == 403
+
+
+def test_a_suggestion_a_developer_narrowed_is_not_offered_again(client):
+    [item] = client.post(URL, json=described()).json()["suggestions"]
+    definition = item["definition"]
+    narrowed = {**definition, "parameters": {**definition["parameters"], "time_column": "updated_at"},
+                "filter": {"op": "is_not_null", "args": [{"op": "column", "name": "id"}]}}
+    client.post("/data-checks/projects/shop/checks", json={"definition": narrowed, "origin": "database"})
+    assert client.post(URL, json=described()).json()["suggestions"] == []

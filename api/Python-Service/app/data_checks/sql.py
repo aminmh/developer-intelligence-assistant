@@ -16,6 +16,7 @@ from .model import Check, parse_check
 
 ROW, PARENT, CHILD = "t", "p", "c"        # aliases: the checked row, a referenced parent, a child row
 SAMPLE_LIMIT = 20
+FILE_LIMIT = 100                          # rows the downloaded query lists
 
 
 class RenderError(ValueError):
@@ -257,14 +258,35 @@ def render_samples(check: Check, engine: str, primary_key: list[str], column_typ
             f"WHERE {renderer.scope()} AND {renderer.bad()}{order} LIMIT {SAMPLE_LIMIT}")
 
 
+def render_file(check: Check, engine: str, primary_key: list[str]) -> str:
+    """The check as a file a developer runs in their own client: the counts, then the first bad rows.
+
+    A check that leaves the database open names none here either, so it runs in the database the client is connected to.
+    """
+    renderer = _Renderer(check, engine, connected=True)
+    names = dict.fromkeys(primary_key + renderer.check.target_columns())
+    order = f"\nORDER BY {', '.join(renderer.column(ROW, name) for name in primary_key)}" if primary_key else ""
+    return (f"-- A data check from Developer Assistant for {renderer.dialect.name}. Both statements only read.\n\n"
+            "-- 1. How many rows were checked, and how many are bad.\n"
+            f"SELECT COUNT(*) AS rows_checked, COUNT(CASE WHEN r.bad = 1 THEN 1 END) AS bad_rows\n"
+            f"FROM (SELECT CASE WHEN {renderer.bad()} THEN 1 ELSE 0 END AS bad\n"
+            f"FROM {renderer.source()}\nWHERE {renderer.scope()}{renderer.dialect.fence}) AS r;\n\n"
+            f"-- 2. The first {FILE_LIMIT} bad rows.\n"
+            f"SELECT {', '.join(renderer.column(ROW, name) for name in names)}\n"
+            f"FROM {renderer.source()}\nWHERE {renderer.scope()} AND {renderer.bad()}{order}\nLIMIT {FILE_LIMIT};\n")
+
+
 class _Renderer:
-    def __init__(self, check: Check, engine: str):
+    def __init__(self, check: Check, engine: str, connected: bool = False):
         self.dialect = dialect_for(engine)
+        self.connected = connected                     # an open namespace means the database of the connection
         self.check = parse_check(check.definition)     # never trust a Check that was built or changed by hand
 
     # tables and columns
 
     def table(self, namespace: str | None, name: str) -> str:
+        if namespace is None and self.connected and self.dialect.namespace_is_database:
+            return self.dialect.identifier(name)
         if namespace is None:
             raise RenderError("The check does not say which schema or database its tables are in.")
         return f"{self.dialect.identifier(namespace)}.{self.dialect.identifier(name)}"

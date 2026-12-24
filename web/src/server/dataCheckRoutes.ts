@@ -153,6 +153,14 @@ export function registerDataCheckRoutes(app: Express, dependencies: DataCheckDep
   route('get', '/checks/:checkId', 'member', async (req, res, user, project) =>
     reply(res, await call(checkPath(req, project), user)));
 
+  route('get', '/checks/:checkId/query', 'member', async (req, res, user, project) => {
+    const { engine } = req.query;
+    const key: unknown[] = req.query.key === undefined ? [] : Array.isArray(req.query.key) ? req.query.key : [req.query.key];
+    if (!isName(engine) || key.length > 16 || !key.every(isName)) throw new Refusal(400, 'Select a database engine.');
+    const query = new URLSearchParams([['engine', engine], ...key.map(name => ['key', String(name)])]);
+    return reply(res, await call(checkPath(req, project, `/query?${query}`), user));
+  });
+
   route('put', '/checks/:checkId', 'operator', async (req, res, user, project) =>
     reply(res, await call(checkPath(req, project), user, 'PUT', bodyOf(req, ['definition', 'version']))));
 
@@ -170,8 +178,17 @@ export function registerDataCheckRoutes(app: Express, dependencies: DataCheckDep
 
   // Environments
 
-  route('get', '/environments', 'member', async (_req, res, user, project) =>
-    reply(res, await call(projectPath(project, '/environments'), user)));
+  route('get', '/environments', 'member', async (_req, res, user, project) => {
+    const upstream = await call(projectPath(project, '/environments'), user);
+    if (!upstream.ok) return reply(res, upstream);
+    const { environments } = await upstream.json() as { environments: unknown };
+    const operator = dependencies.canOperateProject(user, project);
+    // Null when it is unknown: the settings stay readable while Runtime is down.
+    const sources = operator ? await reportingSources(project, user).catch(() => null) : null;
+    return res.json({ environments, can_operate: operator, can_administer: dependencies.isProjectAdmin(user, project),
+      reporting: sources && [...new Set<string>(sources.map(row => row.environment))].sort()
+        .map(environment => ({ environment, production_name: PRODUCTION_NAME.test(environment) })) });
+  });
 
   route('put', '/environments/:environment', 'admin', async (req, res, user, project) => {
     const { environment } = req.params;
