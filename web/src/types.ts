@@ -556,6 +556,7 @@ export interface DeveloperLogEvent {
     metadata?: Record<string, any>;
     raw?: string;
     parserWarning?: string;
+    note?: string;
   };
 }
 export interface DeveloperLogsResponse {

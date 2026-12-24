@@ -632,7 +632,7 @@ async function startServer() {
     }
   });
 
-  // Prompt log: off by default, no source text; full-prompt debug mode expires and needs a global
+  // Prompt log: no prompt or answer text by default; full-prompt debug mode expires and needs a global
   // administrator (@.archcore/security/prompt-logs-hold-no-source-by-default.adr.md).
   app.get('/api/logs/prompt-logging', async (_req, res) => {
     try {

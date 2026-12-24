@@ -181,7 +181,7 @@ def _ask(monkeypatch, store):
 def test_prompt_log_is_summary_by_default(monkeypatch, store):
     assert prompt_log.current_config()["mode"] == "summary"
     entry = json.loads(_ask(monkeypatch, store).strip().splitlines()[-1])
-    assert "how does charge work?" in entry["prompt"]
+    assert entry["question"] == "how does charge work?" and "prompt" not in entry
 
 
 def test_prompt_log_off_writes_nothing(monkeypatch, store):
@@ -189,12 +189,12 @@ def test_prompt_log_off_writes_nothing(monkeypatch, store):
     assert _ask(monkeypatch, store) is None
 
 
-def test_prompt_log_keeps_the_full_prompt_when_on(monkeypatch, store):
+def test_summary_holds_references_and_no_source(monkeypatch, store):
     prompt_log.set_config("summary")
     text = _ask(monkeypatch, store)
     entry = json.loads(text.strip().splitlines()[-1])
 
-    assert "CHUNK_BODY_MARKER" in entry["prompt"]
+    assert "CHUNK_BODY_MARKER" not in text
     assert entry["question"] == "how does charge work?"
     assert entry["citations"][0]["ref"] == "app/Billing.php:12"
     assert len(entry["citations"][0]["sha256"]) == 16
@@ -264,6 +264,23 @@ def test_log_viewer_hides_legacy_prompt_text(store):
     assert "CHUNK_BODY_MARKER" not in json.dumps(result)
 
 
+def test_log_viewer_hides_text_that_was_stored_outside_debug_mode(store):
+    from infra import log_viewer
+
+    now = datetime.now(timezone.utc).isoformat()
+    entries = [{"timestamp": now, "mode": mode, "kind": "call", "question": "caller", "prompt": f"{mode} source", "response": f"{mode} answer", "status": "error", "error": f"ApiError: {mode} source refused"}
+               for mode in ("summary", "debug")]
+    prompt_log.log_path().write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+    result = log_viewer.list_logs(types=["llm_prompt"])
+    shown = {event["details"]["mode"]: event["details"] for event in result["events"]}
+    assert "summary source" not in json.dumps(result) and "summary answer" not in json.dumps(result)
+    assert "debug mode" in shown["summary"]["note"]
+    assert shown["summary"]["error"] == "ApiError"
+    assert (shown["debug"]["prompt"], shown["debug"]["response"]) == ("debug source", "debug answer")
+    # Hidden text cannot be found by searching for it either.
+    assert log_viewer.list_logs(search="summary source")["total"] == 0
+
+
 # --- Prompt injection ----------------------------------------------------------------------------
 
 def test_injection_string_in_a_fixture_chunk_is_flagged(monkeypatch, store):
@@ -323,12 +340,12 @@ class RecordCallTests(unittest.TestCase):
                 prompt_log.record_call(model="m", provider="remote", duration_ms=5, **kwargs)
             return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
-    def test_logging_on_keeps_prompt_and_answer(self):
+    def test_summary_keeps_no_prompt_and_no_answer(self):
         rows = self._record("summary", prompt="the prompt", response="answer", usage={"total_tokens": 3})
         self.assertEqual(rows[0]["status"], "ok")
         self.assertEqual(rows[0]["usage"], {"total_tokens": 3})
-        self.assertEqual(rows[0]["prompt"], "the prompt")
-        self.assertEqual(rows[0]["response"], "answer")
+        self.assertNotIn("the prompt", str(rows))
+        self.assertNotIn("answer", str(rows))
 
     def test_debug_keeps_redacted_text(self):
         rows = self._record("debug", prompt="key sk-abcdefghijklmnopqrstuvwxyz123456", response="ok")
@@ -336,7 +353,9 @@ class RecordCallTests(unittest.TestCase):
         self.assertEqual(rows[0]["response"], "ok")
 
     def test_error_is_recorded_and_off_writes_nothing(self):
-        rows = self._record("summary", error=RuntimeError("boom"))
-        self.assertEqual(rows[0]["status"], "error")
-        self.assertIn("boom", rows[0]["error"])
+        refused = RuntimeError("cannot answer: the prompt")
+        refused.status_code = 429
+        rows = self._record("summary", error=refused)
+        self.assertEqual((rows[0]["status"], rows[0]["error"]), ("error", "RuntimeError (HTTP 429)"))
+        self.assertIn("cannot answer", self._record("debug", error=refused)[0]["error"])
         self.assertEqual(self._record("off", prompt="x"), [])
