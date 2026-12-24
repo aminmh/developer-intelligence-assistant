@@ -9,7 +9,7 @@ tags:
 
 ## Purpose & Scope
 
-Defines optional SonarQube, Joern, SCIP, LSP indexer, and Rector analyzer integrations for Code Quality assessments and the symbol graph. Integrations enrich revision-scoped evidence; they do not independently assign category scores or prove that a codebase is defect-free. SonarQube findings may depend on server edition, analyzer version, language, and analysis mode. Joern findings depend on language frontend and graph coverage. This specification does not imply either integration is currently implemented.
+Defines optional SonarQube, SCIP, LSP indexer, and Rector analyzer integrations for Code Quality assessments and the symbol graph. Integrations enrich revision-scoped evidence; they do not independently assign category scores or prove that a codebase is defect-free. SonarQube findings may depend on server edition, analyzer version, language, and analysis mode. This specification does not imply that every integration is currently implemented. Joern was removed, and its clauses (14-16, 31 and failure clause 4) are withdrawn: @.archcore/code-quality/sonarqube-only-through-remote-worker-joern-removed.adr.md.
 
 ## Surface
 
@@ -34,9 +34,6 @@ Defines optional SonarQube, Joern, SCIP, LSP indexer, and Rector analyzer integr
 12. WHEN a SonarQube token is configured, the credential manager MUST store it in the OS credential store.
 24. WHEN a SonarQube token is used, each service MUST omit it from reports, logs, and model context.
 13. WHEN a SonarQube server is contacted, the connector MUST use the configured server and enforce the approved network and timeout limits.
-14. WHEN a Joern integration is configured, the registry MUST report frontend availability and graph coverage for each detected language.
-15. WHEN Joern builds a code property graph, the runner MUST use only the immutable assessed source revision and enforce resource and output limits.
-16. WHEN a Joern query returns graph evidence, the normalizer MUST include source locations and unresolved or unsupported graph scope.
 17. WHEN an assessment completes, the report store MUST snapshot enabled integrations, versions, capabilities, and outcomes.
 18. WHEN saved reports use different analyzer integrations or capabilities, the comparison view MUST mark their scores non-equivalent.
 19. WHEN an integration is disabled or unavailable, the assessment service MUST continue with other eligible analyzers.
@@ -52,7 +49,6 @@ Defines optional SonarQube, Joern, SCIP, LSP indexer, and Rector analyzer integr
 29. WHEN Rector runs, the worker MUST use dry-run mode on the assessed source without the project's autoloader or dependencies.
 29a. WHEN Rector runs, the worker MUST NOT change any file.
 30. WHEN Rector reports a change, the normalizer MUST record the rule, path, and line range as an upgrade finding, without applying the diff.
-31. WHEN Joern traces PHP data flow, the normalizer MUST report each request-to-sink path with its source, sink, and intermediate locations, bounded per revision.
 32. WHEN an LSP indexer runs, the driver MUST start the language server on one immutable revision's extracted source.
 32a. WHEN a project has a consented analyzer worker, the indexing service MUST run the LSP indexer on that worker.
 32b. WHEN a project has no consented analyzer worker, the indexing service MUST run the LSP indexer in the API process.
@@ -75,7 +71,7 @@ Defines optional SonarQube, Joern, SCIP, LSP indexer, and Rector analyzer integr
 
 ## Constraints & Invariants
 
-- SonarQube, Joern, SCIP, and Rector are optional evidence providers and do not replace the existing analyzer registry, Semgrep baseline, or evaluator.
+- SonarQube, SCIP, and Rector are optional evidence providers and do not replace the existing analyzer registry, Semgrep baseline, or evaluator.
 - Neither the analyzer worker nor the API container blocks outbound network at the process level today (the worker joins the default network for its published port); LSP isolation therefore rests on clause 33: every server feature that runs project code, loads dependencies, or downloads is off.
 - LSP indexing is configured per language in @api/Python-Service/app/config/lsps.yml; PHP (phpactor) is the first language (@.archcore/agent-tools/language-servers-feed-the-symbol-graph-at-index-time.adr.md).
 - LSP speed (@.archcore/agent-tools/lsp-indexing-reuses-unchanged-files-and-runs-servers-in-parallel.adr.md): `references` short timeout 3 s, long timeout 15 s [assumption]; server count per host from `LSP_INDEX_PHP_SERVERS`, default 1 in the API container and 3 on the analyzer worker. Stored exports are removed with the repo map when no other revision shares the archive (@.archcore/code-quality/revision-removal.spec.md clause 7).
@@ -84,7 +80,6 @@ Defines optional SonarQube, Joern, SCIP, LSP indexer, and Rector analyzer integr
 - The assessed source remains tied to one immutable project revision and effective exclusions.
 - Analyzer execution remains bounded, read-only, and separate from project builds, tests, and user-defined commands.
 - SonarQube source transfer requires explicit opt-in; only the configured server may receive source or analysis data.
-- Joern graph completeness is limited to its declared frontends, edge types, and resource limits.
 - Provider output is untrusted input and is size-limited, schema-validated, and normalized before entering reports or model context.
 - Existing reports remain readable when these integrations are absent.
 
@@ -93,7 +88,6 @@ Defines optional SonarQube, Joern, SCIP, LSP indexer, and Rector analyzer integr
 1. IF a SonarQube server is unreachable or rejects credentials, THEN the connector MUST report an actionable integration failure without exposing secrets.
 2. IF a SonarQube edition or analyzer lacks a detected language, THEN the report MUST identify that language as unsupported by the integration.
 3. IF a provider returns malformed, oversized, or out-of-revision results, THEN the normalizer MUST reject them and record a bounded failure.
-4. IF Joern cannot parse a language or construct the requested graph, THEN the report MUST mark the affected coverage partial or unavailable.
 5. IF an integration exceeds its time, memory, or output limit, THEN the runner MUST stop that integration and preserve other analyzer outcomes.
 6. IF credentials are missing or invalid, THEN the integration MUST stop before transmitting source or analysis requests.
 7. IF a SonarQube access check is denied, THEN the setup view MUST explain the required project-result read permission separately from Execute Analysis permission.
@@ -101,4 +95,4 @@ Defines optional SonarQube, Joern, SCIP, LSP indexer, and Rector analyzer integr
 
 ## Conformance
 
-A conforming implementation offers explicit project-scoped optional integrations for SonarQube and Joern, reports versioned language capabilities and coverage, normalizes bounded revision-scoped findings, protects credentials and source transmission, provides a source-free SonarQube read-access check, and preserves existing assessment behavior when integrations are disabled or unavailable.
+A conforming implementation offers explicit project-scoped optional integrations, reports versioned language capabilities and coverage, normalizes bounded revision-scoped findings, protects credentials and source transmission, provides a source-free SonarQube read-access check, and preserves existing assessment behavior when integrations are disabled or unavailable.

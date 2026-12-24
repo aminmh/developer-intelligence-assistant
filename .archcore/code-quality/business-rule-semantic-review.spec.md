@@ -1,6 +1,6 @@
 ---
 title: "Evidence-Grounded Business Rule Review"
-status: draft
+status: accepted
 tags:
   - "api"
   - "code-quality"

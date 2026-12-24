@@ -43,26 +43,6 @@
       "type": "extends"
     },
     {
-      "source": "code-quality/git-source-synchronization.plan.md",
-      "target": "code-quality/codebase-quality-assessment.spec.md",
-      "type": "implements"
-    },
-    {
-      "source": "code-quality/semantic-flow-tracing.plan.md",
-      "target": "code-quality/semantic-flow-tracing.spec.md",
-      "type": "implements"
-    },
-    {
-      "source": "code-quality/implement-codebase-quality-assessment.plan.md",
-      "target": "code-quality/git-source-synchronization.plan.md",
-      "type": "depends_on"
-    },
-    {
-      "source": "code-quality/implement-codebase-quality-assessment.plan.md",
-      "target": "code-quality/semantic-flow-tracing.plan.md",
-      "type": "depends_on"
-    },
-    {
       "source": "diagram-editor/implement-drawio-database-schema-editing.plan.md",
       "target": "diagram-editor/drawio-database-schema-editing.spec.md",
       "type": "implements"
@@ -378,16 +358,6 @@
       "type": "depends_on"
     },
     {
-      "source": "agent-tools/implement-change-impact-analysis.plan.md",
-      "target": "agent-tools/change-impact-analysis.spec.md",
-      "type": "implements"
-    },
-    {
-      "source": "agent-tools/implement-change-impact-analysis.plan.md",
-      "target": "agent-tools/lsp-first-symbol-navigation.plan.md",
-      "type": "depends_on"
-    },
-    {
       "source": "regression/implement-regression-check.plan.md",
       "target": "regression/regression-check.spec.md",
       "type": "implements"
@@ -643,18 +613,8 @@
       "type": "implements"
     },
     {
-      "source": "frontend-assist/run-the-oxc-facts-spike.plan.md",
-      "target": "frontend-assist/oxc-js-ts-facts-spike.rnd.md",
-      "type": "implements"
-    },
-    {
       "source": "frontend-assist/oxc-js-ts-facts-spike.rnd.md",
       "target": "code-quality/framework-knowledge-lives-in-plugins-over-language-facts.adr.md",
-      "type": "depends_on"
-    },
-    {
-      "source": "frontend-assist/run-the-oxc-facts-spike.plan.md",
-      "target": "code-quality/remote-analyzer-worker.spec.md",
       "type": "depends_on"
     },
     {
@@ -676,11 +636,6 @@
       "source": "frontend-assist/contract-conformance-findings.spec.md",
       "target": "frontend-assist/ui-map-js-ts-facts.spec.md",
       "type": "depends_on"
-    },
-    {
-      "source": "frontend-assist/port-import-aware-recognizers-to-the-ui-map.plan.md",
-      "target": "frontend-assist/ui-map-js-ts-facts.spec.md",
-      "type": "implements"
     },
     {
       "source": "regression/agent-independent-verification.plan.md",

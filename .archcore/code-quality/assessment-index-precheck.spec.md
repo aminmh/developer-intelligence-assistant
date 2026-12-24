@@ -1,6 +1,6 @@
 ---
 title: "Assessment index precheck and revision selection"
-status: draft
+status: accepted
 tags:
   - "api"
   - "code-quality"
