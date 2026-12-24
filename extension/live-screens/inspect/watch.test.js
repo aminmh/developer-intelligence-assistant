@@ -73,3 +73,27 @@ test('only a debug report of a known shape is read from a server error', () => {
   assert.deepEqual(serverError('{"class":"DomainException","detail":"No","trace":[{"file":"/s/A.php","line":4}]}'), { exception: 'DomainException', message: 'No', file: '/s/A.php', line: 4 });
   for (const text of ['<html>', '{"message":"Server Error"}', '[]', 'null', '', null]) assert.equal(serverError(text), null);
 });
+
+test('answers are looked at only when the check is on, and the page still gets its own', async () => {
+  const json = (body, more) => new Response(body, { status: 200, headers: { 'content-type': 'application/json', ...more } });
+  const answers = { '/a': () => json('{"data":[{"name":"Anna"}]}'), '/text': () => new Response('{"a":1}', { headers: { 'content-type': 'text/plain' } }), '/big': () => json('{"a":1}', { 'content-length': '2000000' }),
+    '/broken': () => json('{"a":'), '/bad': () => json('{}', {}) };
+  const { env, seen, say } = page({ fetch: async (url) => answers[url]() });
+  env.setTimeout = setTimeout;
+  install(env);
+  say('start');
+  await env.fetch('/a');
+  await new Promise((resolve) => setTimeout(resolve, 90));
+  assert.ok(!seen.some((item) => item.type === 'shape'));
+  say('check');
+  assert.equal((await (await env.fetch('/a')).json()).data[0].name, 'Anna');
+  for (const url of ['/a', '/text', '/big', '/broken']) await env.fetch(url);
+  await new Promise((resolve) => setTimeout(resolve, 90));
+  const shapes = seen.filter((item) => item.type === 'shape');
+  assert.deepEqual(shapes.map((item) => [item.method, item.url, item.status, item.shape]), [['GET', 'http://h/a', 200, { t: ['object'], k: { data: { t: ['array'], i: { t: ['object'], k: { name: { t: ['string'] } } } } } }]]);
+  assert.ok(!/Anna/.test(JSON.stringify(seen)));
+  say('uncheck');
+  await env.fetch('/bad');
+  await new Promise((resolve) => setTimeout(resolve, 90));
+  assert.equal(seen.filter((item) => item.type === 'shape').length, 1);
+});

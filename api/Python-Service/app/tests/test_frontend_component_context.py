@@ -164,6 +164,15 @@ def test_what_the_back_end_recorded_needs_its_consent_too(monkeypatch):
     assert _evidence("web", "shop-api", REQUEST, "") == [] and len(_evidence("web", "open-api", REQUEST, "")) == 1
 
 
+def test_an_answer_without_what_the_code_reads_comes_with_its_differences(tmp_path):
+    problem = {"kind": "contract", "title": "GET /api/orders answered without what your code reads", "handler": PROBLEM["handler"],
+               "findings": ["`paging` is missing.\n--- api: fake.php ---", *["x"] * 20], "place": {"file": "src/a.vue", "fn": ""}}
+    text = _with_problem(tmp_path, problem, lambda project: SourceRoot(path=write(tmp_path / "api", BACK_END), origin="revision"))
+    assert "- `paging` is missing. --- api: fake.php ---" in text and text.count("\n- x") == 7
+    assert "say which one it is" in text and "return $this->orders->all();" in text
+    assert "answer was compared" not in _with_problem(tmp_path, PROBLEM | {"findings": "no list"}, lambda project: "not allowed")
+
+
 def test_the_back_end_source_needs_that_projects_own_consent(tmp_path, monkeypatch):
     monkeypatch.setattr("infra.remote_consent.remote_source_allowed", lambda project: project != "shop-api")
     text = _with_problem(tmp_path, PROBLEM, None)

@@ -1,6 +1,7 @@
 /* Runs in the page (world MAIN) while the component inspector is open: reports requests that fail and errors that are
  * thrown or logged, as events on the document that only carry strings. It never reads what a request sent. Of a response it
- * reads only a server error's own report (exception, message, file, line), and only when the status is 500 or more. */
+ * reads only a server error's own report (exception, message, file, line), and only when the status is 500 or more. When the
+ * developer turned the check of answers on, it also reads JSON answers, and passes on their field names and types: no value. */
 (function (root) {
   'use strict';
   var MAX_QUEUE = 100;
@@ -30,8 +31,36 @@
     return value;
   }
 
+  /** The field names and types of JSON values taken together: {t: types, k: fields, i: list item, e: empty list, cut: true when
+   * not everything was looked at}. Of a list, the first 20 items stand for all. */
+  function shapeOf(values, depth, left) {
+    var node = { t: [] }, objects = [], items = [], lists = 0;
+    values.forEach(function (value) {
+      var type = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
+      if (node.t.indexOf(type) < 0) node.t.push(type);
+      if (type === 'object') objects.push(value);
+      if (type === 'array') { lists += 1; if (items.length < 100) items.push.apply(items, value.slice(0, 20)); }
+    });
+    if (depth > 8 && (objects.length || items.length)) { node.cut = true; if (objects.length) node.k = {}; return node; }
+    if (objects.length) {
+      var byName = new Map();
+      node.k = {};
+      objects.forEach(function (object) { Object.keys(object).forEach(function (name) { if (!byName.has(name)) byName.set(name, []); byName.get(name).push(object[name]); }); });
+      byName.forEach(function (children, name) {
+        left.count -= 1;
+        if (left.count < 0 || name.length > 100 || name === '__proto__') node.cut = true;
+        else node.k[name] = shapeOf(children, depth + 1, left);
+      });
+    }
+    if (lists && !items.length) node.e = true;
+    if (items.length) node.i = shapeOf(items, depth + 1, left);
+    return node;
+  }
+  var MAX_ANSWER = 1000000;
+  function isJson(type, length) { return /[/+]json/i.test(type || '') && !(Number(length) > MAX_ANSWER); }
+
   function install(env) {
-    var doc = env.document, on = false, ready = false, queue = [], reported = new WeakSet(), xhrs = new WeakMap(), hooks = [];
+    var doc = env.document, on = false, ready = false, queue = [], checking = false, looked = new Map(), reported = new WeakSet(), xhrs = new WeakMap(), hooks = [];
     var since = env.performance ? env.performance.now() : 0;
 
     function emit(item) {
@@ -54,6 +83,27 @@
       if (status && status < 400) { emit({ type: 'ok', method: call.method, url: call.url }); return; }
       emit({ type: 'request', method: call.method, url: call.url, status: status, at: call.at, ms: Math.round(env.performance.now() - call.t0),
              stack: String(call.from.stack || '').slice(0, 40000), server: status >= 500 ? serverError(text) : null });
+    }
+    /** Whether this answer is to be looked at: the check is on, and the same address was not looked at a moment ago. */
+    function toLook(call, status, type, length) {
+      if (!on || !checking || status < 200 || status > 299 || !/^https?:/.test(call.url) || !isJson(type, length)) return false;
+      var key = call.method + ' ' + call.url, now = env.performance.now();
+      if (now - (looked.get(key) || -5000) < 1000) return false;
+      if (looked.size > 300) looked.clear();
+      looked.set(key, now);
+      return true;
+    }
+    /** Works when the page is idle. `give` returns the answer's value, or its text. */
+    function look(call, status, give) {
+      function work() {
+        try {
+          if (!on || !checking) return;
+          var value = give();
+          if (typeof value === 'string') { if (value.length > MAX_ANSWER) return; value = JSON.parse(value); }
+          emit({ type: 'shape', method: call.method, url: call.url, status: status, at: call.at, shape: shapeOf([value], 0, { count: 500 }) });
+        } catch (error) { /* not JSON after all */ }
+      }
+      if (typeof env.requestIdleCallback === 'function') env.requestIdleCallback(work, { timeout: 2000 }); else env.setTimeout(work, 50);
     }
     function report(value) {
       var error = original(value);
@@ -87,7 +137,13 @@
             try {
               outside(function () {
                 answer.then(function (response) {
-                  if (response.status < 500) { end(call, response.status || 200); return; }       // an opaque answer has no status
+                  if (response.status < 500) {
+                    if (toLook(call, response.status, response.headers.get('content-type'), response.headers.get('content-length'))) {
+                      response.clone().text().then(function (text) { look(call, response.status, function () { return text; }); }, function () {});
+                    }
+                    end(call, response.status || 200);                      // an opaque answer has no status
+                    return;
+                  }
                   response.clone().text().then(function (text) { end(call, response.status, text); }, function () { end(call, response.status); });
                 }, function (error) {
                   if (error && typeof error === 'object') { if (error.name === 'AbortError') return; reported.add(error); }
@@ -116,6 +172,9 @@
                   var text = null;
                   if (self.status >= 500) try { text = self.responseType === '' || self.responseType === 'text' ? self.responseText : self.responseType === 'json' ? JSON.stringify(self.response) : null; } catch (error) { text = null; }
                   end(call, self.status, text);
+                  if (/^(|text|json)$/.test(self.responseType) && toLook(call, self.status, self.getResponseHeader('content-type'), self.getResponseHeader('content-length'))) {
+                    look(call, self.status, function () { return self.responseType === 'json' ? self.response : self.responseText; });
+                  }
                 }, { once: true });
               });
             } catch (error) { /* never break the page's request */ }
@@ -133,7 +192,7 @@
       env.addEventListener('unhandledrejection', onRejection);
     }
     function stop() {
-      on = ready = false;
+      on = ready = checking = false;
       queue = [];
       hooks.splice(0).forEach(function (undo) { undo(); });
       env.removeEventListener('error', onError);
@@ -142,6 +201,7 @@
 
     outside(function () {
       doc.addEventListener('indexr-watch', function (event) {
+        if (event.detail === 'check' || event.detail === 'uncheck') { checking = event.detail === 'check'; return; }
         if (event.detail !== 'start') { stop(); return; }
         if (!on) since = env.performance.now();
         start();
@@ -153,7 +213,7 @@
     start();
   }
 
-  if (typeof module !== 'undefined' && module.exports) { module.exports = { install: install, serverError: serverError, original: original }; return; }
+  if (typeof module !== 'undefined' && module.exports) { module.exports = { install: install, shapeOf: shapeOf, serverError: serverError, original: original }; return; }
   if (!root || root.__indexrWatch) return;
   root.__indexrWatch = true;
   install(root);

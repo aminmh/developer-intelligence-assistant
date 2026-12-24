@@ -16,13 +16,13 @@ Not covered: bugs without an error or a failed request, and recording while the 
 ## Surface
 
 - Page script @extension/live-screens/inspect/watch.js; matching and cleaning @extension/live-screens/inspect/problems.js; script positions @extension/live-screens/inspect/bundle.js; panel @extension/live-screens/inspect/panel.js.
-- `problem` in `PUT .../selection` (inside `request`) and in `POST .../ask`: `kind`, `title`, `request`, `place`, `server`, `handler`. What the back end did for `request`: @.archcore/frontend-assist/back-end-evidence-for-page-problems.spec.md.
+- `problem` in `PUT .../selection` (inside `request`) and in `POST .../ask`: `kind`, `title`, `findings`, `request`, `place`, `server`, `handler`. What the back end did for `request`: @.archcore/frontend-assist/back-end-evidence-for-page-problems.spec.md.
 
 ## Normative Behavior
 
 1. WHILE the inspector is open, the page script MUST report requests that fail or answer with 400 or more, and errors that are thrown, rejected or logged with `console.error`. A cancelled request MUST NOT be reported.
 2. WHEN the inspector opens, the panel MUST list the requests that failed before, as far as the browser still knows them, and MUST say that they are earlier ones.
-3. The page script MUST NOT read what a request sent. It MUST read a response only for a status of 500 or more, and MUST keep only the exception, message, file and line of Laravel's and Symfony's debug report.
+3. The page script MUST NOT read what a request sent. It MUST read a response only for a status of 500 or more, and MUST keep only the exception, message, file and line of Laravel's and Symfony's debug report. The check of answers, which the developer turns on, is the only exception (@.archcore/frontend-assist/responses-checked-against-the-contract.spec.md).
 4. Before a problem is shown or sent, emails, ids, tokens, long numbers, quoted free text, address queries and SQL MUST be taken out of its texts.
 5. WHEN an error's stack names a bundled script, its source file MUST be found from the script's own module marks. Library files MUST be skipped.
 6. WHEN a request matches one of the UI map's requests, the panel MUST name the component that sent it and the back-end method that answers it. WHEN several components fit, it MUST offer the ones that are on the page, keep the others one press away, and ask which one. WHEN only one of them is on the page, it MUST say that this one is probable.

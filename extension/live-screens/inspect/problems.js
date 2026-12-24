@@ -76,7 +76,7 @@
   }
 
   const short = (component) => ({ id: component.id, name: component.name, file: component.file });
-  const MAX_CANDIDATES = 40;
+  const MAX_CANDIDATES = 40, MAX_FINDINGS = 8;
 
   /** One report of the page as a problem; null when it says nothing. `raw.frames` come from the panel, which reads the scripts. */
   function describe(map, raw, origin) {
@@ -104,6 +104,26 @@
       method, url, status, ms: Number(raw.ms) || null, earlier: raw.earlier === true, server, place, component: component || (sure && found.length === 1) ? short(component || found[0]) : null,
       candidates: component || (sure && found.length === 1) ? [] : found.slice(0, MAX_CANDIDATES).map(short), host: split(raw.url)?.host || '',
       call: calls.length ? { method: calls[0].method, url: calls[0].url, sure } : null };
+  }
+
+  /** The address of a request as a contract knows it: what the front end adds in front stays, ids give way to the UI map's names. */
+  function addressOf(call, url) {
+    const actual = split(url)?.segments || [];
+    let template = templateOf(call.url);
+    while (template.length && isBlank(template[0]) && (template.length > actual.length || !isBlank(template[1] || '{}'))) template = template.slice(1);
+    return `/${[...actual.slice(0, actual.length - template.length), ...template].join('/')}`;
+  }
+
+  /** What an answer that differs from the code or the contract tells, as a problem. */
+  function describeAnswer(map, raw, { calls, items, more, contract }) {
+    const { method, url } = calls[0];
+    const wanted = new Set(calls.map((call) => (map.http_calls || []).indexOf(call)));
+    const readers = new Set(items.flatMap((item) => item.reads.flatMap((read) => [...read.components])));
+    const found = (map.components || []).filter((component) => readers.has(component.id) && (component.field_reads || []).some((read) => wanted.has(read.call))).map(short);
+    const [first] = items.flatMap((item) => item.reads.flatMap((read) => read.places));
+    return { key: `contract|${method}|${url}`, kind: 'contract', title: `${method} ${url} answered without what your code reads`, at: Number(raw.at) || Date.now(), method, url, status: Number(raw.status) || 0,
+      findings: items.slice(0, MAX_FINDINGS).map(root.IndexrContract.say), more, contract, call: { method, url, sure: true }, place: first ? { file: first.file, fn: '' } : null,
+      component: found.length === 1 ? found[0] : null, candidates: found.length === 1 ? [] : found.slice(0, MAX_CANDIDATES) };
   }
 
   /** The key of a request that worked, to compare with the problems': without the status. */
@@ -154,14 +174,15 @@
   /** What Developer Assistant is told: nothing the panel does not show. */
   function wire(problem) {
     if (!problem || typeof problem !== 'object') return null;
-    return { kind: problem.kind === 'error' ? 'error' : 'request', title: cleanText(problem.title, 800),
+    return { kind: ['error', 'contract'].includes(problem.kind) ? problem.kind : 'request', title: cleanText(problem.title, 800),
+      ...(problem.kind === 'contract' ? { findings: (problem.findings || []).slice(0, MAX_FINDINGS).map((line) => text(line, 500)) } : {}),
       ...(requestOf(problem) ? { request: requestOf(problem) } : {}),
       ...(problem.place?.file ? { place: { file: text(problem.place.file, 400), fn: text(problem.place.fn, 200) } } : {}),
       ...(problem.server?.exception ? { server: { exception: text(problem.server.exception, 300), message: cleanText(problem.server.message), file: text(problem.server.file, 400), line: Number(problem.server.line) || null } } : {}),
       ...(Array.isArray(problem.handlers) && problem.handlers.length === 1 && problem.handlers[0].file ? { handler: { project: text(problem.handlers[0].back_end, 128), handler: text(problem.handlers[0].handler, 300), file: text(problem.handlers[0].file, 400), line: Number(problem.handlers[0].line) || null } } : {}) };
   }
 
-  const api = { cleanText, cleanUrl, callsOf, placeOf, describe, requestKey, markOf, sameProblem, worked, isGone, requestOf, wire };
-  if (typeof module !== 'undefined' && module.exports) { module.exports = api; root.IndexrMatch = root.IndexrMatch || require('./match.js'); }
+  const api = { cleanText, cleanUrl, callsOf, placeOf, describe, describeAnswer, addressOf, requestKey, markOf, sameProblem, worked, isGone, requestOf, wire };
+  if (typeof module !== 'undefined' && module.exports) { module.exports = api; root.IndexrMatch = root.IndexrMatch || require('./match.js'); root.IndexrContract = root.IndexrContract || require('./contract.js'); }
   else root.IndexrProblems = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

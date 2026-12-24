@@ -41,6 +41,9 @@ test('a problem keeps its request only when it is complete', async () => {
     return (await call(GET, { params })).body.selection.request.problem.request;
   };
   assert.deepEqual(await kept({ ...request, body: 'secret' }), request);
+  await call(PUT, { params, body: { component: 'a', request: { text: 'Fix', problem: { kind: 'contract', title: 'GET differs', findings: ['`a` is missing.', 7, '', ...Array(20).fill('x'.repeat(900))] } } } });
+  const { problem } = (await call(GET, { params })).body.selection.request;
+  assert.deepEqual([problem.kind, problem.findings.length, problem.findings[0], problem.findings[1].length], ['contract', 6, '`a` is missing.', 500]);
   for (const bad of [null, 'x', { ...request, at: '1' }, { ...request, method: 'GET /x' }, { ...request, status: 1e6 }]) assert.equal(await kept(bad), undefined);
 });
 

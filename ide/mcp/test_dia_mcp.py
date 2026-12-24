@@ -497,6 +497,13 @@ class SelectedComponentTest(unittest.TestCase):
         failed["at"] = 6
         self.assertNotIn("back_end_evidence", self.data("get_selected_component", {"project": "shop"})["problem"])
 
+    def test_the_differences_of_an_answer_come_with_a_warning_about_the_wrong_side(self):
+        problem = {"kind": "contract", "title": "GET /orders differs", "findings": ["`paging` is missing."]}
+        self.stub.selection = {"component": "b#OrderRow", "app": "", "seconds_ago": 3, "request": {"text": "Fix it", "answer": None, "problem": problem}}
+        found = self.data("get_selected_component", {"project": "shop"})
+        self.assertEqual(found["problem"]["findings"], problem["findings"])
+        self.assertTrue(any("can be the wrong side" in note for note in found["notes"]))
+
     def test_a_file_outside_the_checkout_is_never_named(self):
         with tempfile.TemporaryDirectory() as folder:
             inside = Path(folder) / "in"

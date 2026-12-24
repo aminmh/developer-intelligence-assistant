@@ -36,13 +36,13 @@
   async function call({ address, token }, path, { method = 'GET', body, signal }) {
     let response;
     try {
-      response = await fetch(`${address}/api/ide/projects/${path}`, { method, signal, credentials: 'omit', cache: 'no-store',
+      response = await fetch(`${address}/api/ide/${path.startsWith('/') ? path.slice(1) : `projects/${path}`}`, { method, signal, credentials: 'omit', cache: 'no-store',
         headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
     } catch (error) { throw new Error(`Developer Assistant did not answer at ${address}. Check that it is running and that the extension may reach that address.`); }
     if (response.ok) return response;
     const answer = await response.json().catch(() => null);
     if (response.status === 401) throw new Error('Developer Assistant refused the token. Create a new one in Settings → IDE extension and save it in the extension.');
-    throw new Error(typeof answer?.detail === 'string' ? answer.detail : `Developer Assistant answered ${response.status}.`);
+    throw Object.assign(new Error(typeof answer?.detail === 'string' ? answer.detail : `Developer Assistant answered ${response.status}.`), { status: response.status });
   }
   /** Reads from Developer Assistant, or saves `body` there when one is given. */
   const read = (current, path, body) => call(current, path, { ...(body ? { method: 'PUT', body } : {}), signal: AbortSignal.timeout(body ? 10000 : 95000) })
@@ -110,6 +110,48 @@
   async function handlersOf(loaded, id) {
     if (!loaded.map.components.some((component) => component.id === id)) throw new Error('That component is no longer in the UI map.');
     return root.IndexrMatch.handlers(loaded.map, id, await answerOf(loaded));
+  }
+
+  /** The operation an address has in the contracts attached to the project, with its schemas and where it comes from; null
+   * when no contract has it. Asked for once per map and address. */
+  function operationAt({ project, current, entry }, method, address) {
+    entry.contracts = entry.contracts || read(current, `${encodeURIComponent(project)}/contracts`)
+      .then((body) => (body?.attachments || []).filter((item) => /^cs_/.test(item.source_id) && /^cv_/.test(item.resolved_version?.version_id)));
+    entry.contracts.catch(() => { entry.contracts = undefined; });
+    entry.schemas = entry.schemas || new Map();
+    const key = `${method} ${address}`;
+    if (!entry.schemas.has(key)) {
+      const promise = entry.contracts.then(async (attached) => {
+        for (const { source_id: id, source, resolved_version: version } of attached) {
+          try {
+            const { operation } = await read(current, `/contracts/sources/${id}/versions/${version.version_id}/operation?${new URLSearchParams({ method, path: address })}`);
+            return { operation, contract: { name: String(source?.name || version.title || 'API contract'), from: String(version.created_at || '').slice(0, 10), missing: source?.status === 'missing' } };
+          } catch (error) { if (error.status !== 404 && error.status !== 400) throw error; }
+        }
+        return { operation: null, contract: null, none: !attached.length };
+      });
+      entry.schemas.set(key, promise);
+      promise.catch(() => entry.schemas.delete(key));
+    }
+    return entry.schemas.get(key);
+  }
+
+  /** Compares one answer's shape with the fields the code reads and the contract. The shape goes no further than this. */
+  async function checkAnswer(loaded, report) {
+    const { map } = loaded, { IndexrProblems, IndexrContract } = root;
+    const method = String(report?.method || ''), url = String(report?.url || '');
+    const { calls, sure } = IndexrProblems.callsOf(map, method, url);
+    const shape = IndexrContract.cleanShape(report?.shape);
+    if (!sure || !shape) return {};
+    let known = { operation: null, contract: null }, note = null;
+    try { known = await operationAt(loaded, method, IndexrProblems.addressOf(calls[0], url)); } catch (error) { note = `The API contract could not be read: ${error.message}`; }
+    if (known.none) note = 'No API contract is attached to this project, so only the fields your code reads are checked.';
+    const items = IndexrContract.check(shape, IndexrContract.readsOf(map, calls), IndexrContract.schemaFor(known.operation, report.status), known.operation?.schemas);
+    const told = items.filter((item) => item.read), rest = items.filter((item) => !item.read);
+    const name = `${calls[0].method} ${calls[0].url}`;
+    return { key: `contract|${calls[0].method}|${calls[0].url}`, name, note, empty: IndexrContract.empties(shape),
+      problem: told.length ? IndexrProblems.describeAnswer(map, report, { calls, items: told, more: Math.max(0, told.length - 8), contract: known.contract }) : null,
+      rest: rest.slice(0, 10).map(IndexrContract.say), contract: known.contract };
   }
 
   /** What the back end did for a failed request. Asked for when the developer wants to see it, and never kept here. */
@@ -183,7 +225,10 @@
 
   /** `early`: right after a reload, so that errors from the page's first moment are seen; the panel follows when it is ready. */
   async function start(tabId, early = false) {
+    let answers = false;
+    try { answers = (await config()).sites[new URL((await chrome.tabs.get(tabId)).url).origin]?.answers === true; } catch (error) { /* the panel says it again */ }
     await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', files: ['inspect/watch.js', 'inspect/detect.js'], injectImmediately: early });
+    if (answers) await chrome.scripting.executeScript({ target: { tabId }, injectImmediately: early, func: () => { document.dispatchEvent(new CustomEvent('indexr-watch', { detail: 'check' })); } });
     await chrome.scripting.executeScript({ target: { tabId }, world: 'ISOLATED', files: ['inspect/bundle.js', 'inspect/answer.js', 'inspect/match.js', 'inspect/problems.js', 'inspect/panel.js'] });
   }
 
@@ -225,6 +270,11 @@
       const { sites } = await config();
       await save({ sites: { ...sites, [origin]: { ...sites[origin], app: String(message.app || '').slice(0, 200) } } });
     }
+    if (message.type === 'inspect:answers') {
+      const { sites } = await config();
+      await save({ sites: { ...sites, [origin]: { ...sites[origin], answers: message.on === true } } });
+      return { ok: true };
+    }
     const loaded = await mapOfPage(origin, helper, message.type === 'inspect:open' || message.type === 'inspect:app', message.hints);
     const { project, map } = loaded;
     if (message.type === 'inspect:resolve') {
@@ -241,10 +291,12 @@
     if (message.type === 'inspect:handlers') return handlersOf(loaded, message.id);
     if (message.type === 'inspect:problem') return { problem: root.IndexrProblems.describe(map, message.report, origin) };
     if (message.type === 'inspect:worked') return { key: root.IndexrProblems.requestKey(map, message.report || {}, origin) };
+    if (message.type === 'inspect:check') return checkAnswer(loaded, message.report);
     if (message.type === 'inspect:evidence') return evidenceOf(loaded, message.problem);
     if (message.type === 'inspect:behind') return { found: root.IndexrMatch.behind(await answerOf(loaded), String(message.method || ''), String(message.url || '')) };
     return { project_id: project, revision: String(map.revision?.commit_sha || map.revision_id || '').replace(/^rev_/, '').slice(0, 8), components: map.components.length,
       apps: (map.apps || []).map((app) => ({ root: app.root, framework: app.meta_framework || app.framework, name: app.name, workspace: app.workspace })),
+      answers: loaded.current.sites[origin]?.answers === true,
       app: loaded.chosen ? map.app ?? map.app_root ?? '' : map.workspace_apps?.length ? '' : map.app ?? map.app_root ?? '',
       app_name: (map.apps || []).find((app) => app.name && app.root === map.app)?.name || null, automatic: Boolean(loaded.automatic) };
   }

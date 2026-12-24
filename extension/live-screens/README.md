@@ -32,6 +32,11 @@ taken out of messages, and what a request sent is never read.
 and the Sentry issues of the method that answers it. It needs Runtime telemetry or Sentry connected for the back-end project. The
 stored request is found by route, status and time. When several fit, the nearest five are listed, and you open the one you mean.
 
+**Check answers**, under Problems, finds bugs that raise no error: a field your code reads that the real answer does not have, or
+that has another type than the API contract says. It names the line that reads the field and, if there is one, the field that may be
+its new name. It is off until you press it, and stays on for that site. Only field names and types are compared, inside the
+extension; no value leaves the page. It works without a contract. The fields your code reads come from the last indexed revision.
+
 **Ask AI** asks Developer Assistant's own model about the component: how it works, why it does something, or how to change
 it. The model gets the component's indexed source, not the page's text, and changes nothing. It needs a personal token, a
 model set up for the chat, and a project that allows its source to go to that model. **Send to my coding agent** saves your
@@ -52,6 +57,7 @@ content scripts. Rules: the spec `component-inspector` in `.archcore/frontend-as
 - `inspect/detect.js` runs in the page and reads what the framework's development build keeps about an element.
 - `inspect/bundle.js` finds the file of an Angular class in the dev server's scripts, for versions that do not record it.
 - `inspect/match.js` finds that in the UI map: by file, then selector, then name with the map's `uses` links.
+- `inspect/contract.js` compares the shape of an answer with the fields the code reads and the API contract.
 - `inspect/watch.js` records failed requests and errors in the page; `inspect/problems.js` ties them to the UI map and cleans them.
 - `inspect/answer.js` reads the AI's stream and splits its Markdown into plain blocks.
 - `inspect/panel.js` is the highlight and the panel. `inspect/service.js` holds the token and the map.

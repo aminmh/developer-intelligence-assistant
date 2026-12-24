@@ -413,7 +413,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
       || !whole(value.at, 1e14 - 1) || !whole(value.status, 599) || !whole(value.ms, 1e8)) return undefined;
     return { method: value.method, url, status: value.status, at: value.at, ms: value.ms };
   };
-  type Problem = { kind: 'request' | 'error'; title: string; request?: FailedRequest; place?: object; server?: object; handler?: { project: string; handler: string; file: string; line: number | null } };
+  type Problem = { kind: 'request' | 'error' | 'contract'; title: string; findings?: string[]; request?: FailedRequest; place?: object; server?: object; handler?: { project: string; handler: string; file: string; line: number | null } };
   const problemOf = (res: Response, value: any): Problem | undefined => {
     const title = written(value?.title, 800);
     if (!title) return undefined;
@@ -421,7 +421,8 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     const { place, server, handler } = value;
     const project = written(handler?.project, 128);
     const request = failedRequest(value.request);
-    return { kind: value.kind === 'error' ? 'error' : 'request', title, ...(request ? { request } : {}),
+    const findings = value.kind === 'contract' && Array.isArray(value.findings) ? value.findings.slice(0, 8).map((item: unknown) => written(item, 500)).filter(Boolean) : [];
+    return { kind: ['error', 'contract'].includes(value.kind) ? value.kind : 'request', title, ...(findings.length ? { findings } : {}), ...(request ? { request } : {}),
       ...(written(place?.file, 400) ? { place: { file: written(place.file, 400), fn: written(place.fn, 200) } } : {}),
       ...(written(server?.exception, 300) ? { server: { exception: written(server.exception, 300), message: written(server.message, 500), file: written(server.file, 400), line: line(server.line) } } : {}),
       ...(project && written(handler.file, 400) && deps.canAccessProject(userOf(res), project)
