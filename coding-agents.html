@@ -80,7 +80,7 @@ in the files you changed.</code></pre>
 <tr><td><code>generate_api_client</code></td><td>Typed code: <code>models</code>, <code>angular</code>, <code>react</code>, <code>vue</code> or <code>mocks</code>. Pass <code>search</code> for part of a large contract.</td></tr>
 </tbody></table></div>
 <h3 id="after-1-3-3">New after Release 1.3.3 (PR #87)</h3>
-<div class="callout"><strong>Not merged yet.</strong> These tools and answers arrive with <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/87">pull request #87</a> into <code>release.1.3.3</code>. Until it is merged, run the MCP server from the branch <code>plan/frontend-assist-gaps</code>.</div>
+<div class="callout"><strong>Release 1.4.0 and later.</strong> These tools and answers came with <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/87">pull request #87</a>.</div>
 <div class="table-scroll"><table>
 <thead><tr><th>Tool</th><th>What it returns</th></tr></thead>
 <tbody>
@@ -118,11 +118,11 @@ before you say the change is ready.</code></pre>
 <p>The same server can also have the agent's change verified before it says the work is done: <code>get_impact</code> before the change, and <code>validate_changes</code>, <code>submit_test_results</code> and <code>get_verification</code> after it. Starting a verification needs a personal token with operator access. To check a release rather than one change, see <a href="release-gate.html#step-5-let-a-coding-agent-read-the-gate">Release gate, step 5</a>.</p>
 
 <h2 id="test-tools">Test tools</h2>
-<div class="callout"><strong>New after Release 1.7.0 (PR #135).</strong> Not merged yet; run the MCP server from the branch <code>feature/agent-test-checks</code> until <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/135">pull request #135</a> is merged.</div>
+<div class="callout"><strong>Release 1.7.0 and later</strong> (<a href="https://github.com/aminmh/developer-intelligence-assistant/pull/135">pull request #135</a>). In the app, the same results are under <strong>Code Quality → Tests</strong> since Release 1.9.0.</div>
 <p>The same server offers five test tools: <code>test_targets</code> (what to test first in this commit), <code>test_changes</code> (the tests a change weakened), <code>test_verification</code> (what the uploaded test, coverage and mutation reports show), <code>upload_test_report</code> (send a report from a test run; needs a personal token with operator access) and <code>api_fixtures</code> (MSW handlers and JSON fixtures recorded from the real back end; <code>write_to</code> writes them into a folder). They take <code>project</code> and <code>commit</code>, defaulting to the folder's <code>HEAD</code>. None of them can accept a finding. How to use them: <a href="agent-tests.html#tools">Tests written by agents</a>.</p>
 
 <h2 id="handoff-tools">Catch up and record work</h2>
-<div class="callout"><strong>New after Release 1.7.0 (PR #143).</strong> Not merged yet; run the MCP server from the branch <code>feature/project-handoff</code> until <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/143">pull request #143</a> is merged.</div>
+<div class="callout"><strong>Release 1.8.0 and later</strong> (<a href="https://github.com/aminmh/developer-intelligence-assistant/pull/143">pull request #143</a>).</div>
 <p>Six more tools come with <a href="project-handoff.html">Project handoff</a>: <code>get_reentry_brief</code> answers "catch me up" with your own brief, <code>get_project_context</code> gives a newcomer the project's stack, busiest routes, rules, contracts, priorities and owners, <code>get_handoff_notes</code> reads notes and <code>save_handoff_draft</code> saves a draft you publish in the app. When a task that changed code is finished, <code>record_work_log</code> records one entry (needs a personal token with operator access), and <code>get_work_log</code> reads them. See <a href="project-handoff.html#agents">With a coding agent</a> for a <code>CLAUDE.md</code> snippet.</p>
 <h3 id="handoff-hooks">Optional: remind Claude Code with hooks</h3>
 <p>Instead of the <code>CLAUDE.md</code> snippet, Claude Code can be reminded by two hooks in <code>ide/mcp/hooks/dia_hooks.py</code> (Python 3, nothing else to install). Copy the file into your project, for example to <code>.claude/hooks/dia_hooks.py</code>, and add this to the project's <code>.claude/settings.json</code>:</p>
