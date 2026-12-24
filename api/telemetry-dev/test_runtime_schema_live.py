@@ -19,8 +19,9 @@ import runtime_schema as runtime
 import runtime_schema_catalog as catalog
 
 
-@unittest.skipUnless(os.environ.get("RUN_RUNTIME_SCHEMA_LIVE") == "1", "requires opt-in local Docker access")
-class LiveCatalogTests(unittest.TestCase):
+class DisposableDatabase:
+    """Starts an isolated database container that reports like a real source, and removes it after the test."""
+
     def docker(self, *args, data=None, check=True):
         result = subprocess.run(["docker", *args], input=data, capture_output=True, timeout=60)
         if check and result.returncode:
@@ -69,6 +70,9 @@ class LiveCatalogTests(unittest.TestCase):
                   "container_id": container, "image_id": inspect["Image"], "service": "database", "state": "running"}
         return container, source, command, password
 
+
+@unittest.skipUnless(os.environ.get("RUN_RUNTIME_SCHEMA_LIVE") == "1", "requires opt-in local Docker access")
+class LiveCatalogTests(DisposableDatabase, unittest.TestCase):
     def exercise(self, image, engine):
         container, source, command, password = self.fixture(image, engine)
         if engine == "postgresql":
