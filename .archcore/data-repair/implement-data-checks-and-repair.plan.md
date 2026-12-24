@@ -110,19 +110,21 @@ Baseline (2026-12-24, `dc5a31b` on `release.1.9.0`):
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_data_repair.py -k "rules or preview"` passes
    - proof: `pytest tests/test_data_repair.py -k "rules or preview"` @ 50f2330
 
-10. [ ] T10 SQL package, with a download tied to the preview
+10. [x] T10 SQL package, with a download tied to the preview
 
     - files: @api/Python-Service/app/data_checks/package.py @api/Python-Service/app/data_checks/http.py @web/src/server/dataCheckRoutes.ts @api/Python-Service/app/tests/test_data_repair.py
     - covers: repair#42-46, repair#48-56
     - notes: build the package as an ordered list of statements with a role each (create, fill, update, verify, undo, drop); the SQL files and, later, the templates are two ways to write that list. Create the repair table with explicit column types, not `CREATE TABLE … AS SELECT`, which MySQL 5.7 refuses with GTID consistency on.
     - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_data_repair.py -k package` passes
+    - proof: `pytest tests/test_data_repair.py -k package` @ 8518b79
 
-11. [ ] T11 Opt-in live test that applies and undoes a package
+11. [x] T11 Opt-in live test that applies and undoes a package
 
     - files: @api/telemetry-dev/test_runtime_data_checks_live.py
     - covers: repair#44-54
     - notes: cover a null old value, a row changed after the fill, a child row changed after the fill, a count over the limit, more than one batch, a second run, all statements in one transaction, and undo.
     - done when: the suite passes with `RUN_RUNTIME_SCHEMA_LIVE=1` on MySQL 5.7, MySQL 8, MariaDB 11.4 and PostgreSQL 16
+    - proof: `RUN_RUNTIME_SCHEMA_LIVE=1 python3 -m unittest discover -s telemetry-dev -p test_runtime_data_checks_live.py` @ 8518b79
 
 12. [ ] T12 Repair dialog: rule, preview, cause status, row limit, warnings and download
 
@@ -223,7 +225,7 @@ Further libraries (TypeORM, Drizzle, Sequelize, GORM, Hibernate, Entity Framewor
 - 2026-12-24: T8 measured with one external model on four made-up projects, scored by which rows the drafted SQL finds in MySQL. On the questions the prompt was tuned with, 12 of 24 drafts were right before and 21 to 23 of 24 after. On three sets of new questions, 8, 10 and 4 of 12 were right with the final prompt; the first two of those had also guided a change. Wrong drafts mostly used the wrong kind, such as `range` for a comparison of two columns, and then found no rows. Text search only; the symbol graph and semantic index were not part of the measurement.
 - 2026-12-24: decided by the user after that measurement: the screen warns when an AI-drafted check finds no bad rows, because a draft that misses the problem looks the same as clean data.
 - 2026-12-24: T9 has no screen yet; T12 builds it. The API gives the rules of a check as `repair_rules` in `GET /checks/{id}`, and the web server issues a `preview` token. T10 can build the fill statement on `_Change` in @api/Python-Service/app/data_checks/sql.py, which decides what the preview counts, so the package changes the same rows. On PostgreSQL, a value too large for the column makes the database refuse the whole preview instead of leaving that row.
-- 2026-12-24: T10 was built together with the live tests of T11, because the SQL is worth nothing untested. `package_on_many_rows` and `package_of_every_rule` in @api/telemetry-dev/test_runtime_data_checks_live.py cover the notes of T11, so T11 only needs its proof. The API returns the files as JSON; T12 decides how the browser saves them. The update statements do not set a search path on PostgreSQL, because the table's own triggers may need it.
+- 2026-12-24: T10 was built together with the live tests of T11, because the SQL is worth nothing untested. `package_on_many_rows` and `package_of_every_rule` in @api/telemetry-dev/test_runtime_data_checks_live.py cover the notes of T11. The API returns the files as JSON; T12 decides how the browser saves them. The update statements do not set a search path on PostgreSQL, because the table's own triggers may need it.
 
 ## Declared Delta
 
