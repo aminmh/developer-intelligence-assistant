@@ -20,6 +20,7 @@ function harness(role: Role = 'admin', secretValue = secret) {
     role, user: { sub: 'alice' } as { sub: string } | null, calls: [] as { method: string; path: string; body: any; headers: any }[],
     environments: [{ environment: 'staging', enabled: true }] as unknown, sources: [source] as unknown,
     check: { digest, status: 'confirmed', version: 3 } as unknown, status: 200, down: false,
+    repair: 'e'.repeat(64) as unknown, repairStatus: 200,
   };
   registerDataCheckRoutes(app as any, { apiUrl: 'http://python-api', internalSecret: secretValue, webOrigin: origin,
     getUser: () => state.user, canAccessProject: (_user, project) => project === 'shop' && state.role !== null,
@@ -31,8 +32,8 @@ function harness(role: Role = 'admin', secretValue = secret) {
       body: init.body ? JSON.parse(init.body) : undefined, headers: init.headers });
     if (state.status === 204) return new Response(null, { status: 204 });
     const body = target.pathname.endsWith('/environments') ? { environments: state.environments }
-      : target.pathname === '/schema-drafts/runtime/sources' ? { sources: state.sources } : { check: state.check };
-    return Response.json(body, { status: state.status });
+      : target.pathname === '/schema-drafts/runtime/sources' ? { sources: state.sources } : target.pathname.endsWith('/repair') ? { digest: state.repair } : { check: state.check };
+    return Response.json(body, { status: target.pathname.endsWith('/repair') ? state.repairStatus : state.status });
   }) as typeof fetch;
   async function send(route: string, options: { params?: object; body?: unknown; query?: object; from?: string } = {}) {
     const [method, path] = route.split(' ');
@@ -104,6 +105,34 @@ test('only an operator asks for a draft, and only its own fields are passed on',
   assert.equal(state.calls.length, 0);
   assert.equal((await send('POST /draft', { body })).statusCode, 200);
   assert.deepEqual([state.calls[0].path, state.calls[0].body], ['/data-checks/projects/shop/draft', body]);
+});
+
+test('a preview token is bound to the check together with its repair rule', async () => {
+  const preview = { ...run, operation: 'preview', repair: { rule: 'set_null', column: 'customer_id' } };
+  const { send, state } = harness('operator');
+  const claims = claimsOf((await send('POST /authorization', { body: preview })).body.token);
+  assert.equal(claims.operation, 'runtime-data-check-preview');
+  assert.equal(claims.repair_sha256, 'e'.repeat(64));
+  const asked = state.calls.at(-1)!;
+  assert.deepEqual([asked.path, asked.body], [`/data-checks/projects/shop/checks/${checkId}/repair`, { repair: preview.repair, version: 3 }]);
+  assert.equal('repair_sha256' in claimsOf((await send('POST /authorization', { body: run })).body.token), false);
+
+  for (const body of [{ ...preview, repair: undefined }, { ...preview, repair: 'DROP' }, { ...run, repair: preview.repair }, { ...preview, version: undefined }]) {
+    assert.equal((await send('POST /authorization', { body })).statusCode, 400);
+  }
+  state.repair = 'short';
+  assert.equal((await send('POST /authorization', { body: preview })).statusCode, 502);
+  state.repair = 'e'.repeat(64);
+  // The API refuses a check that is not confirmed or a rule that does not fit it, and then there is no token.
+  for (const status of [404, 409, 422]) {
+    state.repairStatus = status;
+    const refused = await send('POST /authorization', { body: preview });
+    assert.deepEqual([refused.statusCode, refused.body.token], [status, undefined]);
+  }
+  assert.equal((await harness('viewer').send('POST /authorization', { body: preview })).statusCode, 403);
+  const closed = harness('operator');
+  closed.state.environments = [];
+  assert.equal((await closed.send('POST /authorization', { body: preview })).statusCode, 403);
 });
 
 test('describe needs no check and may start without a database', async () => {

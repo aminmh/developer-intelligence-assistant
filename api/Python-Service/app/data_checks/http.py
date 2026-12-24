@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from data_checks.draft import DraftFailed, DraftUnavailable, draft_check
 from data_checks.model import Check, CheckError, parse_check
 from data_checks.receipts import InvalidReceipt, verify
+from data_checks.repair import RULES, RepairError, parse_repair
 from data_checks.sql import DIALECTS, RenderError, render_file
 from data_checks.store import Conflict, DataCheckStore
 from data_checks.suggest import suggest
@@ -58,6 +59,11 @@ class ChangedCheck(Strict):
 
 class StatusChange(Strict):
     status: Literal["draft", "confirmed", "dismissed"]
+    version: int = Field(ge=1)
+
+
+class NewRepair(Strict):
+    repair: dict[str, Any]
     version: int = Field(ge=1)
 
 
@@ -158,7 +164,24 @@ def create_check(project_id: ProjectId, body: NewCheck, user: UserId) -> dict[st
 @router.get("/checks/{check_id}")
 def get_check(project_id: ProjectId, check_id: CheckId) -> dict[str, Any]:
     store = _store()
-    return {"check": _found(store.get, project_id, check_id), "runs": _found(store.runs, project_id, check_id)}
+    check = _found(store.get, project_id, check_id)
+    return {"check": check, "runs": _found(store.runs, project_id, check_id), "repair_rules": RULES[check["kind"]]}
+
+
+@router.post("/checks/{check_id}/repair")
+def check_repair(project_id: ProjectId, check_id: CheckId, body: NewRepair) -> dict[str, Any]:
+    """Whether a repair rule fits this version of the check, and the digest that a preview of both is bound to."""
+    saved = _found(_store().get, project_id, check_id)
+    if saved["version"] != body.version:
+        raise HTTPException(409, "Someone changed this check. Reload it and try again.")
+    if saved["status"] != "confirmed":
+        raise HTTPException(409, "Confirm the check before you repair its rows.")
+    check = _definition(saved["definition"])
+    try:
+        repair = parse_repair(body.repair, check)
+    except RepairError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"repair": repair.definition, "digest": repair.digest(check)}
 
 
 @router.get("/checks/{check_id}/query")

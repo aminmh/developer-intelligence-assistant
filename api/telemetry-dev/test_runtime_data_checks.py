@@ -228,6 +228,43 @@ class DataCheckTests(unittest.TestCase):
         REAL_QUERY(catalog.Client(docker, SOURCE["container_id"], "postgresql"), "SELECT 1;", "app")
         self.assertIn("PGCLIENTENCODING=UTF8", " ".join(docker.run.call_args.args[0]))
 
+    # preview
+
+    def preview(self, **claims):
+        repair = {"rule": "set_value", "column": "discount", "value": {"type": "integer", "value": "0"}}
+        check = checks.model.parse_check(CHECK)
+        self.body = {"source": dict(SOURCE), "database": "app", "check": CHECK, "repair": repair, **claims.pop("body", {})}
+        facts = [{"kind": "column", "name": name, "nullable": 1, "generated": 0, "on_update": int(name == "updated_at")} for name in ("id", "discount", "updated_at")]
+        self.answers = [*DISCOVERY, LIVE, facts + [{"kind": "trigger", "name": "audit"}, {"kind": "triggers_known", "value": 1}],
+                        [{"kind": "preview", "bad_rows": 2, "rows_to_change": 1}, {"kind": "sample", "key": {"id": "1"}, "old": "-1.00", "new": "0.00"}]]
+        digest_of_both = checks.repairs.parse_repair(repair, check).digest(check)
+        return token("preview", **{"repair_sha256": digest_of_both, **claims})
+
+    def test_a_preview_signs_counts_and_types_and_no_row_value(self):
+        encoded = self.preview()
+        answer = self.run_check(encoded, operation="preview")
+        self.assertEqual(answer["samples"], [{"key": {"id": "1"}, "old": "-1.00", "new": "0.00"}])
+        self.assertEqual(answer["update"], {"triggers": ["audit"], "triggers_known": True, "on_update": ["updated_at"]})
+        envelope = answer["result"]
+        self.assertEqual(envelope["summary"], {"kind": "preview", "bad_rows": 2, "rows_to_change": 1,
+                         "key": [{"name": "id", "type": "bigint(20)"}], "column": {"name": "discount", "type": "decimal(20,2)"}})
+        self.assertNotIn("-1.00", json.dumps(envelope))
+        self.assertNotIn("check_sha256", envelope["provenance"])
+        with patch.dict(os.environ, {"RAG_CALLBACK_SECRET": SECRET.decode()}):
+            checks.receipts.verify(envelope, operation="preview", user="alice", origin=ORIGIN)
+            with self.assertRaises(checks.receipts.InvalidReceipt):
+                checks.receipts.verify(envelope, operation="check", user="alice", origin=ORIGIN)
+
+    def test_a_preview_needs_a_token_for_this_check_and_this_rule(self):
+        other = {"rule": "set_value", "column": "discount", "value": {"type": "integer", "value": "1"}}
+        self.refused(403, self.preview(body={"repair": other}), operation="preview")
+        self.refused(403, self.preview(body={"check": {**CHECK, "columns": ["discount"], "table": "customers"}}), operation="preview")
+        self.refused(403, self.preview(repair_sha256=digest()), operation="preview")
+        self.preview()
+        self.refused(403, token("check", repair_sha256="e" * 64), operation="preview")
+        self.refused(400, self.preview(body={"repair": {"rule": "sql", "column": "discount"}}), operation="preview")
+        self.assertEqual(self.sent, [])
+
     # describe
 
     def test_describe_offers_the_databases_first(self):

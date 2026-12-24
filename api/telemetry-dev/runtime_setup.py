@@ -539,7 +539,7 @@ def serve_helper() -> None:
                 except Exception:
                     return self._json(422, {"detail": "Runtime catalog inspection failed. Check Docker, SSH access, and the container database client configuration."})
                 return self._json(200, result)
-            if self.path in {"/runtime-data-checks/describe", "/runtime-data-checks/check"}:
+            if self.path in {"/runtime-data-checks/describe", "/runtime-data-checks/check", "/runtime-data-checks/preview"}:
                 return self._data_check(self.path.rsplit("/", 1)[-1])
             if self.path == "/working-tree/grant":
                 return self._working_tree_grant()

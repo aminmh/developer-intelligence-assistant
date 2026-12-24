@@ -42,6 +42,7 @@ Worked example: `orders.total` must equal the sum of `order_items.quantity * ord
 
 - Core: @api/Python-Service/app/data_checks/ (new module): check model, SQL renderer with dialects, suggestions, repairs, store and routes. The check model is `data_checks/model.py` and the renderer is `data_checks/sql.py`. Both use the standard library only, because the helper loads the same package by path to validate and render a check itself, as @api/telemetry-dev/live_views_local.py does with `route_match.py`.
 - Drafting: @api/Python-Service/app/data_checks/draft.py asks the model and validates its answer, and @api/Python-Service/app/data_checks/evidence.py finds the source to quote. `POST /draft` stores nothing.
+- Repair rules: @api/Python-Service/app/data_checks/repair.py, with the standard library only, because the helper loads it too. The rules are `set_null`, `set_value`, `set_column`, `map_values` and `recalculate`. A repair changes one column. A reference over several columns can only be set to null.
 - Execution: @api/telemetry-dev/runtime_data_checks.py (new), reusing `Budget`, source verification and host association from @api/telemetry-dev/runtime_schema.py and `Client` from @api/telemetry-dev/runtime_schema_catalog.py. Helper operations: `describe`, `check`, `preview`.
 - Routes and execution tokens: @web/src/server/dataCheckRoutes.ts (new), modelled on @web/src/server/runtimeSchemaRoutes.ts.
 - UI: a "Data checks" section of its own in @web/src/components/DatabaseSchemaView.vue, so it also works when no schema is loaded there. It follows the table selected on the page. Its components are under @web/src/components/data-checks/, and its calls, form logic and plain words are in @web/src/utils/dataChecks.ts.
@@ -166,6 +167,9 @@ Expressions in `parameters` and `filter` allow only: columns of the target or of
 - The prompt and the answer of a draft never reach the prompt log, in any mode, because administrators of other projects can read that log.
 - The words a developer confirms name the time column, because its earliest and latest value are stored. In an AI draft it can only be a column whose name says creation or change.
 - A query file runs in a read-only transaction. For PostgreSQL it also uses built-in operators only, so code that another database user planted does not run.
+- A repair changes a row only if that makes it right: a bad row stays as it is when the rule has no value for it, when its new value would be bad too, or when the column could not keep the value unchanged. The preview counts all bad rows and the rows to change, so the difference is what the rule leaves.
+- The signed preview summary also names the types of the key and of the repaired column, because the package creates its repair table from them.
+- MySQL and MariaDB show triggers only to an account with the `TRIGGER` privilege. Without it, the preview says that the triggers are not known.
 - A repair package can contain values the developer typed, such as a mapping. It never contains row values read from a database.
 - The helper accepts a check, never SQL. Both `psql` and the `mysql` and `mariadb` clients read statements from standard input, where `\!` and `system` start a shell and `COMMIT` ends the read-only transaction, so filtering SQL text is not a safe substitute.
 - A plugin reads project files as data. It never imports, builds or runs project code, and never connects to a database.

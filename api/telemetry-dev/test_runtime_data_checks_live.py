@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import unittest
 from unittest.mock import patch
@@ -93,11 +94,14 @@ class LiveDataCheckTests(DisposableDatabase, unittest.TestCase):
         return {"kind": kind, "namespace": namespace or self.namespace, "table": table, "columns": columns,
                 "parameters": parameters or {}, "filter": filter}
 
-    def handle(self, operation, database="app", check=None):
-        body = {"source": self.source, "database": database, **({"check": check} if check else {})}
+    def handle(self, operation, database="app", check=None, repair=None):
+        body = {"source": self.source, "database": database, **({"check": check} if check else {}), **({"repair": repair} if repair else {})}
         claims = {key: self.source[key] for key in ("project_id", "environment", "host_id", "container_id", "image_id")}
         if check:
             claims["check_sha256"] = unit.digest(check)
+        if repair:
+            parsed = checks.model.parse_check(check)
+            claims["repair_sha256"] = checks.repairs.parse_repair(repair, parsed).digest(parsed)
         with patch.object(setup, "shared_secret", lambda: unit.SECRET), \
                 patch.object(setup, "cert_fingerprint", lambda **_: self.source["host_id"]):
             return checks.handle(operation, body, unit.token(operation, database=database, **claims), unit.ORIGIN, setup)
@@ -282,6 +286,104 @@ class LiveDataCheckTests(DisposableDatabase, unittest.TestCase):
         else:
             self.admin("SET GLOBAL sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT,NO_BACKSLASH_ESCAPES,HIGH_NOT_PRECEDENCE,IGNORE_SPACE';")
 
+    def preview(self, repair, *args, **kwargs):
+        """Bad rows, and per changed row its old and new value."""
+        answer = self.handle("preview", check=self.check(*args, **kwargs), repair=repair)
+        self.assertEqual(answer["status"], "ok", answer)
+        summary = answer["result"]["summary"]
+        self.assertEqual(summary["rows_to_change"], len(answer["samples"]))
+        return summary["bad_rows"], {int(row["key"]["id"]): (row["old"], row["new"]) for row in answer["samples"]}
+
+    def previews(self):
+        integer, decimal = (lambda value, kind=kind: {"type": kind, "value": value} for kind in ("integer", "decimal"))
+        customer = ["orphan", ["customer_id"], {"target_table": "customers", "target_columns": ["id"]}]
+        existing = ["orphan", ["customer_id"], {"target_table": "customers", "target_columns": ["id"], "soft_delete_column": "deleted_at"}]
+        to = lambda column, value: {"rule": "set_value", "column": column, "value": value}
+        items = {"name": "items", "table": "order_items", "columns": ["order_id"], "parent_columns": ["id"]}
+        lines = op("coalesce", op("sum", op("*", column("quantity"), column("price")), child="items"), constant("integer", "0"))
+        numbered = ["required_when", ["number"], {"condition": op("is_not_null", column("id"))}]
+        counted = ["required_when", ["item_count"], {"condition": op("is_not_null", column("id"))}]
+        zeros = "0.0000000000"
+        cases = [
+            ("a reference is cleared", {"rule": "set_null", "column": "customer_id"}, customer, (1, {3: ("9", None)})),
+            ("a reference to another parent", to("customer_id", integer("1")), customer, (1, {3: ("9", "1")})),
+            ("a parent that does not exist either", to("customer_id", integer("77")), customer, (1, {})),
+            ("a parent that is deleted", to("customer_id", integer("2")), existing, (2, {})),
+            ("a parent that is not", to("customer_id", integer("1")), existing, (2, {2: ("2", "1"), 3: ("9", "1")})),
+            ("a wrong text", {"rule": "map_values", "column": "status", "mapping": [{"from": text("Paid"), "to": text("paid")}]},
+                ["allowed_values", ["status"], {"values": [text("paid"), text("open")]}], (1, {2: ("Paid", "paid")})),
+            ("only the mapped values", {"rule": "map_values", "column": "status", "mapping": [{"from": text("Paid"), "to": text("done")}]},
+                ["allowed_values", ["status"], {"values": [text("done")]}], (5, {2: ("Paid", "done")})),
+            ("a value from another column", {"rule": "set_column", "column": "paid_at", "source": "updated_at"},
+                ["required_when", ["paid_at"], {"condition": op("=", column("status"), constant("text", "paid"))}], (1, {3: (None, "2026-02-03 00:00:00")})),
+            ("another column that is empty too", {"rule": "set_column", "column": "paid_at", "source": "updated_at"},
+                ["required_when", ["paid_at"], {"condition": op("=", column("status"), constant("text", "open"))}], (2, {})),
+            ("an order put right", {"rule": "set_column", "column": "ends_at", "source": "starts_at"},
+                ["order", ["starts_at", "ends_at"]], (1, {3: ("2026-01-02 00:00:00", "2026-01-03 00:00:00")})),
+            ("a value inside the range", to("discount", decimal("5.5")), ["range", ["discount"], {"maximum": decimal("5.5")}], (1, {5: (BIG, "5.5000000000")})),
+            ("a value outside it", to("discount", decimal("6")), ["range", ["discount"], {"maximum": decimal("5.5")}], (1, {})),
+            ("a calculation", {"rule": "recalculate", "column": "total"},
+                ["aggregate_match", ["total"], {"children": [items], "expression": op("-", lines, column("discount"))}], (1, {3: ("0.0100000000", zeros)})),
+            ("a calculation that a whole number cannot hold", {"rule": "recalculate", "column": "item_count"},
+                ["aggregate_match", ["item_count"], {"children": [items], "expression": op("+", {"op": "count", "child": "items"}, constant("decimal", "0.5"))}], (5, {})),
+            ("a count for an empty value", {"rule": "recalculate", "column": "item_count"},
+                ["aggregate_match", ["item_count"], {"children": [items], "expression": {"op": "count", "child": "items"}}], (1, {4: (None, "0")})),
+            ("a text that just fits", to("number", text("é" * 20)), numbered, (2, {4: (None, "é" * 20), 5: (None, "é" * 20)})),
+            ("a text that would be cut", to("number", text("é" * 21)), numbered, (2, {})),
+            ("a number that would be rounded", to("item_count", decimal("1.5")), counted, (1, {})),
+        ]
+        if not self.postgres:            # there the cast itself fails, and the database refuses the preview
+            cases.append(("a number below the type", to("item_count", integer("-1")), counted, (1, {})))
+            cases.append(("a number above the type", to("item_count", integer("4294967296")), counted, (1, {})))
+        for name, repair, check, expected in cases:
+            with self.subTest(case=name):
+                bad, changed = self.preview(repair, *check)
+                shorten = lambda value: re.sub(r"(:\d\d)\.0+$", r"\1", value) if value else value
+                self.assertEqual((bad, {key: (shorten(old), shorten(new)) for key, (old, new) in changed.items()}), expected)
+        hostile = ["allowed_values", [HOSTILE_NAME], {"values": [text("good")]}]
+        mapping = [{"from": text(HOSTILE_TEXT), "to": text("good")}]
+        self.assertEqual(self.preview({"rule": "map_values", "column": HOSTILE_NAME, "mapping": mapping}, *hostile, table=HOSTILE_NAME),
+                         (1, {2: (HOSTILE_TEXT, "good")}))
+        back = ["allowed_values", [HOSTILE_NAME], {"values": [text(HOSTILE_TEXT)]}]
+        mapping = [{"from": text("good"), "to": text(HOSTILE_TEXT)}]
+        self.assertEqual(self.preview({"rule": "map_values", "column": HOSTILE_NAME, "mapping": mapping}, *back, table=HOSTILE_NAME),
+                         (1, {1: ("good", HOSTILE_TEXT)}))
+        missing = self.handle("preview", check=self.check(*numbered), repair={"rule": "set_column", "column": "number", "source": "gone"})
+        self.assertEqual((missing["status"], missing["missing"][0]["column"]), ("schema_mismatch", "gone"))
+        self.assertNotIn("result", missing)
+
+    def tables_that_cannot_be_repaired(self):
+        """What only the catalog knows: keys, columns the database sets itself, and what an update sets off."""
+        if self.postgres:
+            self.admin("""
+CREATE TABLE unkeyed (a integer); CREATE TABLE set_off (id integer PRIMARY KEY, a integer NOT NULL, twice integer GENERATED ALWAYS AS (a * 2) STORED,
+ serial integer GENERATED ALWAYS AS IDENTITY, b integer); INSERT INTO set_off (id, a, b) VALUES (1, -1, -1);
+CREATE FUNCTION touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+CREATE TRIGGER on_change BEFORE INSERT OR UPDATE ON set_off FOR EACH ROW EXECUTE FUNCTION touch();
+CREATE TRIGGER on_insert BEFORE INSERT ON set_off FOR EACH ROW EXECUTE FUNCTION touch();
+CREATE TRIGGER disabled BEFORE UPDATE ON set_off FOR EACH ROW EXECUTE FUNCTION touch(); ALTER TABLE set_off DISABLE TRIGGER disabled;""")
+        else:
+            self.admin("""
+CREATE TABLE unkeyed (a integer); CREATE TABLE set_off (id integer PRIMARY KEY, a integer NOT NULL, twice integer GENERATED ALWAYS AS (a * 2) STORED,
+ b integer, made_at datetime DEFAULT CURRENT_TIMESTAMP, changed_at datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP); INSERT INTO set_off (id, a, b) VALUES (1, -1, -1);
+CREATE TRIGGER on_change BEFORE UPDATE ON set_off FOR EACH ROW SET NEW.b = NEW.b; CREATE TRIGGER on_insert BEFORE INSERT ON set_off FOR EACH ROW SET NEW.b = NEW.b;""")
+        try:
+            low = {"minimum": {"type": "integer", "value": "0"}}
+            to = lambda name: {"rule": "set_value", "column": name, "value": {"type": "integer", "value": "5"}}
+            refused = [("unkeyed", "a", "no primary key"), ("set_off", "id", "part of the primary key"), ("set_off", "twice", "calculates twice itself")]
+            for table, name, message in refused + ([("set_off", "serial", "calculates serial itself")] if self.postgres else []):
+                with self.subTest(refused=message), self.assertRaisesRegex(runtime.SchemaError, message):
+                    self.handle("preview", check=self.check("range", [name], low, table=table), repair=to(name))
+            with self.assertRaisesRegex(runtime.SchemaError, "cannot be empty"):
+                self.handle("preview", check=self.check("orphan", ["a"], {"target_table": "customers", "target_columns": ["id"]}, table="set_off"),
+                            repair={"rule": "set_null", "column": "a"})
+            answer = self.handle("preview", check=self.check("range", ["b"], low, table="set_off"), repair=to("b"))
+            self.assertEqual(answer["update"], {"triggers": ["on_change"], "triggers_known": True, "on_update": [] if self.postgres else ["changed_at"]})
+            self.assertEqual(answer["result"]["summary"]["column"]["name"], "b")
+            self.assertEqual(answer["samples"], [{"key": {"id": "1"}, "old": "-1", "new": "5"}])
+        finally:
+            self.admin("DROP TABLE unkeyed, set_off;" + (" DROP FUNCTION touch();" if self.postgres else ""))
+
     def downloaded_file(self):
         """The file a developer runs by hand finds the same rows, and code that another user planted does not run."""
         definition = {**self.check("orphan", ["code"], {"target_table": "file_customers", "target_columns": ["code"]}, table="file_orders"),
@@ -317,6 +419,8 @@ CREATE OPERATOR public.= (LEFTARG = varchar, RIGHTARG = varchar, FUNCTION = publ
         self.backslash_names()
         self.another_database()
         self.downloaded_file()
+        self.previews()
+        self.tables_that_cannot_be_repaired()
         self.unusual_server_settings()
         self.every_kind()
         self.hostile_input()

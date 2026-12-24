@@ -9,10 +9,12 @@ can later guard a single row in an update.
 """
 from __future__ import annotations
 
+import re
 import unicodedata
 from typing import Any
 
 from .model import Check, parse_check
+from .repair import Repair, parse_repair
 
 ROW, PARENT, CHILD = "t", "p", "c"        # aliases: the checked row, a referenced parent, a child row
 SAMPLE_LIMIT = 20
@@ -108,6 +110,27 @@ class Dialect:
         name = column_type.lower()
         return name == "date" or name.startswith(("timestamp", "datetime"))
 
+    text_types: tuple[str, ...] = ()
+    exact_numbers: tuple[str, ...] = ()
+
+    def is_text(self, column_type: str) -> bool:
+        return _base(column_type) in self.text_types
+
+    def stored(self, expression: str, column_type: str) -> str:
+        """The value as a column of this type would keep it."""
+        raise NotImplementedError
+
+    def fits_number(self, stored: str, column_type: str) -> str | None:
+        """Whether an integer is in the range of the type, where the cast itself does not refuse it."""
+        return None
+
+    def kept(self, raw: str, stored: str, column_type: str) -> str | None:
+        """Whether a column of this type keeps the value as it was given, or None when every value fits."""
+        if self.is_text(column_type):
+            length = re.search(r"\((\d+)\)", column_type)
+            return f"CHAR_LENGTH({raw}) <= {length[1]}" if length and _base(column_type) not in ("enum", "set") else None
+        return f"{stored} = {raw}" if _base(column_type) in self.exact_numbers or self.is_moment(column_type) else None
+
 
 class PostgreSQL(Dialect):
     name = "PostgreSQL"
@@ -115,6 +138,15 @@ class PostgreSQL(Dialect):
     json_object = "json_build_object"
     fence = " OFFSET 0"
     moment_types = {"date": "date", "datetime": "timestamp"}
+    text_types = ("text", "character varying", "character")
+    exact_numbers = ("smallint", "integer", "bigint", "numeric")
+
+    def stored(self, expression: str, column_type: str) -> str:
+        # The catalog writes the type, quoted where it has to be. A backslash could still start a client command.
+        if "\\" in column_type or any(unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in column_type):
+            raise RenderError("The type of the column has a name that cannot be used in a repair.")
+        return f"CAST({expression} AS {column_type})"
+
     # Without the search path, an operator that another user made in "public" can run its code with the reader's rights.
     read_only = ("-- Only built-in operators are used, so a type from an extension, such as citext, is compared as plain text.\n"
                  "BEGIN READ ONLY;\nSET LOCAL search_path = pg_catalog;\n")
@@ -158,6 +190,30 @@ class MySQL(Dialect):
     read_only = "START TRANSACTION READ ONLY;\n"
     json_object = "JSON_OBJECT"
     moment_types = {"date": "DATE", "datetime": "DATETIME(6)"}
+    text_types = ("char", "varchar", "tinytext", "text", "mediumtext", "longtext", "enum", "set")
+    _integers = {"tinyint": 8, "smallint": 16, "mediumint": 24, "int": 32, "bigint": 64}
+    exact_numbers = ("decimal", *_integers)
+
+    def stored(self, expression: str, column_type: str) -> str:
+        base, unsigned = _base(column_type), "unsigned" in column_type.lower()
+        digits = re.search(r"\((\d+)(?:,(\d+))?\)", column_type)
+        if base == "decimal":
+            return f"CAST({expression} AS DECIMAL({digits[1]},{digits[2] or 0}))"
+        if base in self._integers:
+            return f"CAST(ROUND({expression}, 0) AS {'UNSIGNED' if unsigned else 'SIGNED'})"
+        if base == "date":
+            return f"CAST({expression} AS DATE)"
+        if base in ("datetime", "timestamp"):
+            return f"CAST({expression} AS DATETIME({digits[1] if digits else 0}))"
+        return expression
+
+    def fits_number(self, stored: str, column_type: str) -> str | None:
+        bits = self._integers.get(_base(column_type))
+        if bits is None:
+            return None
+        low, high = (0, 2 ** bits - 1) if "unsigned" in column_type.lower() else (-2 ** (bits - 1), 2 ** (bits - 1) - 1)
+        return f"{stored} BETWEEN {low} AND {high}"
+
     _binary_types = ("binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob")
 
     def fits(self, name: str) -> bool:
@@ -209,6 +265,11 @@ class MariaDB(MySQL):
 
     def limits(self, statement_ms: int, lock_ms: int) -> list[str]:
         return [f"SET SESSION max_statement_time = {int(statement_ms) / 1000:.3f}", *self._lock_limits(lock_ms)]
+
+
+def _base(column_type: str) -> str:
+    """decimal(10,2) unsigned gives decimal, and character varying(20) gives character varying."""
+    return re.split(r"\(| unsigned| zerofill", column_type.lower(), maxsplit=1)[0].strip()
 
 
 DIALECTS: dict[str, Dialect] = {"mysql": MySQL(), "mariadb": MariaDB(), "postgresql": PostgreSQL()}
@@ -283,8 +344,83 @@ def render_file(check: Check, engine: str, primary_key: list[str]) -> str:
             f"FROM {renderer.source()}\nWHERE {renderer.scope()} AND {renderer.bad()}{order}\nLIMIT {FILE_LIMIT};\n\nROLLBACK;\n")
 
 
+def render_preview(check: Check, repair: Repair, engine: str, primary_key: list[str], column_types: dict[str, str]) -> list[str]:
+    """Two statements that write nothing: how many rows the repair would change, and up to ``SAMPLE_LIMIT`` of them.
+
+    A row is changed only if that makes it right. A bad row that the rule has no value for, or whose new value would be
+    bad too or not fit the column, is left and counted.
+    """
+    change = _Change(check, repair, engine, primary_key, column_types)
+    dialect = change.renderer.dialect
+    count = (f"SELECT {dialect.json_object}('kind', 'preview', 'bad_rows', COUNT(*), "
+             f"'rows_to_change', COUNT(CASE WHEN r.mended = 1 THEN 1 END)) "
+             f"FROM (SELECT CASE WHEN {change.mended()} THEN 1 ELSE 0 END AS mended FROM {change.rows()}) AS r")
+    key = ", ".join(f"{dialect.text(name)}, {dialect.output(change.renderer.column(ROW, name), column_types[name])}" for name in primary_key)
+    order = ", ".join(change.renderer.column(ROW, name) for name in primary_key)
+    kind = column_types[change.repair.column]
+    samples = (f"SELECT {dialect.json_object}('kind', 'sample', 'key', {dialect.json_object}({key}), "
+               f"'old', {dialect.output(change.old, kind)}, 'new', {dialect.output(change.new, kind)}) "
+               f"FROM {change.rows()} WHERE {change.mended()} ORDER BY {order} LIMIT {SAMPLE_LIMIT}")
+    return [count, samples]
+
+
+class _Change:
+    """The bad rows with their new value, and which of them the new value makes right."""
+
+    def __init__(self, check: Check, repair: Repair, engine: str, primary_key: list[str], column_types: dict[str, str]):
+        self.engine, self.renderer = engine, _Renderer(check, engine)
+        renderer = self.renderer
+        self.repair = parse_repair(repair.definition, renderer.check)
+        self.kind = column_types[self.repair.column]
+        self.columns = list(dict.fromkeys([*primary_key, *renderer.check.target_columns(), *filter(None, [self.repair.source])]))
+        name = "dia_new"
+        while name in self.columns:
+            name += "_"
+        self.name = renderer.dialect.identifier(name)
+        self.old, self.new = renderer.column(ROW, self.repair.column), f"{ROW}.{self.name}"
+
+    def value(self) -> str:
+        """The new value before the column's type rounds or cuts it."""
+        renderer, definition = self.renderer, self.repair.definition
+        if self.repair.rule == "set_null":
+            return "NULL"
+        if self.repair.rule == "set_value":
+            return renderer.dialect.constant(definition["value"])
+        if self.repair.rule == "set_column":
+            return renderer.column(ROW, definition["source"])
+        if self.repair.rule == "recalculate":
+            return renderer.expression(renderer.check.parameters["expression"])
+        column, dialect = renderer.column(ROW, self.repair.column), renderer.dialect
+        cases = " ".join(
+            "WHEN " + (f"{dialect.exact(column)} = {dialect.exact_text(pair['from']['value'])}" if pair["from"]["type"] == "text"
+                       else f"{column} = {dialect.constant(pair['from'])}") + f" THEN {dialect.constant(pair['to'])}"
+            for pair in definition["mapping"])
+        return f"(CASE {cases} END)"
+
+    def rows(self) -> str:
+        """The bad rows as a table with the alias of the checked row, so every other expression reads them unchanged."""
+        renderer = self.renderer
+        names = ", ".join(renderer.column(ROW, name) for name in self.columns)
+        return (f"(SELECT {names}, {renderer.dialect.stored(self.value(), self.kind)} AS {self.name} FROM {renderer.source()} "
+                f"WHERE {renderer.scope()} AND {renderer.bad()}) AS {ROW}")
+
+    def mended(self) -> str:
+        dialect, raw = self.renderer.dialect, self.value()
+        conditions = []
+        if self.repair.rule != "set_null":
+            conditions.append(f"{self.new} IS NOT NULL")
+            conditions.append(dialect.fits_number(self.new, self.kind))
+            if self.repair.rule != "recalculate":          # a calculated value is rounded as the column always rounds it
+                conditions.append(dialect.kept(raw, self.new, self.kind))
+        # A text constant keeps its own collation only as a constant, so the comparison reads that and not the column.
+        after = _Renderer(self.renderer.check, self.engine, replaced={self.repair.column: raw if dialect.is_text(self.kind) else self.new})
+        conditions.append(f"CASE WHEN {after.bad()} THEN 0 ELSE 1 END = 1")
+        return "(" + " AND ".join(filter(None, conditions)) + ")"
+
+
 class _Renderer:
-    def __init__(self, check: Check, engine: str, connected: bool = False):
+    def __init__(self, check: Check, engine: str, connected: bool = False, replaced: dict[str, str] | None = None):
+        self.replaced = replaced or {}                 # expressions that stand in for columns of the checked row
         self.dialect = dialect_for(engine)
         self.connected = connected                     # an open namespace means the database of the connection
         self.check = parse_check(check.definition)     # never trust a Check that was built or changed by hand
@@ -299,6 +435,8 @@ class _Renderer:
         return f"{self.dialect.identifier(namespace)}.{self.dialect.identifier(name)}"
 
     def column(self, alias: str, name: str) -> str:
+        if alias == ROW and name in self.replaced:
+            return self.replaced[name]
         return f"{alias}.{self.dialect.identifier(name)}"
 
     def source(self) -> str:

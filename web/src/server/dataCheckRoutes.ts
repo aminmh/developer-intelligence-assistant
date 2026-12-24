@@ -90,9 +90,10 @@ export function registerDataCheckRoutes(app: Express, dependencies: DataCheckDep
     });
   };
   const projectPath = (project: string, suffix: string) => `/data-checks/projects/${encodeURIComponent(project)}${suffix}`;
+  const checkPathOf = (project: string, checkId: string, suffix = '') => projectPath(project, `/checks/${checkId}${suffix}`);
   const checkPath = (req: Request, project: string, suffix = '') => {
     if (!CHECK_ID.test(req.params.checkId)) throw new Refusal(400, 'Invalid data check id.');
-    return projectPath(project, `/checks/${req.params.checkId}${suffix}`);
+    return checkPathOf(project, req.params.checkId, suffix);
   };
   const reply = async (res: Response, upstream: globalThis.Response) => {
     if (upstream.status === 204) return res.status(204).end();
@@ -218,17 +219,20 @@ export function registerDataCheckRoutes(app: Express, dependencies: DataCheckDep
   });
 
   route('post', '/authorization', 'operator', async (req, res, user, project) => {
-    const body = bodyOf(req, ['operation', 'source', 'database', 'schemas', 'check_id', 'version']);
+    const body = bodyOf(req, ['operation', 'source', 'database', 'schemas', 'check_id', 'version', 'repair']);
     const { operation, source } = body;
     const database = body.database ?? '';
     const schemas = body.schemas ?? [];
-    if ((operation !== 'describe' && operation !== 'check') || !isSource(source) || source.project_id !== project) {
+    if ((operation !== 'describe' && operation !== 'check' && operation !== 'preview') || !isSource(source) || source.project_id !== project) {
       throw new Refusal(400, 'Select an operation and a reporting container of this project.');
     }
     if (!Array.isArray(schemas) || schemas.length > 64 || !schemas.every(isName) || new Set(schemas).size !== schemas.length) {
       throw new Refusal(400, 'Select valid schemas.');
     }
-    if (operation === 'check') {
+    if (operation === 'preview' ? !isObject(body.repair) : body.repair !== undefined) {
+      throw new Refusal(400, 'Send a repair rule with a preview, and with nothing else.');
+    }
+    if (operation !== 'describe') {
       if (!isName(database) || schemas.length || typeof body.check_id !== 'string' || !CHECK_ID.test(body.check_id)
         || !Number.isInteger(body.version)) {
         throw new Refusal(400, 'Select a database and a version of a saved check.');
@@ -254,6 +258,14 @@ export function registerDataCheckRoutes(app: Express, dependencies: DataCheckDep
       if (check.version !== body.version) throw new Refusal(409, 'Someone changed this check. Reload it and try again.');
       if (check.status !== 'confirmed') throw new Refusal(409, 'Confirm the check before you run it.');
       scope.check_sha256 = check.digest;
+    }
+    if (operation === 'preview') {
+      // The API decides whether the rule fits the check, and binds both in one hash.
+      const upstream = await call(checkPathOf(project, body.check_id as string, '/repair'), user, 'POST', { repair: body.repair, version: body.version });
+      if (upstream.status === 404 || upstream.status === 409 || upstream.status === 422) return reply(res, upstream);
+      const { digest } = await upstream.json() as { digest?: unknown };
+      if (!upstream.ok || typeof digest !== 'string' || !DIGEST.test(digest)) throw new Error('unavailable');
+      scope.repair_sha256 = digest;
     }
     res.setHeader('Cache-Control', 'no-store');
     return res.json({ token: helperToken(user.sub, operation, source, scope), expires_in: TOKEN_SECONDS });

@@ -26,7 +26,8 @@ STATEMENT_MS, LOCK_MS, TOTAL_SECONDS, MAX_OUTPUT = 10_000, 2_000, 30, 1024 * 102
 TOKEN_SECONDS = 120
 
 _PACKAGE = Path(__file__).resolve().parent.parent / "Python-Service" / "app" / "data_checks"
-_FIELDS = {"describe": {"source", "database", "schemas"}, "check": {"source", "database", "check"}}
+_FIELDS = {"describe": {"source", "database", "schemas"}, "check": {"source", "database", "check"},
+           "preview": {"source", "database", "check", "repair"}}
 _FOREIGN_KEY = ("name", "columns", "target_namespace", "target_table", "target_columns")
 _MOMENT = re.compile(r"\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}:\d{2}(\.\d{1,9})?([+-]\d{2}(:?\d{2})?)?)?")
 _TOO_SLOW = "The check took too long and was stopped. Add a filter that covers fewer rows and run it again."
@@ -53,7 +54,7 @@ def _load(name):
     return importlib.import_module(package + "." + name)
 
 
-model, sql, receipts = _load("model"), _load("sql"), _load("receipts")
+model, repairs, sql, receipts = _load("model"), _load("repair"), _load("sql"), _load("receipts")
 
 
 def use_once(claims):
@@ -75,17 +76,38 @@ def requested_check(body, claims):
         check = model.parse_check(body.get("check"))
     except (model.CheckError, RecursionError):
         raise SchemaError("The check is not valid. Reload it and try again.", 400) from None
-    allowed = claims.get("check_sha256")
-    if not isinstance(allowed, str) or not hmac.compare_digest(allowed.encode(), check.digest().encode()):
-        raise SchemaError("Data check authorization does not match this check. Reload it and try again.", 403)
+    require_digest(claims, "check_sha256", check.digest())
     return check
+
+
+def requested_preview(body, claims):
+    """The check and the repair rule, if both are exactly what the token was issued for."""
+    try:
+        check = model.parse_check(body.get("check"))
+        repair = repairs.parse_repair(body.get("repair"), check)
+    except repairs.RepairError as exc:
+        raise SchemaError(str(exc), 400) from None
+    except (model.CheckError, RecursionError):
+        raise SchemaError("The check is not valid. Reload it and try again.", 400) from None
+    require_digest(claims, "repair_sha256", repair.digest(check))
+    return check, repair
+
+
+def require_digest(claims, name, digest):
+    allowed = claims.get(name)
+    if not isinstance(allowed, str) or not hmac.compare_digest(allowed.encode(), digest.encode()):
+        raise SchemaError("Data check authorization does not match this check. Reload it and try again.", 403)
 
 
 def handle(operation, body, token, origin, helper):
     if operation not in _FIELDS or not set(body) <= _FIELDS[operation]:
         raise SchemaError("Invalid data check request.", 400)
     claims = runtime.authorize(operation, body, token, origin, helper, prefix=PREFIX, feature="Data check")
-    check = requested_check(body, claims) if operation == "check" else None
+    check = repair = None
+    if operation == "check":
+        check = requested_check(body, claims)
+    elif operation == "preview":
+        check, repair = requested_preview(body, claims)
     use_once(claims)
     source, database = body["source"], body.get("database")
     if check and not database:
@@ -97,7 +119,9 @@ def handle(operation, body, token, origin, helper):
             engine, configured = catalog.detect_engine(runtime.inspect_source(docker, source))
             client = catalog.Client(docker, source["container_id"], engine)
             discovery = catalog.discover(client, engine, configured, database)
-            if check:
+            if repair:
+                answer, signed = run_preview(check, repair, client, discovery, database)
+            elif check:
                 answer, signed = run_check(check, client, discovery, database)
             else:
                 answer, signed = describe(client, source, discovery, database, body.get("schemas") or [])
@@ -111,7 +135,9 @@ def handle(operation, body, token, origin, helper):
         provenance = {key: source[key] for key in ("project_id", "environment", "host_id", "container_id", "image_id")}
         provenance.update(engine=discovery["engine"], engine_version=discovery["version"], database=database,
                           ran_at=datetime.now(timezone.utc).isoformat())
-        if check:
+        if repair:
+            provenance["repair_sha256"] = repair.digest(check)
+        elif check:
             provenance["check_sha256"] = check.digest()
         answer["result"] = sign(operation, signed, provenance, claims, helper)
     return answer
@@ -179,8 +205,8 @@ def table_facts(rows, enums):
 
 # --- check ---------------------------------------------------------------------------------------------------------
 
-def run_check(check, client, discovery, database):
-    """The answer with its sample rows, and the summary to sign. No summary means that the check did not run."""
+def in_live_tables(check, client, discovery, database, extra=()):
+    """The check for this database with its live tables, or what they lack. ``extra`` are more columns of the checked table."""
     engine = discovery["engine"]
     dialect = sql.dialect_for(engine)
     if check.table[0] is None:
@@ -191,31 +217,73 @@ def run_check(check, client, discovery, database):
     # Outside these schemas are system tables, or another database than the one the token names.
     outside = sorted({namespace for namespace, _ in references} - set(discovery["schemas"]))
     if outside:
-        return mismatch([{"namespace": namespace} for namespace in outside]), None
+        return check, {}, mismatch([{"namespace": namespace} for namespace in outside])
+    references[check.table] = list(dict.fromkeys([*references[check.table], *extra]))
     live = catalog.read_tables(client, engine, database, sorted(references))
     missing = missing_parts(references, live)
-    if missing:
-        return mismatch(missing), None
+    return check, live, mismatch(missing) if missing else None
+
+
+def run_check(check, client, discovery, database):
+    """The answer with its sample rows, and the summary to sign. No summary means that the check did not run."""
+    engine = discovery["engine"]
+    dialect = sql.dialect_for(engine)
+    check, live, problem = in_live_tables(check, client, discovery, database)
+    if problem:
+        return problem, None
     table = live[check.table]
     time_column = check.parameters["time_column"]
     if time_column and not dialect.is_moment(table["columns"][time_column]):
         raise SchemaError("The time column of this check does not hold a date or time. Choose another column.")
     try:
-        statements = [*dialect.limits(STATEMENT_MS, LOCK_MS), sql.render_summary(check, engine),
-                      sql.render_samples(check, engine, table["primary_key"], table["columns"])]
+        statements = [sql.render_summary(check, engine), sql.render_samples(check, engine, table["primary_key"], table["columns"])]
     except sql.RenderError as exc:
         raise SchemaError(str(exc)) from None
-    try:
-        rows = client.query(";\n".join(statements) + ";", database)
-    except runtime.CommandFailed as exc:
-        if dialect.stopped_by_limit(exc.diagnostics):
-            return {"status": "timed_out", "detail": _TOO_SLOW}, None
-        raise SchemaError(str(exc)) from None          # without the diagnostics, which can quote a value
-    if not rows or rows[0].get("kind") != "summary" or any(row.get("kind") != "sample" for row in rows[1:]):
-        raise SchemaError(_MESSAGES["unreadable"])
+    rows = read(statements, "summary", client, dialect, database)
+    if rows is None:
+        return {"status": "timed_out", "detail": _TOO_SLOW}, None
     summary = {key: value for key, value in rows[0].items()
                if key not in ("earliest", "latest") or (value is not None and _MOMENT.fullmatch(value))}
     return {"status": "ok", "samples": [{"key": row["key"], "values": row["values"]} for row in rows[1:]]}, summary
+
+
+def read(statements, first, client, dialect, database):
+    """The rows of a limited run: one of the kind ``first``, then samples. None when the server stopped it."""
+    try:
+        rows = client.query(";\n".join([*dialect.limits(STATEMENT_MS, LOCK_MS), *statements]) + ";", database)
+    except runtime.CommandFailed as exc:
+        if dialect.stopped_by_limit(exc.diagnostics):
+            return None
+        raise SchemaError(str(exc)) from None          # without the diagnostics, which can quote a value
+    if not rows or rows[0].get("kind") != first or any(row.get("kind") != "sample" for row in rows[1:]):
+        raise SchemaError(_MESSAGES["unreadable"])
+    return rows
+
+
+# --- preview -------------------------------------------------------------------------------------------------------
+
+def run_preview(check, repair, client, discovery, database):
+    """What a repair would change, without writing. The rows with old and new values are not part of what is signed."""
+    engine = discovery["engine"]
+    dialect = sql.dialect_for(engine)
+    check, live, problem = in_live_tables(check, client, discovery, database, [repair.source] if repair.source else [])
+    if problem:
+        return problem, None
+    table = live[check.table]
+    facts = catalog.read_update_facts(client, engine, database, check.table)
+    try:
+        repairs.refuse_unsafe(repair, {**facts, "primary_key": table["primary_key"]})
+        statements = sql.render_preview(check, repair, engine, table["primary_key"], table["columns"])
+    except (repairs.RepairError, sql.RenderError) as exc:
+        raise SchemaError(str(exc)) from None
+    rows = read(statements, "preview", client, dialect, database)
+    if rows is None:
+        return {"status": "timed_out", "detail": _TOO_SLOW}, None
+    # The types are signed, because the package creates a table with the same ones.
+    summary = {**rows[0], "key": [{"name": name, "type": table["columns"][name]} for name in table["primary_key"]],
+               "column": {"name": repair.column, "type": table["columns"][repair.column]}}
+    return {"status": "ok", "samples": [{key: row[key] for key in ("key", "old", "new")} for row in rows[1:]],
+            "update": {key: facts[key] for key in ("triggers", "triggers_known", "on_update")}}, summary
 
 
 def missing_parts(references, live):
