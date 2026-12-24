@@ -11,6 +11,7 @@ import { toastMessage } from '../composables/useToasts';
 import { makeRequest } from '../ui/makeRequest';
 import PerformanceSetup from './code-quality/PerformanceSetup.vue';
 import RegressionCheck from './regression/RegressionCheck.vue';
+import TestsView from './regression/TestsView.vue';
 import ReleaseGate from './release/ReleaseGate.vue';
 import RuleManager from './code-quality/RuleManager.vue';
 import SourcePreview from './code-quality/SourcePreview.vue';
@@ -92,13 +93,17 @@ type HistoryRow = Pick<Report, 'report_id' | 'project_id' | 'revision_id' | 'com
 
 const registeredRevisions = ref<ProjectRevision[]>([]);
 const projects = computed(() => assessmentRevisions(props.files, registeredRevisions.value));
-type QualityTab = 'assessment' | 'compare' | 'regression' | 'release-gate' | 'performance' | 'rules' | 'external';
+type QualityTab = 'assessment' | 'compare' | 'regression' | 'tests' | 'release-gate' | 'performance' | 'rules' | 'external';
 type ReportSection = 'diagnostics' | 'plan' | 'findings' | 'live';
 // The sections of one report, as tabs under the scores; kept in the URL (?section=) so a reload or a shared link opens the same one.
 const reportSection = useUrlTab<ReportSection>({ values: ['diagnostics', 'plan', 'findings', 'live'], fallback: 'findings', queryKey: 'section' });
 // Gate links posted before the release gate had its own tab named `panel=regression`; open them on the gate tab.
 openLegacyGateLink();
-const activeTab = useUrlTab<QualityTab>({ values: ['assessment', 'compare', 'regression', 'release-gate', 'performance', 'rules', 'external'], fallback: 'assessment' });
+const activeTab = useUrlTab<QualityTab>({ values: ['assessment', 'compare', 'regression', 'tests', 'release-gate', 'performance', 'rules', 'external'], fallback: 'assessment' });
+// The check a link on the Regression check tab opens on the Tests tab; opening Tests any other way shows the newest one.
+const testsCheckId = ref('');
+const openTests = (checkId: string) => { testsCheckId.value = checkId; activeTab.value = 'tests'; };
+watch(activeTab, (tab) => { if (tab !== 'tests') testsCheckId.value = ''; });
 const selectedRevision = ref('');
 // The header switcher picks the project; this page lists that project's revisions.
 const scope = useProjectScope();
@@ -931,6 +936,7 @@ const qualityTabs = [
   { id: 'assessment' as const, label: 'Assessment', icon: Gauge, domId: 'quality-assessment-tab', panel: 'quality-assessment-panel' },
   { id: 'compare' as const, label: 'Compare', icon: GitCompareArrows, domId: 'quality-compare-tab', panel: 'quality-compare-panel' },
   { id: 'regression' as const, label: 'Regression check', icon: ShieldCheck, domId: 'quality-regression-tab', panel: 'quality-regression-panel' },
+  { id: 'tests' as const, label: 'Tests', icon: FlaskConical, domId: 'quality-tests-tab', panel: 'quality-tests-panel' },
   { id: 'release-gate' as const, label: 'Release gate', icon: Rocket, domId: 'quality-release-gate-tab', panel: 'quality-release-gate-panel' },
   { id: 'performance' as const, label: 'Performance', icon: Zap, domId: 'quality-performance-tab', panel: 'quality-performance-panel' },
   { id: 'rules' as const, label: 'Checks', icon: ListChecks, domId: 'quality-rules-tab', panel: 'quality-rules-panel' },
@@ -1652,8 +1658,12 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
       </div>
 
       <div v-else-if="activeTab === 'regression'" id="quality-regression-panel" role="tabpanel" aria-labelledby="quality-regression-tab" class="cq-legacy">
-        <RegressionCheck @ask-agent="(prompt: string) => emit('askAgent', prompt)" :project-id="selectedProject?.project_id || ''" :candidate-revision-id="selectedProject?.revision_id || ''"
+        <RegressionCheck @ask-agent="(prompt: string) => emit('askAgent', prompt)" @open-tests="openTests" :project-id="selectedProject?.project_id || ''" :candidate-revision-id="selectedProject?.revision_id || ''"
                          :revisions="projects.filter((item) => item.project_id === selectedProject?.project_id)" />
+      </div>
+      <div v-else-if="activeTab === 'tests'" id="quality-tests-panel" role="tabpanel" aria-labelledby="quality-tests-tab" class="cq-legacy">
+        <TestsView @ask-agent="(prompt: string) => emit('askAgent', prompt)" :project-id="selectedProject?.project_id || ''" :candidate-revision-id="selectedProject?.revision_id || ''"
+                   :revisions="projects.filter((item) => item.project_id === selectedProject?.project_id)" :preferred-check-id="testsCheckId" />
       </div>
       <div v-else-if="activeTab === 'release-gate'" id="quality-release-gate-panel" role="tabpanel" aria-labelledby="quality-release-gate-tab" class="cq-legacy">
         <ReleaseGate :project-id="selectedProject?.project_id || ''" :candidate-commit="selectedProject?.commit_sha || ''" />

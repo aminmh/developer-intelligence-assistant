@@ -67,7 +67,7 @@ watch(() => props.checkId, load);
   <section class="mt-6 rounded-xl border border-slate-800 p-4" aria-label="Verify the tests">
     <h4 class="text-sm font-semibold">Verify the tests</h4>
     <p class="mt-1 text-xs text-slate-500">
-      Run the downloaded tests yourself and upload the reports your runner writes: JUnit XML for results (run on the base version twice to
+      Download the tests in the Regression check tab, under Replay &amp; tests, run them yourself and upload the reports your runner writes: JUnit XML for results (run on the base version twice to
       check stability), a coverage report from a candidate run (Cobertura, Clover or lcov), and optionally a mutation report
       (Stryker, Infection or mutmut). The tests are matched by their name, {{ data?.bundle || 'RegressionCheck…' }}.
     </p>
@@ -95,16 +95,18 @@ watch(() => props.checkId, load);
         <p class="mt-3 text-xs text-slate-300">
           <span v-for="(count, verdict) in data.counts" :key="verdict" class="mr-3">{{ VERDICT[verdict] || verdict.replace(/_/g, ' ') }}: {{ count }}</span>
         </p>
-        <table class="mt-2 w-full text-left text-xs">
-          <thead class="text-slate-500"><tr><th class="py-1 pr-2">Test</th><th class="pr-2">On base</th><th>On the change</th></tr></thead>
-          <tbody>
-            <tr v-for="row in data.tests" :key="row.kind + row.name" class="border-t border-slate-800">
-              <td class="py-1 pr-2 font-mono">{{ row.name }}</td>
-              <td class="pr-2" :class="row.verdict === 'wrong_on_base' || row.verdict === 'flaky' ? 'text-rose-300' : ''">{{ VERDICT[row.verdict] }} ({{ row.base_runs }} run{{ row.base_runs === 1 ? '' : 's' }})</td>
-              <td :class="row.behavior_changed ? 'text-rose-300' : 'text-slate-400'">{{ row.behavior_changed ? 'Fails: behavior changed' : row.candidate || '—' }}</td>
-            </tr>
-          </tbody>
-        </table>
+        <div class="mt-2 overflow-x-auto">
+          <table class="w-full min-w-[36rem] text-left text-xs">
+            <thead class="text-slate-500"><tr><th class="py-1 pr-2">Test</th><th class="pr-2">On base</th><th>On the change</th></tr></thead>
+            <tbody>
+              <tr v-for="row in data.tests" :key="row.kind + row.name" class="border-t border-slate-800">
+                <td class="py-1 pr-2 font-mono">{{ row.name }}</td>
+                <td class="pr-2" :class="row.verdict === 'wrong_on_base' || row.verdict === 'flaky' ? 'text-rose-300' : ''">{{ VERDICT[row.verdict] }} ({{ row.base_runs }} run{{ row.base_runs === 1 ? '' : 's' }})</td>
+                <td :class="row.behavior_changed ? 'text-rose-300' : 'text-slate-400'">{{ row.behavior_changed ? 'Fails: behavior changed' : row.candidate || '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </template>
       <template v-if="data.change_coverage">
         <h5 class="mt-4 text-xs font-semibold">Change coverage: {{ percent(data.change_coverage.rate) }} of {{ data.change_coverage.executable }} changed executable lines</h5>

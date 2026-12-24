@@ -48,6 +48,9 @@ export const ATTENTION_LABEL: Record<string, string> = {
   removed_while_called: 'Removed but still called', suspected_regression: 'Model suspects a change', package_upgrade: 'Major upgrade',
 };
 
+/** A revision id short enough for a label. */
+export const shortRevision = (value: string): string => value.replace(/^rev_/, '').slice(0, 8);
+
 /** Clause 16: the newest ready, committed revision older than the candidate; else the newest other one. */
 export function preselectBase(revisions: ProjectRevision[], candidateId: string): string {
   const time = (revision: ProjectRevision) => (revision.updated_at ? Date.parse(revision.updated_at) : 0);

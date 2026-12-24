@@ -10,7 +10,7 @@ tags:
 
 ## Purpose & Scope
 
-Normative for the legacy test bootstrapper: help a developer put tests around an app that has none, so they can change it safely. It extends the regression check (@.archcore/regression/regression-check.spec.md), which records a baseline over HTTP, replays it and writes characterization tests, with three parts: a ranked answer to "where do I test first", characterization support for PHP, Python and JavaScript apps (back ends and front ends), and a check of generated tests from the reports the developer's own run writes. Dependents: the "Regression check" view (where to test first, verify the tests), the `/test-priorities` and `/reports` routes.
+Normative for the legacy test bootstrapper: help a developer put tests around an app that has none, so they can change it safely. It extends the regression check (@.archcore/regression/regression-check.spec.md), which records a baseline over HTTP, replays it and writes characterization tests, with three parts: a ranked answer to "where do I test first", characterization support for PHP, Python and JavaScript apps (back ends and front ends), and a check of generated tests from the reports the developer's own run writes. Dependents: the "Tests" tab of Code Quality (where to test first, verify the tests), the "Regression check" tab (test downloads), the `/test-priorities` and `/reports` routes.
 
 Covered: ranking routes, pages and files by risk; framework capabilities for Laravel, Symfony, Django, Flask, FastAPI, Express, NestJS, Next.js and the Angular, React and Vue front ends; Playwright page tests; parsing uploaded JUnit, coverage and mutation reports; per-test verdicts; change coverage; existing tests to run for a change.
 
@@ -19,7 +19,7 @@ Not covered: running tests or mutation tools (the developer does), pulling repor
 ## Surface
 
 - Package @api/Python-Service/app/bootstrap/: `complexity`, `churn`, `ranking`, `reports`, `verify`, `service`, `http`.
-- Routes: `GET /projects/{id}/test-priorities?revision_id=`; `POST|GET /projects/{id}/regression-checks/{check}/reports`; `DELETE …/reports/{report}`; `GET …/verification`. Web proxy in @web/src/server/regressionRoutes.ts; UI @web/src/components/regression/TestPriorities.vue and VerificationPanel.vue.
+- Routes: `GET /projects/{id}/test-priorities?revision_id=`; `POST|GET /projects/{id}/regression-checks/{check}/reports`; `DELETE …/reports/{report}`; `GET …/verification`. Web proxy in @web/src/server/regressionRoutes.ts; UI @web/src/components/regression/TestPriorities.vue and VerificationPanel.vue, both shown by @web/src/components/regression/TestsView.vue.
 - Agent tools `test_targets` (which replaced `test_priorities`) and `test_verification` (read-only, chat and code_refactor) in @api/Python-Service/app/agent_tools/testing.py, beside the other test tools of @.archcore/agent-test-checks/agent-written-test-checks.spec.md.
 - Language plugins: `python` (@api/Python-Service/app/agent/plugins/languages/python/) and `typescript` (@api/Python-Service/app/agent/plugins/languages/typescript/, covering JavaScript too) with `TEST_CONVENTIONS` and `INSTALLED_PACKAGES`; helpers the JavaScript framework plugins share under @api/Python-Service/app/agent/plugins/languages/javascript/; facts from @api/Python-Service/app/agent/core/python_facts.py and js_facts.py.
 - Framework plugins with `ROUTE_ANALYSIS`, `RUN_HINTS`, `PROBE_HINTS`, `CHARACTERIZATION_TESTS`: django, flask, fastapi, express, nestjs, nextjs; Symfony gains `RUN_HINTS` and `PROBE_HINTS`. `RouteRecord.symbol` carries the code graph's name for a handler when it differs from the display `handler` (the JavaScript plugins); `backend_routes` links routes with it.
@@ -85,3 +85,4 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 ## Clarifications
 
 - 2026-12-19: the user asked for the whole feature for PHP, JavaScript and Python. Choices: JavaScript covers Express, NestJS, Next.js API routes and front ends; Sentry feeds ranking only; change frequency comes from Git history.
+- 2026-12-24: where to test first and verify the tests moved from the Regression check tab to the Tests tab, at the user's request.

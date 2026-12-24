@@ -58,18 +58,20 @@ watch(() => [props.projectId, props.revisionId], () => { data.value = null; if (
       <p class="mt-3 text-xs text-slate-400">
         {{ data.counts.untested_routes }} of {{ data.counts.routes }} routes have no test that reaches them<span v-if="data.counts.pages">; {{ data.counts.pages }} pages</span>.
       </p>
-      <table v-if="data.routes.length || data.pages.length" class="mt-3 w-full text-left text-xs">
-        <thead class="text-slate-500"><tr><th class="py-1 pr-2">#</th><th class="pr-2">Route or page</th><th class="pr-2">Priority</th><th>Why</th><th></th></tr></thead>
-        <tbody>
-          <tr v-for="row in [...data.routes, ...data.pages].sort((a, b) => b.priority - a.priority).slice(0, limit)" :key="row.method + row.path" class="border-t border-slate-800 align-top">
-            <td class="py-1 pr-2 text-slate-500">{{ row.rank }}</td>
-            <td class="pr-2"><span class="font-mono">{{ row.method }} {{ row.path }}</span><div class="text-slate-500">{{ row.file }}</div></td>
-            <td class="pr-2">{{ row.priority }}</td>
-            <td class="text-slate-300">{{ row.reasons.join('; ') }}</td>
-            <td><button v-if="row.kind === 'route'" type="button" class="rounded border border-slate-700 px-2 py-1" @click="characterize(row)">Ask agent</button></td>
-          </tr>
-        </tbody>
-      </table>
+      <div v-if="data.routes.length || data.pages.length" class="mt-3 overflow-x-auto">
+        <table class="w-full min-w-[36rem] text-left text-xs">
+          <thead class="text-slate-500"><tr><th class="py-1 pr-2">#</th><th class="pr-2">Route or page</th><th class="pr-2">Priority</th><th>Why</th><th></th></tr></thead>
+          <tbody>
+            <tr v-for="row in [...data.routes, ...data.pages].sort((a, b) => b.priority - a.priority).slice(0, limit)" :key="row.method + row.path" class="border-t border-slate-800 align-top">
+              <td class="py-1 pr-2 text-slate-500">{{ row.rank }}</td>
+              <td class="pr-2"><span class="font-mono">{{ row.method }} {{ row.path }}</span><div class="text-slate-500">{{ row.file }}</div></td>
+              <td class="pr-2">{{ row.priority }}</td>
+              <td class="text-slate-300">{{ row.reasons.join('; ') }}</td>
+              <td><button v-if="row.kind === 'route'" type="button" class="rounded border border-slate-700 px-2 py-1" @click="characterize(row)">Ask agent</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
       <button v-if="data.routes.length + data.pages.length > limit" type="button" class="mt-2 text-xs text-sky-300" @click="limit += 25">Show more</button>
       <template v-if="data.files.length">
         <h5 class="mt-4 text-xs font-semibold">Risky code no route reaches</h5>

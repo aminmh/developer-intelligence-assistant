@@ -24,7 +24,7 @@ Not covered: how evidence is computed (the parent spec), replay and test generat
 - Attention kinds, most severe first: replay difference, breaking contract change, introduced ERROR rule finding, broken boundary rule, removed while called, model-judged suspected regression, major or downgraded runtime package.
 - Row filters: `verdict`, `role`, `coverage` (`none` means no test, span or replay), `q` (text in name or path).
 - `summary`: `counts`, `roles`, `attention[]`, `attention_total`, `review` (reviewed, eligible, reason), `impact` (coverage, reasons in words), `sections` (row count per section), `size_warning`.
-- Web: @web/src/components/regression/RegressionCheck.vue split into a header, an attention list and tabs Routes, Changed code, Dependencies, Static rules, Replay & tests.
+- Web: @web/src/components/regression/RegressionCheck.vue split into a header, an attention list and tabs Routes, Changed code, Dependencies, Static rules, Replay & tests, with one line about weakened tests that links to the Tests tab (@.archcore/agent-test-checks/agent-written-test-checks.spec.md).
 
 ## Normative Behavior
 
