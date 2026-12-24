@@ -68,6 +68,8 @@ Check kinds:
 
 Check fields: `check_id`, `project_id`, `revision_id` (empty without indexed source), `kind`, `namespace`, `table`, `columns`, `parameters`, `filter`, `origin` (`database`, `data_library`, `drafted_by_ai`, `manual`), `source_references[]`, `rule_document_id`, `status` (`draft`, `confirmed`, `dismissed`).
 
+`namespace` is the schema in PostgreSQL. MySQL and MariaDB have no schemas inside a database, and the database name often differs between environments, so there it can be null: the check then runs on the database the developer picks, and every table it uses is in that database. A check that names a database runs only on that one. PostgreSQL refuses a check without a schema.
+
 Expressions in `parameters` and `filter` allow only: columns of the target or of a declared child table, typed constants, `+ - * /`, comparison, `and`, `or`, `not`, null tests, `coalesce`, `round`, `sum`, `count`, `min`, `max`.
 
 ## Normative Behavior

@@ -91,7 +91,7 @@ class DataCheckStore:
         namespace, table = check.table
         with self._connect() as db:
             db.execute("INSERT INTO data_checks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                       (check_id, project_id, revision_id, 1, check.digest(), namespace, table,
+                       (check_id, project_id, revision_id, 1, check.digest(), namespace or "", table,
                         json.dumps(check.definition), origin, json.dumps(source_references or []), rule_document_id,
                         "draft", actor, now, actor, now))
             return self._get(db, project_id, check_id)
@@ -102,12 +102,14 @@ class DataCheckStore:
             return self._get(db, project_id, check_id)
 
     def list(self, project_id: str, *, namespace: str | None = None, table: str | None = None) -> list[dict[str, Any]]:
-        """Checks of the project, newest first, each with its latest run."""
+        """Checks of the project, newest first, each with its latest run. A check that names no namespace belongs to every one."""
         where, values = "project_id=?", [project_id]
-        for column, value in (("namespace", namespace), ("table_name", table)):
-            if value is not None:
-                where += f" AND {column}=?"
-                values.append(value)
+        if namespace is not None:
+            where += " AND namespace IN (?, '')"
+            values.append(namespace)
+        if table is not None:
+            where += " AND table_name=?"
+            values.append(table)
         with self._connect() as db:
             checks = [self._check(row) for row in db.execute(
                 f"SELECT * FROM data_checks WHERE {where} ORDER BY created_at DESC, rowid DESC", values)]
@@ -126,7 +128,7 @@ class DataCheckStore:
                 return current
             db.execute("""UPDATE data_checks SET version=version+1, digest=?, namespace=?, table_name=?,
                           definition_json=?, status='draft', updated_by=?, updated_at=? WHERE check_id=?""",
-                       (check.digest(), namespace, table, json.dumps(check.definition), actor, _now(), check_id))
+                       (check.digest(), namespace or "", table, json.dumps(check.definition), actor, _now(), check_id))
             return self._get(db, project_id, check_id)
 
     def set_status(self, project_id: str, check_id: str, status: str, *, version: int, actor: str) -> dict[str, Any]:

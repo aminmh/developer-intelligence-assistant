@@ -7,6 +7,9 @@ Shape of a definition::
 
     {"kind": ..., "namespace": ..., "table": ..., "columns": [...], "parameters": {...}, "filter": <expression> | null}
 
+``namespace`` is the schema of the table. Where a database has no schemas inside it, that is the name of the database,
+which often differs between environments. There it is null: the check then means whichever database it runs on.
+
 Parameters per kind (every kind also takes an optional ``time_column``):
 
 - ``orphan``: ``target_table``, ``target_columns``, optional ``target_namespace`` and ``soft_delete_column``
@@ -64,7 +67,7 @@ class Check:
         return self.definition["kind"]
 
     @property
-    def table(self) -> tuple[str, str]:
+    def table(self) -> tuple[str | None, str]:
         return self.definition["namespace"], self.definition["table"]
 
     @property
@@ -78,6 +81,17 @@ class Check:
     @property
     def filter(self) -> dict[str, Any] | None:
         return self.definition["filter"]
+
+    def in_database(self, name: str) -> Check:
+        """This check for one database, if it leaves the database open. Its digest is another one."""
+        if self.definition["namespace"] is not None:
+            return self
+        parameters = dict(self.parameters)
+        if "target_namespace" in parameters:
+            parameters["target_namespace"] = name
+        if "children" in parameters:
+            parameters["children"] = [{**child, "namespace": name} for child in parameters["children"]]
+        return parse_check({**self.definition, "namespace": name, "parameters": parameters})
 
     def digest(self) -> str:
         """SHA-256 of the canonical form. Execution tokens are bound to it."""
@@ -126,7 +140,7 @@ def parse_check(value: Any) -> Check:
     kind = raw["kind"]
     if not isinstance(kind, str) or kind not in KINDS:
         raise CheckError(f"kind must be one of: {', '.join(KINDS)}.")
-    namespace = _name(raw["namespace"], "namespace")
+    namespace = _optional_name(raw["namespace"], "namespace")
     least, most = {"order": (2, 2), "orphan": (1, MAX_COLUMNS), "duplicate": (1, MAX_COLUMNS)}.get(kind, (1, 1))
     columns = _names(raw["columns"], "columns", least, most)
     parameters = raw.get("parameters")
@@ -142,10 +156,10 @@ def parse_check(value: Any) -> Check:
 
 # --- parameters per kind -------------------------------------------------------------------------------------------
 
-def _orphan(value: Any, namespace: str, columns: list[str]) -> dict[str, Any]:
+def _orphan(value: Any, namespace: str | None, columns: list[str]) -> dict[str, Any]:
     raw = _parameters(value, {"target_table", "target_columns"}, {"target_namespace", "soft_delete_column"})
     return {
-        "target_namespace": _name(raw.get("target_namespace") or namespace, "parameters.target_namespace"),
+        "target_namespace": _namespace(raw.get("target_namespace"), namespace, "parameters.target_namespace"),
         "target_table": _name(raw["target_table"], "parameters.target_table"),
         "target_columns": _names(raw["target_columns"], "parameters.target_columns", len(columns), len(columns),
                                  distinct=True),
@@ -154,7 +168,7 @@ def _orphan(value: Any, namespace: str, columns: list[str]) -> dict[str, Any]:
     }
 
 
-def _allowed_values(value: Any, namespace: str, columns: list[str]) -> dict[str, Any]:
+def _allowed_values(value: Any, namespace: str | None, columns: list[str]) -> dict[str, Any]:
     raw = _parameters(value, {"values"})
     items = _list(raw["values"], "parameters.values", 1, MAX_VALUES)
     values = [_constant(item, f"parameters.values[{index}]") for index, item in enumerate(items)]
@@ -163,16 +177,16 @@ def _allowed_values(value: Any, namespace: str, columns: list[str]) -> dict[str,
     return {"values": values, "time_column": raw["time_column"]}
 
 
-def _required_when(value: Any, namespace: str, columns: list[str]) -> dict[str, Any]:
+def _required_when(value: Any, namespace: str | None, columns: list[str]) -> dict[str, Any]:
     raw = _parameters(value, {"condition"})
     return {"condition": _condition(raw["condition"], "parameters.condition"), "time_column": raw["time_column"]}
 
 
-def _no_parameters(value: Any, namespace: str, columns: list[str]) -> dict[str, Any]:
+def _no_parameters(value: Any, namespace: str | None, columns: list[str]) -> dict[str, Any]:
     return {"time_column": _parameters(value)["time_column"]}
 
 
-def _range(value: Any, namespace: str, columns: list[str]) -> dict[str, Any]:
+def _range(value: Any, namespace: str | None, columns: list[str]) -> dict[str, Any]:
     raw = _parameters(value, set(), {"minimum", "maximum"})
     limits = {}
     for side in ("minimum", "maximum"):
@@ -183,7 +197,7 @@ def _range(value: Any, namespace: str, columns: list[str]) -> dict[str, Any]:
     return {**limits, "time_column": raw["time_column"]}
 
 
-def _aggregate_match(value: Any, namespace: str, columns: list[str]) -> dict[str, Any]:
+def _aggregate_match(value: Any, namespace: str | None, columns: list[str]) -> dict[str, Any]:
     raw = _parameters(value, {"children", "expression"}, {"tolerance"})
     children, names = [], set()
     for index, item in enumerate(_list(raw["children"], "parameters.children", 1, MAX_CHILDREN)):
@@ -196,7 +210,7 @@ def _aggregate_match(value: Any, namespace: str, columns: list[str]) -> dict[str
         link = _names(child["columns"], f"{path}.columns", 1, MAX_COLUMNS)
         children.append({
             "name": name,
-            "namespace": _name(child.get("namespace") or namespace, f"{path}.namespace"),
+            "namespace": _namespace(child.get("namespace"), namespace, f"{path}.namespace"),
             "table": _name(child["table"], f"{path}.table"),
             "columns": link,
             "parent_columns": _names(child["parent_columns"], f"{path}.parent_columns", len(link), len(link)),
@@ -374,6 +388,13 @@ def _name(value: Any, path: str) -> str:
     if not isinstance(value, str) or not value or len(value) > 128 or not _encodable(value):
         raise CheckError(f"{path} must be a name of 1 to 128 characters.")
     return value
+
+
+def _namespace(value: Any, own: str | None, path: str) -> str | None:
+    """Where another table of the check is: by default in the namespace of the checked table."""
+    if value is not None and own is None:
+        raise CheckError(f"{path} must be left out when the check itself names no namespace.")
+    return own if value is None else _name(value, path)
 
 
 def _optional_name(value: Any, path: str) -> str | None:

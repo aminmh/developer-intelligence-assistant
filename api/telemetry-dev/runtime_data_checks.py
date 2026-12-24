@@ -183,6 +183,10 @@ def run_check(check, client, discovery, database):
     """The answer with its sample rows, and the summary to sign. No summary means that the check did not run."""
     engine = discovery["engine"]
     dialect = sql.dialect_for(engine)
+    if check.table[0] is None:
+        if not dialect.namespace_is_database:
+            raise SchemaError("This check does not say which schema its table is in. Edit it and choose one.")
+        check = check.in_database(database)            # the one the token names
     references = check.references()
     # Outside these schemas are system tables, or another database than the one the token names.
     outside = sorted({namespace for namespace, _ in references} - set(discovery["schemas"]))

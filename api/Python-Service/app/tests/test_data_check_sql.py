@@ -57,6 +57,32 @@ def summary(engine, kind="allowed_values", **changes):
 
 # --- model ---------------------------------------------------------------------------------------------------------
 
+@pytest.mark.parametrize("kind", EXAMPLES)
+def test_a_check_that_leaves_the_database_open_is_the_same_check_in_each(kind):
+    check = parse_check(definition(kind, namespace=None))
+    for name in ("shop", "shop_staging"):
+        chosen = check.in_database(name)
+        assert chosen.digest() == parse_check(definition(kind, namespace=name)).digest()
+        assert {namespace for namespace, _ in chosen.references()} == {name}
+    named = parse_check(definition(kind))
+    assert named.in_database("other") is named
+    with pytest.raises(RenderError):
+        render_summary(check, "mysql")
+
+
+def test_a_check_that_leaves_the_database_open_names_no_other_one():
+    orphan = {"target_table": "customers", "target_columns": ["id"], "target_namespace": "shop"}
+    children = {**EXAMPLES["aggregate_match"][1], "children": [{**ITEMS, "namespace": "shop"}]}
+    for changes in (definition("orphan", namespace=None, columns=["customer_id"], parameters=orphan),
+                    definition("aggregate_match", namespace=None, parameters=children)):
+        with pytest.raises(CheckError, match="left out"):
+            parse_check(changes)
+    incomplete = definition()
+    del incomplete["namespace"]
+    with pytest.raises(CheckError, match="namespace"):
+        parse_check(incomplete)
+
+
 def test_the_examples_cover_every_kind():
     assert set(EXAMPLES) == set(KINDS)
     for kind in KINDS:

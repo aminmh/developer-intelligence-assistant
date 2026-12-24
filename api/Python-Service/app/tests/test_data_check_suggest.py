@@ -121,6 +121,15 @@ def test_a_table_of_the_same_schema_comes_first():
     assert item["definition"]["parameters"]["target_namespace"] == "app"
 
 
+def test_a_suggestion_names_a_schema_only_where_databases_have_schemas():
+    tables = {"orders": {"columns": {"customer_id": "bigint", "starts_at": "date", "ends_at": "date"}}, "customers": {}}
+    named = suggest(*catalog(tables), "postgresql")
+    assert [item["definition"]["namespace"] for item in named] == ["app", "app"]
+    here, there = (suggest(*catalog(tables, namespace=name), "mysql") for name in ("shop_local", "shop_staging"))
+    assert here == there and len(here) == 2
+    assert [item["definition"]["namespace"] for item in here] == [None, None]
+
+
 def test_views_and_partitions_are_left_out():
     column = {"columns": {"customer_id": "bigint"}}
     assert found({"customers": {}, "order_view": {**column, "facts": {"base_table": False}},

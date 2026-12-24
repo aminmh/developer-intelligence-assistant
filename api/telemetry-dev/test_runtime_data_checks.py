@@ -170,6 +170,16 @@ class DataCheckTests(unittest.TestCase):
             answer = self.run_check(token(check_sha256=digest(check)))
             self.assertEqual((answer["status"], answer["missing"]), ("schema_mismatch", [{"namespace": namespace}]))
 
+    def test_a_check_that_leaves_the_database_open_runs_in_the_one_the_token_names(self):
+        check = {**CHECK, "namespace": None}
+        self.body["check"] = check
+        envelope = self.run_check(token(check_sha256=digest(check)))["result"]
+        self.assertIn("`app`.`orders`", self.sent[-1])
+        self.assertEqual((envelope["provenance"]["check_sha256"], envelope["provenance"]["database"]), (digest(check), "app"))
+        self.answers = [*DISCOVERY, LIVE, RESULT]
+        self.refused(403, token(check_sha256=digest()))         # the same check, but with the database written into it
+        self.refused(403, token(check_sha256=digest(check), database="other"))
+
     def test_the_time_column_must_hold_a_time(self):
         self.answers = [*DISCOVERY, [{**row, "type": "varchar(255)"} if row.get("name") == "updated_at" else row for row in LIVE]]
         self.assertIn("date or time", self.refused(422))

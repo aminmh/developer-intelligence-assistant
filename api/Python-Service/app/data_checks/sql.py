@@ -35,6 +35,7 @@ class Dialect:
     quote = ""
     json_object = ""
     fence = ""                             # keeps the planner from repeating a subquery's expressions
+    namespace_is_database = False          # no schemas inside a database, so a check can leave the name open
 
     def identifier(self, name: str) -> str:
         # A backslash starts a client command, and a control character can end a line the client reads.
@@ -147,6 +148,7 @@ class PostgreSQL(Dialect):
 class MySQL(Dialect):
     name = "MySQL"
     quote = "`"
+    namespace_is_database = True
     json_object = "JSON_OBJECT"
     moment_types = {"date": "DATE", "datetime": "DATETIME(6)"}
     _binary_types = ("binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob")
@@ -262,7 +264,9 @@ class _Renderer:
 
     # tables and columns
 
-    def table(self, namespace: str, name: str) -> str:
+    def table(self, namespace: str | None, name: str) -> str:
+        if namespace is None:
+            raise RenderError("The check does not say which schema or database its tables are in.")
         return f"{self.dialect.identifier(namespace)}.{self.dialect.identifier(name)}"
 
     def column(self, alias: str, name: str) -> str:

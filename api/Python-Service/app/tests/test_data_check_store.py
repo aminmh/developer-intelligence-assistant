@@ -97,6 +97,16 @@ def test_checks_are_listed_by_table(client):
     assert len(client.get(f"{BASE}/checks").json()["checks"]) == 2
 
 
+def test_a_check_for_any_database_is_listed_with_each(client):
+    check = create(client, {**DEFINITION, "namespace": None})
+    assert check["definition"]["namespace"] is None
+    for name in ("shop", "shop_staging"):
+        found = client.get(f"{BASE}/checks", params={"namespace": name, "table": "orders"}).json()["checks"]
+        assert [item["check_id"] for item in found] == [check["check_id"]]
+    assert client.post(f"{BASE}/checks/{check['check_id']}/runs",
+                       json=signed(check, provenance={"database": "shop_staging"})).status_code == 201
+
+
 def test_another_project_cannot_reach_a_check(client, store):
     check = create(client)
     path = f"/data-checks/projects/other/checks/{check['check_id']}"

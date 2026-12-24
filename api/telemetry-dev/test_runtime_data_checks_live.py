@@ -233,6 +233,29 @@ class LiveDataCheckTests(DisposableDatabase, unittest.TestCase):
                 facts = self.handle("describe", database="latin")["result"]["summary"]["facts"]
                 self.assertEqual([fact["table"] for fact in facts], ["café"])
 
+    def another_database(self):
+        """One saved check, unchanged, in two databases with different names. Each run reads its own database only."""
+        items = {"name": "items", "table": "order_items", "columns": ["order_id"], "parent_columns": ["id"]}
+        orphan = self.check("orphan", ["customer_id"], {"target_table": "customers", "target_columns": ["id"]})
+        count = self.check("aggregate_match", ["item_count"], {"children": [items], "expression": {"op": "count", "child": "items"}})
+        orphan["namespace"] = count["namespace"] = None
+        if self.postgres:
+            with self.assertRaisesRegex(runtime.SchemaError, "which schema"):
+                self.handle("check", check=orphan)
+            return
+        self.admin("""CREATE DATABASE `shop-staging`; GRANT ALL ON `shop-staging`.* TO 'schema_app'@'%'; USE `shop-staging`;
+            CREATE TABLE customers (id integer PRIMARY KEY); INSERT INTO customers VALUES (9);
+            CREATE TABLE orders (id bigint PRIMARY KEY, customer_id integer, item_count integer);
+            INSERT INTO orders VALUES (70, 9, 1), (71, 1, 0); CREATE TABLE order_items (id integer PRIMARY KEY, order_id bigint);""")
+        for check, bad in ((orphan, {"app": ["3"], "shop-staging": ["71"]}), (count, {"app": ["4"], "shop-staging": ["70"]})):
+            for database, ids in bad.items():
+                answer = self.handle("check", database=database, check=check)
+                self.assertEqual([row["key"]["id"] for row in answer["samples"]], ids)
+                self.assertEqual(answer["result"]["provenance"]["check_sha256"], unit.digest(check))
+        # A check that names a database still cannot be used to read it through another one.
+        named = {**orphan, "namespace": "app"}
+        self.assertEqual(self.handle("check", database="shop-staging", check=named)["status"], "schema_mismatch")
+
     def slow_check_is_stopped(self):
         """The server ends the statement; it does not go on after the client is gone."""
         if self.postgres:
@@ -267,6 +290,7 @@ class LiveDataCheckTests(DisposableDatabase, unittest.TestCase):
         self.out_of_reach()
         self.described()
         self.backslash_names()
+        self.another_database()
         self.unusual_server_settings()
         self.every_kind()
         self.hostile_input()

@@ -30,11 +30,12 @@ Name = tuple[str, str]
 def suggest(schema: dict[str, Any], facts: list[dict[str, Any]], engine: str) -> list[dict[str, Any]]:
     """Suggested checks in a stable order. Each has a valid ``definition`` and says what it was guessed from."""
     tables = _tables(schema, facts)
+    portable = dialect_for(engine).namespace_is_database
     found: dict[str, dict[str, Any]] = {}
     for definition, basis, reason in (*_not_validated(tables), *_named_after(tables), *_periods(tables, engine)):
         try:
-            check = parse_check(definition)
-            render_summary(check, engine)
+            check = parse_check(_without_namespace(definition) if portable else definition)
+            render_summary(check.in_database(definition["namespace"]), engine)
         except (CheckError, RenderError):
             continue                        # for example a name that the renderer refuses: such a check could never run
         found.setdefault(check.digest(), {"definition": check.definition, "digest": check.digest(), "origin": "database",
@@ -59,6 +60,12 @@ def _tables(schema: dict[str, Any], facts: list[dict[str, Any]]) -> dict[Name, d
             "foreign_keys": fact["foreign_keys"], "checks": fact["checks"],
         }
     return dict(sorted(tables.items()))
+
+
+def _without_namespace(definition: dict[str, Any]) -> dict[str, Any]:
+    """The same check for a database of any name, so that it also runs in another environment."""
+    parameters = {key: value for key, value in definition.get("parameters", {}).items() if key != "target_namespace"}
+    return {**definition, "namespace": None, "parameters": parameters}
 
 
 def _orphan(name: Name, columns: list[str], target: Name, target_columns: list[str]) -> dict[str, Any]:
