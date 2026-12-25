@@ -1,6 +1,6 @@
 ---
 title: "Regression Report Triage: Code Roles, Review Order, Summary and Paged Detail"
-status: draft
+status: accepted
 tags:
   - "api"
   - "code-quality"
@@ -20,11 +20,11 @@ Not covered: how evidence is computed (the parent spec), replay and test generat
 - Capability `CODE_ROLES` with `CodeRoleRecord(pattern, role, source)` in @api/Python-Service/app/agent/core/capability.py and records.py; providers in the Symfony and Laravel plugins.
 - Symbol row field `role`: `production`, `test`, `migration`, `generated`; report field `roles` (count per role).
 - `GET /projects/{id}/regression-checks/{check_id}` returns the check with `summary` and without row arrays.
-- `GET /projects/{id}/regression-checks/{check_id}/rows?section=&verdict=&role=&coverage=&q=&offset=&limit=`, where section is `routes`, `symbols`, `packages`, `rules`, `other_requests` or `dependencies` (module dependency rows, @.archcore/regression/dependency-and-boundary-diff.spec.md).
+- `GET /projects/{id}/regression-checks/{check_id}/rows?section=&verdict=&role=&coverage=&q=&sort=&offset=&limit=`, where section is `routes`, `symbols`, `packages`, `rules`, `other_requests` or `dependencies` (module dependency rows, @.archcore/regression/dependency-and-boundary-diff.spec.md).
 - Attention kinds, most severe first: replay difference, breaking contract change, introduced ERROR rule finding, broken boundary rule, removed while called, model-judged suspected regression, major or downgraded runtime package.
-- Row filters: `verdict`, `role`, `coverage` (`none` means no test, span or replay), `q` (text in name or path).
-- `summary`: `counts`, `roles`, `attention[]`, `attention_total`, `review` (reviewed, eligible, reason), `impact` (coverage, reasons in words), `sections` (row count per section), `size_warning`.
-- Web: @web/src/components/regression/RegressionCheck.vue split into a header, an attention list and tabs Routes, Changed code, Dependencies, Static rules, Replay & tests, with one line about weakened tests that links to the Tests tab (@.archcore/agent-test-checks/agent-written-test-checks.spec.md).
+- Row filters: `verdict` (for packages the change kind, for rules `introduced` or `fixed`, for dependencies `added` or `removed`), `role` (`production` by default, `all` for every role), `coverage` (`none` means no test, span or replay; or `test`, `runtime`, `replay`, `route`), `q` (text in name or path). `sort` is `severity` (default) or `path`.
+- `summary`: `counts`, `roles`, `attention[]`, `attention_total`, `review` (reviewed, eligible, reason), `impact` (coverage, reasons in words), `sections` (row count per section; `support` counts the non-production symbols), `uncovered` (routes and symbols), `roles_known`, `size_warning`, `notes`.
+- Web: @web/src/components/regression/RegressionCheck.vue split into a header, an attention list and tabs Routes, Changed code, Dependencies & API, Static rules, Replay & tests, with one line about weakened tests that links to the Tests tab (@.archcore/agent-test-checks/agent-written-test-checks.spec.md).
 
 ## Normative Behavior
 
@@ -42,7 +42,7 @@ Not covered: how evidence is computed (the parent spec), replay and test generat
 12. WHEN rows are requested, the regression service MUST apply every given filter and return at most 100 rows with a total.
 13. WHEN a done check is shown, the web view MUST show the verdict header and attention list above every detail tab.
 14. WHEN a detail tab lists rows, the web view MUST load them page by page through the rows route.
-15. WHEN the Changed code tab lists symbols, the web view MUST group them by file and collapse non-production roles.
+15. WHEN the Changed code tab lists symbols, the web view MUST group them by file, show production code first and keep each other role behind its own button with its count.
 16. WHEN a base revision is preselected, the web view MUST choose the newest ready revision older than the candidate.
 
 ## Constraints & Invariants
@@ -68,6 +68,7 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 - 7–11, F3: test_regression_check.py::test_summary_attention_and_review_counts
 - 12, F2: test_regression_check.py::test_rows_paged_and_filtered
 - 12 (proxy): web `npx tsx --test tests/regressionRoutes.test.ts`
+- 14–16 (helpers): web `npx tsx --test tests/regressionView.test.ts`
 - 13–16: web `npm run lint`, `npx vite build`, and the browser check on skiplanner-api in the plan
 
 Given the skiplanner-api revision pair, When the check is re-run, Then no migration or test symbol is `suspected_regression`, the summary lists only production attention items, and the check read response is under 100 KB.
