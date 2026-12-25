@@ -1156,6 +1156,26 @@
       "source": "api-alerts-and-requests/api-change-alert-delivery.spec.md",
       "target": "frontend-assist/contract-change-notifications.spec.md",
       "type": "extends"
+    },
+    {
+      "source": "api-alerts-and-requests/jetbrains-api-alert-plugin.plan.md",
+      "target": "api-alerts-and-requests/jetbrains-api-alert-plugin.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "api-alerts-and-requests/jetbrains-api-alert-plugin.spec.md",
+      "target": "api-alerts-and-requests/jetbrains-alerts-use-a-native-kotlin-plugin.adr.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "api-alerts-and-requests/jetbrains-api-alert-plugin.spec.md",
+      "target": "api-alerts-and-requests/api-change-alert-delivery.spec.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "api-alerts-and-requests/jetbrains-api-alert-plugin.spec.md",
+      "target": "frontend-assist/contract-change-notifications.spec.md",
+      "type": "depends_on"
     }
   ]
 }
