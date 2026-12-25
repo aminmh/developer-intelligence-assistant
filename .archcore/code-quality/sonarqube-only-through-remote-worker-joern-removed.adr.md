@@ -1,6 +1,6 @@
 ---
 title: "SonarQube Only Through a Remote Worker; Joern and the Local Analyzer Stack Removed"
-status: draft
+status: accepted
 tags:
   - "api"
   - "code-quality"

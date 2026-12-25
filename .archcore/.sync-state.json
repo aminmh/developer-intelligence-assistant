@@ -73,11 +73,6 @@
       "type": "extends"
     },
     {
-      "source": "code-quality/remote-analyzer-worker.plan.md",
-      "target": "code-quality/remote-analyzer-worker.spec.md",
-      "type": "implements"
-    },
-    {
       "source": "code-quality/five-category-assessment-scoring.scenario.md",
       "target": "code-quality/codebase-quality-assessment.spec.md",
       "type": "depends_on"
