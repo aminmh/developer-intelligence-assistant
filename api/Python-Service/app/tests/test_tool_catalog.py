@@ -2,6 +2,7 @@
 
 from fastapi.testclient import TestClient
 
+import main  # noqa: F401 — registers the features' tools, as the running app does
 from agent_tools.catalog import agent_status, builtin_entries, pipeline_entries
 
 SCHEMA = {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}

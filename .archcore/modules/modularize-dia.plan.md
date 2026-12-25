@@ -108,7 +108,7 @@ Phases 1 to 3 are worth doing even if no module is ever switched off. The instal
 
 6. [ ] T30 Register agent tools, run recovery, Sentry errors and the feedback rebuild from `main.py`
 
-   - files: @api/Python-Service/app/agent_tools/builtins.py @api/Python-Service/app/runs/store.py @api/Python-Service/app/inspection/impact_service.py @api/Python-Service/app/routers/embedding_jobs.py @api/Python-Service/app/rag/router.py @api/Python-Service/app/main.py @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml
+   - files: @api/Python-Service/app/agent_tools/builtins.py @api/Python-Service/app/runs/store.py @api/Python-Service/app/inspection/impact_service.py @api/Python-Service/app/routers/embedding_jobs.py (the route-feedback rebuild moves to @api/Python-Service/app/rag/feedback_http.py, path unchanged) @api/Python-Service/app/telemetry/sentry/store.py @api/Python-Service/app/main.py @api/Python-Service/app/tests/test_module_registrations.py (new) @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml @docs/architecture.md
    - order: last, because its check needs T25 to T29
    - covers: optional-modules#19 (its second half: no import from the core into a module; removes the core's last nine crossings)
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_core_imports_no_module` passes
@@ -170,7 +170,7 @@ Hazards for whoever moves the code:
 - **Framework evidence registers Assessment checks at import.** T26 moves only the two collector helpers; the list of checks stays in Assessment. Importing the new file must not import a check.
 - **Removal must not depend on a module being on.** T29's registrations in `main.py` (`remove_with_revision`, `keep_revisions`) stay in place for a module that is switched off later, so Phase 4 must not skip them with the module's routes. Otherwise removing a revision leaves that module's data behind, and cleanup removes revisions its reports or holds protect.
 - **A removal that fails part-way is retried.** Today a revision stays `deleting` until every store answered. A registered removal that raises must keep it there.
-- **Registration happens in `main.py`.** Code that imports `agent_tools` without it sees core tools only, so T30's tests must register as the app does. The order and names of the tools the model sees stay the same.
+- **Registration happens in `main.py`.** Code that imports `agent_tools` without it sees core tools only, so tests of the app's tools import `main`, at the top of the file: a first import inside a test that has replaced a registry loses the registrations. When Phase 4 switches a module off, its tools go with it, but its run recovery stays registered.
 - **Tests patch the old paths.** Moved names have to be patched where they are used now; a patch on an old path can pass without testing anything. Old modules keep no re-exports.
 
 ## Acceptance Criteria

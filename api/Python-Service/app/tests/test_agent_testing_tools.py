@@ -170,6 +170,7 @@ def test_survivors_on_changed_lines_match_by_path_suffix():
 
 def test_upload_is_side_effecting_so_the_chat_waits_for_approval(store):
     """Clause 26: the runtime asks the user before any side-effecting call; the definition says which."""
+    import main  # noqa: F401 — registers the features' tools, as the running app does
     from agent_tools.builtins import builtin_tools
 
     names = {d.name: d for d in builtin_tools()}

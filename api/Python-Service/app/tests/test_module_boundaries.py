@@ -16,7 +16,7 @@ import yaml
 from tests.test_modules_registry import APP, CORE, app_files, load_modules, owner
 
 CROSSINGS = Path(__file__).with_name("module_crossings.yml")
-# Handlers resolved at run time are named in strings: "code_quality.performance:on_runs_interrupted".
+# A handler resolved at run time may be named in a string: "code_quality.performance:on_runs_interrupted".
 _ENTRY_POINT = re.compile(r"[a-z_]\w*(?:\.\w+)*:[A-Za-z_]\w*")
 
 
@@ -99,9 +99,8 @@ def test_core_uses_no_feature_helper():
     modules, files = load_modules(), {path.relative_to(APP).as_posix(): name for name, path in app_files().items()}
     users = ("agent/", "agent_tools/", "infra/", "knowledge/", "pipelines/", "index/llamaindex_layer.py",
              "data_admin/ownership.py")
-    waiting = {"agent_tools/builtins.py"}  # the features' agent tools are registered in T30
     assert [pair for pair in sorted(_pairs(crossings()))
-            if pair[0].startswith(users) and pair[0] not in waiting and owner(files[pair[0]], modules) == CORE] == []
+            if pair[0].startswith(users) and owner(files[pair[0]], modules) == CORE] == []
 
 
 def test_stored_spans_are_read_without_the_runtime_module():
@@ -117,6 +116,12 @@ def test_stored_spans_are_read_without_the_runtime_module():
 def test_telemetry_routes_import_no_module():
     """Revisions, uploads, Git sync and deployment reports are served without the Runtime, Chat or contract modules."""
     assert crossings().get("telemetry/http.py", []) == []
+
+
+def test_core_imports_no_module():
+    """The second half of clause 19: modules register with the core in main.py, never the other way round."""
+    modules, files = load_modules(), {path.relative_to(APP).as_posix(): name for name, path in app_files().items()}
+    assert {source: targets for source, targets in crossings().items() if owner(files[source], modules) == CORE} == {}
 
 
 def test_the_check_reads_every_way_a_file_is_imported():

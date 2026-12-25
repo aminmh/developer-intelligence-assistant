@@ -1,12 +1,6 @@
 # Imports that cross a module boundary config/modules.yml does not allow: importing file -> imported files.
 # Recorded when the check was added (.archcore/modules/modularize-dia.plan.md, T9). Only remove lines:
 # test_module_boundaries.py fails on a crossing missing here and on a line whose crossing is gone.
-agent_tools/builtins.py:
-  - agent_tools.contracts
-  - agent_tools.frontend
-  - agent_tools.regression
-  - agent_tools.static_rules
-  - agent_tools.testing
 agent_tools/testing.py:
   - projects.frontend.service
 api_contracts/ai_drift.py:
@@ -83,8 +77,6 @@ handoff/notes.py:
   - telemetry.analysis
 handoff/work_log.py:
   - regression.store
-inspection/impact_service.py:
-  - telemetry.sentry.store
 projects/frontend/component_context.py:
   - telemetry.request_evidence
 projects/frontend/handlers.py:
@@ -135,13 +127,8 @@ regression/store.py:
   - code_quality.performance
 regression/verification.py:
   - release.gate
-routers/embedding_jobs.py:
-  - rag.router
 routers/frontend.py:
   - telemetry.request_evidence
-runs/store.py:
-  - code_quality.performance
-  - regression.store
 telemetry/request_evidence.py:
   - projects.frontend.handlers
   - telemetry.sentry.store

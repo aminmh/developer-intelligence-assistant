@@ -8,7 +8,6 @@ feature can fail its own row too.
 """
 from __future__ import annotations
 
-import importlib
 import logging
 import os
 import sqlite3
@@ -20,15 +19,11 @@ from runs.model import ACTIVE, FINISHED, INTERRUPTED, INTERRUPTED_MESSAGE, RUNNI
 
 logger = logging.getLogger(__name__)
 
-# analysis_type -> "module:function" called once at startup with that type's interrupted runs
-# (possibly none). The feature fails every row of its own that still reads running: nothing
+# analysis_type -> called once at startup with that type's interrupted runs (possibly none);
+# registered in main.py. The feature fails every row of its own that still reads running: nothing
 # can run before startup recovery, and this also covers rows written before the run store
 # existed (spec clause 11).
-_HANDLERS: dict[str, str | Callable[[list[dict[str, Any]]], Any]] = {
-    "regression_check": "regression.store:on_checks_interrupted",
-    "regression_replay": "regression.store:on_replays_interrupted",
-    "performance": "code_quality.performance:on_runs_interrupted",
-}
+_HANDLERS: dict[str, Callable[[list[dict[str, Any]]], Any]] = {}
 
 
 class RunBusy(RuntimeError):
@@ -44,7 +39,7 @@ class RunNotFound(LookupError):
     """No run with this id."""
 
 
-def register_recovery(analysis_type: str, handler: str | Callable[[list[dict[str, Any]]], Any]) -> None:
+def register_recovery(analysis_type: str, handler: Callable[[list[dict[str, Any]]], Any]) -> None:
     """Register what startup recovery calls with the interrupted runs of ``analysis_type``."""
     _HANDLERS[analysis_type] = handler
 
@@ -208,17 +203,10 @@ class RunStore:
             run.update(status="failed", error_code=INTERRUPTED, error=INTERRUPTED_MESSAGE)
         for analysis_type, handler in list(_HANDLERS.items()):
             try:
-                _resolve(handler)([run for run in failed if run["analysis_type"] == analysis_type])
+                handler([run for run in failed if run["analysis_type"] == analysis_type])
             except Exception:  # noqa: BLE001 — one feature's handler never stops the others (F1)
                 logger.warning("run_recovery_handler_failed type=%s", analysis_type, exc_info=True)
         return [run["id"] for run in failed]
-
-
-def _resolve(handler: str | Callable[[list[dict[str, Any]]], Any]) -> Callable[[list[dict[str, Any]]], Any]:
-    if callable(handler):
-        return handler
-    module, _, name = handler.partition(":")
-    return getattr(importlib.import_module(module), name)
 
 
 def default_store() -> RunStore:

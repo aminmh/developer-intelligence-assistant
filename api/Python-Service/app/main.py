@@ -383,6 +383,8 @@ app.include_router(chat_prompt_router)
 app.include_router(system_router)
 app.include_router(evaluator_router)
 app.include_router(embedding_jobs_router)
+from rag.feedback_http import router as route_feedback_router  # noqa: E402 — after app exists
+app.include_router(route_feedback_router)
 app.include_router(code_quality_router)
 app.include_router(schema_draft_router)
 from routers.code_tools import router as code_tools_router  # noqa: E402 — after app exists
@@ -443,6 +445,28 @@ revision_hooks.on_ready("api-contracts", contract_service.on_revision_ready)
 revision_hooks.on_ready("release-gate", start_checks_quietly)
 revision_hooks.on_deployed("release-gate", record_deployed_quietly)
 revision_hooks.on_deployments_changed("runtime", publish_runtime_update)
+
+# What features add to the core: tools for the model, recovery of runs a restart interrupted, and errors for change
+# impact. Code that uses these without importing main gets the core's part only.
+from agent_tools.builtins import register_tools  # noqa: E402 — after app exists
+from agent_tools.contracts import CONTRACT_TOOLS  # noqa: E402 — after app exists
+from agent_tools.frontend import FRONTEND_TOOLS  # noqa: E402 — after app exists
+from agent_tools.regression import REGRESSION_TOOLS  # noqa: E402 — after app exists
+from agent_tools.static_rules import STATIC_RULE_TOOLS  # noqa: E402 — after app exists
+from agent_tools.testing import TESTING_TOOLS  # noqa: E402 — after app exists
+from code_quality.performance import on_runs_interrupted  # noqa: E402 — after app exists
+from inspection.impact_service import report_symbol_errors  # noqa: E402 — after app exists
+from regression.store import on_checks_interrupted, on_replays_interrupted  # noqa: E402 — after app exists
+from runs.store import register_recovery  # noqa: E402 — after app exists
+from telemetry.sentry.store import recent_symbol_errors  # noqa: E402 — after app exists
+register_tools("frontend", [*CONTRACT_TOOLS, *FRONTEND_TOOLS])
+register_tools("regression", REGRESSION_TOOLS)
+register_tools("test-checks", TESTING_TOOLS)
+register_tools("code-quality", STATIC_RULE_TOOLS)
+register_recovery("regression_check", on_checks_interrupted)
+register_recovery("regression_replay", on_replays_interrupted)
+register_recovery("performance", on_runs_interrupted)
+report_symbol_errors(recent_symbol_errors)
 
 app.add_middleware(
     CORSMiddleware,

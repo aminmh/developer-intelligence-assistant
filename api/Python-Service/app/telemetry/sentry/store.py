@@ -231,3 +231,8 @@ def write_symbol_errors(collection: str, rows: list[dict[str, Any]], *, graph_st
     result = graph_store.structured_query(_SYMBOLS_CYPHER, param_map={"collection": collection, "data": rows})
     first = (result or [{}])[0]
     return int(dict(first).get("count") or 0)
+
+
+def recent_symbol_errors(project_id: str, symbol_ids: list[str]) -> dict[str, Any]:
+    """Recent issues of these symbols, for the change impact report (registered in main.py, clause 31)."""
+    return {"window_days": RECENT_DAYS, "symbols": SentryIssueStore().errors_by_symbol(project_id, symbol_ids)}
