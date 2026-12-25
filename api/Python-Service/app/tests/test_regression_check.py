@@ -872,12 +872,11 @@ def test_working_tree_candidate_default_base_follows_lineage():
 
 
 def test_working_tree_candidate_symbols_come_from_its_own_reference(monkeypatch):
-    import telemetry.runtime as runtime
     import telemetry.snapshot as snapshot
-    from code_quality.rule_code import load_revision
+    from inspection.revisions import load_revision
 
     asked = []
-    monkeypatch.setattr(runtime, "snapshot_definitions", lambda project, ref: asked.append(ref) or [])
+    monkeypatch.setattr("inspection.revisions.snapshot_definitions", lambda project, ref: asked.append(ref) or [])
     monkeypatch.setattr(snapshot, "runtime_reference", lambda project, row: "wt_" + "e" * 64)
     monkeypatch.setattr(snapshot, "source_reference", lambda row: "wt_" + "e" * 64)
 

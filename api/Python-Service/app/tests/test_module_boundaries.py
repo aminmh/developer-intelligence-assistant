@@ -1,0 +1,106 @@
+"""Imports between modules follow ``config/modules.yml`` (.archcore/modules/optional-modules.spec.md clause 19).
+
+A module may import the core and the modules it ``requires``; the core imports no module. Imports that broke
+this rule when the check was added are listed in ``module_crossings.yml``. That list only shrinks: a crossing
+that is not listed fails, and so does a listed crossing that no longer exists.
+"""
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+import re
+from typing import Iterator
+
+import yaml
+
+from tests.test_modules_registry import APP, CORE, app_files, load_modules, owner
+
+CROSSINGS = Path(__file__).with_name("module_crossings.yml")
+# Handlers resolved at run time are named in strings: "code_quality.performance:on_runs_interrupted".
+_ENTRY_POINT = re.compile(r"[a-z_]\w*(?:\.\w+)*:[A-Za-z_]\w*")
+
+
+def imported_names(tree: ast.AST, package: list[str], files: dict[str, Path]) -> Iterator[str]:
+    """App files a source file imports, at the top, inside a function, or by an entry-point string."""
+    for node in ast.walk(tree):
+        names: list[str] = []
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            base = package[:len(package) - node.level + 1] if node.level else []
+            source = ".".join([*base, *([node.module] if node.module else [])])
+            # ``from package import name`` imports a file when the name is one, else the package itself.
+            names = [f"{source}.{alias.name}" for alias in node.names]
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and _ENTRY_POINT.fullmatch(node.value):
+            names = [node.value.partition(":")[0]]
+        for name in names:
+            parts = name.removeprefix("app.").split(".")
+            found = next((".".join(parts[:end]) for end in range(len(parts), 0, -1)
+                          if ".".join(parts[:end]) in files), None)
+            if found:
+                yield found
+
+
+def crossings() -> dict[str, list[str]]:
+    """Importing file -> the files it imports from a module it may not use."""
+    modules, files = load_modules(), app_files()
+    found: dict[str, list[str]] = {}
+    for name, path in files.items():
+        source = owner(name, modules)
+        package = name.split(".") if path.name == "__init__.py" else name.split(".")[:-1]
+        allowed = {source, CORE, *modules[source]["requires"]}
+        targets = sorted({target for target in imported_names(ast.parse(path.read_text(encoding="utf-8")), package, files)
+                          if owner(target, modules) not in allowed})
+        if targets:
+            found[path.relative_to(APP).as_posix()] = targets
+    return found
+
+
+def _pairs(listed: dict[str, list[str]]) -> set[tuple[str, str]]:
+    return {(source, target) for source, targets in listed.items() for target in targets}
+
+
+def test_imports_follow_requires():
+    listed = _pairs(yaml.safe_load(CROSSINGS.read_text(encoding="utf-8")) or {})
+    actual = _pairs(crossings())
+    assert sorted(actual - listed) == [], "new import across a module boundary: move the shared code to the core"
+    assert sorted(listed - actual) == [], "this crossing is gone: remove it from module_crossings.yml"
+
+
+def test_inspection_imports_no_code_quality():
+    """Change impact and the regression check read indexed revisions without the Assessment installed."""
+    found = {source: targets for source, targets in crossings().items() if source.startswith("inspection/")}
+    assert [pair for pair in sorted(_pairs(found)) if pair[1].startswith(("code_quality", "telemetry.runtime",
+                                                                          "telemetry.analysis"))] == []
+
+
+def test_indexing_calls_no_feature_module_when_a_revision_is_ready():
+    """Modules register in index/revision_hooks.py, so the core indexes the same without them."""
+    found = _pairs({source: targets for source, targets in crossings().items()
+                    if source in ("index/indexing_service.py", "telemetry/source.py", "telemetry/http.py")})
+    assert [pair for pair in sorted(found) if pair[1].startswith("release")] == []
+    assert [pair for pair in sorted(found) if pair[1].startswith("api_contracts")] == [
+        ("telemetry/http.py", "api_contracts.service")]  # the contract upload route, which moves in Phase 2
+
+
+def test_indexing_service_and_lsp_import_no_module():
+    assert {source: targets for source, targets in crossings().items()
+            if source.startswith("lsp/") or source == "index/indexing_service.py"} == {}
+
+
+def test_the_check_reads_every_way_a_file_is_imported():
+    files = dict.fromkeys(["shop", "shop.cart", "shop.tax", "shop.api", "bank", "bank.pay"], Path())
+    source = '''
+import bank.pay
+from shop import cart
+from .tax import rate
+from app.bank import Account
+
+def later():
+    from shop.api import route
+
+HANDLERS = {"order": "bank.pay:on_interrupted"}
+NOT_A_FILE = "node:test"
+'''
+    assert sorted(imported_names(ast.parse(source), ["shop"], files)) == [
+        "bank", "bank.pay", "bank.pay", "shop.api", "shop.cart", "shop.tax"]

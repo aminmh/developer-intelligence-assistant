@@ -1,7 +1,6 @@
-"""Project-scoped configuration and capability reporting for optional analyzers."""
+"""Capability reporting and the SonarQube runner for optional analyzers."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import base64
 import json
 import os
@@ -12,22 +11,17 @@ try:
 except ImportError:  # pragma: no cover - Windows API runtimes do not expose resource limits.
     resource = None
 import shutil
-import sqlite3
 import subprocess
 import tempfile
 import time
 from threading import Thread
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urlsplit, urlunsplit
+from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 import zipfile
-from uuid import UUID
 
-from code_quality.service import _store_path
-
-_SONAR_KEY = re.compile(r"^[A-Za-z0-9_.:-]{1,200}$")
-_CERT_SHA256 = re.compile(r"^[A-Fa-f0-9]{64}$")
+from analyzer_worker.settings import SONAR_KEY, ExternalAnalyzerError, effective_worker_target, normalize_sonar_url
 
 
 def deployment_mode() -> str:
@@ -36,132 +30,11 @@ def deployment_mode() -> str:
     return value if value in {"developer", "production"} else "invalid"
 
 
-def effective_worker_target(settings: dict[str, Any]) -> dict[str, Any] | None:
-    """The project's remote analyzer worker, when it is enabled and the project consented to source transfer."""
-    worker = settings.get("worker", {})
-    if worker.get("enabled") and worker.get("source_transfer_consent"):
-        return {"enabled": True, "endpoint": worker.get("endpoint"),
-                "certificate_sha256": worker.get("certificate_sha256"),
-                "source_transfer_consent": True}
-    return None
-
-
-class ExternalAnalyzerError(ValueError):
-    """Safe configuration error for optional external analyzers."""
-
-
 def _limit_analyzer_process() -> None:
     if resource is None:
         return
     resource.setrlimit(resource.RLIMIT_FSIZE, (512 * 1024 * 1024, 512 * 1024 * 1024))
     resource.setrlimit(resource.RLIMIT_CPU, (150, 150))
-
-
-def _normalize_sonar_url(value: Any) -> str:
-    if not isinstance(value, str) or not value.strip() or len(value.strip()) > 2048:
-        raise ExternalAnalyzerError("Enter a valid SonarQube server URL.")
-    parsed = urlsplit(value.strip().rstrip("/"))
-    if (parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username
-            or parsed.password or parsed.query or parsed.fragment):
-        raise ExternalAnalyzerError("Use a SonarQube URL without credentials, query parameters, or fragments.")
-    if parsed.scheme != "https" and parsed.hostname not in {"localhost", "127.0.0.1", "::1", "sonarqube"}:
-        raise ExternalAnalyzerError("Remote SonarQube servers must use HTTPS.")
-    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path.rstrip("/"), "", ""))
-
-
-def normalize_settings(value: Any, existing: dict[str, Any] | None = None) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        raise ExternalAnalyzerError("External analyzer settings must be an object.")
-    previous = existing or {}
-    sonar = value.get("sonarqube", {})
-    worker = value.get("worker", {})
-    if not isinstance(sonar, dict) or not isinstance(worker, dict):
-        raise ExternalAnalyzerError("SonarQube and worker settings must be objects.")
-    sonar_enabled = sonar.get("enabled", previous.get("sonarqube", {}).get("enabled", False))
-    consent = sonar.get("source_upload_consent", previous.get("sonarqube", {}).get("source_upload_consent", False))
-    worker_enabled = worker.get("enabled", previous.get("worker", {}).get("enabled", False))
-    worker_consent = worker.get("source_transfer_consent", previous.get("worker", {}).get("source_transfer_consent", False))
-    if any(type(flag) is not bool for flag in (sonar_enabled, consent, worker_enabled, worker_consent)):
-        raise ExternalAnalyzerError("Analyzer enablement and source upload consent must be true or false.")
-    url_value = sonar.get("server_url", previous.get("sonarqube", {}).get("server_url", ""))
-    project_key = sonar.get("project_key", previous.get("sonarqube", {}).get("project_key", ""))
-    if not isinstance(url_value, str) or not isinstance(project_key, str):
-        raise ExternalAnalyzerError("SonarQube server URL and project key must be text values.")
-    server_url = _normalize_sonar_url(url_value) if url_value else ""
-    worker_endpoint = worker.get("endpoint", previous.get("worker", {}).get("endpoint", ""))
-    certificate_sha256 = worker.get("certificate_sha256", previous.get("worker", {}).get("certificate_sha256", ""))
-    if not isinstance(worker_endpoint, str) or not isinstance(certificate_sha256, str):
-        raise ExternalAnalyzerError("Worker endpoint and certificate fingerprint must be text values.")
-    worker_endpoint = worker_endpoint.strip()
-    certificate_sha256 = certificate_sha256.strip().lower()
-    if worker_endpoint:
-        parsed_worker = urlsplit(worker_endpoint.rstrip("/"))
-        if (parsed_worker.scheme != "https" or not parsed_worker.hostname or parsed_worker.username
-                or parsed_worker.password or parsed_worker.query or parsed_worker.fragment
-                or parsed_worker.path not in {"", "/"}):
-            raise ExternalAnalyzerError("Use an HTTPS worker origin without credentials, a path, query, or fragment.")
-        worker_endpoint = urlunsplit(("https", parsed_worker.netloc, "", "", ""))
-    if certificate_sha256 and not _CERT_SHA256.fullmatch(certificate_sha256):
-        raise ExternalAnalyzerError("Enter the worker TLS certificate's 64-character SHA-256 fingerprint.")
-    if worker_enabled and not (worker_endpoint and certificate_sha256 and worker_consent):
-        raise ExternalAnalyzerError("Configure and verify the worker certificate, then consent to source transfer before enabling the worker.")
-    if project_key and not _SONAR_KEY.fullmatch(project_key):
-        raise ExternalAnalyzerError("Use a SonarQube project key containing letters, numbers, period, underscore, colon, or hyphen.")
-    credential_id = sonar.get("credential_id", previous.get("sonarqube", {}).get("credential_id"))
-    if credential_id:
-        try:
-            credential_id = str(UUID(credential_id))
-        except (ValueError, TypeError, AttributeError) as exc:
-            raise ExternalAnalyzerError("SonarQube credential identity is invalid.") from exc
-    if sonar_enabled and not (server_url and project_key and consent):
-        raise ExternalAnalyzerError("Enable SonarQube only after configuring its URL, project key, and explicit source upload consent.")
-    now = datetime.now(timezone.utc).isoformat()
-    return {
-        "sonarqube": {"enabled": sonar_enabled, "server_url": server_url,
-                      "project_key": project_key, "source_upload_consent": consent,
-                      "credential_id": credential_id},
-        "worker": {"enabled": worker_enabled, "endpoint": worker_endpoint,
-                   "certificate_sha256": certificate_sha256,
-                   "source_transfer_consent": worker_consent},
-        "updated_at": now,
-    }
-
-
-class ExternalAnalyzerSettingsStore:
-    """Persist non-secret integration configuration per authorized project."""
-
-    def __init__(self, path=None):
-        self.path = path or _store_path()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db:
-            db.execute("""CREATE TABLE IF NOT EXISTS code_quality_external_analyzers (
-                project_id TEXT PRIMARY KEY, settings_json TEXT NOT NULL, updated_at TEXT NOT NULL)""")
-
-    def _connect(self):
-        db = sqlite3.connect(self.path, timeout=30)
-        db.row_factory = sqlite3.Row
-        return db
-
-    def get(self, project_id: str) -> dict[str, Any]:
-        with self._connect() as db:
-            row = db.execute("SELECT settings_json FROM code_quality_external_analyzers WHERE project_id=?",
-                             (project_id,)).fetchone()
-        if not row:
-            return normalize_settings({})
-        import json
-        saved = json.loads(row["settings_json"])
-        return normalize_settings(saved)
-
-    def save(self, project_id: str, value: Any) -> dict[str, Any]:
-        import json
-        current = self.get(project_id)
-        settings = normalize_settings(value, current)
-        with self._connect() as db:
-            db.execute("""INSERT INTO code_quality_external_analyzers(project_id,settings_json,updated_at)
-                VALUES(?,?,?) ON CONFLICT(project_id) DO UPDATE SET settings_json=excluded.settings_json,
-                updated_at=excluded.updated_at""",
-                       (project_id, json.dumps(settings, separators=(",", ":")), settings["updated_at"]))
-        return settings
 
 
 def capability_snapshot(settings: dict[str, Any]) -> dict[str, Any]:
@@ -173,7 +46,7 @@ def capability_snapshot(settings: dict[str, Any]) -> dict[str, Any]:
                 "sonarqube": {"enabled": bool(settings.get("sonarqube", {}).get("enabled")),
                               "status": "unavailable", "reason": reason}}
     try:
-        from code_quality.remote_worker import get_worker_capabilities
+        from analyzer_worker.client import get_worker_capabilities
         capabilities = get_worker_capabilities(target)
         worker_status = "ready"
         worker_reason = None
@@ -238,8 +111,8 @@ def _sonar_server_version(server_url: str, token: str) -> str:
 
 def check_sonarqube_access(server_url: str, project_key: str, token: str) -> dict[str, Any]:
     """Verify saved-token access to this project's existing SonarQube results, without source upload."""
-    server = _normalize_sonar_url(server_url)
-    if not isinstance(project_key, str) or not _SONAR_KEY.fullmatch(project_key):
+    server = normalize_sonar_url(server_url)
+    if not isinstance(project_key, str) or not SONAR_KEY.fullmatch(project_key):
         raise ExternalAnalyzerError("Use a valid SonarQube project key before testing access.")
     if not isinstance(token, str) or not token.strip() or len(token) > 8192:
         raise ExternalAnalyzerError("Save a valid SonarQube token before testing access.")
@@ -264,8 +137,8 @@ _SONAR_ISSUE_PAGES = 2
 
 def list_sonarqube_issues(server_url: str, project_key: str, token: str) -> dict[str, Any]:
     """Read the project's open SonarQube issues for the Check-ins view, worst first, without uploading source."""
-    server = _normalize_sonar_url(server_url)
-    if not isinstance(project_key, str) or not _SONAR_KEY.fullmatch(project_key):
+    server = normalize_sonar_url(server_url)
+    if not isinstance(project_key, str) or not SONAR_KEY.fullmatch(project_key):
         raise ExternalAnalyzerError("Use a valid SonarQube project key before reading findings.")
     if not isinstance(token, str) or not token.strip() or len(token) > 8192:
         raise ExternalAnalyzerError("Save a valid SonarQube token before reading findings.")
@@ -306,13 +179,13 @@ def list_sonarqube_issues(server_url: str, project_key: str, token: str) -> dict
 
 
 def _extract_assessment_files(archive_data: bytes, files: list[str], destination: str) -> int:
-    from code_quality.service import MAX_FILE_BYTES, _safe_archive_path
+    from infra.source_archive import MAX_FILE_BYTES, safe_archive_path
     selected = set(files)
     extracted: set[str] = set()
     written = 0
     with zipfile.ZipFile(__import__("io").BytesIO(archive_data)) as archive:
         for member in sorted(archive.infolist(), key=lambda item: item.filename):
-            relative = _safe_archive_path(member.filename)
+            relative = safe_archive_path(member.filename)
             if relative not in selected or relative in extracted or member.is_dir() or member.file_size > MAX_FILE_BYTES:
                 continue
             path = os.path.join(destination, *relative.split("/"))
@@ -411,15 +284,15 @@ def run_sonarqube(settings: dict[str, Any], archive_data: bytes, files: list[str
         result["reason"] = "Save a SonarQube token in the host OS credential store and retry."
         return result
     try:
-        server = _normalize_sonar_url(config.get("server_url"))
+        server = normalize_sonar_url(config.get("server_url"))
         project_key = config.get("project_key")
-        if not isinstance(project_key, str) or not _SONAR_KEY.fullmatch(project_key):
+        if not isinstance(project_key, str) or not SONAR_KEY.fullmatch(project_key):
             raise ExternalAnalyzerError("The configured SonarQube project key is invalid.")
         result["server_version"] = _sonar_server_version(server, token)
         language_response = _sonar_json(server, token, "languages/list", {"ps": 500})
         installed_languages = {str(item.get("key")) for item in language_response.get("languages", [])
                                if isinstance(item, dict) and item.get("key")}
-        from code_quality.service import LANGUAGE_BY_SUFFIX
+        from infra.source_archive import LANGUAGE_BY_SUFFIX
         sonar_language_keys = {
             "python": "py", "javascript": "js", "typescript": "js", "php": "php",
             "java": "java", "kotlin": "kotlin", "go": "go", "ruby": "ruby",

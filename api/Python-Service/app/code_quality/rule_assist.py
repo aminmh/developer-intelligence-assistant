@@ -10,7 +10,7 @@ import logging
 import re
 from typing import Any, Callable
 
-from code_quality.rule_code import Revision, RevisionUnavailable, changed_symbols
+from inspection.revisions import Revision, RevisionUnavailable, changed_symbols
 from code_quality.rule_index import RuleIndex, RuleIndexError
 
 MAX_DIFF_BYTES = 200_000

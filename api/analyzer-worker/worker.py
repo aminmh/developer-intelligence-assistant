@@ -25,7 +25,7 @@ from code_quality.scip_index import run_scip
 from code_quality.taint_analysis import run_taint_analysis, validate_stubs
 from code_quality import history_secrets
 from lsp.jobs import run_lsp
-from code_quality.service import MAX_ARCHIVE_BYTES, MAX_FILE_BYTES, MAX_FILES, MAX_SCAN_BYTES, _safe_archive_path
+from infra.source_archive import MAX_ARCHIVE_BYTES, MAX_FILE_BYTES, MAX_FILES, MAX_SCAN_BYTES, safe_archive_path
 
 logger = logging.getLogger("analyzer_worker")
 MAX_REQUEST_BYTES = 90 * 1024 * 1024
@@ -116,7 +116,7 @@ def _validate_job(payload: dict[str, Any]) -> tuple[str, bytes, list[str], dict[
         if not isinstance(item, str) or len(item) > 1024:
             raise HTTPException(422, "Analyzer source path is invalid.")
         try:
-            safe = _safe_archive_path(item)
+            safe = safe_archive_path(item)
         except (ValueError, TypeError):
             raise HTTPException(422, "Analyzer source path is invalid.") from None
         if not safe or safe != item or safe in seen:
@@ -170,7 +170,7 @@ def _validate_job(payload: dict[str, Any]) -> tuple[str, bytes, list[str], dict[
             archived: set[str] = set()
             total_source_bytes = 0
             for member in archive.infolist():
-                path = _safe_archive_path(member.filename)
+                path = safe_archive_path(member.filename)
                 mode = (member.external_attr >> 16) & 0o170000
                 if (member.is_dir() or path not in selected_files or path in archived
                         or mode == 0o120000 or member.file_size > MAX_FILE_BYTES):

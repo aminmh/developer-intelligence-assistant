@@ -264,7 +264,7 @@ def inferred_items(project_id: str, previous_revision_id: str, revision_id: str,
         from inspection.impact_service import run_impact as impact
     if definitions is None:
         def definitions(project: str, revision: str) -> dict[str, dict]:
-            from code_quality.rule_code import load_revision
+            from inspection.revisions import load_revision
             return load_revision(project, revision).definitions
     report = impact(project_id, revision_id, {"base_revision_id": previous_revision_id,
                                               "depth": IMPACT_DEPTH, "max_nodes": IMPACT_MAX_NODES})

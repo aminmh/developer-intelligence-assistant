@@ -7,7 +7,8 @@ import pytest
 
 from code_quality import rule_search
 from code_quality.rule_assist import RuleAssistError, check_impact, generate_tests, has_rule_tests, runtime_health
-from code_quality.rule_code import Revision, changed_symbols, suggest_links, symbol_hashes
+from code_quality.rule_code import suggest_links
+from inspection.revisions import Revision, changed_symbols, symbol_hashes
 from code_quality.rule_index import RuleIndex
 
 

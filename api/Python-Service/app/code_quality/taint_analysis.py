@@ -83,10 +83,10 @@ def _result(status: str, reason: str | None = None, **extra: Any) -> dict[str, A
 
 def analysable(path: str) -> bool:
     """A PHP source file worth tracing: not vendored, not a test."""
-    from code_quality.service import _is_excluded_source_path
+    from infra.source_archive import is_excluded_source_path
 
     parts = [part.lower() for part in PurePosixPath(path).parts[:-1]]
-    return path.lower().endswith(".php") and not _is_excluded_source_path(path) and not _TEST_DIRS & set(parts)
+    return path.lower().endswith(".php") and not is_excluded_source_path(path) and not _TEST_DIRS & set(parts)
 
 
 def validate_stubs(stubs: Any) -> dict[str, str]:
@@ -189,7 +189,7 @@ def run_taint_analysis(archive_data: bytes, files: list[str], stubs: dict[str, s
 
 
 def _run(archive_data: bytes, selected: list[str], stubs: dict[str, str], timeout: int) -> dict[str, Any]:
-    from code_quality.service import MAX_FILE_BYTES, _safe_archive_path
+    from infra.source_archive import MAX_FILE_BYTES, safe_archive_path
 
     with tempfile.TemporaryDirectory(prefix="psalm-") as temporary:
         base = Path(temporary)
@@ -199,7 +199,7 @@ def _run(archive_data: bytes, selected: list[str], stubs: dict[str, str], timeou
         wanted, line_counts, written = set(selected), {}, []
         with zipfile.ZipFile(io.BytesIO(archive_data)) as archive:
             for member in archive.infolist():
-                relative = _safe_archive_path(member.filename)
+                relative = safe_archive_path(member.filename)
                 if not relative or relative not in wanted or member.is_dir() or member.file_size > MAX_FILE_BYTES:
                     continue
                 data = archive.read(member)

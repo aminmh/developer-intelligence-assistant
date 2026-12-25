@@ -148,7 +148,7 @@ def test_assessment_uses_metric_score_and_persists_no_card_source(monkeypatch, t
     import code_quality.design_metrics as metrics
     import code_quality.semantic_context as semantic
     import code_quality.flow_tracing as flow
-    import code_quality.external_analyzers as external
+    import analyzer_worker.settings as external
     import code_quality.outline as outline
     import code_quality.rules as rules
     import runtime.llm as llm

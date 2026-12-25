@@ -200,10 +200,8 @@ class IndexingService:
                     if current.get("state") != "ready":
                         registry.transition(snapshot, "indexing")
                         registry.finish_job(snapshot.project_id, snapshot.reference, success=True)
-                        from api_contracts.service import contract_service
-                        contract_service.on_revision_ready(snapshot.project_id, snapshot.reference)
-                        from release.auto import start_checks_quietly
-                        start_checks_quietly(snapshot.project_id, snapshot.reference)
+                        from index.revision_hooks import announce_ready
+                        announce_ready(snapshot.project_id, snapshot.reference)
                     from index.embedding_rebuild import activate_generation
                     activate_generation(collection_name, vector_collection_name)
             else:
@@ -351,8 +349,8 @@ class IndexingService:
         (Developer Mode or the deployment-owned worker); otherwise the parser graph stands.
         """
         try:
-            from code_quality.external_analyzers import ExternalAnalyzerSettingsStore, effective_worker_target
-            from code_quality.remote_worker import run_scip_job, scip_inventory
+            from analyzer_worker.index_jobs import run_scip_job, scip_inventory
+            from analyzer_worker.settings import ExternalAnalyzerSettingsStore, effective_worker_target
 
             files, languages = scip_inventory(zip_data)
             if not files:

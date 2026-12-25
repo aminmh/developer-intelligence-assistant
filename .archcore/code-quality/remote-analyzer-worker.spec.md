@@ -12,8 +12,9 @@ This specification defines a remote, isolated Developer Mode analyzer worker run
 
 ## Surface
 
-- Project settings and analyzer dispatch: @api/Python-Service/app/code_quality/external_analyzers.py
-- Worker transport and validation: @api/Python-Service/app/code_quality/remote_worker.py
+- Project settings and the consented worker target: @api/Python-Service/app/analyzer_worker/settings.py, stored in the assessment store's file.
+- Worker transport: @api/Python-Service/app/analyzer_worker/client.py; SCIP and language-server jobs with their validation: @api/Python-Service/app/analyzer_worker/index_jobs.py
+- Assessment jobs and their validation: @api/Python-Service/app/code_quality/remote_worker.py; analyzer capabilities and the SonarQube runner: @api/Python-Service/app/code_quality/external_analyzers.py
 - Worker runtime and image: @api/analyzer-worker/
 - Remote SonarQube services: @api/analyzer-worker/sonarqube-only.compose.yaml
 - Setup and deployment guidance: @web/src/components/code-quality/ExternalAnalyzerSetup.vue and @README.md

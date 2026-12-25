@@ -83,7 +83,7 @@ def _rule_from_args(args: dict[str, Any]) -> str:
 
 def _scan(args: dict[str, Any], context: ToolContext, autofix: bool) -> dict[str, Any]:
     from agent_tools.source import resolve_source
-    from code_quality.service import EXCLUDED_SOURCE_DIRS
+    from infra.source_archive import EXCLUDED_SOURCE_DIRS
 
     document = _rule_from_args(args)
     _validate(document)

@@ -36,7 +36,7 @@ _STRUCTURAL_LANGUAGES = {
 
 
 def _excluded_dir_globs() -> list[str]:
-    from code_quality.service import EXCLUDED_SOURCE_DIRS
+    from infra.source_archive import EXCLUDED_SOURCE_DIRS
 
     return [f"!**/{d}/**" for d in sorted(EXCLUDED_SOURCE_DIRS)] + [f"!**/{g}" for g in SECRET_GLOBS]
 
@@ -440,7 +440,7 @@ def _repo_map(args: dict[str, Any], context: ToolContext) -> dict[str, Any]:
 # --- code_stats -------------------------------------------------------------------------------------------
 
 def _stats(args: dict[str, Any], context: ToolContext) -> dict[str, Any]:
-    from code_quality.service import EXCLUDED_SOURCE_DIRS
+    from infra.source_archive import EXCLUDED_SOURCE_DIRS
 
     root = resolve_source(context)
     argv = [_require("scc"), "--format", "json", "--no-cocomo", "--exclude-dir", ",".join(sorted(EXCLUDED_SOURCE_DIRS)), "."]

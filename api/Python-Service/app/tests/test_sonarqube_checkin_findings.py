@@ -8,8 +8,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from analyzer_worker import client as worker_client
+from analyzer_worker.settings import ExternalAnalyzerError, ExternalAnalyzerSettingsStore
 from code_quality import http, remote_worker
-from code_quality.external_analyzers import ExternalAnalyzerError, ExternalAnalyzerSettingsStore, list_sonarqube_issues
+from code_quality.external_analyzers import list_sonarqube_issues
 
 SECRET = "s" * 32
 SERVER = "https://sonar.example.test"
@@ -67,12 +69,12 @@ def test_worker_issue_result_is_validated(monkeypatch):
     good = {"schema_version": 1, "status": "ready", "project_key": "shop", "server_version": "10.8.0",
             "issues": [_issue("a")], "total": 1, "truncated": False}
     sent = []
-    monkeypatch.setattr(remote_worker, "_request",
+    monkeypatch.setattr(worker_client, "request_worker",
                         lambda target, method, path, body, timeout: sent.append((path, body)) or good)
     result = remote_worker.list_sonarqube_issues({"endpoint": "x"}, SERVER, "shop", "token")
     assert sent[0][0] == "/v1/sonarqube/issues" and result["issues"] == good["issues"]
-    monkeypatch.setattr(remote_worker, "_request", lambda *a, **k: {**good, "project_key": "other"})
-    with pytest.raises(remote_worker.RemoteWorkerError):
+    monkeypatch.setattr(worker_client, "request_worker", lambda *a, **k: {**good, "project_key": "other"})
+    with pytest.raises(worker_client.RemoteWorkerError):
         remote_worker.list_sonarqube_issues({"endpoint": "x"}, SERVER, "shop", "token")
 
 

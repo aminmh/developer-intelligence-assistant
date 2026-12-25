@@ -1126,6 +1126,16 @@
       "source": "git-sign-in/git-sign-in.spec.md",
       "target": "git-sign-in/git-sign-in-grants-project-access-from-repository-membership.adr.md",
       "type": "implements"
+    },
+    {
+      "source": "modules/modularize-dia.plan.md",
+      "target": "modules/optional-modules.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "modules/modularize-dia.plan.md",
+      "target": "modules/one-codebase-optional-modules-over-shared-core.adr.md",
+      "type": "depends_on"
     }
   ]
 }

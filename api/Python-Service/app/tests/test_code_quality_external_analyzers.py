@@ -7,14 +7,8 @@ from uuid import uuid4
 
 import pytest
 
-from code_quality.external_analyzers import (
-    ExternalAnalyzerError,
-    ExternalAnalyzerSettingsStore,
-    _sonar_category,
-    _sonar_json,
-    normalize_settings,
-    run_sonarqube,
-)
+from analyzer_worker.settings import ExternalAnalyzerError, ExternalAnalyzerSettingsStore, normalize_settings
+from code_quality.external_analyzers import _sonar_category, _sonar_json, run_sonarqube
 
 
 @pytest.mark.parametrize(("status", "expected"), [

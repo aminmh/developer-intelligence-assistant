@@ -208,11 +208,12 @@ def test_worker_accepts_taint_stubs_only_for_psalm(monkeypatch):
 
 
 def test_run_worker_requests_psalm_only_from_workers_that_offer_it(monkeypatch):
+    from analyzer_worker import client
     from code_quality import remote_worker
 
     sent = []
-    monkeypatch.setattr(remote_worker, "get_worker_capabilities", lambda _t: {"psalm": {"status": "unavailable"}})
-    monkeypatch.setattr(remote_worker, "_request", lambda *a, **k: sent.append(a) or {})
+    monkeypatch.setattr(client, "get_worker_capabilities", lambda _t: {"psalm": {"status": "unavailable"}})
+    monkeypatch.setattr(client, "request_worker", lambda *a, **k: sent.append(a) or {})
     archive = _archive({"src/A.php": "<?php\n"})
     result = remote_worker.run_worker({"source_transfer_consent": True}, {}, archive, ["src/A.php"],
                                       {"php": 1}, "rev_" + "a" * 32, None, None, {"laravel.phpstub": "<?php\n"})

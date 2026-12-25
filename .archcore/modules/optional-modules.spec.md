@@ -1,0 +1,129 @@
+---
+title: "Optional Modules over a Shared Core"
+status: draft
+tags:
+  - "api"
+  - "frontend"
+  - "installation"
+  - "modules"
+---
+
+## Purpose & Scope
+
+Let one DIA install run a chosen set of feature modules over an always-on core, so a deployment starts only the containers, routes, views and agent tools it needs, and shows each audience its own screens. Decision: @.archcore/modules/one-codebase-optional-modules-over-shared-core.adr.md.
+
+Excluded: splitting the repository or services, Kubernetes packaging, the multi-tenant organization platform, and exposing modules to coding agents over MCP.
+
+## Surface
+
+- @api/Python-Service/app/config/modules.yml (new): the module manifest.
+- @api/Python-Service/app/modules/registry.py (new): loads the manifest, resolves `DIA_MODULES`, mounts routers, serves `GET /modules`.
+- @api/Python-Service/app/main.py: calls the registry instead of registering every router.
+- @api/Python-Service/app/agent_tools/catalog.py: offers only enabled modules' tools.
+- @web/server.ts and @web/src/server/: proxy `GET /api/modules`; answer `module_disabled` for disabled modules, IDE and CI routes included.
+- @web/src/App.vue: builds navigation from `GET /api/modules`.
+- @api/docker-compose.yml plus an overlay: Compose profiles per module.
+- @scripts/modules.py (new), @justfile (`up-modules`), @scripts/installer/config.py (`modules` choice): plan and start a selection.
+- @scripts/installer/cli.py: asks what the install is for and shows the resulting selection in the existing review step.
+
+Module catalog (starting point; Phase 0 of the plan confirms it):
+
+| Module | Audience | Requires | Own containers | Needs | Optional |
+|---|---|---|---|---|---|
+| `core` | both | — | python-api, web, neo4j, qdrant, minio, tusd | embedding provider [assumption] | — |
+| `chat` | developer | — | — | chat model | — |
+| `frontend` (UI map, API contracts, VS Code alerts) | developer | — | — | — | chat model (AI findings) |
+| `schema` (Database schema) | developer | — | — | — | draw.io |
+| `regression` (change impact, regression check) | both | — | — | — | chat model (equivalence review) |
+| `code-quality` (Assessment) | team | — | — | — | chat model; SonarQube worker |
+| `release-gate` | team | `regression` | — | — | — |
+| `runtime` | developer | — | runtime-collector, clickhouse, docker-proxy, runtime-agent | Docker host | chat model (request analysis) |
+| `business-rules` | both | — | — | — | Outline (the installer's existing `outline` choice) |
+| auth (bundled Keycloak) | — | — | keycloak | no external OIDC issuer | — |
+
+Bundles: `developer` = chat, frontend, schema, regression; `team` = code-quality, regression, release-gate; `all` = every module, `runtime` included.
+
+Installer question (fresh interactive installs):
+
+| What will you use this install for? | Selection |
+|---|---|
+| My own development work | `developer`, then "Add Runtime?" (default no) |
+| Release and quality checks | `team` |
+| Both, for a shared team | `all` |
+| Let me choose | modules picked one by one |
+
+## Normative Behavior
+
+1. WHEN the API starts, the registry MUST read the manifest and `DIA_MODULES` and enable each listed module, each module in a listed bundle, and every module they require.
+2. WHEN `DIA_MODULES` is unset or empty, the registry MUST enable every module.
+3. WHEN a module is enabled, the API MUST mount its routers; WHEN a module is disabled, the API MUST NOT mount them.
+4. WHEN a request reaches an endpoint of a disabled module, the web API MUST answer 404 with code `module_disabled` and the module name.
+5. WHEN a CI or IDE token calls a disabled module's endpoint, the web API MUST answer as clause 4, so the release-gate CI step reports `incomplete`.
+6. WHEN `GET /api/modules` is called, the API MUST list every manifest module with its status (`enabled`, `disabled`, `degraded`), reason, audience, views and required settings.
+7. WHEN the web app loads, it MUST show only views of enabled modules whose audience matches the signed-in user's roles.
+8. WHEN a user opens a view of a disabled module by link, the web app MUST show the module's name, why it is off, and who can turn it on.
+9. WHEN a user opens Modules, the web app MUST list every module with its audience, purpose, status and reason.
+10. WHEN the agent builds its tool list, the catalog MUST offer only tools of enabled modules.
+11. WHEN the planner resolves a selection, it MUST start the core's containers and each enabled module's containers, and no others.
+12. WHEN a selected module needs a setting that is missing, the planner MUST stop before starting containers and name the module and the setting.
+13. WHEN a module's optional setting is missing, the module MUST start and report each dependent feature as unavailable with a reason.
+14. WHEN an external OIDC issuer is configured, the planner MUST NOT start the bundled Keycloak.
+15. WHEN the installer enables a module, it MUST run that module's setup and verification probes, and only those of enabled modules.
+16. WHEN a module is turned off, the install MUST keep the module's data; WHEN it is turned on again, the module MUST read that data.
+17. WHEN `release-gate` is enabled, developers MUST see gate outcomes and findings for their own commits, read-only, under My commits and in the IDE.
+18. WHEN a user without the operator role views a gate, the web app MUST NOT offer accepting findings or recording baselines.
+19. WHEN the import check runs, it MUST fail for any import from one module's package into another's that the manifest does not declare as `requires`, and for any import from the core into a module.
+20. WHEN a fresh interactive install starts, the installer MUST ask what the install is for, with the four answers in Surface, and MUST NOT ask for the person's job or role.
+21. WHEN the answer is own development work, the installer MUST ask separately whether to add `runtime`, name the containers it adds, and default to no.
+22. WHEN a selection is made, the review step MUST list its modules (required ones included), containers, expected memory and missing required settings before anything is changed, and MUST say that `just up-modules` changes the selection later and data is kept.
+23. WHEN the user approves the review, the installer MUST save the selection as `modules` in `.install/choices.json` and set `DIA_MODULES` from it; a resumed install MUST use the saved selection without asking again.
+24. WHEN an install runs without a terminal, the installer MUST use `modules` from `.install/choices.json`, or `all` when it is absent, and MUST NOT wait for an answer.
+25. WHEN an existing install has no saved selection, the installer MUST NOT ask and MUST keep every module on.
+
+## Constraints & Invariants
+
+- The manifest is the single list of modules; API, web, installer, planner and agent-tool catalog read it, never their own copies.
+- The core imports no module; a module imports the core, `infra/`, and only the modules it requires.
+- Module selection changes containers, routes, views and tools, never database schemas or stored data.
+- Audience decides what is shown, never what is allowed; access stays with roles and project membership.
+- The installer question decides which modules exist in an install. Who sees which view is decided at sign-in (clause 7), never by the installer's answer.
+- Unset `DIA_MODULES` behaves exactly like the install before this spec.
+- A disabled or degraded module is always reported with a reason, never as an empty success.
+
+## Failure Behavior
+
+- F1. IF `DIA_MODULES` names an unknown module or bundle, THEN the API and the planner MUST refuse to start and name it.
+- F2. IF the manifest's `requires` form a cycle, THEN the API and the planner MUST refuse to start and name the cycle.
+- F3. IF a module's routers fail to import, THEN the API MUST mark the module `degraded` with reason `failed_to_load`, log the error, and start the rest; a core import failure MUST stop startup.
+- F4. IF a module's container is unhealthy, THEN `GET /api/modules` MUST report the module `degraded` with the container's name.
+- F5. IF the web app's built-in list and `GET /api/modules` disagree, THEN the web app MUST follow `GET /api/modules`.
+- F6. IF `modules` in `.install/choices.json` names an unknown module or bundle, THEN the installer MUST stop before changing anything and name it.
+
+## Conformance
+
+- Given `DIA_MODULES=release-gate` and an external OIDC issuer, When the stack starts, Then only python-api, web, neo4j, qdrant, minio and tusd run; `regression` is enabled; a chat request answers `module_disabled`; the CI gate step returns an outcome.
+- Given `DIA_MODULES=developer`, When a developer signs in, Then the sidebar shows no Assessment or Release gate view, and Modules lists both as disabled with a reason.
+- Given a fresh interactive install, When the user answers "My own development work" and accepts the Runtime default, Then the review lists chat, frontend, schema and regression, no Runtime container starts, and `.install/choices.json` holds the selection.
+- Given an existing install with no saved selection, When the installer runs again, Then it asks no module question and every module stays on.
+- Given `DIA_MODULES` unset, When the stack starts, Then containers, routes and views match the install before this spec.
+
+Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/<file> -k <name>` unless noted):
+
+- 1–3, F1–F3: test_modules_registry.py::test_resolve_mount_and_refuse
+- 4–5: `npx tsx --test tests/modules.test.ts` in @web/ ("disabled module answers module_disabled for browser, IDE and CI")
+- 6, 13, F4: test_modules_registry.py::test_status_reasons_and_degraded
+- 7–9, 17–18, F5: `npx tsx --test tests/modulesNav.test.ts` in @web/
+- 10: test_agent_tools_catalog.py::test_tools_follow_modules
+- 11–15: `python3 -m unittest scripts/installer/tests/test_modules_plan.py`
+- 16: test_modules_registry.py::test_toggle_keeps_data
+- 19: test_module_boundaries.py::test_imports_follow_requires
+- 20–25, F6: `python3 -m unittest scripts/installer/tests/test_modules_choice.py`
+
+## Clarifications
+
+- 2026-12-13: the Platform team found DIA hard to maintain and suggested separate tools; this spec keeps one codebase and makes the deployment modular (see the ADR).
+- 2026-12-14: the user split features by audience: Runtime, UI map and Database schema for developers; Assessment, Release gate and Regression for the team.
+- 2026-12-25: the user first proposed asking "Developer or DevOps" at install, then agreed to ask what the install is for: the person installing is often not the one using it, and one install can serve both audiences.
+- 2026-12-25: `runtime` left the `developer` bundle because it adds four containers; the installer offers it as a separate question.
+- 2026-12-25: correction: Outline is optional for `business-rules`, not its own container, so `all` does not start Outline on installs that run without it.
+- Open: whether `regression` and `release-gate` need Qdrant and an embedding provider, or only the graph. The catalog assumes the core keeps both because snapshot publication persists graph and vectors before `ready`; plan task T2 settles it.

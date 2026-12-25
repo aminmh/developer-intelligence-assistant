@@ -92,7 +92,7 @@ def issue_source(project_id: str, issue_id: str) -> dict[str, Any]:
     from checkins.root_cause import gather_sources
     from index.storage import storage
     from telemetry.registry import default_registry
-    from telemetry.runtime import snapshot_definitions, snapshot_symbol_definitions
+    from inspection.revisions import snapshot_definitions, snapshot_symbol_definitions
 
     issue = next((row for row in _deps().issues.issues(_project(project_id), limit=1000) if row["issue_id"] == issue_id[:64]), None)
     if issue is None:

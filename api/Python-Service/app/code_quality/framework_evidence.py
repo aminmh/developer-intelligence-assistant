@@ -159,14 +159,14 @@ def lower_unverified(finding: dict[str, Any], framework: str | None, unverified:
 def archive_context(archive_data: bytes, files: list[str], archive_sha256: str | None = None) -> Iterator[Any]:
     """A ``RevisionContext`` over the inventoried files plus manifests and configuration (never secrets)."""
     from agent.core.revision import RevisionContext, is_secret_path
-    from code_quality.service import MAX_FILE_BYTES, _safe_archive_path
+    from infra.source_archive import MAX_FILE_BYTES, safe_archive_path
 
     selected = set(files)
     names: list[str] = []
     with tempfile.TemporaryDirectory(prefix="framework-evidence-") as root:
         with zipfile.ZipFile(io.BytesIO(archive_data)) as archive:
             for member in archive.infolist():
-                relative = _safe_archive_path(member.filename)
+                relative = safe_archive_path(member.filename)
                 if relative and not member.is_dir():
                     names.append(relative)
                 limit = MAX_LOCKFILE_BYTES if relative.rsplit("/", 1)[-1] in _LOCKFILES else MAX_FILE_BYTES

@@ -125,11 +125,11 @@ def classify(relative: str) -> str | None:
 
 def is_excluded_path(relative: str) -> bool:
     """The source exclusions (dependencies, build output, caches, generated files), except EVIDENCE_DIRS."""
-    from code_quality.service import _is_excluded_source_path
+    from infra.source_archive import is_excluded_source_path
 
     path = PurePosixPath(relative)
     kept = [part for part in path.parts[:-1] if part.lower() not in EVIDENCE_DIRS]
-    return _is_excluded_source_path("/".join([*kept, path.name]))
+    return is_excluded_source_path("/".join([*kept, path.name]))
 
 
 def _excluded(relative: str, patterns: list[str], pattern_prefix: str = "") -> bool:
@@ -143,7 +143,7 @@ def _excluded(relative: str, patterns: list[str], pattern_prefix: str = "") -> b
 
 
 def _entry(relative: str, kind: str, size: int) -> dict[str, Any]:
-    from code_quality.service import MAX_FILE_BYTES
+    from infra.source_archive import MAX_FILE_BYTES
 
     readable = kind != SECRET and size <= MAX_FILE_BYTES
     reason = None if readable else ("secret-bearing file; listed by name only" if kind == SECRET
@@ -199,14 +199,14 @@ def wrapper_of(paths: list[str]) -> str:
 
 def inventory_archive(archive_data: bytes, exclusion_patterns: list[str] | None = None) -> dict[str, Any]:
     """The evidence inventory of a revision archive (names and sizes only; nothing is read)."""
-    from code_quality.service import MAX_ARCHIVE_ENTRIES, _safe_archive_path
+    from infra.source_archive import MAX_ARCHIVE_ENTRIES, safe_archive_path
 
     with zipfile.ZipFile(io.BytesIO(archive_data)) as archive:
         infos = archive.infolist()
         if len(infos) > MAX_ARCHIVE_ENTRIES:
             raise ValueError("The archive exceeds assessment limits.")
         entries = [(relative, info.file_size) for info in infos if not info.is_dir()
-                   for relative in [_safe_archive_path(info.filename.rstrip("/"))] if relative]
+                   for relative in [safe_archive_path(info.filename.rstrip("/"))] if relative]
     return collect(entries, exclusion_patterns, wrapper_of([path for path, _ in entries]))
 
 
@@ -214,7 +214,7 @@ def inventory_directory(root: Path, exclusion_patterns: list[str] | None = None,
     """The evidence inventory of an extracted project root; excluded folders are not walked.
 
     ``pattern_prefix`` is the wrapper folder above ``root`` that exclusion patterns may name."""
-    from code_quality.service import EXCLUDED_SOURCE_DIRS
+    from infra.source_archive import EXCLUDED_SOURCE_DIRS
 
     def entries() -> Iterable[tuple[str, int]]:
         for dirpath, dirnames, filenames in os.walk(root):

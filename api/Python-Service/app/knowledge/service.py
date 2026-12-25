@@ -268,7 +268,7 @@ def lookup(archive: bytes, library: Any, topic: Any = None, target_version: Any 
 def lookup_revision(project_id: str, revision_id: str, library: Any, topic: Any = None,
                     target_version: Any = None, *, cache: KnowledgeCache | None = None) -> dict[str, Any]:
     """``lookup`` on an indexed revision's archive."""
-    from code_quality.rule_code import load_revision
+    from inspection.revisions import load_revision
 
     from knowledge.settings import remote_docs_allowed
 

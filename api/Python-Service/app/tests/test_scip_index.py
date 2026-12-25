@@ -87,7 +87,7 @@ def test_lookup_prefers_scip_rows_and_falls_back_to_parser_rows():
 
 
 def test_worker_scip_output_is_validated_as_untrusted(monkeypatch):
-    from code_quality import remote_worker
+    from analyzer_worker import client, index_jobs
 
     def fake_request(target, method, path, payload, timeout, max_bytes):
         return {"job_id": payload["job_id"], "revision_id": payload["revision_id"],
@@ -101,15 +101,15 @@ def test_worker_scip_output_is_validated_as_untrusted(monkeypatch):
                                    {"scope": "s", "kind": "method_call", "to_fqn": 7, "file": "src/a.ts", "line": 2}],
                     "languages": {"typescript": {"status": "complete"}}}}}
 
-    monkeypatch.setattr(remote_worker, "_request", fake_request)
-    monkeypatch.setattr(remote_worker, "_filtered_source_bundle", lambda data, files: (b"zip", {"src/a.ts": 3}))
-    out = remote_worker.run_scip_job({"source_transfer_consent": True}, b"zip", ["src/a.ts"], {"typescript": 1},
+    monkeypatch.setattr(client, "request_worker", fake_request)
+    monkeypatch.setattr(client, "source_bundle", lambda data, files: (b"zip", {"src/a.ts": 3}))
+    out = index_jobs.run_scip_job({"source_transfer_consent": True}, b"zip", ["src/a.ts"], {"typescript": 1},
                                      "rev_" + "0" * 32, None)
 
     assert [d["fqn"] for d in out["definitions"]] == ["src\\\\a\\\\A::f"] and "extra" not in out["definitions"][0]
     assert len(out["references"]) == 1 and out["references"][0]["origin"] == "scip"
-    with pytest.raises(remote_worker.RemoteWorkerError):
-        remote_worker.run_scip_job({}, b"zip", ["src/a.ts"], {"typescript": 1}, "rev_" + "0" * 32, None)
+    with pytest.raises(client.RemoteWorkerError):
+        index_jobs.run_scip_job({}, b"zip", ["src/a.ts"], {"typescript": 1}, "rev_" + "0" * 32, None)
 
 
 def test_references_to_library_symbols_are_dropped_and_repeats_collapse():

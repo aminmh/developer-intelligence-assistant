@@ -13,8 +13,9 @@ from typing import Any, Callable
 
 from guardrails.injection import quote_data
 from guardrails.secrets import GuardrailError, redact_or_block
+from inspection.revisions import definition_map
 from telemetry.analysis import (
-    AnalysisError, _definition_map, _log_model_failure, _parse_model_json, _require_remote_consent, _source_context,
+    AnalysisError, _log_model_failure, _parse_model_json, _require_remote_consent, _source_context,
 )
 
 MAX_INDEX_GROUPS = 12
@@ -140,7 +141,7 @@ def analyze_indexes(
     commit_sha = revision.get("commit_sha")
     if definitions_loader and archive_loader and isinstance(commit_sha, str) and revision.get("archive_key"):
         try:
-            definitions = _definition_map(definitions_loader(project_id, commit_sha))
+            definitions = definition_map(definitions_loader(project_id, commit_sha))
             symbols = [g["symbol_id"] for g in groups if g.get("symbol_id") in definitions]
             if symbols:
                 source = _source_context(archive_loader(revision["archive_key"]), definitions, symbols)

@@ -57,7 +57,7 @@ def _ready(registry: Any, project_id: str, revision_id: str, role: str) -> dict[
     if row.get("state") != "ready":
         raise RegressionUnavailable(f"The {role} revision {revision_id} is not ready.")
     if not row.get("commit_sha"):
-        # Revision-pair comparison needs commit-identified revisions (rule_code.load_revision).
+        # Revision-pair comparison needs commit-identified revisions (inspection.revisions.load_revision).
         raise RegressionUnavailable(f"The {role} revision {revision_id} has no commit; upload it from Git to compare.")
     return row
 
@@ -211,7 +211,7 @@ def _contract_diff(project_id: str, base_revision_id: str, candidate_revision_id
 
 
 def _load_revision(project_id: str, revision_id: str) -> Any:
-    from code_quality.rule_code import RevisionUnavailable, load_revision
+    from inspection.revisions import RevisionUnavailable, load_revision
 
     try:
         return load_revision(project_id, revision_id)

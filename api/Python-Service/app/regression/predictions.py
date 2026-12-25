@@ -34,7 +34,7 @@ def _seeds_from_paths(project_id: str, revision_id: str, paths: list[str],
 
 
 def _load_revision(project_id: str, revision_id: str) -> Any:
-    from code_quality.rule_code import RevisionUnavailable, load_revision
+    from inspection.revisions import RevisionUnavailable, load_revision
 
     try:
         return load_revision(project_id, revision_id)

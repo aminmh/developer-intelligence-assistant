@@ -278,7 +278,7 @@ def test_assessment_sends_snippets_to_model_but_does_not_persist_source(monkeypa
 
 
 def test_assessment_scores_overall_only_when_all_ten_categories_are_assessed(monkeypatch, tmp_path):
-    import code_quality.external_analyzers as external
+    import analyzer_worker.settings as external
     import code_quality.flow_tracing as flow_tracing
     import code_quality.outline as outline
     import code_quality.rules as rules

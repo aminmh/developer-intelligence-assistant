@@ -18,6 +18,7 @@ Not covered: organization-level tokens (declined), GitHub Apps, accepting findin
 ## Surface
 
 - Python: @api/Python-Service/app/release/auto.py, @api/Python-Service/app/release/store.py (table `release_status_posts`), @api/Python-Service/app/release/http.py.
+- Triggers: @api/Python-Service/app/main.py registers `start_checks_quietly` and `record_deployed_quietly` in @api/Python-Service/app/index/revision_hooks.py, after the API contracts hook; indexing and the deployment report announce there and import no release code.
 - Python routes (internal secret only): `GET /release/status-queue`, `POST /release/status-queue/ack`, and `POST /release/deploy-events` (body `repository`, `environment`, `commit_sha`; GitHub sends `owner/name`, GitLab the project URL, both resolved to the stored repository key). Webhook deploys are recorded by `deployment-event`; monitor deploys by `deployment-monitor`.
 - Web: `RELEASE_STATUS_INTERVAL_MS` (default 60000, 0 disables) paces the publisher. [assumption] Any Git host other than github.com is posted to as GitLab.
 - Web: @web/src/server/releaseStatusPublisher.ts, deployment events in @web/src/server/gitWebhookRoutes.ts (GitLab `Deployment Hook`) and @web/src/server/codeQualityRoutes.ts (GitHub `deployment_status`), deep link in @web/src/components/release/ReleaseGate.vue.

@@ -21,7 +21,7 @@ def _lookup(project_id: str, revision_id: str, args: dict[str, Any]) -> dict[str
 
 
 def framework_docs(args: dict[str, Any], context: ToolContext, *, lookup: Any = _lookup) -> dict[str, Any]:
-    from code_quality.rule_code import RevisionUnavailable
+    from inspection.revisions import RevisionUnavailable
     from knowledge.prompt import UNTRUSTED_NOTE
     from knowledge.service import KnowledgeRequestError
 

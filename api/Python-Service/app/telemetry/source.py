@@ -21,6 +21,7 @@ from telemetry.registry import SnapshotRegistry, default_registry
 from telemetry.snapshot import Snapshot
 from telemetry.symbols import relative_path
 from index.job_status import IndexCancelled
+from index.revision_hooks import announce_ready
 
 MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
 MAX_EXPANDED_BYTES = 256 * 1024 * 1024
@@ -213,18 +214,6 @@ class SourceService:
                  indexer: Callable[[str, Snapshot], dict] = index_source):
         self.registry, self.storage, self.indexer = registry, storage, indexer
 
-    @staticmethod
-    def _contracts_ready(project_id: str, source_ref: str) -> None:
-        """Let repository-path API contracts read their file from the revision that just became ready."""
-        try:
-            from api_contracts.service import contract_service
-            contract_service.on_revision_ready(project_id, source_ref)
-        except Exception:  # noqa: BLE001 — a contract problem never fails indexing
-            logging.getLogger(__name__).warning("contract_revision_hook_unavailable project=%s", project_id)
-        # Release gate: start checks against recorded baselines, so CI finds its answer ready (clause 24).
-        from release.auto import start_checks_quietly
-        start_checks_quietly(project_id, source_ref)
-
     def upload(self, project_id: str, commit_sha: str | None, data: bytes, *,
                commit: dict[str, str] | None = None, index_now: bool = False) -> dict:
         """Stage an uploaded revision. It is indexed once a matching deployment runs, or at once with
@@ -316,7 +305,7 @@ class SourceService:
                         or result.get("graph_nodes") != count or result.get("embed_fails", 0))):
                     raise RuntimeError("Incomplete snapshot indexing")
                 self.registry.finish_job(project_id, commit_sha, success=True)
-                self._contracts_ready(project_id, commit_sha)
+                announce_ready(project_id, commit_sha)
             except (Superseded, IndexCancelled):
                 self.registry.finish_job(project_id, commit_sha, success=False)  # recorded as superseded or cancelled
             except Exception as exc:
@@ -376,7 +365,7 @@ def index_uploaded_snapshot(
                     or int(result.get("embed_fails", 0) or 0)):
                 raise RuntimeError("Incomplete snapshot indexing")
             registry.finish_job(snapshot.project_id, snapshot.reference, success=True)
-            SourceService._contracts_ready(snapshot.project_id, snapshot.reference)
+            announce_ready(snapshot.project_id, snapshot.reference)
             return result
         except Exception as exc:
             registry.finish_job(snapshot.project_id, snapshot.reference, success=False,

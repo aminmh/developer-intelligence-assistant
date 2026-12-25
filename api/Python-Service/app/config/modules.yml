@@ -1,0 +1,166 @@
+# Modules of the Developer Assistant over one always-on core
+# (.archcore/modules/one-codebase-optional-modules-over-shared-core.adr.md).
+#
+# packages: Python packages or single files; the longest matching entry wins, so a file can belong to
+#           another module than its package. Every file belongs to exactly one module
+#           (tests/test_modules_registry.py). main.py wires all modules together and belongs to none.
+# requires: the modules this one may import, besides the core. The core imports no module
+#           (tests/test_module_boundaries.py).
+# audience: developer, team or both. It decides what is shown, never what is allowed.
+#
+# Shared code stays listed with the package it lives in until it is moved, so the crossing it causes stays
+# visible in tests/module_crossings.yml. Nothing reads this file at run time yet.
+modules:
+  core:
+    title: Projects, indexing, code graph and shared services
+    audience: both
+    requires: []
+    packages:
+      - agent
+      - agent_tools
+      - analysis
+      - analyzer_worker
+      - data_admin
+      - framework_updates
+      - guardrails
+      - index
+      - infra
+      - inspection
+      - knowledge
+      - lsp
+      - pipelines
+      - producers
+      - projects
+      - routers
+      - runs
+      - runtime            # model clients; the Runtime module's code is in telemetry
+      - static_rules
+      - telemetry          # revision registry, source snapshots and Git sync
+
+  chat:
+    title: Chat
+    audience: developer
+    requires: []
+    packages:
+      - agent_tools.approvals
+      - agent_tools.conversations
+      - rag
+      - routers.chat_prompt
+      - routers.code_tools
+      - routers.tool_approvals
+
+  frontend:
+    title: UI map and API contracts
+    audience: developer
+    requires: []
+    packages:
+      - agent_tools.contracts
+      - agent_tools.frontend
+      - api_contracts
+      - projects.frontend
+      - routers.api_contracts
+      - routers.frontend
+
+  schema:
+    title: Database schema
+    audience: developer
+    requires: []
+    packages:
+      - analysis.index_baseline
+      - analysis.schema_draft_routes
+      - analysis.schema_drafts
+      - analysis.schema_inspection
+      - analysis.schema_migrations
+      - analysis.schema_model
+      - analysis.schema_runtime
+      - analysis.schema_sources
+      - evaluator
+      - routers.evaluator
+
+  data-checks:
+    title: Data checks and repair
+    audience: developer
+    requires: []
+    packages:
+      - data_checks
+
+  runtime:
+    title: Runtime
+    audience: developer
+    requires: []
+    packages:
+      - telemetry.aggregation
+      - telemetry.analysis
+      - telemetry.browser
+      - telemetry.events
+      - telemetry.host_metrics
+      - telemetry.index_analysis
+      - telemetry.policy
+      - telemetry.profile_tokens
+      - telemetry.profiles
+      - telemetry.request_evidence
+      - telemetry.revision_activity
+      - telemetry.rollups
+      - telemetry.runtime
+      - telemetry.runtime_provisioning
+      - telemetry.runtime_storage
+      - telemetry.span_schema
+      - telemetry.ssh_tunnel
+
+  check-ins:
+    title: Check-ins and improvement plan
+    audience: both
+    requires: []
+    packages:
+      - checkins
+      - telemetry.sentry   # its issues become check-ins; needs no Runtime container
+
+  handoff:
+    title: Project handoff
+    audience: both
+    requires: []
+    packages:
+      - handoff
+
+  regression:
+    title: Regression check
+    audience: both
+    requires: []
+    packages:
+      - agent_tools.regression
+      - regression
+
+  test-checks:
+    title: Test bootstrapper and checks for agent-written tests
+    audience: developer
+    requires: [regression]
+    packages:
+      - agent_tools.testing
+      - bootstrap
+      - testguard
+
+  release-gate:
+    title: Release gate
+    audience: team
+    requires: [regression]
+    packages:
+      - release
+
+  code-quality:
+    title: Assessment
+    audience: team
+    requires: []
+    packages:
+      - agent_tools.static_rules
+      - code_quality
+
+  business-rules:
+    title: Business rules
+    audience: both
+    requires: []
+    packages:
+      - code_quality.business_rules
+      - code_quality.rule_assist
+      - code_quality.rule_code
+      - code_quality.rule_index
+      - code_quality.rule_search

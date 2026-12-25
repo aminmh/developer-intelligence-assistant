@@ -1037,41 +1037,6 @@ class ClickHouseRuntime:
         }
 
 
-def snapshot_definitions(project_id: str, commit_sha: str) -> list[dict]:
-    """Read the immutable Phase 0 Symbol snapshot; never inspect legacy rows."""
-    from inspection.service import InspectionService
-    from telemetry.snapshot import storage_id
-
-    collection = "sym_snapshot_" + storage_id(project_id, commit_sha, "")
-    service = InspectionService()
-    result: list[dict] = []
-    offset = 0
-    while True:
-        page = service.list_definitions(collection, offset=offset, limit=200)
-        items = page.get("items", [])
-        result.extend(items)
-        if len(items) < 200:
-            break
-        offset += len(items)
-    return result
-
-
-def snapshot_symbol_definitions(project_id: str, commit_sha: str, symbol_ids: list[str]) -> list[dict]:
-    """The definitions of just ``symbol_ids`` in the immutable Symbol snapshot, by indexed lookup.
-
-    A request needing one handler should not read every definition of the revision (``snapshot_definitions``).
-    """
-    from inspection.service import InspectionService
-    from telemetry.snapshot import storage_id
-
-    collection = "sym_snapshot_" + storage_id(project_id, commit_sha, "")
-    service = InspectionService()
-    found: list[dict] = []
-    for symbol_id in symbol_ids[:20]:
-        found.extend(row for row in service.resolve_symbol(collection, symbol_id) if row.get("symbol_id") == symbol_id)
-    return found
-
-
 def _project_runtime(project_id: str, snapshot: dict, registry) -> dict:
     commit_sha = snapshot.get("commit_sha")
     revision_id = snapshot.get("revision_id")
@@ -1079,6 +1044,7 @@ def _project_runtime(project_id: str, snapshot: dict, registry) -> dict:
     matching = [row for row in deployments if commit_sha and row["commit_sha"] == commit_sha]
     index_available = snapshot.get("state") == "ready"
     index_reason = None
+    from inspection.revisions import snapshot_definitions
     from telemetry.snapshot import runtime_reference
 
     reference = runtime_reference(project_id, snapshot)

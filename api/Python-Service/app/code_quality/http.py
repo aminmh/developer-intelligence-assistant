@@ -44,19 +44,17 @@ from code_quality.source_view import (
 from code_quality.business_rules import BusinessRuleStore
 from code_quality.frontend_reports import ToolReportStore, parse_report
 from code_quality.outline import OutlineConnectionStore, OutlineError, discover_collections, fetch_business_rule_documents
-from code_quality.external_analyzers import (
+from analyzer_worker.client import RemoteWorkerError, check_worker, get_worker_fingerprint
+from analyzer_worker.settings import (
     ExternalAnalyzerError,
     ExternalAnalyzerSettingsStore,
-    capability_snapshot,
     effective_worker_target,
     normalize_settings,
 )
+from code_quality.external_analyzers import capability_snapshot
 from code_quality.remote_worker import (
-    RemoteWorkerError,
     check_sonarqube_access as check_worker_sonarqube_access,
     list_sonarqube_issues as list_worker_sonarqube_issues,
-    check_worker,
-    get_worker_fingerprint,
 )
 from telemetry.snapshot import source_reference, validate_project_id, validate_revision_id
 from code_quality.revision_deletion import RevisionBusy, RevisionStorageUnavailable, remove_revision
@@ -457,13 +455,13 @@ async def _read_json(request: Request, limit: int) -> dict:
 
 
 def _rule_revision(project_id: str, revision_id) -> "object":
-    from code_quality.rule_code import load_revision
+    from inspection.revisions import load_revision
     validate_revision_id(revision_id)
     return load_revision(project_id, revision_id)
 
 
 def _rule_error(exc: Exception, action: str, project_id: str) -> HTTPException:
-    from code_quality.rule_code import RevisionUnavailable
+    from inspection.revisions import RevisionUnavailable
     from code_quality.rule_index import RuleIndexError
     if isinstance(exc, HTTPException):
         return exc
@@ -583,7 +581,7 @@ async def suggest_rule_links(project_id: str, request: Request) -> dict:
 @router.put("/projects/{project_id}/rule-knowledge/links")
 async def put_rule_link(project_id: str, request: Request) -> dict:
     user_id = _authorize(request)
-    from code_quality.rule_code import symbol_hashes
+    from inspection.revisions import symbol_hashes
     from code_quality.rule_index import RuleIndex
     try:
         validate_project_id(project_id)
