@@ -225,6 +225,7 @@ Controlled checks for maintainers:
 bash -n install.sh scripts/installer/bootstrap.sh scripts/installer/install.sh
 shellcheck install.sh scripts/installer/bootstrap.sh scripts/installer/install.sh
 python3 -m unittest discover -s scripts/installer/tests -v
+python3 -m unittest discover -s scripts/tests -v
 python3 -m unittest discover -s tests/installer -v
 ```
 

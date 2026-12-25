@@ -106,15 +106,38 @@ if ! ui_confirm "Permanently remove $(printf '%s\n' "$removals" | wc -l | tr -d 
   exit 0
 fi
 
+# Removal goes through the running API: only there have the features registered what they store per revision
+# (main.py). Removing in a separate process would leave that data behind.
 failed=0
 while IFS=$'\t' read -r revision_id _state _source _updated; do
   if result="$(cd "$ROOT_DIR/api" && docker compose exec -T python-api python -c '
-import sys
-from code_quality.revision_deletion import RevisionBusy, RevisionStorageUnavailable, remove_revision
+import json, os, sys
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+request = Request(
+    "http://127.0.0.1:9002/code-quality/projects/{}/revisions/{}".format(quote(sys.argv[1], safe=""), sys.argv[2]),
+    headers={"X-Internal-Secret": os.environ.get("RAG_CALLBACK_SECRET", ""), "X-User-Id": "php-otel-prune"},
+    method="DELETE",
+)
 try:
-    print("removed" if remove_revision(sys.argv[1], sys.argv[2]) else "not found")
-except (RevisionBusy, RevisionStorageUnavailable) as exc:
-    print(f"refused: {exc}")
+    urlopen(request, timeout=900).read()
+    print("removed")
+except HTTPError as exc:
+    if exc.code == 404:
+        print("not found")
+        raise SystemExit(0)
+    if exc.code == 401:
+        print("refused: set RAG_CALLBACK_SECRET (at least 32 characters) in api/.env and web/.env, then restart both")
+        raise SystemExit(3)
+    try:
+        detail = json.loads(exc.read())["detail"]
+    except (ValueError, KeyError, TypeError):
+        detail = "the API answered HTTP {}".format(exc.code)
+    print("refused: {}".format(detail))
+    raise SystemExit(3)
+except (URLError, OSError) as exc:
+    print("the API did not answer ({}); run the command again to check".format(getattr(exc, "reason", exc)))
     raise SystemExit(3)
 ' "$project_id" "$revision_id" </dev/null 2>&1)"; then
     ui_success "  $revision_id: $result"
