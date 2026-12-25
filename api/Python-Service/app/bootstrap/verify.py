@@ -16,12 +16,12 @@ A generated test is one whose suite, class or file carries the bundle's name (``
 from __future__ import annotations
 
 import difflib
-from typing import Any
+from typing import Any, Iterable
 
 from regression.characterize import bundle_name
 
 FAILED = {"failed", "error"}
-MAX_CHANGED_FILES = 300
+MAX_CHANGED_FILES = 300      # files whose changed lines are counted; the rest are listed without line counts
 MAX_FILE_BYTES = 1_000_000
 
 
@@ -126,11 +126,19 @@ def _match(path: str, files: set[str]) -> str | None:
     return None
 
 
-def change_coverage(changed: dict[str, set[int]], reports: list[dict[str, Any]]) -> dict[str, Any] | None:
+def reported_files(reports: list[dict[str, Any]], files: set[str]) -> set[str]:
+    """The revision files the coverage and mutation reports name."""
+    return {match for report in reports if report["kind"] != "junit"
+            for path in report["summary"].get("files") or {} if (match := _match(path, files))}
+
+
+def change_coverage(changed: dict[str, set[int]], reports: list[dict[str, Any]],
+                    uncounted: Iterable[str] = ()) -> dict[str, Any] | None:
     """How many changed lines the candidate's latest coverage report marks as run.
 
     Only executable lines count (the ones the report lists); comments and blank lines are neither covered nor
     missed. Coverage paths are usually absolute, so they are matched to revision files by their trailing folders.
+    ``uncounted`` are changed files past ``MAX_CHANGED_FILES``: listed, but without line counts.
     """
     latest = next((r for r in reversed(reports) if r["kind"] in ("cobertura", "clover", "lcov") and r["role"] == "candidate"),
                   None)
@@ -154,11 +162,16 @@ def change_coverage(changed: dict[str, set[int]], reports: list[dict[str, Any]])
         covered = lines & entry["covered"]
         rows.append({"file": file, "changed": len(lines), "executable": len(executable), "covered": len(covered),
                      "missed_lines": sorted(executable - covered)[:50]})
+    uncounted = set(uncounted)
+    named = reported_files([latest], uncounted)
+    rows += [{"file": file, "changed": None, "executable": None, "covered": None, "missed_lines": [],
+              "note": "changed lines not counted" if file in named else "not in the coverage report"}
+             for file in sorted(uncounted)]
     executable = sum(row["executable"] or 0 for row in rows)
     covered = sum(row["covered"] or 0 for row in rows)
     return {"report_id": latest["report_id"], "files": rows, "executable": executable, "covered": covered,
             "rate": round(covered / executable, 4) if executable else None,
-            "not_in_report": sum(1 for row in rows if row["executable"] is None)}
+            "not_in_report": sum(1 for row in rows if row.get("note") == "not in the coverage report")}
 
 
 def tests_to_run(report: dict[str, Any], tests: list[Any], changed_files: set[str],

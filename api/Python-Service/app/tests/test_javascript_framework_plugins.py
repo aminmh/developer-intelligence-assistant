@@ -15,8 +15,10 @@ import pytest
 from agent import default_registry
 from agent.core.capability import Capability
 from agent.core.js_facts import build_facts
+from agent.core.records import PageRecord
 from agent.core.revision import RevisionContext
 from regression.characterize import build_bundle
+from regression.pages import page_origin, page_tests
 
 EXPRESS = {
     "package.json": '{"name":"shop","scripts":{"start":"node src/server.js"},"dependencies":{"express":"^4.19.2","zod":"^3.0.0"},"devDependencies":{"jest":"^29.0.0","supertest":"^7.0.0"}}',
@@ -263,13 +265,29 @@ def test_pages_get_a_playwright_file_and_parameter_pages_are_listed_as_not_cover
     pages = collect(root, Capability.PAGE_ROUTES).records
     check = {"check_id": "rc_0123456789abcdef", "base_revision_id": "a", "candidate_revision_id": "b",
              "report": {"routes": [], "symbols": []}}
-    bundle = build_bundle(check, [], None, None, {}, [], installed={"vite": "5.0.0"}, pages=list(pages))
+    bundle = build_bundle(check, [], None, None, {}, [], pages=list(pages))
     page_file = next(f for f in bundle["files"] if f["kind"] == "page_tests")
     assert page_file["path"] == "tests/characterization/RegressionCheck89Abcdef.pages.spec.ts" and page_file["tests"] == 2
     assert "'http://localhost:5173'" in page_file["content"] and "ariaSnapshot()" in page_file["content"]
     assert "toMatchSnapshot('orders.aria.txt')" in page_file["content"]
     assert [s["probe"] for s in bundle["skipped"] if s["probe"].startswith("page")] == ["page /orders/{id}"]
     assert "Playwright" in next(f for f in bundle["files"] if f["kind"] == "readme")["content"]
+
+
+@pytest.mark.parametrize("folder", ["", "web/"])
+@pytest.mark.parametrize("package,port", [("vite", 5173), ("@vue/cli-service", 8080), ("nuxt", 3000), (None, 3000)])
+def test_page_tests_open_the_dev_server_the_front_end_plugin_names(tmp_path, folder, package, port):
+    manifest = {"dependencies": {"vue": "3.4.0", "vue-router": "4.3.0"}, "devDependencies": {package: "1.0.0"} if package else {}}
+    router = "import { createRouter } from 'vue-router';\nexport default createRouter({ routes: [{ path: '/cart', component: Cart }] });\n"
+    pages = collect(write(tmp_path, {f"{folder}package.json": json.dumps(manifest), f"{folder}src/router.ts": router}),
+                    Capability.PAGE_ROUTES).records
+    assert pages and page_origin(pages) == f"http://localhost:{port}"
+
+
+def test_only_the_first_fifty_pages_get_a_test_and_the_rest_are_listed():
+    pages = [PageRecord("react", f"/p{i:02}", None, "src/main.tsx", 1) for i in range(52)]
+    file, skipped = page_tests(pages, "RegressionCheckX", page_origin(pages))
+    assert file["tests"] == 50 and [s["probe"] for s in skipped] == ["page /p50", "page /p51"]
 
 
 def test_javascript_frameworks_name_their_guides_without_a_revision():

@@ -1,6 +1,6 @@
 ---
 title: "Legacy Test Bootstrapper: Where to Test First, Tests for Every Stack, and Checking Them"
-status: draft
+status: accepted
 tags:
   - "api"
   - "regression"
@@ -23,7 +23,7 @@ Not covered: running tests or mutation tools (the developer does), pulling repor
 - Agent tools `test_targets` (which replaced `test_priorities`) and `test_verification` (read-only, chat and code_refactor) in @api/Python-Service/app/agent_tools/testing.py, beside the other test tools of @.archcore/agent-test-checks/agent-written-test-checks.spec.md.
 - Language plugins: `python` (@api/Python-Service/app/agent/plugins/languages/python/) and `typescript` (@api/Python-Service/app/agent/plugins/languages/typescript/, covering JavaScript too) with `TEST_CONVENTIONS` and `INSTALLED_PACKAGES`; helpers the JavaScript framework plugins share under @api/Python-Service/app/agent/plugins/languages/javascript/; facts from @api/Python-Service/app/agent/core/python_facts.py and js_facts.py.
 - Framework plugins with `ROUTE_ANALYSIS`, `RUN_HINTS`, `PROBE_HINTS`, `CHARACTERIZATION_TESTS`: django, flask, fastapi, express, nestjs, nextjs; Symfony gains `RUN_HINTS` and `PROBE_HINTS`. `RouteRecord.symbol` carries the code graph's name for a handler when it differs from the display `handler` (the JavaScript plugins); `backend_routes` links routes with it.
-- New capability `PAGE_ROUTES` with `PageRecord` (framework, path, component, file, line, params), provided by the angular, react and vue plugins through the UI map.
+- New capability `PAGE_ROUTES` with `PageRecord` (framework, path, component, file, line, params, origin: the dev server's default address), provided by the angular, react and vue plugins through the UI map.
 - Page tests: @api/Python-Service/app/regression/pages.py, a `page_tests` file in the regression test bundle.
 - Store: table `regression_reports` in the regression store (summaries only).
 
@@ -37,7 +37,7 @@ Not covered: running tests or mutation tools (the developer does), pulling repor
 6. WHEN a test of the project reaches a route by path or imports its handler file, the bootstrapper MUST list that test in `tested_by` and cut the route's priority to a third of its risk; every row MUST carry its reasons in words.
 7. WHEN a Python or JavaScript project is checked, its framework plugin MUST provide routes, a run checklist, probe hints and a characterization template, read without importing or running project code.
 8. WHEN a characterization template is provided, its verified range MUST name only versions a real run passed on: generated tests passed on a recorded base app and failed after one response changed.
-9. WHEN a test bundle is built and the base revision has `PAGE_ROUTES`, the bundle MUST include a Playwright file that opens each page without parameters and compares its accessibility tree and page errors with snapshots recorded on the base version.
+9. WHEN a test bundle is built and the base revision has `PAGE_ROUTES`, the bundle MUST include a Playwright file that opens each page without parameters, up to 50 pages, and compares its accessibility tree and page errors with snapshots recorded on the base version; pages past the limit MUST be listed under "Not covered".
 10. WHEN a page has route parameters, the bundle MUST list it under "Not covered" with the parameters a test needs.
 11. WHEN tests from the Python, JavaScript or Symfony templates send requests, they MUST send the Accept header replay sent, not follow redirects, and treat server errors as responses, so the base version answers as it did during the baseline.
 12. WHEN a report is uploaded, the bootstrapper MUST detect or check its format (JUnit, Cobertura, Clover, lcov, mutation JSON), require a role (`base` or `candidate`), and store a parsed summary, never the raw file.
@@ -47,7 +47,7 @@ Not covered: running tests or mutation tools (the developer does), pulling repor
 16. WHEN a generated test passed on every base run, its verdict MUST be `stable` after two or more runs and `passed_once` after one.
 17. WHEN a passing test failed on the candidate's latest run, the bootstrapper MUST mark it `behavior_changed`.
 18. WHEN a mutation report is uploaded, the bootstrapper MUST report its score and the files with most surviving mutants.
-19. WHEN verification is requested for a finished check, the bootstrapper MUST compute the candidate's changed lines per file against the base revision.
+19. WHEN verification is requested for a finished check, the bootstrapper MUST compute the candidate's changed lines against the base revision for up to 300 files, files named in the uploaded coverage and mutation reports first; past the limit it MUST say so in `notes` and list the other changed files without line counts.
 20. WHEN a candidate coverage report exists, the bootstrapper MUST report how many changed executable lines it marks as run, per file and in total, listing changed files the report does not mention.
 21. WHEN verification is requested, the bootstrapper MUST list existing tests to run for the change: the impact walk's tests, tests whose paths reach a changed route, and tests that import a changed file, each with why.
 22. WHEN no report is uploaded, verification MUST say which report to upload first.
@@ -76,13 +76,14 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 - 1-6, F2: test_bootstrapper.py: ranking, handler_files, missing_factors, git_history, priorities
 - 7: test_python_framework_plugins.py, test_javascript_framework_plugins.py, test_bootstrapper.py::test_symfony_gets_a_run_checklist
 - 8: test_python_framework_plugins.py::test_templates_carry_the_versions; live runs: scripts/python_templates_live_check.py, scripts/javascript_templates_live_check.py
-- 9-10: test_javascript_framework_plugins.py::test_pages_get_a_playwright_file
+- 9-10: test_javascript_framework_plugins.py: pages_get_a_playwright_file, first_fifty_pages, dev_server
 - 11: test_javascript_framework_plugins.py::test_node_test_files_name_their_block
 - 12-18, F3: test_bootstrapper.py: report_formats, refused, verdicts
-- 19-22, F4: test_bootstrapper.py: change_coverage, tests_to_run, uploads_are_validated
+- 19-22, F4: test_bootstrapper.py: change_coverage, past_the_limit, tests_to_run, uploads_are_validated
 - Web proxy: web/tests/regressionRoutes.test.ts (test priorities, reports)
 
 ## Clarifications
 
 - 2026-12-19: the user asked for the whole feature for PHP, JavaScript and Python. Choices: JavaScript covers Express, NestJS, Next.js API routes and front ends; Sentry feeds ranking only; change frequency comes from Git history.
 - 2026-12-24: where to test first and verify the tests moved from the Regression check tab to the Tests tab, at the user's request.
+- 2026-12-25: accepted at the review of the Tests tab. That review found two gaps, fixed with it: changes over 300 files were cut without a note, and the dev server ports sat in the core instead of the front-end plugin.

@@ -274,6 +274,7 @@ class PageRecord:
     file: str                          # where the route is declared (or the page file itself)
     line: int
     params: tuple[str, ...] = ()       # parameter names a test needs a real value for
+    origin: str = ""                   # where the app's dev server listens by default, "" when the plugin cannot tell
 
 
 @dataclass(frozen=True)

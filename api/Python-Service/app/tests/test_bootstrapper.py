@@ -238,6 +238,24 @@ def test_change_coverage_counts_only_changed_executable_lines():
     assert change_coverage({"app/a.py": {1}}, [_report("lcov", "base", "SF:/a\nDA:1,1\nend_of_record\n")]) is None
 
 
+def test_changed_files_past_the_limit_are_listed_and_reported_ones_come_first(tmp_path):
+    """Clauses 19-20: a large change is cut openly, and never at a file a report names."""
+    store = RegressionStore(tmp_path / "regression.sqlite")
+    check = store.create("p1", "rev_a", "rev_b", check_id="rc_0123456789abcdef")
+    store.save("p1", check["check_id"], state="done", report=check["report"])
+    upload_report(store, "p1", check["check_id"],
+                  {"role": "candidate", "content": "SF:/ci/work/src/f349.py\nDA:1,0\nend_of_record\n"})
+    loader = _loader({"rev_a": _zip({"pyproject.toml": "", **{f"src/f{i:03}.py": "x = 1\n" for i in range(350)}}),
+                      "rev_b": _zip({"pyproject.toml": "", **{f"src/f{i:03}.py": "x = 2\n" for i in range(350)}})})
+    result = verification(store, "p1", check["check_id"], loader=loader)
+    coverage = result["change_coverage"]
+    rows = {row["file"]: row for row in coverage["files"]}
+    assert result["changed_files"] == len(rows) == 350 and coverage["not_in_report"] == 349
+    assert rows["src/f349.py"]["missed_lines"] == [1]
+    assert rows["src/f348.py"]["changed"] is None and rows["src/f000.py"]["changed"] == 1
+    assert any("counted for 300 of them" in note and "other 50" in note for note in result["notes"])
+
+
 def test_tests_to_run_combine_the_impact_walk_route_reach_and_imports():
     report = {"tests": [{"path": "tests/test_orders.py"}],
               "routes": [{"method": "GET", "path": "/api/orders/{id}", "handler_path": "app/orders.py"}]}
