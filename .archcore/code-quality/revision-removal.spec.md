@@ -43,8 +43,8 @@ Shared project settings and other revisions remain available. Runtime tables mus
 
 1. IF a running deployment uses the revision, THEN the service MUST reject removal.
 2. IF cleanup is incomplete, THEN the API MUST report failure and permit retry.
-3. IF the assessment reports or the recorded release baselines cannot be read, THEN retention MUST select no new revision of that project in this pass, log it, and still finish interrupted removals.
+3. IF the assessment reports, the handoff holds or the recorded release baselines cannot be read, THEN retention MUST select no new revision of that project in this pass, log it, and still finish interrupted removals.
 
 ## Conformance
 
-Verification covers authorization, confirmation, scoped deletion, active job exclusion, partial failure, and retry. Clauses 9 and 9a and failure 3 for release baselines: @api/Python-Service/app/tests/test_retention.py. Clause 5 for registered removals, and what each feature registers: @api/Python-Service/app/tests/test_revision_removal_hooks.py. Clause 6a, and that app imports in shell scripts exist: @scripts/tests/test_scripts.py.
+Verification covers authorization, confirmation, scoped deletion, active job exclusion, partial failure, and retry. Clauses 9 and 9a, and failure 3 for release baselines and handoff holds: @api/Python-Service/app/tests/test_retention.py. Clause 5 for registered removals, and what each feature registers: @api/Python-Service/app/tests/test_revision_removal_hooks.py. Clause 6a, and that app imports in shell scripts exist: @scripts/tests/test_scripts.py.

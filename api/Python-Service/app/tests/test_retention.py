@@ -185,21 +185,24 @@ def test_a_revision_held_for_a_project_handoff_is_kept():
     assert usage[rev(2)["revision_id"]] == {"status": "kept", "reasons": ["Held for a project handoff."]}
 
 
-def test_cleanup_reads_holds_and_a_missing_or_unreadable_store_holds_nothing(tmp_path, monkeypatch):
+def _hold(store, revision, expires_at="2999-01-01"):
+    with store.connect() as db:
+        db.execute("""INSERT INTO handoff_holds(hold_id, project_id, revision_id, reason, ref_id, created_at, expires_at)
+                      VALUES(?, 'shop', ?, 'assignment_end', 'a1', '2026-01-01', ?)""",
+                   (revision["revision_id"], revision["revision_id"], expires_at))
+
+
+def test_active_holds_are_read_and_a_store_that_was_never_created_holds_nothing(tmp_path):
     from handoff.holds import held_revisions
     from handoff.store import HandoffStore
 
     path = tmp_path / "handoffs.sqlite"
     assert held_revisions("shop", path) == set()
+    assert not path.exists()
     store = HandoffStore(path)
-    with store.connect() as db:
-        db.execute("""INSERT INTO handoff_holds(hold_id, project_id, revision_id, reason, ref_id, created_at, expires_at)
-                      VALUES('h1', 'shop', ?, 'assignment_end', 'a1', '2026-01-01', '2999-01-01'),
-                            ('h2', 'shop', ?, 'assignment_end', 'a2', '2026-01-01', '2000-01-01')""",
-                   (rev(2)["revision_id"], rev(3)["revision_id"]))
+    _hold(store, rev(2))
+    _hold(store, rev(3), expires_at="2000-01-01")
     assert held_revisions("shop", path) == {rev(2)["revision_id"]}
-    path.write_bytes(b"not a database" * 100)
-    assert held_revisions("shop", path) == set()
 
 
 class LiveRegistry(Registry):
@@ -263,3 +266,32 @@ def test_cleanup_chooses_nothing_for_a_project_whose_kept_revisions_cannot_be_re
     assert ids(plan["other"]) == [1, 2]
     assert ids(plan["shop"]) == [1]  # an interrupted removal is still finished
     assert "retention_kept_revisions_unavailable project=shop" in caplog.text
+
+
+@pytest.mark.parametrize("damage", ["not a database", "no holds table"])
+def test_cleanup_waits_while_handoff_holds_cannot_be_read(tmp_path, monkeypatch, caplog, damage):
+    import main  # noqa: F401 — registers the handoff's holds, as the running app does
+    from handoff.store import HandoffStore
+
+    store = HandoffStore(tmp_path / "handoffs.sqlite")
+    monkeypatch.setattr("handoff.store.store_path", lambda: store.path)
+    monkeypatch.setattr(retention, "_keepers", {"handoff": retention._keepers["handoff"]})
+    monkeypatch.setattr(retention, "get_policy", lambda project_id, store=None: POLICY)
+    registry = LiveRegistry([rev(5), rev(4), rev(3), rev(2), rev(1, state="deleting")])
+
+    def removed():
+        return ids(retention.plan_cleanup(registry=registry, store=Store()).get("shop", []))
+
+    _hold(store, rev(2))
+    assert removed() == [1, 3]
+    intact = store.path.read_bytes()
+    if damage == "not a database":
+        store.path.write_bytes(b"not a database" * 100)
+    else:
+        with store.connect() as db:
+            db.execute("DROP TABLE handoff_holds")
+    assert removed() == [1]  # only the interrupted removal is finished
+    assert "retention_kept_revisions_unavailable project=shop" in caplog.text
+
+    store.path.write_bytes(intact)
+    assert removed() == [1, 3]  # readable again: cleanup continues, and the held revision stays

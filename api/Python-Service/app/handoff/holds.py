@@ -130,22 +130,18 @@ def hold_for(store: HandoffStore, project_id: str, beneficiary_sub: str, origina
 
 
 def held_revisions(project_id: str, path: Path | str | None = None) -> set[str]:
-    """Clause 34, for retention: active held revisions. A missing or unreadable store holds nothing, logged."""
+    """Clause 34, for retention: active held revisions. A store that was never created holds nothing; one that cannot
+    be read raises, so cleanup waits instead of removing a held revision."""
     from handoff.store import store_path
 
     file = Path(path) if path else store_path()
     if not file.exists():
         return set()
+    db = sqlite3.connect(f"file:{file}?mode=ro", uri=True, timeout=5)
     try:
-        db = sqlite3.connect(f"file:{file}?mode=ro", uri=True, timeout=5)
-        try:
-            at = now_iso()
-            rows = db.execute("""SELECT DISTINCT revision_id FROM handoff_holds
-                                 WHERE project_id=? AND released_at IS NULL AND expires_at>?""",
-                              (project_id, at)).fetchall()
-        finally:
-            db.close()
-    except sqlite3.Error as exc:
-        logger.warning("handoff_holds_unreadable project=%s error_type=%s", project_id, type(exc).__name__)
-        return set()
+        rows = db.execute("""SELECT DISTINCT revision_id FROM handoff_holds
+                             WHERE project_id=? AND released_at IS NULL AND expires_at>?""",
+                          (project_id, now_iso())).fetchall()
+    finally:
+        db.close()
     return {row[0] for row in rows}
