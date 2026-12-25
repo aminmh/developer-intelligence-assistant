@@ -13,7 +13,7 @@ from agent.core.records import RouteRecord
 from agent.core.revision import RevisionContext
 from agent.plugins.languages.javascript.web import express_path, join
 from projects.js_ts_index import module_name
-from projects.frontend.parsing import call_arguments, call_name, field, object_pairs, text, unwrap
+from projects.ui_source.parsing import call_arguments, call_name, field, object_pairs, text, unwrap
 
 FRAMEWORK = "nestjs"
 _METHODS = {"Get": "GET", "Post": "POST", "Put": "PUT", "Patch": "PATCH", "Delete": "DELETE", "Options": "OPTIONS",

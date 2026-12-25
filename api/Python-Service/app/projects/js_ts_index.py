@@ -226,7 +226,7 @@ def _pascal(stem: str) -> str:
 
 def _vue_chunks(source: bytes, relative: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
     """Declarations of a Vue component's script blocks (with file line numbers) plus its template."""
-    from projects.frontend.parsing import split_vue
+    from projects.ui_source.parsing import split_vue
 
     scripts, template = split_vue(source)
     definitions: list[dict[str, Any]] = []

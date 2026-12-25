@@ -88,6 +88,14 @@ def test_indexing_service_and_lsp_import_no_module():
             if source.startswith("lsp/") or source == "index/indexing_service.py"} == {}
 
 
+def test_language_plugins_import_no_frontend_or_test_module():
+    """Indexing parses JavaScript and grades assertions without the UI map or the test checks installed."""
+    modules = load_modules()
+    found = _pairs({source: targets for source, targets in crossings().items()
+                    if source.startswith("agent/") or source == "projects/js_ts_index.py"})
+    assert [pair for pair in sorted(found) if owner(pair[1], modules) in ("frontend", "test-checks")] == []
+
+
 def test_the_check_reads_every_way_a_file_is_imported():
     files = dict.fromkeys(["shop", "shop.cart", "shop.tax", "shop.api", "bank", "bank.pay"], Path())
     source = '''

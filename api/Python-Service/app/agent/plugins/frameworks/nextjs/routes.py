@@ -13,7 +13,7 @@ import re
 from agent.core.js_facts import JsFacts
 from agent.core.records import RouteRecord
 from agent.core.revision import RevisionContext
-from projects.frontend.parsing import field, text, unwrap
+from projects.ui_source.parsing import field, text, unwrap
 from projects.js_ts_index import module_name
 
 FRAMEWORK = "nextjs"

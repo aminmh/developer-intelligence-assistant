@@ -8,7 +8,7 @@ tags:
 
 ## Context
 
-The UI map (@api/Python-Service/app/projects/frontend/ui_map.py) reads JS/TS with Tree-sitter in-process and recognizes HTTP clients by a name regex (`_HTTP_CLIENT`) and stores by function name (`_STORE_CALLS`), so it missed all 19 Vue generated-client calls, all 19 React routes whose paths are constants in other files, and 6 of 19 held-out axios calls. A spike on branch `spike/oxc-facts` (commits d700d6f–856ab90) compared it with an Oxc producer in the analyzer worker on four pinned RealWorld front ends: Oxc reached 100% recall on HTTP calls plus components against 86% for Tree-sitter, but every Tree-sitter miss traced to recognizer logic, not to the parser. Oxc resolved local imports at the same rate (100/78/100/100% against 99/76/100/99%), ran no faster (0.037–0.055 s against 0.029–0.045 s per sample), and returned an empty AST on any syntax error.
+The UI map (@api/Python-Service/app/projects/ui_source/ui_map.py) reads JS/TS with Tree-sitter in-process and recognizes HTTP clients by a name regex (`_HTTP_CLIENT`) and stores by function name (`_STORE_CALLS`), so it missed all 19 Vue generated-client calls, all 19 React routes whose paths are constants in other files, and 6 of 19 held-out axios calls. A spike on branch `spike/oxc-facts` (commits d700d6f–856ab90) compared it with an Oxc producer in the analyzer worker on four pinned RealWorld front ends: Oxc reached 100% recall on HTTP calls plus components against 86% for Tree-sitter, but every Tree-sitter miss traced to recognizer logic, not to the parser. Oxc resolved local imports at the same rate (100/78/100/100% against 99/76/100/99%), ran no faster (0.037–0.055 s against 0.029–0.045 s per sample), and returned an empty AST on any syntax error.
 
 ## Decision
 

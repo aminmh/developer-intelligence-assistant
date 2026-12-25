@@ -8,7 +8,7 @@ surface: behavior
 
 ## Purpose & Scope
 
-Normative for the browser extension's component inspector: a developer presses an element of their running app and sees the UI map details of the component that wrote it. Code: @extension/live-screens/inspect/. It reads the UI map (@api/Python-Service/app/projects/frontend/ui_map.py), which stays. It replaces the Components tab of the UI map page (@web/src/components/UiMapView.vue), removed on 2026-12-23: a component is now reached there from a route, a request or another component.
+Normative for the browser extension's component inspector: a developer presses an element of their running app and sees the UI map details of the component that wrote it. Code: @extension/live-screens/inspect/. It reads the UI map (@api/Python-Service/app/projects/ui_source/ui_map.py), which stays. It replaces the Components tab of the UI map page (@web/src/components/UiMapView.vue), removed on 2026-12-23: a component is now reached there from a route, a request or another component.
 
 Not covered: production and staging builds, Vue 2, elements inside frames, and the UI map page itself.
 

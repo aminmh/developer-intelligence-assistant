@@ -1,39 +1,13 @@
 # Imports that cross a module boundary config/modules.yml does not allow: importing file -> imported files.
 # Recorded when the check was added (.archcore/modules/modularize-dia.plan.md, T9). Only remove lines:
 # test_module_boundaries.py fails on a crossing missing here and on a line whose crossing is gone.
-agent/core/js_facts.py:
-  - projects.frontend.parsing
-  - projects.frontend.ui_map
 agent/migration/adapters.py:
   - analysis.schema_migrations
-agent/plugins/frameworks/express/plugin.py:
-  - projects.frontend.parsing
-agent/plugins/frameworks/express/routes.py:
-  - projects.frontend.parsing
-agent/plugins/frameworks/frontend/plugin.py:
-  - projects.frontend.ui_map
-agent/plugins/frameworks/nestjs/routes.py:
-  - projects.frontend.parsing
-agent/plugins/frameworks/nextjs/routes.py:
-  - projects.frontend.parsing
-agent/plugins/languages/javascript/assertions.py:
-  - projects.frontend.parsing
-  - testguard.strength
-agent/plugins/languages/javascript/mocks.py:
-  - projects.frontend.parsing
-agent/plugins/languages/javascript/testing.py:
-  - projects.frontend.parsing
-agent/plugins/languages/javascript/web.py:
-  - projects.frontend.parsing
-agent/plugins/languages/php/assertions.py:
-  - testguard.strength
 agent/plugins/languages/php/strict_types.py:
   - code_quality.framework_evidence
   - code_quality.taint_analysis
 agent/plugins/languages/php/testing.py:
   - code_quality.evidence_files
-agent/plugins/languages/python/assertions.py:
-  - testguard.strength
 agent_tools/builtins.py:
   - agent_tools.contracts
   - agent_tools.frontend
@@ -82,8 +56,6 @@ checkins/root_cause.py:
   - telemetry.analysis
 code_quality/business_rules.py:
   - code_quality.service
-code_quality/frontend_checks.py:
-  - projects.frontend.parsing
 code_quality/http.py:
   - code_quality.business_rules
   - code_quality.rule_assist
@@ -173,8 +145,6 @@ projects/frontend/handlers.py:
 projects/frontend/service.py:
   - code_quality.frontend_checks
   - code_quality.frontend_reports
-projects/js_ts_index.py:
-  - projects.frontend.parsing
 rag/answer_service.py:
   - projects.frontend.component_context
   - projects.frontend.service
@@ -266,9 +236,6 @@ telemetry/sentry/spans.py:
   - telemetry.span_schema
 telemetry/source.py:
   - code_quality.revision_deletion
-testguard/config.py:
-  - projects.frontend.parsing
-  - projects.frontend.ui_map
 testguard/crossapp.py:
   - api_contracts.conformance
   - api_contracts.store

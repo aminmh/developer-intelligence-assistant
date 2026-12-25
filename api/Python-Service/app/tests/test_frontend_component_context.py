@@ -11,7 +11,7 @@ import pytest
 from agent_tools.source import SourceRoot
 from projects.frontend import component_context
 from projects.frontend.component_context import ComponentNotFound, selected_component
-from projects.frontend.ui_map import build_ui_map
+from projects.ui_source.ui_map import build_ui_map
 from tests.test_answer_service import _service
 from tests.test_backend_routes import write
 

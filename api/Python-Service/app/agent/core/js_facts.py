@@ -16,7 +16,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Iterator
 
-from projects.frontend.parsing import GRAMMARS, Parsed, field as child, parse_file, string_value, text, unwrap, walk
+from projects.ui_source.parsing import GRAMMARS, Parsed, field as child, parse_file, string_value, text, unwrap, walk
 
 MAX_FILES = 4000
 MAX_FILE_BYTES = 1_000_000
@@ -291,7 +291,7 @@ def build_facts(context: Any) -> JsFacts | None:
         try:
             from pathlib import Path
 
-            from projects.frontend.ui_map import ImportResolver
+            from projects.ui_source.ui_map import ImportResolver
 
             resolver = ImportResolver(Path(root), known)
         except Exception:  # noqa: BLE001 — an unreadable tsconfig leaves the built-in `@/` and `~/` aliases

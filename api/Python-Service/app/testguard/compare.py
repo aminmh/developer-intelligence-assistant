@@ -13,7 +13,7 @@ import hashlib
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
-from testguard.strength import NAMES, UNKNOWN, cut, loosened
+from agent.core.assertion_strength import NAMES, UNKNOWN, cut, loosened
 
 CONFIRMED = "confirmed"
 PROBABLE = "probable"

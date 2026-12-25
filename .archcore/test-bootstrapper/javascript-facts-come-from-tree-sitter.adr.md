@@ -9,7 +9,7 @@ tags:
 
 ## Context
 
-The bootstrapper must cover JavaScript back ends (Express, NestJS, Next.js API routes) as it covers PHP and Python (@.archcore/test-bootstrapper/legacy-test-bootstrapper.spec.md). The framework-knowledge ADR (@.archcore/code-quality/framework-knowledge-lives-in-plugins-over-language-facts.adr.md) allows a language's compiler or Tree-sitter queries for facts. The service already ships `tree-sitter-language-pack` and uses it for the front-end UI map (@api/Python-Service/app/projects/frontend/parsing.py). The app must never run project code.
+The bootstrapper must cover JavaScript back ends (Express, NestJS, Next.js API routes) as it covers PHP and Python (@.archcore/test-bootstrapper/legacy-test-bootstrapper.spec.md). The framework-knowledge ADR (@.archcore/code-quality/framework-knowledge-lives-in-plugins-over-language-facts.adr.md) allows a language's compiler or Tree-sitter queries for facts. The service already ships `tree-sitter-language-pack` and uses it for the front-end UI map (@api/Python-Service/app/projects/ui_source/parsing.py). The app must never run project code.
 
 ## Decision
 

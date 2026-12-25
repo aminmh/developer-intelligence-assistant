@@ -21,7 +21,7 @@ Out of scope: how contracts are stored (@.archcore/frontend-assist/api-contract-
 ## Surface
 
 - Checker: @api/Python-Service/app/api_contracts/conformance.py.
-- Inputs: a contract version model (@api/Python-Service/app/api_contracts/model.py) and, per check, the UI map of a revision (@api/Python-Service/app/projects/frontend/ui_map.py), a revision's back-end routes (@api/Python-Service/app/projects/backend_routes.py), or request counts per method, route, and status code (@api/Python-Service/app/api_contracts/runtime_observations.py).
+- Inputs: a contract version model (@api/Python-Service/app/api_contracts/model.py) and, per check, the UI map of a revision (@api/Python-Service/app/projects/ui_source/ui_map.py), a revision's back-end routes (@api/Python-Service/app/projects/backend_routes.py), or request counts per method, route, and status code (@api/Python-Service/app/api_contracts/runtime_observations.py).
 - Report fields: project, revision, attachment, contract source and version, checker version, `summary`, `coverage`, `findings`.
 - Finding fields: `finding_id`, `check`, `code`, `severity` (`error`, `warning`, `info`), `message`, `operation`, `location` (file, line, symbol), `evidence`.
 - Consumer codes: `unknown_operation`, `method_not_in_contract`, `deprecated_operation`, `unresolved_address`, `unknown_query_parameter`, `missing_required_parameter`, `missing_request_body`, `unexpected_request_body`, `unknown_body_property`, `missing_required_property`, `model_property_not_in_contract`, `model_missing_property`, `field-unknown` (a response field the code reads; see the response field reads spec).

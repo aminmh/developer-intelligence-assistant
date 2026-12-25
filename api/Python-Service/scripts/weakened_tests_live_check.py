@@ -442,7 +442,7 @@ def weakened(name: str, root: pathlib.Path, serve: list[str], port: int, env: di
 
 
 def front_end_inputs(root: pathlib.Path) -> tuple[dict[str, Any], list[Any]]:
-    from projects.frontend.ui_map import build_ui_map
+    from projects.ui_source.ui_map import build_ui_map
 
     context = RevisionContext.from_directory(root)
     cases = [r for r in default_registry().collect(Capability.TEST_ASSERTIONS, context).records

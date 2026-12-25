@@ -13,7 +13,7 @@ from agent.core.registry import PluginRegistry
 from agent.core.types import Project
 from agent.core.workspace import Workspace
 from agent.plugins import register_builtins
-from projects.frontend.ui_map import build_ui_map, find_apps
+from projects.ui_source.ui_map import build_ui_map, find_apps
 
 
 def write(root: Path, files: dict[str, str]) -> Path:
@@ -539,8 +539,8 @@ def test_angular_generated_request_builders_and_class_field_addresses(tmp_path):
 
 # ── JS/TS facts: import bindings, module constants (spec ui-map-js-ts-facts) ──
 
-from projects.frontend import ui_map as ui_map_module  # noqa: E402
-from projects.frontend.parsing import parse_file  # noqa: E402
+from projects.ui_source import ui_map as ui_map_module  # noqa: E402
+from projects.ui_source.parsing import parse_file  # noqa: E402
 
 
 def scan(path: str, source: str, framework: str = "react") -> "ui_map_module._File":
@@ -1810,7 +1810,7 @@ def test_tsconfig_comments_are_dropped_outside_strings_only():
     """A `//` line once swallowed the rest of the file (the old pattern ran with re.S)."""
     import json
 
-    from projects.frontend.ui_map import strip_jsonc
+    from projects.ui_source.ui_map import strip_jsonc
 
     text = '{\n  // paths for the app\n  "compilerOptions": {"paths": {"@app/*": ["src/app/*"]}, /* x */ "u": "http://a/*b*/",},\n}'
     assert json.loads(strip_jsonc(text)) == {"compilerOptions": {"paths": {"@app/*": ["src/app/*"]}, "u": "http://a/*b*/"}}

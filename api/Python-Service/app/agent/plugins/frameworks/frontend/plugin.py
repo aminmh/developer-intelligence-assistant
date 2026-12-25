@@ -3,7 +3,7 @@
 Plan: @.archcore/frontend-assist/frontend-developer-assistance.plan.md (Phase 2).
 
 The three frameworks differ in how they declare routes, components, and stores,
-but the result has one shape, so one extractor (``projects.frontend.ui_map``)
+but the result has one shape, so one extractor (``projects.ui_source.ui_map``)
 does the work and each plugin only names its framework. Detection reads
 ``package.json``; confidence stays below the PHP framework plugins so a Laravel
 or Symfony project that ships a front end is still profiled as PHP.
@@ -41,7 +41,7 @@ class _FrontendFrameworkPlugin:
         import re
 
         from agent.core.records import PageRecord
-        from projects.frontend.ui_map import build_ui_map
+        from projects.ui_source.ui_map import build_ui_map
 
         app = self._app(context.root)
         if app is None:
@@ -62,7 +62,7 @@ class _FrontendFrameworkPlugin:
         return list({record.path: record for record in records}.values())
 
     def _app(self, root) -> dict | None:
-        from projects.frontend.ui_map import find_apps
+        from projects.ui_source.ui_map import find_apps
 
         return next((app for app in find_apps(root) if app["framework"] == self.name), None)
 
@@ -92,7 +92,7 @@ class _FrontendFrameworkPlugin:
 
     def analyze(self, workspace: Workspace, runtime_routes: bool = False) -> AnalysisResult:
         """Static only; ``runtime_routes`` exists so offline callers can state that no runtime is used."""
-        from projects.frontend.ui_map import build_ui_map
+        from projects.ui_source.ui_map import build_ui_map
 
         scope = AnalysisScope(kind="ui", detail=f"{self.name} routes, components, stores, and HTTP calls")
         app = self._app(workspace.root)

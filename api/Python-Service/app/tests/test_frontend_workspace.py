@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from projects.frontend.service import ui_map_for_revision
-from projects.frontend.ui_map import build_ui_map
-from projects.frontend.workspace import workspace_apps
+from projects.ui_source.ui_map import build_ui_map
+from projects.ui_source.workspace import workspace_apps
 from tests.test_frontend_ui_map import FakeRegistry, RecordingGraph, package, write
 
 
@@ -101,7 +101,7 @@ def test_redirects_and_selectors_stay_inside_an_application(tmp_path):
 
 
 def test_projects_come_from_nx_the_angular_cli_or_the_apps_folder(tmp_path):
-    from projects.frontend.ui_map import _read_json
+    from projects.ui_source.ui_map import _read_json
 
     files = {"projects/shop/src/main.ts", "projects/admin/src/start.ts", "projects/kit/src/index.ts", "apps/one/src/main.tsx", "apps/two/src/index.tsx", "apps/three/lib.ts"}
     found = lambda name: [(item["name"], item["entry"]) for item in workspace_apps(tmp_path / name, files, _read_json)]   # noqa: E731

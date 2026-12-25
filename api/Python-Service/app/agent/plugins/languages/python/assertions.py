@@ -2,7 +2,7 @@
 
 Spec: @.archcore/agent-test-checks/agent-written-test-checks.spec.md clauses 1-4 and 14. One
 ``TestCaseRecord`` per test function or method: its skip or xfail marker, its assertions placed on the
-strength scale of @api/Python-Service/app/testguard/strength.py, the targets it patches, and a digest of
+strength scale of @api/Python-Service/app/agent/core/assertion_strength.py, the targets it patches, and a digest of
 its body. Test files that do not parse are gaps. ``# pragma: no cover`` comments come from the token
 stream (``tokenize``), since ``ast`` drops comments. Nothing is imported or run.
 """
@@ -13,11 +13,11 @@ import ast
 import io
 import tokenize
 
+from agent.core.assertion_strength import EQUAL, EXACT, PARTIAL, PRESENCE, UNKNOWN, cut, digest
 from agent.core.python_facts import PythonFacts, PythonModule, argument, dotted
 from agent.core.records import AssertionRecord, CoverageIgnoreRecord, TestCaseRecord, TestFileGapRecord
 from agent.core.revision import RevisionContext
 from agent.plugins.languages.python.testing import _is_test_case, is_test_file
-from testguard.strength import EQUAL, EXACT, PARTIAL, PRESENCE, UNKNOWN, cut, digest
 
 LANGUAGE = "python"
 MAX_ASSERTIONS = 200

@@ -138,8 +138,8 @@ def score(gold: dict[str, Any], facts: dict[str, Any]) -> dict[str, Any]:
 
 def ui_map_facts(root: str | Path, sample: str | None = None) -> dict[str, Any]:
     """The UI map of a sample in the facts shape, with every import specifier and whether it resolved."""
-    from projects.frontend import ui_map
-    from projects.frontend.parsing import call_arguments, field, parse_file, string_value, walk
+    from projects.ui_source import ui_map
+    from projects.ui_source.parsing import call_arguments, field, parse_file, string_value, walk
 
     root = Path(root)
     started = time.perf_counter()

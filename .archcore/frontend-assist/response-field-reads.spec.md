@@ -14,7 +14,7 @@ Not covered: request bodies and query parameters (the conformance check owns the
 
 ## Surface
 
-- UI map from `build_ui_map` in @api/Python-Service/app/projects/frontend/ui_map.py:
+- UI map from `build_ui_map` in @api/Python-Service/app/projects/ui_source/ui_map.py:
   - `http_calls[].response_type`: the interface or type alias named as the request's generic argument, or null.
   - `components[].field_reads`: entries `{call, path, file, line, source}`; `source` is `code`, `template` or `type`.
   - `components[].field_reads_incomplete`: request ids whose reads the extractor could not follow.

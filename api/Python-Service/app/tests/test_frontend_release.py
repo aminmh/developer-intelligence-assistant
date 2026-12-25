@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("tree_sitter_language_pack")
 
-from projects.frontend.ui_map import build_ui_map
+from projects.ui_source.ui_map import build_ui_map
 
 
 def write(root: Path, files: dict[str, str]) -> Path:
@@ -149,7 +149,7 @@ def test_regression_report_has_frontend(tmp_path):
 
 def test_env_vars_of_tooling_scripts_are_left_out(tmp_path):
     """Variables read by CI and build tooling are not the application's: a new one must not ask for acceptance."""
-    from projects.frontend.ui_map import build_ui_map
+    from projects.ui_source.ui_map import build_ui_map
 
     root = app(tmp_path / "web", guard="AuthGuard", extra="", env="process.env.API_URL", toPromise=False)
     write(root, {"tools/eslint-summary.mjs": "console.log(process.env.CI_COMMIT_SHA);\n",

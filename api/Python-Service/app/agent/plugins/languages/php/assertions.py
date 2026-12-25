@@ -3,7 +3,7 @@
 Spec: @.archcore/agent-test-checks/agent-written-test-checks.spec.md clauses 1-4 and 14. Read only from the
 calls the facts exporter records (``php-facts-5``), never from source text: ``$this->assert*`` and
 response assertions (Laravel's ``assertStatus``, Symfony's ``assertResponseStatusCodeSame``) on the strength
-scale of @api/Python-Service/app/testguard/strength.py; ``expectException``; ``markTestSkipped`` and
+scale of @api/Python-Service/app/agent/core/assertion_strength.py; ``expectException``; ``markTestSkipped`` and
 ``markTestIncomplete``; Pest ``expect()`` chains and ``->skip()``, ``->todo()``, ``->only()``; and mocks made
 with ``createMock``, Laravel's ``mock``/``spy``/facade fakes, or Mockery. ``@codeCoverageIgnore`` comments
 come from the exporter's ``coverage_ignores``. A test's body digest hashes its calls without positions.
@@ -14,10 +14,10 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from agent.core.assertion_strength import EQUAL, EXACT, PARTIAL, PRESENCE, UNKNOWN, cut, digest
 from agent.core.facts import literal_str
 from agent.core.records import AssertionRecord, CoverageIgnoreRecord, TestCaseRecord, TestFileGapRecord
 from agent.plugins.languages.php.testing import _TEST_DIRS, _is_test_class, _is_test_method
-from testguard.strength import EQUAL, EXACT, PARTIAL, PRESENCE, UNKNOWN, cut, digest
 
 LANGUAGE = "php"
 MAX_ASSERTIONS = 200

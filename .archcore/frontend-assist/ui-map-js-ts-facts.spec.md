@@ -14,9 +14,9 @@ Not covered: component and route assembly order, the UI map view, framework dete
 
 ## Surface
 
-- Extractor and output: `build_ui_map` in @api/Python-Service/app/projects/frontend/ui_map.py; output fields `http_calls`, `stores`, `routes`, `components`, `imports`, `notes`, `extractor_version`.
-- Per-file facts: `_File` and `_scan` in the same file; syntax helpers in @api/Python-Service/app/projects/frontend/parsing.py.
-- Import resolution: `_Resolver` in @api/Python-Service/app/projects/frontend/ui_map.py.
+- Extractor and output: `build_ui_map` in @api/Python-Service/app/projects/ui_source/ui_map.py; output fields `http_calls`, `stores`, `routes`, `components`, `imports`, `notes`, `extractor_version`.
+- Per-file facts: `_File` and `_scan` in the same file; syntax helpers in @api/Python-Service/app/projects/ui_source/parsing.py.
+- Import resolution: `_Resolver` in @api/Python-Service/app/projects/ui_source/ui_map.py.
 - New output field: `origin` on each HTTP call and store, one of `import`, `shape`, `name`.
 - Parser: `tree-sitter-language-pack` pinned in @api/Python-Service/requirements.txt.
 
