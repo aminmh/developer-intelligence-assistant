@@ -341,7 +341,7 @@ def test_runtime_request_list_filters_errors_and_slow_requests_before_the_limit(
 def test_runtime_request_endpoint_validates_and_forwards_unmatched_filter(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from telemetry import http
+    from telemetry import runtime_http as http
 
     class Registry:
         def get_by_revision_id(self, project_id, revision_id):
@@ -470,7 +470,7 @@ def test_runtime_request_delete_rejects_traces_outside_the_current_list(monkeypa
 
 def test_runtime_delete_endpoint_publishes_refresh_after_success(monkeypatch, tmp_path):
     monkeypatch.setenv("SETTINGS_DB_PATH", str(tmp_path / "settings.db"))
-    from telemetry import events, http
+    from telemetry import events, runtime_http as http
 
     class Registry:
         def get_by_revision_id(self, project_id, revision_id):
@@ -503,7 +503,7 @@ def test_runtime_delete_endpoint_publishes_refresh_after_success(monkeypatch, tm
 def test_storage_mode_failure_shows_mode_start_command(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from telemetry import http, runtime_storage
+    from telemetry import runtime_http as http, runtime_storage
 
     monkeypatch.setattr(http, "authorize_internal", lambda _request: None)
     monkeypatch.setattr(http, "get_registry", lambda: object())

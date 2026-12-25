@@ -28,6 +28,7 @@ def hooks(monkeypatch):
     """No module registered; the test adds its own."""
     monkeypatch.setattr(revision_hooks, "_ready", {})
     monkeypatch.setattr(revision_hooks, "_deployed", {})
+    monkeypatch.setattr(revision_hooks, "_deployments_changed", {})
 
 
 def _queued_job(registry, monkeypatch):
@@ -118,10 +119,35 @@ def test_a_changed_deployment_report_is_announced_once_per_project(registry, hoo
     assert len(calls) == 2
 
 
+def test_the_last_container_stopping_still_refreshes_runtime(registry, hooks, monkeypatch):
+    """An empty inventory names no project, so only the hook without one can hear about it."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from telemetry import http
+
+    calls = []
+    revision_hooks.on_deployments_changed("runtime", lambda: calls.append("refresh"))
+    revision_hooks.on_deployed("release-gate", lambda project_id: calls.append(project_id))
+    monkeypatch.setattr(http, "get_registry", lambda: registry)
+    monkeypatch.setattr(http, "_host_identity", lambda _request: ("f" * 64, {"projects": {"shop": ["production"]}}))
+    app = FastAPI()
+    app.include_router(http.host_router)
+    running = {"container_id": "c" * 64, "project_id": "shop", "environment": "production", "service": "web",
+               "commit_sha": COMMIT, "image_id": "sha256:" + "e" * 64, "state": "running"}
+    client = TestClient(app)
+    for containers, expected in (([running], ["refresh", "shop"]), ([running], []), ([], ["refresh"]), ([], [])):
+        calls.clear()
+        body = json.dumps({"containers": containers, "inventory": True})
+        assert client.post("/telemetry/host/deployments", content=body).status_code == 200
+        assert calls == expected
+
+
 def test_the_app_registers_contracts_before_the_gate():
     import main  # noqa: F401 — wires the modules
     from release.auto import record_deployed_quietly, start_checks_quietly
+    from telemetry.events import publish_runtime_update
 
     assert list(revision_hooks._ready) == ["api-contracts", "release-gate"]
     assert revision_hooks._ready["release-gate"] is start_checks_quietly
     assert revision_hooks._deployed == {"release-gate": record_deployed_quietly}
+    assert revision_hooks._deployments_changed == {"runtime": publish_runtime_update}

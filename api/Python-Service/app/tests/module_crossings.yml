@@ -154,23 +154,6 @@ runs/store.py:
   - regression.store
 telemetry/git_source.py:
   - code_quality.history_secrets
-telemetry/http.py:
-  - analysis.index_baseline
-  - analysis.schema_drafts
-  - api_contracts.service
-  - rag.revision_source
-  - telemetry.analysis
-  - telemetry.browser
-  - telemetry.events
-  - telemetry.host_metrics
-  - telemetry.index_analysis
-  - telemetry.policy
-  - telemetry.profile_tokens
-  - telemetry.profiles
-  - telemetry.revision_activity
-  - telemetry.runtime
-  - telemetry.runtime_provisioning
-  - telemetry.runtime_storage
 telemetry/request_evidence.py:
   - projects.frontend.handlers
   - telemetry.sentry.store
@@ -180,6 +163,9 @@ telemetry/retention.py:
   - handoff.holds
 telemetry/runtime.py:
   - telemetry.sentry.spans
+telemetry/runtime_http.py:
+  - analysis.index_baseline
+  - analysis.schema_drafts
 telemetry/sentry/spans.py:
   - telemetry.span_schema
 telemetry/source.py:

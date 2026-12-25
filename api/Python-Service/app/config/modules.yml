@@ -101,6 +101,7 @@ modules:
       - telemetry.revision_activity
       - telemetry.rollups
       - telemetry.runtime
+      - telemetry.runtime_http
       - telemetry.runtime_provisioning
       - telemetry.runtime_storage
       - telemetry.span_schema

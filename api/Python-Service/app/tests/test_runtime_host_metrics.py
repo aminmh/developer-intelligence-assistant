@@ -9,8 +9,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
-from telemetry import host_metrics, http as telemetry_http, runtime_provisioning, runtime_storage, ssh_tunnel
-from telemetry.http import runtime_router
+from telemetry import host_metrics, runtime_http as telemetry_http, runtime_provisioning, runtime_storage, ssh_tunnel
+from telemetry.runtime_http import runtime_router
 
 
 REMOTE_TARGET = {

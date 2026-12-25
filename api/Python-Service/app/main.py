@@ -356,11 +356,11 @@ app = FastAPI(
 from telemetry.http import (
     router as telemetry_router,
     host_router as telemetry_host_router,
-    runtime_router as telemetry_runtime_router,
     git_router as telemetry_git_router,
     chat_router as telemetry_chat_router,
     working_tree_router as telemetry_working_tree_router,
 )
+from telemetry.runtime_http import runtime_router as telemetry_runtime_router  # noqa: E402 — after app exists
 app.include_router(telemetry_router)
 app.include_router(telemetry_host_router)
 app.include_router(telemetry_runtime_router)
@@ -402,8 +402,9 @@ from telemetry.retention import keep_revisions  # noqa: E402 — after app exist
 keep_revisions("release-gate", "Recorded release baseline of an environment.", recorded_revisions)
 app.include_router(remote_consent_router)
 app.include_router(tool_approvals_router)
-from routers.api_contracts import router as api_contracts_router  # noqa: E402 — after app exists
+from routers.api_contracts import router as api_contracts_router, upload_router as contract_upload_router  # noqa: E402
 app.include_router(api_contracts_router)
+app.include_router(contract_upload_router)
 from routers.frontend import router as frontend_router  # noqa: E402 — after app exists
 app.include_router(frontend_router)
 from runs.http import router as runs_router  # noqa: E402 — after app exists
@@ -430,9 +431,11 @@ app.include_router(data_checks_router)
 from api_contracts.service import contract_service  # noqa: E402 — after app exists
 from index import revision_hooks  # noqa: E402 — after app exists
 from release.auto import record_deployed_quietly, start_checks_quietly  # noqa: E402 — after app exists
+from telemetry.events import publish_runtime_update  # noqa: E402 — after app exists
 revision_hooks.on_ready("api-contracts", contract_service.on_revision_ready)
 revision_hooks.on_ready("release-gate", start_checks_quietly)
 revision_hooks.on_deployed("release-gate", record_deployed_quietly)
+revision_hooks.on_deployments_changed("runtime", publish_runtime_update)
 
 app.add_middleware(
     CORSMiddleware,

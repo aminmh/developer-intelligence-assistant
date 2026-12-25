@@ -64,6 +64,14 @@ def validate_revision_id(revision_id: str) -> None:
         raise ValueError("Invalid immutable revision ID")
 
 
+def revision_label(row: dict[str, Any], requested: str) -> dict[str, Any]:
+    """What the pages show about a revision: the project switcher, and the revision an answer came from."""
+    return {"project_id": row.get("project_id"), "revision_id": row.get("revision_id"), "source_kind": row.get("source_kind"),
+            "commit_sha": row.get("commit_sha"), "base_commit_sha": row.get("base_commit_sha"),
+            "commit": row.get("commit") if isinstance(row.get("commit"), dict) else None,
+            "created_at": row.get("created_at"), "requested": "latest" if requested == "latest" else "pinned"}
+
+
 def storage_id(project_id: str, commit_sha: str, symbol_id: str) -> str:
     validate_source_ref(project_id, commit_sha)
     raw = json.dumps([project_id, commit_sha, symbol_id], ensure_ascii=False, separators=(",", ":"))
