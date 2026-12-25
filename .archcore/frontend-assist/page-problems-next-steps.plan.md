@@ -20,7 +20,7 @@ Shorten the way from "something is wrong on this page" to a fix that is known to
 The user confirmed the order and the rule change on 2026-12-23. [assumption] The limits below are not confirmed.
 
 1. **Back-end evidence comes first.** Its data exists: on 2026-12-23 the first project that uses the inspector had 835 imported Sentry issues, linked to handlers, and runtime telemetry. It adds no new collection and no new privacy rule.
-2. **The contract check comes second, and only if the contract is good enough.** That project's contract source is marked `missing`, so its version is older than the code. A check against an outdated contract reports the wrong side. T5 measures this before anything is built.
+2. **The contract check comes second, and only if the contract is good enough.** That project's contract source is marked `missing`, so its version is older than the code. A check against an outdated contract reports the wrong side. T5 measured this on 2026-12-24: the schemas are usable, but almost no field is required, so the check starts from the fields the code reads and works without a contract.
 3. **Agent runs come last.** They needed a change of a standing rule (T9, accepted) and need a pairing between the extension and the helper. The hand-off through MCP already covers the need; its cost is one switch to the terminal.
 4. Each phase ends with a week of real use. The next one starts only if its stop rule does not hold.
 
@@ -60,33 +60,33 @@ The user confirmed the order and the rule change on 2026-12-23. [assumption] The
 
 ### Phase 2: Contract check
 
-5. [ ] T5 Measure how much of a real contract can be checked
+5. [x] T5 Measure how much of a real contract can be checked
 
    - files: none; a script run against an attached contract
-   - covers: contract clauses 10, 12
+   - covers: the measurement in the contract spec's purpose
    - done when: the share of operations with a usable JSON schema for success is known, and the contract matches the back end's newest revision
-   - proof: —
+   - proof: measured on 2026-12-24: 291 of 380 operations describe response fields, 382 of 387 matched requests have a response schema, 51 of 3374 fields are required. The contract does not match the newest revision: `openapi.yaml` is no longer in it. The check therefore starts from the fields the code reads
 
-6. [ ] T6 Read a response's shape in the page
+6. [x] T6 Read a response's shape in the page
 
-   - files: extension/live-screens/inspect/shape.js (new), @extension/live-screens/inspect/watch.js
-   - covers: contract clauses 1-4, failure 2
+   - files: @extension/live-screens/inspect/watch.js
+   - covers: contract clauses 1-5, failure 2
    - done when: a unit test finds no value in the output, and a 1 MB response takes under 10 ms
-   - proof: —
+   - proof: `node --test inspect/watch.test.js inspect/contract.test.js`, 2026-12-24; 3 to 7 ms for 860,000 characters
 
-7. [ ] T7 Compare a shape with an operation's schema
+7. [x] T7 Compare a shape with the fields the code reads and an operation's schema
 
-   - files: extension/live-screens/inspect/contract.js (new)
-   - covers: contract clauses 5-10
+   - files: @extension/live-screens/inspect/contract.js
+   - covers: contract clauses 6-10
    - done when: tests cover a missing, renamed, null and wrongly typed field, and give nothing for an unknown keyword
-   - proof: —
+   - proof: `node --test inspect/contract.test.js`, 2026-12-24
 
-8. [ ] T8 List the findings, and clear them when the response is right again
+8. [x] T8 List the findings, and clear them when the response is right again
 
    - files: @extension/live-screens/inspect/panel.js, @extension/live-screens/inspect/service.js
-   - covers: contract clauses 11-14, failure 1
+   - covers: contract clauses 11-16, failure 1
    - done when: a browser run reports a renamed field and clears it after the back end is fixed
-   - proof: —
+   - proof: Chromium (Vue 3, Angular 15) and Firefox 162 (Vue 3) runs, 2026-12-24; not yet used on a real project
 
 **Stop rule:** T5 finds a usable schema for fewer than half of the operations a page calls. Then fix the contract first; the check would mostly stay silent.
 

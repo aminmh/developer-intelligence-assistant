@@ -1384,7 +1384,7 @@ def yaml_module():
     try:
         import yaml
     except ImportError as exc:
-        raise RuntimeError("Local setup needs PyYAML in the Python 3 environment. Install it with: python3 -m pip install PyYAML") from exc
+        raise RuntimeError("Local setup needs PyYAML in the Python 3 environment. Install it with: python3 -m pip install -r api/telemetry-dev/requirements.txt") from exc
     return yaml
 
 

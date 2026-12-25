@@ -240,7 +240,8 @@
     });
     return section('Requests', h('div', null, status, h('ul', null, item.requests.map((call, index) => h('li', null,
       h('div', { class: 'mono' }, h('span', { class: 'method' }, call.method), ` ${call.url}`),
-      h('div', { class: 'dim' }, call.at, call.direct ? '' : ' · through imports', call.dynamic ? ' · address built at run time' : ''), places[index])))));
+      h('div', { class: 'dim' }, call.at, call.direct ? '' : ' · through imports', call.dynamic ? ' · address built at run time' : ''),
+      empties.has(`${call.method} ${call.url}`) && h('div', { class: 'dim' }, 'Its last answer had an empty list: ', marked(empties.get(`${call.method} ${call.url}`).map((path) => `\`${path}\``).join(', '))), places[index])))));
   }
 
   /** Filled in after the details show: matching requests to contracts can take a while. */
@@ -457,7 +458,56 @@
       if (fixed.length) clear(fixed, true); else if (other.length) changed();
       return;
     }
+    if (report.type === 'shape') { await compared(report); return; }
     await add({ ...report, frames: await filesOf(report.stack), stack: undefined });
+  }
+
+  /** One answer, compared with the fields the code reads and the contract. A difference in a field the code reads is a problem;
+   * others are only listed. The problem leaves the list when each address that had it answers right again. */
+  const others = new Map();                                                // request -> differences in fields the code does not read
+  const empties = new Map();                                               // request -> the empty lists of its last answer
+  let checkNote = null;
+  async function compared(report) {
+    const reply = await ask({ type: 'inspect:check', report });
+    if (reply.error) { checkNote = reply.error; return; }
+    if (!reply.key || !project?.answers) return;
+    checkNote = reply.note;
+    if (reply.empty.length) empties.set(reply.name, reply.empty); else empties.delete(reply.name);
+    if (reply.rest.length) others.set(reply.name, reply); else others.delete(reply.name);
+    const mark = globalThis.IndexrProblems.markOf(report.url.replace(/[?#].*$/, ''));
+    const known = problems.find((item) => item.key === reply.key);
+    if (!reply.problem) {
+      if (!known) { changed(); return; }
+      known.marks = known.marks.filter((entry) => entry !== mark);
+      if (known.marks.length) { known.similar = Date.now(); changed(); } else clear([known], true);
+      return;
+    }
+    place(reply.problem);
+    const item = known ? { ...known, ...reply.problem, component: reply.problem.component || known.component, count: known.count + 1, before: false, similar: null } : { ...reply.problem, count: 1 };
+    item.marks = [...new Set([...(known?.marks || []), mark])].slice(-20);
+    problems = [item, ...problems.filter((entry) => entry !== known)].slice(0, MAX_PROBLEMS);
+    changed();
+    behind(item);
+  }
+  /** Of the components a problem can be about, the ones on the page now. */
+  function place(problem) {
+    if (!problem.candidates.length) return;
+    problem.here = onPage(problem.candidates);
+    if (problem.here.length === 1 && problem.call?.sure) { [problem.component] = problem.here; problem.guessed = true; }
+  }
+  function behind(item) {
+    if (item.call && !item.handlers) ask({ type: 'inspect:behind', method: item.call.method, url: item.call.url }).then((reply) => { if (reply.found?.length) { item.handlers = reply.found; changed(); } });
+  }
+  const checkAnswers = (on) => document.dispatchEvent(new CustomEvent('indexr-watch', { detail: on ? 'check' : 'uncheck' }));
+  async function toggleAnswers() {
+    const on = !project.answers;
+    const reply = await ask({ type: 'inspect:answers', on });
+    if (reply.error) { checkNote = reply.error; showProblems(); return; }
+    project.answers = on;
+    checkNote = null;
+    checkAnswers(on);
+    if (!on) { others.clear(); empties.clear(); clear(problems.filter((item) => item.kind === 'contract')); }
+    showProblems();
   }
   // An error that comes without a press since the page or its address changed comes from opening the page: a reload repeats it.
   let pressed = 0;
@@ -491,10 +541,7 @@
     onAddress();
     const { problem } = await ask({ type: 'inspect:problem', report });
     if (!problem) return;
-    if (problem.candidates.length) {
-      problem.here = onPage(problem.candidates);
-      if (problem.here.length === 1 && problem.call?.sure) { [problem.component] = problem.here; problem.guessed = true; }
-    }
+    place(problem);
     const known = problems.find((item) => globalThis.IndexrProblems.sameProblem(item.key, problem.key));
     if (known) problems = problems.filter((item) => item !== known);
     const item = known ? Object.assign(known, problem.method ? { key: problem.key, method: problem.method, title: problem.title, earlier: false } : {}, { count: known.count + 1, at: problem.at, ms: problem.ms, evidence: null, similar: null, before: false, place: problem.place || known.place, component: known.component || problem.component }) : { ...problem, count: 1 };
@@ -502,7 +549,7 @@
     else Object.assign(item, { path: pathNow(), alone: pressed <= opened, after: Math.max(0, item.at - opened) });
     problems = [item, ...problems].slice(0, MAX_PROBLEMS);
     changed();
-    if (item.call && !item.handlers) ask({ type: 'inspect:behind', method: item.call.method, url: item.call.url }).then((reply) => { if (reply.found?.length) { item.handlers = reply.found; changed(); } });
+    behind(item);
   }
 
   let places = [];                                                         // the parts of the panel that list problems now
@@ -546,7 +593,7 @@
     request.slowest && h('p', { class: 'dim' }, `Slowest, ${time(request.slowest.duration_ms)}: ${query(request.slowest)}`),
     ...request.repeated.map((entry) => h('p', { class: 'dim' }, h('b', null, `${entry.count} times, ${time(entry.total_ms)}: `), query(entry)))];
   function backEnd(item) {
-    if (!item.call?.sure || item.before) return null;
+    if (item.kind !== 'request' || !item.call?.sure || item.before) return null;
     const found = item.evidence;
     if (!found) return h('div', { class: 'row gap' }, h('button', { type: 'button', onclick: () => lookBehind(item) }, 'What the back end did'));
     if (found.loading) return h('p', { class: 'dim' }, 'Reading what the back end did…');
@@ -571,17 +618,22 @@
       !found.back_ends.length && h('p', { class: 'dim' }, found.hidden ? 'It is answered by a back end you cannot open in Developer Assistant.' : 'No back end of this project answers this request.'));
   }
 
+  /** Text with field names between backticks. */
+  const marked = (line) => String(line).split('`').map((part, index) => (index % 2 ? h('code', null, part) : part));
+  const fromContract = (contract) => contract && `Compared with ${contract.name}${contract.from ? `, version of ${contract.from}` : ''}.${contract.missing ? ' Its file is no longer in the back end\'s newest code, so the contract may be the outdated side.' : ''}`;
+
   function card(item, current) {
     const target = current || item.component;
     const lines = [];
+    if (item.kind === 'contract') lines.push(h('ul', { class: 'gap' }, item.findings.map((line) => h('li', null, marked(line)))), item.more > 0 && h('p', { class: 'dim' }, `And ${item.more} more.`), item.contract && h('p', { class: 'dim' }, fromContract(item.contract)));
     if (item.server) lines.push(h('p', null, h('b', null, item.server.exception.split('\\').pop()), `: ${item.server.message}`), item.server.file && h('p', { class: 'mono dim' }, `${tail(item.server.file)}${item.server.line ? `:${item.server.line}` : ''}`));
     for (const handler of item.handlers || []) lines.push(h('div', { class: 'answer' }, h('span', { class: 'dim' }, handler.possible || !item.call?.sure ? 'possibly ' : '→ '), h('b', { class: 'mono' }, handler.handler), h('div', { class: 'dim' }, `${handler.back_end} · ${handler.file || ''}${handler.line ? `:${handler.line}` : ''}`)));
     lines.push(backEnd(item));
-    if (item.place) lines.push(h('p', { class: 'mono dim' }, `${item.kind === 'request' ? 'Sent' : 'Thrown'} from ${tail(item.place.file)}${item.place.fn ? ` · ${item.place.fn}` : ''}`));
-    const state = item.before ? h('p', { class: 'good' }, item.kind === 'request' ? 'Not sent again since the page reloaded. It leaves this list when it works.'
+    if (item.place && item.kind !== 'contract') lines.push(h('p', { class: 'mono dim' }, `${item.kind === 'request' ? 'Sent' : 'Thrown'} from ${tail(item.place.file)}${item.place.fn ? ` · ${item.place.fn}` : ''}`));
+    const state = item.before ? h('p', { class: 'good' }, item.kind === 'contract' ? 'Not checked again since the page reloaded. It leaves this list when the answer is right.' : item.kind === 'request' ? 'Not sent again since the page reloaded. It leaves this list when it works.'
       : hidden(item) ? 'Not seen since the page reloaded, but a request fails now that did not before, so it may only be hidden.'
         : item.alone && item.path === pathNow() ? 'Not seen since the page reloaded. Checking for a few more seconds…' : 'Not seen since the page reloaded. Repeat what caused it to be sure.')
-      : item.similar ? h('p', { class: 'dim' }, `Worked ${ago(item.similar)} with other values, not yet with the ones that failed.`)
+      : item.similar ? h('p', { class: 'dim' }, `${item.kind === 'contract' ? 'Right' : 'Worked'} ${ago(item.similar)} with other values, not yet with the ones that failed.`)
         : h('p', { class: 'dim' }, `${item.count > 1 ? `${item.count} times, last ` : ''}${ago(item.at)}${item.earlier ? ', before the inspector was opened' : ''}`);
     if (item.kind === 'request' && !item.status && !item.before) lines.unshift(h('p', null, 'The server did not answer, or the browser blocked its answer. The browser\'s Network tab shows which.'));
     const chips = (entries) => entries.map((entry) => h('button', { type: 'button', class: 'chip', onclick: () => { item.component = entry; changed(); } }, entry.name));
@@ -614,15 +666,22 @@
 
   function showProblems() {
     show(h('h2', null, 'Problems on this page'), project?.error ? h('p', { class: 'warn' }, project.error)
-      : listed(() => [cleared.length > 0 && h('p', { class: 'good' }, `Fixed and cleared: ${cleared.join('; ')}.`), silent(), problems.length ? problems.map((item) => card(item)) : h('p', { class: 'dim' }, cleared.length ? 'No problems left.' : 'No failed requests or errors so far. Turn off Selecting and repeat what goes wrong.')]),
+      : listed(() => [cleared.length > 0 && h('p', { class: 'good' }, `Fixed and cleared: ${cleared.join('; ')}.`), silent(), problems.length ? problems.map((item) => card(item)) : h('p', { class: 'dim' }, cleared.length ? 'No problems left.' : 'No failed requests or errors so far. Turn off Selecting and repeat what goes wrong.'),
+        project.answers && checkNote && h('p', { class: 'dim' }, checkNote), project.answers && others.size > 0 && rest()]),
     h('div', { class: 'row gap' }, h('button', { type: 'button', onclick: () => { watching = true; ask({ type: 'inspect:reload', state: snapshot() }).then((reply) => { if (reply.error) show(h('p', { class: 'warn' }, reply.error)); }); } }, 'Reload and watch from the start'),
+      !project?.error && h('button', { type: 'button', 'aria-pressed': String(project?.answers === true), title: 'Compares the fields of each JSON answer with the ones your code reads and the API contract', onclick: toggleAnswers }, 'Check answers'),
       problems.length > 0 && h('button', { type: 'button', onclick: () => { cleared = []; clear(problems); showProblems(); } }, 'Clear all')),
     forgets && h('p', { class: 'warn' }, 'Firefox closes the inspector when this page reloads; its list comes back when you start it again. To keep it open, press the extension\'s icon, save the connection again, and allow this site.'),
-    h('p', { class: 'dim' }, 'Errors thrown before you opened the inspector are not listed. Emails, ids and quoted text are taken out of the messages. What a request sent is never read.'));
+    h('p', { class: 'dim' }, 'Errors thrown before you opened the inspector are not listed. Emails, ids and quoted text are taken out of the messages. What a request sent is never read.', project?.answers ? ' Answers are checked from now on: their field names and types are compared in the extension, and no value leaves the page.' : ''));
     view = { name: 'problems' };
     listButton.setAttribute('aria-pressed', 'true');
     keep();
   }
+  let restOpen = false;
+  /** Differences from the contract in fields the code does not read: they break nothing here. */
+  const rest = () => h('details', { class: 'gap', open: restOpen, ontoggle: (event) => { restOpen = event.target.open; } },
+    h('summary', { class: 'dim' }, `${plural(others.size, 'answer differs', 'answers differ')} from the contract only in fields your code does not seem to read`),
+    [...others].map(([name, entry]) => [h('p', { class: 'mono' }, name), h('p', { class: 'dim' }, fromContract(entry.contract)), ...entry.rest.map((line) => h('p', { class: 'dim' }, marked(line)))]).flat());
   let before = { name: 'intro' };
   const back = () => (before.name === 'detail' ? open(before.id) : intro());
 
@@ -753,6 +812,7 @@
   }
   async function load(message) {
     project = await ask({ ...message, hints: await pageHints() });
+    if (!project.error) checkAnswers(project.answers);
     chain = [];
     intro();
   }

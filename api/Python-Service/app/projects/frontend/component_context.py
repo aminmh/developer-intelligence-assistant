@@ -106,6 +106,10 @@ def _problem(project_id: str, problem: dict[str, Any], latest_source: Any, evide
     text = lambda value: " ".join(str(value or "").split())  # noqa: E731
     lines = ["", "--- What went wrong, as the page reported it ---", text(problem.get("title"))]
     place, server, handler = (problem.get(key) if isinstance(problem.get(key), dict) else {} for key in ("place", "server", "handler"))
+    findings = [text(line)[:500] for line in problem.get("findings") or []][:8] if isinstance(problem.get("findings"), list) else []
+    if findings:
+        lines += ["The request succeeded. Its answer was compared, by field names and types only, with the fields the code reads and the API contract:",
+                  *(f"- {line}" for line in findings), "The code, the back end or the contract can be the wrong side: say which one it is."]
     if place:
         lines.append(f"First place in the project's own code: {text(place.get('file'))} {text(place.get('fn'))}".rstrip())
     if server:

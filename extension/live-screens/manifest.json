@@ -22,6 +22,7 @@
       "inspect/match.js",
       "inspect/answer.js",
       "inspect/problems.js",
+      "inspect/contract.js",
       "inspect/service.js",
       "background.js"
     ]

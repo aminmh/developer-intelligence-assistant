@@ -1,7 +1,7 @@
 /* Service worker: keeps the list of chosen sites, injects the collector only there, and posts batches to the local helper. */
 'use strict';
 
-if (typeof importScripts === 'function') importScripts('inspect/match.js', 'inspect/answer.js', 'inspect/problems.js', 'inspect/service.js');   // Firefox loads them from the manifest
+if (typeof importScripts === 'function') importScripts('inspect/match.js', 'inspect/answer.js', 'inspect/problems.js', 'inspect/contract.js', 'inspect/service.js');   // Firefox loads them from the manifest
 
 const DEFAULT_HELPER = 'http://127.0.0.1:47831';
 const MAX_BODY = 60000;

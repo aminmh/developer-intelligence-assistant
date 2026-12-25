@@ -138,7 +138,7 @@ run `brew install just gum`.
 
 The helper needs Python 3, PyYAML, Docker Compose, Git, and OpenSSL. If PyYAML
 is missing from the Python 3 environment used by the command, install it there
-with `python3 -m pip install PyYAML`. After approval it records the original
+with `python3 -m pip install -r api/telemetry-dev/requirements.txt`. After approval it records the original
 Compose files for recovery, changes the Compose labels, updates the local API
 host scope, starts the ingress and agent, and recreates the selected services.
 
