@@ -2,6 +2,7 @@ package io.github.aminmh.developerassistant.ui
 
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.options.ShowSettingsUtil
@@ -10,6 +11,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.wm.ToolWindowManager
 import io.github.aminmh.developerassistant.AlertsService
+import io.github.aminmh.developerassistant.DraftCheck
 import io.github.aminmh.developerassistant.Phase
 import io.github.aminmh.developerassistant.settings.AlertConfigurable
 import io.github.aminmh.developerassistant.settings.AlertSettings
@@ -84,4 +86,15 @@ class ChooseProjectsAction : AlertAction() {
 
 class OpenSettingsAction : AlertAction() {
     override fun run(project: Project) = Commands.openSettings(project)
+}
+
+/** In the editor's menu of a contract file that this project serves. */
+class CheckContractAction : DumbAwareAction() {
+    override fun getActionUpdateThread() = ActionUpdateThread.BGT
+    override fun update(event: AnActionEvent) {
+        val file = event.getData(CommonDataKeys.VIRTUAL_FILE)
+        event.presentation.isEnabledAndVisible = file != null && event.project?.service<DraftCheck>()?.serves(file) == true
+    }
+
+    override fun actionPerformed(event: AnActionEvent) { event.getData(CommonDataKeys.VIRTUAL_FILE)?.let { event.project?.service<DraftCheck>()?.checkNow(it) } }
 }

@@ -569,6 +569,54 @@
       "call": "withoutCredentials",
       "remote": "https://git.example/@shop/web.git",
       "expect": "https://git.example/@shop/web.git"
+    },
+    {
+      "name": "a generated file in a folder below stays inside",
+      "call": "staysInside",
+      "path": "models/pet.ts",
+      "expect": true
+    },
+    {
+      "name": "a generated file may not go up",
+      "call": "staysInside",
+      "path": "../../.git/hooks/pre-commit",
+      "expect": false
+    },
+    {
+      "name": "a generated file may not go up from below",
+      "call": "staysInside",
+      "path": "models/../../x.ts",
+      "expect": false
+    },
+    {
+      "name": "a generated file may not start at the root",
+      "call": "staysInside",
+      "path": "/etc/x",
+      "expect": false
+    },
+    {
+      "name": "a generated file may not name a drive",
+      "call": "staysInside",
+      "path": "C:/x.ts",
+      "expect": false
+    },
+    {
+      "name": "a generated file may not use backslashes",
+      "call": "staysInside",
+      "path": "..\\x.ts",
+      "expect": false
+    },
+    {
+      "name": "a generated file may not be in .git",
+      "call": "staysInside",
+      "path": ".GIT/config",
+      "expect": false
+    },
+    {
+      "name": "a generated file needs a name",
+      "call": "staysInside",
+      "path": "",
+      "expect": false
     }
   ]
 }

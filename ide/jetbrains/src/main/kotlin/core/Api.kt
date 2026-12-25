@@ -68,8 +68,26 @@ class DeveloperAssistantApi(
         wireJson.decodeFromJsonElement(request("/projects/${encode(project)}/events/${encode(eventId)}", timeoutSeconds = 90))
 
     suspend fun acknowledge(project: String, eventId: String) {
-        request("/projects/${encode(project)}/events/${encode(eventId)}/ack", body = JsonObject(emptyMap()))
+        request("/projects/${encode(project)}/events/${encode(eventId)}/ack", body = body())
     }
+
+    suspend fun contracts(project: String): Contracts = wireJson.decodeFromJsonElement(request("/projects/${encode(project)}/contracts"))
+
+    /** Judge a contract file against the committed version. The server stores nothing. */
+    suspend fun previewDraft(project: String, sourceId: String, content: String): DraftPreview = wireJson.decodeFromJsonElement(
+        request("/projects/${encode(project)}/contracts/${encode(sourceId)}/drafts/preview", body("content" to content), timeoutSeconds = 90))
+
+    /** Warn the consumers of a contract about an uncommitted change. */
+    suspend fun shareDraft(project: String, sourceId: String, content: String, branch: String?, baseCommit: String?) {
+        request("/projects/${encode(project)}/contracts/${encode(sourceId)}/drafts",
+            body("content" to content, "branch" to branch, "base_commit" to baseCommit), timeoutSeconds = 90)
+    }
+
+    suspend fun generate(sourceId: String, versionId: String, target: String): GeneratedClient = wireJson.decodeFromJsonElement(
+        request("/contracts/sources/${encode(sourceId)}/versions/${encode(versionId)}/generate", body("target" to target), timeoutSeconds = 60))
+
+    suspend fun contractPatch(project: String, eventId: String): ContractPatch = wireJson.decodeFromJsonElement(
+        request("/projects/${encode(project)}/events/${encode(eventId)}/contract-patch", body(), timeoutSeconds = 190))
 
     override suspend fun stream(projects: List<String>, onOpen: suspend () -> Unit, onEvent: suspend (ChangeEvent) -> Unit) {
         val response = send(builder("/events/stream?projects=${encode(projects.joinToString(","))}&updates=1")
@@ -141,6 +159,7 @@ class DeveloperAssistantApi(
 
     private companion object {
         const val MAX_ERROR = 64 * 1024
+        fun body(vararg fields: Pair<String, String?>) = JsonObject(fields.mapNotNull { (name, value) -> value?.let { name to JsonPrimitive(it) } }.toMap())
         fun encode(value: String): String = URLEncoder.encode(value, UTF_8).replace("+", "%20")
     }
 }

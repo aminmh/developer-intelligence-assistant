@@ -29,6 +29,7 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.tree.TreeUtil
 import io.github.aminmh.developerassistant.AlertsService
 import io.github.aminmh.developerassistant.AlertsView
+import io.github.aminmh.developerassistant.ClientCode
 import io.github.aminmh.developerassistant.Phase
 import io.github.aminmh.developerassistant.core.anchorRequest
 import io.github.aminmh.developerassistant.core.changePage
@@ -101,6 +102,8 @@ class ChangesPanel(private val project: Project, private val onCount: (Int) -> U
         })
         PopupHandler.installPopupMenu(tree, DefaultActionGroup(
             ForEvent("Acknowledge", "acknowledge") { alerts.acknowledge(it) },
+            ForEvent("Regenerate API Client…", "regenerateClient") { project.service<ClientCode>().regenerate(it) },
+            ForEvent("Propose Contract Update", "proposeContractPatch") { project.service<ClientCode>().proposeUpdate(it) },
         ), "DeveloperAssistantChanges")
 
         val splitter = OnePixelSplitter(false, "DeveloperAssistant.changes", 0.5f)

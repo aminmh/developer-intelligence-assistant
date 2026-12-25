@@ -8,6 +8,8 @@
       <li>A notification when a contract or the back-end code behind it changes, with who changed it and where.</li>
       <li>A mark on every line that calls the changed operation.</li>
       <li>A list of all changes, what each one breaks, and the calls it affects.</li>
+      <li>Client code generated from the new contract, written only after you have seen the differences.</li>
+      <li>For back-end developers: what a contract change would break, before it is committed.</li>
     </ul>
     <p>You need a Developer Assistant server and an IDE token from its settings.</p>
   ]]></description>
@@ -45,5 +47,9 @@
       <action id="DeveloperAssistant.SignOut" class="io.github.aminmh.developerassistant.ui.SignOutAction"
               text="Sign Out of Developer Assistant" icon="AllIcons.Actions.Exit"/>
     </group>
+    <action id="DeveloperAssistant.CheckContract" class="io.github.aminmh.developerassistant.ui.CheckContractAction"
+            text="Check What This Contract Change Breaks" icon="AllIcons.Actions.Preview">
+      <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+    </action>
   </actions>
 </idea-plugin>

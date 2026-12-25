@@ -92,8 +92,8 @@ data class AlertsView(
 @Service(Service.Level.PROJECT)
 class AlertsService(private val project: Project, private val scope: CoroutineScope) : DeliveryHost {
     /** Lives from finding the projects until the next restart. */
-    private class Session(val api: DeveloperAssistantApi, val roots: Map<String, List<VirtualFile>>) {
-        @Volatile var delivery: Delivery? = null
+    class Session(val api: DeveloperAssistantApi, val roots: Map<String, List<VirtualFile>>) {
+        @Volatile internal var delivery: Delivery? = null
     }
 
     /** A request to show an event; a new object each time, so the same event can be asked for again. */
@@ -119,6 +119,7 @@ class AlertsService(private val project: Project, private val scope: CoroutineSc
 
     val view: StateFlow<AlertsView> = current.asStateFlow()
     val shown: StateFlow<Shown?> = asked.asStateFlow()
+    val connection: Session? get() = session
     val projects: List<String> get() = session?.roots?.keys?.toList().orEmpty()
 
     init {
@@ -135,6 +136,7 @@ class AlertsService(private val project: Project, private val scope: CoroutineSc
         session = null
         events.clear(); details.clear(); freshness.clear(); failures.clear()
         project.service<AffectedLines>().show(emptyList())
+        project.service<DraftCheck>().clear()
         if (!TrustedProjects.isProjectTrusted(project)) return show(Phase.UNTRUSTED)
         show(Phase.STARTING)
         val token = withContext(Dispatchers.IO) { TokenStore.read() }
@@ -146,6 +148,7 @@ class AlertsService(private val project: Project, private val scope: CoroutineSc
             val session = Session(api, roots).also { session = it }
             if (roots.isEmpty()) show(Phase.NO_PROJECT) else coroutineScope {
                 launch { for (request in refreshes) refresh(session) }
+                launch { readContracts(session) }
                 val delivery = Delivery(api, this@AlertsService, roots.keys.toList()).also { session.delivery = it }
                 show(Phase.READY)
                 delivery.run()
@@ -159,6 +162,15 @@ class AlertsService(private val project: Project, private val scope: CoroutineSc
             delay(RESTART_AFTER_MS)
             restart()
         } finally { client.shutdownNow() }
+    }
+
+    /** Which contract files are served from here, and whether generated client code fell behind. Alerts work without either. */
+    private suspend fun readContracts(session: Session) {
+        for (id in session.roots.keys) try {
+            val contracts = session.api.contracts(id)
+            project.service<DraftCheck>().serve(session, id, contracts)
+            project.service<ClientCode>().checkGenerated(contracts)
+        } catch (error: CancellationException) { throw error } catch (error: Exception) { log.warn("The contracts of $id could not be read: ${error.message}") }
     }
 
     /** Chosen IDs, else a teammate token's own projects, else what the Git remotes belong to; with the folders that hold the code. */
@@ -230,14 +242,20 @@ class AlertsService(private val project: Project, private val scope: CoroutineSc
                 showChange(event.eventId)
             })
             .addAction(NotificationAction.createSimple("Acknowledge") { acknowledge(event.eventId) })
+        if (event.canProposeContractPatch) notification.addAction(NotificationAction.createSimple("Propose contract update") {
+            project.service<ClientCode>().proposeUpdate(event.eventId)
+        })
         notifications[event.eventId] = notification
         notification.whenExpired { notifications.remove(event.eventId, notification) }
         notification.notify(project)
     }
 
-    /** A plain message that is not about one change. */
-    fun tell(text: String) = NotificationGroupManager.getInstance().getNotificationGroup("Developer Assistant")
-        .createNotification("Developer Assistant", escape(text), NotificationType.WARNING).notify(project)
+    /** A plain message, with what can be done about it. */
+    fun tell(text: String, type: NotificationType = NotificationType.WARNING, vararg actions: NotificationAction) {
+        val notification = NotificationGroupManager.getInstance().getNotificationGroup("Developer Assistant").createNotification("Developer Assistant", escape(text), type)
+        actions.forEach(notification::addAction)
+        notification.notify(project)
+    }
 
     /** Load what the open changes affect and mark it. One at a time, so an earlier round never puts back old marks. */
     private suspend fun refresh(session: Session) {
@@ -295,6 +313,8 @@ class AlertsService(private val project: Project, private val scope: CoroutineSc
             publish()
         }
     }
+
+    fun event(eventId: String): ChangeEvent? = events.get(eventId)
 
     /** The folders that hold the code of a server project. */
     fun rootsOf(projectId: String): List<VirtualFile> = session?.roots?.get(projectId).orEmpty()

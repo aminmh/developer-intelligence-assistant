@@ -30,6 +30,12 @@ class AlertConfigurable : BoundConfigurable("Developer Assistant") {
             row { checkBox("Uncommitted drafts that a back-end developer shares").bindSelected(settings.state::notifyDrafts) }
             row { checkBox("Changes on branches that are not merged yet").bindSelected(settings.state::notifyBranches) }
         }
+        group("Contracts That You Serve") {
+            row {
+                checkBox("Check a contract file when I save it").bindSelected(settings.state::checkDrafts)
+                    .comment("Shows what the change would break for consumers. Nothing is shared until you choose “Warn consumers”.")
+            }
+        }
     }
 
     private fun label(severity: Severity) = when (severity) {

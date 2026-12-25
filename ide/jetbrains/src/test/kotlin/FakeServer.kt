@@ -15,6 +15,10 @@ class FakeServer : AutoCloseable {
     val matches = ConcurrentHashMap<String, String>()
     val events = CopyOnWriteArrayList<String>()
     val details = ConcurrentHashMap<String, String>()
+
+    /** Answers by the end of the path, for example `/contracts`. */
+    val answers = ConcurrentHashMap<String, String>()
+    val posted = CopyOnWriteArrayList<Pair<String, String>>()
     @Volatile var mine = "null"
     @Volatile var meStatus = 200
     @Volatile var ackStatus = 200
@@ -27,7 +31,10 @@ class FakeServer : AutoCloseable {
         server.createContext("/") { exchange ->
             val path = exchange.requestURI.path
             asked += "${exchange.requestMethod} ${exchange.requestURI} ${exchange.requestHeaders.getFirst("Authorization")}"
+            if (exchange.requestMethod == "POST") posted += path to exchange.requestBody.readBytes().decodeToString()
+            val set = answers.entries.firstOrNull { path.endsWith(it.key) }
             when {
+                set != null -> answer(exchange, 200, set.value)
                 path == "/api/ide/me" -> answer(exchange, meStatus, if (meStatus == 200) """{"projects":$mine}""" else """{"error":"no"}""")
                 path == "/api/ide/projects/match" -> {
                     val remote = URLDecoder.decode(exchange.requestURI.rawQuery.substringAfter("remote="), "UTF-8")

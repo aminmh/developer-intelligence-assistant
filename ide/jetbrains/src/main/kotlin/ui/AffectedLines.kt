@@ -10,6 +10,8 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.search.FilenameIndex
 import com.intellij.psi.search.GlobalSearchScope
 import io.github.aminmh.developerassistant.core.Mark
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** The marks of the open changes, as [AffectedCallInspection] shows them. Replaced as a whole when the changes do. */
 @Service(Service.Level.PROJECT)
@@ -46,3 +48,10 @@ class AffectedLines(private val project: Project) {
         }
     }
 }
+
+/**
+ * The file at `path` below this folder as it is on disk now. The IDE learns late about files that a terminal or Git made,
+ * and until then `findFileByRelativePath` says that they do not exist. Not inside a read action.
+ */
+suspend fun VirtualFile.onDisk(path: String): VirtualFile? =
+    withContext(Dispatchers.IO) { fileSystem.refreshAndFindFileByPath("${this@onDisk.path}/$path")?.also { it.refresh(false, false) } }

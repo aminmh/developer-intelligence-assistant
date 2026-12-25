@@ -9,27 +9,54 @@ import com.intellij.codeInspection.ProblemHighlightType
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.TextRange
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiFile
 import io.github.aminmh.developerassistant.AlertsService
+import io.github.aminmh.developerassistant.ClientCode
+import io.github.aminmh.developerassistant.DraftCheck
 import io.github.aminmh.developerassistant.core.Mark
 import io.github.aminmh.developerassistant.core.MarkLevel
+import io.github.aminmh.developerassistant.core.Severity
 import io.github.aminmh.developerassistant.core.anchorRequest
+import io.github.aminmh.developerassistant.core.commandsFor
+import io.github.aminmh.developerassistant.core.draftMessages
+import io.github.aminmh.developerassistant.core.operationLine
 
 /** Marks the lines that call a changed API operation, in files of every language. */
 class AffectedCallInspection : LocalInspectionTool() {
     override fun checkFile(file: PsiFile, manager: InspectionManager, isOnTheFly: Boolean): Array<ProblemDescriptor>? {
         // A Vue or PHP file has one tree per language in it; report once.
         if (file != file.viewProvider.getPsi(file.viewProvider.baseLanguage)) return null
-        val marks = file.project.service<AffectedLines>().of(file.virtualFile ?: return null).ifEmpty { return null }
-        return marks.map { mark ->
+        val target = file.virtualFile ?: return null
+        val alerts = file.project.service<AlertsService>()
+        val calls = file.project.service<AffectedLines>().of(target).map { mark ->
             val (range, moved) = place(mark, file.text)
+            val commands = alerts.event(mark.eventId)?.let(::commandsFor).orEmpty()
             manager.createProblemDescriptor(file, range, plain(mark.message) + if (moved) " (location re-found after local edits)" else "", when (mark.level) {
                 MarkLevel.BREAKING -> ProblemHighlightType.GENERIC_ERROR
                 MarkLevel.RISKY -> ProblemHighlightType.WARNING
                 MarkLevel.INFO -> ProblemHighlightType.WEAK_WARNING
-            }, isOnTheFly, ChangeFix("Show what changed", mark.eventId, AlertsService::showChange),
-                ChangeFix("Acknowledge this API change", mark.eventId, AlertsService::acknowledge))
-        }.toTypedArray()
+            }, isOnTheFly, *listOfNotNull(
+                Fix("Show what changed") { it.service<AlertsService>().showChange(mark.eventId) },
+                Fix("Acknowledge this API change") { it.service<AlertsService>().acknowledge(mark.eventId) },
+                Fix("Regenerate the API client from the new contract") { it.service<ClientCode>().regenerate(mark.eventId) }.takeIf { "regenerateClient" in commands },
+                Fix("Propose a contract update") { it.service<ClientCode>().proposeUpdate(mark.eventId) }.takeIf { "proposeContractPatch" in commands },
+            ).toTypedArray())
+        }
+        return (calls + draft(file, target, manager, isOnTheFly)).toTypedArray().ifEmpty { null }
+    }
+
+    /** The operations that an uncommitted change to this contract file would break for its consumers. */
+    private fun draft(file: PsiFile, target: VirtualFile, manager: InspectionManager, isOnTheFly: Boolean): List<ProblemDescriptor> {
+        val preview = file.project.service<DraftCheck>().draftOf(target)?.preview ?: return emptyList()
+        val lines = lineRanges(file.text)
+        return draftMessages(preview).map { (operation, message) ->
+            val line = lines[(operationLine(file.text, operation) ?: 0).coerceIn(lines.indices)]
+            manager.createProblemDescriptor(file, visible(file.text, line), plain(message),
+                if (preview.maxSeverity == Severity.BREAKING) ProblemHighlightType.WARNING else ProblemHighlightType.WEAK_WARNING, isOnTheFly,
+                Fix("Show what this contract change breaks") { it.service<DraftCheck>().showImpact(target) },
+                Fix("Warn the consumers of this contract") { it.service<DraftCheck>().share(target) })
+        }
     }
 
     /** Where a mark is in the current text, and whether its request has moved. */
@@ -56,11 +83,11 @@ class AffectedCallInspection : LocalInspectionTool() {
     private fun plain(message: String) = message.replace("#ref", "# ref").replace("#loc", "# loc")
 }
 
-/** Changes no file: it asks the project's service to do something with the change. */
-private class ChangeFix(private val text: String, private val eventId: String, private val action: AlertsService.(String) -> Unit) : LocalQuickFix {
+/** Changes no file: it asks one of the project's services to do something. */
+private class Fix(private val text: String, private val action: (Project) -> Unit) : LocalQuickFix {
     override fun getFamilyName() = text
     override fun startInWriteAction() = false
     override fun availableInBatchMode() = false
     override fun generatePreview(project: Project, previewDescriptor: ProblemDescriptor): IntentionPreviewInfo = IntentionPreviewInfo.EMPTY
-    override fun applyFix(project: Project, descriptor: ProblemDescriptor) = project.service<AlertsService>().action(eventId)
+    override fun applyFix(project: Project, descriptor: ProblemDescriptor) = action(project)
 }

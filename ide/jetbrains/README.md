@@ -6,6 +6,12 @@ Warns you in PhpStorm, WebStorm, IntelliJ IDEA and the other JetBrains IDEs (202
 - **Marks** on the lines that call the changed operation, also when you moved them and have not saved. Alt+Enter shows what changed or acknowledges it.
 - **API Changes** tool window: every change, what it breaks and the calls it affects. Double-click a call to open it.
 - **Status bar**: the number of new changes, and which project can't be reached.
+- **Regenerate API Client…** on a change makes TypeScript models, an Angular service, React hooks or Vue composables from the new contract. You see the differences first, and nothing is written before you confirm. You are told once when the generated code falls behind the contract.
+
+For back-end developers:
+
+- **Contract drafts**: saving a contract file checks it against the committed version and marks what would break for consumers. Nothing is shared until you choose **Warn consumers**.
+- **Propose Contract Update** on a code change asks the AI for the matching part of the contract, and opens it as a text of its own.
 
 ## Set up
 
@@ -21,6 +27,7 @@ The plugin finds the project by its Git remotes. If it can't, it offers to enter
 | Notify about | Breaking and risky changes |
 | Notify about uncommitted drafts | On |
 | Notify about branches that are not merged | Off |
+| Check a contract file when I save it | On |
 
 The token is kept in the IDE's password store. It is sent only to the server address in these settings, which a project cannot change. In a project that you do not trust (safe mode), the plugin sends nothing. It uses the IDE's proxy and certificates.
 
