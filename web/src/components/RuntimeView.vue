@@ -9,7 +9,7 @@ import RemoteHostMonitor from './RemoteHostMonitor.vue';
 import RuntimeSetupWizard from './runtime/RuntimeSetupWizard.vue';
 import ToggleCard from './ToggleCard.vue';
 import { makeRequest } from '../ui/makeRequest';
-import { runtimeOptionLabel, runtimeProjectOptions } from '../utils/runtimeProjects';
+import { agoText, pointAtOptions, receivingOption, revisionEnvLine, setupRevisionId, unindexedReporter, type UnindexedRevision, runtimeOptionLabel, runtimeProjectOptions, traceNote } from '../utils/runtimeProjects';
 import { subscribeRuntimeUpdates } from '../ui/runtimeEvents';
 import { useUrlTab } from '../composables/useUrlTab';
 import { useProjectScope } from '../composables/useProjectScope';
@@ -74,8 +74,14 @@ const error = ref('');
 const setupState = ref<'idle' | 'starting' | 'running' | 'complete' | 'cancelled' | 'error'>('idle');
 const setupMessage = ref('');
 const activeOperation = ref<'setup' | 'cleanup' | 'remove' | 'install' | 'extension' | 'hook' | ''>('');
-type SavedSetup = { phase: string; project_id: string; environment: string; commit?: string | null; compose_project?: string | null; services?: string[] };
+type SavedSetup = { phase: string; project_id: string; environment: string; commit?: string | null; revision_id?: string | null; compose_project?: string | null; services?: string[] };
 const savedSetups = ref<SavedSetup[]>([]);
+const setupRevision = (item: Pick<SavedSetup, 'project_id' | 'commit' | 'revision_id'>) => setupRevisionId(item, projects.value);
+const showSetupRevision = (item: SavedSetup) => {
+  const revision = setupRevision(item);
+  const target = revision ? options.value.find((option) => option.project_id === item.project_id && option.revision_id === revision) : null;
+  if (target) selectedKey.value = target.key;
+};
 const setupKey = (item: Pick<SavedSetup, 'project_id' | 'environment'>) => `${item.project_id}@${item.environment}`;
 const setupLabel = (item: Pick<SavedSetup, 'project_id' | 'environment'>) => `${item.project_id} · ${item.environment}`;
 // The first setup, for the banner that describes the most relevant one.
@@ -124,8 +130,12 @@ const scopedOptions = computed(() => scope.projectId.value
   : options.value);
 const preferredKey = () => {
   const list = scopedOptions.value;
+  // "Latest" means the newest indexed revision, but the one the application reports under is the one to monitor:
+  // after a newer revision is indexed, the project would otherwise open on an empty revision.
+  const receiving = scope.revision.value === 'latest' && scope.projectId.value ? receivingOption(list, scope.projectId.value) : null;
   const wanted = scope.revision.value === 'latest' ? scope.resolvedRevision.value?.revision_id : scope.revision.value;
-  return (wanted && list.find((item) => item.revision_id === wanted)?.key)
+  return receiving?.key
+    || (wanted && list.find((item) => item.revision_id === wanted)?.key)
     || list.find((item) => item.revision_id)?.key || list[0]?.key || '';
 };
 let syncingFromScope = false;
@@ -154,6 +164,17 @@ watch(selectedKey, (key) => {
   if (picked.project_id !== scope.projectId.value || nextRevision !== scope.revision.value) keepLocalPick = true;
   scope.select(picked.project_id, nextRevision);
 });
+// Which revision is receiving traces: say so, or point to the revision that is when this one is silent.
+const traceHint = computed(() => traceNote(selected.value, scopedOptions.value));
+// The app reports under a revision that is not indexed (removed, or never indexed): no entry in the picker can match its traces.
+const orphan = computed(() => scope.projectId.value ? unindexedReporter(unindexed.value, options.value, scope.projectId.value) : null);
+const pointAt = computed(() => scope.projectId.value ? pointAtOptions(options.value, scope.projectId.value) : []);
+const copiedEnv = ref('');
+const copyEnvLine = async (revisionId: string) => {
+  try { await navigator.clipboard.writeText(revisionEnvLine(revisionId)); copiedEnv.value = revisionId; setTimeout(() => { if (copiedEnv.value === revisionId) copiedEnv.value = ''; }, 1800); }
+  catch { toast.error('The line could not be copied.'); }
+};
+const switchToReceiving = () => { const target = traceHint.value.target; if (target) selectedKey.value = target.key; };
 const requestAnalysisKey = (traceId: string) => `${selected.value?.project_id || ''}:${selected.value?.revision_id || ''}:${traceId}`;
 const visibleRequests = computed(() => (requestList.value?.requests || []).filter((request) => !hiddenTraceIds.value.has(request.trace_id)));
 const requestPageCount = computed(() => Math.max(1, Math.ceil(visibleRequests.value.length / REQUESTS_PER_PAGE)));
@@ -164,6 +185,14 @@ const deleteTargetMessage = computed(() => {
   const count = deleteTarget.value?.traceIds.length || 0;
   return `Delete telemetry for ${count} loaded request trace${count === 1 ? '' : 's'}? This removes all stored spans for these traces in the selected project and revision, including database-call spans. Runtime aggregate metrics for those spans will decrease. This cannot be undone.`;
 });
+const unindexed = ref<UnindexedRevision[]>([]);
+const loadUnindexed = async () => {
+  try {
+    const response = await makeRequest('/api/runtime/unindexed-revisions');
+    const data = await response.json().catch(() => ({}));
+    unindexed.value = response.ok && Array.isArray(data.revisions) ? data.revisions : [];
+  } catch { unindexed.value = []; }
+};
 const loadProjects = async (quiet = false) => {
   loadingProjects.value = true;
   try {
@@ -173,6 +202,7 @@ const loadProjects = async (quiet = false) => {
     error.value = '';
     projects.value = data.projects || [];
     applyScope(false);
+    void loadUnindexed();
   } catch (cause: any) {
     error.value = cause?.message || 'Could not load runtime project inventory.';
     if (!quiet) toast.error(error.value);
@@ -1075,10 +1105,36 @@ const setupBannerTone = computed(() => (setupState.value === 'error' ? 'bad' : s
           <b v-else-if="activeOperation === 'install'">{{ setupState === 'complete' ? 'Indexr library installed' : setupState === 'cancelled' ? 'Install cancelled' : setupState === 'error' ? 'Library install needs attention' : 'Installing the Indexr library' }}</b>
           <b v-else>{{ setupState === 'complete' ? (activeOperation === 'cleanup' ? 'Cleanup complete' : activeOperation === 'remove' ? 'Local container removal complete' : activeOperation === 'setup' ? 'Setup complete' : savedSetup ? 'Existing setup record' : 'Setup complete') : setupState === 'cancelled' ? (activeOperation === 'cleanup' ? 'Cleanup cancelled' : activeOperation === 'remove' ? 'Local container removal cancelled' : 'Setup cancelled') : setupState === 'error' ? (activeOperation === 'cleanup' ? 'Cleanup needs attention' : activeOperation === 'remove' ? 'Local container removal needs attention' : 'Setup failed') : activeOperation === 'cleanup' ? 'Runtime cleanup' : activeOperation === 'remove' ? 'Local container removal' : 'Runtime setup' }}</b>
           <span class="rt-block">{{ setupMessage }}</span>
-          <span v-for="item in savedSetups" :key="setupKey(item)" class="rt-block">{{ setupLabel(item) }} — Compose project: {{ item.compose_project || 'unknown' }} · Services: {{ (item.services || []).join(', ') || 'none recorded' }}.</span>
+          <span v-for="item in savedSetups" :key="setupKey(item)" class="rt-block">{{ setupLabel(item) }} — Compose project: {{ item.compose_project || 'unknown' }} · Services: {{ (item.services || []).join(', ') || 'none recorded' }}.
+            <template v-if="setupRevision(item)"> Set up with revision <code>{{ setupRevision(item)!.slice(4, 12) }}</code>{{ item.commit ? ` (commit ${item.commit.slice(0, 7)})` : '' }}. <button type="button" class="rt-link" @click="showSetupRevision(item)">Show that revision</button></template>
+            <template v-else-if="item.commit"> Set up with commit <code>{{ item.commit.slice(0, 7) }}</code>; no indexed revision matches it.</template>
+          </span>
           <span v-if="savedSetups.length" class="rt-block">Available containers are listed below.</span>
         </div>
       </div>
+
+      <div v-if="orphan" class="rt-banner" data-tone="warn" role="status">
+        <AlertTriangle aria-hidden="true" />
+        <div class="rt-banner-text">
+          <b>{{ orphan.project_id }} reports under a revision that is not indexed</b>
+          <span class="rt-block">Traces arrive under revision <code>{{ orphan.revision_id.slice(4, 12) }}</code> (last seen {{ agoText(orphan.last_span_at) }}), but that revision is not in the index, so no revision below can show them. It was removed or never indexed.</span>
+          <span v-if="pointAt.length" class="rt-block">Point the app at an indexed revision: set <code>INDEXER_REVISION_ID</code> in its .env (and <code>indexer.revision_id</code> inside <code>OTEL_RESOURCE_ATTRIBUTES</code> if it sets one), then restart it.</span>
+          <span v-if="!pointAt.length" class="rt-block">No revision of this project is indexed yet. Run <b>Set up Runtime</b> to index one.</span>
+          <span v-for="item in pointAt" :key="item.key" class="rt-block">
+            <code>{{ item.revision_id!.slice(4, 12) }}</code> · {{ [item.commit?.branch, item.commit_sha?.slice(0, 7)].filter(Boolean).join(' ') || 'indexed' }}{{ item.updated_at ? ` · indexed ${agoText(item.updated_at.replace(' ', 'T') + 'Z')}` : '' }}
+            <button type="button" class="rt-link" @click="copyEnvLine(item.revision_id!)">{{ copiedEnv === item.revision_id ? 'Copied' : 'Copy INDEXER_REVISION_ID line' }}</button>
+          </span>
+        </div>
+      </div>
+      <div v-else-if="traceHint.kind === 'elsewhere' && traceHint.target" class="rt-banner" data-tone="warn" role="status">
+        <AlertTriangle aria-hidden="true" />
+        <div class="rt-banner-text">
+          <b>This revision has sent no traces</b>
+          <span class="rt-block">{{ traceHint.target.project_id }} sends traces under revision <code>{{ traceHint.target.revision_id?.slice(4, 12) }}</code>{{ traceHint.target.commit?.branch ? ` (${traceHint.target.commit.branch})` : traceHint.target.commit_sha ? ` (commit ${traceHint.target.commit_sha.slice(0, 7)})` : '' }}, last seen {{ agoText(traceHint.target.telemetry?.last_span_at) }}. That is the revision your application is configured with.</span>
+        </div>
+        <button type="button" class="rt-btn" @click="switchToReceiving">Show that revision</button>
+      </div>
+      <p v-else-if="traceHint.kind === 'receiving' && selected?.telemetry" class="rt-hint">Receiving traces under this revision · last server span {{ agoText(selected.telemetry.last_span_at) }} · {{ selected.telemetry.server_spans.toLocaleString() }} requests in 30 days.</p>
 
       <RemoteHostMonitor />
 

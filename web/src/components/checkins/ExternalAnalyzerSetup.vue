@@ -11,6 +11,7 @@ type Settings = {
 };
 type Capability = { enabled: boolean; status: 'ready' | 'unavailable'; reason?: string | null; scanner_available?: boolean; analyzer_available?: boolean; version?: string };
 const props = defineProps<{ projectId: string }>();
+const emit = defineEmits<{ saved: [] }>();
 const blank = (): Settings => ({ sonarqube: { enabled: false, server_url: '', project_key: '', source_upload_consent: false }, worker: { enabled: false, endpoint: '', certificate_sha256: '', source_transfer_consent: false } });
 const settings = ref<Settings>(blank());
 const capabilities = ref<{ worker?: Capability; sonarqube?: Capability }>({});
@@ -127,6 +128,7 @@ const save = async () => {
     }
     tokenSaved.value = data.sonarqube_credential?.saved === true;
     message.value = 'External analyzer settings saved for this project.';
+    emit('saved');
   } catch (cause: any) { error.value = cause?.message || 'External analyzer settings could not be saved.'; }
   finally { saving.value = false; }
 };

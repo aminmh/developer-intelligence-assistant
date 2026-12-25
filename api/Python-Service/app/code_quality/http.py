@@ -54,6 +54,7 @@ from code_quality.external_analyzers import (
 from code_quality.remote_worker import (
     RemoteWorkerError,
     check_sonarqube_access as check_worker_sonarqube_access,
+    list_sonarqube_issues as list_worker_sonarqube_issues,
     check_worker,
     get_worker_fingerprint,
 )
@@ -269,6 +270,40 @@ async def check_external_sonarqube_access(project_id: str, request: Request) -> 
         raise HTTPException(422, str(exc)) from exc
     except (ValueError, TypeError, json.JSONDecodeError) as exc:
         raise HTTPException(422, "SonarQube access-check settings are invalid.") from exc
+
+
+@router.post("/projects/{project_id}/external-analyzers/sonarqube/issues")
+async def list_external_sonarqube_issues(project_id: str, request: Request) -> dict:
+    """Open SonarQube issues of the saved project settings, for the Check-ins view; reads results only."""
+    _authorize(request)
+    try:
+        validate_project_id(project_id)
+        raw = await request.body()
+        if len(raw) > 16_000:
+            raise HTTPException(413, "SonarQube findings request exceeds the size limit.")
+        payload = json.loads(raw or b"{}")
+        if not isinstance(payload, dict) or set(payload) - {"sonarqube_token"}:
+            raise HTTPException(422, "SonarQube findings request is invalid.")
+        token = payload.get("sonarqube_token")
+        if not isinstance(token, str) or not token.strip() or len(token) > 8192:
+            raise HTTPException(422, "Save a valid SonarQube token before reading findings.")
+        saved = ExternalAnalyzerSettingsStore().get(project_id)
+        sonar, worker = saved.get("sonarqube", {}), saved.get("worker", {})
+        if not sonar.get("server_url") or not sonar.get("project_key"):
+            raise ExternalAnalyzerError("Set the SonarQube server and project key before reading findings.")
+        if not worker.get("endpoint") or not worker.get("certificate_sha256"):
+            raise ExternalAnalyzerError("Configure the worker HTTPS address and certificate fingerprint before reading SonarQube findings.")
+        target = {"enabled": True, "endpoint": worker["endpoint"],
+                  "certificate_sha256": worker["certificate_sha256"], "source_transfer_consent": False}
+        return await run_in_threadpool(
+            list_worker_sonarqube_issues, target, sonar["server_url"], sonar["project_key"], token,
+        )
+    except HTTPException:
+        raise
+    except (ExternalAnalyzerError, RemoteWorkerError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise HTTPException(422, "SonarQube findings request is invalid.") from exc
 
 
 @router.put("/projects/{project_id}/external-analyzers")

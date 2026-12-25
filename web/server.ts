@@ -837,6 +837,20 @@ async function startServer() {
     }
   });
 
+  // Revisions that send traces but are not indexed: the application's INDEXER_REVISION_ID names one that was removed or never indexed.
+  app.get('/api/runtime/unindexed-revisions', async (_req, res) => {
+    try {
+      const pyRes = await fetch(`${PYTHON_API_URL}/telemetry/runtime/unindexed-revisions`, { headers: { 'X-Internal-Secret': INTERNAL_SECRET } });
+      const data = await pyRes.json().catch(() => []);
+      if (!pyRes.ok || !Array.isArray(data)) return res.status(pyRes.status || 502).json({ detail: 'Unindexed revisions are unavailable.' });
+      const user = (res.locals as any).authUser;
+      return res.json({ revisions: data.filter((item: any) => typeof item.project_id === 'string'
+        && (authIsGlobalAdmin(user) || Boolean(authRoleFor(user, item.project_id)))) });
+    } catch {
+      return res.status(502).json({ detail: 'Unindexed revisions are unavailable.' });
+    }
+  });
+
   app.get('/api/runtime/projects/:projectId/snapshots/:commitSha', async (req, res) => {
     try {
       const user = (res.locals as any).authUser;

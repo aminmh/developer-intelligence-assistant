@@ -890,6 +890,7 @@ def serve_helper() -> None:
                 try:
                     setups = [{"phase": saved.get("phase", "incomplete"), "project_id": saved.get("project_id"),
                                "environment": saved.get("environment"), "commit": saved.get("commit"),
+                               "revision_id": saved.get("revision_id") or (saved.get("app_env") or {}).get("revision_id"),
                                "compose_project": (saved.get("project") or {}).get("name") if isinstance(saved.get("project"), dict) else None,
                                "services": saved.get("services", [])} for saved in list_states()]
                     if not setups: return self._json(200, {"configured": False, "setups": []})
@@ -2374,7 +2375,7 @@ def apply_setup_plan(plan: dict, approve=None) -> dict:
     project = plan["project"]
     CURRENT_SETUP.clear()
     CURRENT_SETUP.update({"version": 1, "project_id": plan["project_id"], "environment": plan["environment"],
-                          "commit": plan["commit"], "project": project, "services": plan["services"],
+                          "commit": plan["commit"], "revision_id": plan.get("revision_id"), "project": project, "services": plan["services"],
                           "label_values": plan["labels"], "compose_originals": {}, "compose_hashes": {},
                           "phase": "starting"})
     changed = [Path(path) for path in plan["proposed"]]
