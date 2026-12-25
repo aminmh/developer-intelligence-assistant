@@ -356,11 +356,11 @@ app = FastAPI(
 from telemetry.http import (
     router as telemetry_router,
     host_router as telemetry_host_router,
-    runtime_router as telemetry_runtime_router,
     git_router as telemetry_git_router,
     chat_router as telemetry_chat_router,
     working_tree_router as telemetry_working_tree_router,
 )
+from telemetry.runtime_http import runtime_router as telemetry_runtime_router  # noqa: E402 — after app exists
 app.include_router(telemetry_router)
 app.include_router(telemetry_host_router)
 app.include_router(telemetry_runtime_router)
@@ -383,6 +383,8 @@ app.include_router(chat_prompt_router)
 app.include_router(system_router)
 app.include_router(evaluator_router)
 app.include_router(embedding_jobs_router)
+from rag.feedback_http import router as route_feedback_router  # noqa: E402 — after app exists
+app.include_router(route_feedback_router)
 app.include_router(code_quality_router)
 app.include_router(schema_draft_router)
 from routers.code_tools import router as code_tools_router  # noqa: E402 — after app exists
@@ -398,12 +400,20 @@ app.include_router(testguard_router)
 from release.http import router as release_router  # noqa: E402 — after app exists
 app.include_router(release_router)
 from release.baseline import recorded_revisions  # noqa: E402 — after app exists
+from code_quality.service import remove_revision_reports, reported_revisions  # noqa: E402 — after app exists
+from handoff.holds import held_revisions  # noqa: E402 — after app exists
+from index.revision_removal import remove_with_revision  # noqa: E402 — after app exists
 from telemetry.retention import keep_revisions  # noqa: E402 — after app exists
+# What a feature stores or needs per revision. A feature that is switched off keeps its data, so it still registers.
+remove_with_revision("assessment", remove_revision_reports)
+keep_revisions("assessment", "Has a Code Quality assessment report.", reported_revisions)
+keep_revisions("handoff", "Held for a project handoff.", held_revisions)
 keep_revisions("release-gate", "Recorded release baseline of an environment.", recorded_revisions)
 app.include_router(remote_consent_router)
 app.include_router(tool_approvals_router)
-from routers.api_contracts import router as api_contracts_router  # noqa: E402 — after app exists
+from routers.api_contracts import router as api_contracts_router, upload_router as contract_upload_router  # noqa: E402
 app.include_router(api_contracts_router)
+app.include_router(contract_upload_router)
 from routers.frontend import router as frontend_router  # noqa: E402 — after app exists
 app.include_router(frontend_router)
 from runs.http import router as runs_router  # noqa: E402 — after app exists
@@ -430,9 +440,33 @@ app.include_router(data_checks_router)
 from api_contracts.service import contract_service  # noqa: E402 — after app exists
 from index import revision_hooks  # noqa: E402 — after app exists
 from release.auto import record_deployed_quietly, start_checks_quietly  # noqa: E402 — after app exists
+from telemetry.events import publish_runtime_update  # noqa: E402 — after app exists
 revision_hooks.on_ready("api-contracts", contract_service.on_revision_ready)
 revision_hooks.on_ready("release-gate", start_checks_quietly)
 revision_hooks.on_deployed("release-gate", record_deployed_quietly)
+revision_hooks.on_deployments_changed("runtime", publish_runtime_update)
+
+# What features add to the core: tools for the model, recovery of runs a restart interrupted, and errors for change
+# impact. Code that uses these without importing main gets the core's part only.
+from agent_tools.builtins import register_tools  # noqa: E402 — after app exists
+from agent_tools.contracts import CONTRACT_TOOLS  # noqa: E402 — after app exists
+from agent_tools.frontend import FRONTEND_TOOLS  # noqa: E402 — after app exists
+from agent_tools.regression import REGRESSION_TOOLS  # noqa: E402 — after app exists
+from agent_tools.static_rules import STATIC_RULE_TOOLS  # noqa: E402 — after app exists
+from agent_tools.testing import TESTING_TOOLS  # noqa: E402 — after app exists
+from code_quality.performance import on_runs_interrupted  # noqa: E402 — after app exists
+from inspection.impact_service import report_symbol_errors  # noqa: E402 — after app exists
+from regression.store import on_checks_interrupted, on_replays_interrupted  # noqa: E402 — after app exists
+from runs.store import register_recovery  # noqa: E402 — after app exists
+from telemetry.sentry.store import recent_symbol_errors  # noqa: E402 — after app exists
+register_tools("frontend", [*CONTRACT_TOOLS, *FRONTEND_TOOLS])
+register_tools("regression", REGRESSION_TOOLS)
+register_tools("test-checks", TESTING_TOOLS)
+register_tools("code-quality", STATIC_RULE_TOOLS)
+register_recovery("regression_check", on_checks_interrupted)
+register_recovery("regression_replay", on_replays_interrupted)
+register_recovery("performance", on_runs_interrupted)
+report_symbol_errors(recent_symbol_errors)
 
 app.add_middleware(
     CORSMiddleware,
@@ -515,7 +549,7 @@ def docretrieval_deps(workspace: str = ""):
 )
 def docretrieval_test(body: dict):
     """Probe the doc-retrieval pipeline for a package/query."""
-    from rag.doc_retrieval import retrieve_documentation
+    from knowledge.doc_retrieval import retrieve_documentation
 
     package = (body.get("package") or "laravel/framework").strip()
     query = (body.get("query") or "routing basics").strip()
@@ -1486,7 +1520,7 @@ def _answer_context(
     results, searched = _merge_plan_results(outputs)
     rerank_summary = None
     if settings.reranker_enabled and results:
-        from rag.reranker import rerank
+        from index.reranker import rerank
 
         results = results[:min(len(results), int(settings.reranker_max_candidates))]
         rerank_summary = rerank(query, results)

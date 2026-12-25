@@ -207,7 +207,7 @@ def _line(text: str, needle: str) -> int:
 
 def _missing_paths(context: RevisionContext, path: str, root: Any, text: str) -> list[ConfigRiskRecord]:
     """``<directory>``/``<file>`` entries (suites, source, coverage) that do not exist in the revision."""
-    from code_quality.evidence_files import is_excluded_path
+    from inspection.evidence_files import is_excluded_path
 
     names = getattr(context, "archive_files", None) or context.files  # every file in the revision when known
     folders = {str(parent) for name in names for parent in PurePosixPath(name).parents}

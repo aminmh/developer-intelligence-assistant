@@ -165,13 +165,12 @@ class ReportStore:
         return value
 
     def exclusions(self, project_id: str) -> list[str]:
-        with self._connect() as db:
-            row = db.execute("SELECT patterns_json FROM assessment_project_exclusions WHERE project_id=?",
-                             (project_id,)).fetchone()
-        return json.loads(row["patterns_json"]) if row else []
+        from infra.exclusions import saved_exclusions
+
+        return saved_exclusions(project_id, self.path)
 
     def save_exclusions(self, project_id: str, patterns: Any) -> list[str]:
-        from code_quality.exclusions import normalize_exclusion_patterns
+        from infra.exclusions import normalize_exclusion_patterns
 
         value = normalize_exclusion_patterns(patterns)
         with self._connect() as db:
@@ -211,6 +210,20 @@ class ReportStore:
         return cursor.rowcount == 1
 
 
+def reported_revisions(project_id: str) -> set[str]:
+    """Retention keeps these revisions (registered in main.py)."""
+    with ReportStore()._connect() as db:
+        rows = db.execute("SELECT DISTINCT revision_id FROM assessment_reports WHERE project_id=?",
+                          (project_id,)).fetchall()
+    return {row[0] for row in rows if row[0]}
+
+
+def remove_revision_reports(project_id: str, revision_id: str) -> None:
+    """Goes with a removed revision (registered in main.py)."""
+    with ReportStore()._connect() as db:
+        db.execute("DELETE FROM assessment_reports WHERE project_id=? AND revision_id=?", (project_id, revision_id))
+
+
 def _validate_weights(value: Any) -> dict[str, int]:
     if not isinstance(value, dict) or set(value) != set(CATEGORIES):
         raise AssessmentError("Provide a weight for each assessment category.")
@@ -223,14 +236,14 @@ def _validate_weights(value: Any) -> dict[str, int]:
 
 def _archive_wrapper(entries: list[zipfile.ZipInfo]) -> str:
     """The wrapper folder(s) above the project, by the rule the evidence inventory and agent tools use."""
-    from code_quality.evidence_files import wrapper_of
+    from inspection.evidence_files import wrapper_of
 
     paths = [path for entry in entries if not entry.is_dir() for path in [safe_archive_path(entry.filename)] if path]
     return wrapper_of(paths)
 
 
 def inventory_archive(archive_data: bytes, exclusion_patterns: list[str] | None = None) -> tuple[dict[str, int], list[dict], list[str], dict[str, int], list[dict]]:
-    from code_quality.exclusions import matches_exclusion_in_archive, normalize_exclusion_patterns
+    from infra.exclusions import matches_exclusion_in_archive, normalize_exclusion_patterns
 
     if not archive_data or len(archive_data) > MAX_ARCHIVE_BYTES:
         raise AssessmentError("The indexed source archive is empty or exceeds the assessment limit.")
@@ -1117,7 +1130,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     suppressed_false_positives: list[dict[str, Any]] = []
     # Non-source evidence (CI, container, manifests, configuration, docs, translations, templates):
     # names and sizes only, for the category collectors and the review's evidence tools (plan task 13).
-    from code_quality import evidence_files
+    from inspection import evidence_files
     try:
         evidence_inventory = evidence_files.inventory_archive(archive_data, exclusion_patterns)
     except Exception as exc:  # noqa: BLE001 — a failing inventory is reported, never fatal
@@ -1204,9 +1217,10 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     # next to their archive. On the worker when it offers the scanner, otherwise here.
     run_progress.step("Static analysis", "Scanning commit history for secrets")
     from code_quality import history_secrets
+    from infra.git_history import load_history
     history_result, history_on_worker = None, False
     try:
-        history_data = history_secrets.load_history(project_id, snapshot)
+        history_data = load_history(project_id, snapshot)
         if history_data is None:
             history_result = history_secrets.not_applicable(
                 "Only Git-synchronized revisions carry history; synchronize the repository to scan it.")

@@ -41,7 +41,7 @@ def _stage(name: str, run: Callable[[], list[dict[str, Any]]], timings: dict[str
 
 
 def deterministic_findings(archive: bytes, history: bytes | None = None, commit: str | None = None) -> tuple[list[dict], dict]:
-    from code_quality import evidence_files
+    from inspection import evidence_files
     from code_quality.service import inventory_archive
 
     timings: dict[str, Any] = {}

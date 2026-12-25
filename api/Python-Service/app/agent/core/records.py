@@ -281,7 +281,7 @@ class PageRecord:
 class AssertionRecord:
     """One assertion inside a test (capability ``test_assertions``).
 
-    ``strength`` is on the scale of @api/Python-Service/app/testguard/strength.py (4 exact, 3 equal,
+    ``strength`` is on the scale of @api/Python-Service/app/agent/core/assertion_strength.py (4 exact, 3 equal,
     2 partial, 1 presence, 0 a project helper of unknown strength); the language plugin places each
     runner's assertions on it. ``subject_digest`` and ``expected_digest`` hash the checked value and the
     expected value without positions, so an assertion can be followed across revisions.

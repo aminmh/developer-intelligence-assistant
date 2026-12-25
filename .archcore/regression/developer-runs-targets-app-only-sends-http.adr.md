@@ -1,6 +1,6 @@
 ---
 title: "The Developer Runs Both Versions; the App Only Sends HTTP to Them"
-status: draft
+status: accepted
 tags:
   - "api"
   - "code-quality"

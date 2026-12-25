@@ -18,7 +18,7 @@ MAX_FINDINGS_PER_CHECK = 40
 
 
 def files_of_kind(context: Any, *kinds: str) -> list[str]:
-    from code_quality.evidence_files import classify
+    from inspection.evidence_files import classify
 
     return [path for path in context.files if classify(path) in kinds]
 
@@ -152,7 +152,7 @@ def declared_versions(context: Any, records: list[Any] | None = None) -> list[De
                     rows.append(Declared(record.name, version, record.pinned, path, line_of(text, f'"{leaf}"'),
                                          f"{path} {record.key}"))
     images = [record for record in records if record.kind == "version_image"]
-    from code_quality.evidence_files import classify
+    from inspection.evidence_files import classify
 
     for path in context.files:
         kind = classify(path)

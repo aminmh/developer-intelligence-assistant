@@ -8,7 +8,7 @@ tags:
 
 ## Context
 
-A single-page app (Angular, React, Vue) answers every path with the same HTML, so recording and replaying HTTP shows nothing about what a change did to a page. The UI map (@api/Python-Service/app/projects/frontend/ui_map.py) already reads each front end's routes. The app must not run a browser against the developer's app.
+A single-page app (Angular, React, Vue) answers every path with the same HTML, so recording and replaying HTTP shows nothing about what a change did to a page. The UI map (@api/Python-Service/app/projects/ui_source/ui_map.py) already reads each front end's routes. The app must not run a browser against the developer's app.
 
 ## Decision
 

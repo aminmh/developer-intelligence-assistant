@@ -1174,7 +1174,7 @@ def time_breakdown(spans: list[dict], route_results: list[dict] | None = None) -
     count once. When k6 measured the same route, the gap between its mean latency and the mean
     server time is reported as network and queueing time (proxy, worker wait, transfer).
     """
-    from telemetry.runtime import span_time_breakdown
+    from telemetry.span_times import span_time_breakdown
     traces: dict[str, list[dict]] = {}
     for span in spans:
         traces.setdefault(span.get("trace_id") or "", []).append(span)
@@ -1224,12 +1224,11 @@ def benchmark_traces(project_id: str, revision_id: str | None, run_id: str, limi
         UUID(run_id)
     except ValueError:
         return {"available": False, "reason": "Invalid run.", "requests": [], "routes": [], "breakdown": []}
-    from telemetry.runtime import ClickHouseRuntime
-    runtime = ClickHouseRuntime()
+    from telemetry.clickhouse import SPAN_SCOPE, ClickHouse
+    runtime = ClickHouse()
     if not runtime.configured:
         return {"available": False, "reason": "ClickHouse is not configured.", "requests": [], "routes": [], "breakdown": []}
     table = f"`{runtime.database}`.`{runtime.table}`"
-    from telemetry.span_schema import SPAN_SCOPE
     where = SPAN_SCOPE + " AND SpanKind = 'Server' AND SpanAttributes['indexer.benchmark_run_id'] = {run_id:String}"
     try:
         slowest = runtime.rows(

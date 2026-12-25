@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from typing import Any, Callable
 
-from projects.frontend.parsing import Parsed, call_arguments, call_name, field, string_value, text, walk
+from projects.ui_source.parsing import Parsed, call_arguments, call_name, field, string_value, text, walk
 
 MAX_SEGMENTS = 8
 MAX_DEPTH = 12

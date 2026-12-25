@@ -16,10 +16,11 @@ from urllib.request import Request, urlopen
 
 import yaml
 
+from telemetry.clickhouse import (
+    STORAGE_KEY, clickhouse_connection, clickhouse_credentials, clickhouse_database, get_storage_target,
+)
 
-STORAGE_KEY = "runtime_storage"
 _HOST = re.compile(r"^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)$")
-_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 _SSH_USER = re.compile(r"^[a-z_][a-z0-9_-]{0,31}\$?$")
 _STATE_DIR = Path(os.getenv("TELEMETRY_RUNTIME_STATE_DIR", "/var/lib/devassistant/runtime"))
 _CONTROL_DIR = Path(os.getenv("TELEMETRY_RUNTIME_CONTROL_DIR", "/var/lib/devassistant/collector-control"))
@@ -31,19 +32,6 @@ def _registry(registry=None):
         from telemetry.registry import default_registry
         registry = default_registry()
     return registry
-
-
-def clickhouse_credentials(*, require_remote_strength: bool = False) -> tuple[str, str]:
-    username = os.getenv("TELEMETRY_CLICKHOUSE_USER", "telemetry")
-    password = os.getenv("TELEMETRY_CLICKHOUSE_PASSWORD", "")
-    if not _IDENTIFIER.fullmatch(username) or not password:
-        raise ValueError("Configure a valid TELEMETRY_CLICKHOUSE_USER and TELEMETRY_CLICKHOUSE_PASSWORD")
-    if require_remote_strength and (len(password) < 32 or password == "telemetry-local-dev-only"):
-        raise ValueError(
-            "Remote ClickHouse requires a strong TELEMETRY_CLICKHOUSE_PASSWORD of at least 32 characters. "
-            "Set it in api/.env, restart the API services, then retry setup."
-        )
-    return username, password
 
 
 def clickhouse_credentials_status() -> dict:
@@ -65,53 +53,6 @@ def _validate_host(host: str) -> str:
         if any(not label or len(label) > 63 or label.startswith("-") or label.endswith("-") for label in labels):
             raise ValueError("Enter a valid remote hostname or IP address")
     return value
-
-
-def _database() -> str:
-    database = os.getenv("TELEMETRY_CLICKHOUSE_DATABASE", "telemetry")
-    if not _IDENTIFIER.fullmatch(database):
-        raise RuntimeError("Invalid TELEMETRY_CLICKHOUSE_DATABASE configuration")
-    return database
-
-
-def _base_target() -> dict:
-    try:
-        username, _ = clickhouse_credentials()
-    except ValueError:
-        username = None
-    return {
-        "mode": "local",
-        "host": None,
-        "http_port": None,
-        "native_port": None,
-        "ssh_port": None,
-        "ssh_user": None,
-        "host_fingerprint": None,
-        "database": _database(),
-        "username": username,
-        "remote_configured": False,
-        "health": "environment-configured" if os.getenv("TELEMETRY_CLICKHOUSE_URL") else "unavailable",
-        "verified_at": None,
-        "last_error": None,
-    }
-
-
-def get_storage_target(registry=None) -> dict:
-    saved = _registry(registry).get_runtime_setting(STORAGE_KEY)
-    if not isinstance(saved, dict) or not isinstance(saved.get("value"), dict):
-        return _base_target()
-    target = {**_base_target(), **saved["value"]}
-    target.pop("source_cidr", None)
-    target.pop("ca_certificate", None)
-    if target.get("mode") not in {"disabled", "local", "remote"}:
-        return _base_target()
-    target["database"] = _database()
-    target["username"] = _base_target()["username"]
-    target["remote_configured"] = all(target.get(key) for key in ("host", "ssh_port", "ssh_user", "host_fingerprint"))
-    if target["mode"] == "remote":
-        target["http_port"] = 8123
-        target["native_port"] = 9000
-    return target
 
 
 def public_storage_target(registry=None) -> dict:
@@ -174,7 +115,7 @@ def validate_remote_target(payload: dict) -> dict:
     sudo_password = payload.get("sudo_password") if isinstance(payload.get("sudo_password"), str) else ""
     if len(sudo_password) > 256:
         raise ValueError("Sudo password is too long")
-    database = _database()
+    database = clickhouse_database()
     if payload.get("database") not in (None, "", database):
         raise ValueError("Remote ClickHouse must use the configured Runtime database")
     return {
@@ -406,26 +347,6 @@ def set_storage_mode(mode: str, registry=None) -> dict:
     result = public_storage_target(registry)
     result["collector_restart_requested"] = restarted
     return result
-
-
-def clickhouse_connection(registry=None) -> dict:
-    target = get_storage_target(registry)
-    if target["mode"] == "disabled":
-        return {"mode": "disabled", "url": "", "username": "", "password": "", "database": target["database"], "ssl_context": None}
-    username, password = clickhouse_credentials()
-    endpoint = (
-        "http://telemetry-clickhouse-router:8123"
-        if target["mode"] == "remote"
-        else os.getenv("TELEMETRY_CLICKHOUSE_URL", "http://telemetry-clickhouse:8123")
-    ).rstrip("/")
-    return {
-        "mode": target["mode"],
-        "url": endpoint,
-        "username": username,
-        "password": password,
-        "database": target["database"],
-        "ssl_context": None,
-    }
 
 
 def verify_router_clickhouse_connection() -> None:

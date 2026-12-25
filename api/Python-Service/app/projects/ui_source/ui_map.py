@@ -21,15 +21,15 @@ import re
 from pathlib import Path
 from typing import Any
 
-from projects.frontend.component_interface import angular_interface, react_interface, slots, svelte_interface, vue_interface
-from projects.frontend.field_reads import (
+from projects.ui_source.component_interface import angular_interface, react_interface, slots, svelte_interface, vue_interface
+from projects.ui_source.field_reads import (
     FieldFlow, function_key, path_text, response_type, template_reads, type_shape, wrapper_of,
 )
-from projects.frontend.parsing import (
+from projects.ui_source.parsing import (
     GRAMMARS, Parsed, build_address, build_url, call_arguments, call_name, enclosing_symbol, field, object_keys, object_pairs,
     parse_file, string_value, text, unwrap, url_parts, walk,
 )
-from projects.frontend.workspace import Membership, nearest, workspace_apps
+from projects.ui_source.workspace import Membership, nearest, workspace_apps
 
 EXTRACTOR_VERSION = 20
 MAX_FILES = 5000

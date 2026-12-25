@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from telemetry import runtime
+from telemetry import clickhouse
 
 
 class _Response:
@@ -17,7 +17,7 @@ class _Response:
 
 
 def test_unscoped_clickhouse_query_uses_basic_auth(monkeypatch):
-    client = runtime.ClickHouseRuntime.__new__(runtime.ClickHouseRuntime)
+    client = clickhouse.ClickHouse.__new__(clickhouse.ClickHouse)
     client.url = "http://clickhouse:8123"
     client.user = "user"
     client.password = "pass"
@@ -30,7 +30,7 @@ def test_unscoped_clickhouse_query_uses_basic_auth(monkeypatch):
         captured["timeout"] = timeout
         return _Response()
 
-    monkeypatch.setattr(runtime, "urlopen", fake_urlopen)
+    monkeypatch.setattr(clickhouse, "urlopen", fake_urlopen)
 
     assert client.unscoped_rows("SELECT 1") == [{"ok": 1}]
     assert captured == {"authorization": "Basic dXNlcjpwYXNz", "timeout": 10}

@@ -446,7 +446,7 @@ class Orchestrator:
             return None
         try:
             from projects.dependencies import scan_dependencies
-            from rag.doc_retrieval import retrieve_documentation
+            from knowledge.doc_retrieval import retrieve_documentation
 
             dep_map = scan_dependencies(workspace_path)
             packages = dep_map.get("packages") or {}

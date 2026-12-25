@@ -13,7 +13,8 @@ Cohere route-feedback rebuilding converts saved Chat routing corrections into a 
 ## Surface
 
 - @api/Python-Service/app/rag/router.py: `rebuild_feedback_collection` reads the active Cohere and legacy feedback collections.
-- @api/Python-Service/app/routers/embedding_jobs.py: `POST /api/embeddings/rebuild-route-feedback` queues a job; `GET /api/embeddings/rebuild/{job_id}` reports progress.
+- @api/Python-Service/app/rag/feedback_http.py: `POST /api/embeddings/rebuild-route-feedback` queues a job.
+- @api/Python-Service/app/routers/embedding_jobs.py: `GET /api/embeddings/rebuild/{job_id}` reports progress, as for every embedding rebuild.
 - @web/src/components/config/ExternalModelCard.vue: embedding settings show progress, completion, empty results, and failures.
 
 ## Normative Behavior
@@ -37,4 +38,4 @@ Empty rebuilds leave the active collection and generation registry unchanged. Su
 
 ## Conformance
 
-Observe empty state for initially absent collections and zero-point collections. Observe a missing registered active collection as an error. Observe provider, storage, and unusable feedback failures as errors. Confirm nonempty completion reports the saved count and activates the new generation. Runtime checks require the configured API and Qdrant services.
+Observe empty state for initially absent collections and zero-point collections. Observe a missing registered active collection as an error. Observe provider, storage, and unusable feedback failures as errors. Confirm nonempty completion reports the saved count and activates the new generation. Runtime checks require the configured API and Qdrant services. The endpoint's outcomes and its one-at-a-time limit: @api/Python-Service/app/tests/test_module_registrations.py.

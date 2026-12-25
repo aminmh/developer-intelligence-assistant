@@ -13,7 +13,7 @@ from agent.core.records import DocSourceRecord, RunHintRecord, TestTemplateRecor
 from agent.core.types import AnalysisResult, AnalysisScope, DetectionResult, Project, RuntimeInspection, Tool, Workspace
 from agent.interfaces.validator import Validator
 from agent.plugins.languages.javascript import web
-from projects.frontend.parsing import call_name
+from projects.ui_source.parsing import call_name
 
 if TYPE_CHECKING:
     from agent.core.revision import RevisionContext

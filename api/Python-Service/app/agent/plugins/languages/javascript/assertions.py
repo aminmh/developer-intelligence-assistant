@@ -5,7 +5,7 @@ Tree-sitter facts of the legacy test bootstrapper (@api/Python-Service/app/agent
 ``TestCaseRecord`` per ``it``/``test`` call, named by its ``describe`` path: its skip, todo or focus
 marker (``.skip``, ``xit``, ``.only``, ``fit``, ``fdescribe``, node:test options, Playwright's
 ``test.skip()``), its assertions (``expect`` chains, chai, ``node:assert``) on the strength scale of
-@api/Python-Service/app/testguard/strength.py, its mocks (``jest.mock``, ``vi.mock``, ``spyOn``,
+@api/Python-Service/app/agent/core/assertion_strength.py, its mocks (``jest.mock``, ``vi.mock``, ``spyOn``,
 ``sinon.stub``), and a digest of its body. Coverage-exclusion comments (``istanbul``, ``c8``, ``v8``)
 come from comment nodes. Nothing is run.
 """
@@ -15,12 +15,12 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any
 
+from agent.core.assertion_strength import EQUAL, EXACT, PARTIAL, PRESENCE, UNKNOWN, cut, digest
 from agent.core.js_facts import JsFacts, JsModule
 from agent.core.records import ApiMockRecord, AssertionRecord, CoverageIgnoreRecord, TestCaseRecord, TestFileGapRecord
 from agent.plugins.languages.javascript.mocks import mocks_in, unused_fixtures
 from agent.plugins.languages.javascript.testing import is_test_file, runner
-from projects.frontend.parsing import Parsed, call_arguments, field, string_value, text, walk
-from testguard.strength import EQUAL, EXACT, PARTIAL, PRESENCE, UNKNOWN, cut, digest
+from projects.ui_source.parsing import Parsed, call_arguments, field, string_value, text, walk
 
 LANGUAGE = "javascript"
 MAX_ASSERTIONS = 200

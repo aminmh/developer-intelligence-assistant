@@ -23,7 +23,7 @@ from semantic_router.route import Route
 
 from infra.settings import settings
 from guardrails.secrets import GuardrailError, redact_or_block
-from rag.query_normalizer import normalize_query
+from index.query_normalizer import normalize_query
 from rag.code_query_signals import specific_symbol_route
 from rag.route_registry import (
     ROUTE_DESCRIPTIONS,  # noqa: F401 — re-exported for module API compatibility

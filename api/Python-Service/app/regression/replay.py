@@ -264,10 +264,9 @@ def start(store: Any, project_id: str, check_id: str, kind: str, target: dict[st
 
 def span_summary(project_id: str, revision_id: str, run_id: str) -> dict[str, dict[str, Any]] | None:
     """Per route: requests, p95 ms, database spans per request and error spans, from spans tagged with the run."""
-    from telemetry.runtime import ClickHouseRuntime
-    from telemetry.span_schema import SPAN_SCOPE
+    from telemetry.clickhouse import SPAN_SCOPE, ClickHouse
 
-    runtime = ClickHouseRuntime()
+    runtime = ClickHouse()
     if not runtime.configured:
         return None
     table = f"`{runtime.database}`.`{runtime.table}`"

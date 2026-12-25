@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from telemetry.snapshot import revision_label
+
 # Client fields that revision mode replaces with values from the resolved registry row.
 _REPLACED_FIELDS = ("revision", "filename", "upload_session_id", "collection", "commit_sha",
                     "revision_id", "source_ref")
@@ -19,14 +21,6 @@ _REPLACED_FIELDS = ("revision", "filename", "upload_session_id", "collection", "
 
 class RevisionUnavailable(ValueError):
     """The requested revision does not exist or is not ready for answers."""
-
-
-def revision_label(row: dict[str, Any], requested: str) -> dict[str, Any]:
-    """What the chat shows about the revision an answer came from."""
-    return {"project_id": row.get("project_id"), "revision_id": row.get("revision_id"), "source_kind": row.get("source_kind"),
-            "commit_sha": row.get("commit_sha"), "base_commit_sha": row.get("base_commit_sha"),
-            "commit": row.get("commit") if isinstance(row.get("commit"), dict) else None,
-            "created_at": row.get("created_at"), "requested": "latest" if requested == "latest" else "pinned"}
 
 
 def resolve_revision(body: dict[str, Any], registry: Any = None) -> dict[str, Any]:

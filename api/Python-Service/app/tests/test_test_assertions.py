@@ -100,7 +100,7 @@ class SkippedTest(unittest.TestCase):
 
 
 def test_python_reads_assertions_markers_and_mocks(tmp_path):
-    from testguard.strength import EQUAL, EXACT, PARTIAL, PRESENCE, UNKNOWN
+    from agent.core.assertion_strength import EQUAL, EXACT, PARTIAL, PRESENCE, UNKNOWN
 
     cases = _cases(_collect(_context(tmp_path, {"pyproject.toml": "[project]\nname='shop'\n",
                                                 "shop/orders.py": "def total(x):\n    return sum(x)\n",
@@ -207,7 +207,7 @@ test.describe('checkout', () => {
 
 
 def test_javascript_reads_assertions_markers_and_mocks(tmp_path):
-    from testguard.strength import EQUAL, EXACT, PARTIAL, PRESENCE, UNKNOWN
+    from agent.core.assertion_strength import EQUAL, EXACT, PARTIAL, PRESENCE, UNKNOWN
 
     cases = _cases(_collect(_context(tmp_path, {
         "package.json": json.dumps({"name": "shop"}),
@@ -311,7 +311,7 @@ it('outside', function () { expect([1])->toMatchArray([1]); });
 
 @needs_php
 def test_php_reads_phpunit_and_pest_assertions(tmp_path):
-    from testguard.strength import EQUAL, EXACT, PARTIAL, PRESENCE, UNKNOWN
+    from agent.core.assertion_strength import EQUAL, EXACT, PARTIAL, PRESENCE, UNKNOWN
 
     cases = _cases(_collect(_context(tmp_path, {
         "composer.json": json.dumps({"name": "shop/app"}),
@@ -357,7 +357,7 @@ def test_php_reads_recorded_calls_without_the_cli():
     """The provider reads only the facts payload, so it is checked here without PHP as well."""
     from agent.core.facts import PHP_FACTS_SCHEMA, PhpFacts
     from agent.plugins.languages.php.assertions import provide_assertions
-    from testguard.strength import EQUAL, EXACT
+    from agent.core.assertion_strength import EQUAL, EXACT
 
     call = {"scope": "Tests\\CartTest::test_total", "parent": None, "kind": "method", "receiver": "this"}
     payload = {"schema": PHP_FACTS_SCHEMA, "files": [{"path": "tests/CartTest.php", "classes": [

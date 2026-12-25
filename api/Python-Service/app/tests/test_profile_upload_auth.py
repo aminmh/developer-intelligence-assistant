@@ -4,8 +4,8 @@ from __future__ import annotations
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from telemetry import http as telemetry_http
-from telemetry.http import runtime_router
+from telemetry import runtime_http as telemetry_http
+from telemetry.runtime_http import runtime_router
 from telemetry.profile_tokens import profile_token
 
 SECRET = "profile-upload-secret-with-at-least-32-characters"

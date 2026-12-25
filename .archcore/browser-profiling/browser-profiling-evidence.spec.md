@@ -18,7 +18,7 @@ Not covered: sampling profiles (flame graphs) of the page, third-party host name
 
 - Snippet: `resources/browser.js` in `aminmh/developer-assistant-otel-core`. Relay: `src/BrowserTelemetry.php` in the same package.
 - Collector: @api/telemetry-dev/collector-runtime.yaml.
-- Reading: @api/Python-Service/app/telemetry/browser.py, routes in @api/Python-Service/app/telemetry/http.py.
+- Reading: @api/Python-Service/app/telemetry/browser.py, routes in @api/Python-Service/app/telemetry/runtime_http.py.
 - Web: @web/src/server/frontendRoutes.ts, @web/src/utils/uiMap.ts, the Live tab of @web/src/components/UiMapView.vue.
 
 ## Normative Behavior

@@ -43,7 +43,7 @@ def _sentry_issues(project_id: str) -> list[dict[str, Any]] | None:
 def _history(project_id: str, snapshot: dict[str, Any]) -> tuple[Any, str | None]:
     """(Churn or None, note) from the history stored with a Git-synced revision."""
     from bootstrap.churn import churn_from_history
-    from code_quality.history_secrets import load_history
+    from infra.git_history import load_history
 
     try:
         data = load_history(project_id, snapshot)
@@ -77,7 +77,7 @@ def priorities(project_id: str, revision_id: str, *, loader: Callable[[str, str]
     from bootstrap.churn import map_paths
     from bootstrap.complexity import GRAMMARS, measure
     from bootstrap.ranking import Evidence, errors_by_file, rank
-    from code_quality.framework_evidence import archive_context, collect_capabilities
+    from agent.core.evidence import archive_context, collect_capabilities
 
     if loader is None:
         from regression.service import _load_revision as loader
@@ -170,7 +170,7 @@ def _changed(project_id: str, check: dict[str, Any], loader: Callable[[str, str]
     (``test_conventions``). Files the uploaded reports name come first, so the limit drops the least."""
     from agent.core.capability import Capability
     from bootstrap.verify import MAX_CHANGED_FILES, MAX_FILE_BYTES, changed_lines, reported_files
-    from code_quality.framework_evidence import archive_context, collect_capabilities
+    from agent.core.evidence import archive_context, collect_capabilities
 
     base = loader(project_id, check["base_revision_id"]).archive_loader()
     candidate = loader(project_id, check["candidate_revision_id"]).archive_loader()

@@ -32,7 +32,7 @@ MAX_MESSAGE = 240   # the assessment's evidence message limit
 
 def summarize(facts: Any, files: list[str]) -> dict[str, Any] | None:
     """Declared / total over the revision's production PHP code files; None without any."""
-    from code_quality.taint_analysis import analysable
+    from infra.source_archive import analysable
 
     selected = set(files)
     rows = [file for file in facts.files()
@@ -85,7 +85,7 @@ def check(context: Any, files: list[str]) -> tuple[dict[str, Any] | None, dict[s
 def run_on_archive(archive_data: bytes, files: list[str],
                    archive_sha256: str | None = None) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """``(finding, summary)`` for a revision archive; ``(None, None)`` when PHP facts are unavailable."""
-    from code_quality.framework_evidence import archive_context
+    from agent.core.evidence import archive_context
 
     with archive_context(archive_data, files, archive_sha256) as context:
         return check(context, files)

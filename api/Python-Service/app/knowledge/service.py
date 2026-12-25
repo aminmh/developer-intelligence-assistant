@@ -30,7 +30,7 @@ def installed_packages(archive: bytes, registry: Any = None) -> tuple[list[Any],
     installed packages themselves are never extracted.
     """
     from agent.core.capability import Capability
-    from code_quality.framework_evidence import archive_context, collect_capabilities
+    from agent.core.evidence import archive_context, collect_capabilities
 
     with archive_context(archive, []) as context:
         collection = collect_capabilities(context, {Capability.INSTALLED_PACKAGES}, registry)[Capability.INSTALLED_PACKAGES]
@@ -43,7 +43,7 @@ def installed_packages(archive: bytes, registry: Any = None) -> tuple[list[Any],
 def doc_sources(archive: bytes, registry: Any = None) -> list[Any]:
     """``DOC_SOURCES`` records of the frameworks detected in a revision."""
     from agent.core.capability import Capability
-    from code_quality.framework_evidence import archive_context, collect_capabilities
+    from agent.core.evidence import archive_context, collect_capabilities
 
     with archive_context(archive, []) as context:
         return list(collect_capabilities(context, {Capability.DOC_SOURCES}, registry)[Capability.DOC_SOURCES].records)

@@ -77,7 +77,7 @@ def _flatten(prefix: str, value: Any) -> Iterable[tuple[str, float]]:
 
 def _js_objects(path: str, text_value: str) -> list[tuple[Any, bytes, int]]:
     """Every ``key: value`` pair of a JavaScript or TypeScript config file, as (pair node, source, line offset)."""
-    from projects.frontend.parsing import parse_file, walk
+    from projects.ui_source.parsing import parse_file, walk
 
     try:
         blocks, _template = parse_file(posixpath.splitext(path)[1].lower(), text_value.encode("utf-8"))
@@ -89,7 +89,7 @@ def _js_objects(path: str, text_value: str) -> list[tuple[Any, bytes, int]]:
 
 def _js_value(node: Any, source: bytes) -> Any:
     """A literal object, array, number or string as Python data; None for anything computed."""
-    from projects.frontend.parsing import field, string_value, text, unwrap
+    from projects.ui_source.parsing import field, string_value, text, unwrap
 
     node = unwrap(node)
     if node is None:
@@ -113,7 +113,7 @@ def _js_value(node: Any, source: bytes) -> Any:
 
 
 def _js_thresholds(path: str, text_value: str, owner: str) -> list[Threshold]:
-    from projects.frontend.parsing import field, string_value, text
+    from projects.ui_source.parsing import field, string_value, text
 
     found = []
     for pair, source, offset in _js_objects(path, text_value):
@@ -218,7 +218,7 @@ def thresholds(read: Any, files: Iterable[str]) -> list[Threshold]:
     for path in _INFECTION_CONFIGS:
         if (text_value := text_of(path)) is None:
             continue
-        from projects.frontend.ui_map import strip_jsonc
+        from projects.ui_source.ui_map import strip_jsonc
 
         try:
             data = json.loads(strip_jsonc(text_value))

@@ -78,7 +78,7 @@ class SourceRoot:
         return self.matches_exclusion_patterns(relative)
 
     def matches_exclusion_patterns(self, relative: str) -> bool:
-        from code_quality.exclusions import matches_exclusion
+        from infra.exclusions import matches_exclusion
 
         if not self.exclusion_patterns:
             return False
@@ -158,8 +158,8 @@ def drop_cached_revision(archive_sha256: str | None) -> bool:
 
 
 def _revision_root(context: ToolContext) -> SourceRoot:
-    from code_quality.service import ReportStore
     from index.storage import storage
+    from infra.exclusions import saved_exclusions
     from infra.php_tools import extract_zip_safely
     from telemetry.registry import default_registry
     from telemetry.snapshot import source_reference
@@ -195,7 +195,7 @@ def _revision_root(context: ToolContext) -> SourceRoot:
     return SourceRoot(
         path=target, origin="revision", project_id=context.project_id,
         revision_id=snapshot.get("revision_id"),
-        exclusion_patterns=ReportStore().exclusions(context.project_id),
+        exclusion_patterns=saved_exclusions(context.project_id),
         archive_sha256=checksum,
     )
 

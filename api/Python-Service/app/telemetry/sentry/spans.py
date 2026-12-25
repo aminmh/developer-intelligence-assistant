@@ -264,10 +264,10 @@ class SpanWriter:
 
     def __init__(self, client: Any = None):
         if client is None:
-            from telemetry.runtime import ClickHouseRuntime
+            from telemetry.clickhouse import ClickHouse
             from telemetry.span_schema import ensure_active_span_schema
 
-            client = ClickHouseRuntime()
+            client = ClickHouse()
             if not client.configured:
                 raise RuntimeError("The Runtime span table is not configured")
             ensure_active_span_schema()
@@ -315,7 +315,7 @@ def span_sources(client: Any, project_id: str, revision_id: str) -> dict[str, in
     Read from the raw span table, so it covers the sampled-span retention window, not older rollups.
     None when the table cannot be read.
     """
-    from telemetry.span_schema import SPAN_SCOPE
+    from telemetry.clickhouse import SPAN_SCOPE
 
     try:
         rows = client.rows(

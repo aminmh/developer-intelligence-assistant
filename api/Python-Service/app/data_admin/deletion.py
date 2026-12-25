@@ -320,7 +320,7 @@ def _run(job_id: str, steps: list[dict[str, Any]], target: dict[str, Any], actor
 
 
 def _remove_revision(project_id: str, revision_id: str) -> str:
-    from code_quality.revision_deletion import remove_revision
+    from index.revision_removal import remove_revision
 
     return "removed" if remove_revision(project_id, revision_id) else "already removed"
 
@@ -380,9 +380,9 @@ def _minio_remove(key: str) -> str:
 
 
 def _clickhouse_delete(project_id: str | None, revision_id: str | None, table: str | None = None) -> str:
-    from telemetry.runtime import ClickHouseRuntime
+    from telemetry.clickhouse import ClickHouse
 
-    runtime = ClickHouseRuntime()
+    runtime = ClickHouse()
     if not runtime.configured:
         return "not configured"
     tables = [table] if table else inventory._runtime_tables(runtime)

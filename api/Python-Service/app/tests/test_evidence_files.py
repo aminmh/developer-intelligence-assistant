@@ -10,7 +10,7 @@ from agent_tools.executor import execute_call
 from agent_tools.limits import ToolLimits
 from agent_tools.registry import ToolRegistry
 from agent_tools.types import ToolContext
-from code_quality import evidence_files
+from inspection import evidence_files
 
 
 @pytest.mark.parametrize("path, kind", [

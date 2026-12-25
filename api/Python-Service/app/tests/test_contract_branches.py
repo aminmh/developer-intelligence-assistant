@@ -195,13 +195,13 @@ def test_generated_contract_input_is_checked(service):
 
 
 def test_the_upload_route_needs_the_project_token(service, monkeypatch):
-    from telemetry import http
+    from routers import api_contracts as http
 
     calls = []
-    monkeypatch.setattr("api_contracts.service.contract_service",
+    monkeypatch.setattr(http, "contract_service",
                         type("S", (), {"receive_generated": staticmethod(lambda *a: calls.append(a) or {"state": "ok"})})())
     app = FastAPI()
-    app.include_router(http.router)
+    app.include_router(http.upload_router)
     client = TestClient(app)
     path = "/telemetry/projects/backend/snapshots/" + "a" * 40 + "/contracts/Pets"
     assert client.put(path, content=b"openapi: 3.0.0").status_code == 401

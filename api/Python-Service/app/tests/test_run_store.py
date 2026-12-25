@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import main  # noqa: F401 — registers the recovery handlers before a fixture replaces them
 from runs import store as runs_store
 from runs.store import RunBusy, RunStore
 

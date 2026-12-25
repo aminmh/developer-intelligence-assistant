@@ -16,10 +16,11 @@ app/
                           #   (KV sqlite), exception_logger, php_tools,
                           #   providers.py (resource Protocols + registry)
   rag/                    # retrieval-answer domain: answer, code_validation,
-                          #   doc_retrieval, intent, query_normalizer, router,
-                          #   domain_dictionary, evaluation
+                          #   intent, router, evaluation
+  knowledge/              # documentation retrieval (doc_retrieval) and its providers
   index/                  # ingestion/vector/graph: indexer, llamaindex_layer,
-                          #   graph_store, embeddings, models, storage
+                          #   graph_store, embeddings, models, storage,
+                          #   query_normalizer, domain_dictionary, revision_removal
   projects/               # project knowledge: project_profile (detect+analyze),
                           #   project_knowledge (canonical grounding renderer),
                           #   project_context (knowledge chunks), knowledge_cache,
@@ -44,6 +45,11 @@ app/
 - **Top-down only.** `main.py` → packages; packages import other packages only
   along the flow: `pipelines → {rag, index, projects, analysis, runtime}`;
   `projects`/`analysis` never import `main`; nothing imports `pipelines`.
+- **The core imports no module.** `api/Python-Service/app/config/modules.yml` lists the core and the optional
+  modules (Chat, Runtime, Release gate, Assessment and others) and which files each owns. A module may import the
+  core and the modules it `requires`. What a module adds to the core (tools for the model, revision hooks, data to
+  remove or keep, run recovery) is registered in `main.py`. `tests/test_module_boundaries.py` fails on a new import
+  across a boundary; `tests/module_crossings.yml` lists the ones between modules that remain, and may only shrink.
 - **No main-app module imports framework/language internals.** Framework
   resolution is reached through the canonical-profile contract
   (`project_knowledge.py` renderer) and generic adapters (`lsp`, `agent` registry,

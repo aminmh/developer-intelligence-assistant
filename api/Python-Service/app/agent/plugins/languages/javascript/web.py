@@ -18,7 +18,7 @@ from agent.core.records import ParamHintRecord, RunHintRecord, TestTemplateRecor
 from agent.core.revision import RevisionContext
 from agent.core.types import DetectionResult, Project
 from agent.plugins.languages.javascript.packages import dependencies, manifest, provide_installed_packages
-from projects.frontend.parsing import call_arguments, call_name, text, unwrap
+from projects.ui_source.parsing import call_arguments, call_name, text, unwrap
 
 JS_CONFIDENCE = 0.85      # above the front-end plugins (0.8): a Next.js or Express app is profiled as a back end
 _ENV_EXAMPLES = (".env.example", ".env.sample", ".env.template", ".env.dist", ".env.local.example")

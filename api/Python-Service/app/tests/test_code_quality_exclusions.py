@@ -1,11 +1,12 @@
 import asyncio
 import io
+import sqlite3
 import zipfile
 
 import pytest
 
-from code_quality.exclusions import matches_exclusion, normalize_exclusion_patterns
 from code_quality.service import ReportStore, inventory_archive
+from infra.exclusions import matches_exclusion, normalize_exclusion_patterns
 
 
 def _zip_sources(files: dict[str, str]) -> bytes:
@@ -69,6 +70,22 @@ def test_project_exclusions_persist_independently_per_project(tmp_path):
     assert store.exclusions("pizza") == saved
     assert store.exclusions("other-project") == ["vendor/**"]
     assert store.exclusions("new-project") == []
+
+
+def test_source_reads_use_the_saved_patterns_and_never_open_excluded_files_on_a_damaged_store(monkeypatch, tmp_path):
+    from infra.exclusions import saved_exclusions
+
+    monkeypatch.setenv("TELEMETRY_SNAPSHOT_ROOT", str(tmp_path))
+    assert saved_exclusions("pizza") == []  # no assessment ran yet
+    assert not (tmp_path / "code_quality.sqlite").exists()
+
+    ReportStore().save_exclusions("pizza", ["src/Legacy"])
+    assert saved_exclusions("pizza") == ["src/Legacy"]
+    assert saved_exclusions("other-project") == []
+
+    (tmp_path / "code_quality.sqlite").write_bytes(b"not a database" * 100)
+    with pytest.raises(sqlite3.DatabaseError):
+        saved_exclusions("pizza")
 
 
 def test_assessment_shares_filtered_inventory_and_persists_exclusion_provenance(monkeypatch, tmp_path):

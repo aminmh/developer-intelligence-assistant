@@ -13,11 +13,11 @@ Not covered: prop types beyond the annotation text, runtime-registered component
 
 ## Surface
 
-- `components[]` from `build_ui_map` in @api/Python-Service/app/projects/frontend/ui_map.py gains:
+- `components[]` from `build_ui_map` in @api/Python-Service/app/projects/ui_source/ui_map.py gains:
   - `inputs`: `{name, required, type}`; `outputs`: names; `slots`: names, `default` for an unnamed slot; `inputs_complete`: bool.
   - `unused`: true when nothing reaches the component; `layout`: true; `layout_of`: route paths the layout wraps.
 - `routes[]` gains `layouts`: ids of the layout components above the route.
-- `framework` gains the value `svelte`; Svelte files parse through @api/Python-Service/app/projects/frontend/parsing.py.
+- `framework` gains the value `svelte`; Svelte files parse through @api/Python-Service/app/projects/ui_source/parsing.py.
 - Top-level `unused_note` when dynamic component loading makes `unused` a candidate list.
 - MCP `get_component` and `get_ui_map` output (@ide/mcp/dia_mcp.py).
 

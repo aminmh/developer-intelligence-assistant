@@ -1045,7 +1045,7 @@ class CodePropertyGraph:
         # class/method names become correctable (best-effort).
         if ingested and snapshot is None:
             try:
-                from rag.query_normalizer import regenerate_domain_dictionary
+                from index.query_normalizer import regenerate_domain_dictionary
 
                 regenerate_domain_dictionary(settings.qdrant_url)
             except Exception:
@@ -1706,7 +1706,7 @@ class CodePropertyGraph:
         all_results = all_results[:candidate_limit]
         should_rerank = settings.reranker_enabled if apply_rerank is None else apply_rerank
         if should_rerank:
-            from rag.reranker import rerank
+            from index.reranker import rerank
 
             trace["reranker"] = rerank(query, all_results)
         if trace["reranker"].get("reranked_count"):

@@ -15,6 +15,7 @@ from collections import Counter, defaultdict
 from typing import Any
 
 from agent.core.capability import Capability
+from agent.core.evidence import reaches
 from agent.core.records import RouteRecord, TestRecord
 from code_quality.evidence_checks import capped, files_of_kind, finding, plural
 
@@ -22,20 +23,6 @@ NAME = "testing-evidence"
 VERSION = "testing-evidence-1"
 CATEGORY = "testing"
 STATIC = "Static evidence only: tests were not executed."
-
-
-def _segments(path: str) -> list[str]:
-    return [segment for segment in path.split("?", 1)[0].strip("/").split("/") if segment]
-
-
-def reaches(route_path: str, reference: str) -> bool:
-    """Whether a test's path reaches the route: the reference matches the route's last segments
-    (route parameters match any value), so helpers that prepend a prefix such as /api still count."""
-    route, ref = _segments(route_path), _segments(reference)
-    if not ref or len(ref) > len(route) or (len(ref) == 1 and len(route) > 1):
-        return False
-    tail = route[len(route) - len(ref):]
-    return all(part.startswith("{") or part == value for part, value in zip(tail, ref))
 
 
 def run(collections: dict[Capability, Any], context: Any) -> tuple[list[dict[str, Any]], dict[str, Any]]:

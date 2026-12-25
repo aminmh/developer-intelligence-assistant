@@ -7,7 +7,7 @@ import math
 import re
 
 from telemetry.runtime import ClickHouseRuntime, runtime_sampling_policy
-from telemetry.span_schema import SPAN_SCOPE
+from telemetry.clickhouse import SPAN_SCOPE
 from telemetry.snapshot import validate_project_id, validate_revision_id
 
 _TRACE_ID = re.compile(r"^[0-9a-f]{32}$")

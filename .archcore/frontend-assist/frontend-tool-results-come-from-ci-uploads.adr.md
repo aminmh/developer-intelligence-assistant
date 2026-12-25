@@ -1,6 +1,6 @@
 ---
 title: "Front-End Tool Results Come from CI Uploads, Not from Running Node Ourselves"
-status: draft
+status: accepted
 tags:
   - "code-quality"
   - "frontend"

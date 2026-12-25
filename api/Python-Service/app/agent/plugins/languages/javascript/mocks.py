@@ -20,7 +20,7 @@ from typing import Any
 
 from agent.core.js_facts import JsFacts, JsModule
 from agent.core.records import ApiMockRecord
-from projects.frontend.parsing import Parsed, call_arguments, field, object_pairs, string_value, text, unwrap, url_template, walk
+from projects.ui_source.parsing import Parsed, call_arguments, field, object_pairs, string_value, text, unwrap, url_template, walk
 
 MAX_FIELDS = 200
 MAX_DEPTH = 6

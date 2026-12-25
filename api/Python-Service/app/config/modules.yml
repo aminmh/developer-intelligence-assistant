@@ -42,7 +42,6 @@ modules:
     audience: developer
     requires: []
     packages:
-      - agent_tools.approvals
       - agent_tools.conversations
       - rag
       - routers.chat_prompt
@@ -102,6 +101,7 @@ modules:
       - telemetry.revision_activity
       - telemetry.rollups
       - telemetry.runtime
+      - telemetry.runtime_http
       - telemetry.runtime_provisioning
       - telemetry.runtime_storage
       - telemetry.span_schema

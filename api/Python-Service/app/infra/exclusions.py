@@ -1,8 +1,12 @@
-"""Validation and matching for project-scoped assessment path exclusions."""
+"""Path patterns a project leaves out of source reads and scoring: validation, matching and the saved list."""
 from __future__ import annotations
 
-from functools import lru_cache
+import json
+import sqlite3
+from contextlib import closing
 from fnmatch import fnmatchcase
+from functools import lru_cache
+from pathlib import Path
 
 MAX_EXCLUSION_PATTERNS = 100
 MAX_EXCLUSION_PATTERN_LENGTH = 300
@@ -61,3 +65,25 @@ def matches_exclusion_in_archive(path: str, patterns: list[str], wrapper: str = 
     if matches_exclusion(path, patterns):
         return True
     return bool(wrapper) and path.startswith(f"{wrapper}/") and matches_exclusion(path[len(wrapper) + 1:], patterns)
+
+
+def saved_exclusions(project_id: str, path: Path | None = None) -> list[str]:
+    """The patterns a project saved; none before the first assessment created the store.
+
+    Assessment owns the store and writes it. A store that is there but cannot be read raises: an empty list
+    would open excluded files to every source read.
+    """
+    if path is None:
+        from data_admin.paths import sqlite_files
+
+        path = sqlite_files()["code_quality"]
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return []
+    with closing(sqlite3.connect(path, timeout=30)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='assessment_project_exclusions'").fetchone():
+            return []
+        row = db.execute("SELECT patterns_json FROM assessment_project_exclusions WHERE project_id=?",
+                         (project_id,)).fetchone()
+    return json.loads(row[0]) if row else []

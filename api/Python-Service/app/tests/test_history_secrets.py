@@ -13,7 +13,8 @@ from uuid import uuid4
 import pytest
 
 from code_quality import history_secrets
-from code_quality.history_secrets import HISTORY_REF, pack_history, unpack_history
+from infra import git_history
+from infra.git_history import HISTORY_REF, pack_history, unpack_history
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="Git is not installed here")
 
@@ -112,11 +113,11 @@ def test_artifact_round_trip_and_header_checks(tmp_path):
 
 def test_history_key_sits_next_to_the_archive():
     archive_key = f"telemetry-sources/{'a' * 64}/{'b' * 64}.zip"
-    key = history_secrets.history_key(archive_key, "c" * 40)
-    assert key == f"telemetry-sources/{'a' * 64}/history-{'c' * 40}.zip" and history_secrets.is_history_key(key)
+    key = git_history.history_key(archive_key, "c" * 40)
+    assert key == f"telemetry-sources/{'a' * 64}/history-{'c' * 40}.zip" and git_history.is_history_key(key)
     for bad in ("uploads/x.zip", f"telemetry-sources/{'a' * 64}/../x.zip"):
         with pytest.raises(ValueError):
-            history_secrets.history_key(bad, "c" * 40)
+            git_history.history_key(bad, "c" * 40)
 
 
 def test_scan_keeps_rule_file_line_commit_and_date_only(tmp_path, fake_scanner, monkeypatch):
@@ -198,16 +199,16 @@ def test_load_history_reads_the_artifact_beside_the_archive():
             return archive_key
 
     class Storage:
-        objects = {history_secrets.history_key(archive_key, "c" * 40): b"history"}
+        objects = {git_history.history_key(archive_key, "c" * 40): b"history"}
 
         def get_snapshot_archive(self, key):
             return self.objects[key]
 
     snapshot = {"commit_sha": "c" * 40}
-    assert history_secrets.load_history("p", snapshot, Registry(), Storage()) == b"history"
-    assert history_secrets.load_history("p", {"commit_sha": "e" * 40}, Registry(), Storage()) is None
-    assert history_secrets.load_history("p", {"commit_sha": None}, Registry(), Storage()) is None
-    assert history_secrets.load_history("p", {"commit_sha": "c" * 40, "dirty": True}, Registry(), Storage()) is None
+    assert git_history.load_history("p", snapshot, Registry(), Storage()) == b"history"
+    assert git_history.load_history("p", {"commit_sha": "e" * 40}, Registry(), Storage()) is None
+    assert git_history.load_history("p", {"commit_sha": None}, Registry(), Storage()) is None
+    assert git_history.load_history("p", {"commit_sha": "c" * 40, "dirty": True}, Registry(), Storage()) is None
 
 
 def test_git_sync_fetches_and_stores_history(tmp_path, monkeypatch):
@@ -221,7 +222,7 @@ def test_git_sync_fetches_and_stores_history(tmp_path, monkeypatch):
     _git(work, "fetch", "--quiet", "--depth=1", "origin", "refs/heads/main")
     monkeypatch.setattr(git_source, "_git", lambda args, cwd, env, **kw: subprocess.run(
         ["git", *args], cwd=cwd, env={**env, **GIT_ENV}, check=True, capture_output=True).stdout)
-    monkeypatch.setattr(history_secrets, "HISTORY_DEPTH", 4)
+    monkeypatch.setattr(git_history, "HISTORY_DEPTH", 4)
     artifact = git_source._fetch_history(work, dict(GIT_ENV), head)
     bundle, shallow = unpack_history(artifact, head)
     assert len(shallow) == 1 and bundle
@@ -250,7 +251,7 @@ def test_git_sync_fetches_and_stores_history(tmp_path, monkeypatch):
 
     service = git_source.GitSourceService(Registry(), Sources(), lambda *_: (head, b"zip", artifact))
     assert service.synchronize("u", "p")["history_available"] is True
-    assert list(stored) == [history_secrets.history_key(Registry().archive_key("p", head), head)]
+    assert list(stored) == [git_history.history_key(Registry().archive_key("p", head), head)]
     old_fetcher = git_source.GitSourceService(Registry(), Sources(), lambda *_: (head, b"zip"))
     assert old_fetcher.synchronize("u", "p")["history_available"] is False
 

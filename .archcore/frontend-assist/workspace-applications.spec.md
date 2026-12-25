@@ -8,7 +8,7 @@ surface: behavior
 
 ## Purpose & Scope
 
-Normative for how the UI map treats an Nx or Angular CLI workspace, where one package.json serves several applications that share libraries. Code: @api/Python-Service/app/projects/frontend/workspace.py, @api/Python-Service/app/projects/frontend/ui_map.py and @api/Python-Service/app/projects/frontend/service.py.
+Normative for how the UI map treats an Nx or Angular CLI workspace, where one package.json serves several applications that share libraries. Code: @api/Python-Service/app/projects/ui_source/workspace.py, @api/Python-Service/app/projects/ui_source/ui_map.py and @api/Python-Service/app/projects/frontend/service.py.
 
 Not covered: monorepos where each application has its own package.json, which are separate entries of `apps` already.
 

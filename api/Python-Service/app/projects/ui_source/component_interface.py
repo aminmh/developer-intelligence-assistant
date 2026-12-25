@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from projects.frontend.parsing import Parsed, call_arguments, call_name, field, object_pairs, string_value, text, unwrap
+from projects.ui_source.parsing import Parsed, call_arguments, call_name, field, object_pairs, string_value, text, unwrap
 
 _SIGNAL_INPUTS = {"input", "input.required", "model", "model.required"}
 _SIGNAL_OUTPUTS = {"output", "outputFromObservable"}
@@ -280,7 +280,7 @@ def vue_interface(blocks: list[Parsed], template: str, lookup: Any) -> dict[str,
 
 
 def _walk(node: Any):
-    from projects.frontend.parsing import walk
+    from projects.ui_source.parsing import walk
     return walk(node)
 
 

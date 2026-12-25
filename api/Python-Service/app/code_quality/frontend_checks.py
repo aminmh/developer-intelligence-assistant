@@ -207,7 +207,7 @@ def template_elements(markup: str, first_line: int = 1) -> Iterator[Element]:
 
 def jsx_elements(source: bytes, grammar: str) -> list[Element]:
     """Elements of JSX, read from the syntax tree."""
-    from projects.frontend.parsing import field as node_field, text, walk
+    from projects.ui_source.parsing import field as node_field, text, walk
     from tree_sitter_language_pack import get_parser
 
     root = get_parser(grammar).parse(source).root_node
@@ -433,7 +433,7 @@ def check_file(path: str, source: bytes) -> list[dict[str, Any]]:
     raw: list[tuple[str, int, dict[str, Any]]] = []
     component = False
     if suffix == ".vue":
-        from projects.frontend.parsing import split_vue
+        from projects.ui_source.parsing import split_vue
 
         scripts, template = split_vue(source)
         component = True

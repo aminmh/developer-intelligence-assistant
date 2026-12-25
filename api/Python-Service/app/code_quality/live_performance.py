@@ -240,10 +240,9 @@ def confirm_performance(session: LiveSession, context: dict[str, Any], result: d
 
 def read_tagged_spans(project_id: str, revision_id: str, run_id: str) -> list[dict[str, Any]] | None:
     """Per route: traced requests, mean and max database queries per request, for this run's tagged traces."""
-    from telemetry.runtime import ClickHouseRuntime
-    from telemetry.span_schema import SPAN_SCOPE
+    from telemetry.clickhouse import SPAN_SCOPE, ClickHouse
 
-    runtime = ClickHouseRuntime()
+    runtime = ClickHouse()
     if not runtime.configured:
         return None
     table = f"`{runtime.database}`.`{runtime.table}`"
@@ -262,9 +261,9 @@ def runtime_spans(session: LiveSession, context: dict[str, Any], result: dict[st
     known = {_placeholder_free(decision["path"]) for decision in (context.get("planning") or {}).get("routes") or []}
     reader = context.get("span_reader")
     if reader is None:
-        from telemetry.runtime import ClickHouseRuntime
+        from telemetry.clickhouse import ClickHouse
 
-        if not context.get("revision_id") or not ClickHouseRuntime().configured:
+        if not context.get("revision_id") or not ClickHouse().configured:
             result["runtime"] = {"available": False, "reason": "runtime_unavailable", "known_routes": len(known)}
             return
         session.sleep(SPAN_SETTLE_SECONDS)

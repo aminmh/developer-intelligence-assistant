@@ -18,8 +18,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-from projects.frontend.ui_map import EXTRACTOR_VERSION, build_ui_map, find_apps, module_coupling, unresolved_notes
-from projects.frontend.workspace import app_view
+from projects.ui_source.ui_map import EXTRACTOR_VERSION, build_ui_map, find_apps, module_coupling, unresolved_notes
+from projects.ui_source.workspace import app_view
 
 _APP_ROOT = re.compile(r"^[A-Za-z0-9_.@-]+(/[A-Za-z0-9_.@-]+){0,3}$")
 

@@ -9,7 +9,7 @@ import pytest
 from code_quality.rule_assist import runtime_health
 from inspection import impact_service
 from telemetry.sentry.spans import span_sources
-from telemetry.sentry.store import SentryIssueStore
+from telemetry.sentry.store import SentryIssueStore, recent_symbol_errors
 
 PROJECT = "pizza"
 
@@ -73,11 +73,13 @@ def test_rule_health_errors_reported_per_rule(store):
     assert runtime_health(PROJECT, runtime, index=index)["rules"][0]["errors_reported"] is None
 
 
-def test_impact_flags_changed_and_impacted_symbols(store):
+def test_impact_flags_changed_and_impacted_symbols(store, monkeypatch):
     report = {"changed": [{"canonical_symbol_id": "App\\OrderController::store"}],
               "impacted": [{"canonical_symbol_id": "App\\Pizza::sizes"}, {"canonical_symbol_id": None}]}
-    impact_service._add_sentry_errors(report, store.errors_by_symbol(PROJECT, ["App\\OrderController::store",
-                                                                             "App\\Pizza::sizes"]))
+    monkeypatch.setattr("telemetry.sentry.store.SentryIssueStore", lambda: store)
+    monkeypatch.setattr(impact_service, "_symbol_errors", recent_symbol_errors)
+    impact_service._add_sentry_errors(report, impact_service._sentry_errors(PROJECT, [
+        "App\\OrderController::store", "App\\Pizza::sizes", None]))
     assert report["changed"][0]["sentry_errors"]["issues"] == 2
     assert "sentry_errors" not in report["impacted"][0] and "sentry_errors" not in report["impacted"][1]
     assert report["sentry"] == {"available": True, "window_days": 14, "symbols_with_errors": 1}
@@ -90,6 +92,7 @@ def test_impact_stands_without_the_sentry_store(monkeypatch):
             raise OSError("disk")
 
     monkeypatch.setattr("telemetry.sentry.store.SentryIssueStore", Broken)
+    monkeypatch.setattr(impact_service, "_symbol_errors", recent_symbol_errors)
     assert impact_service._sentry_errors(PROJECT, ["x"]) is None
     report = {"changed": [{"canonical_symbol_id": "x"}], "impacted": []}
     impact_service._add_sentry_errors(report, None)

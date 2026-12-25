@@ -9,7 +9,7 @@ from telemetry.runtime import ClickHouseRuntime, _ratio, _sampling
 def _configured(monkeypatch):
     monkeypatch.setattr(ClickHouseRuntime, "configured", property(lambda _self: True))
     monkeypatch.setattr(
-        "telemetry.runtime.runtime_sampling_policy",
+        "telemetry.clickhouse.runtime_sampling_policy",
         lambda _registry=None: {"p95_window_hours": 24, "refresh_minutes": 5, "aggregation_retention_hours": 72},
     )
     monkeypatch.setattr(ClickHouseRuntime, "_trace_ai_summary", lambda *_args: None)

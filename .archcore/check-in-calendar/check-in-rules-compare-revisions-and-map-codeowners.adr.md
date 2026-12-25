@@ -11,7 +11,7 @@ tags:
 
 Phase 4 of @.archcore/check-in-calendar/check-in-calendar-mvp.plan.md adds user-editable rules, a "performance regression against baseline" template and CODEOWNERS assignment (PRD FR-2, FR-5). Two facts constrain them:
 
-- Runtime spans and hourly rollups expire after 168 hours by default (`TELEMETRY_RETENTION_HOURS`, `TELEMETRY_AGGREGATION_RETENTION_HOURS`; @api/Python-Service/app/telemetry/span_schema.py, @api/Python-Service/app/telemetry/runtime.py). A "last 7 days vs the 7 days before" comparison finds no previous week. Rollups are keyed by project and revision (@api/Python-Service/app/telemetry/rollups.py).
+- Runtime spans and hourly rollups expire after 168 hours by default (`TELEMETRY_RETENTION_HOURS`, `TELEMETRY_AGGREGATION_RETENTION_HOURS`; @api/Python-Service/app/telemetry/span_schema.py, @api/Python-Service/app/telemetry/runtime.py, @api/Python-Service/app/telemetry/clickhouse.py). A "last 7 days vs the 7 days before" comparison finds no previous week. Rollups are keyed by project and revision (@api/Python-Service/app/telemetry/rollups.py).
 - CODEOWNERS names owners as Git handles or emails. Developer Assistant users are OIDC subjects with only `sub`, `email` and `name` (@web/src/server/oidcAuth.ts); memberships keep only the subject, and nothing maps a handle or email to a subject.
 
 ## Decision

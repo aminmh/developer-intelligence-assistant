@@ -14,7 +14,7 @@ The Domain knowledge feature offered a tab with a concept graph, a global vocabu
 
 - The tab, view, entity-model canvas, types, Settings card and the chat "explain this concept" wiring are removed from the web app, with the `/api/analysis/:id/domain-*` and `/api/domain/dictionary` proxy routes.
 - The Python service drops the domain routes, the `projects/domain` package, `agent/domain_model.py`, the index-time extraction after a saved analysis, the Laravel plugin's `extract_domain_concepts`, the concept re-embedding in a Cohere rebuild, the `domain_concepts_enabled` setting and the answer-service domain context callback.
-- Kept on purpose: the typo-correction vocabulary (`rag/domain_dictionary.py`, `rag/query_normalizer.py`, `config/domain_dictionary.txt`), which is a routing feature, not this one; saved analyses, which the schema visualization still uses; and the Data management entries for the old `domain_concepts` SQLite file and Qdrant collection, so existing data can still be deleted.
+- Kept on purpose: the typo-correction vocabulary (`index/domain_dictionary.py`, `index/query_normalizer.py`, `config/domain_dictionary.txt`), which is a routing feature, not this one; saved analyses, which the schema visualization still uses; and the Data management entries for the old `domain_concepts` SQLite file and Qdrant collection, so existing data can still be deleted.
 
 Decided by the user on 2026-12-01.
 

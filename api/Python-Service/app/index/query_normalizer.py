@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
 from infra.settings import settings
-from rag.domain_dictionary import DICTIONARY_PATH, generate_domain_dictionary
+from index.domain_dictionary import DICTIONARY_PATH, generate_domain_dictionary
 import urllib.request
 
 # Path to the domain jargon dict (relative to this module's directory).

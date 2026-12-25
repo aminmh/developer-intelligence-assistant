@@ -1,7 +1,7 @@
 """How often each file changed, from the Git history stored with a Git-synced revision.
 
 The Git source sync keeps up to 500 commits of history next to each revision
-(@api/Python-Service/app/telemetry/git_source.py, ``history_secrets.HISTORY_DEPTH``). ``git log --numstat``
+(@api/Python-Service/app/telemetry/git_source.py, ``infra.git_history.HISTORY_DEPTH``). ``git log --numstat``
 over that bundle counts the commits that touched each file. Author names and emails are never read or kept.
 """
 
@@ -66,23 +66,23 @@ def parse_log(output: str) -> tuple[dict[str, FileChurn], int, str | None]:
 
 def churn_from_history(data: bytes, commit_sha: str, timeout: int = TIMEOUT_SECONDS) -> Churn:
     """Churn from a stored history artifact; raises ValueError when it cannot be read."""
-    from code_quality.history_secrets import HISTORY_REF, _environment, _git, unpack_history
+    from infra.git_history import HISTORY_REF, git_environment, run_git, unpack_history
 
     bundle, shallow = unpack_history(data, commit_sha)
     with tempfile.TemporaryDirectory(prefix="bootstrap-churn-") as temp:
         root = Path(temp)
         home, repo = root / "home", root / "repo.git"
         home.mkdir(mode=0o700)
-        env = _environment(home)
+        env = git_environment(home)
         bundle_path = root / "history.bundle"
         bundle_path.write_bytes(bundle)
         try:
-            _git(["init", "--quiet", "--bare", str(repo)], env, root, 60)
+            run_git(["init", "--quiet", "--bare", str(repo)], env, root, 60)
             if shallow:
                 (repo / "shallow").write_text("".join(f"{commit}\n" for commit in shallow), encoding="ascii")
-            _git(["bundle", "unbundle", str(bundle_path)], env, repo, timeout)
-            _git(["update-ref", HISTORY_REF, commit_sha], env, repo, 60)
-            output = _git(["log", "--no-merges", f"-n{MAX_COMMITS}", "--format=%x1e%ct", "--numstat", "--no-renames",
+            run_git(["bundle", "unbundle", str(bundle_path)], env, repo, timeout)
+            run_git(["update-ref", HISTORY_REF, commit_sha], env, repo, 60)
+            output = run_git(["log", "--no-merges", f"-n{MAX_COMMITS}", "--format=%x1e%ct", "--numstat", "--no-renames",
                            HISTORY_REF], env, repo, timeout)
         except (subprocess.SubprocessError, OSError) as exc:
             raise ValueError(f"The stored Git history could not be read ({type(exc).__name__}).") from exc

@@ -6,6 +6,7 @@ Called only by the web server, which checks the signed-in user's project access
 before every call; the shared internal secret keeps other callers out. Routes
 under ``/projects/{project_id}`` also verify that the source or attachment
 belongs to that project, so a caller cannot reach another project's rows by ID.
+The one exception is ``upload_router``, which CI calls with the project's own token.
 """
 
 from __future__ import annotations
@@ -20,9 +21,12 @@ from api_contracts.model import MAX_DOCUMENT_BYTES
 from api_contracts.service import ContractInputError, contract_service
 from api_contracts.store import ContractConflict, ContractNotFound
 from infra.settings import settings
+from telemetry.http import check_request
 from telemetry.snapshot import validate_project_id
 
 router = APIRouter(prefix="/contracts", tags=["API contracts"])
+# CI and the index hook upload here next to the source archive, with the same project token.
+upload_router = APIRouter(prefix="/telemetry/projects", tags=["Telemetry snapshots"])
 
 Secret = Annotated[str | None, Header(alias="X-Internal-Secret")]
 
@@ -437,3 +441,18 @@ def delete_attachment(project_id: str, attachment_id: str, x_internal_secret: Se
     _owned_attachment(project_id, attachment_id)
     _guard(lambda: contract_service.store.detach(attachment_id))
     return {"deleted": True}
+
+
+@upload_router.put("/{project_id}/snapshots/{commit_sha}/contracts/{source_ref}")
+async def upload_generated_contract(project_id: str, commit_sha: str, source_ref: str, request: Request) -> dict:
+    """A contract document the project generated for this commit (CI or the index hook), with the upload token."""
+    check_request(request, project_id, commit_sha)
+    data = bytearray()
+    async for block in request.stream():
+        if len(data) + len(block) > 10 * 1024 * 1024:
+            raise HTTPException(413, "The contract document exceeds 10 MB")
+        data.extend(block)
+    try:
+        return await run_in_threadpool(contract_service.receive_generated, project_id, source_ref, commit_sha, bytes(data))
+    except ContractInputError as exc:
+        raise HTTPException(422, str(exc)) from exc

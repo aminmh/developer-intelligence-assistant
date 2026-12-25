@@ -7,16 +7,14 @@ revisions roll separately, only the newest is kept, outside N. A revision is nev
 removed by retention when it is:
 
 - the project's latest ready revision;
-- one with a Code Quality report (so N is a floor, not an exact count);
 - one with a running deployment;
 - pinned by a project administrator (the ``pinned`` list);
 - a Git source's last synced revision;
-- held for a project handoff (an active row in ``handoff_holds``,
-  @.archcore/project-handoff/project-handoff-and-re-entry.spec.md clause 34);
-- one a module asked to keep through ``keep_revisions``, such as a recorded release baseline.
+- one a feature asked to keep through ``keep_revisions``: it has an assessment report, is held for a project
+  handoff, or is a recorded release baseline. So N is a floor, not an exact count.
 
 Ready revisions are chosen by the rules above. A failed or cancelled revision is removed once a
-newer revision is ready (unless it is pinned, reported, held, kept for a module or deployed), so a push whose
+newer revision is ready (unless it is pinned, kept for a feature or deployed), so a push whose
 indexing failed leaves its failure visible only until the next good revision; queued, indexing and
 deployment-waiting rows have their own lifecycles. A removal interrupted part-way (state ``deleting``)
 is retried on every pass until it completes, and so is a working tree a newer one
@@ -124,12 +122,8 @@ def set_policy(project_id: str, change: dict[str, Any], *, store: Any = None) ->
     return get_policy(project_id, store=target)
 
 
-HELD_REASON = "Held for a project handoff."
-
-
 def revision_usage(rows: list[dict[str, Any]], *, registry: Any, project_id: str,
-                   policy: dict[str, Any], reported: set[str], git_revisions: set[str],
-                   held: set[str] = frozenset(),
+                   policy: dict[str, Any], git_revisions: set[str],
                    kept_for: dict[str, list[str]] | None = None) -> dict[str, dict[str, Any]]:
     """Explain the same protections used by retention, without changing stored data."""
     from telemetry.snapshot import source_reference
@@ -148,10 +142,6 @@ def revision_usage(rows: list[dict[str, Any]], *, registry: Any, project_id: str
                 reasons = []
                 if revision_id in policy["pinned"]:
                     reasons.append("Pinned in Project access.")
-                if revision_id in reported:
-                    reasons.append("Has a Code Quality assessment report.")
-                if revision_id in held:
-                    reasons.append(HELD_REASON)
                 reasons += kept_for.get(revision_id, [])
                 if registry.has_deployment(project_id, source_reference(row)):
                     reasons.append("Used by a running deployment.")
@@ -166,12 +156,8 @@ def revision_usage(rows: list[dict[str, Any]], *, registry: Any, project_id: str
             reasons.append("Latest ready revision.")
         if revision_id in policy["pinned"]:
             reasons.append("Pinned in Project access.")
-        if revision_id in reported:
-            reasons.append("Has a Code Quality assessment report.")
         if revision_id in git_revisions:
             reasons.append("Last synced revision of a Git source.")
-        if revision_id in held:
-            reasons.append(HELD_REASON)
         reasons += kept_for.get(revision_id, [])
         if registry.has_deployment(project_id, source_reference(row)):
             reasons.append("Used by a running deployment.")
@@ -189,36 +175,18 @@ def revision_usage(rows: list[dict[str, Any]], *, registry: Any, project_id: str
 
 
 def removable_revisions(project_id: str, *, registry: Any, policy: dict[str, Any],
-                        reported: set[str], git_revisions: set[str],
-                        held: set[str] = frozenset(),
+                        git_revisions: set[str],
                         kept_for: dict[str, list[str]] | None = None) -> list[dict[str, Any]]:
     """The project's ready revisions retention would remove now, oldest last kept first."""
     rows = registry.project_revisions(project_id)
     usage = revision_usage(rows, registry=registry, project_id=project_id, policy=policy,
-                           reported=reported, git_revisions=git_revisions, held=held, kept_for=kept_for)
+                           git_revisions=git_revisions, kept_for=kept_for)
     return [row for row in rows if usage[row["revision_id"]]["status"] == "unused"]
 
 
 def project_revision_usage(project_id: str, rows: list[dict[str, Any]], *, registry: Any) -> dict[str, dict[str, Any]]:
     return revision_usage(rows, registry=registry, project_id=project_id, policy=get_policy(project_id),
-                          reported=_reported_revisions(project_id), git_revisions=_git_revisions(registry, project_id),
-                          held=_held_revisions(project_id), kept_for=_kept_for_modules(project_id))
-
-
-def _held_revisions(project_id: str) -> set[str]:
-    """Handoff holds; a missing or unreadable handoffs.sqlite holds nothing and is logged there."""
-    from handoff.holds import held_revisions
-
-    return held_revisions(project_id)
-
-
-def _reported_revisions(project_id: str) -> set[str]:
-    from code_quality.service import ReportStore
-
-    with ReportStore()._connect() as db:
-        rows = db.execute("SELECT DISTINCT revision_id FROM assessment_reports WHERE project_id=?",
-                          (project_id,)).fetchall()
-    return {row[0] for row in rows if row[0]}
+                          git_revisions=_git_revisions(registry, project_id), kept_for=_kept_for_modules(project_id))
 
 
 def _git_revisions(registry: Any, project_id: str) -> set[str]:
@@ -246,8 +214,7 @@ def plan_cleanup(*, registry: Any = None, store: Any = None) -> dict[str, list[d
         else:
             rows = interrupted + removable_revisions(
                 project_id, registry=registry, policy=get_policy(project_id, store=store),
-                reported=_reported_revisions(project_id), git_revisions=_git_revisions(registry, project_id),
-                held=_held_revisions(project_id), kept_for=kept_for)
+                git_revisions=_git_revisions(registry, project_id), kept_for=kept_for)
         if rows:
             plan[project_id] = rows
     return plan
@@ -257,7 +224,7 @@ def run_cleanup(*, registry: Any = None, store: Any = None,
                 remove: Callable[[str, str], bool] | None = None) -> list[tuple[str, str]]:
     """Remove what ``plan_cleanup`` lists; a busy or failing revision waits for the next pass."""
     if remove is None:
-        from code_quality.revision_deletion import remove_revision as remove
+        from index.revision_removal import remove_revision as remove
     removed = []
     for project_id, rows in plan_cleanup(registry=registry, store=store).items():
         for row in rows:

@@ -11,7 +11,7 @@ import re
 from agent.core.js_facts import JsFacts, JsModule
 from agent.core.records import TestRecord
 from agent.core.revision import RevisionContext
-from projects.frontend.parsing import call_arguments, call_name, string_value
+from projects.ui_source.parsing import call_arguments, call_name, string_value
 
 _TEST_FILE = re.compile(r"(\.(test|spec|cy)\.[cm]?[jt]sx?$)|(/__tests__/)")
 _ROUTE = re.compile(r"^/[A-Za-z0-9_{}:\-./]*$")

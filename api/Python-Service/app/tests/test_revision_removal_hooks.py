@@ -1,0 +1,92 @@
+"""Features register what goes with a revision and what must stay (index/revision_removal.py, telemetry/retention.py)."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from telemetry.registry import SnapshotRegistry
+from telemetry.snapshot import Snapshot
+
+
+@pytest.fixture
+def shop(tmp_path, monkeypatch):
+    """Two indexed revisions, each with an assessment report, over empty vector, graph and object stores."""
+    import main  # noqa: F401 — registers the features, as the running app does
+    from code_quality.service import ReportStore
+    from index import revision_removal
+
+    registry, reports, deleted = SnapshotRegistry(tmp_path / "registry"), ReportStore(tmp_path / "reports.sqlite"), []
+    monkeypatch.setattr(revision_removal, "default_registry", lambda: registry)
+    monkeypatch.setattr("code_quality.service.ReportStore", lambda: reports)
+    monkeypatch.setattr(revision_removal, "_remove_runtime", lambda *_args: None)
+    monkeypatch.setattr(revision_removal, "_delete_graph_in_batches", lambda *_args: None)
+    monkeypatch.setattr("index.llamaindex_layer.CodePropertyGraph", lambda: SimpleNamespace(
+        _get_qdrant=lambda: SimpleNamespace(get_collections=lambda: SimpleNamespace(collections=[])),
+        _get_graph_store=object))
+    monkeypatch.setattr("index.storage.storage", SimpleNamespace(
+        _get_client=lambda: SimpleNamespace(list_objects=lambda *_a, **_k: []), tus_bucket="b",
+        delete_snapshot_archive=deleted.append))
+    revisions = []
+    for digit in "ab":
+        snapshot = Snapshot("shop", digit * 40, digit * 64)
+        registry.register(snapshot)
+        revisions.append(registry.get("shop", snapshot.reference)["revision_id"])
+        with reports._connect() as db:
+            db.execute("INSERT INTO assessment_reports VALUES(?, 'shop', ?, '2026-12-25', '{}')", (digit, revisions[-1]))
+    return SimpleNamespace(registry=registry, reports=reports, revisions=revisions)
+
+
+def _reported(shop):
+    with shop.reports._connect() as db:
+        return {row[0] for row in db.execute("SELECT revision_id FROM assessment_reports")}
+
+
+def test_each_feature_removes_its_data_and_a_failure_keeps_the_revision(shop, monkeypatch):
+    from index import revision_removal
+
+    old, kept = shop.revisions
+    monkeypatch.setattr(revision_removal, "_removers", dict(revision_removal._removers))
+    assert "assessment" in revision_removal._removers
+    attempts = []
+
+    def fails_once(project_id, revision_id):
+        attempts.append((project_id, revision_id))
+        if len(attempts) == 1:
+            raise OSError("disk full")
+
+    revision_removal.remove_with_revision("another-feature", fails_once)
+    with pytest.raises(OSError, match="disk full"):
+        revision_removal.remove_revision("shop", old)
+    assert shop.registry.get_by_revision_id("shop", old)["state"] == "deleting"  # still listed, so it is retried
+
+    assert revision_removal.remove_revision("shop", old) is True
+    assert attempts == [("shop", old)] * 2
+    assert shop.registry.get_by_revision_id("shop", old) is None
+    assert _reported(shop) == {kept} and shop.registry.get_by_revision_id("shop", kept)
+
+
+def test_retention_keeps_reported_and_held_revisions_through_their_features(shop, monkeypatch):
+    import telemetry.retention as retention
+
+    monkeypatch.setattr("handoff.store.store_path", lambda: shop.registry.root / "none.sqlite")
+    reasons = [reason for reason, _ in retention._keepers.values()]
+    assert reasons == ["Has a Code Quality assessment report.", "Held for a project handoff.",
+                       "Recorded release baseline of an environment."]
+    assert retention._kept_for_modules("shop") == {revision: reasons[:1] for revision in shop.revisions}
+    assert retention._kept_for_modules("other") == {}
+
+
+def test_unreadable_reports_pause_cleanup_of_the_project_but_finish_interrupted_removals(shop, monkeypatch):
+    import telemetry.retention as retention
+
+    monkeypatch.setattr("handoff.store.store_path", lambda: shop.registry.root / "none.sqlite")
+    with shop.registry._connect() as db:
+        db.execute("UPDATE snapshots SET state='ready'")
+        db.execute("UPDATE snapshots SET state='deleting' WHERE revision_id=?", (shop.revisions[0],))
+    with shop.reports._connect() as db:
+        db.execute("DROP TABLE assessment_reports")
+    policy = SimpleNamespace(get=lambda _key, default=None: default)
+
+    plan = retention.plan_cleanup(registry=shop.registry, store=policy)
+    assert [row["revision_id"] for row in plan["shop"]] == [shop.revisions[0]]

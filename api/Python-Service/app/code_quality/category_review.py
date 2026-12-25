@@ -359,7 +359,7 @@ def review_category(category: str, leads: list[dict[str, Any]], coverage: dict[s
 def reread(context: Any, path: str, start: int, end: int) -> dict[str, Any]:
     """Re-read a cited window under the rules of the tool that can show it (evidence files keep docs/)."""
     from agent_tools.navigation import _evidence_read, read_lines
-    from code_quality.evidence_files import SECRET, classify
+    from inspection.evidence_files import SECRET, classify
 
     kind = classify(path)
     if kind is not None and kind != SECRET:

@@ -4,6 +4,7 @@ import shutil
 import pytest
 
 import code_quality.rules as rules_module
+import main  # noqa: F401 — registers the features' tools, as the running app does
 from agent_tools.builtins import builtin_tools
 from agent_tools.static_rules import STATIC_RULE_TOOLS
 from agent_tools.types import EFFECT_READ_ONLY, EFFECT_SIDE_EFFECTING, ToolCallRejected, ToolContext

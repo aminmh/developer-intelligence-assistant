@@ -16,7 +16,7 @@ def _reader(files: dict[str, str]):
 # ── strength ──────────────────────────────────────────────────────────────────
 
 def test_strength_scale_orders_and_never_compares_unknown_helpers():
-    from testguard.strength import EQUAL, EXACT, PARTIAL, PRESENCE, UNKNOWN, cut, digest, loosened
+    from agent.core.assertion_strength import EQUAL, EXACT, PARTIAL, PRESENCE, UNKNOWN, cut, digest, loosened
 
     assert EXACT > EQUAL > PARTIAL > PRESENCE > UNKNOWN
     assert loosened(EXACT, EQUAL) and loosened(EQUAL, PRESENCE) and not loosened(EQUAL, EXACT)

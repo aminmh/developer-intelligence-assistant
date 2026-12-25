@@ -3,7 +3,7 @@
 Spec: @.archcore/frontend-assist/contract-conformance-findings.spec.md.
 
 Both reports are pure functions of two immutable inputs: the UI map of a
-revision (``projects.frontend.ui_map``) and a contract version model
+revision (``projects.ui_source.ui_map``) and a contract version model
 (``api_contracts.model``). Nothing is stored.
 
 The UI map is extracted from syntax, so it sometimes sees only part of a

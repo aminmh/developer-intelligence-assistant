@@ -24,9 +24,8 @@ invalidates the affected hours, which are then rolled up again.
 """
 from __future__ import annotations
 
-from telemetry.span_schema import SPAN_SCOPE
+from telemetry.clickhouse import ROLLUP_TABLE, SPAN_SCOPE
 
-ROLLUP_TABLE = "runtime_span_rollups"
 ROLLUP_MARKER = "devassistant-runtime-rollups:v1"
 # Spans reach ClickHouse within the 5 s batch window plus up to 30 s of exporter retries.
 # An hour is rolled up only once it has been closed this long.

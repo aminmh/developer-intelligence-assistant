@@ -195,8 +195,8 @@ class Storage:
         return self._put_archive(f"telemetry-sources/{snapshot_key}/{checksum}.zip", data, "application/zip")
 
     def put_snapshot_history(self, key: str, data: bytes) -> str:
-        """A Git revision's history artifact, next to its archive (code_quality.history_secrets)."""
-        from code_quality.history_secrets import is_history_key
+        """A Git revision's history artifact, next to its archive (infra.git_history)."""
+        from infra.git_history import is_history_key
         if not is_history_key(key):
             raise ValueError("Invalid history artifact key")
         return self._put_archive(key, data, "application/zip")

@@ -57,7 +57,7 @@ def check_contexts(base: Any, candidate: Any, report: dict[str, Any], *, tests: 
     """``test_changes`` for two ``RevisionContext``s and the report's static evidence."""
     from agent.core.capability import Capability
     from agent.core.records import CoverageIgnoreRecord, TestCaseRecord, TestFileGapRecord, TestRecord
-    from code_quality.framework_evidence import collect_capabilities
+    from agent.core.evidence import collect_capabilities
 
     wanted = {Capability.TEST_ASSERTIONS} | ({Capability.TEST_CONVENTIONS} if tests is None else set())
     old = collect_capabilities(base, {Capability.TEST_ASSERTIONS}, registry)[Capability.TEST_ASSERTIONS]
@@ -115,7 +115,7 @@ def _sha(revision: Any) -> str | None:
 def check_revisions(base: Any, candidate: Any, report: dict[str, Any], *, tests: list[Any] | None = None,
                     registry: Any = None, crossapp: Any = None) -> dict[str, Any]:
     """``test_changes`` for two loaded revisions (``archive_loader`` each), as the regression check runs it."""
-    from code_quality.framework_evidence import archive_context
+    from agent.core.evidence import archive_context
 
     base_archive, candidate_archive = base.archive_loader(), candidate.archive_loader()
     with ExitStack() as stack:
@@ -151,7 +151,7 @@ def _read_records(project_id: str, revision_id: str, *, loader: Any = None,
                   registry: Any = None) -> tuple[list[Any], list[Any]]:
     from agent.core.capability import Capability
     from agent.core.records import TestCaseRecord, TestRecord
-    from code_quality.framework_evidence import archive_context, collect_capabilities
+    from agent.core.evidence import archive_context, collect_capabilities
 
     if loader is None:
         from regression.service import _load_revision as loader

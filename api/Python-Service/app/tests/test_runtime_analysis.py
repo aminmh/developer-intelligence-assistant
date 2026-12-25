@@ -129,7 +129,7 @@ def test_diff_preview_returns_read_only_unified_diff(monkeypatch):
 
 def test_analysis_routes_require_internal_auth_and_an_indexed_revision(tmp_path, monkeypatch):
     monkeypatch.setenv("SETTINGS_DB_PATH", str(tmp_path / "settings.db"))
-    from telemetry import http
+    from telemetry import runtime_http as http
     from telemetry.registry import SnapshotRegistry
 
     monkeypatch.setattr(http, "get_registry", lambda: SnapshotRegistry(tmp_path))

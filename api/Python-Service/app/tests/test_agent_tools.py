@@ -100,6 +100,8 @@ def test_arguments_are_parsed_and_validated():
 # --- registry -------------------------------------------------------------------
 
 def test_registry_exposes_builtins_and_valid_rest_tools():
+    import main  # noqa: F401 — registers the features' tools, as the running app does
+
     registry = ToolRegistry(managed_loader=lambda: [_rest_record()])
 
     names = [t.name for t in registry.tools_for("search")]

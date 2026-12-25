@@ -3,10 +3,13 @@
 Only read operations of the built-in PHP tools are model-callable. The
 ``chunk_code`` orchestrator tool ingests into Qdrant and Neo4j, so it stays an
 orchestrator-only step and has no definition here.
+
+A feature registers its own tools with ``register_tools`` in ``main.py``.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from agent_tools.types import EFFECT_READ_ONLY, SOURCE_BUILTIN, USER_WORKFLOWS, ToolContext, ToolDefinition
@@ -51,14 +54,19 @@ PROJECT_STRUCTURE = ToolDefinition(
 )
 
 
+# module -> the tools it adds.
+_module_tools: dict[str, Sequence[ToolDefinition]] = {}
+
+
+def register_tools(module: str, tools: Sequence[ToolDefinition]) -> None:
+    """Offer a module's tools wherever the core's own are offered."""
+    _module_tools[module] = tools
+
+
 def builtin_tools() -> list[ToolDefinition]:
-    from agent_tools.contracts import CONTRACT_TOOLS
-    from agent_tools.frontend import FRONTEND_TOOLS
+    """The core's tools and every registered module's."""
     from agent_tools.navigation import NAVIGATION_TOOLS
     from agent_tools.knowledge import KNOWLEDGE_TOOLS
-    from agent_tools.regression import REGRESSION_TOOLS
-    from agent_tools.static_rules import STATIC_RULE_TOOLS
-    from agent_tools.testing import TESTING_TOOLS
 
-    return [PROJECT_STRUCTURE, *NAVIGATION_TOOLS, *CONTRACT_TOOLS, *FRONTEND_TOOLS, *REGRESSION_TOOLS,
-            *TESTING_TOOLS, *KNOWLEDGE_TOOLS, *STATIC_RULE_TOOLS]
+    return [PROJECT_STRUCTURE, *NAVIGATION_TOOLS, *KNOWLEDGE_TOOLS,
+            *(tool for tools in _module_tools.values() for tool in tools)]

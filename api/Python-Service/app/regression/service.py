@@ -226,7 +226,7 @@ def _revision_evidence(project_id: str, revision: Any) -> tuple[dict[Any, Any], 
     import zipfile
 
     from agent.core.capability import Capability
-    from code_quality.framework_evidence import archive_context, collect_capabilities
+    from agent.core.evidence import archive_context, collect_capabilities
     from regression.coverage import NEUTRAL_FILES
 
     archive = revision.archive_loader()

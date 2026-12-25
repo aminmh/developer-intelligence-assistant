@@ -12,7 +12,7 @@ tags:
 
 Make DIA easier to change by giving its modules real boundaries: the core imports no module, and a module imports only the modules it declares. Then let one manifest switch routes, views and agent tools, as @.archcore/modules/optional-modules.spec.md specifies and @.archcore/modules/one-codebase-optional-modules-over-shared-core.adr.md decides.
 
-Phases 1 and 2 are worth doing even if no module is ever switched off. The installer questions, the container planner and My commits are deferred to Phase 4. Existing installs see no change in Phases 1 to 3.
+Phases 1 to 3 are worth doing even if no module is ever switched off. The installer questions, the container planner and My commits are deferred to Phase 5. Existing installs see no change in Phases 1 to 4.
 
 ## Tasks
 
@@ -62,28 +62,83 @@ Phases 1 and 2 are worth doing even if no module is ever switched off. The insta
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_indexing_service_and_lsp_import_no_module` passes
    - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_indexing_service_and_lsp_import_no_module` @ cfa5191
 
-### Phase 2: Regression and the remaining crossings
+### Phase 2: The core imports no module
 
-Covers: optional-modules#19 with an empty crossings list (see Boundary map); expand when Phase 1 is proven.
+1. [x] T25 Move JavaScript parsing, UI map extraction and assertion strengths out of features into core packages
 
-### Phase 3: Manifest drives routes, views and agent tools
+   - files: @api/Python-Service/app/projects/frontend/parsing.py @api/Python-Service/app/projects/frontend/ui_map.py @api/Python-Service/app/projects/frontend/component_interface.py @api/Python-Service/app/projects/frontend/field_reads.py @api/Python-Service/app/projects/frontend/workspace.py (these five move to @api/Python-Service/app/projects/ui_source/) @api/Python-Service/app/testguard/strength.py (moves to @api/Python-Service/app/agent/core/assertion_strength.py) @api/Python-Service/app/agent/core/js_facts.py @api/Python-Service/app/agent/plugins/ @api/Python-Service/app/projects/js_ts_index.py @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml
+   - stays: `projects/frontend/service.py`, `handlers.py`, `component_context.py` and `live_setup.py`, which are the UI map feature
+   - covers: none (removes 18 crossings, 15 of them from the core)
+   - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_language_plugins_import_no_frontend_or_test_module` passes
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_language_plugins_import_no_frontend_or_test_module` @ ce6e876
 
-Covers: optional-modules#1-10, optional-modules#13, optional-modules#16, optional-modules#18, optional-modules#F1-F5; expand when Phase 2 is proven.
+2. [x] T26 Move the evidence, search and approval helpers the core uses out of features
 
-### Phase 4: Deferred: planner, installer and My commits
+   - files: @api/Python-Service/app/code_quality/framework_evidence.py and @api/Python-Service/app/code_quality/testing_checks.py (`archive_context`, `collect_capabilities`, `reaches` move to @api/Python-Service/app/agent/core/evidence.py) @api/Python-Service/app/code_quality/evidence_files.py (moves to @api/Python-Service/app/inspection/evidence_files.py) @api/Python-Service/app/code_quality/exclusions.py (moves to @api/Python-Service/app/infra/exclusions.py, with the read of a project's patterns from `ReportStore`) @api/Python-Service/app/code_quality/taint_analysis.py (`analysable` moves to @api/Python-Service/app/infra/source_archive.py) @api/Python-Service/app/rag/reranker.py, @api/Python-Service/app/rag/query_normalizer.py and @api/Python-Service/app/rag/domain_dictionary.py (move to @api/Python-Service/app/index/) @api/Python-Service/app/rag/doc_retrieval.py (moves to @api/Python-Service/app/knowledge/) @api/Python-Service/app/code_quality/rule_search.py (the collection name moves to @api/Python-Service/app/data_admin/ownership.py) @api/Python-Service/app/analysis/schema_migrations.py (`UnsupportedMigration` moves to @api/Python-Service/app/agent/migration/adapters.py) @api/Python-Service/app/config/modules.yml @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml
+   - rule: a store of exclusion patterns that exists but cannot be read raises; an empty list would open excluded files
+   - map change: `agent_tools/approvals.py` becomes a core file, because the core's tool runtime stores approvals
+   - covers: none (removes 22 crossings, 14 of them from the core)
+   - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_core_uses_no_feature_helper` passes
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_core_uses_no_feature_helper` @ 9bac994
 
-Covers: optional-modules#11-12, optional-modules#14-15, optional-modules#17, optional-modules#20-25, optional-modules#F6; expand when Phase 3 is proven.
+3. [x] T27 Split the ClickHouse connection from the Runtime reports and move it into the core
+
+   - files: @api/Python-Service/app/telemetry/clickhouse.py (new: connection, `rows`, `execute`, table names, `SPAN_SCOPE`) @api/Python-Service/app/telemetry/span_times.py (new: `span_time_breakdown`) @api/Python-Service/app/telemetry/runtime.py @api/Python-Service/app/telemetry/runtime_storage.py @api/Python-Service/app/telemetry/span_schema.py @api/Python-Service/app/telemetry/rollups.py @api/Python-Service/app/telemetry/sentry/spans.py @api/Python-Service/app/data_admin/deletion.py @api/Python-Service/app/data_admin/inventory.py @api/Python-Service/app/code_quality/performance.py @api/Python-Service/app/code_quality/live_performance.py @api/Python-Service/app/code_quality/revision_deletion.py @api/Python-Service/app/regression/replay.py @api/Python-Service/app/api_contracts/runtime_observations.py @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml
+   - stays: request lists, summaries, analysis and span-table creation, in the `runtime` module
+   - covers: none (removes 13 crossings, three of them from the core)
+   - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_stored_spans_are_read_without_the_runtime_module` passes
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_stored_spans_are_read_without_the_runtime_module` @ 8348c91
+
+4. [x] T28 Move the Runtime and contract routes out of `telemetry/http.py` with unchanged paths
+
+   - files: @api/Python-Service/app/telemetry/http.py @api/Python-Service/app/telemetry/runtime_http.py (new, in the `runtime` module) @api/Python-Service/app/telemetry/snapshot.py @api/Python-Service/app/rag/revision_source.py @api/Python-Service/app/routers/api_contracts.py @api/Python-Service/app/index/revision_hooks.py @api/Python-Service/app/main.py @api/Python-Service/app/config/modules.yml @api/Python-Service/app/tests/test_api_paths.py (new: every `/telemetry` method and path, recorded before the move) @api/Python-Service/app/tests/test_revision_hooks.py @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml
+   - also: a deployment report tells Runtime to refresh its pages through a new `on_deployments_changed` hook. `on_deployed` runs per listed project, so it misses the report in which the last container stopped
+   - stays: `/telemetry/chat/revisions` and `/telemetry/chat/scope`, because the project switcher and Knowledge Base read them too; only `revision_label` moves, from Chat into the core
+   - covers: none (removes 16 crossings of the core; two of them stay as Runtime's own use of the database schema module)
+   - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_telemetry_routes_import_no_module` passes
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_telemetry_routes_import_no_module` @ f5e0435
+
+5. [x] T29 Move revision removal and Git history into the core; features register what they remove or keep
+
+   - files: @api/Python-Service/app/code_quality/revision_deletion.py (moves to @api/Python-Service/app/index/revision_removal.py) @api/Python-Service/app/code_quality/history_secrets.py (the bundle and key helpers move to @api/Python-Service/app/infra/git_history.py, the Betterleaks lookup to @api/Python-Service/app/infra/secret_scanner.py; the secret scan stays) @api/Python-Service/app/code_quality/service.py @api/Python-Service/app/code_quality/http.py @api/Python-Service/app/telemetry/retention.py @api/Python-Service/app/telemetry/source.py @api/Python-Service/app/telemetry/git_source.py @api/Python-Service/app/index/storage.py @api/Python-Service/app/data_admin/deletion.py @api/Python-Service/app/bootstrap/churn.py @api/Python-Service/app/bootstrap/service.py @api/Python-Service/app/handoff/history.py @api/Python-Service/app/handoff/work_log.py @api/Python-Service/app/main.py @api/analyzer-worker/Dockerfile @api/analyzer-worker/worker.py @api/Python-Service/app/tests/test_revision_removal_hooks.py (new) @api/Python-Service/app/tests/module_crossings.yml
+   - uses: `keep_revisions` in `telemetry/retention.py` for assessment reports and handoff holds, as the release gate already does
+   - covers: none (removes 11 crossings, seven of them from the core)
+   - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_revision_removal_hooks.py -k test_each_feature_removes_its_data_and_a_failure_keeps_the_revision` passes
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_revision_removal_hooks.py -k test_each_feature_removes_its_data_and_a_failure_keeps_the_revision` @ 734f5d7
+
+6. [x] T30 Register agent tools, run recovery, Sentry errors and the feedback rebuild from `main.py`
+
+   - files: @api/Python-Service/app/agent_tools/builtins.py @api/Python-Service/app/runs/store.py @api/Python-Service/app/inspection/impact_service.py @api/Python-Service/app/routers/embedding_jobs.py (the route-feedback rebuild moves to @api/Python-Service/app/rag/feedback_http.py, path unchanged) @api/Python-Service/app/telemetry/sentry/store.py @api/Python-Service/app/main.py @api/Python-Service/app/tests/test_module_registrations.py (new) @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml @docs/architecture.md
+   - order: last, because its check needs T25 to T29
+   - covers: optional-modules#19 (its second half: no import from the core into a module; removes the core's last nine crossings)
+   - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_core_imports_no_module` passes
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_core_imports_no_module` @ acd8fd6
+
+### Phase 3: Regression and the links between modules
+
+Covers: optional-modules#19 between modules (see Boundary map); expand when Phase 2 is proven.
+
+### Phase 4: Manifest drives routes, views and agent tools
+
+Covers: optional-modules#1-10, optional-modules#13, optional-modules#16, optional-modules#18, optional-modules#F1-F5; expand when Phase 3 is proven.
+
+### Phase 5: Deferred: planner, installer and My commits
+
+Covers: optional-modules#11-12, optional-modules#14-15, optional-modules#17, optional-modules#20-25, optional-modules#F6; expand when Phase 4 is proven.
 
 ## Waiting on
 
 - Whether "hard to maintain" means running DIA or changing its code (owner: Platform team).
-- A request for a module choice at install, a selection planner or My commits, before Phase 4 is expanded (owner: Platform team or user).
+- How a module declares that it reads another one only when it is there, before Phase 3 is expanded; see Boundary map (owner: user).
+- A request for a module choice at install, a selection planner or My commits, before Phase 5 is expanded (owner: Platform team or user).
 
 ## Boundary map
 
 Measured by the import check on `release.1.10.0` at `34f18d6`: 207 crossings in 102 files, 79 of them from the core. A crossing is one file importing one file it may not. @api/Python-Service/app/tests/module_crossings.yml lists them all, and each task removes its own lines from it. The check reads imports inside functions and `"module:function"` strings too.
 
-The largest groups: core to `code-quality` 21, `regression` to `code-quality` 19, core to `frontend` 17, core to `runtime` 15. The table names the ones the tasks and Phase 2 start from.
+Phase 1 left 183 crossings in 94 files, 64 of them from the core (measured at `cae86f0`). Phase 2 removes those 64, and 25 between modules that use the same helpers. Two reappear between modules in T28, so 96 are left for Phase 3.
+
+The table names the groups the tasks start from.
 
 | From | Into | What is used | Phase |
 |---|---|---|---|
@@ -94,37 +149,46 @@ The largest groups: core to `code-quality` 21, `regression` to `code-quality` 19
 | `index`, `infra`, `pipelines`, `telemetry/http.py` | `rag` | query normalizer, reranker, documentation retrieval, revision source | 2 |
 | `inspection/impact_service.py` | `telemetry/sentry` | Sentry issues on changed symbols | 2 |
 | `telemetry/http.py`, `data_admin` | Runtime files of `telemetry` | Runtime routes and stored-data inventory in core files | 2 |
-| twelve files, in seven modules and the core | `telemetry/analysis.py` | shared model-call helpers that live in a Runtime file | 2 |
+| ten files, in seven modules | `telemetry/analysis.py` | shared model-call helpers that live in a Runtime file | 3 |
 | `runs/store.py` | `regression`, `code_quality` | recovery handlers named in strings | 2 |
 | `telemetry` (retention, source) | `code_quality`, `handoff` | revision deletion, reports, handoff holds | 2 |
 | `telemetry/http.py` | `api_contracts` | contract routes | 2 |
-| `telemetry/sentry` | `checkins` | check-ins derived from Sentry issues | 2 |
-| `agent` plugins | `code_quality`, `testguard` | taint and evidence helpers, assertion strengths | 2 |
-| `projects/frontend` | `code_quality`, `api_contracts` | frontend checks and reports, live setup | 2 |
-| `regression` | `code_quality` | framework evidence, replay target checks and store, Semgrep runs, custom rules, reports, route authorization | 2 |
+| `agent` plugins | `projects/frontend`, `code_quality`, `testguard` | JavaScript parsing, UI map, taint and evidence helpers, assertion strengths | 2 |
+| `projects/frontend` | `code_quality`, `testguard` | frontend checks and reports, path matching | 3 |
+| `regression` | `code_quality` | framework evidence | 2 |
+| `regression` | `code_quality` | replay target checks and store, Semgrep runs, custom rules, reports, route authorization | 3 |
 
-`regression` is the module most tied to another. Until Phase 2 is proven, `release-gate` cannot run without Assessment's code, whatever the manifest says.
+`regression` is the module most tied to another. Until Phase 3 is proven, `release-gate` cannot run without Assessment's code, whatever the manifest says.
+
+**What Phase 3 starts from.** Of its 96 crossings, about 35 use shared helpers that can move like those of Phase 2. About 60 are real: one feature reads another's results, such as a handoff brief that lists release baselines. Eight pairs of modules import each other, so `requires` cannot express them all without a cycle (F2), and it would switch on nearly every module with any one. Clause 19 allows nothing else today, so the declaration is the open question under Waiting on.
 
 Hazards for whoever moves the code:
 
 - **Worker image.** @api/analyzer-worker/Dockerfile copies app files one by one. A moved helper that is not copied breaks the worker while every API test passes; T21 adds the check and T24 relies on it.
 - **Stored data.** Worker settings and reports live in `code_quality.sqlite`. Moving code must not move or rename that file.
 - **Indexing never fails because of a hook.** Contracts run before gate checks today, and neither can fail indexing. T23 keeps both properties on all three indexing paths: queued Git jobs, browser uploads, and a new vector generation.
-- **Framework evidence registers Assessment checks at import.** Phase 2 must turn that into registration by the module before `regression` can use the collector alone.
+- **Framework evidence registers Assessment checks at import.** T26 moves only the two collector helpers; the list of checks stays in Assessment. Importing the new file must not import a check.
+- **Removal must not depend on a module being on.** T29's registrations in `main.py` (`remove_with_revision`, `keep_revisions`) stay in place for a module that is switched off later, so Phase 4 must not skip them with the module's routes. Otherwise removing a revision leaves that module's data behind, and cleanup removes revisions its reports or holds protect.
+- **A removal that fails part-way is retried.** Today a revision stays `deleting` until every store answered. A registered removal that raises must keep it there.
+- **Registration happens in `main.py`.** Code that imports `agent_tools` without it sees core tools only, so tests of the app's tools import `main`, at the top of the file: a first import inside a test that has replaced a registry loses the registrations. When Phase 4 switches a module off, its tools go with it, but its run recovery stays registered.
+- **Tests patch the old paths.** Moved names have to be patched where they are used now; a patch on an old path can pass without testing anything. Old modules keep no re-exports.
 
 ## Acceptance Criteria
 
 - Phase 1: `index` calls no feature module when a revision becomes ready, `lsp` imports none, and `inspection` no longer imports `code_quality`.
-- Phase 2: the crossings list is empty, and the import check fails on any new undeclared import.
-- Phase 3: with `DIA_MODULES=release-gate`, a chat request answers `module_disabled` and the CI gate step returns an outcome.
+- Phase 2: the core imports no module, and the crossings list holds only imports between modules.
+- Phase 2: every API method and path is the same as before, and the worker image still copies every file its code imports.
+- Phase 3: the crossings list is empty, and the import check fails on any new undeclared import.
+- Phase 4: with `DIA_MODULES=release-gate`, a chat request answers `module_disabled` and the CI gate step returns an outcome.
 - With `DIA_MODULES` unset, routes, views and agent tools match today's install.
 - The existing API test suite passes after each task, with no change to paths, response shapes or stored data.
 
 ## Dependencies
 
-- @.archcore/modules/one-codebase-optional-modules-over-shared-core.adr.md: still `proposed`; Phases 1 and 2 hold under any outcome that keeps one codebase.
+- @.archcore/modules/one-codebase-optional-modules-over-shared-core.adr.md: still `proposed`; Phases 1 to 3 hold under any outcome that keeps one codebase.
 - @docs/architecture.md: the import rules this plan makes testable. It also requires vectors before a revision is `ready`, so the core keeps Qdrant.
-- @.archcore/code-quality/remote-analyzer-worker.spec.md: the worker behavior T21 and T24 must preserve.
+- @.archcore/code-quality/remote-analyzer-worker.spec.md: the worker behavior T21, T24 and T29 must preserve.
+- @.archcore/code-quality/revision-removal.spec.md: the removal and cleanup rules T29 must preserve; its Surface names the files T29 moves.
 - @.archcore/release/release-gate-automation.spec.md: the automatic gate checks T23 must preserve.
 
 ## Declared Delta
@@ -132,7 +196,8 @@ Hazards for whoever moves the code:
 - `amend` — @.archcore/modules/optional-modules.spec.md: the catalog gains the packages it omits (check-ins, handoff, test guard, bootstrap, data management, live scanner), and the Qdrant question closes as "the core keeps it".
 - `amend` — @.archcore/modules/one-codebase-optional-modules-over-shared-core.adr.md: enforced boundaries, not a smaller footprint, become the answer to "hard to maintain".
 - `amend` — @docs/architecture.md: the dependency rules name the core, the modules and the import check.
-- `preserve` — Paths, response shapes, stored data, and worker and gate behavior during Phases 1 and 2.
+- `amend` — @.archcore/code-quality/revision-removal.spec.md: Surface names the new files, and features register what they remove or keep (T29).
+- `preserve` — Paths, response shapes, stored data, and worker and gate behavior during Phases 1 to 3.
 
 ## Clarifications
 
@@ -140,4 +205,5 @@ Hazards for whoever moves the code:
 - 2026-12-14: features split by audience (developer, team, both).
 - 2026-12-25: the user put boundaries first and deferred the installer questions, the planner and My commits. The Makefiles show `just up-lite` already starts the six containers the release-gate-only deployment targeted, so switching modules off saves no further containers there.
 - 2026-12-25: the drafted package map (T20) puts data management in the core, because several modules use its store paths; Sentry in `check-ins`, because its issues become check-ins and it needs no Runtime container; and the test bootstrapper with the agent-test checks, because they import each other. The user confirmed these three on 2026-12-25, after seeing the crossings each alternative would cause, and then the full map of 13 modules, with `data-checks` separate from `schema`.
+- 2026-12-25: Phase 1 was merged into `release.1.10.0`. Phase 2 was then split: it now ends when the core imports no module, and Phase 3 takes the links between modules. The later phases moved up by one number.
 - 2026-12-25: tasks T1 to T8 and T10 to T19 of the earlier version were removed unproven; their identifiers are not reused. T9 is the same import check, moved first.

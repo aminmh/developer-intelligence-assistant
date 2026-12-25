@@ -12,7 +12,7 @@ Defines sampled request detail, evidence labeling, and on-demand AI analysis and
 
 ## Surface
 
-- API: @api/Python-Service/app/telemetry/http.py and @api/Python-Service/app/telemetry/runtime.py
+- API: @api/Python-Service/app/telemetry/runtime_http.py and @api/Python-Service/app/telemetry/runtime.py
 - Model gateway: the application's configured chat model
 - Web display: @web/src/components/RuntimeView.vue, @web/src/components/runtime/RuntimeSetupWizard.vue, @web/src/utils/runtimeProjects.ts and @web/src/types.ts
 - Request detail: GET /telemetry/runtime/projects/{project_id}/revisions/{revision_id}/requests/{trace_id}

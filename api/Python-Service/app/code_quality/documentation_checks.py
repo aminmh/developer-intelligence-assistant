@@ -63,7 +63,7 @@ def _make_targets(context: Any) -> set[str] | None:
 
 def _checkable(token: str) -> bool:
     """Only files the revision tree can hold: source or evidence files outside excluded folders."""
-    from code_quality.evidence_files import SECRET, classify, is_excluded_path
+    from inspection.evidence_files import SECRET, classify, is_excluded_path
     from infra.source_archive import LANGUAGE_BY_SUFFIX
 
     name = PurePosixPath(token).name

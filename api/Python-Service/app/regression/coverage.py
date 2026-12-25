@@ -51,7 +51,7 @@ def _tested_fqns(report: dict[str, Any]) -> set[str]:
 
 
 def _test_reaches(route: dict[str, Any], tests: list[Any]) -> bool:
-    from code_quality.testing_checks import reaches
+    from agent.core.evidence import reaches
 
     handler_class = (route.get("fqn") or "").split("::", 1)[0].lstrip("\\")
     for record in tests:
