@@ -11,7 +11,7 @@ Normative for the built-in, read-only source code navigation tools that the remo
 
 Tools covered: text search (ripgrep), structural search (ast-grep), file read (bounded line windows), file outline (Tree-sitter), symbol definitions and references (Neo4j, including SCIP- and LSP-derived edges), change impact (`code_impact`, whose report is governed by @.archcore/agent-tools/change-impact-analysis.spec.md), repository map, and source statistics (scc).
 
-Not covered: indexing pipelines that produce chunks and graph edges, external analyzers (SonarQube, Joern, Rector) — see @.archcore/code-quality/external-static-analyzer-integrations.spec.md — and tools that change source.
+Not covered: indexing pipelines that produce chunks and graph edges, external analyzers (SonarQube, Rector) — see @.archcore/code-quality/external-static-analyzer-integrations.spec.md — and tools that change source.
 
 ## Surface
 
