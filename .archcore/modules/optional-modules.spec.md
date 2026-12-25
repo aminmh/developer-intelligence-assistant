@@ -16,7 +16,7 @@ Excluded: splitting the repository or services, Kubernetes packaging, the multi-
 
 ## Surface
 
-- @api/Python-Service/app/config/modules.yml: the module manifest. It lists each module's files, audience and `requires` today; nothing reads it at run time yet. `uses` (new) lists, for each other module, the exact files this module may read when that module is on.
+- @api/Python-Service/app/config/modules.yml: the module manifest. It lists each module's files, audience, `requires` and `uses` today; nothing reads it at run time yet. `uses` lists, for each other module, the exact files this module may read when that module is on.
 - @api/Python-Service/app/modules/registry.py (new): loads the manifest, resolves `DIA_MODULES`, mounts routers, serves `GET /modules`.
 - @api/Python-Service/app/main.py: calls the registry instead of registering every router.
 - @api/Python-Service/app/agent_tools/catalog.py: offers only enabled modules' tools.
@@ -126,7 +126,7 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 - 10: test_agent_tools_catalog.py::test_tools_follow_modules
 - 11–15: `python3 -m unittest scripts/installer/tests/test_modules_plan.py`
 - 16: test_modules_registry.py::test_toggle_keeps_data
-- 19: test_module_boundaries.py::test_imports_follow_requires, test_uses_names_each_link_once_and_inside_a_function
+- 19: test_module_boundaries.py::test_imports_follow_requires_and_uses, test_core_imports_no_module, test_uses_names_each_link_once_and_inside_a_function; test_modules_registry.py::test_uses_names_files_of_other_optional_modules
 - 26–27: test_modules_registry.py::test_uses_of_a_disabled_module_is_reported_off
 - 20–25, F6: `python3 -m unittest scripts/installer/tests/test_modules_choice.py`
 

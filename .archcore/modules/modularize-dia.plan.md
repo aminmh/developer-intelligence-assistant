@@ -208,7 +208,7 @@ Covers: optional-modules#11-12, optional-modules#14-15, optional-modules#17, opt
 
 ## Boundary map
 
-Measured by the import check on `release.1.10.0` at `34f18d6`: 207 crossings in 102 files, 79 of them from the core. A crossing is one file importing one file it may not. @api/Python-Service/app/tests/module_crossings.yml lists them all, and each task removes its own lines from it. The check reads imports inside functions and `"module:function"` strings too.
+Measured by the import check on `release.1.10.0` at `34f18d6`: 207 crossings in 102 files, 79 of them from the core. A crossing is one file importing one file it may not. `tests/module_crossings.yml` listed them all, and each task removed its own lines from it, until T39 deleted it. The check reads imports inside functions and `"module:function"` strings too.
 
 Phase 1 left 183 crossings in 94 files, 64 of them from the core (measured at `cae86f0`). Phase 2 removes those 64, and 25 between modules that use the same helpers. Two reappear between modules in T28, so 96 are left for Phase 3.
 
@@ -236,7 +236,7 @@ The table names the groups the tasks start from.
 
 **What Phase 3 starts from.** 96 crossings in 49 files, between 36 pairs of modules, measured at `17da6e65`. Ten pairs import each other. A simulation of T31 to T38 on the import check's own data removes 49 crossings and brings 4 back in other files, which leaves 51 in 27 pairs. Three pairs still read each other: `check-ins` and `frontend`, `frontend` and `test-checks`, `regression` and `test-checks`.
 
-Those 51 are real: one feature reads another's results, such as a handoff brief that lists release baselines. `requires` cannot hold them. It would form cycles (F2), and 10 of the 12 optional modules would each switch on at least 9 of the 12. T39 lists them as `uses` instead, about 45 entries. All of them are already inside functions.
+Those 51 are real: one feature reads another's results, such as a handoff brief that lists release baselines. `requires` cannot hold them. It would form cycles (F2), and 10 of the 12 optional modules would each switch on at least 9 of the 12. T39 lists them as `uses` instead: 45 entries in 27 pairs, for 51 links. All of them are inside functions.
 
 Hazards for whoever moves the code:
 

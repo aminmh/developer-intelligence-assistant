@@ -47,9 +47,11 @@ app/
   `projects`/`analysis` never import `main`; nothing imports `pipelines`.
 - **The core imports no module.** `api/Python-Service/app/config/modules.yml` lists the core and the optional
   modules (Chat, Runtime, Release gate, Assessment and others) and which files each owns. A module may import the
-  core and the modules it `requires`. What a module adds to the core (tools for the model, revision hooks, data to
-  remove or keep, run recovery) is registered in `main.py`. `tests/test_module_boundaries.py` fails on a new import
-  across a boundary; `tests/module_crossings.yml` lists the ones between modules that remain, and may only shrink.
+  core and the modules it `requires`. A file of another module that it reads only when that module is on is listed
+  by exact name under `uses`, and imported inside a function. What a module adds to the core (tools for the model,
+  revision hooks, data to remove or keep, run recovery) is registered in `main.py`.
+  `tests/test_module_boundaries.py` fails on any other import across a boundary, on a `uses` file imported at the
+  top of a file, and on an entry no import needs.
 - **No main-app module imports framework/language internals.** Framework
   resolution is reached through the canonical-profile contract
   (`project_knowledge.py` renderer) and generic adapters (`lsp`, `agent` registry,

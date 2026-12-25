@@ -46,5 +46,5 @@ Seams for this already exist: the installer's `optional` components (`outline`, 
 - The installer gains a module or bundle choice; each module brings its own setup and verification probes, run only when it is enabled.
 - Turning a module off keeps its data; nothing is migrated or deleted.
 - Tests must cover several combinations (at least `all`, `developer`, `team`, and `release-gate` alone), and an import check enforces module boundaries.
-- Enforced module boundaries, not a smaller footprint, are the answer to "hard to maintain": the core imports no module, and the import check (@api/Python-Service/app/tests/test_module_boundaries.py) fails on a new crossing. The user put boundaries first on 2026-12-25, because `just up-lite` already starts only the containers a release-gate-only deployment needs.
+- Enforced module boundaries, not a smaller footprint, are the answer to "hard to maintain": the core imports no module, and the import check (@api/Python-Service/app/tests/test_module_boundaries.py) fails on any link the manifest does not declare. The user put boundaries first on 2026-12-25, because `just up-lite` already starts only the containers a release-gate-only deployment needs.
 - Not decided here: exposing module evidence to coding agents over MCP, and the organization platform (multi-tenant, control and data planes). Both build on the manifest.

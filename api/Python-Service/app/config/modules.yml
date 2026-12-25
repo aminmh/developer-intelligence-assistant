@@ -4,12 +4,13 @@
 # packages: Python packages or single files; the longest matching entry wins, so a file can belong to
 #           another module than its package. Every file belongs to exactly one module
 #           (tests/test_modules_registry.py). main.py wires all modules together and belongs to none.
-# requires: the modules this one may import, besides the core. The core imports no module
-#           (tests/test_module_boundaries.py).
+# requires: the modules this one cannot work without. It may import any of their files, besides the core.
+#           The core imports no module (tests/test_module_boundaries.py).
+# uses:     files of other modules this one reads only when that module is on, by module. Such an import stays
+#           inside a function, so this module loads without the other one.
 # audience: developer, team or both. It decides what is shown, never what is allowed.
 #
-# Shared code stays listed with the package it lives in until it is moved, so the crossing it causes stays
-# visible in tests/module_crossings.yml. Nothing reads this file at run time yet.
+# Nothing reads this file at run time yet.
 modules:
   core:
     title: Projects, indexing, code graph and shared services
@@ -41,6 +42,8 @@ modules:
     title: Chat
     audience: developer
     requires: []
+    uses:
+      frontend: [projects.frontend.component_context, projects.frontend.service]
     packages:
       - agent_tools.conversations
       - rag
@@ -52,6 +55,10 @@ modules:
     title: UI map and API contracts
     audience: developer
     requires: []
+    uses:
+      check-ins: [telemetry.sentry.store]
+      runtime: [telemetry.runtime]
+      test-checks: [testguard.crossapp, testguard.service]
     packages:
       - agent_tools.contracts
       - agent_tools.frontend
@@ -80,6 +87,8 @@ modules:
     title: Data checks and repair
     audience: developer
     requires: []
+    uses:
+      business-rules: [code_quality.rule_index]
     packages:
       - data_checks
 
@@ -87,6 +96,8 @@ modules:
     title: Runtime
     audience: developer
     requires: []
+    uses:
+      schema: [analysis.index_baseline, analysis.schema_drafts]
     packages:
       - telemetry.aggregation
       - telemetry.analysis
@@ -110,6 +121,12 @@ modules:
     title: Check-ins and improvement plan
     audience: both
     requires: []
+    uses:
+      code-quality: [code_quality.ai_suggestions, code_quality.false_positives, code_quality.service]
+      frontend: [api_contracts.service]
+      regression: [regression.store]
+      release-gate: [release.gate, release.store]
+      runtime: [telemetry.runtime, telemetry.span_schema]
     packages:
       - checkins
       - telemetry.sentry   # its issues become check-ins; needs no Runtime container
@@ -118,6 +135,13 @@ modules:
     title: Project handoff
     audience: both
     requires: []
+    uses:
+      business-rules: [code_quality.rule_index]
+      check-ins: [checkins.plan_store, checkins.roadmap, checkins.store]
+      frontend: [api_contracts.service, api_contracts.store]
+      regression: [regression.store, regression.verification]
+      release-gate: [release.store]
+      runtime: [telemetry.runtime]
     packages:
       - handoff
 
@@ -125,6 +149,10 @@ modules:
     title: Regression check
     audience: both
     requires: []
+    uses:
+      frontend: [api_contracts.store, projects.frontend.service]
+      runtime: [telemetry.runtime]
+      test-checks: [testguard.service]
     packages:
       - agent_tools.regression
       - regression
@@ -133,6 +161,9 @@ modules:
     title: Test bootstrapper and checks for agent-written tests
     audience: developer
     requires: [regression]
+    uses:
+      check-ins: [telemetry.sentry.connection, telemetry.sentry.store]
+      frontend: [api_contracts.conformance, api_contracts.store, projects.frontend.service]
     packages:
       - agent_tools.testing
       - bootstrap
@@ -149,6 +180,10 @@ modules:
     title: Assessment
     audience: team
     requires: []
+    uses:
+      business-rules: [code_quality.outline, code_quality.rule_index, code_quality.rule_search]
+      frontend: [projects.frontend.service]
+      runtime: [telemetry.browser, telemetry.runtime]
     packages:
       - agent_tools.static_rules
       - code_quality
@@ -157,6 +192,9 @@ modules:
     title: Business rules
     audience: both
     requires: []
+    uses:
+      check-ins: [telemetry.sentry.store]
+      runtime: [telemetry.runtime]
     packages:
       - code_quality.business_rules
       - code_quality.business_rules_http
