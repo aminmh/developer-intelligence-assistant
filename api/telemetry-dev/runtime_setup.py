@@ -53,7 +53,7 @@ HELPER_STATE: dict = {"status": "idle", "message": "Ready", "updated": time.time
 HELPER_LOCK = threading.Lock()
 HELPER_USED_TOKENS: set[str] = set()
 # Bumped whenever helper endpoints change; the root justfile restarts an older helper.
-HELPER_API_VERSION = 47
+HELPER_API_VERSION = 48
 APPROVAL_TIMEOUT_SECONDS = 300
 SETUP_PLAN_TTL_SECONDS = 600
 # Previews created by the browser wizard, keyed by a single-use plan ID (only the latest is kept).
@@ -277,7 +277,7 @@ def serve_helper() -> None:
             if origin == allowed:
                 self.send_header("Access-Control-Allow-Origin", allowed)
                 self.send_header("Vary", "Origin")
-            elif self.path in {"/health", "/live-views"} and live_views_local.extension_origin(origin):
+            elif self.path in {"/health", "/live-views", "/live-views/lookup"} and live_views_local.extension_origin(origin):
                 self.send_header("Access-Control-Allow-Origin", origin)      # the Live screens extension checks the helper is up
                 self.send_header("Vary", "Origin")
             self.end_headers()
@@ -445,7 +445,7 @@ def serve_helper() -> None:
 
         def do_OPTIONS(self) -> None:
             origin = self.headers.get("Origin", "")
-            if self.path in {"/live-views", "/health"} and live_views_local.extension_origin(origin):
+            if self.path in {"/live-views", "/live-views/lookup", "/health"} and live_views_local.extension_origin(origin):
                 self.send_response(204)                                       # only an extension's worker is granted a preflight
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Access-Control-Allow-Headers", "Content-Type")
@@ -473,6 +473,14 @@ def serve_helper() -> None:
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
             self.end_headers()
+
+        def _live_view_lookup(self) -> None:
+            """Which project a page belongs to, for the extension's component inspector. Answers an extension on this
+            computer only: the helper may listen on all interfaces, and another machine can send any Origin."""
+            if self.client_address[0] not in {"127.0.0.1", "::1", "::ffff:127.0.0.1"} or not live_views_local.extension_origin(self.headers.get("Origin", "")):
+                return self._json(403, {"detail": "Only the Live screens extension on this computer may look up a site."})
+            found = LIVE_SITES.lookup(live_views_local.site_key((self._read_json(4096) or {}).get("origin")))
+            return self._json(200, {"project_id": found[0]["project_id"], "revision_id": found[0]["revision_id"]} if found else {"project_id": None})
 
         def _live_view_site(self) -> None:
             """Register a site for the extension: its host, the front end's project and revision, and route templates."""
@@ -504,6 +512,8 @@ def serve_helper() -> None:
                 return self._live_view_sites()
             if self.path == "/live-views":
                 return self._live_views()
+            if self.path == "/live-views/lookup":
+                return self._live_view_lookup()
             if self.path == "/live-views/site":
                 return self._live_view_site()
             if self.path in {"/runtime-schema/discover", "/runtime-schema/extract", "/runtime-schema/associate", "/runtime-schema/ssh-scan"}:

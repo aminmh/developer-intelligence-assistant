@@ -14,6 +14,9 @@
  *   events for its owner. A personal token of a project operator may also preview an uncommitted contract
  *   edit and share it as a draft alert, and start an agent change verification and upload its JUnit test
  *   results; it never changes a contract. Teammate tokens do neither.
+ * - A personal token of a project reader may ask DIA's AI about the component they selected; the project's consent for the
+ *   external model applies. Teammate tokens may not, since every question uses the owner's model.
+ * - Any reader's token saves the component its owner selected in the browser, for the owner's own coding agent.
  * - The test tools (test targets, test changes, verification) read for any reader of the project; uploading a
  *   test report needs a personal token of a project operator
  *   (.archcore/agent-test-checks/coding-agents-reach-dia-through-an-mcp-adapter-over-the-ide-api.adr.md).
@@ -76,6 +79,17 @@ const CI_ROUTES: Array<[string, RegExp]> = [
   ['PUT', /^\/projects\/[^/]+\/release-baselines\/[^/]+$/],
   ['POST', /^\/projects\/[^/]+\/tool-reports$/],
 ];
+/** The pressed element as an agent may read it: a tag and class names only, never the page's text or attributes. */
+const ELEMENT_TAG = /^[a-z][a-z0-9-]{0,60}$/;
+const CLASS_NAME = /^[\w:/.[\]%#()!-]{1,60}$/;
+const MAX_CLASSES = 12;
+const MAX_SELECTIONS = 2000;
+const CONVERSATION_ID = /^[A-Za-z0-9_-]{8,64}$/;
+export const MAX_QUESTION_CHARS = 4000;
+const MAX_ANSWER_CHARS = 20_000;
+export const MAX_RUNNING_QUESTIONS = 2;
+const ASK_TIMEOUT_MS = 10 * 60 * 1000;
+export const SELECTION_TTL_MS = 60 * 60 * 1000;
 export const MAX_STREAM_PROJECTS = 20;
 export const MAX_DRAFT_BYTES = 2 * 1024 * 1024;
 export const MAX_JUNIT_BYTES = 5 * 1024 * 1024;
@@ -341,6 +355,125 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     const { response, data } = await python(
       `/contracts/projects/${encodeURIComponent(projectId)}/component-impact?${new URLSearchParams({ component })}`, {}, 90_000);
     return res.status(response.status).json(data);
+  }));
+
+  // The back-end code that answers a front end's requests. Only back ends the user can read are named.
+  app.get('/api/ide/projects/:projectId/request-handlers', guard('The back-end code behind the requests is unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const { response, data } = await python(`/frontend/projects/${encodeURIComponent(projectId)}/request-handlers`, {}, 90_000);
+    if (!response.ok) return res.status(response.status).json(data);
+    const all = Array.isArray(data.back_ends) ? data.back_ends : [];
+    const readable = all.filter((row: any) => deps.canAccessProject(userOf(res), String(row.project_id)));
+    return res.json({ ...data, back_ends: readable, hidden: all.length - readable.length });
+  }));
+
+  // The component the token's owner selected in the browser, for their own coding agent. It is a hand-off, not project
+  // data: the newest one per person and project, in memory, for an hour.
+  type Selected = { component: string; app: string; revision_id: string | null; element: { tag: string; classes: string[] } | null };
+  const selections = new Map<string, { at: number; selection: Selected & { request?: { text: string; answer: string | null; problem?: Problem } } }>();
+  const selectionKey = (res: Response, projectId: string) => `${userOf(res).sub}\n${projectId}`;
+
+  /** The component a request names, checked and bounded; null when the request was refused. */
+  const selected = (req: Request, res: Response): Selected | null => {
+    const refuse = (detail: string) => { res.status(400).json({ detail }); return null; };
+    const { component, app: appRoot = '', revision_id: revision = null, element = null } = req.body || {};
+    if (typeof component !== 'string' || !component.trim() || component.length > 500 || /[\u0000-\u001f]/.test(component)) {
+      return refuse('Name the selected component by its id.');
+    }
+    if (typeof appRoot !== 'string' || (appRoot && (!APP_ROOT.test(appRoot) || appRoot.split('/').includes('..')))) return refuse('Invalid application folder.');
+    if (revision !== null && !(typeof revision === 'string' && REVISION_ID.test(revision))) return refuse('Invalid revision.');
+    const tag = typeof element?.tag === 'string' && ELEMENT_TAG.test(element.tag) ? element.tag : null;
+    const classes = (Array.isArray(element?.classes) ? element.classes : [])
+      .filter((name: unknown) => typeof name === 'string' && CLASS_NAME.test(name)).slice(0, MAX_CLASSES);
+    return { component, app: appRoot, revision_id: revision, element: tag ? { tag, classes } : null };
+  };
+  /** What went wrong on the page, as the extension cleaned it. The back-end method behind it stays only when the user can read
+   * that project. Every text here may come from the page, so readers treat it as data. */
+  type Problem = { kind: 'request' | 'error'; title: string; place?: object; server?: object; handler?: { project: string; handler: string; file: string; line: number | null } };
+  const problemOf = (res: Response, value: any): Problem | undefined => {
+    const title = written(value?.title, 800);
+    if (!title) return undefined;
+    const line = (at: unknown) => (Number.isInteger(at) && (at as number) > 0 ? at as number : null);
+    const { place, server, handler } = value;
+    const project = written(handler?.project, 128);
+    return { kind: value.kind === 'error' ? 'error' : 'request', title,
+      ...(written(place?.file, 400) ? { place: { file: written(place.file, 400), fn: written(place.fn, 200) } } : {}),
+      ...(written(server?.exception, 300) ? { server: { exception: written(server.exception, 300), message: written(server.message, 500), file: written(server.file, 400), line: line(server.line) } } : {}),
+      ...(project && written(handler.file, 400) && deps.canAccessProject(userOf(res), project)
+        ? { handler: { project, handler: written(handler.handler, 300), file: written(handler.file, 400), line: line(handler.line) } } : {}) };
+  };
+  const written = (value: unknown, limit: number) => (typeof value === 'string'
+    ? value.replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, limit) : '');
+
+  app.put('/api/ide/projects/:projectId/selection', guard('The selection could not be saved.', async (req, res) => {
+    const projectId = project(req, res);
+    const selection = projectId && selected(req, res);
+    if (!projectId || !selection) return;
+    // What the user typed in the panel for their agent, and DIA's answer to it when there was one.
+    const text = written(req.body.request?.text, MAX_QUESTION_CHARS);
+    const problem = problemOf(res, req.body.request?.problem);
+    const request = text ? { request: { text, answer: written(req.body.request?.answer, MAX_ANSWER_CHARS) || null, ...(problem ? { problem } : {}) } } : {};
+    const key = selectionKey(res, projectId);
+    selections.delete(key);                                                // re-added last, so the oldest is dropped first
+    selections.set(key, { at: Date.now(), selection: { ...selection, ...request } });
+    if (selections.size > MAX_SELECTIONS) selections.delete(selections.keys().next().value!);
+    return res.json({ saved: true });
+  }));
+
+  app.get('/api/ide/projects/:projectId/selection', guard('The selection is unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const key = selectionKey(res, projectId);
+    const entry = selections.get(key);
+    const age = entry ? Date.now() - entry.at : 0;
+    if (!entry || age > SELECTION_TTL_MS) { selections.delete(key); return res.json({ selection: null }); }
+    return res.json({ selection: { ...entry.selection, seconds_ago: Math.round(age / 1000) } });
+  }));
+
+  // A question about the selected component to DIA's own AI, streamed as server-sent events. It only answers: nothing is changed.
+  const running = new Map<string, number>();
+  app.post('/api/ide/projects/:projectId/ask', guard('Developer Assistant could not answer.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const user = userOf(res);
+    if (user.issued_by) return res.status(403).json({ detail: 'Asking the AI needs a personal IDE token.' });
+    const selection = selected(req, res);
+    if (!selection) return;
+    const { question, conversation_id: conversation } = req.body;
+    if (typeof question !== 'string' || !question.trim() || question.length > MAX_QUESTION_CHARS) {
+      return res.status(400).json({ detail: `Ask a question of at most ${MAX_QUESTION_CHARS} characters.` });
+    }
+    if (typeof conversation !== 'string' || !CONVERSATION_ID.test(conversation)) return res.status(400).json({ detail: 'Invalid conversation.' });
+    const already = running.get(user.sub) || 0;
+    if (already >= MAX_RUNNING_QUESTIONS) return res.status(429).json({ detail: 'Two of your questions are still being answered. Wait for one, or stop it.' });
+    running.set(user.sub, already + 1);
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), ASK_TIMEOUT_MS);
+    res.on('close', () => stop.abort());                                   // the developer pressed Stop or left the page
+    try {
+      const answer = await fetch(`${deps.apiUrl}/answer/stream`, {
+        method: 'POST', signal: stop.signal,
+        headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': deps.internalSecret, 'X-User-Id': user.sub },
+        body: JSON.stringify({ query: question.trim(), project_id: projectId, revision: selection.revision_id || 'latest', route: 'chat',
+          use_remote: true, business_rules: false, conversation_id: conversation,
+          selected_component: { id: selection.component, app: selection.app, element: selection.element, problem: problemOf(res, req.body.problem) } }),
+      });
+      if (!answer.ok || !answer.body) {
+        const data: any = await answer.json().catch(() => ({}));
+        return res.status(answer.status).json({ detail: typeof data.detail === 'string' ? data.detail : 'Developer Assistant could not answer.' });
+      }
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
+      for await (const part of answer.body as any) res.write(Buffer.from(part));
+      return res.end();
+    } catch (error) {
+      if (!res.headersSent) throw error;
+      return res.end();                                                    // the reader sees a stream that ended without `done`
+    } finally {
+      clearTimeout(timer);
+      const left = (running.get(user.sub) || 1) - 1;
+      if (left > 0) running.set(user.sub, left); else running.delete(user.sub);
+    }
   }));
 
   // How a project's code agrees with a contract it consumes (requests and models) or provides (routes).

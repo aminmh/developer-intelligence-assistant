@@ -36,6 +36,24 @@ def read_ui_map(
         raise HTTPException(400, str(exc)) from exc
 
 
+@router.get("/projects/{project_id}/request-handlers", summary="The back-end code that answers a front end's requests")
+def read_request_handlers(
+    project_id: str,
+    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
+) -> dict[str, Any]:
+    from projects.frontend.handlers import handlers_for_project
+
+    if not settings.internal_secret or x_internal_secret != settings.internal_secret:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        validate_project_id(project_id)
+        return handlers_for_project(project_id)
+    except UiMapUnavailable as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @router.get("/projects/{project_id}/live-setup", summary="Changes that set up Live screen views for a front end and its back end")
 def read_live_setup(
     project_id: str,

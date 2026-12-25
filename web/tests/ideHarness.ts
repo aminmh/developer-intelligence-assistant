@@ -22,7 +22,11 @@ export function ideApi(access: string[], { operate = [] as string[], tokenUser =
   } as any);
   const call = async (route: string, req: Record<string, any> = {}) => {
     const res = { statusCode: 200, body: undefined as any, locals: {} as Record<string, unknown>,
-      status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return this; } };
+      status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return this; },
+      // a streamed answer: what was written, and what to do when the reader leaves
+      headersSent: false, sent: '', leave: () => {}, on(name: string, handler: () => void) { if (name === 'close') this.leave = handler; return this; },
+      writeHead(code: number) { this.statusCode = code; this.headersSent = true; return this; },
+      write(part: Uint8Array) { this.sent += Buffer.from(part).toString(); return true; }, end() { return this; } };
     const headers: Record<string, string> = { authorization: 'Bearer good', origin: ORIGIN, ...(req.headers || {}) };
     const request = { method: route.split(' ')[0], params: {}, query: {}, body: {}, ...req, get: (name: string) => headers[name.toLowerCase()] };
     let passed = false;

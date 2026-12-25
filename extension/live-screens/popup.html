@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Live screens</title>
+  <title>Developer Assistant</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
@@ -19,21 +19,39 @@
       <path d="M24 15.5c.9 4.6 2.9 6.6 7.5 7.5-4.6.9-6.6 2.9-7.5 7.5-.9-4.6-2.9-6.6-7.5-7.5 4.6-.9 6.6-2.9 7.5-7.5Z" fill="url(#g)"/>
     </svg>
     <div class="title">
-      <h1>Live screens</h1>
-      <p>Developer Assistant</p>
+      <h1>Developer Assistant</h1>
     </div>
     <span id="helper" class="pill" data-ok="pending">Checking…</span>
   </header>
 
-  <section class="card">
-    <span class="label">This site</span>
-    <div id="site" class="host">–</div>
+  <div id="site" class="host">–</div>
+
+  <section class="card" aria-label="Inspect components">
+    <span class="label">Inspect components</span>
+    <p id="connection" class="note">Checking…</p>
+    <button id="inspect" class="primary" disabled>Inspect this page</button>
+    <button id="edit" class="link" aria-expanded="false" aria-controls="settings">Connection settings</button>
+    <form id="settings" hidden>
+      <label>Developer Assistant address
+        <input id="address" type="url" required placeholder="http://localhost:3000"></label>
+      <label>IDE token
+        <input id="token" type="password" autocomplete="off" placeholder="ide_…"></label>
+      <label>Project ID for this site
+        <input id="project" autocomplete="off" spellcheck="false" placeholder="Empty: use the Live tab's"></label>
+      <button type="submit" class="secondary">Save</button>
+      <p id="problem" class="problem" role="alert"></p>
+    </form>
+  </section>
+
+  <section class="card" aria-label="Live screens">
+    <span class="label">Live screens</span>
     <div id="state" class="state" data-on="false">Not tracked</div>
-    <button id="toggle" class="primary" disabled>Track this site</button>
+    <button id="toggle" class="secondary" disabled>Track this site</button>
   </section>
 
   <p id="hint" class="hint" hidden></p>
   <p id="last" class="hint"></p>
   <script src="popup.js"></script>
+  <script src="inspect/popup.js"></script>
 </body>
 </html>

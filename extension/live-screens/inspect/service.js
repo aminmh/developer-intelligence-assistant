@@ -1,0 +1,279 @@
+/* The inspector's part of the background worker: which project a page belongs to, its UI map, and answers for the panel.
+ * The IDE token stays here and in trusted extension pages; a content script or a page never receives it. */
+(function (root) {
+  'use strict';
+  const MAP_TTL = 10 * 60 * 1000;
+  const PROJECT = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+  const maps = new Map();                                                 // address|project|app -> {at, promise}
+  const answers = new Map();                                               // address|project|revision -> the back-end code behind its requests
+  /** origin|project -> the workspace application last seen on it. In session storage, since the worker stops when idle. */
+  const seenApp = {
+    get: async (key) => (await chrome.storage.session.get({ seenApps: {} })).seenApps[key],
+    set: async (key, app) => { const { seenApps } = await chrome.storage.session.get({ seenApps: {} }); if (seenApps[key] !== app) await chrome.storage.session.set({ seenApps: { ...seenApps, [key]: app } }); },
+  };
+
+  try { chrome.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })?.catch?.(() => {}); } catch (error) { /* Firefox */ }
+
+  async function config() {
+    const { inspect } = await chrome.storage.local.get({ inspect: {} });
+    return { address: inspect.address || 'http://localhost:3000', token: inspect.token || '', sites: inspect.sites || {} };
+  }
+  const save = (change) => config().then((current) => chrome.storage.local.set({ inspect: { ...current, ...change } }));
+
+  /** The project the developer chose for this origin, else the one its address is registered for in the Live tab. */
+  async function projectFor(origin, current, helper) {
+    const chosen = current.sites[origin];
+    if (chosen?.project) return { project: chosen.project, app: chosen.app, source: 'chosen' };
+    try {
+      const response = await fetch(`${helper}/live-views/lookup`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ origin }), signal: AbortSignal.timeout(2000) });
+      const found = response.ok ? await response.json() : null;
+      if (PROJECT.test(found?.project_id || '')) return { project: found.project_id, app: chosen?.app, source: 'registered' };
+    } catch (error) { /* the helper is optional here */ }
+    return { project: '', app: undefined, source: null };
+  }
+
+  /** One request to Developer Assistant; the response only when it is a good one. */
+  async function call({ address, token }, path, { method = 'GET', body, signal }) {
+    let response;
+    try {
+      response = await fetch(`${address}/api/ide/projects/${path}`, { method, signal, credentials: 'omit', cache: 'no-store',
+        headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    } catch (error) { throw new Error(`Developer Assistant did not answer at ${address}. Check that it is running and that the extension may reach that address.`); }
+    if (response.ok) return response;
+    const answer = await response.json().catch(() => null);
+    if (response.status === 401) throw new Error('Developer Assistant refused the token. Create a new one in Settings → IDE extension and save it in the extension.');
+    throw new Error(typeof answer?.detail === 'string' ? answer.detail : `Developer Assistant answered ${response.status}.`);
+  }
+  /** Reads from Developer Assistant, or saves `body` there when one is given. */
+  const read = (current, path, body) => call(current, path, { ...(body ? { method: 'PUT', body } : {}), signal: AbortSignal.timeout(body ? 10000 : 95000) })
+    .then((response) => response.json().catch(() => null));
+
+  async function fetchMap(current, project, app) {
+    const body = await read(current, `${encodeURIComponent(project)}/ui-map${app ? `?app=${encodeURIComponent(app)}` : ''}`);
+    if (!body?.framework) throw new Error(`${project} has no Angular, React, Vue or Svelte application in its indexed revision.`);
+    return body;
+  }
+
+  async function mapFor(origin, helper, fresh, forced) {
+    const current = await config();
+    if (!current.token) throw new Error('Open the extension and connect it to Developer Assistant with an IDE token.');
+    const { project, app: chosen } = await projectFor(origin, current, helper);
+    const app = forced ?? chosen;
+    if (!project) throw new Error(`No project is set for ${origin}. Open the extension and enter the project ID.`);
+    const key = `${current.address}|${project}|${app || ''}`;
+    let entry = maps.get(key);
+    if (!entry || fresh || Date.now() - entry.at > MAP_TTL) {
+      entry = { at: Date.now(), promise: fetchMap(current, project, app), operations: new Map() };
+      maps.set(key, entry);
+      entry.promise.catch(() => { if (maps.get(key) === entry) maps.delete(key); });
+    }
+    return { project, map: await entry.promise, current, entry, chosen, app };
+  }
+
+  /** The map to answer from: of the application the developer chose, else of the workspace application the page's
+   * components belong to. It is worked out again on every pick, since one address can serve several applications. */
+  async function mapOfPage(origin, helper, fresh, hints) {
+    const loaded = await mapFor(origin, helper, fresh);
+    if (loaded.chosen || !loaded.map.workspace_apps?.length) return loaded;
+    const key = `${origin}|${loaded.project}`;
+    const found = root.IndexrMatch.appOf(hints, loaded.map);
+    if (found) await seenApp.set(key, found);
+    const app = found || await seenApp.get(key);
+    if (!app) return loaded;
+    const base = loaded.map.app_root ? `${loaded.map.app_root}/` : '';
+    return { ...(await mapFor(origin, helper, fresh, base + app)), automatic: true };
+  }
+
+  /** The API operations a component's requests call. Developer Assistant matches them to the project's contracts. */
+  async function operationsOf({ project, map, current, entry }, id) {
+    if (!map.components.some((component) => component.id === id)) throw new Error('That component is no longer in the UI map.');
+    if (!entry.operations.has(id)) {
+      const promise = read(current, `${encodeURIComponent(project)}/components/impact?component=${encodeURIComponent(id)}`);
+      entry.operations.set(id, promise);
+      promise.catch(() => entry.operations.delete(id));
+    }
+    const { operations } = await entry.operations.get(id);
+    return { operations: (Array.isArray(operations) ? operations : []).slice(0, 100).map((item) => ({ operation: String(item?.operation || ''), contract: String(item?.contract || '') })) };
+  }
+
+  /** The back-end code behind every request of the project, asked for once per map: the same for each application of it. */
+  function answerOf({ project, map, current }) {
+    const key = `${current.address}|${project}|${map.revision_id}`;
+    let entry = answers.get(key);
+    if (!entry || Date.now() - entry.at > MAP_TTL) {
+      entry = { at: Date.now(), promise: read(current, `${encodeURIComponent(project)}/request-handlers`) };
+      answers.set(key, entry);
+      entry.promise.catch(() => { if (answers.get(key) === entry) answers.delete(key); });
+    }
+    return entry.promise;
+  }
+  async function handlersOf(loaded, id) {
+    if (!loaded.map.components.some((component) => component.id === id)) throw new Error('That component is no longer in the UI map.');
+    return root.IndexrMatch.handlers(loaded.map, id, await answerOf(loaded));
+  }
+
+  /** tab -> what the panel shows, while it should come back after a reload. In session storage, one change after another. */
+  let keeping = Promise.resolve();
+  function keep(tabId, change) {
+    keeping = keeping.catch(() => {}).then(async () => {
+      const { kept } = await chrome.storage.session.get({ kept: {} });
+      const next = change(kept[tabId]);
+      if (next === kept[tabId]) return;
+      if (next) kept[tabId] = next; else delete kept[tabId];
+      await chrome.storage.session.set({ kept });
+    });
+    return keeping;
+  }
+  const keptFor = async (tabId) => (await chrome.storage.session.get({ kept: {} })).kept[tabId];
+
+  /** The shown component as Developer Assistant takes it: its id, and the pressed element's tag and class names. */
+  function selection({ map, app }, { id, element }) {
+    if (!map.components.some((component) => component.id === id)) throw new Error('That component is no longer in the UI map.');
+    return { component: id, app: app || '', ...(/^rev_[0-9a-f]{32}$/.test(map.revision_id) ? { revision_id: map.revision_id } : {}),
+      ...(element ? { element: { tag: String(element.tag || '').slice(0, 80), classes: (Array.isArray(element.classes) ? element.classes : []).slice(0, 12).map((name) => String(name).slice(0, 80)) } } : {}) };
+  }
+
+  /** Saves what the panel shows for the developer's own coding agent, one save after another so the newest one stays. With
+   * `request`, also what the developer typed for it, and the AI's answer to that. */
+  let saving = Promise.resolve();
+  function selectFor(loaded, message) {
+    const { project, current } = loaded;
+    const { text, answer } = message.request || {};
+    const body = { ...selection(loaded, message), ...(text ? { request: { text: String(text).slice(0, 4000), ...(answer ? { answer: String(answer).slice(0, 20000) } : {}),
+      ...(message.request.problem ? { problem: root.IndexrProblems.wire(message.request.problem) } : {}) } } : {}) };
+    saving = saving.catch(() => {}).then(() => read(current, `${encodeURIComponent(project)}/selection`, body));
+    return saving.then(() => ({ ok: true }));
+  }
+
+  /** One question per port, from the panel: {id, element, question, conversation}. It answers with `text`, `step`, `done` and
+   * `error` messages. The developer's token stays here, and the page's origin comes from the browser. */
+  function ask(port, helperReady) {
+    const stop = new AbortController();
+    const awake = setInterval(() => chrome.runtime.getPlatformInfo(() => {}), 20000);   // a quiet minute must not end the worker
+    const end = (last) => { clearInterval(awake); if (!stop.signal.aborted) { try { port.postMessage(last); port.disconnect(); } catch (error) { /* closed */ } } };
+    port.onDisconnect.addListener(() => { clearInterval(awake); stop.abort(); });
+    port.onMessage.addListener(async (message) => {
+      try {
+        if (!port.sender?.tab || !port.sender.url) throw new Error('Unknown request.');
+        const loaded = await mapOfPage(new URL(port.sender.url).origin, await helperReady, false);
+        const response = await call(loaded.current, `${encodeURIComponent(loaded.project)}/ask`, { method: 'POST', signal: stop.signal,
+          body: { ...selection(loaded, message), question: String(message.question || ''), conversation_id: String(message.conversation || ''),
+            ...(message.problem ? { problem: root.IndexrProblems.wire(message.problem) } : {}) } });
+        let last = null;
+        const feed = root.IndexrAnswer.events((event) => {
+          const item = root.IndexrAnswer.shown(event);
+          if (item?.type === 'done' || item?.type === 'error') last = last || item;
+          else if (item && !stop.signal.aborted) port.postMessage(item);
+        });
+        const decoder = new TextDecoder();
+        const reader = response.body.getReader();
+        for (let part = await reader.read(); !part.done; part = await reader.read()) feed(decoder.decode(part.value, { stream: true }));
+        end(last || { type: 'error', error: 'The answer stopped before it was finished. Ask again.' });
+      } catch (error) { end({ type: 'error', error: stop.signal.aborted ? 'Stopped.' : String(error?.message || error) }); }
+    });
+  }
+
+  /** `early`: right after a reload, so that errors from the page's first moment are seen; the panel follows when it is ready. */
+  async function start(tabId, early = false) {
+    await chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', files: ['inspect/watch.js', 'inspect/detect.js'], injectImmediately: early });
+    await chrome.scripting.executeScript({ target: { tabId }, world: 'ISOLATED', files: ['inspect/bundle.js', 'inspect/answer.js', 'inspect/match.js', 'inspect/problems.js', 'inspect/panel.js'] });
+  }
+
+  /** Brings the inspector back in a tab that reloaded, on the same origin only. The old page may still answer for a moment,
+   * and an address that changes without a reload keeps its panel, so it waits for a page without one. */
+  const returning = new Set();
+  async function again(tabId) {
+    if (returning.has(tabId)) return;
+    returning.add(tabId);
+    try {
+      const wanted = await keptFor(tabId);
+      for (let attempt = 0; wanted && attempt < 20; attempt += 1) {
+        let page = null;
+        try { [{ result: page }] = await chrome.scripting.executeScript({ target: { tabId }, injectImmediately: true, func: () => ({ origin: location.origin, open: Boolean(globalThis.__indexrInspect) }) }); } catch (error) { /* between two pages, or no longer allowed */ }
+        if (page && page.origin !== wanted.origin) { await keep(tabId, () => undefined); return; }
+        if (page && !page.open) { await start(tabId, true); return; }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    } catch (error) { /* the developer can start it again */ } finally { returning.delete(tabId); }
+  }
+
+  /** From the panel, a content script: the page's origin comes from the browser, never from the message. */
+  async function fromPanel(message, sender, helper) {
+    const origin = new URL(sender.url).origin;
+    const tabId = sender.tab.id;
+    if (message.type === 'inspect:resume') {
+      const kept = await keptFor(tabId);
+      const site = `${new URL(origin).protocol}//${new URL(origin).hostname}/*`;
+      const stays = !chrome.runtime.getURL('').startsWith('moz-extension:') || await chrome.permissions.contains({ origins: [site] }).catch(() => true);
+      return { state: kept?.origin === origin ? kept.state : null, stays };
+    }
+    if (message.type === 'inspect:drop') { await keep(tabId, () => undefined); return { ok: true }; }
+    if (message.type === 'inspect:keep' || message.type === 'inspect:reload') {
+      await keep(tabId, () => ({ origin, state: message.state }));
+      if (message.type === 'inspect:reload') await chrome.tabs.reload(tabId);
+      return { ok: true };
+    }
+    if (message.type === 'inspect:app') {
+      const { sites } = await config();
+      await save({ sites: { ...sites, [origin]: { ...sites[origin], app: String(message.app || '').slice(0, 200) } } });
+    }
+    const loaded = await mapOfPage(origin, helper, message.type === 'inspect:open' || message.type === 'inspect:app', message.hints);
+    const { project, map } = loaded;
+    if (message.type === 'inspect:resolve') {
+      const found = root.IndexrMatch.match(message.hints, map);
+      const entry = found.chain[found.picked];
+      return { ...found, detail: entry?.id ? root.IndexrMatch.detail(map, entry.id) : null };
+    }
+    if (message.type === 'inspect:component') {
+      const detail = root.IndexrMatch.detail(map, message.id);
+      return detail ? { detail } : { error: 'That component is no longer in the UI map.' };
+    }
+    if (message.type === 'inspect:operations') return operationsOf(loaded, message.id);
+    if (message.type === 'inspect:select') return selectFor(loaded, message);
+    if (message.type === 'inspect:handlers') return handlersOf(loaded, message.id);
+    if (message.type === 'inspect:problem') return { problem: root.IndexrProblems.describe(map, message.report, origin) };
+    if (message.type === 'inspect:worked') return { key: root.IndexrProblems.requestKey(map, message.report || {}, origin) };
+    if (message.type === 'inspect:behind') return { found: root.IndexrMatch.behind(await answerOf(loaded), String(message.method || ''), String(message.url || '')) };
+    return { project_id: project, revision: String(map.revision?.commit_sha || map.revision_id || '').replace(/^rev_/, '').slice(0, 8), components: map.components.length,
+      apps: (map.apps || []).map((app) => ({ root: app.root, framework: app.meta_framework || app.framework, name: app.name, workspace: app.workspace })),
+      app: loaded.chosen ? map.app ?? map.app_root ?? '' : map.workspace_apps?.length ? '' : map.app ?? map.app_root ?? '',
+      app_name: (map.apps || []).find((app) => app.name && app.root === map.app)?.name || null, automatic: Boolean(loaded.automatic) };
+  }
+
+  /** From the popup. The token is reported as saved or not, never sent back. */
+  async function fromPopup(message, helper) {
+    const current = await config();
+    if (message.type === 'inspect:status') {
+      const { project, source } = await projectFor(message.origin, current, helper);
+      return { address: current.address, connected: Boolean(current.token), project, source };
+    }
+    if (message.type === 'inspect:save') {
+      let address;
+      try { const url = new URL(message.address); address = /^https?:$/.test(url.protocol) ? url.origin : ''; } catch (error) { address = ''; }
+      if (!address) return { error: 'Enter the address of Developer Assistant, for example http://localhost:3000.' };
+      const token = String(message.token || '').trim();
+      if (token && !/^ide_[^\s]{8,300}$/.test(token)) return { error: 'An IDE token starts with ide_. Create one in Settings → IDE extension.' };
+      if (!token && address !== current.address) return { error: 'Enter a token for this address.' };   // a saved token is never sent to another address
+      if (!token && !current.token) return { error: 'Enter an IDE token. Create one in Settings → IDE extension.' };
+      const project = String(message.project || '').trim();
+      if (project && !PROJECT.test(project)) return { error: 'That is not a project ID.' };
+      const sites = { ...current.sites };
+      if (project) sites[message.origin] = { ...(sites[message.origin]?.project === project ? sites[message.origin] : {}), project };
+      else delete sites[message.origin];
+      await save({ address, token: token || current.token, sites });
+      return { ok: true };
+    }
+    if (message.type === 'inspect:start') { await start(message.tabId); return { ok: true }; }
+    return { error: 'Unknown request.' };
+  }
+
+  root.IndexrInspect = {
+    start,
+    ask,
+    again,
+    forget: (tabId) => keep(tabId, () => undefined).catch(() => {}),
+    handles: (message) => typeof message?.type === 'string' && message.type.startsWith('inspect:'),
+    handle: (message, sender, helper) => (sender.tab && sender.url && !sender.url.startsWith(chrome.runtime.getURL('')) ? fromPanel(message, sender, helper) : fromPopup(message, helper))
+      .catch((error) => ({ error: String(error?.message || error) })),
+  };
+})(typeof globalThis !== 'undefined' ? globalThis : this);

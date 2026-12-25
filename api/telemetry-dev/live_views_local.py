@@ -31,10 +31,16 @@ SCOPE_NAME = "indexr.browser"
 COLLECTOR = "http://127.0.0.1:24318/v1/traces"
 _HEX32, _HEX16 = re.compile(r"^[0-9a-f]{32}$"), re.compile(r"^[0-9a-f]{16}$")
 _ROUTE = re.compile(r"^[A-Za-z0-9_\-./:{}*\[\]@ ()]{1,200}$")
-_HOST = re.compile(r"^[a-z0-9][a-z0-9.-]{0,252}$")
+_HOST = re.compile(r"^[a-z0-9][a-z0-9.-]{0,252}(:[0-9]{1,5})?$")
 _PROJECT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 _REVISION = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
 _ROUTE_MODULE = Path(__file__).resolve().parent.parent / "Python-Service" / "app" / "projects" / "frontend" / "route_match.py"
+
+
+def site_key(origin: Any) -> str:
+    """The site a page origin belongs to: its host, with the port when the origin names one. Two apps on one machine
+    (``localhost:3000`` and ``localhost:5173``) are two sites."""
+    return re.sub(r"^[a-z][a-z0-9+.-]*://", "", str(origin or ""), flags=re.I).split("/")[0].lower()
 
 
 def _route_matcher_class():
@@ -45,7 +51,8 @@ def _route_matcher_class():
 
 
 class LiveSites:
-    """The sites the developer registered: host -> front-end project, revision and route templates. Kept in one JSON file."""
+    """The sites the developer registered: host, or host:port -> front-end project, revision and route templates. Kept in
+    one JSON file. A page is looked up by host:port first; a site registered without a port covers its other ports."""
 
     def __init__(self, path: Path):
         self.path = path
@@ -64,6 +71,10 @@ class LiveSites:
             raise ValueError("Invalid site.")
         clean = [t for t in templates if isinstance(t, str) and t.startswith("/") and len(t) <= 200 and _ROUTE.match(t)][:2000]
         data = self._read()
+        bare = host.split(":")[0]
+        if bare != host and (data["sites"].get(bare) or {}).get("project_id") == project_id:
+            del data["sites"][bare]                                    # registered before sites had ports: replaced by this one
+            self._matchers.pop(bare, None)
         data["sites"][host] = {"project_id": project_id, "revision_id": revision_id, "templates": clean}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
@@ -89,7 +100,10 @@ class LiveSites:
         return True
 
     def lookup(self, host: str) -> tuple[dict[str, Any], Any] | None:
-        site = self._read()["sites"].get(host)
+        sites = self._read()["sites"]
+        if host not in sites:
+            host = host.split(":")[0]
+        site = sites.get(host)
         if not site:
             return None
         if host not in self._matchers:
@@ -225,7 +239,7 @@ def handle_views(body: bytes, origin: str, sites: LiveSites, *, send: Callable[[
         data = json.loads(body)
         if not isinstance(data, dict) or data.get("v") != 1 or not isinstance(data.get("spans"), list):
             return 0
-        host = re.sub(r"^[a-z][a-z0-9+.-]*://", "", str(data.get("origin") or ""), flags=re.I).split("/")[0].split(":")[0].lower()
+        host = site_key(data.get("origin"))
         found = sites.lookup(host) if _HOST.match(host) else None
         if found is None:
             return 0

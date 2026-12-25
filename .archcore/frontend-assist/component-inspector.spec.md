@@ -1,0 +1,65 @@
+---
+title: "Component Inspector: From a Page Element to Its UI Map Entry"
+status: draft
+tags:
+  - "frontend"
+surface: behavior
+---
+
+## Purpose & Scope
+
+Normative for the browser extension's component inspector: a developer presses an element of their running app and sees the UI map details of the component that wrote it. Code: @extension/live-screens/inspect/. It reads the UI map (@api/Python-Service/app/projects/frontend/ui_map.py), which stays. It replaces the Components tab of the UI map page (@web/src/components/UiMapView.vue), removed on 2026-12-23: a component is now reached there from a route, a request or another component.
+
+Not covered: production and staging builds, Vue 2, elements inside frames, and the UI map page itself.
+
+## Surface
+
+- Starts from the popup or the `inspect` command (Alt+Shift+C); uses `activeTab`, so no site permission is kept.
+- Extension to web server: `GET /api/ide/projects/:projectId/ui-map` with a personal or teammate IDE token (@.archcore/frontend-assist/ide-tokens-are-personal-read-only-bearer-tokens.adr.md).
+- Extension to web server: `GET /api/ide/projects/:projectId/components/impact?component=<id>`, for API operations only (@.archcore/frontend-assist/agent-project-reads.spec.md).
+- Extension to web server: `GET /api/ide/projects/:projectId/request-handlers`, once per project and revision.
+- Extension to web server: `PUT /api/ide/projects/:projectId/selection`, for each component shown.
+- Extension to web server: `POST /api/ide/projects/:projectId/ask`, streamed over a port that the panel closes to stop it.
+- Extension to helper: `POST /live-views/lookup` (@.archcore/frontend-assist/live-screens-through-the-local-helper.spec.md).
+
+## Normative Behavior
+
+1. WHEN selecting is on and the page is pressed, the inspector MUST pick that element and MUST stop the press from reaching the page's own handlers on elements.
+2. WHEN selecting is off, the inspector MUST leave the page's events alone.
+3. WHEN an element is picked, the inspector MUST show the component whose source contains it, not the one it is mounted in: slot, children and projected content belong to the component that wrote them.
+4. WHEN the build gives a source file, the matcher MUST use it before a selector, and a selector before a name.
+5. WHEN an Angular build does not record a class's file, the panel MUST look for it in the scripts the page has loaded from its own origin, and MUST leave the file out when more than one fits. Rationale: two apps of a monorepo can share a class name and selector, but a page loads only one of them.
+6. WHEN only a name is known and several components have it, the matcher MUST choose the one the surrounding component `uses`, and otherwise MUST offer all of them.
+7. WHEN a component is matched by name alone, the panel MUST say so.
+8. WHEN an element is drawn by a library's component, the panel MUST show the nearest project component and name the library's.
+9. WHEN a project file is not in the UI map, the panel MUST show its name and file as not indexed, and MUST NOT show its parent in its place.
+10. WHEN a component is shown, the panel MUST list the components around it and the details of the UI map page: routes, uses, used by, stores and requests.
+11. WHEN the page is a production build, the panel MUST say so and MUST NOT guess.
+12. WHEN no project is set for the page's origin, the extension MUST use the project its address is registered for in the Live tab.
+13. WHEN a component is shown, the panel MUST list the screens a change to it reaches, through every component that contains it and the routes a layout wraps, without a depth limit.
+14. WHEN a containing component is rendered by neither a route nor a template, the panel MUST name it and say its screens are not known. Rationale: a dialog opened from code would otherwise make the list look complete.
+15. WHEN nothing in the project uses a component, the panel MUST say so, with the map's note on dynamic loading when there is one.
+16. WHEN the project is a workspace of several applications and the developer chose none, the inspector MUST answer from the map of the application the page's components belong to, and MUST name the others that contain the component. @.archcore/frontend-assist/workspace-applications.spec.md
+17. WHEN a component makes requests, the panel MUST list the API operations they match, from `GET /api/ide/projects/:projectId/components/impact`, after the rest of the details are shown.
+18. WHEN a shown component makes requests, the panel MUST name the back-end code that answers each one, say when it is only possible, and say when no route does. @.archcore/frontend-assist/request-handlers.spec.md
+19. WHEN a component is shown, the extension MUST save it as its owner's selection for their coding agent, and the panel MUST say whether that worked. @.archcore/frontend-assist/agent-project-reads.spec.md
+20. WHEN the pressed element is in the shown component's own source, the selection MUST carry its tag and class names. It MUST NOT carry the page's text, attributes or address. Rationale: page content can hold customer data, or text written to steer an agent.
+21. WHEN a component is shown, the panel MUST offer to ask DIA's AI about it and to give a typed request to the developer's coding agent. @.archcore/frontend-assist/ask-about-a-component.spec.md
+22. WHILE the inspector is open, the panel MUST list the page's failed requests and errors. @.archcore/frontend-assist/page-problems.spec.md
+
+## Constraints & Invariants
+
+- The token MUST stay in the extension's trusted contexts and MUST be sent only to the address it was saved with.
+- The page's origin MUST come from the browser's sender data, not from a message.
+- Hints come through the page: at most 60 are read, their strings are bounded, and the panel writes them as text, never HTML.
+- The framework fields read are not public API. A new major version of a framework needs a check against a real build.
+
+## Failure Behavior
+
+1. IF Developer Assistant is unreachable, refuses the token or denies the project, THEN the panel MUST say which and show no component.
+2. IF the API operations cannot be read, THEN the panel MUST say why and MUST keep the other details.
+3. IF the element is in an Angular overlay, THEN the panel MUST warn that a template overlay is reported as the component around the one that opened it.
+
+## Conformance
+
+Clauses 3 to 10 and 13 to 16: @extension/live-screens/inspect/match.test.js, @extension/live-screens/inspect/detect.test.js and @extension/live-screens/inspect/bundle.test.js. Clauses 1, 2, 11, 12, 17 to 20, the token invariants and failures 1 and 2 were checked on 2026-12-22 and 2026-12-23 with the extension in Chromium against sample apps; that run is not in the repository.

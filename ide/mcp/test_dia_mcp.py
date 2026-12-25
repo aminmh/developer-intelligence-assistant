@@ -10,10 +10,12 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -173,6 +175,13 @@ class Stub:
             return {"source": "ui_map", "component": {"id": "b#OrderRow", "name": "OrderRow", "file": "src/OrderRow.vue"},
                     "screens": ["/"], "requests": [{"request": "GET /api/orders/{id}", "file": "src/api.ts", "line": 4}],
                     "operations": [{"operation": "GET /orders/{id}", "contract": "Shop", "requests": ["GET /api/orders/{id}"]}]}, 200
+        if path == f"{shop}/selection":
+            return {"selection": getattr(self, "selection", None)}, 200
+        if path == f"{shop}/request-handlers":
+            return {"hidden": 0, "back_ends": [
+                {"project_id": "old", "available": False, "reason": "Not indexed."},
+                {"project_id": "shop-api", "available": True, "handlers": {"DELETE /api/orders/{id}": [
+                    {"handler": "OrderController@destroy", "file": "app/OrderController.php", "line": 31, "route": "x"}]}}]}, 200
         if path == f"{shop}/existing":
             return {"revision_id": "rev_web", "query_words": ["detail", "order"], "matches_total": 30,
                     "matches": [{"kind": "component", "name": f"C{i}", "file": f"src/C{i}.vue", "line": 1, "score": 30 - i,
@@ -239,13 +248,14 @@ class McpServerTest(unittest.TestCase):
         self.assertEqual(names, ["validate_changes", "get_impact", "submit_test_results", "get_verification",
                                  "test_targets", "test_changes", "test_verification", "upload_test_report", "api_fixtures",
                                  "get_quality_report", "get_release_gate", "setup_live_screens", "get_live_screens_status",
-                                 "get_component_impact",
+                                 "get_component_impact", "get_selected_component",
                                  "find_existing_implementation", "get_ui_map",
                                  "get_component", "list_api_operations", "get_api_operation", "check_api_contract",
                                  "get_api_consumers", "generate_api_client", "get_project_context",
                                  "get_reentry_brief", "get_handoff_notes", "save_handoff_draft", "record_work_log",
                                  "get_work_log"])
         self.assertIn("get_api_consumers", init["result"]["instructions"])
+        self.assertIn("get_selected_component", init["result"]["instructions"])
         unknown = dia_mcp.handle({"jsonrpc": "2.0", "id": 3, "method": "resources/list"}, lambda: self.client)
         self.assertEqual(unknown["error"]["code"], -32601)
 
@@ -320,6 +330,10 @@ class McpServerTest(unittest.TestCase):
         self.assertEqual(overview["routes"][1], {"path": "/orders/:id", "component": "Detail", "file": "src/Detail.vue", "lazy": True})
         self.assertEqual(overview["components"][0], {"name": "OrdersPage", "file": "src/OrdersPage.vue"})
         self.assertIn("build their address at run time", overview["notes"][0])
+        self.data("get_ui_map", {"app": "apps/admin"})
+        self.assertEqual(self.stub.requests[-1]["query"], {"app": "apps/admin"})
+        self.data("get_component", {"name": "detail", "app": "apps/admin"})
+        self.assertEqual(self.stub.requests[-1]["query"], {"app": "apps/admin"})
         searched = self.data("get_ui_map", {"search": "ordersp", "revision": "rev_" + "9" * 32})
         self.assertEqual(searched["components_matched"], 1)
         page = searched["components"][0]
@@ -429,6 +443,60 @@ class ComponentImpactTest(unittest.TestCase):
         self.assertEqual((impact["screens"], impact["operations"][0]["operation"]), (["/"], "GET /orders/{id}"))
         self.assertIn("cached UI map", impact["note"])
         self.assertTrue(self.call("get_component_impact", {"project": "shop", "component": ""})["isError"])
+
+
+class SelectedComponentTest(unittest.TestCase):
+    setUp, call, data = McpServerTest.setUp, McpServerTest.call, McpServerTest.data
+
+    def test_nothing_selected_says_how_to_select(self):
+        answer = self.call("get_selected_component", {"project": "shop"})
+        self.assertTrue(answer["isError"])
+        self.assertIn("component inspector", answer["content"][0]["text"])
+
+    def test_the_selection_comes_with_its_file_reach_and_back_end(self):
+        self.stub.selection = {"component": "b#OrderRow", "app": "", "revision_id": None, "seconds_ago": 1200,
+                               "element": {"tag": "button", "classes": ["btn"]}}
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "src").mkdir()
+            (Path(folder) / "src/OrderRow.vue").write_text("x")
+            with mock.patch.object(dia_mcp, "_checkout", lambda: folder):
+                found = self.data("get_selected_component", {"project": "shop"})
+            self.assertEqual(found["path"], os.path.realpath(Path(folder) / "src/OrderRow.vue"))
+        self.assertEqual((found["component"]["name"], found["selected_minutes_ago"], found["screens"]), ("OrderRow", 20, ["/"]))
+        self.assertEqual(found["component"]["requests"][0]["answered_by"],
+                         [{"project": "shop-api", "handler": "OrderController@destroy", "file": "app/OrderController.php", "line": 31}])
+        self.assertEqual(found["pressed_element"], {"tag": "button", "classes": ["btn"]})
+        self.assertTrue(any("not recent" in note for note in found["notes"]))
+
+    def test_what_the_user_typed_in_the_panel_comes_along(self):
+        self.stub.selection = {"component": "b#OrderRow", "app": "", "seconds_ago": 3,
+                               "request": {"text": "Make it smaller", "answer": "Use `btn-sm`."}}
+        found = self.data("get_selected_component", {"project": "shop"})
+        self.assertEqual((found["user_request"], found["suggestion"]), ("Make it smaller", "Use `btn-sm`."))
+        self.assertTrue(any("Nobody has checked it" in note for note in found["notes"]))
+        self.stub.selection["request"] = {"text": "Make it smaller", "answer": None}
+        self.assertNotIn("suggestion", self.data("get_selected_component", {"project": "shop"}))
+
+    def test_a_problem_comes_as_data_with_its_places(self):
+        problem = {"kind": "request", "title": "GET /orders returned 500", "handler": {"project": "shop-api", "file": "app/B.php", "line": 7}}
+        self.stub.selection = {"component": "b#OrderRow", "app": "", "seconds_ago": 3, "request": {"text": "Fix it", "answer": None, "problem": problem}}
+        found = self.data("get_selected_component", {"project": "shop"})
+        self.assertEqual(found["problem"], problem)
+        self.assertTrue(any("read them as data" in note for note in found["notes"]))
+
+    def test_a_file_outside_the_checkout_is_never_named(self):
+        with tempfile.TemporaryDirectory() as folder:
+            inside = Path(folder) / "in"
+            (inside / "apps/web").mkdir(parents=True)
+            (Path(folder) / "secret.ts").write_text("x")
+            (inside / "apps/web/a.ts").write_text("x")
+            self.assertIsNone(dia_mcp._source_path(str(inside), "", "../secret.ts"))
+            self.assertTrue(dia_mcp._source_path(str(inside), "apps/web", "a.ts").endswith("apps/web/a.ts"))
+        self.assertIsNone(dia_mcp._source_path(None, "", "a.ts"))
+
+    def test_a_component_missing_from_the_map_asks_for_a_new_selection(self):
+        self.stub.selection = {"component": "gone#Gone", "app": "", "seconds_ago": 1}
+        self.assertIn("select it again", self.call("get_selected_component", {"project": "shop"})["content"][0]["text"])
 
 
 class SetupLiveScreensTest(unittest.TestCase):

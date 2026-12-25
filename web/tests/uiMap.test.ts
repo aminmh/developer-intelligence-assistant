@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { registerFrontendRoutes } from '../src/server/frontendRoutes';
-import { frameworkLabel, matches, requestsOf, routesOf, usedBy, type UiMap } from '../src/utils/uiMap';
+import { appLabel, appsOf, frameworkLabel, matches, requestsOf, routesOf, usedBy, type UiMap } from '../src/utils/uiMap';
 
 const map = {
   framework: 'vue', meta_framework: 'nuxt', version: '^3.4.0',
@@ -19,6 +19,15 @@ test('ui map lookups', () => {
   assert.deepEqual(routesOf(map, 'a.vue#Orders').map((r) => r.path), ['/orders']);
   assert.deepEqual(requestsOf(map, map.components[0]).map((r) => [r.id, r.direct]), [[1, true], [0, false]]);
   assert.ok(matches(' ORD ', null, '/orders')); assert.ok(matches('', 'x')); assert.ok(!matches('zzz', 'x', undefined));
+});
+
+test('the application picker names a workspace and its applications', () => {
+  const app = { framework: 'angular', meta_framework: null, version: null };
+  const apps = [{ root: '', ...app }, { root: 'apps/tenant', name: 'tenant', workspace: '', ...app }, { root: 'tools/ui', ...app }];
+  assert.deepEqual(apps.map((item) => appLabel({ apps }, item)), ['All applications', 'tenant', 'tools/ui · angular']);
+  assert.equal(appLabel({ apps: [apps[0]] }, apps[0]), '(project root) · angular');
+  assert.deepEqual(appsOf({ apps, app_root: '' }, { apps: ['apps/tenant', 'apps/gone'] }), ['tenant', 'apps/gone']);
+  assert.deepEqual(appsOf({ apps, app_root: '' }, {}), []);
 });
 
 test('ui map route checks access and validates its query', async () => {

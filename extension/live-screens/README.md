@@ -1,4 +1,76 @@
-# Live screens extension
+# Developer Assistant browser extension
+
+Two tools for local development, neither of which changes the project under test:
+
+- **Component inspector:** press a part of the page and see its component's UI map details.
+- **Live screens:** sends screen views to the local helper.
+
+## Component inspector
+
+1. In Developer Assistant, create an IDE token (Settings → IDE extension).
+2. Open your app from its **development server**, open the extension, and save the Developer Assistant address, the token
+   and the project ID. Leave the project ID empty when the site is registered in the UI map's Live tab.
+3. Press **Inspect this page**, or Alt+Shift+C. Press any part of the page; press Esc to stop. Turn off **Selecting** to use
+   the page while the panel stays open.
+
+**If you change it** lists the screens a change to the component reaches, through every component that contains it, and the
+API operations its requests call. Operations need an API contract attached to the project. Screens that show the component
+only through a dialog opened from code are not known; the panel names those components instead.
+
+**Requests** names the back-end code that answers each request: the controller method, its file and line. The back end is the
+project that provides or owns the API contract this front end uses, or one linked under API contracts. The token must be
+allowed to read it. "Possibly" means more than one route fits. The first look at a back end can take a minute.
+
+**Problems** lists requests that failed and errors that were thrown while the inspector is open, with the component, the source
+file and the back-end method involved. **Suggest a fix** asks the AI; **Send to my coding agent** hands the problem over. Repeat
+the action afterwards: a request that works again leaves the list. An error from opening the page leaves it a few seconds after a
+reload without it; an error from a press stays until you clear it. **Reload and watch from the start** also catches errors of
+the page's first moment, and the inspector then returns after every reload until you close it. Emails, ids and quoted text are
+taken out of messages, and what a request sent is never read.
+
+**Ask AI** asks Developer Assistant's own model about the component: how it works, why it does something, or how to change
+it. The model gets the component's indexed source, not the page's text, and changes nothing. It needs a personal token, a
+model set up for the chat, and a project that allows its source to go to that model. **Send to my coding agent** saves your
+text, and the answer if there is one, with the selection; then tell your agent "do what I asked in the panel".
+
+**Change it with your coding agent:** the component the panel shows is also your selection. Ask Claude Code, Codex or Cursor
+to "make the selected component's button smaller"; it calls `get_selected_component`, edits the source file, and your
+development server shows the result. Set the agent up once with `ide/mcp/README.md`, using a token of the same person. A
+selection lasts an hour, and only the component and the pressed element's tag and class names are sent, never the page's text.
+
+In an Nx or Angular CLI workspace the panel answers for the application the page belongs to and names the others that
+contain the component. The picker at the start of the panel fixes one application instead.
+
+The inspector needs no standing access to the site: opening the extension or using the shortcut grants that tab only. The
+token is kept in the extension's storage, is sent only to the address saved with it, and is not readable by pages or
+content scripts. Rules: the spec `component-inspector` in `.archcore/frontend-assist/`.
+
+- `inspect/detect.js` runs in the page and reads what the framework's development build keeps about an element.
+- `inspect/bundle.js` finds the file of an Angular class in the dev server's scripts, for versions that do not record it.
+- `inspect/match.js` finds that in the UI map: by file, then selector, then name with the map's `uses` links.
+- `inspect/watch.js` records failed requests and errors in the page; `inspect/problems.js` ties them to the UI map and cleans them.
+- `inspect/answer.js` reads the AI's stream and splits its Markdown into plain blocks.
+- `inspect/panel.js` is the highlight and the panel. `inspect/service.js` holds the token and the map.
+
+**Firefox** (162, tested 2026-12-23 on Vue 3 and Angular 15): picking, requests and controllers, Ask AI, Problems and the hand-off
+work as in Chrome. One difference: Firefox forgets one-time access when a page reloads, so the inspector stays open through
+reloads only on a site you allowed. Saving the connection asks for it; the panel says so when it is missing. The popup's own
+prompts were not tested there.
+
+**Tested with** (2026-12-22, Chromium, small sample apps): React 18.3 and 19.3 on Vite, Next.js 16 on Turbopack and webpack,
+Vue 3.4 and 3.5, Svelte 4 and 5, Angular 15, 17 and 22. The fields `detect.js` reads are not public API, so repeat the check
+when a framework has a new major version.
+
+**Limits**
+
+- Production builds of React, Next.js and Svelte carry no component names; the panel says so. Vue and Angular production
+  builds are treated the same.
+- Angular template overlays (`ng-template` in a CDK overlay) are reported as the component around the one that opened them.
+  The panel shows a warning on every overlay.
+- Svelte 4 does not record a component that only renders a library component; its parent is shown.
+- Vue 2 and elements inside frames are not tested.
+
+## Live screens
 
 Sends screen views of the sites you choose to Developer Assistant's local helper, so the Live tab fills without any
 change to the project under test. Design: the RFC `live-screens-without-project-setup`. Behavior: the spec
@@ -17,23 +89,24 @@ change to the project under test. Design: the RFC `live-screens-without-project-
 The helper accepts posts only from `chrome-extension://` and `moz-extension://` origins, names each screen with the front end's route
 templates from the UI map (the path itself is never stored) and forwards it to the local collector.
 
-## Use it
+### Use it
 
-1. Start the stack with `just up-dev` (the helper must report API version 47 or higher at
+1. Start the stack with `just up-dev` (the helper must report API version 48 or higher at
    `http://127.0.0.1:47831/health`).
 2. Load the extension. Reload it after pulling changes.
    - **Chrome, Edge, Brave, Opera, Arc:** open the extensions page → Developer mode → Load unpacked → this folder.
    - **Firefox 140 or newer:** open `about:debugging#/runtime/this-firefox` → Load Temporary Add-on → pick `manifest.json`
      in this folder. A temporary add-on is removed when Firefox quits, so load it again after a restart. When you press
      "Track this site", Firefox asks for the site and for the helper address (`127.0.0.1`).
-3. In Developer Assistant: UI map → Live → Track on this computer → enter the address you open your app at → Register.
+3. In Developer Assistant: UI map → Live → Track on this computer → enter the address you open your app at → Register. The
+   port counts: `localhost:3000` and `localhost:5173` are two sites.
 4. Open your app, click the extension, press "Track this site", and click around.
 5. In Live, press Refresh. Views appear as route templates (`/orders/:id`), newest first.
 
 `http://127.0.0.1:47831/health` shows `live_views` counters (received, forwarded, failed, last error) when a view does
 not arrive.
 
-## Back-end requests
+### Back-end requests
 
 A view lists its back-end requests in two ways:
 
@@ -42,7 +115,7 @@ A view lists its back-end requests in two ways:
 - **By time (approximate):** otherwise Live lists the back-end requests that arrived while the screen was open, marked
   `≈`. A request from another tab or user at the same moment can be included.
 
-## Not done
+### Not done
 
 - Safari packaging. Firefox works from a temporary load; a signed, installable Firefox add-on is not published. Firefox
   may not report INP (it needs the Event Timing API), in which case that column shows a dash.
@@ -53,6 +126,6 @@ A view lists its back-end requests in two ways:
 
 ## Tests
 
-`node --test extension/live-screens/collector.test.js`
+`node --test extension/live-screens/collector.test.js extension/live-screens/inspect/*.test.js`
 
 `dev/receiver.py` is a stand-in receiver for trying the extension without the helper.

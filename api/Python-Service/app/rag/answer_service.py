@@ -50,11 +50,12 @@ class AnswerService:
             response.update(llmUsed=None, business_rules=[], tool_calls=[], tools=blocked["tools"],
                             remote_source_blocked=True)
             return response
+        focus = self._focus(body)
         doc_chunks = self._doc_chunks(body)
         history = self._history(body, owner)
         from agent_tools.conversations import retrieval_query
         results, contexts, extra_context, rule_sources = self._ground(
-            body, query, trace_id, retrieval_query(query, history), history)
+            body, query, trace_id, self._focused(retrieval_query(query, history), focus), history)
         preview_mode = self._resolve_preview_mode(body)
         preview_only = preview_mode == "gate" and body.get("preview") is True
 
@@ -76,6 +77,7 @@ class AnswerService:
             preview_only=preview_only,
             preview_mode=preview_mode,
             run_meta=self._run_meta(body, results, rule_sources, tools, owner, trace_id),
+            focus=focus["text"] if focus else None,
         )
         response = self._response(results, generated, preview_mode, body.get("runtime_symbol_metrics"))
         if generated.get("paused"):
@@ -100,11 +102,16 @@ class AnswerService:
         if blocked is not None:
             yield f"data: {json.dumps({'type': 'done', **blocked, 'matches': [], 'business_rules': [], 'remote_source_blocked': True})}\n\n"
             return
+        try:
+            focus = self._focus(body)
+        except InvalidAnswerRequest as exc:  # the response has started: say it as an event
+            yield f"data: {json.dumps({'type': 'error', 'detail': str(exc)})}\n\n"
+            return
         doc_chunks = self._doc_chunks(body)
         history = self._history(body, owner)
         from agent_tools.conversations import remember, retrieval_query
         results, contexts, extra_context, rule_sources = self._ground(
-            body, query, trace_id, retrieval_query(query, history), history)
+            body, query, trace_id, self._focused(retrieval_query(query, history), focus), history)
         preview_mode = self._resolve_preview_mode(body)
         preview_only = preview_mode == "gate" and body.get("preview") is True
         profile = self._resolve_profile(body, query)
@@ -135,6 +142,7 @@ class AnswerService:
                 preview_only=preview_only,
                 preview_mode=preview_mode,
                 run_meta=self._run_meta(body, results, rule_sources, tools, owner, trace_id),
+                focus=focus["text"] if focus else None,
             ):
                 if event.get("type") == "done":
                     if notice and event.get("answer"):
@@ -151,6 +159,25 @@ class AnswerService:
         except Exception as exc:  # noqa: BLE001 — preserve SSE error contract
             self._report_stream_error(exc)
             yield f"data: {json.dumps({'type': 'error', 'detail': str(exc)})}\n\n"
+
+    @staticmethod
+    def _focus(body: dict) -> dict[str, str] | None:
+        """The component the user selected on their page (``selected_component``), read from the project's revision."""
+        selection = body.get("selected_component")
+        if not isinstance(selection, dict) or not body.get("project_id"):
+            return None
+        from projects.frontend.component_context import selected_component
+        from projects.frontend.service import UiMapUnavailable
+
+        try:
+            return selected_component(str(body["project_id"]), body.get("revision_id"), selection)
+        except (UiMapUnavailable, ValueError) as exc:
+            raise InvalidAnswerRequest(str(exc)) from exc
+
+    @staticmethod
+    def _focused(query: str, focus: dict[str, str] | None) -> str:
+        """\"Why is this slow?\" finds nothing by itself: search with the component's name and file too."""
+        return f"{focus['name']} {focus['file']}\n{query}" if focus else query
 
     def _run_meta(self, body: dict, results: list, rule_sources: list, tools: dict, owner: str | None,
                   trace_id: str | None = None) -> dict:

@@ -1,0 +1,746 @@
+/* The component inspector on the page (isolated world): highlights what the pointer is over, picks a component on press, and
+ * shows its UI map details. Injected each time inspecting starts; a second injection turns it off. Everything from the page
+ * or the map is written as text, never as HTML. */
+(function () {
+  'use strict';
+  if (globalThis.__indexrInspect) return globalThis.__indexrInspect.close();
+
+  const STYLE = `
+    :host { all: initial; position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
+      background: transparent; overflow: visible; pointer-events: none; z-index: 2147483647; }
+    * { box-sizing: border-box; }
+    .box { position: fixed; display: none; border: 2px solid #67e8f9; border-radius: 4px; background: rgb(103 232 249 / .12); }
+    .box span { position: absolute; left: -2px; bottom: 100%; max-width: 22rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 7px;
+      border-radius: 5px 5px 5px 0; background: #0d1226; color: #e6ebf5; font: 600 11px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+    .box.low span { bottom: auto; top: 0; }
+    .panel { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; width: 372px; max-width: calc(100vw - 32px); max-height: min(70vh, 640px);
+      border: 1px solid rgb(148 163 255 / .28); border-radius: 14px; background: #0d1224; color: #e6ebf5; box-shadow: 0 18px 50px rgb(0 0 0 / .5);
+      font: 13px/1.45 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; pointer-events: auto; color-scheme: dark; }
+    .panel.left { right: auto; left: 16px; }
+    header { display: flex; align-items: center; gap: 6px; padding: 9px 9px 9px 14px; border-bottom: 1px solid rgb(148 163 255 / .14); }
+    header b { flex: 1; font-size: 12.5px; }
+    button { height: 28px; padding: 0 10px; border: 1px solid rgb(148 163 255 / .25); border-radius: 8px; background: transparent; color: #c6cfe2; font: 600 12px/1 inherit; font-family: inherit; cursor: pointer; }
+    button:hover { border-color: #67e8f9; color: #fff; }
+    button:focus-visible, select:focus-visible { outline: 2px solid #67e8f9; outline-offset: 1px; }
+    button[aria-pressed="true"] { border-color: #67e8f9; background: rgb(103 232 249 / .16); color: #a5f3fc; }
+    button.icon { width: 28px; padding: 0; }
+    main { padding: 12px 14px 14px; overflow-y: auto; overflow-wrap: anywhere; }
+    h2 { margin: 0; font-size: 16px; line-height: 1.3; }
+    h3 { margin: 13px 0 5px; font-size: 12px; font-weight: 600; color: #a3aec4; }
+    p { margin: 4px 0 0; }
+    ul { margin: 0; padding: 0; list-style: none; }
+    li + li { margin-top: 6px; }
+    code, .mono { font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+    .dim { color: #94a0b8; font-size: 12px; }
+    .warn { margin: 8px 0 0; padding: 7px 10px; border-radius: 8px; background: rgb(251 191 36 / .12); color: #fcd34d; font-size: 12px; }
+    .gap { margin-top: 9px; }
+    .answer { margin: 3px 0 0; padding-left: 9px; border-left: 2px solid rgb(103 232 249 / .45); }
+    .ask { margin: 11px 0 0; padding: 10px; border: 1px solid rgb(148 163 255 / .2); border-radius: 10px; background: #111830; }
+    textarea { display: block; width: 100%; min-height: 56px; max-height: 180px; padding: 7px 9px; border: 1px solid rgb(148 163 255 / .25); border-radius: 8px; background: #0d1224;
+      color: #e6ebf5; font: 13px/1.45 inherit; font-family: inherit; resize: vertical; }
+    textarea:focus-visible { outline: 2px solid #67e8f9; outline-offset: 1px; }
+    textarea::placeholder { color: #94a0b8; }
+    .ask .row { margin-top: 8px; }
+    .turn { margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid rgb(148 163 255 / .14); }
+    .question { font-weight: 600; white-space: pre-wrap; }
+    .turn pre { margin: 7px 0 0; padding: 8px 10px; border-radius: 8px; background: #0a0e1c; overflow-x: auto; white-space: pre; overflow-wrap: normal; font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+    .turn p, .turn .item { margin: 7px 0 0; }
+    .turn .item { display: flex; gap: 7px; }
+    .turn code { padding: 0 4px; border-radius: 4px; background: rgb(148 163 255 / .14); }
+    button.main { border-color: #67e8f9; background: #67e8f9; color: #0d1224; }
+    button.main:hover { background: #a5f3fc; color: #0d1224; }
+    button:disabled { opacity: .55; cursor: default; }
+    button.alert { border-color: #fb7185; color: #fecdd3; }
+    .problem { margin: 8px 0 0; padding: 9px 11px; border: 1px solid rgb(251 113 133 / .35); border-radius: 10px; background: rgb(251 113 133 / .07); }
+    .problem.better { border-color: rgb(110 231 183 / .4); background: rgb(110 231 183 / .06); }
+    .problem .mono b { color: #fecdd3; }
+    .problem.better .mono b { color: #a7f3d0; }
+    .good { color: #a7f3d0; font-size: 12px; }
+    p + .row { margin-top: 6px; }
+    .method { font-weight: 700; color: #67e8f9; }
+    .row { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+    .chip { height: auto; padding: 3px 9px; border-radius: 999px; font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; text-align: left; overflow-wrap: anywhere; }
+    span.chip { border: 1px solid rgb(148 163 255 / .16); color: #c6cfe2; }
+    .chip[aria-current="true"] { border-color: #67e8f9; color: #a5f3fc; }
+    select { max-width: 100%; height: 28px; border: 1px solid rgb(148 163 255 / .25); border-radius: 8px; background: #111830; color: #e6ebf5; font: inherit; font-size: 12px; }
+  `;
+
+  const h = (tag, props, ...children) => {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(props || {})) {
+      if (value === undefined || value === null || value === false) continue;
+      if (typeof value === 'function') node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, value === true ? '' : value);
+    }
+    node.append(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
+    return node;
+  };
+
+  const host = document.createElement('indexr-inspector');
+  const shadow = host.attachShadow({ mode: 'closed' });
+  try {
+    const sheet = new CSSStyleSheet();                                    // not subject to the page's Content-Security-Policy
+    sheet.replaceSync(STYLE);
+    shadow.adoptedStyleSheets = [sheet];
+  } catch (error) { shadow.append(h('style', null, STYLE)); }              // Firefox: no adopted sheets from a content script
+  const label = h('span');
+  const box = h('div', { class: 'box' }, label);
+  const body = h('main', { 'aria-live': 'polite' });
+  const toggle = h('button', { type: 'button', 'aria-pressed': 'true', title: 'While selecting, presses pick a component instead of using the page', onclick: () => select(!selecting) }, 'Selecting');
+  const listButton = h('button', { type: 'button', 'aria-pressed': 'false', title: 'Failed requests and errors on this page', onclick: () => (view.name === 'problems' ? back() : showProblems()) }, 'Problems');
+  const panel = h('section', { class: 'panel', role: 'region', 'aria-label': 'Component inspector' },
+    h('header', null, h('b', null, 'Inspector'), listButton, toggle,
+      h('button', { type: 'button', class: 'icon', title: 'Move to the other side', 'aria-label': 'Move to the other side', onclick: () => panel.classList.toggle('left') }, '⇄'),
+      h('button', { type: 'button', class: 'icon', title: 'Close (Esc)', 'aria-label': 'Close', onclick: () => close() }, '✕')),
+    body);
+  shadow.append(box, panel);
+  document.documentElement.append(host);
+  /** The top layer, so the panel also shows above a page's modal dialog. */
+  const raise = () => { try { host.popover = 'manual'; if (host.matches(':popover-open')) host.hidePopover(); host.showPopover(); } catch (error) { /* z-index only */ } };
+  raise();
+
+  let selecting = true;
+  let hovered = null;
+  let asked = 0;                                                          // drops an answer that a newer pick has overtaken
+  let project = null;
+  let chain = [];
+  let view = { name: 'intro' };                                            // what the panel shows, and the component's id
+
+  const ask = async (message) => {
+    try { return (await chrome.runtime.sendMessage(message)) || { error: 'Developer Assistant did not answer. Try again.' }; }
+    catch (error) { return { error: 'The extension was updated or reloaded. Reload this page and start again.' }; }
+  };
+
+  function detect(element) {
+    let answer = null;
+    const listen = (event) => { try { answer = JSON.parse(event.detail); } catch (error) { answer = null; } };
+    document.addEventListener('indexr-inspect-answer', listen, { once: true });
+    element.dispatchEvent(new CustomEvent('indexr-inspect', { bubbles: true, composed: true }));
+    document.removeEventListener('indexr-inspect-answer', listen);
+    return answer || { framework: null, build: null, hints: [] };
+  }
+
+  /** Angular before 17 tells a class's name but not its file; the dev server's scripts do. They are read once each, when needed. */
+  const scripts = new Map();
+  async function withFiles(found) {
+    if (found.framework !== 'angular' || found.hints.every((hint) => hint.file)) return found.hints;
+    const urls = new Set([...document.scripts].map((script) => script.src));
+    for (const entry of performance.getEntriesByType('resource')) if (entry.initiatorType === 'script') urls.add(entry.name);
+    await Promise.all([...urls].map(async (url) => {
+      let own = false;
+      try { const parsed = new URL(url); own = parsed.origin === location.origin && !/\/(vendor|polyfills|runtime|styles)\.js$/.test(parsed.pathname); } catch (error) { /* not an address */ }
+      if (!own || scripts.has(url)) return;
+      scripts.set(url, []);
+      try { scripts.set(url, globalThis.IndexrBundle.classesIn(await (await fetch(url, { cache: 'force-cache' })).text())); } catch (error) { scripts.delete(url); }
+    }));
+    const classes = [...scripts.values()].flat();
+    return found.hints.map((hint) => (hint.file ? hint : { ...hint, file: globalThis.IndexrBundle.fileOf(classes, hint) }));
+  }
+
+  const fileName = (file) => String(file || '').split(/[\\/]/).pop();
+  function highlight(element) {
+    if (element === hovered) return;
+    hovered = element;
+    const rect = element?.getBoundingClientRect();
+    if (!rect || !(rect.width || rect.height)) { box.style.display = 'none'; return; }
+    const own = detect(element).hints.find((hint) => !/node_modules\//.test(hint.file || ''));
+    label.textContent = own ? own.name || fileName(own.file) : element.localName;
+    Object.assign(box.style, { display: 'block', left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+    box.classList.toggle('low', rect.top < 24);
+  }
+
+  // --- what the panel shows
+  const show = (...children) => { view = { name: 'other' }; listButton.setAttribute('aria-pressed', 'false'); body.replaceChildren(...children.flat().filter(Boolean)); body.scrollTop = 0; };
+  const section = (title, content, empty) => [h('h3', null, title), content || h('p', { class: 'dim' }, empty)];
+  const chips = (items) => items.length ? h('div', { class: 'row' }, items.map((item) => h('button', { type: 'button', class: 'chip', onclick: () => open(item.id) }, item.name))) : null;
+
+  /** The whole workspace stands for "work it out from the page". */
+  const appLabel = (app) => app.name || (project.apps.some((item) => item.workspace === app.root)
+    ? `This page's application${project.automatic && project.app_name ? ` (${project.app_name})` : ''}` : `${app.root || '(project root)'} · ${app.framework}`);
+
+  function appChoice() {
+    if (!project || project.apps.length < 2) return null;
+    return h('p', null, h('select', { 'aria-label': 'Application', onchange: async (event) => { await load({ type: 'inspect:app', app: event.target.value }); } },
+      project.apps.map((app) => h('option', { value: app.root, selected: app.root === project.app }, appLabel(app)))));
+  }
+
+  function intro() {
+    if (project?.error) return show(h('h2', null, 'Not connected'), h('p', { class: 'warn' }, project.error));
+    show(h('h2', null, 'Pick a component'), h('p', { class: 'dim' }, 'Press any part of the page. Turn off Selecting to use the page, and press Esc to stop.'),
+      problems.length > 0 && h('div', { class: 'row gap' }, h('button', { type: 'button', class: 'alert', onclick: () => showProblems() }, `See ${plural(problems.length, 'problem')} on this page`)),
+      project && h('p', { class: 'dim' }, `${project.project_id}${project.app_name ? ` · ${project.app_name}` : ''} · ${project.components} components · indexed revision ${project.revision}`), appChoice());
+    view = { name: 'intro' };
+  }
+
+  function around(currentId, currentIndex) {
+    if (chain.length < 2) return null;
+    const rows = chain.map((entry, index) => {
+      const current = index === currentIndex || (currentIndex === undefined && entry.id !== undefined && entry.id === currentId);
+      return entry.state === 'mapped'
+        ? h('button', { type: 'button', class: 'chip', 'aria-current': current ? 'true' : null, onclick: () => open(entry.id) }, entry.name)
+        : h('span', { class: 'chip', 'aria-current': current ? 'true' : null, title: entry.state === 'outside' ? 'Not in this project\'s UI map' : entry.file }, entry.name || fileName(entry.file) || '(unnamed)');
+    });
+    return section('Inside, from the page down', h('div', { class: 'row' }, rows.reverse().flatMap((row, index) => (index ? [h('span', { class: 'dim' }, '›'), row] : [row]))));
+  }
+
+  const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+  const names = (items) => items.slice(0, 3).map((item) => item.name).join(', ') + (items.length > 3 ? ` and ${items.length - 3} more` : '');
+
+  /** The screens a change reaches, and what the map cannot follow to a screen: a short list must not look complete. */
+  function reach(item) {
+    const { mixed, screens, containers, opened, layouts, unused, unused_note: unusedNote, has_routes: hasRoutes } = item.impact;
+    const inside = containers ? `, through ${plural(containers, 'component')} that contain${containers === 1 ? 's' : ''} it` : '';
+    const lines = [];
+    if (screens.length) lines.push(h('p', null, h('b', null, `Reaches ${mixed ? 'up to ' : ''}${plural(screens.length, 'screen')}`), `${inside}.`), screenChips(screens),
+      mixed > 0 && h('p', { class: 'warn' }, `This project's UI map covers ${mixed} applications together, so this list includes screens of the others.`));
+    else if (unused) lines.push(h('p', null, h('b', null, 'Nothing in the project uses it.')), unusedNote && h('p', { class: 'dim' }, unusedNote));
+    else if (!hasRoutes) lines.push(h('p', null, `This project has no client routes in the UI map, so its screens cannot be listed${containers ? `. ${plural(containers, 'component')} contain${containers === 1 ? 's' : ''} it` : ''}.`));
+    else if (!opened.length && !layouts.length) lines.push(h('p', null, 'No screen in the UI map renders it.'));
+    if (hasRoutes && !unused) {
+      const self = opened.some((entry) => entry.id === item.id);
+      const others = opened.filter((entry) => entry.id !== item.id);
+      if (self) lines.push(h('p', { class: 'warn' }, 'Code opens it, for example as a dialog. The UI map does not know on which screens.'));
+      if (others.length) lines.push(h('p', { class: 'warn' }, `${screens.length ? 'Also shown' : 'Shown'} through ${names(others)}, which code opens, for example as a dialog. The UI map does not know on which screens.`));
+      if (layouts.length) lines.push(h('p', { class: 'warn' }, `${layouts.some((entry) => entry.id === item.id) ? 'It is around other screens' : `It is inside ${names(layouts)}, which is around other screens`}, so a change can show on any of them.`));
+    }
+    return lines.filter(Boolean);
+  }
+  function screenChips(screens) {
+    const row = h('div', { class: 'row' });
+    const fill = (shown) => row.replaceChildren(...shown.map((path) => h('span', { class: 'chip' }, path)),
+      ...(shown.length < screens.length ? [h('button', { type: 'button', class: 'chip', onclick: () => fill(screens) }, `Show all ${screens.length}`)] : []));
+    fill(screens.length > 8 ? screens.slice(0, 6) : screens);
+    return row;
+  }
+
+  /** The component's requests; the code that answers each is filled in when it is known. */
+  function requests(item) {
+    if (!item.requests.length) return section('Requests', null, 'This component makes no requests itself or through the modules it imports.');
+    const places = item.requests.map(() => h('div'));
+    const status = h('p', { class: 'dim' }, 'Finding the back-end code that answers them. The first time can take a minute…');
+    ask({ type: 'inspect:handlers', id: item.id }).then((reply) => {
+      if (!status.isConnected) return;
+      const say = (message) => { status.textContent = message; };
+      if (reply.error) return say(`The back-end code could not be read: ${reply.error}`);
+      if (reply.state === 'none') return say('No back end is known for this project. Attach its API contract, or link the back end under API contracts.');
+      if (reply.state === 'hidden') return say('Your token cannot read the back-end project, so its code is not shown.');
+      if (reply.state === 'unavailable') return say(`The back-end code could not be read. ${reply.reasons.join(' ')}`);
+      status.remove();
+      reply.requests.forEach((found, index) => {
+        if (!found || !places[index]) return;
+        if (!found.length) places[index].append(h('div', { class: 'dim' }, `No route in ${reply.back_ends.join(' or ')} answers this.`));
+        found.forEach((entry) => places[index].append(h('div', { class: 'answer' }, h('span', { class: 'dim' }, entry.possible ? 'possibly ' : '→ '), h('b', { class: 'mono' }, entry.handler),
+          h('div', { class: 'dim' }, `${entry.back_end} · ${entry.file ? `${entry.file}${entry.line ? `:${entry.line}` : ''}` : 'its code is not in the project'}`))));
+      });
+    });
+    return section('Requests', h('div', null, status, h('ul', null, item.requests.map((call, index) => h('li', null,
+      h('div', { class: 'mono' }, h('span', { class: 'method' }, call.method), ` ${call.url}`),
+      h('div', { class: 'dim' }, call.at, call.direct ? '' : ' · through imports', call.dynamic ? ' · address built at run time' : ''), places[index])))));
+  }
+
+  /** Filled in after the details show: matching requests to contracts can take a while. */
+  function operations(item) {
+    const place = h('div', { class: 'gap' }, h('p', { class: 'dim' }, 'Matching its requests to API contracts…'));
+    ask({ type: 'inspect:operations', id: item.id }).then((reply) => {
+      if (!place.isConnected) return;
+      if (reply.error) place.replaceChildren(h('p', { class: 'dim' }, `API operations could not be read: ${reply.error}`));
+      else if (!reply.operations.length) place.replaceChildren(h('p', { class: 'dim' }, 'None of its requests match an API contract attached to this project.'));
+      else {
+        place.replaceChildren(h('p', null, h('b', null, `Calls ${plural(reply.operations.length, 'API operation')}`)),
+          h('ul', null, reply.operations.map((entry) => h('li', null, h('div', { class: 'mono' }, entry.operation), h('div', { class: 'dim' }, entry.contract)))));
+      }
+    });
+    return place;
+  }
+
+  /** What the page says about its own application, read from its root element before anything is picked. */
+  function pageHints() {
+    const start = document.querySelector('[ng-version] > *, #root > *, #app > *, #__next > *, #__nuxt > *');
+    return start ? withFiles(detect(start)) : [];
+  }
+
+  /** Hands the shown component to the developer's coding agent. Of the page itself only the pressed element's tag and
+   * class names go along, without the ones a framework adds; its text and attributes stay here. */
+  const about = (element) => element && { tag: element.localName, classes: [...element.classList].filter((name) => !/^(ng-|svelte-|cdk-)/.test(name)).slice(0, 12) };
+  function handOff(item, pressed) {
+    const line = h('p', { class: 'dim' }, 'Sharing the selection with your coding agent…');
+    ask({ type: 'inspect:select', id: item.id, element: pressed }).then((reply) => {
+      line.textContent = reply.error ? `Your coding agent cannot see this selection: ${reply.error}`
+        : 'A coding agent connected to Developer Assistant can see this selection. Ask it to change “the selected component”.';
+    });
+    return line;
+  }
+
+  // --- Ask AI: Developer Assistant's own AI answers in the panel and changes nothing; the agent can be given the request.
+  const talks = new Map();                                                // component id -> its conversation, while the panel is open
+  const stepName = (tool) => (/^code_/.test(tool) ? 'Reading the code' : tool === 'frontend_ui_map' ? 'Reading the UI map' : 'Looking something up');
+
+  function rich(markdown) {
+    const parts = (items) => items.map((part) => (part.code ? h('code', null, part.text) : part.bold ? h('b', null, part.text) : part.text));
+    return globalThis.IndexrAnswer.blocks(markdown).map((block) => {
+      if (block.type === 'code' || block.type === 'table') return h('pre', { tabindex: '0' }, block.text);
+      if (block.type === 'title') return h('p', null, h('b', null, ...parts(block.parts)));
+      if (block.type === 'text') return h('p', null, ...parts(block.parts));
+      return block.items.map((entry) => h('div', { class: 'item', style: `margin-left:${entry.level * 14}px` }, h('span', { class: 'dim' }, entry.mark), h('span', null, ...parts(entry.parts))));
+    }).flat();
+  }
+
+  /** The box is built once for the shown component; an answer being written changes only its own part of it. */
+  function talkOf(id) {
+    if (!talks.has(id)) talks.set(id, { id, conversation: crypto.randomUUID(), turns: [], open: false, draft: '', port: null, given: null });
+    return talks.get(id);
+  }
+  function askBox(item, pressed) {
+    const talk = talkOf(item.id);
+    if (pressed) talk.pressed = pressed;                                    // coming back through the panel keeps the last pressed element
+    const place = h('div');
+    if (talk.open) place.append(openBox(talk));
+    else place.append(h('div', { class: 'row gap' }, h('button', { type: 'button', class: 'main', onclick: () => { talk.open = true; place.replaceChildren(openBox(talk)); place.querySelector('textarea').focus(); } }, 'Ask AI')));
+    return place;
+  }
+
+  function openBox(talk) {
+    const turns = h('div');
+    const note = h('p', { class: 'dim' });
+    const send = () => { const question = input.value.trim(); if (!question || talk.port) return; input.value = talk.draft = ''; answer(talk, question); };
+    const input = h('textarea', { rows: '2', maxlength: '4000', 'aria-label': 'Your question or change', placeholder: 'Ask about this component, or describe a change',
+      oninput: () => { talk.draft = input.value; talk.draw(); },
+      onkeydown: (event) => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); send(); } } });
+    input.value = talk.draft;
+    const asking = h('button', { type: 'button', class: 'main', onclick: () => { if (!talk.port) return send(); talk.port.disconnect(); finish(talk, { type: 'error', error: 'Stopped.' }); } });
+    const giving = h('button', { type: 'button', onclick: () => give(talk, input.value.trim(), null, giving) }, 'Send to my coding agent');
+    for (const turn of talk.turns) turn.node = null;
+    talk.draw = () => {
+      for (const turn of talk.turns) {
+        if (!turn.node) turns.append(turn.node = h('div', { class: 'turn' })); else if (turn.drawn) continue;
+        drawTurn(talk, turn);
+      }
+      asking.textContent = talk.port ? 'Stop' : 'Ask';
+      asking.disabled = !talk.port && !input.value.trim();
+      giving.disabled = !input.value.trim();
+      note.textContent = talk.given || 'Asking uses Developer Assistant\'s AI model. It reads the indexed code and changes nothing.';
+    };
+    talk.draw();
+    return h('div', { class: 'ask' }, turns, input, h('div', { class: 'row' }, asking, giving), note);
+  }
+
+  function drawTurn(talk, turn) {
+    const pass = turn.done && turn.answer && !turn.refused && h('button', { type: 'button', onclick: () => give(talk, turn.question, turn.answer, pass, turn.problem) }, 'Send to my coding agent');
+    turn.node.replaceChildren(...[h('div', { class: 'question' }, turn.question), turn.problem && h('p', { class: 'dim mono' }, turn.problem.title), ...rich(turn.answer),
+      !turn.done && h('p', { class: 'dim' }, `${turn.step || (turn.answer ? 'Writing' : 'Thinking')}…`),
+      turn.cut && h('p', { class: 'warn' }, 'The answer was cut off.'),
+      turn.error && h('p', { class: turn.error === 'Stopped.' ? 'dim' : 'warn' }, turn.error), pass && h('div', { class: 'row' }, pass)].filter(Boolean));
+    turn.drawn = turn.done;
+  }
+
+  async function give(talk, text, answer, button, problem) {
+    button.disabled = true;
+    const reply = await ask({ type: 'inspect:select', id: talk.id, element: talk.pressed || null, request: { text, answer, problem } });
+    button.disabled = false;
+    if (problem && !reply.error) handed = problem.key;
+    watching = true;
+    talk.given = reply.error ? `Your coding agent cannot see it: ${reply.error}` : 'Saved for your coding agent. Tell it: “do what I asked in the panel”.';
+    talk.draw();
+    keep();
+  }
+
+  function finish(talk, last) {
+    const turn = talk.turns[talk.turns.length - 1];
+    if (!turn || turn.done) return;
+    talk.port = null;
+    Object.assign(turn, { done: true, step: null }, last.type === 'error' ? { error: last.error } : { answer: last.answer || turn.answer, cut: last.cut, refused: last.refused });
+    talk.draw?.();
+    keep();
+  }
+
+  function answer(talk, question, problem = talk.problem) {                // a follow-up is about the same problem
+    const turn = { question, answer: '', done: false, problem };
+    talk.problem = problem;
+    watching = true;
+    talk.turns.push(turn);
+    talk.given = null;
+    let port;
+    try { port = chrome.runtime.connect({ name: 'inspect-ask' }); } catch (error) { return finish(talk, { type: 'error', error: 'The extension was updated or reloaded. Reload this page and start again.' }); }
+    talk.port = port;
+    let waiting = 0;
+    const later = () => { waiting = waiting || setTimeout(() => { waiting = 0; if (!turn.done) talk.draw(); }, 80); };   // not once per word
+    port.onMessage.addListener((message) => {
+      if (turn.done) return;
+      if (message.type === 'text') { turn.answer += message.text; turn.step = null; later(); }
+      else if (message.type === 'step') { turn.step = stepName(message.name); later(); }
+      else finish(talk, message);
+    });
+    port.onDisconnect.addListener(() => { if (!turn.done) finish(talk, { type: 'error', error: 'The answer stopped before it was finished. Ask again.' }); });
+    port.postMessage({ id: talk.id, element: talk.pressed || null, question, conversation: talk.conversation, problem: problem || null });
+    talk.draw();
+  }
+
+  // --- Problems: what failed on the page since it loaded, tied to the project's code, for the AI or the coding agent.
+  const MAX_PROBLEMS = 30;
+  const FIX = 'What causes this problem, and what is the smallest fix? Say how sure you are, and what to check if you are not.';
+  let problems = [];                                                       // the newest first
+  let watching = false;                                                    // come back after a reload, with the problems and talks
+  let since = null;
+  const modules = new Map();                                               // script address -> promise of where its modules start
+
+  /** The source file of each frame: from its address, or from the module marks in a bundled script of the page's own origin. */
+  async function filesOf(stack) {
+    const frames = [];
+    for (const frame of globalThis.IndexrBundle.framesOf(stack)) {
+      let file = null;
+      const inPack = /^webpack-internal:.*?\/\.\/(.+?)(?:\?.*)?$/.exec(frame.url);
+      if (inPack) file = inPack[1];
+      else try {
+        const url = new URL(frame.url);
+        if (url.origin !== location.origin) continue;
+        if (/\/(node_modules|@vite|@id)\//.test(url.pathname) || /\/(vendor|polyfills|runtime)\.js$/.test(url.pathname)) continue;
+        if (/\.(vue|svelte|tsx?|jsx)$/.test(url.pathname)) file = decodeURIComponent(url.pathname).replace(/^\/(@fs\/)?/, '');
+        else {
+          if (!modules.has(url.href)) modules.set(url.href, fetch(url.href, { cache: 'force-cache' }).then((response) => response.text()).then(globalThis.IndexrBundle.modulesIn, () => []));
+          const starts = await modules.get(url.href);
+          file = starts.length ? globalThis.IndexrBundle.fileAt(starts, frame.line) : /\/src\//.test(url.pathname) ? url.pathname.slice(1) : null;
+        }
+      } catch (error) { continue; }
+      if (file) frames.push({ file, fn: frame.fn });
+    }
+    return frames;
+  }
+
+  const answered = new Set();                                              // hosts that gave any answer since the page loaded
+  const hostOf = (url) => { try { return new URL(url).host; } catch (error) { return ''; } };
+
+  /** Of the components that can send a request, the ones that are on the page now. */
+  function onPage(candidates) {
+    let hints = [];
+    const listen = (event) => { try { hints = JSON.parse(event.detail); } catch (error) { hints = []; } };
+    document.addEventListener('indexr-present-answer', listen, { once: true });
+    document.dispatchEvent(new CustomEvent('indexr-present'));
+    document.removeEventListener('indexr-present-answer', listen);
+    return candidates.filter((item) => hints.some((hint) => (hint.file && String(hint.file).endsWith(`/${item.file}`)) || String(hint.name).replace(/^_+|\d+$/g, '') === item.name));
+  }
+
+  let turnOf = Promise.resolve();
+  let waiting = 0;
+  /** One report after another, so counts and order hold; a page that fails all the time cannot fill the queue. */
+  function onReport(event) {
+    let report;
+    try { report = JSON.parse(event.detail); } catch (error) { return; }
+    if (report?.url && (report.type === 'ok' || report.status)) answered.add(hostOf(report.url));
+    if (report?.type !== 'since' && waiting >= 60) return;
+    waiting += 1;
+    turnOf = turnOf.then(() => take(report)).catch(() => {}).then(() => { waiting -= 1; });
+  }
+  async function take(report) {
+    await connected;
+    if (report.type === 'since') {
+      if (since !== null) return;
+      since = report.ms;
+      // Requests that failed before the inspector was opened: the browser keeps their address and status, not their method.
+      for (const entry of performance.getEntriesByType('resource')) {
+        if (/^(fetch|xmlhttprequest)$/.test(entry.initiatorType) && entry.responseStatus >= 400 && entry.startTime < since) {
+          await add({ type: 'request', url: entry.name, status: entry.responseStatus, ms: Math.round(entry.duration), at: Math.round(performance.timeOrigin + entry.startTime), earlier: true });
+        }
+      }
+      return;
+    }
+    if (report.type === 'ok') {
+      if (!problems.some((item) => item.kind === 'request' && (!item.method || item.method === report.method))) return;
+      const { key } = await ask({ type: 'inspect:worked', report });
+      if (!key) return;
+      const { fixed, other } = globalThis.IndexrProblems.worked(problems, key, report.url);
+      other.forEach((item) => { item.similar = Date.now(); });
+      if (fixed.length) clear(fixed, true); else if (other.length) changed();
+      return;
+    }
+    await add({ ...report, frames: await filesOf(report.stack), stack: undefined });
+  }
+  // An error that comes without a press since the page or its address changed comes from opening the page: a reload repeats it.
+  let pressed = 0;
+  let opened = performance.timeOrigin;
+  let address = location.href;
+  const onPagePress = (event) => { if (!ours(event)) pressed = Date.now(); };
+  function onAddress() { if (location.href !== address) { address = location.href; opened = Date.now(); } }
+  const pathNow = () => location.pathname + (/^#!?\//.test(location.hash) ? location.hash : '');
+
+  /** Takes problems off the list. A fixed one is named once, and the coding agent is no longer told to fix it. */
+  let cleared = [];
+  let handed = null;                                                       // the key of the problem the agent was given last
+  function clear(items, fixed) {
+    problems = problems.filter((item) => !items.includes(item));
+    if (fixed) cleared = [...items.map((item) => item.title), ...cleared].slice(0, 5);
+    for (const item of items) {
+      const talk = item.component && talks.get(item.component.id);
+      if (talk?.problem?.key === item.key) talk.problem = undefined;       // the next question is not about it any more
+      if (handed === item.key && item.component) { handed = null; ask({ type: 'inspect:select', id: item.component.id, element: talk?.pressed || null }); }
+    }
+    changed();
+  }
+  /** A request that did not fail when the error came, and fails now: the code that threw may not have run. */
+  const hidden = (error) => problems.some((item) => item.kind === 'request' && !item.before && !error.along?.some((key) => globalThis.IndexrProblems.sameProblem(key, item.key)));
+  const leaveOut = () => {
+    const gone = problems.filter((item) => globalThis.IndexrProblems.isGone(item, { path: pathNow(), sinceLoad: Date.now() - opened, othersFailed: hidden(item) }));
+    if (gone.length) clear(gone, true);
+  };
+
+  async function add(report) {
+    onAddress();
+    const { problem } = await ask({ type: 'inspect:problem', report });
+    if (!problem) return;
+    if (problem.candidates.length) {
+      problem.here = onPage(problem.candidates);
+      if (problem.here.length === 1 && problem.call?.sure) { [problem.component] = problem.here; problem.guessed = true; }
+    }
+    const known = problems.find((item) => globalThis.IndexrProblems.sameProblem(item.key, problem.key));
+    if (known) problems = problems.filter((item) => item !== known);
+    const item = known ? Object.assign(known, problem.method ? { key: problem.key, method: problem.method, title: problem.title, earlier: false } : {}, { count: known.count + 1, at: problem.at, similar: null, before: false, place: problem.place || known.place, component: known.component || problem.component }) : { ...problem, count: 1 };
+    if (item.kind === 'request') item.marks = [...new Set([...(item.marks || []), globalThis.IndexrProblems.markOf(report.url)])].slice(-20);
+    else Object.assign(item, { path: pathNow(), alone: pressed <= opened, after: Math.max(0, item.at - opened) });
+    problems = [item, ...problems].slice(0, MAX_PROBLEMS);
+    changed();
+    if (item.call && !item.handlers) ask({ type: 'inspect:behind', method: item.call.method, url: item.call.url }).then((reply) => { if (reply.found?.length) { item.handlers = reply.found; changed(); } });
+  }
+
+  let places = [];                                                         // the parts of the panel that list problems now
+  function changed() {
+    const open = problems.filter((item) => !item.before).length;
+    listButton.textContent = open ? `Problems ${open}` : 'Problems';
+    listButton.classList.toggle('alert', open > 0);
+    places = places.filter((place) => place.node.isConnected);
+    places.forEach((place) => place.draw());
+    if (view.name === 'intro' && problems.length) intro();
+    keep();
+  }
+  function listed(draw) {
+    const node = h('div');
+    const place = { node, draw: () => node.replaceChildren(...draw().flat().filter(Boolean)) };
+    place.draw();
+    places.push(place);
+    return node;
+  }
+  const ago = (at) => { const seconds = Math.max(0, Math.round((Date.now() - at) / 1000)); return seconds < 2 ? 'just now' : seconds < 60 ? `${seconds} s ago` : `${Math.round(seconds / 60)} min ago`; };
+  const tail = (file) => (String(file).split('/').length > 5 ? `…/${String(file).split('/').slice(-4).join('/')}` : file);
+
+  function card(item, current) {
+    const target = current || item.component;
+    const lines = [];
+    if (item.server) lines.push(h('p', null, h('b', null, item.server.exception.split('\\').pop()), `: ${item.server.message}`), item.server.file && h('p', { class: 'mono dim' }, `${tail(item.server.file)}${item.server.line ? `:${item.server.line}` : ''}`));
+    for (const handler of item.handlers || []) lines.push(h('div', { class: 'answer' }, h('span', { class: 'dim' }, handler.possible || !item.call?.sure ? 'possibly ' : '→ '), h('b', { class: 'mono' }, handler.handler), h('div', { class: 'dim' }, `${handler.back_end} · ${handler.file || ''}${handler.line ? `:${handler.line}` : ''}`)));
+    if (item.place) lines.push(h('p', { class: 'mono dim' }, `${item.kind === 'request' ? 'Sent' : 'Thrown'} from ${tail(item.place.file)}${item.place.fn ? ` · ${item.place.fn}` : ''}`));
+    const state = item.before ? h('p', { class: 'good' }, item.kind === 'request' ? 'Not sent again since the page reloaded. It leaves this list when it works.'
+      : hidden(item) ? 'Not seen since the page reloaded, but a request fails now that did not before, so it may only be hidden.'
+        : item.alone && item.path === pathNow() ? 'Not seen since the page reloaded. Checking for a few more seconds…' : 'Not seen since the page reloaded. Repeat what caused it to be sure.')
+      : item.similar ? h('p', { class: 'dim' }, `Worked ${ago(item.similar)} with other values, not yet with the ones that failed.`)
+        : h('p', { class: 'dim' }, `${item.count > 1 ? `${item.count} times, last ` : ''}${ago(item.at)}${item.earlier ? ', before the inspector was opened' : ''}`);
+    if (item.kind === 'request' && !item.status && !item.before) lines.unshift(h('p', null, 'The server did not answer, or the browser blocked its answer. The browser\'s Network tab shows which.'));
+    const chips = (entries) => entries.map((entry) => h('button', { type: 'button', class: 'chip', onclick: () => { item.component = entry; changed(); } }, entry.name));
+    const others = item.candidates.filter((entry) => !item.here?.some((other) => other.id === entry.id));
+    const pass = h('button', { type: 'button', onclick: async () => {
+      pass.disabled = true;
+      const reply = await ask({ type: 'inspect:select', id: target.id, element: talkOf(target.id).pressed || null, request: { text: 'Find the cause of this problem and fix it.', problem: item } });
+      watching = true;
+      handed = reply.error ? handed : item.key;
+      item.given = reply.error ? `Your coding agent cannot see it: ${reply.error}` : 'Saved for your coding agent. Tell it: “do what I asked in the panel”. Then repeat what failed here.';
+      changed();
+    } }, 'Send to my coding agent');
+    return h('div', { class: `problem${item.before ? ' better' : ''}` }, h('div', { class: 'mono' }, h('b', null, item.title)), state, ...lines.filter(Boolean),
+      !current && item.component && h('div', { class: 'row gap' }, h('span', { class: 'dim' }, item.guessed ? 'Probably in' : 'In'), h('button', { type: 'button', class: 'chip', onclick: () => open(item.component.id) }, item.component.name)),
+      target ? h('div', { class: 'row gap' }, h('button', { type: 'button', class: 'main', onclick: () => fix(item, target) }, 'Suggest a fix'), pass, h('button', { type: 'button', title: 'Take it off this list', onclick: () => clear([item]) }, 'Clear'))
+        : item.candidates.length ? [h('p', { class: 'dim' }, item.here?.length ? 'Which component is it about? These are on the page and can send it:' : 'None of the components that can send it is on the page now.'),
+          h('div', { class: 'row gap' }, chips(item.here || []), others.length > 0 && (item.all ? chips(others)
+            : h('button', { type: 'button', class: 'chip', onclick: () => { item.all = true; changed(); } }, `Show ${others.length}${item.here?.length ? ' more' : ''}`)))]
+          : h('p', { class: 'dim' }, 'The page does not say which component this is about. Press the part of the page where it happens.'),
+      item.given && h('p', { class: 'dim' }, item.given));
+  }
+
+  /** When nothing from one server gets through, that is the problem, not the components that asked. */
+  function silent() {
+    const hosts = new Map();
+    for (const item of problems) if (item.kind === 'request' && !item.status && !item.before && item.host && !answered.has(item.host)) hosts.set(item.host, (hosts.get(item.host) || 0) + 1);
+    return [...hosts].filter(([, count]) => count > 1).map(([name, count]) => h('p', { class: 'warn' }, h('b', null, `No request to ${name} got an answer (${count} listed here).`),
+      ' Check the server before the code: it may not be running, the browser may not trust its certificate, or it may not allow requests from this page (CORS).'));
+  }
+
+  function showProblems() {
+    show(h('h2', null, 'Problems on this page'), project?.error ? h('p', { class: 'warn' }, project.error)
+      : listed(() => [cleared.length > 0 && h('p', { class: 'good' }, `Fixed and cleared: ${cleared.join('; ')}.`), silent(), problems.length ? problems.map((item) => card(item)) : h('p', { class: 'dim' }, cleared.length ? 'No problems left.' : 'No failed requests or errors so far. Turn off Selecting and repeat what goes wrong.')]),
+    h('div', { class: 'row gap' }, h('button', { type: 'button', onclick: () => { watching = true; ask({ type: 'inspect:reload', state: snapshot() }).then((reply) => { if (reply.error) show(h('p', { class: 'warn' }, reply.error)); }); } }, 'Reload and watch from the start'),
+      problems.length > 0 && h('button', { type: 'button', onclick: () => { cleared = []; clear(problems); showProblems(); } }, 'Clear all')),
+    forgets && h('p', { class: 'warn' }, 'Firefox closes the inspector when this page reloads; its list comes back when you start it again. To keep it open, press the extension\'s icon, save the connection again, and allow this site.'),
+    h('p', { class: 'dim' }, 'Errors thrown before you opened the inspector are not listed. Emails, ids and quoted text are taken out of the messages. What a request sent is never read.'));
+    view = { name: 'problems' };
+    listButton.setAttribute('aria-pressed', 'true');
+    keep();
+  }
+  let before = { name: 'intro' };
+  const back = () => (before.name === 'detail' ? open(before.id) : intro());
+
+  /** Asks the AI about the problem, in the talk of the component it is about. */
+  async function fix(item, target) {
+    const talk = talkOf(target.id);
+    talk.open = true;
+    await open(target.id);
+    if (view.id !== target.id) return;
+    if (!talk.port) answer(talk, FIX, item);
+    body.querySelector('.ask')?.scrollIntoView({ block: 'start' });
+  }
+
+  /** In a component's details: its own problems, and the ones the page could not place. */
+  const problemsOf = (item) => listed(() => {
+    const own = problems.filter((entry) => entry.component?.id === item.id);
+    const loose = problems.filter((entry) => !entry.component && !entry.before);
+    return [own.length > 0 && section(own.length === 1 ? 'Problem here' : 'Problems here', own.map((entry) => card(entry, item))),
+      loose.length > 0 && section('Problems without a component', h('ul', null, loose.slice(0, 5).map((entry) => h('li', null, h('div', { class: 'mono' }, entry.title),
+        h('div', { class: 'row' }, h('button', { type: 'button', class: 'chip', onclick: () => { entry.component = { id: item.id, name: item.name }; changed(); } }, 'It happens here'))))))].flat();
+  });
+
+  // --- What survives a reload while something is being fixed: the background worker keeps it until the panel is closed.
+  const snapshot = () => ({ problems, handed, view, talks: [...talks.values()].filter((talk) => talk.turns.length || talk.draft).slice(-5).map(({ id, conversation, turns, open: isOpen, draft, given, pressed, problem }) => ({
+    id, conversation, open: isOpen, draft, given, pressed, problem, turns: turns.slice(-6).map((turn) => ({ question: turn.question, answer: turn.answer, problem: turn.problem, done: true, cut: turn.cut, refused: turn.refused, error: turn.done ? turn.error : 'The page reloaded before the answer was finished. Ask again.' })) })) });
+  let saving = 0;
+  function keep() {
+    if (!watching || saving) return;
+    saving = setTimeout(() => { saving = 0; ask({ type: 'inspect:keep', state: snapshot() }); }, 100);
+  }
+  let forgets = false;                                                     // Firefox: a reload ends the access that one press gave
+  async function resume() {
+    const { state, stays } = await ask({ type: 'inspect:resume' });
+    forgets = stays === false;
+    if (!state) return null;
+    watching = true;
+    const failing = (state.problems || []).filter((item) => item.kind === 'request').map((item) => item.key);
+    problems = (state.problems || []).map((item) => ({ ...item, before: true, along: failing }));
+    handed = state.handed || null;
+    for (const talk of state.talks || []) talks.set(talk.id, { ...talk, port: null });
+    return state.view;
+  }
+
+  function showDetail(item, notes, index, element) {
+    const pressed = about(element) || null;
+    show(h('h2', null, item.name), h('p', { class: 'mono' }, `${item.file}:${item.line}`, item.selector ? ` · <${item.selector}>` : ''),
+      item.other_apps.length > 0 && h('p', { class: 'dim' }, `Also in ${item.other_apps.join(', ')}.`), notes, handOff(item, pressed), problemsOf(item), askBox(item, pressed), around(item.id, index),
+      h('h3', null, 'If you change it'), reach(item), item.requests.length > 0 && operations(item),
+      item.routes.length > 0 && item.routes.length < item.impact.screens.length && section('Its own routes', h('div', { class: 'row' }, item.routes.map((path) => h('span', { class: 'chip' }, path)))),
+      section('Uses', chips(item.uses), 'No project components.'),
+      section('Used by', chips(item.used_by), 'No other component.'),
+      section('Stores and services', item.stores.length ? h('ul', null, item.stores.map((store) => h('li', null, h('b', null, store.name), h('span', { class: 'dim' }, ` · ${store.kind} · ${store.at}`)))) : null, 'None.'),
+      requests(item));
+    view = before = { name: 'detail', id: item.id };
+    keep();
+  }
+
+  async function open(id) {
+    const turn = asked += 1;
+    const reply = await ask({ type: 'inspect:component', id });
+    if (turn !== asked) return;
+    if (reply.error) return show(h('p', { class: 'warn' }, reply.error));
+    showDetail(reply.detail);
+  }
+
+  const FRAMEWORKS = { angular: 'Angular', react: 'React', vue: 'Vue', svelte: 'Svelte' };
+  async function pick(element) {
+    const found = detect(element);
+    const turn = asked += 1;
+    chain = [];
+    if (project?.error) await load({ type: 'inspect:open' });
+    if (turn !== asked) return;
+    if (project?.error) return intro();
+    if (found.build === 'production') {
+      return show(h('h2', null, 'Production build'), h('p', null, `This page is a production build of ${FRAMEWORKS[found.framework]}, which leaves out component names and files. Open the app from its development server.`));
+    }
+    if (!found.hints.length) return show(h('h2', null, 'No component here'), h('p', null, 'No Angular, React, Vue 3 or Svelte component wrote this element. It may be static HTML, or in a frame.'));
+    show(h('p', { class: 'dim' }, 'Looking it up…'));
+    const reply = await ask({ type: 'inspect:resolve', hints: await withFiles(found) });
+    if (turn !== asked) return;
+    if (reply.error) return show(h('p', { class: 'warn' }, reply.error));
+    chain = reply.chain;
+    const entry = chain[reply.picked];
+    const notes = [];
+    if (reply.picked > 0) notes.push(h('p', { class: 'dim' }, `The element itself is drawn by ${chain.slice(0, reply.picked).map((item) => item.name || 'a library').join(', ')}, which is not in the UI map.`));
+    if (found.overlay) notes.push(h('p', { class: 'warn' }, 'This is in an Angular overlay. For a template overlay, Angular names the component around the one that opened it, so check the parents.'));
+    if (!entry) return show(h('h2', null, 'Not in the UI map'), h('p', null, `None of the components around this element are in the indexed revision: ${chain.map((item) => item.name || fileName(item.file)).join(', ')}.`), appChoice());
+    if (entry.state === 'ambiguous') {
+      return show(h('h2', null, entry.name), h('p', null, 'Several components have this name, and the page does not say which one this is:'),
+        h('ul', null, entry.ids.map((id) => h('li', null, h('button', { type: 'button', class: 'chip', onclick: () => open(id) }, id.split('#')[0])))), notes, around(undefined, reply.picked));
+    }
+    if (entry.state === 'unindexed') {
+      return show(h('h2', null, entry.name || fileName(entry.file)), h('p', { class: 'mono' }, entry.file),
+        h('p', { class: 'warn' }, `Not in the indexed revision${project.apps.length > 1 ? ' of this application' : ''}. It may be newer than the last index${project.apps.length > 1 ? ', or belong to another application' : ''}.`), appChoice(), notes, around(undefined, reply.picked));
+    }
+    if (entry.how === 'name') notes.push(h('p', { class: 'dim' }, 'Matched by name only: this build does not say which file the component is in.'));
+    showDetail(reply.detail, notes, reply.picked, reply.picked === 0 ? element : null);   // a library's element is not in this component's source
+  }
+
+  // --- the page's pointer events, while selecting
+  const EVENTS = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'touchstart', 'touchend'];
+  const ours = (event) => event.composedPath().includes(host);
+  function onPress(event) {
+    if (!selecting || ours(event) || event.button > 0) return;            // the context menu keeps working
+    if (event.cancelable) event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.type !== 'pointerdown') return;
+    raise();
+    pick(event.composedPath()[0]);
+  }
+  let frame = 0;
+  function onMove(event) {
+    if (!selecting) return;
+    const element = ours(event) ? null : event.composedPath()[0];
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => highlight(element instanceof Element ? element : null));
+  }
+  const onScroll = () => { hovered = null; box.style.display = 'none'; };
+  // What is typed in the panel must not reach the page's shortcuts, and its dialogs must not take the focus back.
+  for (const type of ['keydown', 'keyup', 'keypress', 'beforeinput', 'input', 'paste', 'copy', 'cut', 'focusin', 'focusout']) shadow.addEventListener(type, (event) => event.stopPropagation());
+  const typing = () => shadow.activeElement?.localName === 'textarea';
+  const onKey = (event) => { if (event.key === 'Escape' && typing() && ours(event)) { event.stopImmediatePropagation(); shadow.activeElement.blur(); } else if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); close(); } };
+
+  function select(on) {
+    selecting = on;
+    toggle.setAttribute('aria-pressed', String(on));
+    if (!on) onScroll();
+  }
+  async function load(message) {
+    project = await ask({ ...message, hints: await pageHints() });
+    chain = [];
+    intro();
+  }
+  function close() {
+    EVENTS.forEach((type) => window.removeEventListener(type, onPress, true));
+    window.removeEventListener('pointermove', onMove, true);
+    window.removeEventListener('scroll', onScroll, true);
+    window.removeEventListener('keydown', onKey, true);
+    cancelAnimationFrame(frame);
+    for (const talk of talks.values()) talk.port?.disconnect();
+    clearTimeout(saving);
+    clearInterval(clock);
+    clearInterval(checking);
+    window.navigation?.removeEventListener?.('currententrychange', onAddress);
+    window.removeEventListener('pointerdown', onPagePress, true);
+    window.removeEventListener('keydown', onPagePress, true);
+    document.removeEventListener('indexr-problem', onReport);
+    document.dispatchEvent(new CustomEvent('indexr-watch', { detail: 'stop' }));
+    ask({ type: 'inspect:drop' });
+    host.remove();
+    delete globalThis.__indexrInspect;
+  }
+
+  window.addEventListener('pointerdown', onPagePress, true);
+  window.addEventListener('keydown', onPagePress, true);
+  EVENTS.forEach((type) => window.addEventListener(type, onPress, { capture: true, passive: false }));
+  window.addEventListener('pointermove', onMove, true);
+  window.addEventListener('scroll', onScroll, true);
+  window.addEventListener('keydown', onKey, true);
+  globalThis.__indexrInspect = { close };
+  show(h('p', { class: 'dim' }, 'Reading the UI map…'));
+  document.addEventListener('indexr-problem', onReport);
+  const resumed = resume();
+  const connected = resumed.then(() => load({ type: 'inspect:open' }));     // a problem is placed in the UI map, so it waits for it
+  const clock = setInterval(() => { if (places.length && !shadow.activeElement) places.forEach((place) => place.draw()); }, 10000);   // "5 s ago" moves on
+  window.navigation?.addEventListener?.('currententrychange', onAddress);
+  const checking = setInterval(() => { onAddress(); if (problems.some((item) => item.before)) leaveOut(); }, 1000);
+  document.dispatchEvent(new CustomEvent('indexr-watch', { detail: 'start' }));
+  connected.then(async () => {
+    const last = await resumed;
+    if (last && view.name === 'intro' && !project.error) { changed(); if (last.name === 'detail') await open(last.id); else if (last.name === 'problems' || problems.length) showProblems(); }
+  });
+})();

@@ -1,0 +1,144 @@
+"""The back-end code behind a front end's requests. Spec: .archcore/frontend-assist/request-handlers.spec.md"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from projects.frontend import handlers
+from projects.frontend.handlers import back_ends, handled_routes, handlers_for_project, match_handlers
+from tests.test_backend_routes import LARAVEL, SYMFONY, write
+
+
+def route(method: str, path: str, handler: str, line: int = 1) -> dict:
+    return {"method": method, "path": path, "handler": handler, "file": f"app/{handler.split('@')[0]}.php", "line": line, "declared": "routes/api.php:1"}
+
+
+ROUTES = [
+    route("GET", "/api/orders", "Orders@index", 5), route("POST", "/api/orders", "Orders@store", 9),
+    route("GET", "/api/orders/{order}", "Orders@show", 14), route("GET", "/api/orders/export", "Orders@export", 20),
+    route("GET", "/api/reports/daily", "Reports@daily"), route("GET", "/api/reports/weekly", "Reports@weekly"),
+    route("ANY", "/api/ping", "Ping@__invoke"), route("GET", "/api/clients/{client?}", "Clients@show"),
+]
+
+
+def names(method: str, url: str) -> list[str]:
+    return [("? " if item.get("possible") else "") + item["handler"] for item in match_handlers(method, url, ROUTES)]
+
+
+def test_a_request_finds_the_route_that_answers_it():
+    assert names("GET", "/api/orders") == ["Orders@index"] and names("POST", "/api/orders?draft=1") == ["Orders@store"]
+    assert names("GET", "/api/orders/{id}") == ["Orders@show"]          # a parameter, not the fixed `export` beside it
+    assert names("GET", "/api/orders/export") == ["Orders@export"]      # and the other way round
+    assert names("GET", "/api/orders/latest") == ["Orders@show"]
+    assert names("DELETE", "/api/ping") == ["Ping@__invoke"]
+    assert names("GET", "/api/clients") == names("GET", "/api/clients/{id}") == ["Clients@show"]   # an optional parameter
+    assert match_handlers("GET", "/api/orders/{id}", ROUTES)[0] == {"handler": "Orders@show", "file": "app/Orders.php", "line": 14,
+                                                                    "declared": "routes/api.php:1", "route": "GET /api/orders/{order}"}
+
+
+def test_what_is_not_certain_is_marked_and_what_does_not_match_is_empty():
+    assert names("GET", "/api/reports/{period}") == ["? Reports@daily", "? Reports@weekly"]
+    assert names("GET", "https://api.example.com/api/orders") == ["? Orders@index"]     # another host may answer it
+    assert names("DELETE", "/api/orders/{id}") == [] and names("GET", "/api/invoices/{id}") == [] and names("GET", "/") == []
+
+
+CONTROLLERS = {
+    "app/Http/Controllers/OrderController.php": """<?php
+namespace App\\Http\\Controllers;
+use App\\Concerns\\Refunds;
+class OrderController extends BaseController
+{
+    use Refunds;
+
+    public function index() {}
+
+    #[Deprecated]
+    public function store() {}
+}
+""",
+    "app/Http/Controllers/BaseController.php": "<?php\nnamespace App\\Http\\Controllers;\nabstract class BaseController\n{\n    public function show() {}\n}\n",
+    "app/Concerns/Refunds.php": "<?php\nnamespace App\\Concerns;\ntrait Refunds\n{\n    public function refund() {}\n}\n",
+}
+
+
+def located(root) -> dict[str, tuple]:
+    return {f"{item['method']} {item['path']}": (item["handler"], item["file"], item["line"]) for item in handled_routes(root)["routes"]}
+
+
+def test_laravel_methods_are_found_in_the_class_its_traits_and_its_parents(tmp_path):
+    found = located(write(tmp_path / "backend", LARAVEL | CONTROLLERS))
+    assert found["GET /api/v1/orders"] == ("OrderController@index", "app/Http/Controllers/OrderController.php", 8)
+    assert found["POST /api/v1/orders"] == ("OrderController@store", "app/Http/Controllers/OrderController.php", 11)   # the method, not its attribute
+    assert found["GET /api/v1/orders/{order}"] == ("OrderController@show", "app/Http/Controllers/BaseController.php", 5)
+    assert found["POST /api/v1/orders/{order}/refund"] == ("OrderController@refund", "app/Concerns/Refunds.php", 5)
+    assert found["DELETE /api/v1/orders/{order}"] == ("OrderController@destroy", "app/Http/Controllers/OrderController.php", 4)  # in no file here: its class
+    assert found["GET /dashboard"] == ("DashboardController@show", None, None)                                         # not in the project
+    assert found["GET /"] == ("closure", "routes/web.php", 2)
+
+
+def test_files_are_relative_to_the_revision_when_the_back_end_is_in_a_folder(tmp_path):
+    write(tmp_path / "api", LARAVEL | CONTROLLERS)
+    [index] = [item for item in handled_routes(tmp_path)["routes"] if item["handler"] == "OrderController@index"]
+    assert (index["file"], index["declared"]) == ("api/app/Http/Controllers/OrderController.php", "api/routes/api.php:4")
+
+
+def test_symfony_handlers_from_attributes_and_yaml(tmp_path):
+    health = {"src/Controller/HealthController.php": "<?php\nnamespace App\\Controller;\nclass HealthController\n{\n    public function __invoke() {}\n}\n"}
+    found = located(write(tmp_path, SYMFONY | health))
+    assert found["GET /api/invoices/{id}"] == ("InvoiceController::show", "src/Controller/InvoiceController.php", 12)
+    assert found["GET /api/health"] == ("HealthController", "src/Controller/HealthController.php", 5)
+
+
+class Store:
+    def __init__(self, attachments, owners=None, links=()):
+        self.attachments, self.owners, self._links = attachments, owners or {}, list(links)
+
+    def list_attachments(self, *, project_id=None, source_id=None):
+        return [row for row in self.attachments if project_id in (None, row["project_id"]) and source_id in (None, row["source_id"])]
+
+    def links(self, project_id):
+        return [row for row in self._links if project_id in row.values()]
+
+    def get_source(self, source_id):
+        return {"project_id": self.owners.get(source_id)}
+
+
+WEB = {"project_id": "web", "source_id": "c1", "role": "consumer"}
+
+
+def test_the_back_end_is_a_provider_a_link_or_the_contracts_owner():
+    assert back_ends("web", Store([WEB, {"project_id": "api", "source_id": "c1", "role": "provider"}], {"c1": "docs"})) == [("api", "contract"), ("docs", "contract owner")]
+    assert back_ends("web", Store([WEB], {"c1": "api"})) == [("api", "contract owner")]          # nothing to set up
+    assert back_ends("web", Store([WEB], {"c1": "web"})) == []                                    # its own copy of the document
+    assert back_ends("web", Store([], links=[{"consumer_project_id": "web", "provider_project_id": "api"}])) == [("api", "matched_by_path")]
+
+
+def project(tmp_path, monkeypatch, revisions={"api": "ready", "old": None}):
+    root, reads = write(tmp_path / "api", LARAVEL | CONTROLLERS), []
+    real = handlers.handled_routes
+    monkeypatch.setattr(handlers, "handled_routes", lambda path: reads.append(path) or real(path))
+    (tmp_path / "cache").mkdir(exist_ok=True)
+    registry = SimpleNamespace(latest_ready=lambda name: {"revision_id": "rev_1", "state": "ready", "commit_sha": "abc"} if revisions.get(name) else None)
+    calls = [{"method": "GET", "url": "/api/v1/orders"}, {"method": "GET", "url": "/api/v1/nothing"}, {"method": "GET", "url": None}]
+    return reads, {"registry": registry, "source_resolver": lambda _context: SimpleNamespace(path=root, archive_sha256="d" * 64), "cache_dir": tmp_path / "cache",
+                   "ui_map_loader": lambda _project: {"revision_id": "rev_web", "http_calls": calls}}
+
+
+def test_answers_are_grouped_by_back_end_and_read_once(tmp_path, monkeypatch):
+    reads, options = project(tmp_path, monkeypatch)
+    store = Store([WEB, {**WEB, "source_id": "c2"}], {"c1": "api", "c2": "old"})
+    answer = handlers_for_project("web", store=store, **options)
+    api, old = answer["back_ends"]
+    assert (api["project_id"], api["available"], api["framework"], list(api["handlers"])) == ("api", True, "laravel", ["GET /api/v1/orders"])
+    assert api["handlers"]["GET /api/v1/orders"][0]["file"] == "app/Http/Controllers/OrderController.php"
+    assert (old["project_id"], old["available"], old["reason"]) == ("old", False, "It has no indexed revision yet.")
+    assert handlers_for_project("web", store=store, **options) == answer and len(reads) == 1
+
+
+def test_an_answer_without_routes_is_not_kept(tmp_path, monkeypatch):
+    _reads, options = project(tmp_path, monkeypatch)
+    monkeypatch.setattr(handlers, "handled_routes", lambda _path: {"framework": "laravel", "routes": [], "notes": ["PHP facts could not be exported."]})
+    [api] = handlers_for_project("web", store=Store([WEB], {"c1": "api"}), **options)["back_ends"]
+    assert (api["available"], api["reason"]) == (False, "PHP facts could not be exported.") and not list((tmp_path / "cache").iterdir())

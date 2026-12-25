@@ -56,7 +56,7 @@ def _facts(root: Path) -> Any:
 _NO_HANDLER = {"view", "redirect", "permanentRedirect"}
 
 
-def _laravel_routes(root: Path) -> list[dict[str, Any]] | None:
+def _laravel_routes(root: Path, on_facts: Any = None) -> list[dict[str, Any]] | None:
     """Routes from the Laravel plugin's facts reader; None when PHP facts are unavailable.
 
     Facts come from the PHP parser (decision: framework-knowledge-lives-in-plugins-over-language-facts),
@@ -68,6 +68,8 @@ def _laravel_routes(root: Path) -> list[dict[str, Any]] | None:
     facts = _facts(root)
     if facts is None:
         return None
+    if on_facts is not None:
+        on_facts(facts)
     records = provide_routes(RevisionContext.from_directory(root), facts)
     routes = []
     for record in records:
@@ -103,7 +105,7 @@ def _normalize_placeholders(path: str) -> str:
     return _PLACEHOLDER.sub(r"{\1}", path)
 
 
-def _symfony_routes(root: Path) -> list[dict[str, Any]] | None:
+def _symfony_routes(root: Path, on_facts: Any = None) -> list[dict[str, Any]] | None:
     """Routes from the Symfony plugin's facts reader; None when PHP facts are unavailable."""
     from agent.core.facts import short_name
     from agent.core.revision import RevisionContext
@@ -112,6 +114,8 @@ def _symfony_routes(root: Path) -> list[dict[str, Any]] | None:
     facts = _facts(root)
     if facts is None:
         return None
+    if on_facts is not None:
+        on_facts(facts)
     routes = []
     for record in provide_routes(RevisionContext.from_directory(root), facts):
         if _UNRESOLVED in record.path:
@@ -162,8 +166,9 @@ def _plugin_routes(root: Path) -> dict[str, Any] | None:
     return {"framework": "+".join(collection.providers), "routes": routes, "notes": notes, "root": str(context.root)}
 
 
-def backend_routes(root: str | Path) -> dict[str, Any]:
-    """``{"framework", "routes", "notes", "root"}`` for the back-end application under ``root``."""
+def backend_routes(root: str | Path, *, on_facts: Any = None) -> dict[str, Any]:
+    """``{"framework", "routes", "notes", "root"}`` for the back-end application under ``root``. ``on_facts`` receives
+    the PHP facts the routes were read from, so a caller that needs both does not export them twice."""
     found = find_backend(Path(root))
     if found is None:
         result = _plugin_routes(Path(root))
@@ -179,7 +184,7 @@ def backend_routes(root: str | Path) -> dict[str, Any]:
         return result
     base, framework = found
     notes: list[str] = []
-    found_routes = _laravel_routes(base) if framework == "laravel" else _symfony_routes(base)
+    found_routes = _laravel_routes(base, on_facts) if framework == "laravel" else _symfony_routes(base, on_facts)
     if found_routes is None:
         notes.append("PHP facts could not be exported for this project, so its routes could not be read.")
     routes = found_routes or []

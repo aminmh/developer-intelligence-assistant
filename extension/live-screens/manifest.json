@@ -1,13 +1,14 @@
 {
   "manifest_version": 3,
-  "name": "Developer Assistant: Live screens",
-  "version": "0.1.0",
-  "description": "Sends screen views of the sites you choose to Developer Assistant's local helper. Nothing is installed in the project and nothing leaves your computer.",
+  "name": "Developer Assistant: Inspector and screens",
+  "version": "0.2.0",
+  "description": "Inspect the components of a page in local development, and send screen views of the sites you choose to the local helper.",
   "minimum_chrome_version": "121",
   "permissions": [
     "storage",
     "scripting",
-    "tabs"
+    "tabs",
+    "activeTab"
   ],
   "host_permissions": [
     "http://127.0.0.1/*"
@@ -18,6 +19,10 @@
   "background": {
     "service_worker": "background.js",
     "scripts": [
+      "inspect/match.js",
+      "inspect/answer.js",
+      "inspect/problems.js",
+      "inspect/service.js",
       "background.js"
     ]
   },
@@ -46,6 +51,14 @@
           "none"
         ]
       }
+    }
+  },
+  "commands": {
+    "inspect": {
+      "suggested_key": {
+        "default": "Alt+Shift+C"
+      },
+      "description": "Inspect the components of this page"
     }
   }
 }
