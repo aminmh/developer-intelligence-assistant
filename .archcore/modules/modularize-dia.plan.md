@@ -89,14 +89,14 @@ Phases 1 to 3 are worth doing even if no module is ever switched off. The instal
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_stored_spans_are_read_without_the_runtime_module` passes
    - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_stored_spans_are_read_without_the_runtime_module` @ 8348c91
 
-4. [ ] T28 Move the Runtime and contract routes out of `telemetry/http.py` with unchanged paths
+4. [x] T28 Move the Runtime and contract routes out of `telemetry/http.py` with unchanged paths
 
    - files: @api/Python-Service/app/telemetry/http.py @api/Python-Service/app/telemetry/runtime_http.py (new, in the `runtime` module) @api/Python-Service/app/telemetry/snapshot.py @api/Python-Service/app/rag/revision_source.py @api/Python-Service/app/routers/api_contracts.py @api/Python-Service/app/index/revision_hooks.py @api/Python-Service/app/main.py @api/Python-Service/app/config/modules.yml @api/Python-Service/app/tests/test_api_paths.py (new: every `/telemetry` method and path, recorded before the move) @api/Python-Service/app/tests/test_revision_hooks.py @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml
    - also: a deployment report tells Runtime to refresh its pages through a new `on_deployments_changed` hook. `on_deployed` runs per listed project, so it misses the report in which the last container stopped
    - stays: `/telemetry/chat/revisions` and `/telemetry/chat/scope`, because the project switcher and Knowledge Base read them too; only `revision_label` moves, from Chat into the core
    - covers: none (removes 16 crossings of the core; two of them stay as Runtime's own use of the database schema module)
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_telemetry_routes_import_no_module` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_telemetry_routes_import_no_module` @ f5e0435
 
 5. [ ] T29 Move revision removal and Git history into the core; features register what they remove or keep
 
