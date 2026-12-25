@@ -26,7 +26,6 @@ COPY package.json package-lock.json* ./
 RUN --mount=type=cache,target=/root/.npm if [ -f package-lock.json ]; then npm ci --omit=dev; else npm install --omit=dev; fi
 
 COPY --from=builder /app/dist ./dist
-RUN find dist/assets -type f -name '*.map' -delete
 
 RUN mkdir -p data
 
