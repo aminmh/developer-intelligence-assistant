@@ -1,6 +1,6 @@
 ---
 title: "AI Root Cause for Exception Check-ins"
-status: draft
+status: accepted
 tags:
   - "api"
   - "runtime-telemetry"

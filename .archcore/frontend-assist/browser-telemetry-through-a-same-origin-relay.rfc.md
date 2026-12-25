@@ -15,7 +15,7 @@ Proposal for tasks 29–31 of @.archcore/frontend-assist/frontend-developer-assi
 The Runtime page explains a slow request from the server inward. A front-end developer's question starts earlier: which screen was slow, and was it the browser or the API. The pieces to answer it mostly exist:
 
 - The PHP adapter already accepts an incoming `traceparent` header and continues that trace, behind the setting `indexer-otel.trust_traceparent`, which is off by default (`packages/laravel/src/RequestTelemetryMiddleware.php` in the `indexr-otel-library` checkout).
-- The UI map (@api/Python-Service/app/projects/frontend/ui_map.py) knows each project's route templates, so a browser span can carry a route template instead of a URL.
+- The UI map (@api/Python-Service/app/projects/ui_source/ui_map.py) knows each project's route templates, so a browser span can carry a route template instead of a URL.
 
 What is missing is a way for browser spans to reach storage, and permission for them to pass the collector's privacy filter.
 

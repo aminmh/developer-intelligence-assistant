@@ -16,7 +16,7 @@ Excluded: splitting the repository or services, Kubernetes packaging, the multi-
 
 ## Surface
 
-- @api/Python-Service/app/config/modules.yml (new): the module manifest.
+- @api/Python-Service/app/config/modules.yml: the module manifest. It lists each module's files, audience and `requires` today; nothing reads it at run time yet.
 - @api/Python-Service/app/modules/registry.py (new): loads the manifest, resolves `DIA_MODULES`, mounts routers, serves `GET /modules`.
 - @api/Python-Service/app/main.py: calls the registry instead of registering every router.
 - @api/Python-Service/app/agent_tools/catalog.py: offers only enabled modules' tools.
@@ -26,16 +26,20 @@ Excluded: splitting the repository or services, Kubernetes packaging, the multi-
 - @scripts/modules.py (new), @justfile (`up-modules`), @scripts/installer/config.py (`modules` choice): plan and start a selection.
 - @scripts/installer/cli.py: asks what the install is for and shows the resulting selection in the existing review step.
 
-Module catalog (starting point; Phase 0 of the plan confirms it):
+Module catalog. Modules, audiences and `requires` match the manifest; the other columns are the target:
 
 | Module | Audience | Requires | Own containers | Needs | Optional |
 |---|---|---|---|---|---|
-| `core` | both | — | python-api, web, neo4j, qdrant, minio, tusd | embedding provider [assumption] | — |
+| `core` (projects, indexing, code graph, change impact, data management) | both | — | python-api, web, neo4j, qdrant, minio, tusd | embedding provider [assumption] | — |
 | `chat` | developer | — | — | chat model | — |
 | `frontend` (UI map, API contracts, VS Code alerts) | developer | — | — | — | chat model (AI findings) |
 | `schema` (Database schema) | developer | — | — | — | draw.io |
-| `regression` (change impact, regression check) | both | — | — | — | chat model (equivalence review) |
-| `code-quality` (Assessment) | team | — | — | — | chat model; SonarQube worker |
+| `data-checks` (data checks and repair) | developer | — | — | — | chat model (drafts) |
+| `check-ins` (check-ins, improvement plan, Sentry import) | both | — | — | — | Sentry; chat model (root cause, improvement plan) |
+| `handoff` (project handoff) | both | — | — | — | chat model (briefs, notes) |
+| `regression` (regression check) | both | — | — | — | chat model (equivalence review) |
+| `test-checks` (test bootstrapper, checks for agent-written tests) | developer | `regression` | — | — | — |
+| `code-quality` (Assessment) | team | — | — | — | chat model; SonarQube worker; live scanner (live-scanner, live-egress) |
 | `release-gate` | team | `regression` | — | — | — |
 | `runtime` | developer | — | runtime-collector, clickhouse, docker-proxy, runtime-agent | Docker host | chat model (request analysis) |
 | `business-rules` | both | — | — | — | Outline (the installer's existing `outline` choice) |
@@ -126,4 +130,6 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 - 2026-12-25: the user first proposed asking "Developer or DevOps" at install, then agreed to ask what the install is for: the person installing is often not the one using it, and one install can serve both audiences.
 - 2026-12-25: `runtime` left the `developer` bundle because it adds four containers; the installer offers it as a separate question.
 - 2026-12-25: correction: Outline is optional for `business-rules`, not its own container, so `all` does not start Outline on installs that run without it.
-- Open: whether `regression` and `release-gate` need Qdrant and an embedding provider, or only the graph. The catalog assumes the core keeps both because snapshot publication persists graph and vectors before `ready`; plan task T2 settles it.
+- 2026-12-25: the user confirmed the 13 modules of the manifest. The catalog gained `data-checks`, `check-ins`, `handoff` and `test-checks`; data management and change impact belong to the core.
+- 2026-12-25: the core keeps Qdrant, because a revision becomes `ready` only after its vectors are stored (@docs/architecture.md).
+- Open: which bundles besides `all` hold `data-checks`, `check-ins`, `handoff`, `test-checks` and `business-rules`; to settle before Phase 4 of the plan.

@@ -1,6 +1,6 @@
 ---
 title: "Back-End Evidence for a Page Problem"
-status: draft
+status: accepted
 tags:
   - "api"
   - "frontend"
