@@ -10,7 +10,7 @@ tags:
 
 The front-end gaps left after the MCP and consumer-tracing work need results from Node tools: ESLint and `tsc` findings, axe accessibility results, `npm audit` and `npm outdated` for dependency health and upgrades, and bundle stats for size and growth. Each tool needs Node and the project's installed dependencies.
 
-Developer Assistant has neither. The Python service reads source archives, and the analyzer worker (@api/analyzer-worker/worker.py) runs Semgrep and SonarQube on read-only source with no dependency install. Task 32 of the front-end assistance plan dropped ESLint, `tsc`, axe and bundle-size for this reason; in-process pattern rules in @api/Python-Service/app/code_quality/frontend_checks.py stand in for them.
+Developer Assistant has neither. The Python service reads source archives, and the analyzer worker (@api/analyzer-worker/worker.py) runs Semgrep and SonarQube on read-only source with no dependency install. Task 32 of the front-end assistance plan dropped ESLint, `tsc`, axe and bundle-size for this reason; in-process pattern rules in @api/Python-Service/app/projects/ui_source/frontend_checks.py stand in for them.
 
 The app already accepts results that a project's own pipeline produced: JUnit XML through `submit_test_results` in @ide/mcp/dia_mcp.py, and release-gate reads and baselines through project CI tokens.
 

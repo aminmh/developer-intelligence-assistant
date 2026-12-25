@@ -57,14 +57,9 @@ projects/frontend/component_context.py:
   - telemetry.request_evidence
 projects/frontend/handlers.py:
   - testguard.crossapp
-projects/frontend/service.py:
-  - code_quality.frontend_checks
-  - code_quality.frontend_reports
 rag/answer_service.py:
   - projects.frontend.component_context
   - projects.frontend.service
-regression/frontend_release.py:
-  - code_quality.frontend_reports
 regression/inferred_contract.py:
   - api_contracts.breaking
 regression/provenance.py:
@@ -77,7 +72,6 @@ regression/replay.py:
 regression/service.py:
   - api_contracts.breaking
   - api_contracts.store
-  - code_quality.frontend_reports
   - projects.frontend.service
   - testguard.service
 regression/verification.py:

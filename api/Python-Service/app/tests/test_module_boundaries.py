@@ -168,3 +168,9 @@ def test_replay_reaches_targets_without_the_assessment_module():
             and pair[1] in ("code_quality.http", "code_quality.performance")] == []
     assert ("handoff/http.py", "code_quality.http") not in found
     assert ("code_quality/live.py", "regression.replay") not in found
+
+
+def test_frontend_checks_run_without_the_assessment_module():
+    """The UI map and the regression check read front-end checks and uploaded tool reports from the core."""
+    assert [pair for pair in sorted(_pairs(crossings()))
+            if pair[0].startswith(("projects/frontend/", "regression/")) and "frontend_" in pair[1]] == []

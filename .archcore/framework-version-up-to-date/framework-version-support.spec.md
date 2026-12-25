@@ -15,7 +15,7 @@ Dependents: every framework-neutral check that reads capability records (Code Qu
 
 Covered: Laravel, Symfony, Vue, React and Angular plugins; the PHP language plugin's parser range; npm, pnpm and Yarn lockfiles read by the TypeScript/JavaScript language plugin.
 
-Not covered: choosing upgrade targets; changing project code; executing project code; the in-process front-end rules in @api/Python-Service/app/code_quality/frontend_checks.py (follow-up); private registries.
+Not covered: choosing upgrade targets; changing project code; executing project code; the in-process front-end rules in @api/Python-Service/app/projects/ui_source/frontend_checks.py (follow-up); private registries.
 
 ## Surface
 

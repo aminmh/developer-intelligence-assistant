@@ -14,7 +14,7 @@ The assessment scores one immutable revision from static evidence only. Clause 6
 
 The app already sends HTTP to a developer's running app for benchmarks (@.archcore/code-quality/benchmarks-run-in-background-one-at-a-time.adr.md) and regression replay (@.archcore/regression/developer-runs-targets-app-only-sends-http.adr.md), with origin validation, DNS pinning, auth modes and run limits, and it sends writes only to disposable targets (@.archcore/regression/replay-writes-only-on-disposable-targets.adr.md).
 
-Front-end checks (@api/Python-Service/app/code_quality/frontend_checks.py and the template accessibility collector) read source only. They cannot see the rendered page: computed colour contrast, focus order, how fast the page becomes usable, or errors in the browser console. Lighthouse audits a rendered page for Performance, Accessibility, Best Practices and SEO, from the command line or as a Node module, including pages behind authentication.
+Front-end checks (@api/Python-Service/app/projects/ui_source/frontend_checks.py and the template accessibility collector) read source only. They cannot see the rendered page: computed colour contrast, focus order, how fast the page becomes usable, or errors in the browser console. Lighthouse audits a rendered page for Performance, Accessibility, Best Practices and SEO, from the command line or as a Node module, including pages behind authentication.
 
 On 2026-12-18 the user compared three options: live results kept apart from the score, a separate live score, or live evidence joining the category scores. The user accepted that a score with live evidence depends on the environment as well as the revision, and chose to run the live part inside the assessment and to let live Performance count too.
 

@@ -398,7 +398,7 @@ def frontend_facts(project_id: str, base_row: dict[str, Any], candidate_row: dic
     ui_map_loader = ui_map_loader or ui_map_for_revision
     checks_loader = checks_loader or checks_for_revision
     if reports_loader is None:
-        from code_quality.frontend_reports import ToolReportStore
+        from projects.ui_source.frontend_reports import ToolReportStore
         store = ToolReportStore()
         reports_loader = lambda project, commit: store.get(project, commit) if commit else {}  # noqa: E731
     try:

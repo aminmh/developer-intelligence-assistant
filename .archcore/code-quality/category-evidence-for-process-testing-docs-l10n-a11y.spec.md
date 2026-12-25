@@ -13,7 +13,7 @@ Normative for the evidence that lets an assessment score the five categories add
 ## Surface
 
 - Evidence inventory and collectors: @api/Python-Service/app/code_quality/ (new modules, no existing target).
-- Existing pieces reused: the archive inventory in @api/Python-Service/app/inspection/source_inventory.py (`inventory_archive`), front-end checks in @api/Python-Service/app/code_quality/frontend_checks.py, the symbol graph for test-to-code mapping.
+- Existing pieces reused: the archive inventory in @api/Python-Service/app/inspection/source_inventory.py (`inventory_archive`), front-end checks in @api/Python-Service/app/projects/ui_source/frontend_checks.py, the symbol graph for test-to-code mapping.
 
 ## Normative Behavior
 

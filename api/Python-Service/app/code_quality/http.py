@@ -31,7 +31,7 @@ from code_quality.source_view import (
     read_source_window,
 )
 from code_quality.business_rules import BusinessRuleStore
-from code_quality.frontend_reports import ToolReportStore, parse_report
+from projects.ui_source.frontend_reports import ToolReportStore, parse_report
 from code_quality.outline import OutlineConnectionStore, OutlineError, discover_collections, fetch_business_rule_documents
 from analyzer_worker.client import RemoteWorkerError, check_worker, get_worker_fingerprint
 from analyzer_worker.settings import (

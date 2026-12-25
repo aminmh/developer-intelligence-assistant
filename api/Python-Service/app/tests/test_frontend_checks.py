@@ -13,7 +13,7 @@ import pytest
 
 pytest.importorskip("tree_sitter_language_pack")
 
-from code_quality.frontend_checks import check_file, check_sources, run_on_archive, run_on_directory, template_elements
+from projects.ui_source.frontend_checks import check_file, check_sources, run_on_archive, run_on_directory, template_elements
 
 
 @pytest.fixture

@@ -1139,7 +1139,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     # maintainability findings join the assessment.
     frontend_result = None
     try:
-        from code_quality.frontend_checks import run_on_archive as run_frontend_checks
+        from projects.ui_source.frontend_checks import run_on_archive as run_frontend_checks
         frontend_result = run_frontend_checks(archive_data, files)
     except Exception as exc:  # noqa: BLE001 — a failing analyzer is reported, never fatal
         analyzer_failures.append({"name": "frontend-checks", "reason": f"Front-end checks failed ({type(exc).__name__})."})
