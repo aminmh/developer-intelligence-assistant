@@ -1,6 +1,6 @@
 ---
 title: "The Analyzer Worker and SonarQube Have No Way Out; Relays Publish Their Ports"
-status: draft
+status: accepted
 tags:
   - "analyzer-worker"
   - "code-quality"

@@ -1,6 +1,6 @@
 ---
 title: "The API Image Runs Without a Checkout and Ships CPU-Only PyTorch"
-status: draft
+status: accepted
 tags:
   - "api"
   - "installation"
