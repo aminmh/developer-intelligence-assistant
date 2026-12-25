@@ -50,7 +50,7 @@ Out of scope: how contracts are stored (@.archcore/frontend-assist/api-contract-
 16. WHEN a report is requested for a `provider` attachment, the checker MUST compare the revision's routes with the contract.
 17. WHEN a route under the API's base path matches no contract operation, the checker MUST report `undocumented_route` with severity `warning`.
 18. WHEN no route serves a contract operation, the checker MUST report `unimplemented_operation` with severity `error`.
-19. WHEN a provider's contract is a file in that project, the checker MUST use the version read from the checked revision.
+19. WHEN a provider's contract is a file in that project or a document generated from it, the checker MUST use the version read from the checked revision.
 20. WHEN a route lies outside the API's base path, the provider check MUST NOT report it.
 21. WHEN an operation answered with a status code its contract responses do not cover, the runtime check MUST report `undocumented_status`.
 22. WHEN a route under the API's base path received requests but is not in the contract, the runtime check MUST report `undocumented_route_observed`.

@@ -40,4 +40,4 @@ Not covered: what the handler calls (services, queries), and routes registered a
 
 ## Conformance
 
-`tests/test_frontend_handlers.py` (clauses 1 to 7, failure 1); @web/tests/ideImpactRoutes.test.ts (clause 8).
+@api/Python-Service/app/tests/test_frontend_handlers.py (clauses 1 to 7, failure 1); @web/tests/ideImpactRoutes.test.ts (clause 8).
