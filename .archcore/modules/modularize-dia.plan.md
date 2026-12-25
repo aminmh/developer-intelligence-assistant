@@ -47,20 +47,20 @@ Phases 1 and 2 are worth doing even if no module is ever switched off. The insta
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_inspection_imports_no_code_quality` passes
    - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_inspection_imports_no_code_quality` @ 1ec372f
 
-5. [ ] T23 Announce ready and deployed revisions through core hooks instead of calling contracts and the gate
+5. [x] T23 Announce ready and deployed revisions through core hooks instead of calling contracts and the gate
 
    - files: @api/Python-Service/app/index/revision_hooks.py @api/Python-Service/app/index/indexing_service.py @api/Python-Service/app/telemetry/source.py @api/Python-Service/app/telemetry/http.py @api/Python-Service/app/main.py @api/Python-Service/app/tests/test_revision_hooks.py @api/Python-Service/app/tests/test_module_boundaries.py
    - covers: none (removes five crossings: the core's imports of `release` and its ready-revision calls to `api_contracts`; the contract upload route in `telemetry/http.py` stays until Phase 2)
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_revision_hooks.py -k test_ready_runs_contracts_then_gate_and_never_fails_indexing` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_revision_hooks.py -k test_ready_runs_contracts_then_gate_and_never_fails_indexing` @ cfa5191
 
-6. [ ] T24 Move the analyzer-worker client and its target settings from `code_quality` into a core package
+6. [x] T24 Move the analyzer-worker client and its target settings from `code_quality` into a core package
 
    - files: @api/Python-Service/app/analyzer_worker/ @api/Python-Service/app/code_quality/external_analyzers.py @api/Python-Service/app/code_quality/remote_worker.py @api/Python-Service/app/index/indexing_service.py @api/Python-Service/app/lsp/jobs.py @api/analyzer-worker/Dockerfile @api/Python-Service/app/tests/test_module_boundaries.py
    - split: the connection, the settings store and the SCIP and language-server jobs move to the core; the SonarQube, Psalm, ts-facts and history-scan jobs stay in `code_quality/remote_worker.py`, because indexing does not use them
    - covers: none (removes the remaining `lsp` crossings and the indexing service's last ones)
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_indexing_service_and_lsp_import_no_module` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_indexing_service_and_lsp_import_no_module` @ cfa5191
 
 ### Phase 2: Regression and the remaining crossings
 
