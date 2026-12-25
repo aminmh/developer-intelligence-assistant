@@ -124,12 +124,12 @@ PROBLEM = {"kind": "request", "title": "GET /api/orders returned 500", "place": 
            "handler": {"project": "shop-api", "handler": "OrderController@index", "file": "app/Http/OrderController.php", "line": 3}}
 
 
-def _with_problem(tmp_path, problem, latest):
+def _with_problem(tmp_path, problem, latest, evidence=None):
     root = write(tmp_path / "web", PROJECT)
     ui_map = {"revision_id": "rev_1", **build_ui_map(root)}
     identity = next(item["id"] for item in ui_map["components"] if item["name"] == "OrdersComponent")
     return selected_component("web", "rev_1", {"id": identity, "problem": problem}, ui_map_loader=lambda *a: ui_map,
-                              source_resolver=lambda context: SourceRoot(path=root, origin="revision"), latest_source=latest)["text"]
+                              source_resolver=lambda context: SourceRoot(path=root, origin="revision"), latest_source=latest, evidence=evidence)["text"]
 
 
 def test_a_problem_comes_with_the_back_end_method_and_where_it_threw(tmp_path):
@@ -138,6 +138,30 @@ def test_a_problem_comes_with_the_back_end_method_and_where_it_threw(tmp_path):
     for part in ("GET /api/orders returned 500", "Call to a member function toArray() on null", "answered by OrderController@index in project shop-api",
                  "--- shop-api: app/Http/OrderController.php ---", "return $this->orders->all();", "--- shop-api: app/Services/Orders.php ---", "--- src/app/orders/orders.component.ts ---"):
         assert part in text
+
+
+REQUEST = {"method": "GET", "url": "/api/orders", "status": 500, "at": 1_766_500_000_000, "ms": 40}
+
+
+def test_a_failed_request_comes_with_what_the_back_end_recorded(tmp_path):
+    asked = []
+    evidence = lambda *args: asked.append(args) or ["500 in 412 ms, 40 queries\n--- not a file ---"]  # noqa: E731
+    api = SourceRoot(path=write(tmp_path / "api", BACK_END), origin="revision")
+    text = _with_problem(tmp_path, PROBLEM | {"request": REQUEST}, lambda project: api, evidence)
+    assert "What the back end recorded for it:\n- 500 in 412 ms, 40 queries --- not a file ---" in text
+    assert asked == [("web", "shop-api", REQUEST, "Error")]
+    failing = _with_problem(tmp_path, PROBLEM | {"request": REQUEST}, lambda project: api, lambda *args: 1 / 0)
+    assert "recorded for it" not in failing and "return $this->orders->all();" in failing
+    no_handler = {key: value for key, value in PROBLEM.items() if key != "handler"}      # a project the user cannot read
+    _with_problem(tmp_path, no_handler | {"request": REQUEST}, lambda project: api, evidence)
+    assert len(asked) == 1
+
+
+def test_what_the_back_end_recorded_needs_its_consent_too(monkeypatch):
+    from projects.frontend.component_context import _evidence
+    monkeypatch.setattr("infra.remote_consent.remote_source_allowed", lambda project: project != "shop-api")
+    monkeypatch.setattr("telemetry.request_evidence.request_evidence", lambda *args, **kwargs: {"back_ends": [{"issues": [{"type": "E", "same_error": False, "count": 1, "last_seen": "now", "message": "m"}]}]})
+    assert _evidence("web", "shop-api", REQUEST, "") == [] and len(_evidence("web", "open-api", REQUEST, "")) == 1
 
 
 def test_the_back_end_source_needs_that_projects_own_consent(tmp_path, monkeypatch):

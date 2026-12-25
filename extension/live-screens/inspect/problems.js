@@ -143,16 +143,25 @@
     return item.kind === 'error' && item.before === true && item.alone === true && item.path === path && !othersFailed && sinceLoad >= Math.max(4000, (item.after || 0) + 3000);
   }
 
+  /** A failed request as the UI map names it, with when it was sent, to find what the back end did; null when that is not certain. */
+  function requestOf(problem) {
+    const { call, at, ms, status, kind } = problem || {};
+    if (kind !== 'request' || !call?.sure || !/^[A-Z]{2,10}$/.test(call.method || '')) return null;
+    const whole = (value) => Math.max(0, Math.round(Number(value) || 0));
+    return { method: call.method, url: text(call.url, 1000), status: whole(status), at: whole(at), ms: whole(ms) };
+  }
+
   /** What Developer Assistant is told: nothing the panel does not show. */
   function wire(problem) {
     if (!problem || typeof problem !== 'object') return null;
     return { kind: problem.kind === 'error' ? 'error' : 'request', title: cleanText(problem.title, 800),
+      ...(requestOf(problem) ? { request: requestOf(problem) } : {}),
       ...(problem.place?.file ? { place: { file: text(problem.place.file, 400), fn: text(problem.place.fn, 200) } } : {}),
       ...(problem.server?.exception ? { server: { exception: text(problem.server.exception, 300), message: cleanText(problem.server.message), file: text(problem.server.file, 400), line: Number(problem.server.line) || null } } : {}),
       ...(Array.isArray(problem.handlers) && problem.handlers.length === 1 && problem.handlers[0].file ? { handler: { project: text(problem.handlers[0].back_end, 128), handler: text(problem.handlers[0].handler, 300), file: text(problem.handlers[0].file, 400), line: Number(problem.handlers[0].line) || null } } : {}) };
   }
 
-  const api = { cleanText, cleanUrl, callsOf, placeOf, describe, requestKey, markOf, sameProblem, worked, isGone, wire };
+  const api = { cleanText, cleanUrl, callsOf, placeOf, describe, requestKey, markOf, sameProblem, worked, isGone, requestOf, wire };
   if (typeof module !== 'undefined' && module.exports) { module.exports = api; root.IndexrMatch = root.IndexrMatch || require('./match.js'); }
   else root.IndexrProblems = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

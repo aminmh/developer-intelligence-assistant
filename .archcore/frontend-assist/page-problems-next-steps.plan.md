@@ -17,44 +17,44 @@ Shorten the way from "something is wrong on this page" to a fix that is known to
 
 ## Design
 
-[assumption] The user has not confirmed the order or the limits below.
+The user confirmed the order and the rule change on 2026-12-23. [assumption] The limits below are not confirmed.
 
 1. **Back-end evidence comes first.** Its data exists: on 2026-12-23 the first project that uses the inspector had 835 imported Sentry issues, linked to handlers, and runtime telemetry. It adds no new collection and no new privacy rule.
 2. **The contract check comes second, and only if the contract is good enough.** That project's contract source is marked `missing`, so its version is older than the code. A check against an outdated contract reports the wrong side. T5 measures this before anything is built.
-3. **Agent runs come last.** They need a change of a standing rule and a pairing between the extension and the helper. The hand-off through MCP already covers the need; its cost is one switch to the terminal.
+3. **Agent runs come last.** They needed a change of a standing rule (T9, accepted) and need a pairing between the extension and the helper. The hand-off through MCP already covers the need; its cost is one switch to the terminal.
 4. Each phase ends with a week of real use. The next one starts only if its stop rule does not hold.
 
 ## Tasks
 
 ### Phase 1: Back-end evidence
 
-1. [ ] T1 Find the stored request of a page problem, by trace ID or by time
+1. [x] T1 Find the stored request of a page problem, by route, status and time
 
-   - files: api/Python-Service/app/telemetry/request_evidence.py (new), @api/Python-Service/app/telemetry/runtime.py
+   - files: @api/Python-Service/app/telemetry/request_evidence.py, @api/Python-Service/app/projects/frontend/handlers.py
    - covers: evidence clauses 1-4, failure 3
    - done when: tests with stored rows give one request, several candidates, and nothing for another status or route
-   - proof: —
+   - proof: `python -m pytest tests/test_request_evidence.py`, 2026-12-23; there is no trace ID to match by, see clause 4
 
-2. [ ] T2 Add the Sentry issues of the handler, the same error first
+2. [x] T2 Add the Sentry issues of the handler, the same error first
 
    - files: api/Python-Service/app/telemetry/request_evidence.py, @api/Python-Service/app/telemetry/sentry/store.py
    - covers: evidence clauses 8-10, failures 1-2
    - done when: a test finds an issue by its handler and one by a frame, and puts the reported exception first
-   - proof: —
+   - proof: `python -m pytest tests/test_request_evidence.py -k "issues or source"`, 2026-12-23
 
-3. [ ] T3 Serve it to IDE tokens, without back ends the caller cannot read
+3. [x] T3 Serve it to IDE tokens, without back ends the caller cannot read
 
    - files: @api/Python-Service/app/routers/frontend.py, @web/src/server/ideRoutes.ts
    - covers: evidence clauses 11-12
    - done when: a route test gives `hidden: 1` and no name for a back end the user cannot read
-   - proof: —
+   - proof: `npm test` in web, `what the back end did names only back ends the user can read`, 2026-12-23
 
-4. [ ] T4 Show it in the panel and give it to the agent
+4. [x] T4 Show it in the panel and give it to the agent
 
    - files: @extension/live-screens/inspect/panel.js, @ide/mcp/dia_mcp.py
    - covers: evidence clauses 5-7, 13
    - done when: a browser run shows the queries of a request that failed on purpose, and `get_selected_component` returns them
-   - proof: —
+   - proof: Chromium run with late-stored requests, and `ide/mcp/test_dia_mcp.py`, 2026-12-23; not yet used on a real project
 
 **Stop rule:** in ten real failed requests, fewer than five get a request or an issue. Then improve the matching before Phase 2.
 
@@ -92,12 +92,12 @@ Shorten the way from "something is wrong on this page" to a fix that is known to
 
 ### Phase 3: Agent runs
 
-9. [ ] T9 Decide on the rule that DIA never edits project code, as an ADR
+9. [x] T9 Decide on the rule that DIA never edits project code, as an ADR
 
    - files: .archcore/frontend-assist/ (new ADR), @.archcore/regression/agent-change-verification.spec.md
    - covers: the precondition of the agent-run spec
    - done when: the user accepts or rejects the ADR; a rejection ends this phase
-   - proof: —
+   - proof: @.archcore/frontend-assist/helper-runs-the-developers-agent-after-desktop-approval.adr.md, accepted 2026-12-23
 
 10. [ ] T10 Pair the extension with the helper
 

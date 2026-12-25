@@ -78,6 +78,16 @@ def test_laravel_methods_are_found_in_the_class_its_traits_and_its_parents(tmp_p
     assert found["GET /"] == ("closure", "routes/web.php", 2)
 
 
+def test_a_handler_has_the_names_telemetry_can_know_it_by(tmp_path):
+    routes = handled_routes(write(tmp_path, LARAVEL | CONTROLLERS))["routes"]
+    symbols = {f"{item['method']} {item['path']}": item["symbols"] for item in routes}
+    assert symbols["GET /api/v1/orders"] == ["App\\Http\\Controllers\\OrderController::index"]
+    assert symbols["GET /api/v1/orders/{order}"] == ["App\\Http\\Controllers\\OrderController::show", "App\\Http\\Controllers\\BaseController::show"]
+    assert symbols["GET /"] == []
+    assert "symbols" not in match_handlers("GET", "/api/v1/orders", routes)[0]        # kept out of the long list the page reads
+    assert match_handlers("GET", "/api/v1/orders", routes, with_symbols=True)[0]["symbols"] == symbols["GET /api/v1/orders"]
+
+
 def test_files_are_relative_to_the_revision_when_the_back_end_is_in_a_folder(tmp_path):
     write(tmp_path / "api", LARAVEL | CONTROLLERS)
     [index] = [item for item in handled_routes(tmp_path)["routes"] if item["handler"] == "OrderController@index"]

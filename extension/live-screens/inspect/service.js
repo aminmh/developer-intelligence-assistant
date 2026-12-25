@@ -112,6 +112,14 @@
     return root.IndexrMatch.handlers(loaded.map, id, await answerOf(loaded));
   }
 
+  /** What the back end did for a failed request. Asked for when the developer wants to see it, and never kept here. */
+  async function evidenceOf({ project, current }, problem) {
+    const request = root.IndexrProblems.requestOf(problem);
+    if (!request) throw new Error('This request is not certain in the UI map, so it cannot be looked up in the back end.');
+    const answer = await read(current, `${encodeURIComponent(project)}/request-evidence?${new URLSearchParams({ ...request, exception: String(problem.server?.exception || '').slice(0, 300) })}`);
+    return { evidence: { back_ends: Array.isArray(answer?.back_ends) ? answer.back_ends.slice(0, 5) : [], hidden: Number(answer?.hidden) || 0 } };
+  }
+
   /** tab -> what the panel shows, while it should come back after a reload. In session storage, one change after another. */
   let keeping = Promise.resolve();
   function keep(tabId, change) {
@@ -233,6 +241,7 @@
     if (message.type === 'inspect:handlers') return handlersOf(loaded, message.id);
     if (message.type === 'inspect:problem') return { problem: root.IndexrProblems.describe(map, message.report, origin) };
     if (message.type === 'inspect:worked') return { key: root.IndexrProblems.requestKey(map, message.report || {}, origin) };
+    if (message.type === 'inspect:evidence') return evidenceOf(loaded, message.problem);
     if (message.type === 'inspect:behind') return { found: root.IndexrMatch.behind(await answerOf(loaded), String(message.method || ''), String(message.url || '')) };
     return { project_id: project, revision: String(map.revision?.commit_sha || map.revision_id || '').replace(/^rev_/, '').slice(0, 8), components: map.components.length,
       apps: (map.apps || []).map((app) => ({ root: app.root, framework: app.meta_framework || app.framework, name: app.name, workspace: app.workspace })),

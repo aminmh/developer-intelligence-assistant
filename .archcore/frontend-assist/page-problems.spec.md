@@ -16,7 +16,7 @@ Not covered: bugs without an error or a failed request, and recording while the 
 ## Surface
 
 - Page script @extension/live-screens/inspect/watch.js; matching and cleaning @extension/live-screens/inspect/problems.js; script positions @extension/live-screens/inspect/bundle.js; panel @extension/live-screens/inspect/panel.js.
-- `problem` in `PUT .../selection` (inside `request`) and in `POST .../ask`: `kind`, `title`, `place`, `server`, `handler`.
+- `problem` in `PUT .../selection` (inside `request`) and in `POST .../ask`: `kind`, `title`, `request`, `place`, `server`, `handler`. What the back end did for `request`: @.archcore/frontend-assist/back-end-evidence-for-page-problems.spec.md.
 
 ## Normative Behavior
 

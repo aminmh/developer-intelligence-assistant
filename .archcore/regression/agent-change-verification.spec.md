@@ -55,7 +55,7 @@ Not covered: module and boundary findings (@.archcore/regression/dependency-and-
 
 - The verdict never comes from a model judgment alone: model and Sentry findings stay `advisory`, as in the release gate.
 - `incomplete` and `not_run` are never a pass.
-- DIA never builds, runs or edits project code.
+- DIA's services never build, run or edit project code. The developer's own agent, started by the local helper, may (@.archcore/frontend-assist/helper-runs-the-developers-agent-after-desktop-approval.adr.md); its change is verified like any other.
 - MCP responses carry ids and summaries; full rows come from the paged rows route (@.archcore/regression/regression-report-triage.spec.md).
 
 ## Failure Behavior
