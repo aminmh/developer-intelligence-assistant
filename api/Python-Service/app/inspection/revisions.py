@@ -84,6 +84,14 @@ class Revision:
     def revision_id(self) -> str:
         return self.snapshot["revision_id"]
 
+    def source_files(self) -> set[str]:
+        """Every file path in the source archive; without the archive, the files that have definitions."""
+        try:
+            with zipfile.ZipFile(BytesIO(self.archive_loader())) as bundle:
+                return {info.filename for info in bundle.infolist() if not info.is_dir()}
+        except Exception:  # noqa: BLE001 — a diff can still be matched without the archive
+            return {definition["file"] for definition in self.definitions.values()}
+
 
 def load_revision(project_id: str, revision_id: str, registry=None) -> Revision:
     from telemetry.snapshot import runtime_reference, source_reference
@@ -138,8 +146,30 @@ def symbol_hashes(archive: bytes, definitions: dict[str, dict], symbol_ids: list
     return result
 
 
-def changed_symbols(diff: str, definitions: dict[str, dict]) -> tuple[list[dict[str, Any]], list[str]]:
-    """Map unified-diff hunks (old side) to the symbols whose line ranges they touch."""
+def _diff_folder(diff_paths: set[str], files: set[str]) -> str:
+    """The archive folders above the paths a diff uses: ``"demo/"`` when ``app/X.php`` is stored as ``demo/app/X.php``.
+
+    A Git archive holds the repository in one folder, an upload may hold it in up to two or in none. The layout
+    under which most of the diff's files exist wins; on a tie, the project below the most folders.
+    """
+    from agent_tools.source import _IGNORED_TOP_LEVEL
+
+    rows = [parts for parts in (path.split("/") for path in files) if parts[0] not in _IGNORED_TOP_LEVEL]
+    folders = [""]
+    for depth in (1, 2):
+        shared = {"/".join(parts[:depth]) for parts in rows}
+        if len(shared) != 1 or any(len(parts) <= depth for parts in rows):
+            break
+        folders.append(shared.pop() + "/")
+    return max(folders, key=lambda folder: (sum(folder + path in files for path in diff_paths), len(folder)))
+
+
+def changed_symbols(diff: str, definitions: dict[str, dict],
+                    files: set[str] | None = None) -> tuple[list[dict[str, Any]], list[str]]:
+    """Map unified-diff hunks (old side) to the symbols whose line ranges they touch.
+
+    ``files`` are the revision's archive paths (``Revision.source_files``), which place the diff's paths.
+    """
     hunks: list[dict[str, Any]] = []
     path = None
     for line in diff.splitlines():
@@ -158,18 +188,20 @@ def changed_symbols(diff: str, definitions: dict[str, dict]) -> tuple[list[dict[
     by_file: dict[str, list[dict]] = {}
     for definition in definitions.values():
         by_file.setdefault(definition["file"], []).append(definition)
+    folder = _diff_folder({hunk["file"] for hunk in hunks}, set(by_file) if files is None else files)
     touched: list[str] = []
     for hunk in hunks:
         hunk["text"] = "\n".join(hunk["text"])[:4000]
         hunk["symbol_ids"] = []
-        candidates = [item for item in by_file.get(hunk["file"], [])
+        candidates = [item for item in by_file.get(folder + hunk["file"], [])
                       if item["line"] <= hunk["end"] and max(item["line"], item["end_line"]) >= hunk["start"]]
-        # Prefer the innermost definitions (methods over their class).
+        # Prefer the innermost definitions (methods over their class). Equal ranges are one place under several
+        # names, such as a TypeScript function's SCIP and parser symbols, so all of them count.
         candidates.sort(key=lambda item: max(item["line"], item["end_line"]) - item["line"])
-        innermost = [item for item in candidates
-                     if not any(other is not item and other["line"] >= item["line"]
-                                and max(other["line"], other["end_line"]) <= max(item["line"], item["end_line"])
-                                for other in candidates)]
+        spans = [(item["line"], max(item["line"], item["end_line"])) for item in candidates]
+        innermost = [item for item, (start, end) in zip(candidates, spans)
+                     if not any((first, last) != (start, end) and first >= start and last <= end
+                                for first, last in spans)]
         for item in innermost:
             hunk["symbol_ids"].append(item["symbol_id"])
             if item["symbol_id"] not in touched:

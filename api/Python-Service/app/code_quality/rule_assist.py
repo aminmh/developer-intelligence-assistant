@@ -92,7 +92,8 @@ def _graph_impact(revision: Revision, diff: str) -> dict[str, Any] | None:
     project_id = revision.snapshot["project_id"]
     ref = RevisionRef(project_id, revision.revision_id,
                       impact_service._collection(project_id, revision.snapshot), ready=True)
-    report = analyze_diff(impact_service._graph_query(), ref, diff, revision.definitions, depth=INDIRECT_DEPTH)
+    report = analyze_diff(impact_service._graph_query(), ref, diff, revision.definitions,
+                          files=revision.source_files(), depth=INDIRECT_DEPTH)
     return None if report.get("coverage") == "unavailable" else report
 
 
@@ -114,7 +115,7 @@ def check_impact(project_id: str, revision: Revision, diff: str, *, index: RuleI
     if len(diff.encode("utf-8")) > MAX_DIFF_BYTES:
         raise RuleAssistError("The diff is larger than 200 KB. Check a smaller change.")
     index = index or RuleIndex()
-    hunks, touched = changed_symbols(diff, revision.definitions)
+    hunks, touched = changed_symbols(diff, revision.definitions, revision.source_files())
     if not hunks:
         raise RuleAssistError("No diff hunks were found. Paste a unified diff and retry.")
     impact_error = None

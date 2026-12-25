@@ -311,6 +311,55 @@ def test_diff_maps_to_changed_symbols():
     assert report["unresolved"] == [{"input": "app/Notes.md:1-1", "reason": "no_symbol"}]
 
 
+def _changed(path, definitions, files, start=3):
+    from inspection.revisions import changed_symbols
+
+    diff = f"--- a/{path}\n+++ b/{path}\n@@ -{start},1 +{start},1 @@\n-old\n+new\n"
+    hunks, touched = changed_symbols(diff, definitions, files)
+    assert hunks[0]["file"] == path                       # reported as the diff names it
+    return touched
+
+
+@pytest.mark.parametrize("folder", ["demo", "web"])      # "web" is also a common source folder's name
+def test_diff_paths_match_below_the_folder_a_git_archive_adds(folder):
+    find = _sym("App\\Repo::find", "s-find", f"{folder}/app/Repo.php", 3, 5)
+    files = {f"{folder}/composer.json", f"{folder}/app/Repo.php"}
+    assert _changed("app/Repo.php", _definitions([find]), files) == ["s-find"]
+    assert _changed(f"{folder}/app/Repo.php", _definitions([find]), files) == ["s-find"]    # as stored
+
+
+def test_diff_paths_match_an_archive_without_a_top_folder():
+    find = _sym("App\\Repo::find", "s-find", "app/Repo.php", 3, 5)
+    assert _changed("app/Repo.php", _definitions([find]), {"composer.json", "app/Repo.php"}) == ["s-find"]
+
+
+def test_diff_paths_match_below_two_added_folders():
+    find = _sym("App\\Repo::find", "s-find", "export/demo/app/Repo.php", 3, 5)
+    files = {"export/demo/composer.json", "export/demo/app/Repo.php"}
+    assert _changed("app/Repo.php", _definitions([find]), files) == ["s-find"]
+
+
+def test_diff_path_never_matches_a_file_of_another_folder():
+    package = _sym("demo.helper", "s-package", "demo/demo/run.py", 3, 5)
+    root = _sym("run.main", "s-root", "demo/run.py", 3, 5)
+    files = {"demo/run.py", "demo/setup.py", "demo/demo/run.py", "demo/demo/__init__.py"}
+    definitions = _definitions([package, root])
+    assert _changed("run.py", definitions, files) == ["s-root"]
+    assert _changed("demo/run.py", definitions, files) == ["s-package"]
+    # A file without symbols stays unresolved instead of borrowing a namesake's.
+    assert _changed("demo/run.py", _definitions([root]), files) == []
+    source = _sym("App.index", "s-index", "src/index.ts", 3, 5)
+    assert _changed("index.ts", _definitions([source]), {"index.ts", "src/index.ts"}) == []
+
+
+def test_definitions_with_the_same_lines_all_match_a_diff():
+    # TypeScript functions are stored under the SCIP and the parser name, with one range.
+    scip = _sym("demo\\auth\\readStore", "s-scip", "auth.ts", 3, 5)
+    parser = _sym("js_demo_auth_a4\\readStore", "s-parser", "auth.ts", 3, 5)
+    outer = _sym("demo\\auth\\setup", "s-outer", "auth.ts", 1, 9)
+    assert _changed("auth.ts", _definitions([scip, outer, parser]), {"auth.ts"}, start=4) == ["s-scip", "s-parser"]
+
+
 def test_diff_without_hunks_errors():
     graph = FakeGraph([], [])
     with pytest.raises(ImpactError, match="unified diff"):

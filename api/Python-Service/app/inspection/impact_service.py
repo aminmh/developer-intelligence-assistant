@@ -134,7 +134,8 @@ def run_impact(project_id: str, revision_id: str | None, args: dict[str, Any]) -
             report = analyze_symbols(query, head, value, **options)
         elif kind == "diff":
             revision = _load_revision(project_id, head.revision_id)
-            report = analyze_diff(query, head, value, revision.definitions, **options)
+            report = analyze_diff(query, head, value, revision.definitions, files=revision.source_files(),
+                                  **options)
         else:
             base_row = _ready_row(registry, project_id, value)
             base = RevisionRef(project_id, base_row["revision_id"], _collection(project_id, base_row), ready=True)

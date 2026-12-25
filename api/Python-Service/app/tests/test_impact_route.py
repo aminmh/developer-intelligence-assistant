@@ -170,3 +170,16 @@ def test_service_resolves_without_static_route_support(monkeypatch):
 
     monkeypatch.setitem(sys.modules, "projects.backend_routes", None)   # import raises ImportError
     assert impact_service._static_routes("pizza", "rev_1") == []
+
+
+def test_service_matches_a_git_diff_below_the_archive_folder(deps, monkeypatch):
+    definitions = {"s-find": {"symbol_id": "s-find", "name": "App\\Repo::find", "file": "shop/app/Repo.php",
+                              "line": 10, "end_line": 12}}
+    revision = SimpleNamespace(definitions=definitions, source_files=lambda: {"shop/composer.json", "shop/app/Repo.php"})
+    monkeypatch.setattr(impact_service, "_load_revision", lambda project_id, revision_id: revision)
+    monkeypatch.setattr("inspection.queries.SymbolGraphQuery.resolve_by_symbol_ids",
+                        lambda self, collection, ids: [deps.target] if "s-find" in ids else [])
+    diff = "--- a/app/Repo.php\n+++ b/app/Repo.php\n@@ -10,1 +10,1 @@\n-old\n+new\n"
+    report = run_impact("pizza", "rev_1", {"diff": diff})
+    assert report["unresolved"] == [] and [row["fqn"] for row in report["changed"]] == ["App\\Repo::find"]
+    assert [row["fqn"] for row in report["impacted"]] == ["App\\Http\\OrderController::show"]
