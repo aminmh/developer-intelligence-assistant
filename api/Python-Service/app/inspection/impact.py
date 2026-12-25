@@ -133,10 +133,13 @@ def analyze_symbols(query: Any, revision: RevisionRef, names: list[str], *, dept
 
 
 def analyze_diff(query: Any, revision: RevisionRef, diff: str, definitions: dict[str, dict], *,
-                 depth: int | None = None, max_nodes: int | None = None,
+                 files: set[str] | None = None, depth: int | None = None, max_nodes: int | None = None,
                  static_routes: list[dict[str, Any]] | None = None, time_limit: float = TIME_LIMIT_S,
                  clock: Callable[[], float] = time.monotonic) -> dict[str, Any]:
-    """Impact of a unified diff against ``revision`` (clause 2); ``definitions`` by symbol id."""
+    """Impact of a unified diff against ``revision`` (clause 2); ``definitions`` by symbol id.
+
+    ``files`` are the revision's archive paths, see ``changed_symbols``.
+    """
     from inspection.revisions import changed_symbols
 
     _require_ready(revision)
@@ -144,7 +147,7 @@ def analyze_diff(query: Any, revision: RevisionRef, diff: str, definitions: dict
         raise ImpactError("Pass a unified diff (for example from git diff).")
     if len(diff.encode("utf-8")) > MAX_DIFF_BYTES:
         raise ImpactError("The diff is larger than 200 KB. Check a smaller change.")
-    hunks, touched = changed_symbols(diff, definitions)
+    hunks, touched = changed_symbols(diff, definitions, files)
     if not hunks:
         raise ImpactError("No diff hunks were found. Pass a unified diff (git diff output).")
     report = _empty_report(revision, _clamp(depth, DEFAULT_DEPTH, MAX_DEPTH),

@@ -281,3 +281,26 @@ def test_indirect_rule_links_default_lookup_degrades_without_a_graph(monkeypatch
     monkeypatch.setattr(impact_service, "_graph_query", lambda: Down())
     monkeypatch.setattr(impact_service, "_collection", lambda project_id, row: "sym_snapshot_x")
     assert rule_assist._graph_impact(_revision(), DIFF) is None
+
+
+def test_impact_check_matches_a_git_diff_below_the_archive_folder(index):
+    """A Git-synced archive holds ``shop/app/...`` while the pasted diff says ``app/...``."""
+    index.set_link_state(PROJECT, DOC, STORE, "confirmed", "u")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as bundle:
+        bundle.writestr("shop/app/OrderController.php", SOURCE)
+        bundle.writestr("shop/composer.json", "{}")
+    definitions = {key: {**value, "file": "shop/" + value["file"]} for key, value in DEFINITIONS.items()}
+    revision = Revision(_revision().snapshot, definitions, buffer.getvalue)
+    model = _model({"reviews": [{"doc_id": DOC, "verdict": "may_break", "reason": "r", "hunk_ids": ["h1"]}]})
+    result = check_impact(PROJECT, revision, DIFF, index=index, model_call=model, impact_lookup=lambda *_: _impact())
+    assert result["changed_symbols"] == [STORE] and result["reviews"][0]["verdict"] == "may_break"
+    assert model.calls[0]["prompt"]["source_before_change"][0]["symbol_id"] == STORE
+
+
+def test_source_files_fall_back_to_the_definitions_without_an_archive():
+    def gone():
+        raise OSError("storage down")
+
+    assert _revision().source_files() == {"app/OrderController.php", "composer.json"}
+    assert Revision(_revision().snapshot, DEFINITIONS, gone).source_files() == {"app/OrderController.php"}

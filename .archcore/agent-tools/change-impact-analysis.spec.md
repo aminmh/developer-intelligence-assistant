@@ -30,6 +30,8 @@ Not covered: building the graph (@.archcore/agent-tools/language-servers-feed-th
 
 1. WHEN an impact request arrives, the impact service MUST resolve one authorized project and one ready revision before reading the graph.
 2. WHEN the input is a unified diff, the impact service MUST map hunks to changed symbols with `changed_symbols`.
+2a. WHEN the revision's archive holds the project below one or two folders, the impact service MUST also match diff paths given from the repository root, and report them as the diff names them.
+2b. WHEN several innermost definitions cover a hunk with the same line range, the impact service MUST treat each of them as changed.
 3. WHEN the input is symbol names, the impact service MUST resolve each name by FQN, then by name, on the selected revision.
 4. WHEN a symbol name matches more than one definition, the impact service MUST treat every match as changed and report the ambiguity.
 5. WHEN the input is a base revision, the impact service MUST mark symbols added, removed, or with a different body hash as changed.
@@ -79,6 +81,8 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 
 - 1: test_change_impact.py::test_rejects_unready_revision
 - 2: test_change_impact.py::test_diff_maps_to_changed_symbols
+- 2a: test_change_impact.py::test_diff_paths_match_below_the_folder_a_git_archive_adds, test_impact_route.py::test_service_matches_a_git_diff_below_the_archive_folder
+- 2b: test_change_impact.py::test_definitions_with_the_same_lines_all_match_a_diff
 - 3: test_change_impact.py::test_symbol_names_resolve_by_fqn_then_name
 - 4: test_change_impact.py::test_ambiguous_name_marks_all_matches
 - 5: test_change_impact.py::test_revision_pair_detects_added_removed_changed
@@ -105,6 +109,7 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 
 ## Clarifications
 
+- 2026-12-25: clauses 2a and 2b were added. A Git-synced archive holds the repository in a folder named after it, so no diff matched a stored path; and a TypeScript function stored under its SCIP and parser names removed itself from the match. The folder is read from the archive's file list, not from the wrapper rule in @api/Python-Service/app/agent_tools/source.py, which keeps folders with common names such as `web` or `backend`.
 - 2026-11-29: clause 5a was added. Definitions cover functions and methods only, so an edit to a property's attribute (for example a serialization group on skiplanner-api's `Admin` entity) marked nothing as changed. Contract change alerts (@api/Python-Service/app/api_contracts/ai_drift.py) use the base-revision input.
 - 2026-11-22 (review): Surface brought up to the implemented report, the shared service, the web proxy and producer coverage; the commit-sha constraint added after the live pizza-builder run found that uploads without a commit cannot use diff or revision-pair input.
 - 2026-11-22: the user chose an agent tool plus one HTTP route; no UI in this scope.
