@@ -37,18 +37,31 @@ project's SonarQube URL as `http://sonarqube:9000`, set its project key, separat
 source upload, and save the token in the application host OS credential store. The worker sends only the
 selected revision to SonarQube during that opted-in scan.
 
-The worker holds project source, so its networks give it no way out: it reaches only SonarQube and the
-`analyzer-relay` container, not the internet, public DNS, or the remote host. The relay publishes the worker port and
-passes the encrypted connection through; it has no certificate and cannot read the traffic. This needs Docker
-Engine 28.0 or newer on the remote host, which added isolated networks. SonarQube itself is not cut off
-from the internet by these files.
+The worker and SonarQube hold project source, so their networks give them no way out: not to the internet,
+public DNS, or the remote host. The worker reaches only SonarQube. Two small containers, `analyzer-relay` and
+`sonarqube-relay`, publish the worker port and the SonarQube page and pass connections through. The worker
+relay has no certificate and cannot read the traffic. This needs Docker Engine 28.0 or newer on the remote
+host, which added isolated networks.
 
-To update an earlier installation, build and load the new worker image first (the relay runs from it), copy
-both Compose files again, and run the same `up -d` command. Certificates, `.env`, and the worker address stay
-the same. Check that the worker has no way out; this must print `blocked`:
+Without internet access, SonarQube cannot install plugins from its marketplace, check for updates, or reach
+GitHub, GitLab, or an outside sign-in service. Scans do not need any of these. To add a plugin, copy its file into the
+`sonarqube-extensions` volume under `plugins/` and restart SonarQube.
+
+SonarQube counts as healthy only when it is fully up, and the worker waits for that. After a SonarQube
+upgrade that needs a database migration, open `/setup` on the SonarQube page and finish the migration; until
+then `up -d` reports SonarQube as unhealthy.
+
+To update an earlier installation, build and load the new worker image first (the relays run from it), copy
+both Compose files again, and run the same command with `down`, then with `up -d`. Do not add `-v` to `down`: it
+would delete the SonarQube data. Certificates, `.env`, and both addresses stay the same. Check that neither
+service has a way out; both commands must print `blocked`:
 
 ```sh
 docker compose -f sonarqube-only.compose.yaml -f remote-worker.compose.yaml exec analyzer-worker python -c "import socket; s = socket.socket(); s.settimeout(5); print('blocked' if s.connect_ex(('1.1.1.1', 443)) else 'open')"
+```
+
+```sh
+docker compose -f sonarqube-only.compose.yaml -f remote-worker.compose.yaml exec sonarqube bash -c 'timeout 5 bash -c "</dev/tcp/1.1.1.1/443" 2>/dev/null && echo open || echo blocked'
 ```
 
 Keep the remote SonarQube database and volumes in the environment's backup, retention, upgrade, and rollback

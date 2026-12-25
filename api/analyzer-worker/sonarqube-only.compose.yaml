@@ -17,6 +17,9 @@ services:
     networks:
       analyzer_private:
         ipv4_address: 172.21.0.2
+        # Compose reattaches an unchanged container without its name when it rebuilds a network. This entry changes the
+        # service, so an update from an older file recreates it instead.
+        aliases: [sonarqube-db]
 
   sonarqube:
     image: sonarqube:26.9.0.129388-community
@@ -25,6 +28,9 @@ services:
       SONAR_JDBC_USERNAME: sonar
       SONAR_JDBC_PASSWORD: ${SONAR_DB_PASSWORD:?Set SONAR_DB_PASSWORD in the host .env file}
       SONAR_WEB_HOST: 0.0.0.0
+      # Both call the internet, which this service cannot reach.
+      SONAR_TELEMETRY_ENABLE: "false"
+      SONAR_UPDATECENTER_ACTIVATE: "false"
     volumes:
       - sonarqube-data:/opt/sonarqube/data
       - sonarqube-extensions:/opt/sonarqube/extensions
@@ -32,10 +38,9 @@ services:
     depends_on:
       sonarqube-db:
         condition: service_healthy
-    ports:
-      - "127.0.0.1:${SONARQUBE_HOST_PORT:-9000}:9000"
+    # The status page answers while SonarQube is still starting, so wait for the status UP.
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/api/system/status >/dev/null"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/api/system/status | grep -q '\"status\":\"UP\"'"]
       interval: 15s
       timeout: 5s
       retries: 30
@@ -43,16 +48,45 @@ services:
     mem_limit: 4g
     cpus: 2.0
     restart: unless-stopped
+    # All three networks are isolated: SonarQube stores project source and reaches only its database, the worker's
+    # network and its relay.
     networks:
       analyzer_private:
         ipv4_address: 172.21.0.3
       analyzer_worker_sonar:
         ipv4_address: 172.24.0.2
+      sonarqube_relay: {}
+
+  # Publishes the management page on the host's loopback address and passes it through to SonarQube.
+  sonarqube-relay:
+    image: devassistant/analyzer-worker:scanner-8.1.0.6389
+    command: ["python", "/opt/analyzer-worker/relay.py", "9000", "sonarqube:9000"]
+    ports:
+      - "127.0.0.1:${SONARQUBE_HOST_PORT:-9000}:9000"
+    depends_on:
+      sonarqube:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "from pathlib import Path; raise SystemExit(0 if b'/opt/analyzer-worker/relay.py' in Path('/proc/1/cmdline').read_bytes() else 1)"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 128m
+    restart: unless-stopped
+    networks:
+      sonarqube_relay: {}
       sonarqube_management: {}
 
 networks:
+  # `isolated` also takes the Docker host's own address off a network; `internal` alone leaves it reachable.
   analyzer_private:
     internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
     ipam:
       config:
         - subnet: 172.21.0.0/16
@@ -60,7 +94,6 @@ networks:
     ipam:
       config:
         - subnet: 172.23.0.0/16
-  # `isolated` also takes the Docker host's own address off the network; `internal` alone leaves it reachable.
   analyzer_relay:
     internal: true
     driver_opts:
@@ -72,6 +105,10 @@ networks:
     ipam:
       config:
         - subnet: 172.24.0.0/24
+  sonarqube_relay:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
   sonarqube_management: {}
 
 volumes:

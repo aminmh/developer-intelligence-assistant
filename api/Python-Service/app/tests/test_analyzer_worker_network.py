@@ -1,12 +1,14 @@
-"""The analyzer worker holds project source, so its Compose networks give it no way out.
+"""The analyzer worker and SonarQube hold project source, so their Compose networks give them no way out.
 
-Only the relay publishes a port and joins a network with an exit; it passes encrypted bytes and has no certificate.
+Only the relays publish ports and join a network with an exit; each passes bytes to one service and has no secrets.
 """
 from __future__ import annotations
 
 import asyncio
 import importlib.util
+import subprocess
 
+import pytest
 import yaml
 
 from tests.test_worker_image_files import WORKER
@@ -28,29 +30,62 @@ def _relay():
     return module
 
 
-def test_worker_joins_only_isolated_networks():
+@pytest.mark.parametrize("name, joined", [
+    ("analyzer-worker", {"analyzer_worker_sonar", "analyzer_relay"}),
+    ("sonarqube", {"analyzer_private", "analyzer_worker_sonar", "sonarqube_relay"}),
+    ("sonarqube-db", {"analyzer_private"}),
+])
+def test_services_with_project_source_join_only_isolated_networks(name, joined):
     services, networks = _compose()
-    worker = services["analyzer-worker"]
 
-    assert set(worker["networks"]) == {"analyzer_worker_sonar", "analyzer_relay"}
-    for name in worker["networks"]:
-        assert networks[name]["internal"] is True, name
-        assert networks[name]["driver_opts"] == ISOLATED, name
-    assert not {"ports", "network_mode", "extra_hosts", "dns"} & set(worker)
+    assert set(services[name]["networks"]) == joined
+    for network in joined:
+        assert networks[network]["internal"] is True, network
+        assert networks[network]["driver_opts"] == ISOLATED, network
+    assert not {"ports", "network_mode", "extra_hosts", "dns"} & set(services[name])
 
 
-def test_only_the_relay_publishes_the_worker_port_and_it_has_no_secrets():
-    services, networks = _compose()
-    relay = services["analyzer-relay"]
+@pytest.mark.parametrize("name, networks_joined, port, passes_to", [
+    ("analyzer-relay", {"analyzer_relay", "analyzer_ingress"}, "9443", "analyzer-worker"),
+    ("sonarqube-relay", {"sonarqube_relay", "sonarqube_management"}, "9000", "sonarqube"),
+])
+def test_relays_publish_one_port_for_one_service_and_hold_no_secrets(name, networks_joined, port, passes_to):
+    services, _ = _compose()
+    relay = services[name]
 
-    assert [name for name, service in services.items() if any("9443" in port for port in service.get("ports", []))] == ["analyzer-relay"]
-    assert set(relay["networks"]) == {"analyzer_relay", "analyzer_ingress"}
-    assert not networks["analyzer_ingress"].get("internal")
+    assert set(relay["networks"]) == networks_joined
+    assert [published.rsplit(":", 1)[-1] for published in relay["ports"]] == [port]
+    assert relay["command"] == ["python", "/opt/analyzer-worker/relay.py", port, f"{passes_to}:{port}"]
     assert not {"volumes", "environment", "env_file", "secrets"} & set(relay)
     assert relay["image"] == services["analyzer-worker"]["image"]
-    assert relay["command"] == ["python", "/opt/analyzer-worker/relay.py"]
     assert "COPY analyzer-worker/relay.py /opt/analyzer-worker/relay.py" in (WORKER / "Dockerfile").read_text(encoding="utf-8")
-    assert _relay().WORKER == ("analyzer-worker", 9443)
+
+
+def test_an_update_recreates_the_database_container_with_its_name():
+    services, _ = _compose()
+
+    # Without this entry the service equals the older file's, and Compose reattaches the old container without its name.
+    assert services["sonarqube-db"]["networks"]["analyzer_private"]["aliases"] == ["sonarqube-db"]
+
+
+def test_only_relays_publish_ports_and_sonarqube_stays_on_loopback():
+    services, _ = _compose()
+
+    assert {name for name, service in services.items() if service.get("ports")} == {"analyzer-relay", "sonarqube-relay"}
+    assert all(port.startswith("127.0.0.1:") for port in services["sonarqube-relay"]["ports"])
+
+
+@pytest.mark.parametrize("status, healthy", [("UP", True), ("STARTING", False), ("DB_MIGRATION_NEEDED", False), ("DOWN", False)])
+def test_sonarqube_is_healthy_only_when_it_is_up(tmp_path, status, healthy):
+    services, _ = _compose()
+    kind, command = services["sonarqube"]["healthcheck"]["test"]
+    curl = tmp_path / "curl"
+    curl.write_text(f"#!/bin/sh\necho '{{\"id\":\"1\",\"version\":\"26.9\",\"status\":\"{status}\"}}'\n", encoding="utf-8")
+    curl.chmod(0o755)
+
+    result = subprocess.run(["sh", "-c", command], env={"PATH": f"{tmp_path}:/usr/bin:/bin"}, check=False)
+
+    assert kind == "CMD-SHELL" and (result.returncode == 0) is healthy
 
 
 async def _exchange(answer, request: bytes, *, worker_up: bool = True) -> bytes:
