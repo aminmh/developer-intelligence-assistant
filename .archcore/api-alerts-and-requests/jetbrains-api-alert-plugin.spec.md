@@ -123,5 +123,5 @@ Check map (`./gradlew` in @ide/jetbrains/, `npm test` in @ide/vscode/):
 ## Clarifications
 
 - 2026-12-25: the IDE shows inspection results for open files. VS Code marks every file at once. "Inspect Code" can cover the whole project, but the tool window is the complete list.
-- 2026-12-25: clause 2 is stricter than VS Code today, where a workspace setting can change `developerAssistant.serverUrl` and so the address that gets the token.
+- 2026-12-25: clause 2 exists because the token is sent to that address. The VS Code extension let a project's settings change it; branch `fix/vscode-server-address-scope` limits it to user settings there too.
 - Open: the minimum version 2026.2, the use in remote development, and the name on JetBrains Marketplace.
