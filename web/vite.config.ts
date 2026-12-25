@@ -6,8 +6,6 @@ import {defineConfig} from 'vite';
 export default defineConfig(() => {
   return {
     plugins: [vue(), tailwindcss()],
-    // No browser source maps: the one for @dbml/core alone needs over 4 GB of memory to write.
-    build: { sourcemap: false },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

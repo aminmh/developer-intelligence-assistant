@@ -76,13 +76,22 @@ const addRef = (refs: ErdRef[], ref: Omit<ErdRef, 'id'>) => {
   if (!refs.some((item) => item.id === id)) refs.push({ id, ...ref });
 };
 
+/** The DBML parser alone: `@dbml/core` wraps it with 20 MB of SQL parsers this app does not use. */
+async function parseDbml(input: string): Promise<any> {
+  const { Compiler, DEFAULT_ENTRY, MemoryProjectLayout } = await import('@dbml/parse');
+  const layout = new MemoryProjectLayout();
+  layout.setSource(DEFAULT_ENTRY, input);
+  const { parse } = new Compiler(layout);
+  if (parse.errors(DEFAULT_ENTRY).length) throw new Error('DBML could not be parsed.');
+  return parse.rawDb(DEFAULT_ENTRY);
+}
+
 async function fromDbml(input: string, source: ErdSourceMetadata): Promise<NormalizedSchema> {
   const warnings: ErdWarning[] = [];
   const tables: ErdTable[] = [];
   const refs: ErdRef[] = [];
   try {
-    const { Parser } = await import('@dbml/core');
-    const raw = Parser.parseDBMLToJSONv2(input) as any;
+    const raw = await parseDbml(input);
     for (const rawTable of raw.tables || []) {
       const name = identifier(rawTable.name);
       const schema = rawTable.schemaName || null;
