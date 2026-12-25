@@ -14,13 +14,13 @@ class AffectedCallInspectionTest : BasePlatformTestCase() {
     }
 
     override fun tearDown() {
-        try { project.service<AffectedLines>().show(emptyMap()) } finally { super.tearDown() }
+        try { project.service<AffectedLines>().show(emptyList()) } finally { super.tearDown() }
     }
 
     private fun mark(line: Int?, level: MarkLevel, request: String? = "GET /api/pets/\${id}", message: String = "Pets API changed") =
         Mark("web", myFixture.file.name, line, request, level, message, "ce_1", "GET /api/pets/{id}")
 
-    private fun show(vararg marks: Mark) = project.service<AffectedLines>().show(mapOf(myFixture.file.virtualFile to marks.toList()))
+    private fun show(vararg marks: Mark) = project.service<AffectedLines>().show(marks.map { AffectedLines.Placed(listOf(myFixture.file.virtualFile.parent), it) })
 
     private fun ours(): List<HighlightInfo> = myFixture.doHighlighting().filter { it.description.orEmpty().contains("Pets API") }
 
@@ -31,7 +31,7 @@ class AffectedCallInspectionTest : BasePlatformTestCase() {
         assertEquals("$name: ${info.severity}", HighlightSeverity.ERROR, info.severity)
         assertEquals(name, "/api/pets/", text.substring(info.startOffset, info.endOffset))
         assertTrue(name, info.description.endsWith("(location re-found after local edits)"))
-        project.service<AffectedLines>().show(emptyMap())
+        project.service<AffectedLines>().show(emptyList())
         assertEmpty(ours())
     }
 

@@ -329,3 +329,8 @@ export const CLIENT_MANIFEST = '.developer-assistant.json';
 export function clientIsBehind(manifest: ClientManifest | undefined, followedVersionId: string | null | undefined): boolean {
   return Boolean(manifest && followedVersionId && manifest.version_id !== followedVersionId);
 }
+
+/** A Git remote without the user name and password that some checkouts keep in it. */
+export function withoutCredentials(remote: string): string {
+  return remote.replace(/^(https?:\/\/)[^/@]*@/i, '$1');
+}

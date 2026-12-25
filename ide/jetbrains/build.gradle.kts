@@ -57,6 +57,12 @@ intellijPlatform {
     }
 }
 
+// `./gradlew runIdea` starts an IntelliJ IDEA that needs no license, with its own settings in .intellijPlatform/, not the user's.
+intellijPlatformTesting.runIde.register("runIdea") {
+    type = IntelliJPlatformType.IntellijIdea
+    version = "2026.2.7"
+}
+
 tasks.test {
     val cases = layout.projectDirectory.dir("../shared/cases")
     inputs.dir(cases).withPathSensitivity(PathSensitivity.RELATIVE)

@@ -9,7 +9,7 @@ surface: behavior
 
 ## Purpose & Scope
 
-Give developers in PhpStorm, WebStorm and IntelliJ IDEA the API change alerts that VS Code users have. Nothing described here is built yet.
+Give developers in PhpStorm, WebStorm and IntelliJ IDEA the API change alerts that VS Code users have.
 
 What counts as a change, and its severity, stays in @.archcore/frontend-assist/contract-change-notifications.spec.md (the *alerts spec*). How events are delivered stays in @.archcore/api-alerts-and-requests/api-change-alert-delivery.spec.md (the *delivery spec*). This spec says which of their client clauses hold for the plugin, and what differs in a JetBrains IDE.
 
@@ -98,7 +98,7 @@ Settings and their defaults: server address (`http://localhost:3000`), notify on
 ## Failure Behavior
 
 - F1. IF the password store keeps nothing after a restart, THEN the plugin MUST ask for the token again and give this reason.
-- F2. IF Git support is disabled or finds no remote, THEN the plugin MUST offer to enter project IDs.
+- F2. IF the project has no Git remote, THEN the plugin MUST offer to enter project IDs.
 - F3. IF the file of a call is not in the project, THEN the plugin MUST still list the call, without a mark.
 - F4. IF one event cannot be read or shown, THEN the plugin MUST log it and go on with the others.
 - F5. IF an acknowledgement fails, THEN the plugin MUST keep the event as new and say why.
@@ -124,4 +124,5 @@ Check map (`./gradlew` in @ide/jetbrains/, `npm test` in @ide/vscode/):
 
 - 2026-12-25: the IDE shows inspection results for open files. VS Code marks every file at once. "Inspect Code" can cover the whole project, but the tool window is the complete list.
 - 2026-12-25: clause 2 exists because the token is sent to that address. The VS Code extension let a project's settings change it; branch `fix/vscode-server-address-scope` limits it to user settings there too.
-- Open: the minimum version 2026.2, the use in remote development, and the name on JetBrains Marketplace.
+- 2026-12-25: the user approved 2026.2 as the oldest version. The plugin reads Git's own files, so disabled Git support changes nothing.
+- Open: the use in remote development, and the name on JetBrains Marketplace.

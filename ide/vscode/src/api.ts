@@ -1,5 +1,5 @@
 /** HTTP client for the Developer Assistant `/api/ide` routes (no editor APIs). */
-import type { ChangeEvent, ContractPatch, DraftPreview, EventDetail } from './model';
+import { withoutCredentials, type ChangeEvent, type ContractPatch, type DraftPreview, type EventDetail } from './model';
 import { SseParser } from './sse';
 
 export class ApiError extends Error {
@@ -37,7 +37,7 @@ export class DeveloperAssistantApi {
   }
 
   matchProjects(remote: string) {
-    return this.request<{ repository: string | null; projects: string[] }>(`/projects/match?remote=${encodeURIComponent(remote)}`);
+    return this.request<{ repository: string | null; projects: string[] }>(`/projects/match?remote=${encodeURIComponent(withoutCredentials(remote))}`);
   }
 
   /**

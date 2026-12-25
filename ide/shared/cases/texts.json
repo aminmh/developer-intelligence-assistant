@@ -551,6 +551,24 @@
       "made": "cv_1",
       "followed": null,
       "expect": false
+    },
+    {
+      "name": "a remote with a user name and password",
+      "call": "withoutCredentials",
+      "remote": "https://amin:s3cr3t@git.example/shop/web.git",
+      "expect": "https://git.example/shop/web.git"
+    },
+    {
+      "name": "an SSH remote stays as it is",
+      "call": "withoutCredentials",
+      "remote": "git@git.example:shop/web.git",
+      "expect": "git@git.example:shop/web.git"
+    },
+    {
+      "name": "an at sign in the path is not a user",
+      "call": "withoutCredentials",
+      "remote": "https://git.example/@shop/web.git",
+      "expect": "https://git.example/@shop/web.git"
     }
   ]
 }

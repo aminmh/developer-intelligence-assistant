@@ -56,7 +56,7 @@ class DeveloperAssistantApi(
     suspend fun me(): Me = wireJson.decodeFromJsonElement(request("/me"))
 
     suspend fun matchProjects(remote: String): List<String> =
-        wireJson.decodeFromJsonElement<Matches>(request("/projects/match?remote=${encode(remote)}")).projects
+        wireJson.decodeFromJsonElement<Matches>(request("/projects/match?remote=${encode(withoutCredentials(remote))}")).projects
 
     override suspend fun events(project: String, after: Long, waitSeconds: Int): List<ChangeEvent> {
         val wait = if (waitSeconds > 0) "&wait=$waitSeconds" else ""
@@ -72,8 +72,8 @@ class DeveloperAssistantApi(
     }
 
     override suspend fun stream(projects: List<String>, onOpen: suspend () -> Unit, onEvent: suspend (ChangeEvent) -> Unit) {
-        val response = http.sendAsync(builder("/events/stream?projects=${encode(projects.joinToString(","))}&updates=1")
-            .header("Accept", "text/event-stream").build(), HttpResponse.BodyHandlers.ofInputStream()).await()
+        val response = send(builder("/events/stream?projects=${encode(projects.joinToString(","))}&updates=1")
+            .header("Accept", "text/event-stream").build(), HttpResponse.BodyHandlers.ofInputStream())
         response.body().use { body ->
             if (response.statusCode() != 200) throw failure(response.statusCode(), runInterruptible(Dispatchers.IO) { body.readNBytes(MAX_ERROR).toString(UTF_8) })
             val parser = SseParser()
@@ -95,6 +95,17 @@ class DeveloperAssistantApi(
         }
     }
 
+    /**
+     * A client that can sign in to a proxy treats a 401 without a `WWW-Authenticate` header as a broken answer. The server
+     * sends none: it is the token that was refused.
+     */
+    private suspend fun <T> send(request: HttpRequest, handler: HttpResponse.BodyHandler<T>): HttpResponse<T> = try {
+        http.sendAsync(request, handler).await()
+    } catch (error: IOException) {
+        if (error.message.orEmpty().contains("header missing for response code 401")) throw ApiError(401, "The IDE token was refused.")
+        throw error
+    }
+
     /** One event that cannot be read does not hide the others. */
     private fun readEvent(row: JsonElement): ChangeEvent? =
         try { wireJson.decodeFromJsonElement<ChangeEvent>(row) } catch (error: IllegalArgumentException) { unreadable(error) }
@@ -112,7 +123,7 @@ class DeveloperAssistantApi(
         val request = builder(path).header("Accept", "application/json").timeout(Duration.ofSeconds(timeoutSeconds.toLong()))
         if (body != null) request.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body.toString()))
         val response = try {
-            withTimeout(timeoutSeconds.seconds) { http.sendAsync(request.build(), HttpResponse.BodyHandlers.ofString()).await() }
+            withTimeout(timeoutSeconds.seconds) { send(request.build(), HttpResponse.BodyHandlers.ofString()) }
         } catch (error: TimeoutCancellationException) { throw IOException("The server did not answer in time.", error) }
         if (response.statusCode() !in 200..299) throw failure(response.statusCode(), response.body())
         return try { wireJson.parseToJsonElement(response.body()) } catch (_: SerializationException) {

@@ -76,6 +76,7 @@ class SharedCasesTest {
                 case.text("head")))
             "staleMocks" -> staleMocks(case, file)
             "draftSummary" -> JsonPrimitive(draftSummary(wireJson.decodeFromJsonElement(case["preview"]!!), contract!!))
+            "withoutCredentials" -> JsonPrimitive(withoutCredentials(case.text("remote")!!))
             "clientIsBehind" -> JsonPrimitive(clientIsBehind(case.text("made"), case.text("followed")))
             else -> error("unknown call $call")
         }

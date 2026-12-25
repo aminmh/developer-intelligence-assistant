@@ -1,0 +1,42 @@
+# Developer Assistant for JetBrains IDEs
+
+Warns you in PhpStorm, WebStorm, IntelliJ IDEA and the other JetBrains IDEs (2026.2 or newer) when a change to a back-end API affects your code.
+
+- **Notification** with who changed what. One about a breaking change stays until you close it.
+- **Marks** on the lines that call the changed operation, also when you moved them and have not saved. Alt+Enter shows what changed or acknowledges it.
+- **API Changes** tool window: every change, what it breaks and the calls it affects. Double-click a call to open it.
+- **Status bar**: the number of new changes, and which project can't be reached.
+
+## Set up
+
+1. Build the zip with `just ide-jetbrains-build`. It is in `ide/jetbrains/build/distributions/`.
+2. In the IDE: Settings → Plugins → ⚙ → **Install Plugin from Disk…**. No restart is needed.
+3. Open **API Changes** at the bottom, press **Sign in…**, and enter the server address and an IDE token. Create the token in Developer Assistant under Settings → IDE extension.
+
+The plugin finds the project by its Git remotes. If it can't, it offers to enter the project IDs.
+
+| Setting (Settings → Tools → Developer Assistant) | Default |
+|---|---|
+| Server address | `http://localhost:3000` |
+| Notify about | Breaking and risky changes |
+| Notify about uncommitted drafts | On |
+| Notify about branches that are not merged | Off |
+
+The token is kept in the IDE's password store. It is sent only to the server address in these settings, which a project cannot change. In a project that you do not trust (safe mode), the plugin sends nothing. It uses the IDE's proxy and certificates.
+
+## Develop
+
+You need Java 25 (`JAVA_HOME`). The one inside a JetBrains IDE works, for example `/Applications/PhpStorm.app/Contents/jbr/Contents/Home`. The first build downloads PhpStorm for the tests, about 1 GB.
+
+| Command | What it does |
+|---|---|
+| `./gradlew test` | All tests, with the platform's test framework and a local server |
+| `./gradlew runIdea` | Starts IntelliJ IDEA with the plugin and its own settings. On macOS a token you enter there goes to your keychain |
+| `just ide-test` | The tests of both clients, VS Code and JetBrains |
+| `just ide-jetbrains-verify WebStorm:2026.3.2` | JetBrains' compatibility check against one IDE. Without a name: all six. Run only one at a time |
+
+- `core/` has no IDE classes. It is the same logic as in `ide/vscode/src`. The cases in `ide/shared/cases` hold both to the same behavior, so change a case first.
+- `AlertsService` is one project's connection. It publishes an `AlertsView`, and the tool window and the status bar only show that.
+- The plugin may only use what every IDE has (`com.intellij.modules.platform`), and nothing that JetBrains marks as internal.
+
+What it must do: [`jetbrains-api-alert-plugin.spec.md`](../../.archcore/api-alerts-and-requests/jetbrains-api-alert-plugin.spec.md).

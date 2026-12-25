@@ -44,7 +44,7 @@ Token rules are decided in @.archcore/frontend-assist/ide-tokens-are-personal-re
 
 **Triggers and clients**
 - Automatic triggers: `just install-index-hook` writes Git hooks (@scripts/index-hook.sh) that run @scripts/index-commit.sh. The GitLab webhook and the scheduled Git reconcile also trigger indexing.
-- Client: the VS Code extension in @ide/vscode/ (drafts in @ide/vscode/src/drafts.ts).
+- Client: the VS Code extension in @ide/vscode/ (drafts in @ide/vscode/src/drafts.ts). The JetBrains plugin in @ide/jetbrains/ is a second client. Its own spec says which of these clauses it satisfies: @.archcore/api-alerts-and-requests/jetbrains-api-alert-plugin.spec.md.
 
 **Data shapes**
 - Item fields: `severity` (`breaking`, `risky`, `safe`), `code`, `operation`, `pointer`, `message`, and `location` for usage items.

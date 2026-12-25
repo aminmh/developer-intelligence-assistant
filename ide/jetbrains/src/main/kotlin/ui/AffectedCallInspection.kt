@@ -1,12 +1,16 @@
 package io.github.aminmh.developerassistant.ui
 
+import com.intellij.codeInsight.intention.preview.IntentionPreviewInfo
 import com.intellij.codeInspection.InspectionManager
 import com.intellij.codeInspection.LocalInspectionTool
+import com.intellij.codeInspection.LocalQuickFix
 import com.intellij.codeInspection.ProblemDescriptor
 import com.intellij.codeInspection.ProblemHighlightType
 import com.intellij.openapi.components.service
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.TextRange
 import com.intellij.psi.PsiFile
+import io.github.aminmh.developerassistant.AlertsService
 import io.github.aminmh.developerassistant.core.Mark
 import io.github.aminmh.developerassistant.core.MarkLevel
 import io.github.aminmh.developerassistant.core.anchorRequest
@@ -23,7 +27,8 @@ class AffectedCallInspection : LocalInspectionTool() {
                 MarkLevel.BREAKING -> ProblemHighlightType.GENERIC_ERROR
                 MarkLevel.RISKY -> ProblemHighlightType.WARNING
                 MarkLevel.INFO -> ProblemHighlightType.WEAK_WARNING
-            }, isOnTheFly)
+            }, isOnTheFly, ChangeFix("Show what changed", mark.eventId, AlertsService::showChange),
+                ChangeFix("Acknowledge this API change", mark.eventId, AlertsService::acknowledge))
         }.toTypedArray()
     }
 
@@ -49,4 +54,13 @@ class AffectedCallInspection : LocalInspectionTool() {
 
     /** The IDE replaces `#ref` and `#loc` in a message with code; text from the server is meant as it is written. */
     private fun plain(message: String) = message.replace("#ref", "# ref").replace("#loc", "# loc")
+}
+
+/** Changes no file: it asks the project's service to do something with the change. */
+private class ChangeFix(private val text: String, private val eventId: String, private val action: AlertsService.(String) -> Unit) : LocalQuickFix {
+    override fun getFamilyName() = text
+    override fun startInWriteAction() = false
+    override fun availableInBatchMode() = false
+    override fun generatePreview(project: Project, previewDescriptor: ProblemDescriptor): IntentionPreviewInfo = IntentionPreviewInfo.EMPTY
+    override fun applyFix(project: Project, descriptor: ProblemDescriptor) = project.service<AlertsService>().action(eventId)
 }

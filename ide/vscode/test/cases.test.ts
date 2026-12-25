@@ -8,7 +8,7 @@ import { ApiError } from '../src/api';
 import { Delivery, type ProjectState } from '../src/delivery';
 import { marksOf } from '../src/marks';
 import { callSitesNote, clientIsBehind, commandsFor, describe, draftSummary, EventList, originLine, projectOf, shownSeverity, staleMockWarnings,
-  statusLines, title, type ChangeEvent } from '../src/model';
+  statusLines, title, withoutCredentials, type ChangeEvent } from '../src/model';
 import { SseParser } from '../src/sse';
 import { event as deliveredEvent, FakeApi, FAST, Recorder, until } from './fakeApi';
 
@@ -61,6 +61,7 @@ function textsCase(row: Case, file: File): void {
       event: { ...file.event!, seq: detail.seq, event_id: `ce_${detail.seq}`, kind: detail.kind, items: [] },
       contract: { source_id: 'cs_1', name: row.contract, project_id: 'api' }, entries: [], notes: [], stale_mocks: detail.mocks }))),
     draftSummary: () => draftSummary(row.preview, row.contract),
+    withoutCredentials: () => withoutCredentials(row.remote),
     clientIsBehind: () => clientIsBehind({ source_id: 'cs_1', version_id: row.made, target: 'vue', generated_at: '' }, row.followed),
   };
   assert.ok(calls[row.call], `unknown call ${row.call}`);

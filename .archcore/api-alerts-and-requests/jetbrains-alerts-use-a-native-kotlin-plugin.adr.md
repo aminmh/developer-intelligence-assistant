@@ -1,6 +1,6 @@
 ---
 title: "JetBrains IDEs Get API Change Alerts Through a Native Kotlin Plugin"
-status: draft
+status: accepted
 tags:
   - "api"
   - "frontend"
@@ -8,7 +8,7 @@ tags:
 
 ## Context
 
-API change alerts reach developers only in VS Code. Teams that work in PhpStorm, WebStorm or IntelliJ IDEA get none. On 2026-12-25 the user asked for the same extension in JetBrains products, and asked for documents before code.
+API change alerts reach developers only in VS Code. Teams that work in PhpStorm, WebStorm or IntelliJ IDEA get none. On 2026-12-25 the user asked for the same extension in JetBrains products, and asked for documents before code. The user approved this decision and the minimum version the same day.
 
 What the existing extension (@ide/vscode/, version 0.2.0) shows:
 
@@ -27,7 +27,7 @@ What the JetBrains documentation says, read on 2026-12-25:
 
 Build a native plugin in Kotlin, in @ide/jetbrains/ (new), next to the VS Code extension.
 
-- **One plugin for all products.** It depends on `com.intellij.modules.platform`. Git support is an optional dependency, so the plugin also loads when Git is disabled.
+- **One plugin for all products.** It depends on `com.intellij.modules.platform`. It reads the branch, commit and remotes from the files in `.git`, so it also works when Git support is disabled in the IDE.
 - **Versions.** 2026.2 (build 262) and newer. It is built against 2026.2, the oldest supported version.
 - **Same server.** It uses the existing `/api/ide` routes and IDE tokens. It adds no route.
 - **Two implementations, one set of test cases.** The editor-independent logic is written again in Kotlin. JSON cases in @ide/shared/cases/ (new) hold inputs and expected results, and both test suites run all of them. A behavior change starts with a case.
