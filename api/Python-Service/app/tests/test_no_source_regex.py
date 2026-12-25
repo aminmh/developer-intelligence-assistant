@@ -1,4 +1,4 @@
-"""Guard: no module under app/code_quality/ or app/agent/plugins/ reads source text with regexes.
+"""Guard: no module under app/code_quality/, app/static_rules/ or app/agent/plugins/ reads source text with regexes.
 
 Spec: @.archcore/code-quality/language-fact-producers.spec.md, rule 1 and Constraints & Invariants.
 Every module there that imports ``re`` must be listed below with its reason. ``text-evidence``
@@ -13,7 +13,7 @@ import ast
 from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1]
-ROOTS = ("code_quality", "agent/plugins")
+ROOTS = ("code_quality", "static_rules", "agent/plugins")
 STATUSES = ("text-evidence", "validation", "retiring")
 
 ALLOWED: dict[str, tuple[str, str]] = {
@@ -53,7 +53,8 @@ ALLOWED: dict[str, tuple[str, str]] = {
     "code_quality/rule_assist.py": ("validation", "model output fences"),
     "code_quality/rule_code.py": ("validation", "test file paths"),
     "code_quality/rule_index.py": ("validation", "document identifiers"),
-    "code_quality/rules.py": ("validation", "rule and project identifiers"),
+    "static_rules/engine.py": ("validation", "Semgrep output and test file names"),
+    "static_rules/rules.py": ("validation", "rule and project identifiers"),
     "code_quality/scip_index.py": ("validation", "SCIP symbol strings"),
     "code_quality/service.py": ("validation", "model output fences"),
     "code_quality/taint_analysis.py": ("validation", "taint stub file names"),

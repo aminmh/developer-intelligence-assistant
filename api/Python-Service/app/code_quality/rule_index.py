@@ -11,6 +11,8 @@ import re
 import sqlite3
 from typing import Any, Iterable
 
+from data_admin.paths import code_quality_store
+
 MAX_SYMBOL_ID_CHARS = 512
 LINK_STATES = ("suggested", "confirmed", "rejected", "manual")
 USER_LINK_STATES = ("confirmed", "rejected", "manual")
@@ -23,11 +25,6 @@ class RuleIndexError(ValueError):
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def _store_path():
-    from code_quality.service import _store_path as assessment_store_path
-    return assessment_store_path()
 
 
 def validate_doc_id(value: Any) -> str:
@@ -45,7 +42,7 @@ def validate_symbol_id(value: Any) -> str:
 
 class RuleIndex:
     def __init__(self, path=None):
-        self.path = path or _store_path()
+        self.path = path or code_quality_store()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS business_rule_documents (

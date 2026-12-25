@@ -92,7 +92,7 @@ def test_a_plan_with_no_usable_phase_is_an_error_not_an_empty_plan(monkeypatch):
 def test_the_background_run_saves_the_suggestion_and_reports_a_failure_reason(tmp_path, monkeypatch):
     runs = run_store.RunStore(tmp_path / "runs.sqlite")
     monkeypatch.setattr(run_store, "default_store", lambda: runs)
-    monkeypatch.setattr("code_quality.service._store_path", lambda: tmp_path / "q.sqlite")
+    monkeypatch.setattr("data_admin.paths.code_quality_store", lambda: tmp_path / "q.sqlite")
     monkeypatch.setattr(suggestions, "generate_plan", lambda report, marks=None: ({"summary": "ok", "phases": [], "risks": []}, "m", "remote"))
 
     runs.claim("ais_ok", "ai_suggestion", "shop", detail=f"{REPORT['report_id']}|plan|")

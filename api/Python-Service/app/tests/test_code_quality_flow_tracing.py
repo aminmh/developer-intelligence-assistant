@@ -143,7 +143,7 @@ def test_without_models_or_facts_flow_tracing_is_unavailable():
 
 def test_assessment_sends_trace_excerpts_but_persists_only_citations(monkeypatch, tmp_path):
     monkeypatch.setenv("SETTINGS_DB_PATH", str(tmp_path / "settings.db"))
-    import code_quality.rules as rules
+    import static_rules.rules as rules
     import code_quality.service as service
     import code_quality.semantic_context as semantic_context
     import code_quality.flow_tracing as flow_tracing

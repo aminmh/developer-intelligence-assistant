@@ -3,10 +3,10 @@ from types import SimpleNamespace
 
 import pytest
 
-import code_quality.analyzers as analyzers
-from code_quality.analyzers import _normalize_results
-from code_quality.rules import CustomRuleStore, validate_rule_yaml
-from code_quality.service import AssessmentError
+import static_rules.analyzers as analyzers
+from static_rules.analyzers import _normalize_results
+from static_rules.rules import CustomRuleStore, validate_rule_yaml
+from inspection.source_inventory import AssessmentError
 
 
 VALID_RULE = """rules:

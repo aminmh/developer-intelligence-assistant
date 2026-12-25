@@ -151,3 +151,11 @@ def _module_pairs(*sources: str) -> set[tuple[str, str]]:
 def test_model_replies_are_read_without_the_runtime_module():
     """Every feature that asks a model reads its reply and quotes source through the core."""
     assert [pair for pair in sorted(_pairs(crossings())) if pair[1] == "telemetry.analysis"] == []
+
+
+def test_semgrep_runs_without_the_assessment_module():
+    """The regression check and business rules scan and store rules through the core, not through Assessment."""
+    assert [pair for pair in sorted(_pairs(crossings()))
+            if pair[0] in ("regression/drafted_rules.py", "regression/static_rules_diff.py", "code_quality/business_rules.py",
+                           "code_quality/rule_index.py", "code_quality/rule_code.py")
+            and pair[1].startswith("code_quality.")] == []

@@ -11,14 +11,10 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from starlette.concurrency import run_in_threadpool
 
 from code_quality.service import (
-    AssessmentCancelled,
-    AssessmentError,
-    AssessmentModelUnavailable,
-    AssessmentReportStoreUnavailable,
-    ReportStore,
-    assess_revision,
-    model_failure_diagnostic,
+    AssessmentCancelled, AssessmentModelUnavailable, AssessmentReportStoreUnavailable, ReportStore,
+    assess_revision, model_failure_diagnostic,
 )
+from inspection.source_inventory import AssessmentError
 from code_quality.performance import (
     PerformanceBusy,
     PerformanceError,
@@ -31,8 +27,8 @@ from code_quality.performance import (
     start_run,
 )
 from uuid import UUID
-from code_quality.rules import CustomRuleStore, MAX_RULE_BYTES
-from code_quality.analyzers import validate_semgrep_yaml
+from static_rules.rules import CustomRuleStore, MAX_RULE_BYTES
+from static_rules.analyzers import validate_semgrep_yaml
 from code_quality.service import preview_custom_rule
 from code_quality.source_view import (
     SourceViewError,
@@ -703,7 +699,7 @@ async def _read_rule_payload(request: Request) -> dict:
 
 
 def _run_rule_tests(document: str, tests: dict) -> dict:
-    from code_quality.rules import validate_rule_yaml, validate_test_files
+    from static_rules.rules import validate_rule_yaml, validate_test_files
     from static_rules.engine import EngineUnavailable, RuleRejected, default_engine
 
     validate_rule_yaml(document)
@@ -761,7 +757,7 @@ async def generate_rule_draft(request: Request) -> dict:
     """Draft a rule set and tests from a plain-language request; the draft is tested, not saved."""
     _authorize(request)
     payload = await _read_rule_payload(request)
-    from code_quality.rule_generation import RuleGenerationError, generate_rule
+    from static_rules.rule_generation import RuleGenerationError, generate_rule
     from static_rules.engine import EngineUnavailable
 
     try:

@@ -14,8 +14,8 @@ import json
 import logging
 from typing import Any, Callable
 
-from code_quality.rules import CATEGORIES, SUPPORTED_SEMGREP_LANGUAGES, validate_rule_yaml, validate_test_files
-from code_quality.service import AssessmentError
+from static_rules.rules import CATEGORIES, SUPPORTED_SEMGREP_LANGUAGES, validate_rule_yaml, validate_test_files
+from inspection.source_inventory import AssessmentError
 
 logger = logging.getLogger(__name__)
 

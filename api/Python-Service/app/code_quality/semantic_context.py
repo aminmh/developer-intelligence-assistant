@@ -6,6 +6,7 @@ from pathlib import PurePosixPath
 from typing import Any
 import logging
 
+from inspection.revisions import SEARCH_FAILURE_REASONS
 from telemetry.snapshot import Snapshot, source_filter, validate_project_id, validate_revision_id
 
 RETRIEVER_VERSION = "revision-context-7"
@@ -61,19 +62,6 @@ def _unavailable(
     }
 
 
-_FAILURE_REASONS = {
-    "index_not_ready": "The selected revision does not have a ready semantic index.",
-    "index_identity_mismatch": "The semantic index identity does not match this source revision.",
-    "qdrant_unavailable": "The vector search service could not be reached.",
-    "collection_missing": "The selected revision's vector collection is missing; re-index this revision.",
-    "embedding_unavailable": "The query embedding provider could not create a search vector.",
-    "qdrant_search_failed": "The vector search request failed; check the Qdrant service and API logs.",
-    "revision_metadata_mismatch": "Search returned candidates, but none matched this revision's identity metadata.",
-    "source_inventory_mismatch": "Search returned candidates, but none matched the assessment's business-source inventory.",
-    "retrieval_internal_error": "Semantic retrieval failed unexpectedly; check the API logs for its diagnostic event.",
-}
-
-
 def _valid_location(file: Any, line: Any) -> tuple[str, int] | None:
     if not isinstance(file, str) or not file or len(file) > 300:
         return None
@@ -104,11 +92,11 @@ def retrieve_revision_context(
     archive_hash = snapshot.get("source_archive_sha256")
     if (snapshot.get("state") != "ready" or snapshot.get("project_id") != project_id
             or snapshot.get("revision_id") != revision_id or not archive_hash):
-        return _unavailable(revision_id, _FAILURE_REASONS["index_not_ready"], "index_not_ready"), []
+        return _unavailable(revision_id, SEARCH_FAILURE_REASONS["index_not_ready"], "index_not_ready"), []
 
     expected_collection = Snapshot(project_id, commit_sha, archive_hash).collection
     if snapshot.get("collection_name") != expected_collection:
-        return _unavailable(revision_id, _FAILURE_REASONS["index_identity_mismatch"], "index_identity_mismatch"), []
+        return _unavailable(revision_id, SEARCH_FAILURE_REASONS["index_identity_mismatch"], "index_identity_mismatch"), []
 
     # The semantic index can contain files outside the assessment's source
     # inventory. Keep those files out of evaluator context.
@@ -187,7 +175,7 @@ def retrieve_revision_context(
                 failure_code = failure_code or "qdrant_unavailable"
                 return _unavailable(
                     revision_id,
-                    _FAILURE_REASONS.get(failure_code, "The selected revision's semantic search service is unavailable."),
+                    SEARCH_FAILURE_REASONS.get(failure_code, "The selected revision's semantic search service is unavailable."),
                     failure_code,
                     query_count=query_count,
                     searched_collection_count=len(searched),
@@ -277,7 +265,7 @@ def retrieve_revision_context(
         if not searched or not allowed_searched:
             return _unavailable(
                 revision_id,
-                _FAILURE_REASONS["collection_missing"] if not searched else _FAILURE_REASONS["index_identity_mismatch"],
+                SEARCH_FAILURE_REASONS["collection_missing"] if not searched else SEARCH_FAILURE_REASONS["index_identity_mismatch"],
                 "collection_missing" if not searched else "index_identity_mismatch",
                 query_count=query_count,
                 searched_collection_count=len(searched),
@@ -290,7 +278,7 @@ def retrieve_revision_context(
         if not collected and rejected_revision_count:
             code = "revision_metadata_mismatch"
             return _unavailable(
-                revision_id, _FAILURE_REASONS[code], code,
+                revision_id, SEARCH_FAILURE_REASONS[code], code,
                 query_count=query_count,
                 searched_collection_count=len(searched),
                 candidate_count=candidate_count,
@@ -302,7 +290,7 @@ def retrieve_revision_context(
         if not collected and rejected_source_count:
             code = "source_inventory_mismatch"
             return _unavailable(
-                revision_id, _FAILURE_REASONS[code], code,
+                revision_id, SEARCH_FAILURE_REASONS[code], code,
                 query_count=query_count,
                 searched_collection_count=len(searched),
                 candidate_count=candidate_count,
@@ -339,7 +327,7 @@ def retrieve_revision_context(
         )
         return _unavailable(
             revision_id,
-            _FAILURE_REASONS["retrieval_internal_error"],
+            SEARCH_FAILURE_REASONS["retrieval_internal_error"],
             "retrieval_internal_error",
             query_count=locals().get("query_count", 0),
             searched_collection_count=len(locals().get("searched", set())),

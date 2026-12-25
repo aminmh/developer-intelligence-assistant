@@ -7,7 +7,7 @@ The model proposes rules; Semgrep decides what they match:
 
 1. Triage: the model reads the changed production symbols (base and candidate bodies) and names up to
    ``MAX_RISKS`` risky patterns the candidate introduces, or none.
-2. Draft: each risk goes through ``code_quality.rule_generation.generate_rule``, which validates the
+2. Draft: each risk goes through ``static_rules.rule_generation.generate_rule``, which validates the
    rule and runs ``semgrep --test`` on the model's own test cases, repairing up to three times.
 3. Diff: the rules that pass run on both revisions; only matches new in the candidate are kept,
    paired by the same fingerprints as the project's own rule diff.
@@ -66,15 +66,15 @@ def _model_call(prompt: str, **kwargs: Any) -> tuple[str, str, str]:
 
 
 def _exclusions(project_id: str) -> list[str]:
-    from code_quality.service import ReportStore
+    from infra.exclusions import saved_exclusions
 
-    return ReportStore().exclusions(project_id)
+    return saved_exclusions(project_id)
 
 
 def _scan(archive: bytes, packs: list[dict[str, Any]], exclusions: list[str]) -> dict[str, Any]:
     """Only the drafted rules, never the built-in ruleset: those already ran in the project's own diff."""
-    from code_quality.analyzers import installed_versions, run_semgrep
-    from code_quality.service import inventory_archive
+    from static_rules.analyzers import installed_versions, run_semgrep
+    from inspection.source_inventory import inventory_archive
 
     _, _, files, _, _ = inventory_archive(archive, exclusions)
     return run_semgrep(archive, files, packs, include_builtins=False, autofix=False,
@@ -121,7 +121,7 @@ def _triage(bodies: list[dict[str, Any]], model_call: Callable[..., Any]) -> tup
 
 
 def _semgrep_language(name: Any) -> list[str] | None:
-    from code_quality.rules import SUPPORTED_SEMGREP_LANGUAGES
+    from static_rules.rules import SUPPORTED_SEMGREP_LANGUAGES
 
     return [name] if isinstance(name, str) and name in SUPPORTED_SEMGREP_LANGUAGES else None
 
@@ -157,7 +157,7 @@ def draft_rules(project_id: str, report: dict[str, Any], base: Any, candidate: A
         return _result("done", "The model found no risky pattern in this change.", model=model)
 
     if generate is None:
-        from code_quality.rule_generation import generate_rule as generate
+        from static_rules.rule_generation import generate_rule as generate
     by_symbol = {item["symbol"]: item for item in bodies}
     rules, discarded = [], []
     for index, risk in enumerate(risks):

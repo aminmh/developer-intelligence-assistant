@@ -28,7 +28,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request as UrlRequest, urlopen
 from uuid import UUID, uuid4
 
-from code_quality.service import _store_path
+from data_admin.paths import code_quality_store
 
 K6_VERSION = "0.54.0"
 K6_SCRIPT_TMPFS_DIR = Path("/dev/shm")
@@ -444,7 +444,7 @@ class PerformanceStore:
     def __init__(self, path: Path | None = None):
         from runs.store import RunStore
 
-        self.path = path or _store_path()
+        self.path = path or code_quality_store()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         # Claims, limits, ports, cancel requests and restart recovery live in the shared run
         # store next to this database (.archcore/runs/analysis-run-store.spec.md).

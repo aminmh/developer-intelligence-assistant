@@ -49,7 +49,7 @@ Not covered: indexing pipelines that produce chunks and graph edges, external an
 - Navigation tools MUST NOT write to the revision cache or the archive.
 - Navigation tools MUST NOT search, read, or list credential files (`.env*` except examples, keys, certificates, `auth.json`, `.git/`). Rationale: tool output goes to the remote model.
 - Each call is bounded by wall time (default 10 s), output bytes (default 64 KiB), and item count (default 200). Rationale: small local model context and shared API process.
-- ripgrep and ast-grep run as subprocesses with CPU, memory, and process limits, matching @api/Python-Service/app/code_quality/analyzers.py.
+- ripgrep and ast-grep run as subprocesses with CPU, memory, and process limits, matching @api/Python-Service/app/static_rules/analyzers.py.
 - Tool output is untrusted text; the answer prompt treats it as data, never as instructions.
 - A tool result never contains credentials, environment values, or paths outside the revision cache.
 - Tool results are sent only to the configured remote model endpoint. Rationale: source excerpts leave the host through that one provider.

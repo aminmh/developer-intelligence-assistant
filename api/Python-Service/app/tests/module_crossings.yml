@@ -19,8 +19,6 @@ checkins/plan_evidence.py:
   - regression.store
   - release.gate
   - release.store
-code_quality/business_rules.py:
-  - code_quality.service
 code_quality/http.py:
   - code_quality.business_rules
   - code_quality.rule_assist
@@ -31,10 +29,6 @@ code_quality/http.py:
   - telemetry.sentry.store
 code_quality/live.py:
   - regression.replay
-code_quality/rule_code.py:
-  - code_quality.semantic_context
-code_quality/rule_index.py:
-  - code_quality.service
 code_quality/service.py:
   - code_quality.rule_index
   - code_quality.rule_search
@@ -73,11 +67,6 @@ projects/frontend/service.py:
 rag/answer_service.py:
   - projects.frontend.component_context
   - projects.frontend.service
-regression/drafted_rules.py:
-  - code_quality.analyzers
-  - code_quality.rule_generation
-  - code_quality.rules
-  - code_quality.service
 regression/frontend_release.py:
   - code_quality.frontend_reports
 regression/http.py:
@@ -102,10 +91,6 @@ regression/service.py:
   - code_quality.frontend_reports
   - projects.frontend.service
   - testguard.service
-regression/static_rules_diff.py:
-  - code_quality.analyzers
-  - code_quality.rules
-  - code_quality.service
 regression/store.py:
   - code_quality.performance
 regression/verification.py:

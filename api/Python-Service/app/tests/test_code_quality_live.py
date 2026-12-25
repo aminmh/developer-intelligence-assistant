@@ -354,7 +354,7 @@ def _zip(files):
 def assess(monkeypatch, tmp_path):
     import code_quality.flow_tracing as flow_tracing
     import code_quality.php_design as php_design
-    import code_quality.rules as rules
+    import static_rules.rules as rules
     import code_quality.semantic_context as semantic_context
     import code_quality.service as service
 

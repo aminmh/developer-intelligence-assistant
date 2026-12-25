@@ -8,7 +8,9 @@ import sqlite3
 from typing import Any
 from uuid import uuid4
 
-from code_quality.service import AssessmentError, CATEGORIES, _store_path
+from data_admin.paths import code_quality_store
+from inspection.source_inventory import AssessmentError
+from static_rules.categories import CATEGORIES
 
 MAX_PROJECT_RULES = 50
 MAX_TITLE_CHARS = 120
@@ -39,7 +41,7 @@ class BusinessRuleStore:
     """Store editable business requirements separately from executable rules."""
 
     def __init__(self, path=None):
-        self.path = path or _store_path()
+        self.path = path or code_quality_store()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS code_quality_business_rules (
