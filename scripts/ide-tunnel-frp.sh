@@ -8,10 +8,11 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT_DIR/scripts/lib-ide-gateway.sh"
 gateway_port="${1:-3080}"
 env_file="$ROOT_DIR/deploy/frp/frpc.env"
 if [[ -f "$env_file" ]]; then
-  if [[ "$(stat -f '%Lp' "$env_file" 2>/dev/null || stat -c '%a' "$env_file")" != 600 ]]; then
+  if [[ "$(file_mode "$env_file")" != 600 ]]; then
     echo "$env_file holds the frp token; make it private first: chmod 600 \"$env_file\"" >&2
     exit 2
   fi
@@ -25,15 +26,7 @@ server_port="${FRP_SERVER_PORT:-7000}"
 [[ "$FRP_DOMAIN" =~ ^[A-Za-z0-9.-]+$ && "$FRP_SERVER_ADDR" =~ ^[A-Za-z0-9.:-]+$ ]] || { echo 'Invalid FRP_DOMAIN or FRP_SERVER_ADDR.' >&2; exit 2; }
 command -v frpc >/dev/null || { echo 'frpc is not installed (brew install frpc, or the official release from github.com/fatedier/frp).' >&2; exit 2; }
 
-# Only ever publish the gateway: it is what keeps everything except the IDE API private.
-if ! curl -fsS --max-time 3 "http://127.0.0.1:$gateway_port/healthz" >/dev/null; then
-  echo "No IDE gateway answers on 127.0.0.1:$gateway_port. Start it first: just ide-gateway $gateway_port" >&2
-  exit 2
-fi
-if curl -fsS --max-time 3 -o /dev/null "http://127.0.0.1:$gateway_port/api/config" 2>/dev/null; then
-  echo "127.0.0.1:$gateway_port serves more than the IDE API; refusing to publish it." >&2
-  exit 2
-fi
+require_ide_gateway "$gateway_port" || exit 2
 
 config="$(mktemp -t frpc-dia.XXXXXX)"
 chmod 600 "$config"

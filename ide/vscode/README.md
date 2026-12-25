@@ -39,9 +39,13 @@ Every commit, merge and rebase is then indexed in the background. Progress is lo
 
 ## Outside your network
 
-Run `just ide-gateway`, which exposes only the IDE API. Then publish it with one of these:
-- a Cloudflare quick tunnel;
-- your own frp server, using `deploy/frp/` and `just ide-tunnel-frp`.
+The IDE gateway exposes only the IDE API. Give it an address that stays the same, with one of these:
+- your own frp server: fill in `deploy/frp/frpc.env`, then run `just ide-services install --tunnel frp`;
+- a named Cloudflare tunnel on your own domain: fill in `deploy/cloudflare/tunnel.env`, then run `just ide-services install --tunnel cloudflare`.
+
+The gateway and the tunnel then start by themselves and restart when they end. `just ide-services status` checks every step from the app to the public address and names the first one that fails, with its fix. `just ide-services uninstall` removes both.
+
+To only try it out, run `just ide-gateway` with a Cloudflare quick tunnel (`cloudflared tunnel --url http://localhost:3080`). Its address changes at every restart, and then every developer has to set the new one.
 
 Some tunnels hold back live updates. The extension notices this and asks the server for each project separately, so an alert still arrives within seconds, and a project that can't be reached doesn't delay the others. If the server is down, the extension keeps trying by itself.
 

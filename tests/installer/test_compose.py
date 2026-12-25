@@ -28,6 +28,13 @@ class ComposeTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, 'Compose rejected the generated configuration (output withheld)')
         return json.loads(result.stdout)['services']
 
+    def test_containers_that_alerts_need_start_again_after_docker_restarts(self):
+        self.config.generate()
+        api, web = self.document('api', []), self.document('web', [])
+        for service in ('python-api', 'qdrant', 'minio', 'tusd', 'neo4j'):
+            self.assertEqual(api[service].get('restart'), 'unless-stopped', service)     # not `always`: `just stop` must hold
+        self.assertEqual(web['web'].get('restart'), 'unless-stopped')
+
     def test_default_and_optional_services_have_valid_isolated_routes(self):
         for optional in ([], ['outline', 'drawio']):
             with self.subTest(optional=optional):

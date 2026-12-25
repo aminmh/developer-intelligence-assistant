@@ -179,14 +179,17 @@ Uninstall lists its steps and waits for you to type `uninstall`. It then:
    and its `.env` (including `INDEXER_OTEL_PROFILE_TOKEN`).
 4. Removes the Git index hooks it installed (checkouts hooked before this
    release are not recorded: run `just uninstall-index-hook PATH` for those).
-5. Stops the host helpers and removes containers, volumes, networks and
+5. Stops the IDE gateway and tunnel services (`just ide-services`) and deletes
+   their launchd or systemd files.
+6. Stops the host helpers and removes containers, volumes, networks and
    locally built images for every Compose profile.
-6. Removes the installer's block from `/etc/hosts`.
-7. Removes the mkcert root CA from the trust store and deletes its key, but only
+7. Removes the installer's block from `/etc/hosts`.
+8. Removes the mkcert root CA from the trust store and deletes its key, but only
    if the installer created it. A CA that existed before is kept. On older
    installs, where nothing was recorded, uninstall asks first.
-8. Deletes `api/.env`, `web/.env`, `.install/`, the app databases and data
-   folders, certificates, `deploy/frp/frpc.env` and `~/.local/state/devassistant`.
+9. Deletes `api/.env`, `web/.env`, `.install/`, the app databases and data
+   folders, certificates, `deploy/frp/frpc.env`,
+   `deploy/cloudflare/tunnel.env` and `~/.local/state/devassistant`.
 
 Deleting the app's databases revokes every token the app issued: IDE tokens,
 CI upload tokens, check-in and calendar feed tokens, working-tree grants and

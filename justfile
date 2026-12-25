@@ -407,3 +407,11 @@ ide-gateway port="3080":
 # Publish the IDE gateway through your own frp server (see deploy/frp/), instead of a Cloudflare quick tunnel.
 ide-tunnel-frp port="3080":
     @bash "{{root_dir}}/scripts/ide-tunnel-frp.sh" "{{port}}"
+
+# Publish the IDE gateway through your own named Cloudflare tunnel (see deploy/cloudflare/), at a stable address.
+ide-tunnel-cloudflare port="3080":
+    @bash "{{root_dir}}/scripts/ide-tunnel-cloudflare.sh" "{{port}}"
+
+# Keep the IDE gateway and its tunnel running: install --tunnel frp|cloudflare, status, or uninstall.
+ide-services *args:
+    @python3 "{{root_dir}}/scripts/ide-services.py" {{args}}
