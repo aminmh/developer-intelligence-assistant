@@ -46,7 +46,7 @@ Excluded: a relay that we host for several customers, end-to-end sealing (requir
 - @justfile: `ide-services install|status|uninstall`.
 - @scripts/ide-services.py (new): writes launchd agents (macOS) or systemd user units (Linux).
 - @scripts/ide-tunnel-cloudflare.sh (new): runs a named Cloudflare tunnel. @scripts/ide-tunnel-frp.sh stays.
-- @api/docker-compose.yml: restart policies. @scripts/installer/uninstall.py: removes the services.
+- @api/docker-compose.yml and @web/docker-compose.yml: restart policies. @scripts/installer/uninstall.py: removes the services.
 
 **S5, relay**
 - @relay/ (new): the relay program and its container.
@@ -109,7 +109,7 @@ A revision that waits for a matching deployment is not announced as stored. Its 
 31. Service files MUST use absolute program paths and MUST NOT contain secrets. The frp token stays in @deploy/frp/frpc.env with mode 600.
 32. WHEN a tunnel service starts, it MUST refuse to publish a port where no gateway answers or that serves more than the IDE API, and try again after a delay.
 33. WHEN `just ide-services status` runs, it MUST check these in order and name the first that fails, with its fix: the app, the gateway, the tunnel service, public `/healthz` (200), public `/api/config` (404), public `/api/ide/me` without a token (401).
-34. WHEN Docker or the host restarts, every container the alerts need MUST start again unless the user stopped it. These are `python-api`, `qdrant`, `minio`, `tusd`, `neo4j` and web.
+34. WHEN Docker or the host restarts, every container the alerts need MUST start again unless the user stopped it. These are `python-api`, `qdrant`, `minio`, `tusd`, `neo4j` and the web container, `web` or `web-dev`.
 35. WHEN the services or the app are uninstalled, the uninstaller MUST remove the service files and stop the services.
 36. On Linux, IF user services would stop at sign-out, THEN install MUST say so and name the command that keeps them running.
 37. The user guide MUST present the quick tunnel as a trial option only.

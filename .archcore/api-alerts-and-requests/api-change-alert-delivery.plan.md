@@ -234,6 +234,6 @@ Background review comes after the stable host because its gain is smaller: a cod
 - 2026-12-25: order changed from the first suggestion. S4 now comes before S3, and S3 no longer notifies before the review, because the review can find that nothing changed.
 - 2026-12-25: Phases 1, 2 and 3 do not depend on each other and can run in parallel.
 - 2026-12-25: T22 added after the extension's UI was reviewed. It does not depend on cross-team requests. It was first called T2a and had no number, so progress tracking did not count it.
-- 2026-12-25: `neo4j` added to T10, because AI review reads the code graph. Web already restarts by itself.
+- 2026-12-25: `neo4j` added to T10, because AI review reads the code graph. `web` already restarts by itself. `web-dev`, which `just up-dev` starts, did not; it was added to T10 later the same day.
 - 2026-12-25: tasks get their `proof` line when their phase starts. Phases 1 to 4 have them.
 - Measured times for T9: to be recorded. The database read on 2026-12-25 held no past contract or code event, so history gives no "before" time. Measure one commit without this change and one with it.

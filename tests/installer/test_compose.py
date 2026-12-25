@@ -18,10 +18,10 @@ class ComposeTest(unittest.TestCase):
         for folder in ('api', 'web'):
             shutil.copy2(SOURCE / folder / 'docker-compose.yml', self.root / folder / 'docker-compose.yml')
 
-    def document(self, folder, optional):
+    def document(self, folder, optional, extra_profiles=()):
         command = ['docker', 'compose', '--project-directory', str(self.root / folder)]
         profiles = ['local-auth', *[name for name in ('outline', 'drawio') if name in optional]] if folder == 'web' else ['runtime', 'runtime-local']
-        for profile in profiles: command += ['--profile', profile]
+        for profile in [*profiles, *extra_profiles]: command += ['--profile', profile]
         result = subprocess.run(command + ['config', '--format', 'json'], capture_output=True, text=True,
                                 env=dict(os.environ, RUNTIME_SSH_AGENT_SOURCE='/tmp/installer-unused.sock'))
         # Do not print config output on failure: it contains generated credentials.
@@ -30,10 +30,11 @@ class ComposeTest(unittest.TestCase):
 
     def test_containers_that_alerts_need_start_again_after_docker_restarts(self):
         self.config.generate()
-        api, web = self.document('api', []), self.document('web', [])
+        api, web = self.document('api', []), self.document('web', [], ['dev'])
         for service in ('python-api', 'qdrant', 'minio', 'tusd', 'neo4j'):
             self.assertEqual(api[service].get('restart'), 'unless-stopped', service)     # not `always`: `just stop` must hold
-        self.assertEqual(web['web'].get('restart'), 'unless-stopped')
+        for service in ('web', 'web-dev'):
+            self.assertEqual(web[service].get('restart'), 'unless-stopped', service)
 
     def test_default_and_optional_services_have_valid_isolated_routes(self):
         for optional in ([], ['outline', 'drawio']):
