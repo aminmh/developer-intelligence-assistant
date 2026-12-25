@@ -146,7 +146,7 @@ just ide-services install --tunnel frp          # Option B
 <li>If you started <code>just ide-gateway</code> by hand, stop it first.</li>
 <li>The tunnel publishes nothing except the gateway, which listens on <code>127.0.0.1:3080</code>.</li>
 <li>On Linux, services of a user stop when that user signs out. If that applies to you, the command prints how to keep them running.</li>
-<li>The app itself comes back too when Docker starts, if you started it with <code>just up</code>. After <code>just up-dev</code>, the web app does not: run <code>just up-dev</code> again after a restart. If you installed before Release 1.10.0, start the app once after updating, so its containers get this setting.</li>
+<li>The app itself comes back too when Docker starts, unless you stopped it with <code>just stop</code>. If you installed before Release 1.10.0, start it once after updating with your usual command (<code>just up</code> or <code>just up-dev</code>), so its containers get this setting.</li>
 </ul>
 <p>To stop both and remove them, run <code>just ide-services uninstall</code>.</p>
 <h3 id="23-check-it-from-outside">2.3 Check it</h3>
