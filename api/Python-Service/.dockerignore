@@ -9,10 +9,10 @@ php/psalm/vendor/
 # ts-facts dependencies are installed inside the image at /opt/ts-facts from the lock file.
 node/ts-facts/node_modules/
 
-app/__pycache__/
-*.pyc
-*.pyo
-*.pyd
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/*.pyd
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
@@ -21,8 +21,19 @@ app/__pycache__/
 venv/
 env/
 
-.env
-.env.*
+**/.env
+**/.env.*
+!**/.env.example
+
+# Local run data written under the bind-mounted app/: never part of an image.
+app/data/
+app/downloads/
+app/logs/
+app/snapshots/
+app/tmp/
+app/workspaces/
+app/report.json
+app/config/domain_dictionary.txt
 
 dist/
 build/
@@ -31,4 +42,4 @@ build/
 .idea/
 .vscode/
 
-*.log
+**/*.log

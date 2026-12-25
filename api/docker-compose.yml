@@ -63,7 +63,9 @@ services:
     volumes:
       - "./Python-Service/app/:/app"
       - "./Python-Service/logs/:/app/logs"
-      - "./Python-Service/php/:/opt/php-cli"
+      # Source only: mounting all of php/ would hide the image's vendor/ on a fresh checkout.
+      - "./Python-Service/php/bin/:/opt/php-cli/bin"
+      - "./Python-Service/php/src/:/opt/php-cli/src"
       - telemetry-policy-data:/var/lib/devassistant/runtime
       - telemetry-collector-control:/var/lib/devassistant/collector-control
       - "${RUNTIME_SSH_AGENT_SOURCE:-${HOME}/.local/state/devassistant/runtime-host/ssh-agent.sock}:/run/devassistant/runtime-host/ssh-agent.sock:ro"
