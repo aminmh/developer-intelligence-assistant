@@ -31,11 +31,20 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 
 WORKDIR /app
 
+# PyTorch (for the optional reranker) comes from its CPU-only index: the default
+# Linux build adds over 4 GB of NVIDIA libraries that no container here can use.
+# It is installed first, so requirements.txt finds it in place; the last command
+# fails the build if another package replaces it with the GPU build.
+ARG TORCH_VERSION=2.16.0
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --upgrade pip && \
+    pip install --index-url https://download.pytorch.org/whl/cpu "torch==${TORCH_VERSION}+cpu"
+
 COPY requirements.txt ./
 
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --upgrade pip && \
-    pip install -r requirements.txt
+    pip install -r requirements.txt && \
+    python -c "import torch; assert torch.version.cuda is None, 'GPU build of PyTorch installed'"
 
 # Bundle the syntax grammars into the image so project parsing and the
 # code_outline tool never need a first-use grammar download when offline.
@@ -66,7 +75,8 @@ RUN --mount=type=cache,target=/root/.cache/pip python -m venv /opt/semgrep \
     && ln -s /opt/semgrep/bin/semgrep /usr/local/bin/semgrep
 
 # PHP CLI project (nikic/php-parser etc.). Lives outside /app so the dev
-# bind-mount of ./Python-Service/app/ -> /app does not shadow it.
+# bind-mount of ./Python-Service/app/ -> /app does not shadow it. Compose mounts
+# only its bin/ and src/, so vendor/ always comes from this image.
 COPY php/ /opt/php-cli/
 RUN --mount=type=cache,target=/root/.cache/composer cd /opt/php-cli && composer install --no-dev --no-interaction --no-progress --optimize-autoloader
 
@@ -143,7 +153,8 @@ COPY node/ts-facts/src/ /opt/ts-facts/src/
 ENV TS_FACTS_ROOT=/opt/ts-facts \
     NODE_VERSION=${NODE_VERSION}
 
-COPY . .
+# Same layout as the Compose bind-mount, so the image also starts without it.
+COPY app/ ./
 
 EXPOSE 9002
 

@@ -165,10 +165,7 @@ def make_realm(choices: dict, web: dict) -> None:
 def make_overrides(c: dict) -> None:
     # Compose >=2.24.4 !override replaces ports, preventing accidental HTTP/LAN exposure.
     api = {"services": {name: {"ports": []} for name in ("tusd", "minio", "qdrant", "neo4j")}}
-    # An anonymous volume populated from the built image preserves Composer's
-    # vendor directory; the development host bind would hide it on a fresh folder.
-    api["services"]["python-api"] = {"environment": {"TUS_PUBLIC_URL": url(c, "uploads") + "/files/"},
-                                            "volumes": ["/opt/php-cli"]}
+    api["services"]["python-api"] = {"environment": {"TUS_PUBLIC_URL": url(c, "uploads") + "/files/"}}
     neo = api["services"]["neo4j"]
     neo.update(ports=[f"127.0.0.1:{c['bolt_port']}:7687"], environment={
         "NEO4J_server_bolt_tls__level": "OPTIONAL",  # private API uses bolt; browser uses bolt+s
