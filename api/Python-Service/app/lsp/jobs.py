@@ -96,7 +96,7 @@ def run_lsp(archive_data: bytes, files: List[str], languages: Dict[str, int], re
 
     ``previous`` is the per-language reuse state the API sent from its stored export (clause 37d).
     """
-    from code_quality.service import MAX_FILE_BYTES, _safe_archive_path
+    from infra.source_archive import MAX_FILE_BYTES, safe_archive_path
 
     selected = set(files)
     wanted = [lang for lang, count in languages.items() if count and lang in language_extensions(registry)]
@@ -108,7 +108,7 @@ def run_lsp(archive_data: bytes, files: List[str], languages: Dict[str, int], re
         try:
             with zipfile.ZipFile(io.BytesIO(archive_data)) as archive:
                 for member in archive.infolist():
-                    relative = _safe_archive_path(member.filename)
+                    relative = safe_archive_path(member.filename)
                     if relative not in selected or member.is_dir() or member.file_size > MAX_FILE_BYTES:
                         continue
                     target = Path(root, relative)
@@ -179,8 +179,8 @@ def _on_worker(zip_data: bytes, extensions: Dict[str, List[str]], identity: Dict
     import logging
 
     try:
-        from code_quality.external_analyzers import ExternalAnalyzerSettingsStore, effective_worker_target
-        from code_quality.remote_worker import lsp_inventory, run_lsp_job
+        from analyzer_worker.index_jobs import lsp_inventory, run_lsp_job
+        from analyzer_worker.settings import ExternalAnalyzerSettingsStore, effective_worker_target
 
         files, languages = lsp_inventory(zip_data, extensions)
         if not files:

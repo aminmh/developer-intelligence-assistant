@@ -100,7 +100,7 @@ def _evidence(project_id: str, revision_id: str) -> dict[Any, Any]:
 
     from agent.core.capability import Capability
     from code_quality.framework_evidence import archive_context, collect_capabilities
-    from code_quality.rule_code import load_revision
+    from inspection.revisions import load_revision
 
     archive = load_revision(project_id, revision_id).archive_loader()
     with zipfile.ZipFile(io.BytesIO(archive)) as bundle:

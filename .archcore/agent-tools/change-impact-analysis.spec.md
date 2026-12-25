@@ -19,7 +19,7 @@ Not covered: building the graph (@.archcore/agent-tools/language-servers-feed-th
 - Engine: @api/Python-Service/app/inspection/impact.py [assumption: new module], reading through @api/Python-Service/app/inspection/queries.py.
 - Agent tool `code_impact`, effect `read_only`: @api/Python-Service/app/agent_tools/navigation.py.
 - HTTP route `POST /code-tools/impact`: @api/Python-Service/app/routers/code_tools.py.
-- Diff-to-symbol mapping: @api/Python-Service/app/code_quality/rule_code.py `changed_symbols`; per-symbol body hashes: `symbol_hashes`.
+- Diff-to-symbol mapping: @api/Python-Service/app/inspection/revisions.py `changed_symbols`; per-symbol body hashes: `symbol_hashes`.
 - Route sources: `RuntimeRoute -[HANDLED_BY]-> Symbol` (@api/Python-Service/app/inspection/graph.py) and static routes (@api/Python-Service/app/projects/backend_routes.py).
 - Service shared by the tool and the route: @api/Python-Service/app/inspection/impact_service.py (`run_impact`); external callers reach the route through the web server's authorized proxy `POST /api/code/impact` (@web/src/server/codeImpactRoutes.ts).
 - Producer coverage: LSP and SCIP status per collection, stored at index time on one `SymbolCoverage {collection}` node (@api/Python-Service/app/inspection/graph.py `upsert_coverage`), read by `SymbolGraphQuery.producer_coverage`.
@@ -56,7 +56,7 @@ Not covered: building the graph (@.archcore/agent-tools/language-servers-feed-th
 - Runtime edges from another revision never enter the walk.
 - Input diffs are bounded to 200 KB, matching `MAX_DIFF_BYTES` in `rule_assist.py`.
 - The business-rule check keeps its cap of 12 reviewed rules, preferring direct links over indirect ones.
-- `diff` and `base_revision_id` inputs need revisions identified by a commit sha, because definitions and archives load through `rule_code.load_revision`; a revision without one can use `symbols[]` only.
+- `diff` and `base_revision_id` inputs need revisions identified by a commit sha, because definitions and archives load through `inspection.revisions.load_revision`; a revision without one can use `symbols[]` only.
 
 ## Failure Behavior
 

@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 
 def _definitions(project_id: str, revision: dict[str, Any]) -> list[dict[str, Any]]:
-    from telemetry.runtime import snapshot_definitions
+    from inspection.revisions import snapshot_definitions
     from telemetry.snapshot import runtime_reference
 
     reference = runtime_reference(project_id, revision)

@@ -9,8 +9,9 @@ from uuid import uuid4
 
 import pytest
 
+from analyzer_worker import client
+from analyzer_worker.settings import ExternalAnalyzerError, effective_worker_target, normalize_settings
 from code_quality import remote_worker
-from code_quality.external_analyzers import ExternalAnalyzerError, effective_worker_target, normalize_settings
 
 
 def _archive(entries: dict[str, str]) -> bytes:
@@ -24,7 +25,7 @@ def _archive(entries: dict[str, str]) -> bytes:
 def test_remote_bundle_contains_only_inventoried_source_files():
     original = _archive({"src/app.py": "first\nsecond\n", "vendor/copied.py": "dependency\n"})
 
-    bundle, line_counts = remote_worker._filtered_source_bundle(original, ["src/app.py"])
+    bundle, line_counts = client.source_bundle(original, ["src/app.py"])
 
     with zipfile.ZipFile(io.BytesIO(bundle)) as result:
         assert result.namelist() == ["src/app.py"]
@@ -33,8 +34,8 @@ def test_remote_bundle_contains_only_inventoried_source_files():
 
 
 def test_remote_bundle_rejects_missing_inventory_entries():
-    with pytest.raises(remote_worker.RemoteWorkerError, match="inventory"):
-        remote_worker._filtered_source_bundle(_archive({"src/app.py": "ok\n"}), ["src/missing.py"])
+    with pytest.raises(client.RemoteWorkerError, match="inventory"):
+        client.source_bundle(_archive({"src/app.py": "ok\n"}), ["src/missing.py"])
 
 
 def test_worker_target_requires_explicit_consent():
@@ -72,7 +73,7 @@ def test_worker_findings_must_reference_selected_source_and_valid_lines():
     assert normalized["findings"] == [finding]
 
     finding["line"] = 3
-    with pytest.raises(remote_worker.RemoteWorkerError, match="out-of-revision"):
+    with pytest.raises(client.RemoteWorkerError, match="out-of-revision"):
         remote_worker._validate_result("sonarqube", output, {"src/app.py"}, {"src/app.py": 2})
 
 
@@ -164,7 +165,7 @@ def _ts_worker(monkeypatch, advertised_version):
                                                    {"kind": "function", "name": "eval", "line": 2,
                                                     "scope": "m\\f"}]}]}}}}
 
-    monkeypatch.setattr(remote_worker, "_request", request)
+    monkeypatch.setattr(client, "request_worker", request)
     return sent
 
 
@@ -196,8 +197,8 @@ def test_worker_ts_facts_must_stay_inside_the_sent_files():
     value = {"name": "ts-facts", "version": "ts-facts-1", "status": "complete", "findings": [],
              "facts": {"schema": "ts-facts-facts-1", "files": [
                  {"path": "src/a.ts", "inputs": [], "calls": [{"kind": "function", "name": "eval", "line": 9}]}]}}
-    with pytest.raises(remote_worker.RemoteWorkerError, match="outside its file"):
+    with pytest.raises(client.RemoteWorkerError, match="outside its file"):
         remote_worker._validate_ts_facts(value, {"src/a.ts"}, {"src/a.ts": 3})
     value["facts"]["files"][0]["path"] = "elsewhere.ts"
-    with pytest.raises(remote_worker.RemoteWorkerError, match="outside the sent revision"):
+    with pytest.raises(client.RemoteWorkerError, match="outside the sent revision"):
         remote_worker._validate_ts_facts(value, {"src/a.ts"}, {"src/a.ts": 3})

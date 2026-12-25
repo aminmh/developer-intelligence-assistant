@@ -9,7 +9,7 @@ import zipfile
 from io import BytesIO
 from typing import Any, Callable
 
-from telemetry.symbols import relative_path
+from inspection.revisions import definition_map
 
 MAX_SOURCE_FILES = 8
 MAX_SOURCE_FILE_BYTES = 64 * 1024
@@ -98,28 +98,6 @@ def _parse_model_json(content: str) -> dict:
             raise AnalysisError("The configured model returned invalid structured data. Retry the analysis.") from exc
     if not isinstance(result, dict):
         raise AnalysisError("The configured model returned invalid structured data. Retry the analysis.")
-    return result
-
-
-def _definition_map(definitions: list[dict]) -> dict[str, dict]:
-    result = {}
-    for item in definitions:
-        symbol_id = item.get("symbol_id")
-        file = item.get("file")
-        line = item.get("line")
-        try:
-            safe_file = relative_path(file) if isinstance(file, str) else ""
-        except ValueError:
-            continue
-        if (isinstance(symbol_id, str) and safe_file
-                and isinstance(line, int) and line > 0):
-            result[symbol_id] = {
-                "symbol_id": symbol_id,
-                "name": str(item.get("fqn") or item.get("name") or symbol_id)[:300],
-                "file": safe_file,
-                "line": line,
-                "end_line": item.get("end_line") if isinstance(item.get("end_line"), int) else line,
-            }
     return result
 
 
@@ -363,7 +341,7 @@ def analyze_request(
     if not isinstance(commit_sha, str):
         raise AnalysisError("Indexed revision source is unavailable.")
     try:
-        definitions = _definition_map(definitions_loader(project_id, commit_sha))
+        definitions = definition_map(definitions_loader(project_id, commit_sha))
     except Exception:
         definitions = {}
     symbol_ids = [value for value in _database_symbols(detail) if value in definitions]
@@ -440,8 +418,8 @@ def preview_diff(
     if not set(source_refs).issubset(observed_symbols):
         raise AnalysisError("The selected finding is not mapped to this request's evidence. Analyze the request again.")
     # Revalidate source mapping against the exact revision at preview time.
-    from telemetry.runtime import snapshot_definitions
-    definitions = _definition_map(snapshot_definitions(revision["project_id"], commit_sha))
+    from inspection.revisions import snapshot_definitions
+    definitions = definition_map(snapshot_definitions(revision["project_id"], commit_sha))
     paths = {definitions[symbol]["file"] for symbol in source_refs if symbol in definitions}
     if not paths:
         raise AnalysisError("The finding's source mapping is stale. Analyze the request again.")

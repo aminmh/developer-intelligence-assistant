@@ -101,7 +101,7 @@ def test_diff_preview_is_revision_pinned_and_rejects_out_of_scope_paths(monkeypa
                "recommendations": [], "evidence_refs": [symbol_id], "source_refs": [symbol_id],
                "severity": "low"}
     analysis = {"findings": [finding], "requested_provider": "local"}
-    monkeypatch.setattr("telemetry.runtime.snapshot_definitions", lambda *_args: _definitions("pizza", "a" * 40))
+    monkeypatch.setattr("inspection.revisions.snapshot_definitions", lambda *_args: _definitions("pizza", "a" * 40))
     revision = {"project_id": "pizza", "commit_sha": "a" * 40, "revision_id": "rev_" + "b" * 32, "archive_key": "archive"}
 
     with pytest.raises(AnalysisError, match="invalid or out-of-scope"):
@@ -115,7 +115,7 @@ def test_diff_preview_returns_read_only_unified_diff(monkeypatch):
                "recommendations": [], "evidence_refs": [symbol_id], "source_refs": [symbol_id],
                "severity": "low"}
     analysis = {"findings": [finding], "requested_provider": "remote"}
-    monkeypatch.setattr("telemetry.runtime.snapshot_definitions", lambda *_args: _definitions("pizza", "a" * 40))
+    monkeypatch.setattr("inspection.revisions.snapshot_definitions", lambda *_args: _definitions("pizza", "a" * 40))
     result = preview_diff(
         {"project_id": "pizza", "commit_sha": "a" * 40, "revision_id": "rev_" + "b" * 32, "archive_key": "archive"},
         finding, analysis, _detail(), archive_loader=lambda _key: _archive(),

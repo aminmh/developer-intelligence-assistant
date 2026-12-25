@@ -108,7 +108,7 @@ def test_run_lsp_without_enabled_language_is_unavailable():
 
 
 def test_lsp_inventory_skips_vendor_and_other_languages():
-    from code_quality.remote_worker import lsp_inventory
+    from analyzer_worker.index_jobs import lsp_inventory
 
     archive = _zip({"p/app/A.php": "<?php", "p/vendor/x/Y.php": "<?php", "p/web/app.ts": "x"})
     files, languages = lsp_inventory(archive, {"php": [".php"]})
@@ -116,7 +116,7 @@ def test_lsp_inventory_skips_vendor_and_other_languages():
 
 
 def test_worker_lsp_output_is_validated_as_untrusted(monkeypatch):
-    from code_quality import remote_worker
+    from analyzer_worker import client, index_jobs
 
     def fake_request(target, method, path, payload, timeout, max_bytes):
         assert payload["analyzers"] == ["lsp"] and timeout >= 900
@@ -133,24 +133,24 @@ def test_worker_lsp_output_is_validated_as_untrusted(monkeypatch):
                                    {"scope": "s", "kind": "exec", "to_fqn": "x", "file": "app/A.php", "line": 1}],
                     "languages": {"php": {"status": "complete"}}, "truncated": False}}}
 
-    monkeypatch.setattr(remote_worker, "_request", fake_request)
-    monkeypatch.setattr(remote_worker, "_filtered_source_bundle", lambda data, files: (b"zip", {"app/A.php": 9}))
-    out = remote_worker.run_lsp_job({"source_transfer_consent": True}, b"zip", ["app/A.php"], {"php": 1},
+    monkeypatch.setattr(client, "request_worker", fake_request)
+    monkeypatch.setattr(client, "source_bundle", lambda data, files: (b"zip", {"app/A.php": 9}))
+    out = index_jobs.run_lsp_job({"source_transfer_consent": True}, b"zip", ["app/A.php"], {"php": 1},
                                     "rev_" + "0" * 32, None)
     assert out["status"] == "complete"
     assert out["definitions"] == [{"kind": "class", "fqn": "App\\A", "name": "A", "file": "app/A.php", "line": 3,
                                    "origin": "lsp", "relations": [{"kind": "uses_trait", "target": "App\\T"}]}]
     assert [(r["kind"], r["origin"]) for r in out["references"]] == [("property_fetch", "lsp")]
-    with pytest.raises(remote_worker.RemoteWorkerError):
-        remote_worker.run_lsp_job({}, b"zip", ["app/A.php"], {"php": 1}, "rev_" + "0" * 32, None)
+    with pytest.raises(client.RemoteWorkerError):
+        index_jobs.run_lsp_job({}, b"zip", ["app/A.php"], {"php": 1}, "rev_" + "0" * 32, None)
 
 
 # ─── Snapshot indexing: worker → API process → parser export ────────────────
 
 @pytest.fixture
 def lsp_env(monkeypatch):
-    import code_quality.external_analyzers as external
-    import code_quality.remote_worker as remote_worker
+    import analyzer_worker.settings as external
+    import analyzer_worker.index_jobs as index_jobs
 
     calls = {"worker": 0, "api": 0}
     state = {"target": {"source_transfer_consent": True}, "worker": None, "api": None}
@@ -174,7 +174,7 @@ def lsp_env(monkeypatch):
         calls["api"] += 1
         return dict(state["api"])
 
-    monkeypatch.setattr(remote_worker, "run_lsp_job", worker)
+    monkeypatch.setattr(index_jobs, "run_lsp_job", worker)
     monkeypatch.setattr(jobs, "index_directory", api)
     return calls, state
 
@@ -257,13 +257,13 @@ def test_worker_gets_zipped_workspace_when_no_archive_is_given(lsp_env, monkeypa
     calls, state = lsp_env
     state["worker"] = LSP_OK
     seen = {}
-    import code_quality.remote_worker as remote_worker
+    import analyzer_worker.index_jobs as index_jobs
 
     def worker(target, zip_data, files, languages, revision_id, commit_sha, previous=None):
         seen["names"] = sorted(zipfile.ZipFile(io.BytesIO(zip_data)).namelist())
         return dict(LSP_OK)
 
-    monkeypatch.setattr(remote_worker, "run_lsp_job", worker)
+    monkeypatch.setattr(index_jobs, "run_lsp_job", worker)
     jobs.enrich_export(PARSER, workdir, identity=IDENTITY)
     assert seen["names"] == ["app/A.php"]
 
@@ -373,7 +373,7 @@ def test_worker_reuse_run_lsp_builds_on_the_state_it_was_sent():
 
 
 def test_worker_reuse_state_is_sent_and_the_returned_state_is_validated(monkeypatch):
-    from code_quality import remote_worker
+    from analyzer_worker import client, index_jobs
 
     sent = {}
     returned = {"files": {"app/A.php": "f" * 64, "/etc/passwd": "f" * 64, "app/B.php": "not a hash"},
@@ -391,14 +391,14 @@ def test_worker_reuse_state_is_sent_and_the_returned_state_is_validated(monkeypa
                     "definitions": [], "references": [], "languages": {"php": {"status": "partial"}},
                     "truncated": False, "reuse": {"php": returned, "x" * 50: returned}}}}
 
-    monkeypatch.setattr(remote_worker, "_request", fake_request)
-    monkeypatch.setattr(remote_worker, "_filtered_source_bundle", lambda data, files: (b"zip", {"app/A.php": 9}))
-    out = remote_worker.run_lsp_job({"source_transfer_consent": True}, b"zip", ["app/A.php"], {"php": 1},
+    monkeypatch.setattr(client, "request_worker", fake_request)
+    monkeypatch.setattr(client, "source_bundle", lambda data, files: (b"zip", {"app/A.php": 9}))
+    out = index_jobs.run_lsp_job({"source_transfer_consent": True}, b"zip", ["app/A.php"], {"php": 1},
                                     "rev_" + "0" * 32, None, previous={"php": REUSE})
     assert sent["lsp_previous"] == {"php": REUSE}
     assert out["reuse"] == {"php": {"files": {"app/A.php": "f" * 64}, "queried": ["class A"],
                                     "references": REUSE["references"]}}
-    remote_worker.run_lsp_job({"source_transfer_consent": True}, b"zip", ["app/A.php"], {"php": 1},
+    index_jobs.run_lsp_job({"source_transfer_consent": True}, b"zip", ["app/A.php"], {"php": 1},
                               "rev_" + "0" * 32, None)
     assert "lsp_previous" not in sent, "no stored state: nothing extra is sent"
 
@@ -406,7 +406,7 @@ def test_worker_reuse_state_is_sent_and_the_returned_state_is_validated(monkeypa
 def test_worker_reuse_stored_state_goes_to_the_worker_and_its_result_is_stored(lsp_env, workdir, export_dir,
                                                                                monkeypatch):
     from lsp import export_store
-    import code_quality.remote_worker as remote_worker
+    import analyzer_worker.index_jobs as index_jobs
 
     calls, state = lsp_env
     seen = []
@@ -416,7 +416,7 @@ def test_worker_reuse_stored_state_goes_to_the_worker_and_its_result_is_stored(l
         seen.append(previous)
         return {**LSP_OK, "status": "partial", "languages": {"php": {"status": "partial"}}, "reuse": {"php": REUSE}}
 
-    monkeypatch.setattr(remote_worker, "run_lsp_job", worker)
+    monkeypatch.setattr(index_jobs, "run_lsp_job", worker)
     identity = {**IDENTITY, "source_archive_sha256": SHA}
     _with_lsp(workdir, identity=identity)
     assert seen == [None] and calls["api"] == 0

@@ -137,7 +137,7 @@ def analyze_diff(query: Any, revision: RevisionRef, diff: str, definitions: dict
                  static_routes: list[dict[str, Any]] | None = None, time_limit: float = TIME_LIMIT_S,
                  clock: Callable[[], float] = time.monotonic) -> dict[str, Any]:
     """Impact of a unified diff against ``revision`` (clause 2); ``definitions`` by symbol id."""
-    from code_quality.rule_code import changed_symbols
+    from inspection.revisions import changed_symbols
 
     _require_ready(revision)
     if not isinstance(diff, str) or not diff.strip():
@@ -174,7 +174,7 @@ def analyze_revisions(query: Any, head: RevisionRef, base: RevisionRef, *, head_
     Symbols match across revisions by their canonical ``symbol_id``. Added and modified symbols
     are walked in the head graph; removed ones in the base graph, where their callers still are.
     """
-    from code_quality.rule_code import symbol_hashes
+    from inspection.revisions import symbol_hashes
 
     _require_ready(head)
     _require_ready(base)

@@ -37,7 +37,8 @@ def gather_sources(project_id: str, issue: dict[str, Any], *, registry: Any,
 
     Any failure leaves the analysis to the summary alone (spec F4).
     """
-    from telemetry.analysis import _definition_map, _source_context
+    from inspection.revisions import definition_map
+    from telemetry.analysis import _source_context
     from telemetry.snapshot import runtime_reference
 
     symbol_ids = list(dict.fromkeys(f["symbol_id"] for f in _frames(issue) if isinstance(f.get("symbol_id"), str)))
@@ -55,7 +56,7 @@ def gather_sources(project_id: str, issue: dict[str, Any], *, registry: Any,
         # Looking up the few symbols asked for is one indexed query each; listing every definition of the revision
         # pages through the whole graph and takes seconds.
         found = symbol_loader(project_id, reference, symbol_ids) if symbol_loader else None
-        definitions = _definition_map(found if found else definitions_loader(project_id, reference))
+        definitions = definition_map(found if found else definitions_loader(project_id, reference))
         sources = _source_context(archive_loader(archive_key), definitions, symbol_ids)
     except Exception:  # noqa: BLE001 — F4: the summary alone still supports a hypothesis
         logger.warning("checkin_root_cause_source_unavailable project=%s revision=%s", project_id, revision_id, exc_info=True)

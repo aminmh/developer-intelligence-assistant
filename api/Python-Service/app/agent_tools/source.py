@@ -71,9 +71,9 @@ class SourceRoot:
     archive_sha256: str | None = None  # the revision's verified source archive
 
     def is_excluded(self, relative: str) -> bool:
-        from code_quality.service import _is_excluded_source_path
+        from infra.source_archive import is_excluded_source_path
 
-        if is_secret_path(relative) or _is_excluded_source_path(relative):
+        if is_secret_path(relative) or is_excluded_source_path(relative):
             return True
         return self.matches_exclusion_patterns(relative)
 

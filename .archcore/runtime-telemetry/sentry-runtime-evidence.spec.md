@@ -17,7 +17,7 @@ Not covered: the app's own OpenTelemetry pipeline, Sentry alerts and webhooks, w
 ## Surface
 
 - Connection and sync: @api/Python-Service/app/telemetry/sentry/ (`connection.py`, `client.py`, `errors.py`, `resolve.py`, `store.py`, `http.py`).
-- Revisions: `SnapshotRegistry.get`, `latest_ready` (@api/Python-Service/app/telemetry/registry.py). Symbols: `snapshot_definitions` (@api/Python-Service/app/telemetry/runtime.py).
+- Revisions: `SnapshotRegistry.get`, `latest_ready` (@api/Python-Service/app/telemetry/registry.py). Symbols: `snapshot_definitions` (@api/Python-Service/app/inspection/revisions.py).
 - Error vectors: the `runtime_exceptions` Qdrant collection. Symbol properties: `Symbol` nodes of `sym_snapshot_<key>`.
 - Runs: @.archcore/runs/analysis-run-store.spec.md, type `sentry_sync`.
 

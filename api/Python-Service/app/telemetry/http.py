@@ -513,7 +513,8 @@ async def runtime_request_analysis(
         provider = payload.get("provider") if isinstance(payload, dict) else None
         if provider not in {"local", "remote"}:
             raise HTTPException(422, "Choose a valid configured chat provider")
-        from telemetry.runtime import ClickHouseRuntime, snapshot_definitions
+        from inspection.revisions import snapshot_definitions
+        from telemetry.runtime import ClickHouseRuntime
         from telemetry.analysis import AnalysisError, analyze_request
         detail = await run_in_threadpool(ClickHouseRuntime().request_detail, project_id, revision_id, trace_id)
         revision = {**snapshot, "project_id": project_id, "archive_key": registry.archive_key(project_id, snapshot["commit_sha"])}
@@ -558,7 +559,8 @@ async def runtime_request_index_analysis(
         from analysis.index_baseline import resolve_baseline
         from analysis.schema_drafts import SchemaDraftStore
         from telemetry.index_analysis import analyze_indexes
-        from telemetry.runtime import ClickHouseRuntime, snapshot_definitions
+        from inspection.revisions import snapshot_definitions
+        from telemetry.runtime import ClickHouseRuntime
         detail = await run_in_threadpool(ClickHouseRuntime().request_detail, project_id, revision_id, trace_id)
         revision = {**snapshot, "project_id": project_id, "archive_key": registry.archive_key(project_id, snapshot["commit_sha"])}
         store = SchemaDraftStore(DB_PATH)

@@ -351,8 +351,8 @@ class IndexingService:
         (Developer Mode or the deployment-owned worker); otherwise the parser graph stands.
         """
         try:
-            from code_quality.external_analyzers import ExternalAnalyzerSettingsStore, effective_worker_target
-            from code_quality.remote_worker import run_scip_job, scip_inventory
+            from analyzer_worker.index_jobs import run_scip_job, scip_inventory
+            from analyzer_worker.settings import ExternalAnalyzerSettingsStore, effective_worker_target
 
             files, languages = scip_inventory(zip_data)
             if not files:

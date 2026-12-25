@@ -287,14 +287,14 @@ def run_scip(archive_data: bytes, files: list[str], languages: dict[str, int]) -
     import io
     import zipfile
 
-    from code_quality.service import MAX_FILE_BYTES, _safe_archive_path
+    from infra.source_archive import MAX_FILE_BYTES, safe_archive_path
 
     selected = set(files)
     with tempfile.TemporaryDirectory(prefix="scip-source-") as root:
         try:
             with zipfile.ZipFile(io.BytesIO(archive_data)) as archive:
                 for member in archive.infolist():
-                    relative = _safe_archive_path(member.filename)
+                    relative = safe_archive_path(member.filename)
                     if relative not in selected or member.is_dir() or member.file_size > MAX_FILE_BYTES:
                         continue
                     target = Path(root, relative)

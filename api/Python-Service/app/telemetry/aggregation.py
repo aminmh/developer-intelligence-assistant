@@ -9,7 +9,8 @@ import re
 from uuid import NAMESPACE_URL, uuid5
 
 from telemetry.registry import default_registry
-from telemetry.runtime import ClickHouseRuntime, runtime_sampling_policy, snapshot_definitions
+from inspection.revisions import snapshot_definitions
+from telemetry.runtime import ClickHouseRuntime, runtime_sampling_policy
 from telemetry.snapshot import runtime_reference, storage_id
 from telemetry.rollups import roll_up_closed_hours
 from telemetry.span_schema import SPAN_SCOPE

@@ -46,9 +46,7 @@ def _zip(files: dict[str, str | bytes]) -> bytes:
 
 
 def test_archive_inventory_lists_names_and_sizes_with_source_rules(monkeypatch):
-    import code_quality.service as service
-
-    monkeypatch.setattr(service, "MAX_FILE_BYTES", 10)
+    monkeypatch.setattr("infra.source_archive.MAX_FILE_BYTES", 10)
     archive = _zip({
         "shop/README.md": "# Shop\n", "shop/.gitlab-ci.yml": "test:\n", "shop/composer.lock": "x" * 50,
         "shop/vendor/acme/README.md": "# vendored\n", "shop/legacy/docs/old.md": "# old\n",

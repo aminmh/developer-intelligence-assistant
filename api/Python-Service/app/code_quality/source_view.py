@@ -5,13 +5,7 @@ import io
 from pathlib import PurePosixPath
 import zipfile
 
-from code_quality.service import (
-    LANGUAGE_BY_SUFFIX,
-    MAX_ARCHIVE_ENTRIES,
-    MAX_FILE_BYTES,
-    _is_excluded_source_path,
-    _safe_archive_path,
-)
+from infra.source_archive import LANGUAGE_BY_SUFFIX, MAX_ARCHIVE_ENTRIES, MAX_FILE_BYTES, is_excluded_source_path, safe_archive_path
 from telemetry.snapshot import Snapshot, source_filter
 
 SOURCE_WINDOW_LINES = 100
@@ -64,7 +58,7 @@ def list_source_tree(archive_data: bytes) -> tuple[list[str], str]:
             if len(entries) > MAX_ARCHIVE_ENTRIES:
                 raise SourceViewError("The source archive exceeds the file limit.")
             for entry in entries:
-                relative = _safe_archive_path(entry.filename.rstrip("/"))
+                relative = safe_archive_path(entry.filename.rstrip("/"))
                 if not relative or _is_archive_metadata_path(relative) or len(relative) > 1024:
                     continue
                 if not entry.is_dir():
@@ -146,7 +140,7 @@ def list_indexed_source_tree(
                 payload = record.payload or {}
                 path = payload.get("file_path") or payload.get("file")
                 if isinstance(path, str):
-                    normalized = _safe_archive_path(path)
+                    normalized = safe_archive_path(path)
                     if normalized and not _is_archive_metadata_path(normalized):
                         paths.add(normalized)
             if offset is None:
@@ -186,12 +180,12 @@ def read_source_window(
     """Return at most 100 line-numbered source lines around the cited line."""
     if not isinstance(file_path, str) or not file_path or len(file_path) > 1024 or any(ord(char) < 32 for char in file_path):
         raise SourceViewError("Select a valid source file.")
-    normalized = _safe_archive_path(file_path)
+    normalized = safe_archive_path(file_path)
     if normalized != file_path:
         raise SourceViewError("The requested source path is invalid.")
     path = PurePosixPath(normalized)
     if (not path.suffix or path.suffix.lower() not in LANGUAGE_BY_SUFFIX
-            or _is_excluded_source_path(normalized)):
+            or is_excluded_source_path(normalized)):
         raise SourceViewError("This file is not an assessable business source file.")
     if type(line) is not int or line < 1:
         raise SourceViewError("Select a valid source line.")

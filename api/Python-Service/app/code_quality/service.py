@@ -9,7 +9,7 @@ import io
 import json
 import logging
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import re
 import sqlite3
 import sys
@@ -18,6 +18,10 @@ from uuid import uuid4
 import zipfile
 
 from infra.settings import settings
+from infra.source_archive import (
+    LANGUAGE_BY_SUFFIX, MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES, MAX_FILES, MAX_FILE_BYTES, MAX_SCAN_BYTES,
+    is_excluded_source_path, safe_archive_path,
+)
 
 from code_quality.false_positives import FalsePositiveStore, prompt_notes, split_false_positives
 from code_quality.categories import (  # noqa: E402 — re-exported for rules, business rules and the API
@@ -35,14 +39,6 @@ BUSINESS_RULE_RUBRIC_VERSION = "code-quality-rubric-11"
 AI_CLEAN_CODE_REVIEW_VERSION = "ai-clean-code-review-2"
 DETERMINISTIC_SCORING_VERSION = "deterministic-category-score-1"
 SCORING_PARAMETERS = {"temperature": 0.0, "top_p": 1.0}
-# Indexed revisions may include dependency and build artifacts that make the
-# immutable ZIP larger than the model/scanner input. Keep archive loading
-# bounded while retaining the stricter per-file and total-source scan limits.
-MAX_ARCHIVE_BYTES = 256 * 1024 * 1024
-MAX_FILES = 20_000
-MAX_ARCHIVE_ENTRIES = MAX_FILES * 5
-MAX_FILE_BYTES = 2 * 1024 * 1024
-MAX_SCAN_BYTES = 48 * 1024 * 1024
 MAX_FINDINGS = 500
 MAX_AI_CLEAN_CODE_FINDINGS = 8
 MAX_AI_CLEAN_CODE_CONTEXTS = 4
@@ -52,19 +48,6 @@ MAX_RULE_EVIDENCE_IDS = 8
 MAX_MODEL_OUTPUT = 24_000
 ASSESSMENT_MODEL_TIMEOUT_SECONDS = 120
 
-LANGUAGE_BY_SUFFIX = {
-    ".py": "python", ".pyi": "python", ".js": "javascript", ".jsx": "javascript",
-    ".mjs": "javascript", ".cjs": "javascript", ".ts": "typescript", ".tsx": "typescript",
-    ".php": "php", ".java": "java", ".kt": "kotlin", ".kts": "kotlin",
-    ".go": "go", ".rs": "rust", ".rb": "ruby", ".cs": "csharp", ".c": "c",
-    ".h": "c", ".cc": "cpp", ".cpp": "cpp", ".hpp": "cpp", ".swift": "swift",
-    ".scala": "scala", ".sh": "shell", ".bash": "shell", ".sql": "sql",
-    ".html": "html", ".htm": "html", ".css": "css", ".scss": "css",
-    ".vue": "vue", ".svelte": "svelte", ".dart": "dart", ".ex": "elixir",
-    ".exs": "elixir", ".lua": "lua", ".r": "r", ".pl": "perl", ".erl": "erlang",
-    ".clj": "clojure", ".cljs": "clojure", ".tf": "hcl", ".hcl": "hcl",
-    ".m": "objective-c", ".mm": "objective-c",
-}
 SUPPORTED_LANGUAGES = sorted(set(LANGUAGE_BY_SUFFIX.values()))
 NON_SOURCE_SUFFIXES = {".md", ".json", ".json5", ".yaml", ".yml", ".toml", ".xml", ".txt",
                        ".csv", ".lock", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp",
@@ -74,19 +57,6 @@ NON_SOURCE_SUFFIXES = {".md", ".json", ".json5", ".yaml", ".yml", ".toml", ".xml
                        ".gradle", ".class", ".jar", ".war", ".ear", ".pyc", ".pyo",
                        ".tsbuildinfo", ".o", ".so", ".dylib", ".dll", ".exe"}
 
-# Exclude generated and operational artifacts by path segment instead of
-# assuming that application code lives under a particular source directory.
-EXCLUDED_SOURCE_DIRS = {
-    ".git", ".hg", ".svn", "node_modules", "vendor", "bower_components",
-    "dist", "build", "out", "target", "bin", "obj", "coverage", ".coverage",
-    "__pycache__", "__pypackages__", "site-packages", "venv", ".venv", "pods",
-    "carthage", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".nox",
-    ".cache", ".next", ".nuxt", ".output", ".angular", ".turbo", ".svelte-kit",
-    ".vite", ".parcel-cache",
-    "tmp", "temp", "generated", "gen", "docs", "examples",
-    "fixtures", "samples",
-}
-GENERATED_SOURCE_NAMES = (".min.js", ".min.css", ".generated.", ".g.cs", ".g.dart", ".pb.go")
 
 class AssessmentError(ValueError):
     """Safe, client-actionable assessment error."""
@@ -251,37 +221,11 @@ def _validate_weights(value: Any) -> dict[str, int]:
     return {key: value[key] for key in CATEGORIES}
 
 
-def _safe_archive_path(name: str) -> str | None:
-    path = PurePosixPath(name)
-    if path.is_absolute() or ".." in path.parts or "\\" in name or not path.parts:
-        return None
-    return path.as_posix()
-
-
-def _is_excluded_source_path(relative: str) -> bool:
-    path = PurePosixPath(relative)
-    directories = [part.lower() for part in path.parts[:-1]]
-    if any(part in EXCLUDED_SOURCE_DIRS for part in directories):
-        return True
-    for index, part in enumerate(directories):
-        parent = directories[index - 1] if index else ""
-        if part in {"cache", "caches"} and (index == 0 or parent in {"storage", "framework", "var", "tmp", "temp", "bootstrap"}):
-            return True
-        if part in {"log", "logs"} and (index == 0 or parent in {"storage", "var", "tmp", "temp"}):
-            return True
-    if any(directories[index:index + 2] == ["storage", "framework"] for index in range(len(directories) - 1)):
-        return True
-    filename = path.name.lower()
-    if filename in {"build.gradle.kts", "settings.gradle.kts"}:
-        return True
-    return any(marker in filename for marker in GENERATED_SOURCE_NAMES)
-
-
 def _archive_wrapper(entries: list[zipfile.ZipInfo]) -> str:
     """The wrapper folder(s) above the project, by the rule the evidence inventory and agent tools use."""
     from code_quality.evidence_files import wrapper_of
 
-    paths = [path for entry in entries if not entry.is_dir() for path in [_safe_archive_path(entry.filename)] if path]
+    paths = [path for entry in entries if not entry.is_dir() for path in [safe_archive_path(entry.filename)] if path]
     return wrapper_of(paths)
 
 
@@ -309,12 +253,12 @@ def inventory_archive(archive_data: bytes, exclusion_patterns: list[str] | None 
                 raise AssessmentError("The indexed source archive exceeds assessment limits.")
             wrapper = _archive_wrapper(entries) if patterns else ""
             for entry in entries:
-                relative = _safe_archive_path(entry.filename.rstrip("/"))
+                relative = safe_archive_path(entry.filename.rstrip("/"))
                 if not relative or entry.is_dir():
                     continue
                 suffix = Path(relative).suffix.lower()
                 language = LANGUAGE_BY_SUFFIX.get(suffix)
-                if language and _is_excluded_source_path(relative):
+                if language and is_excluded_source_path(relative):
                     excluded_files += 1
                     continue
                 source_like = bool(language) or bool(suffix and suffix not in NON_SOURCE_SUFFIXES)
@@ -413,7 +357,7 @@ def _openapi_from_archive(archive_data: bytes, _files: list[str] | None = None) 
     try:
         with zipfile.ZipFile(io.BytesIO(archive_data)) as archive:
             members = sorted(((relative, info) for info in archive.infolist()
-                              if not info.is_dir() and (relative := _safe_archive_path(info.filename))
+                              if not info.is_dir() and (relative := safe_archive_path(info.filename))
                               and re.search(r"(^|/)(openapi|swagger)\.(json|ya?ml)$", relative, re.I)
                               and "node_modules/" not in relative and "vendor/" not in relative
                               and not is_secret_path(relative)),
@@ -1179,10 +1123,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     except Exception as exc:  # noqa: BLE001 — a failing inventory is reported, never fatal
         evidence_inventory = None
         analyzer_failures.append({"name": "evidence-files", "reason": f"The evidence file inventory failed ({type(exc).__name__})."})
-    from code_quality.external_analyzers import (
-        ExternalAnalyzerSettingsStore,
-        effective_worker_target,
-    )
+    from analyzer_worker.settings import ExternalAnalyzerSettingsStore, effective_worker_target
     from code_quality.remote_worker import run_worker
     # Framework taint sources and sinks for Psalm come from the detected framework plugins
     # (capability taint_model; decision: bundled-security-rules-are-redistributable).

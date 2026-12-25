@@ -1,0 +1,286 @@
+# Imports that cross a module boundary config/modules.yml does not allow: importing file -> imported files.
+# Recorded when the check was added (.archcore/modules/modularize-dia.plan.md, T9). Only remove lines:
+# test_module_boundaries.py fails on a crossing missing here and on a line whose crossing is gone.
+agent/core/js_facts.py:
+  - projects.frontend.parsing
+  - projects.frontend.ui_map
+agent/migration/adapters.py:
+  - analysis.schema_migrations
+agent/plugins/frameworks/express/plugin.py:
+  - projects.frontend.parsing
+agent/plugins/frameworks/express/routes.py:
+  - projects.frontend.parsing
+agent/plugins/frameworks/frontend/plugin.py:
+  - projects.frontend.ui_map
+agent/plugins/frameworks/nestjs/routes.py:
+  - projects.frontend.parsing
+agent/plugins/frameworks/nextjs/routes.py:
+  - projects.frontend.parsing
+agent/plugins/languages/javascript/assertions.py:
+  - projects.frontend.parsing
+  - testguard.strength
+agent/plugins/languages/javascript/mocks.py:
+  - projects.frontend.parsing
+agent/plugins/languages/javascript/testing.py:
+  - projects.frontend.parsing
+agent/plugins/languages/javascript/web.py:
+  - projects.frontend.parsing
+agent/plugins/languages/php/assertions.py:
+  - testguard.strength
+agent/plugins/languages/php/strict_types.py:
+  - code_quality.framework_evidence
+  - code_quality.taint_analysis
+agent/plugins/languages/php/testing.py:
+  - code_quality.evidence_files
+agent/plugins/languages/python/assertions.py:
+  - testguard.strength
+agent_tools/builtins.py:
+  - agent_tools.contracts
+  - agent_tools.frontend
+  - agent_tools.regression
+  - agent_tools.static_rules
+  - agent_tools.testing
+agent_tools/navigation.py:
+  - code_quality.evidence_files
+agent_tools/runtime.py:
+  - agent_tools.approvals
+agent_tools/source.py:
+  - code_quality.exclusions
+  - code_quality.service
+agent_tools/testing.py:
+  - projects.frontend.service
+api_contracts/ai_drift.py:
+  - telemetry.analysis
+api_contracts/runtime_observations.py:
+  - telemetry.runtime
+api_contracts/service.py:
+  - testguard.crossapp
+  - testguard.service
+bootstrap/churn.py:
+  - code_quality.history_secrets
+bootstrap/ranking.py:
+  - code_quality.testing_checks
+bootstrap/service.py:
+  - code_quality.framework_evidence
+  - code_quality.history_secrets
+  - telemetry.sentry.connection
+  - telemetry.sentry.store
+checkins/improvement_plan.py:
+  - telemetry.analysis
+checkins/latency.py:
+  - telemetry.runtime
+checkins/plan_evidence.py:
+  - api_contracts.service
+  - code_quality.ai_suggestions
+  - code_quality.false_positives
+  - code_quality.service
+  - regression.store
+  - release.gate
+  - release.store
+  - telemetry.analysis
+checkins/root_cause.py:
+  - telemetry.analysis
+code_quality/business_rules.py:
+  - code_quality.service
+code_quality/frontend_checks.py:
+  - projects.frontend.parsing
+code_quality/http.py:
+  - code_quality.business_rules
+  - code_quality.rule_assist
+  - code_quality.rule_code
+  - code_quality.rule_index
+  - code_quality.rule_search
+  - telemetry.runtime
+  - telemetry.sentry.store
+code_quality/live.py:
+  - regression.replay
+code_quality/live_performance.py:
+  - telemetry.runtime
+  - telemetry.span_schema
+code_quality/performance.py:
+  - telemetry.runtime
+  - telemetry.span_schema
+code_quality/revision_deletion.py:
+  - telemetry.rollups
+  - telemetry.runtime
+code_quality/rule_assist.py:
+  - telemetry.analysis
+code_quality/rule_code.py:
+  - code_quality.semantic_context
+code_quality/rule_generation.py:
+  - telemetry.analysis
+code_quality/rule_index.py:
+  - code_quality.service
+code_quality/service.py:
+  - code_quality.rule_index
+  - code_quality.rule_search
+  - projects.frontend.service
+  - telemetry.browser
+data_admin/deletion.py:
+  - code_quality.revision_deletion
+  - telemetry.runtime
+data_admin/inventory.py:
+  - telemetry.rollups
+  - telemetry.runtime
+data_admin/ownership.py:
+  - code_quality.rule_search
+data_checks/draft.py:
+  - code_quality.rule_index
+  - telemetry.analysis
+handoff/activity.py:
+  - regression.store
+  - regression.verification
+handoff/brief.py:
+  - api_contracts.service
+  - code_quality.rule_index
+  - release.store
+handoff/context.py:
+  - api_contracts.store
+  - checkins.codeowners
+  - code_quality.rule_index
+  - release.store
+  - telemetry.runtime
+handoff/history.py:
+  - code_quality.history_secrets
+handoff/http.py:
+  - code_quality.http
+handoff/items.py:
+  - checkins.plan_store
+  - checkins.roadmap
+  - checkins.store
+handoff/notes.py:
+  - telemetry.analysis
+handoff/work_log.py:
+  - code_quality.history_secrets
+  - regression.store
+index/indexing_service.py:
+  - api_contracts.service
+  - release.auto
+index/llamaindex_layer.py:
+  - rag.query_normalizer
+  - rag.reranker
+index/storage.py:
+  - code_quality.history_secrets
+infra/providers.py:
+  - rag.doc_retrieval
+inspection/impact_service.py:
+  - telemetry.sentry.store
+knowledge/service.py:
+  - code_quality.framework_evidence
+pipelines/orchestrator.py:
+  - rag.doc_retrieval
+projects/frontend/component_context.py:
+  - telemetry.request_evidence
+projects/frontend/handlers.py:
+  - testguard.crossapp
+projects/frontend/service.py:
+  - code_quality.frontend_checks
+  - code_quality.frontend_reports
+projects/js_ts_index.py:
+  - projects.frontend.parsing
+rag/answer_service.py:
+  - projects.frontend.component_context
+  - projects.frontend.service
+regression/coverage.py:
+  - code_quality.testing_checks
+regression/drafted_rules.py:
+  - code_quality.analyzers
+  - code_quality.rule_generation
+  - code_quality.rules
+  - code_quality.service
+  - telemetry.analysis
+regression/equivalence.py:
+  - telemetry.analysis
+regression/frontend_release.py:
+  - code_quality.frontend_reports
+regression/http.py:
+  - code_quality.http
+regression/inferred_contract.py:
+  - api_contracts.breaking
+  - code_quality.framework_evidence
+regression/probes.py:
+  - code_quality.performance
+regression/provenance.py:
+  - release.gate
+regression/ranking.py:
+  - code_quality.framework_evidence
+  - telemetry.runtime
+  - telemetry.sentry.spans
+regression/replay.py:
+  - code_quality.performance
+  - telemetry.runtime
+  - telemetry.span_schema
+  - testguard.compare
+regression/replay_service.py:
+  - code_quality.framework_evidence
+  - code_quality.performance
+regression/service.py:
+  - api_contracts.breaking
+  - api_contracts.store
+  - code_quality.framework_evidence
+  - code_quality.frontend_reports
+  - projects.frontend.service
+  - testguard.service
+regression/static_rules_diff.py:
+  - code_quality.analyzers
+  - code_quality.rules
+  - code_quality.service
+regression/store.py:
+  - code_quality.performance
+regression/verification.py:
+  - release.gate
+routers/embedding_jobs.py:
+  - rag.router
+routers/frontend.py:
+  - telemetry.request_evidence
+runs/store.py:
+  - code_quality.performance
+  - regression.store
+telemetry/git_source.py:
+  - code_quality.history_secrets
+telemetry/http.py:
+  - analysis.index_baseline
+  - analysis.schema_drafts
+  - api_contracts.service
+  - rag.revision_source
+  - release.auto
+  - telemetry.analysis
+  - telemetry.browser
+  - telemetry.events
+  - telemetry.host_metrics
+  - telemetry.index_analysis
+  - telemetry.policy
+  - telemetry.profile_tokens
+  - telemetry.profiles
+  - telemetry.revision_activity
+  - telemetry.runtime
+  - telemetry.runtime_provisioning
+  - telemetry.runtime_storage
+telemetry/request_evidence.py:
+  - projects.frontend.handlers
+  - telemetry.sentry.store
+telemetry/retention.py:
+  - code_quality.revision_deletion
+  - code_quality.service
+  - handoff.holds
+telemetry/runtime.py:
+  - telemetry.sentry.spans
+telemetry/sentry/spans.py:
+  - telemetry.runtime
+  - telemetry.span_schema
+telemetry/source.py:
+  - api_contracts.service
+  - code_quality.revision_deletion
+  - release.auto
+testguard/config.py:
+  - projects.frontend.parsing
+  - projects.frontend.ui_map
+testguard/crossapp.py:
+  - api_contracts.conformance
+  - api_contracts.store
+  - projects.frontend.service
+testguard/fixtures.py:
+  - api_contracts.store
+  - projects.frontend.service
+testguard/service.py:
+  - code_quality.framework_evidence
