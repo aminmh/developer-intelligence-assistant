@@ -328,7 +328,7 @@ def test_stored_export_is_read_back_only_in_its_version(export_dir):
 
 
 def test_stored_export_is_removed_with_the_last_revision_of_its_archive(export_dir):
-    from code_quality.revision_deletion import _remove_archive_caches
+    from index.revision_removal import _remove_archive_caches
     from lsp import export_store
 
     assert export_store.store_export(SHA, IDENTITY, {"reuse": {"php": REUSE}})

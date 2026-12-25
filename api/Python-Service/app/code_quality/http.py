@@ -57,7 +57,7 @@ from code_quality.remote_worker import (
     list_sonarqube_issues as list_worker_sonarqube_issues,
 )
 from telemetry.snapshot import source_reference, validate_project_id, validate_revision_id
-from code_quality.revision_deletion import RevisionBusy, RevisionStorageUnavailable, remove_revision
+from index.revision_removal import RevisionBusy, RevisionStorageUnavailable, remove_revision
 
 router = APIRouter(prefix="/code-quality", tags=["Code quality assessment"])
 MAX_PERFORMANCE_REQUEST_BYTES = 100_000

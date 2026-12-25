@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from code_quality.history_secrets import HISTORY_REF, _environment, _git, unpack_history
+from infra.git_history import HISTORY_REF, git_environment, load_history, run_git, unpack_history
 
 MAX_COMMITS = 500
 MAX_FILES_PER_COMMIT = 200
@@ -76,18 +76,18 @@ def read_range(data: bytes | None, head_sha: str, base_sha: str | None, *, timeo
 def _read(root: Path, bundle: bytes, shallow: list[str], head_sha: str, base_sha: str | None, timeout: int) -> dict[str, Any]:
     home, repo = root / "home", root / "repo.git"
     home.mkdir(mode=0o700)
-    env = _environment(home)
+    env = git_environment(home)
     bundle_path = root / "history.bundle"
     bundle_path.write_bytes(bundle)
-    _git(["init", "--quiet", "--bare", str(repo)], env, root, 30)
+    run_git(["init", "--quiet", "--bare", str(repo)], env, root, 30)
     if shallow:
         (repo / "shallow").write_text("".join(f"{commit}\n" for commit in shallow), encoding="ascii")
-    _git(["bundle", "unbundle", str(bundle_path)], env, repo, timeout)
-    _git(["update-ref", HISTORY_REF, head_sha], env, repo, 30)
+    run_git(["bundle", "unbundle", str(bundle_path)], env, repo, timeout)
+    run_git(["update-ref", HISTORY_REF, head_sha], env, repo, 30)
     status, reason, revision_range = "complete", None, HISTORY_REF
     if base_sha:
         try:
-            base = _git(["rev-parse", "--verify", "--quiet", f"{base_sha}^{{commit}}"], env, repo, 30)
+            base = run_git(["rev-parse", "--verify", "--quiet", f"{base_sha}^{{commit}}"], env, repo, 30)
         except subprocess.CalledProcessError:
             base = ""
         if base:
@@ -105,8 +105,6 @@ def _read(root: Path, bundle: bytes, shallow: list[str], head_sha: str, base_sha
 
 def load_for_revision(project_id: str, revision: dict[str, Any]) -> bytes | None:
     """The stored history artifact of a Git revision, or None (uploads and working trees have none)."""
-    from code_quality.history_secrets import load_history
-
     try:
         return load_history(project_id, revision)
     except Exception:  # noqa: BLE001 — unreadable storage reads as "no history"; the brief says so

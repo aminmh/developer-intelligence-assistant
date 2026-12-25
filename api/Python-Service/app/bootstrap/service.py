@@ -43,7 +43,7 @@ def _sentry_issues(project_id: str) -> list[dict[str, Any]] | None:
 def _history(project_id: str, snapshot: dict[str, Any]) -> tuple[Any, str | None]:
     """(Churn or None, note) from the history stored with a Git-synced revision."""
     from bootstrap.churn import churn_from_history
-    from code_quality.history_secrets import load_history
+    from infra.git_history import load_history
 
     try:
         data = load_history(project_id, snapshot)

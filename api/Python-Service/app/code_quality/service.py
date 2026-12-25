@@ -210,6 +210,20 @@ class ReportStore:
         return cursor.rowcount == 1
 
 
+def reported_revisions(project_id: str) -> set[str]:
+    """Retention keeps these revisions (registered in main.py)."""
+    with ReportStore()._connect() as db:
+        rows = db.execute("SELECT DISTINCT revision_id FROM assessment_reports WHERE project_id=?",
+                          (project_id,)).fetchall()
+    return {row[0] for row in rows if row[0]}
+
+
+def remove_revision_reports(project_id: str, revision_id: str) -> None:
+    """Goes with a removed revision (registered in main.py)."""
+    with ReportStore()._connect() as db:
+        db.execute("DELETE FROM assessment_reports WHERE project_id=? AND revision_id=?", (project_id, revision_id))
+
+
 def _validate_weights(value: Any) -> dict[str, int]:
     if not isinstance(value, dict) or set(value) != set(CATEGORIES):
         raise AssessmentError("Provide a weight for each assessment category.")
@@ -1203,9 +1217,10 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     # next to their archive. On the worker when it offers the scanner, otherwise here.
     run_progress.step("Static analysis", "Scanning commit history for secrets")
     from code_quality import history_secrets
+    from infra.git_history import load_history
     history_result, history_on_worker = None, False
     try:
-        history_data = history_secrets.load_history(project_id, snapshot)
+        history_data = load_history(project_id, snapshot)
         if history_data is None:
             history_result = history_secrets.not_applicable(
                 "Only Git-synchronized revisions carry history; synchronize the repository to scan it.")

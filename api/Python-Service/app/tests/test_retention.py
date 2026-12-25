@@ -46,17 +46,17 @@ POLICY = {"keep_latest": 2, "pinned": []}
 def test_keeps_the_latest_n_ready_revisions_and_removes_the_rest():
     rows = [rev(6), rev(5, state="indexing"), rev(4), rev(3), rev(2, state="failed"), rev(1)]
     # 2 failed and a newer revision is ready, so its failure is only clutter; 5 is still indexing and is left alone.
-    assert ids(removable_revisions("shop", registry=Registry(rows), policy=POLICY, reported=set(), git_revisions=set())) == [3, 2, 1]
+    assert ids(removable_revisions("shop", registry=Registry(rows), policy=POLICY, git_revisions=set())) == [3, 2, 1]
 
 
 def test_a_failed_revision_is_kept_until_a_newer_one_is_ready_and_protections_still_apply():
     newest_failed = [rev(3, "git", "failed"), rev(2, "git"), rev(1, "git", "failed")]
     removable = removable_revisions("shop", registry=Registry(newest_failed), policy={"keep_latest": 3, "pinned": []},
-                                    reported=set(), git_revisions=set())
+                                    git_revisions=set())
     assert ids(removable) == [1]   # 3 is the newest push and its failure stays visible; 1 is older than ready 2
 
     protected = removable_revisions("shop", registry=Registry(newest_failed, deployed={f"{1:040x}"}),
-                                    policy={"keep_latest": 3, "pinned": []}, reported=set(), git_revisions=set())
+                                    policy={"keep_latest": 3, "pinned": []}, git_revisions=set())
     assert protected == []         # a failed revision with a running deployment is never removed
 
 
@@ -64,7 +64,8 @@ def test_usage_explains_retention_and_agrees_with_cleanup_candidates():
     rows = [rev(9), rev(8), rev(7, "git"), rev(6), rev(5), rev(4), rev(3), rev(2, state="failed")]
     registry = Registry(rows, deployed={f"{7:040x}"})
     kwargs = {"registry": registry, "project_id": "shop", "policy": {"keep_latest": 2, "pinned": [rev(6)["revision_id"]]},
-              "reported": {rev(5)["revision_id"]}, "git_revisions": {rev(4)["revision_id"]}}
+              "kept_for": {rev(5)["revision_id"]: ["Has a Code Quality assessment report."]},
+              "git_revisions": {rev(4)["revision_id"]}}
     usage = retention.revision_usage(rows, **kwargs)
     expected_reasons = {9: "Latest ready", 8: "kept by retention", 7: "running deployment",
                         6: "Pinned", 5: "assessment report", 4: "Git source"}
@@ -79,7 +80,7 @@ def test_usage_explains_retention_and_agrees_with_cleanup_candidates():
 def test_usage_protects_the_newest_working_tree_separately():
     rows = [rev(5), rev(4, "working_tree"), rev(3, "working_tree"), rev(2)]
     usage = retention.revision_usage(rows, registry=Registry(rows), project_id="shop",
-                                     policy=POLICY, reported=set(), git_revisions=set())
+                                     policy=POLICY, git_revisions=set())
     assert usage[rev(4)["revision_id"]]["status"] == "kept"
     assert usage[rev(3)["revision_id"]]["status"] == "unused"
     assert usage[rev(2)["revision_id"]]["status"] == "kept"
@@ -89,17 +90,18 @@ def test_reports_pins_git_sync_and_deployments_protect_old_revisions():
     rows = [rev(5), rev(4), rev(3, "git"), rev(2), rev(1), rev(0)]
     protected = removable_revisions("shop", registry=Registry(rows, deployed={f"{3:040x}"}),
                                     policy={"keep_latest": 2, "pinned": [rev(2)["revision_id"]]},
-                                    reported={rev(1)["revision_id"]}, git_revisions={rev(0)["revision_id"]})
+                                    kept_for={rev(1)["revision_id"]: ["Has a Code Quality assessment report."]},
+                                    git_revisions={rev(0)["revision_id"]})
     assert protected == []
 
 
 def test_working_trees_roll_outside_n_and_the_latest_is_never_removed():
     rows = [rev(9, "working_tree"), rev(8, "working_tree"), rev(7), rev(6, "working_tree"), rev(5), rev(4)]
     removable = removable_revisions("shop", registry=Registry(rows), policy={"keep_latest": 1, "pinned": []},
-                                    reported=set(), git_revisions=set())
+                                    git_revisions=set())
     assert ids(removable) == [8, 6, 5, 4]
     only_old = removable_revisions("shop", registry=Registry([rev(3, "working_tree")]), policy=POLICY,
-                                   reported=set(), git_revisions=set())
+                                   git_revisions=set())
     assert only_old == []
 
 
@@ -131,7 +133,7 @@ def test_cleanup_removes_planned_revisions_and_retries_busy_ones_later(monkeypat
 def test_removing_the_last_revision_of_an_archive_drops_its_repo_map_and_code_cache(tmp_path, monkeypatch):
     import agent_tools.repo_map as repo_map
     import agent_tools.source as source
-    from code_quality.revision_deletion import _remove_archive_caches
+    from index.revision_removal import _remove_archive_caches
 
     checksum = "a" * 64
     monkeypatch.setenv("REPO_MAP_DIR", str(tmp_path / "maps"))
@@ -167,7 +169,7 @@ def test_an_interrupted_removal_is_retried_whatever_the_policy(monkeypatch):
         def list_git_sources(self):
             return []
 
-    monkeypatch.setattr(retention, "_reported_revisions", lambda project_id: set())
+    monkeypatch.setattr(retention, "_keepers", {})
     stuck = rev(1, state="deleting")
     plan = retention.plan_cleanup(registry=Live([rev(2), stuck]), store=Store())
     assert ids(plan["shop"]) == [1]
@@ -175,13 +177,12 @@ def test_an_interrupted_removal_is_retried_whatever_the_policy(monkeypatch):
 
 def test_a_revision_held_for_a_project_handoff_is_kept():
     rows = [rev(n) for n in range(6, 0, -1)]
-    held = {rev(2)["revision_id"]}
-    removable = removable_revisions("shop", registry=Registry(rows), policy=POLICY, reported=set(), git_revisions=set(),
-                                    held=held)
+    held = {rev(2)["revision_id"]: ["Held for a project handoff."]}
+    removable = removable_revisions("shop", registry=Registry(rows), policy=POLICY, git_revisions=set(), kept_for=held)
     assert ids(removable) == [4, 3, 1]
-    usage = retention.revision_usage(rows, registry=Registry(rows), project_id="shop", policy=POLICY, reported=set(),
-                                     git_revisions=set(), held=held)
-    assert usage[rev(2)["revision_id"]] == {"status": "kept", "reasons": [retention.HELD_REASON]}
+    usage = retention.revision_usage(rows, registry=Registry(rows), project_id="shop", policy=POLICY,
+                                     git_revisions=set(), kept_for=held)
+    assert usage[rev(2)["revision_id"]] == {"status": "kept", "reasons": ["Held for a project handoff."]}
 
 
 def test_cleanup_reads_holds_and_a_missing_or_unreadable_store_holds_nothing(tmp_path, monkeypatch):
@@ -230,8 +231,7 @@ def test_a_recorded_release_baseline_is_kept_until_another_commit_replaces_it(tm
     registry, store = LiveRegistry([rev(n, "git") for n in range(6, 0, -1)]), ReleaseStore(tmp_path / "release.sqlite")
     monkeypatch.setattr(release.baseline, "default_store", lambda: store)
     monkeypatch.setattr(release.baseline, "_registry", lambda: registry)
-    monkeypatch.setattr(retention, "_reported_revisions", lambda project_id: set())
-    monkeypatch.setattr(retention, "_held_revisions", lambda project_id: set())
+    monkeypatch.setattr(retention, "_keepers", {"release-gate": retention._keepers["release-gate"]})
     monkeypatch.setattr(retention, "get_policy", lambda project_id, store=None: POLICY)
 
     def removed():
@@ -257,8 +257,6 @@ def test_cleanup_chooses_nothing_for_a_project_whose_kept_revisions_cannot_be_re
 
     monkeypatch.setattr(retention, "_keepers", {})
     retention.keep_revisions("release-gate", "Recorded release baseline of an environment.", kept)
-    monkeypatch.setattr(retention, "_reported_revisions", lambda project_id: set())
-    monkeypatch.setattr(retention, "_held_revisions", lambda project_id: set())
     monkeypatch.setattr(retention, "get_policy", lambda project_id, store=None: POLICY)
     rows = [rev(4), rev(3), rev(2), rev(1, state="deleting")]
     plan = retention.plan_cleanup(registry=LiveRegistry(rows, ("other", "shop")), store=Store())

@@ -398,7 +398,14 @@ app.include_router(testguard_router)
 from release.http import router as release_router  # noqa: E402 — after app exists
 app.include_router(release_router)
 from release.baseline import recorded_revisions  # noqa: E402 — after app exists
+from code_quality.service import remove_revision_reports, reported_revisions  # noqa: E402 — after app exists
+from handoff.holds import held_revisions  # noqa: E402 — after app exists
+from index.revision_removal import remove_with_revision  # noqa: E402 — after app exists
 from telemetry.retention import keep_revisions  # noqa: E402 — after app exists
+# What a feature stores or needs per revision. A feature that is switched off keeps its data, so it still registers.
+remove_with_revision("assessment", remove_revision_reports)
+keep_revisions("assessment", "Has a Code Quality assessment report.", reported_revisions)
+keep_revisions("handoff", "Held for a project handoff.", held_revisions)
 keep_revisions("release-gate", "Recorded release baseline of an environment.", recorded_revisions)
 app.include_router(remote_consent_router)
 app.include_router(tool_approvals_router)

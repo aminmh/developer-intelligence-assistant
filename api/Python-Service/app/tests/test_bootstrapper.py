@@ -56,7 +56,7 @@ def test_complexity_counts_decision_points_per_function_in_each_language():
 
 
 def test_git_history_churn_counts_commits_per_file_and_maps_to_the_revision(tmp_path):
-    from code_quality.history_secrets import HISTORY_REF, pack_history
+    from infra.git_history import HISTORY_REF, pack_history
 
     repo = tmp_path / "repo"
     repo.mkdir()

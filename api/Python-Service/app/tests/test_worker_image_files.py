@@ -20,7 +20,7 @@ _COPY = re.compile(r"^COPY Python-Service/app/(\S+) /app/(\S+)$", re.M)
 API_ONLY = {
     "analyzer_worker.settings": {"data_admin.paths"},
     "code_quality.external_analyzers": {"analyzer_worker.client"},
-    "code_quality.history_secrets": {"index.storage", "telemetry.registry"},
+    "infra.git_history": {"index.storage", "telemetry.registry"},
     "infra.php_cli": {"index.producer_entries", "inspection.graph"},
     "infra.ts_facts": {"agent.core.facts", "index.producer_entries"},
     "lsp.adapters.php": {"index"},

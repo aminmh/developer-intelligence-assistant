@@ -107,7 +107,7 @@ def test_core_uses_no_feature_helper():
 def test_stored_spans_are_read_without_the_runtime_module():
     """Data management, benchmarks, replay and contract checks read ClickHouse through the core's client."""
     readers = ("data_admin/", "code_quality/live_performance.py", "code_quality/performance.py",
-               "code_quality/revision_deletion.py", "regression/replay.py", "api_contracts/runtime_observations.py")
+               "index/revision_removal.py", "regression/replay.py", "api_contracts/runtime_observations.py")
     modules = load_modules()
     found = _pairs({source: targets for source, targets in crossings().items() if source.startswith(readers)})
     assert [pair for pair in sorted(found) if owner(pair[1], modules) == "runtime"] == []

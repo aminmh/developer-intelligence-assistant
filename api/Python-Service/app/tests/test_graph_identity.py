@@ -211,11 +211,11 @@ def test_code_index_save_of_an_unready_revision_is_not_saved_as_complete(saving,
 def test_knowledge_ownership_removed_with_its_revision(monkeypatch, tmp_path):
     from types import SimpleNamespace as NS
 
-    from code_quality import revision_deletion
+    from index import revision_removal
     from telemetry.snapshot import Snapshot
 
     registry = _registry(monkeypatch, tmp_path)
-    monkeypatch.setattr(revision_deletion, "default_registry", lambda: registry)
+    monkeypatch.setattr(revision_removal, "default_registry", lambda: registry)
     identity = _identity(registry, "shop")
     snapshot = Snapshot("shop", None, identity["source_archive_sha256"])
     revision_id = registry.get("shop", snapshot.reference)["revision_id"]
@@ -242,10 +242,10 @@ def test_knowledge_ownership_removed_with_its_revision(monkeypatch, tmp_path):
             return object()
 
     monkeypatch.setattr("index.llamaindex_layer.CodePropertyGraph", Graph)
-    monkeypatch.setattr(revision_deletion, "_delete_graph_in_batches",
+    monkeypatch.setattr(revision_removal, "_delete_graph_in_batches",
                         lambda _store, collections, *_args: graph.extend(collections))
-    monkeypatch.setattr(revision_deletion, "_remove_runtime", lambda *_args: None)
-    monkeypatch.setattr(revision_deletion, "_remove_archive_caches", lambda *_args: None)
+    monkeypatch.setattr(revision_removal, "_remove_runtime", lambda *_args: None)
+    monkeypatch.setattr(revision_removal, "_remove_archive_caches", lambda *_args: None)
     client = NS(list_objects=lambda *a, **k: [])
     monkeypatch.setattr("index.storage.storage", NS(_get_client=lambda: client, tus_bucket="b",
                                                     delete_snapshot_archive=lambda _key: None))
@@ -259,7 +259,7 @@ def test_knowledge_ownership_removed_with_its_revision(monkeypatch, tmp_path):
 
     monkeypatch.setattr("code_quality.service.ReportStore", Reports)
 
-    assert revision_deletion.remove_revision("shop", revision_id) is True
+    assert revision_removal.remove_revision("shop", revision_id) is True
     assert set(dropped) == {snapshot.collection, "knowledge_" + snapshot.collection,
                             "knowledge_" + snapshot.collection + "_cohere_" + "f" * 32}
     assert "knowledge_" + other.collection not in dropped

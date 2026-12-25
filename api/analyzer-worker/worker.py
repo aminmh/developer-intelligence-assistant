@@ -24,6 +24,7 @@ from code_quality.external_analyzers import check_sonarqube_access, list_sonarqu
 from code_quality.scip_index import run_scip
 from code_quality.taint_analysis import run_taint_analysis, validate_stubs
 from code_quality import history_secrets
+from infra import git_history
 from lsp.jobs import run_lsp
 from infra.source_archive import MAX_ARCHIVE_BYTES, MAX_FILE_BYTES, MAX_FILES, MAX_SCAN_BYTES, safe_archive_path
 
@@ -372,7 +373,7 @@ def _validate_history_job(payload: dict[str, Any]) -> tuple[str, str, str, bytes
     if not isinstance(commit_sha, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit_sha):
         raise HTTPException(422, "History scan commit is invalid.")
     encoded, digest = payload.get("history_base64"), payload.get("history_sha256")
-    if not isinstance(encoded, str) or len(encoded) > (history_secrets.MAX_HISTORY_BYTES + 1024 * 1024) * 4 // 3 + 8:
+    if not isinstance(encoded, str) or len(encoded) > (git_history.MAX_HISTORY_BYTES + 1024 * 1024) * 4 // 3 + 8:
         raise HTTPException(413, "History artifact exceeds the transfer limit.")
     try:
         data = base64.b64decode(encoded, validate=True)
@@ -381,7 +382,7 @@ def _validate_history_job(payload: dict[str, Any]) -> tuple[str, str, str, bytes
     if not isinstance(digest, str) or hashlib.sha256(data).hexdigest() != digest:
         raise HTTPException(422, "History artifact digest does not match its contents.")
     try:
-        history_secrets.unpack_history(data, commit_sha)
+        git_history.unpack_history(data, commit_sha)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     return job_id, revision_id, commit_sha, data

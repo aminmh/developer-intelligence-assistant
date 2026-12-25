@@ -1,10 +1,15 @@
-"""Remove the data owned by one immutable source revision."""
+"""Remove the data owned by one immutable source revision.
+
+Spec: @.archcore/code-quality/revision-removal.spec.md. The core removes the archive, index and stored spans; a
+feature registers what it stores per revision with ``remove_with_revision`` in ``main.py``.
+"""
 from __future__ import annotations
 
 import fcntl
 import re
 import threading
 import time
+from typing import Any, Callable
 from urllib.error import HTTPError, URLError
 
 from telemetry.registry import default_registry
@@ -17,6 +22,19 @@ class RevisionBusy(RuntimeError):
 
 class RevisionStorageUnavailable(RuntimeError):
     pass
+
+
+# module -> removes that module's data of (project ID, revision ID).
+_removers: dict[str, Callable[[str, str], Any]] = {}
+
+
+def remove_with_revision(module: str, remove: Callable[[str, str], Any]) -> None:
+    """Call ``remove(project_id, revision_id)`` while a revision is removed.
+
+    If it raises, the revision stays listed as ``deleting`` and the whole removal is retried, so it must accept
+    data that is already gone.
+    """
+    _removers[module] = remove
 
 
 # How long a removal waits for the index worker to stop this revision's own job.
@@ -57,7 +75,6 @@ def _take_worker_lock(registry, project_id: str, reference: str, handle, *,
 
 
 def remove_revision(project_id: str, revision_id: str) -> bool:
-    from code_quality.service import ReportStore
     from index.embedding_rebuild import _locks, _locks_guard
     from index.llamaindex_layer import CodePropertyGraph
     from index.storage import RAG_UPLOADS_PREFIX, storage
@@ -139,7 +156,7 @@ def remove_revision(project_id: str, revision_id: str) -> bool:
                     if archive_key:
                         storage.delete_snapshot_archive(archive_key)
                         if snapshot.commit_sha and not snapshot.dirty:
-                            from code_quality.history_secrets import history_key
+                            from infra.git_history import history_key
                             # Git-synchronized revisions keep their history next to the archive.
                             try:
                                 history = history_key(archive_key, snapshot.commit_sha)
@@ -147,9 +164,8 @@ def remove_revision(project_id: str, revision_id: str) -> bool:
                                 history = None  # an archive key of another layout has no history beside it
                             if history:
                                 storage.delete_snapshot_archive(history)
-                    report_store = ReportStore()
-                    with report_store._connect() as db:
-                        db.execute("DELETE FROM assessment_reports WHERE project_id=? AND revision_id=?", (project_id, revision_id))
+                    for remove in list(_removers.values()):
+                        remove(project_id, revision_id)
                     saved = registry.get_runtime_setting("cohere_embedding_generations")
                     if saved and isinstance(saved.get("value"), dict):
                         state = saved["value"]

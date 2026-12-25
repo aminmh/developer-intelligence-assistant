@@ -376,12 +376,12 @@ def _commit_meta(work: Path, env: dict[str, str], commit: str, branch: str) -> d
 
 
 def _fetch_history(work: Path, env: dict[str, str], commit: str) -> bytes | None:
-    """Up to HISTORY_DEPTH commits behind ``commit`` as a history artifact (code_quality.history_secrets).
+    """Up to HISTORY_DEPTH commits behind ``commit`` as a history artifact (infra.git_history).
 
     Best effort: a failure or an oversized history leaves the revision without a history scan,
     never fails the synchronization.
     """
-    from code_quality.history_secrets import HISTORY_DEPTH, HISTORY_REF, MAX_HISTORY_BYTES, pack_history
+    from infra.git_history import HISTORY_DEPTH, HISTORY_REF, MAX_HISTORY_BYTES, pack_history
 
     try:
         _git(["fetch", "--quiet", f"--depth={HISTORY_DEPTH}", "origin", commit], str(work), env, timeout=180)
@@ -486,7 +486,7 @@ class GitSourceService:
 
     def _store_history(self, project_id: str, commit_sha: str, history: bytes | None) -> bool:
         """Keep the history artifact next to the source archive; a failure only skips the history scan."""
-        from code_quality.history_secrets import history_key
+        from infra.git_history import history_key
 
         put = getattr(self.sources.storage, "put_snapshot_history", None)
         archive_key = self.registry.archive_key(project_id, commit_sha)

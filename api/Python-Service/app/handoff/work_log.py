@@ -51,7 +51,8 @@ class ScanUnavailable(RuntimeError):
 
 def betterleaks_scan(field: str, text: str) -> bool:
     """Scan one field's text through ``betterleaks stdin`` with no inherited configuration (F1: fail closed)."""
-    from code_quality.history_secrets import _environment, scanner
+    from infra.git_history import git_environment
+    from infra.secret_scanner import scanner
 
     binary = scanner()
     if not binary:
@@ -62,7 +63,7 @@ def betterleaks_scan(field: str, text: str) -> bool:
         try:
             run = subprocess.run([binary, "stdin", "--no-banner", "--redact", "--exit-code", str(FOUND_EXIT),
                                   "--ignore-gitleaks-allow", "--report-path", str(Path(temp) / "report.json"),
-                                  "-l", "error"], input=text.encode("utf-8"), cwd=temp, env=_environment(home),
+                                  "-l", "error"], input=text.encode("utf-8"), cwd=temp, env=git_environment(home),
                                  capture_output=True, timeout=SCAN_TIMEOUT, check=False)
         except (OSError, subprocess.SubprocessError) as exc:
             raise ScanUnavailable(type(exc).__name__) from exc

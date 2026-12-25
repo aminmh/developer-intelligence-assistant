@@ -5,8 +5,8 @@ import threading
 
 import pytest
 
-from code_quality import revision_deletion
-from code_quality.revision_deletion import RevisionBusy, _take_worker_lock
+from index import revision_removal
+from index.revision_removal import RevisionBusy, _take_worker_lock
 from telemetry.registry import SnapshotRegistry
 
 
@@ -73,4 +73,4 @@ def test_a_job_that_does_not_stop_in_time_is_reported(registry, worker):
 
 
 def test_the_wait_is_bounded():
-    assert 0 < revision_deletion.WORKER_STOP_WAIT_SECONDS <= 120
+    assert 0 < revision_removal.WORKER_STOP_WAIT_SECONDS <= 120

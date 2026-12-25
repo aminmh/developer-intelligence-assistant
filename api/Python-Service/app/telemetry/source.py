@@ -189,7 +189,7 @@ def index_source(workspace: str, snapshot: Snapshot, force_reindex: bool = False
     graph = CodePropertyGraph()
     if force_reindex:
         # A rebuild replaces the revision's graph nodes as well as its vectors, so nothing stale survives.
-        from code_quality.revision_deletion import _delete_graph_in_batches
+        from index.revision_removal import _delete_graph_in_batches
 
         store = graph._get_graph_store()
         if store is None:

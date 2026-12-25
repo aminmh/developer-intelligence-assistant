@@ -320,7 +320,7 @@ def _run(job_id: str, steps: list[dict[str, Any]], target: dict[str, Any], actor
 
 
 def _remove_revision(project_id: str, revision_id: str) -> str:
-    from code_quality.revision_deletion import remove_revision
+    from index.revision_removal import remove_revision
 
     return "removed" if remove_revision(project_id, revision_id) else "already removed"
 

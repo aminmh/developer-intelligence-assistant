@@ -14,10 +14,7 @@ api_contracts/ai_drift.py:
 api_contracts/service.py:
   - testguard.crossapp
   - testguard.service
-bootstrap/churn.py:
-  - code_quality.history_secrets
 bootstrap/service.py:
-  - code_quality.history_secrets
   - telemetry.sentry.connection
   - telemetry.sentry.store
 checkins/improvement_plan.py:
@@ -60,8 +57,6 @@ code_quality/service.py:
   - code_quality.rule_search
   - projects.frontend.service
   - telemetry.browser
-data_admin/deletion.py:
-  - code_quality.revision_deletion
 data_checks/draft.py:
   - code_quality.rule_index
   - telemetry.analysis
@@ -78,8 +73,6 @@ handoff/context.py:
   - code_quality.rule_index
   - release.store
   - telemetry.runtime
-handoff/history.py:
-  - code_quality.history_secrets
 handoff/http.py:
   - code_quality.http
 handoff/items.py:
@@ -89,10 +82,7 @@ handoff/items.py:
 handoff/notes.py:
   - telemetry.analysis
 handoff/work_log.py:
-  - code_quality.history_secrets
   - regression.store
-index/storage.py:
-  - code_quality.history_secrets
 inspection/impact_service.py:
   - telemetry.sentry.store
 projects/frontend/component_context.py:
@@ -152,15 +142,9 @@ routers/frontend.py:
 runs/store.py:
   - code_quality.performance
   - regression.store
-telemetry/git_source.py:
-  - code_quality.history_secrets
 telemetry/request_evidence.py:
   - projects.frontend.handlers
   - telemetry.sentry.store
-telemetry/retention.py:
-  - code_quality.revision_deletion
-  - code_quality.service
-  - handoff.holds
 telemetry/runtime.py:
   - telemetry.sentry.spans
 telemetry/runtime_http.py:
@@ -168,8 +152,6 @@ telemetry/runtime_http.py:
   - analysis.schema_drafts
 telemetry/sentry/spans.py:
   - telemetry.span_schema
-telemetry/source.py:
-  - code_quality.revision_deletion
 testguard/crossapp.py:
   - api_contracts.conformance
   - api_contracts.store

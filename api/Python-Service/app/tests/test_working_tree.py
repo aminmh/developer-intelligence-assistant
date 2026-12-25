@@ -103,7 +103,7 @@ def test_retention_cleans_superseded_working_trees(registry, monkeypatch):
     service = SourceService(registry, Storage())
     first = service.upload_working_tree("shop", archive("v1"))
     service.upload_working_tree("shop", archive("v2"))
-    monkeypatch.setattr(retention, "_reported_revisions", lambda project_id: set())
+    monkeypatch.setattr(retention, "_keepers", {})
 
     class Store:
         def get(self, key, default=None):
