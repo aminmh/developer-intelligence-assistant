@@ -96,6 +96,10 @@ def test_tests_passing_upload_and_refusals(tmp_path):
     read = verification.add_test_results("pizza", verification_id, passing, store=store, registry=_Registry())
     assert (read["verdict"], read["tests"]["state"]) == ("pass", "passed")
     assert not [row for row in read["unverified"] if row["name"] == "tests"]
+    # The weakened-test check is a different check: it keeps its own name and stays listed until it has run.
+    assert [row["status"] for row in read["unverified"] if row["name"] == "test_changes"] == ["skipped"]
+    names = [row["name"] for row in read["checks"]]
+    assert "tests" not in names and len(names) == len(set(names))
     with pytest.raises(verification.RegressionRequestError, match="DOCTYPE"):
         verification.add_test_results("pizza", verification_id, '<!DOCTYPE x><testsuite/>', store=store)
     with pytest.raises(verification.RegressionRequestError, match="junit_xml is required"):

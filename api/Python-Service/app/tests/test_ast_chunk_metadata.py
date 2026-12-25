@@ -160,5 +160,5 @@ def test_qdrant_ingest_batches_large_projects(monkeypatch):
 
     assert ingested == 130
     assert embed_fails == 0
-    assert qdrant.payload_indexes == ["revision_id", "node_type", "file_path"]
+    assert qdrant.payload_indexes == ["revision_id", "node_type", "file_path", "embed_hash", "embed_profile"]
     assert [len(points) for _, _, points in qdrant.upserts] == [64, 64, 2]

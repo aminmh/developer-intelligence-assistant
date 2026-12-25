@@ -18,7 +18,12 @@ BATCH_INSTRUCTIONS = (
 )
 
 
-def summarize_overflow(rows, *, model, context_limit, complete, usage_for):
+def summarize_overflow(rows, *, model, context_limit, complete, usage_for, fits=lambda summaries: True):
+    """Summaries of ``rows`` in their order, and the usage of each model call.
+
+    ``fits`` says whether the scoring request still holds these summaries. The first ones it refuses, and every row
+    after them, are left out; the caller reports how many. No model call is made for rows that cannot be used.
+    """
     batches = []
     current = []
     for row in rows:
@@ -31,12 +36,10 @@ def summarize_overflow(rows, *, model, context_limit, complete, usage_for):
             current = candidate
     if current:
         batches.append(current)
-    if len(batches) > MAX_BATCHES:
-        raise ValueError("The assessment has too much evidence to process within its batch limit.")
 
     summaries = []
     usages = []
-    for batch in batches:
+    for batch in batches[:MAX_BATCHES]:
         prompt = BATCH_INSTRUCTIONS + json.dumps(batch, ensure_ascii=False, separators=(",", ":"))
         if context_limit > 0 and (
             request_token_bound(BATCH_SYSTEM, prompt, model) + BATCH_COMPLETION_TOKENS
@@ -60,6 +63,10 @@ def summarize_overflow(rows, *, model, context_limit, complete, usage_for):
                               "category": row.get("category"), "file": row.get("file"),
                               "line": row.get("line"), "message": message,
                               **({} if by_id else {"summary_source": "original_message"})})
+        if not fits(summaries):
+            while summaries and not fits(summaries):
+                summaries.pop()
+            break
     return summaries, usages
 
 

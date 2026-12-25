@@ -50,6 +50,7 @@ Not covered: module and boundary findings (@.archcore/regression/dependency-and-
 20. WHEN `get_verification` answers, the MCP server MUST return the verdict, reasons and at most 20 findings, most severe first.
 21. WHEN an IDE request starts a verification or uploads results, the web server MUST require a personal token whose owner operates the project.
 22. WHEN an uploaded test fails without reaching changed code, the verification service MUST add a confirmed finding that needs acceptance.
+23. WHEN a verification lists its checks or unverified items, the verification service MUST name the release gate's weakened-test check `test_changes`; `tests` names only the uploaded test results.
 
 ## Constraints & Invariants
 
@@ -70,4 +71,4 @@ Not covered: module and boundary findings (@.archcore/regression/dependency-and-
 
 Given a working tree whose intent declares contract `none` and whose change removes a response field, When verified, Then the verdict is `block` and the finding cites the contract item.
 
-Check map: `test_regression_verification.py` (1–13, 16, 19, F1–F3, F5), `test_regression_test_results.py` (14–15, 22, F4), `test_regression_check.py -k provenance` (17–18), web `tests/ideRoutes.test.ts` (21), MCP package tests (20).
+Check map: `test_regression_verification.py` (1–13, 16, 19, F1–F3, F5), `test_regression_test_results.py` (14–15, 22–23, F4), `test_regression_check.py -k provenance` (17–18), web `tests/ideRoutes.test.ts` (21), MCP package tests (20).

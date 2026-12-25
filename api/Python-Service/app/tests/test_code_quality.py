@@ -459,6 +459,80 @@ def test_score_fits_configured_context_window_while_preserving_category_evidence
     assert all(categories[category]["assessed"] for category in CATEGORIES)
 
 
+def _score_with_findings(monkeypatch, count, *, window=0, request_limit=0):
+    """Score ``count`` findings with long summaries; the final prompt, the usage and the number of summary calls."""
+    import code_quality.service as service
+
+    monkeypatch.setattr(service.settings, "llm_context_window_tokens", window)
+    monkeypatch.setattr(service.settings, "assessment_request_token_limit", request_limit)
+    evidence = [{"evidence_id": f"required_{category}", "kind": "finding", "category": category, "rule": "r",
+                 "file": f"src/{category}.php", "line": 1, "message": "Concrete."} for category in CATEGORIES]
+    evidence += [{"evidence_id": f"optional_{index}", "kind": "finding", "category": "maintainability", "rule": "extra",
+                  "file": f"src/Extra{index}.php", "line": 2, "message": "Evidence " + "detail " * 20}
+                 for index in range(count)]
+    seen = {"batches": 0}
+
+    def complete_with_model(prompt, **_kwargs):
+        if prompt.startswith("Summarize each supplied evidence item"):
+            seen["batches"] += 1
+            rows = json.loads(prompt.split("Evidence: ", 1)[1])
+            return json.dumps({"items": [{"evidence_id": row["evidence_id"], "summary": "Summary text. " * 13}
+                                         for row in rows]}), "test-model", "remote"
+        seen["prompt"] = prompt
+        return json.dumps({"categories": {
+            category: {"assessed": True, "score": 70, "reason": "Supported.", "evidence_ids": [f"required_{category}"]}
+            for category in CATEGORIES}, "clean_code_findings": []}), "test-model", "remote"
+
+    monkeypatch.setattr(llm, "remote_configured", lambda: True)
+    monkeypatch.setattr(llm, "complete_with_model", complete_with_model)
+    categories, _model, _provider, usage, *_ = _score(
+        evidence=evidence, coverage={category: {"supported": True, "reason": None} for category in CATEGORIES},
+        languages={"php": 40}, scan_stats={"scanned_files": 40, "unsupported_extensions": {}}, analyzer_failures=[])
+    assert all(categories[category]["assessed"] for category in CATEGORIES)
+    return json.loads(seen["prompt"].split("Evidence: ", 1)[1]), seen["prompt"], usage, seen["batches"]
+
+
+def test_the_most_findings_a_scan_keeps_fit_a_100k_request_limit(monkeypatch):
+    context, _prompt, usage, _batches = _score_with_findings(monkeypatch, 490, window=131072, request_limit=100000)
+
+    assert context["omitted_evidence_count"] == 0 and len(context["evidence"]) == 490 + len(CATEGORIES)
+    assert "unscored_evidence_count" not in usage
+
+
+@pytest.mark.parametrize("limits", [{"window": 20000}, {"request_limit": 20000}, {"window": 14000}])
+def test_findings_that_do_not_fit_are_left_out_and_counted(monkeypatch, limits):
+    from code_quality.assessment_budget import request_token_bound
+
+    context, prompt, usage, batches = _score_with_findings(monkeypatch, 490, **limits)
+
+    limit = next(iter(limits.values()))
+    system = "You are a cautious code quality evaluator. Follow the response schema exactly."
+    assert request_token_bound(system, prompt, "test-model") + 3072 + limit // 10 <= limit
+    kept = [row["evidence_id"] for row in context["evidence"]]
+    assert {f"required_{category}" for category in CATEGORIES} <= set(kept)
+    # The findings kept are the first ones, in order, and the report and the model are told how many are missing.
+    optional = [item for item in kept if item.startswith("optional_")]
+    assert optional == [f"optional_{index}" for index in range(len(optional))]
+    assert context["omitted_evidence_count"] == usage["unscored_evidence_count"] == 490 - len(optional) > 0
+    # Summaries stop at the first batch that does not fit, so no request is paid for and thrown away.
+    assert batches == usage["batch_count"] <= usage["summarized_evidence_count"] // 12 + 1
+
+
+def test_more_findings_than_the_batch_limit_still_give_a_report(monkeypatch):
+    context, _prompt, usage, batches = _score_with_findings(monkeypatch, 900)
+
+    assert batches == 50 and usage["unscored_evidence_count"] == context["omitted_evidence_count"] > 0
+
+
+def test_token_estimate_is_cautious_but_not_one_token_per_byte():
+    from code_quality.assessment_budget import estimated_tokens
+
+    assert estimated_tokens("") == 0
+    assert estimated_tokens("abcdefgh") == 4
+    assert estimated_tokens("12345678") == 8  # some tokenizers give every digit its own token
+    assert estimated_tokens("سلام") == 8 and estimated_tokens("世界") == 6
+
+
 def test_score_stops_before_model_call_when_required_context_exceeds_configured_window(monkeypatch):
     import code_quality.service as service
 

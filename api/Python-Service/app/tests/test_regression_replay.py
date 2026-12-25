@@ -286,7 +286,9 @@ def test_routes_probes_settings_runs_and_report(client):
     assert run.status_code == 200
     # The candidate run refreshed the saved report.
     report = http_client.get(f"/projects/pizza/regression-checks/{check_id}", headers=HEADERS).json()["report"]
-    assert report["routes"][0]["verdict"] == "suspected_regression" and report["tier"] == "replay"
+    routes = http_client.get(f"/projects/pizza/regression-checks/{check_id}/rows", headers=HEADERS,
+                             params={"section": "routes"}).json()["rows"]
+    assert routes[0]["verdict"] == "suspected_regression" and report["tier"] == "replay"
     state = http_client.get(f"{base}/replay", headers=HEADERS).json()
     assert [r["kind"] for r in state["runs"]] == ["candidate", "baseline"]
     assert state["settings"]["ignore"] == ["$..updated_at"]
