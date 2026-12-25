@@ -75,6 +75,9 @@ tasks.test {
     systemProperty("shared.cases", cases.asFile.path)
 }
 
+// No zip leaves this project with a failing shared case.
+tasks.buildPlugin { dependsOn(tasks.test) }
+
 tasks.verifyPlugin {
     // The checker downloads several gigabytes: keep them in the project instead of the home folder.
     systemProperty("plugin.verifier.home.dir", layout.projectDirectory.dir(".intellijPlatform/pluginVerifier").asFile.path)

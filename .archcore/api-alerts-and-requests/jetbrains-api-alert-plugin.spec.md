@@ -17,20 +17,20 @@ Excluded: IDEs older than 2026.2, Android Studio, the Requests section, the rela
 
 ## Surface
 
-- Plugin: @ide/jetbrains/ (new). Name: "Developer Assistant". Runs in every IDE that has `com.intellij.modules.platform`, build 262 or newer.
-- Shared cases: @ide/shared/cases/ (new), JSON files with inputs and expected results for both clients.
+- Plugin: @ide/jetbrains/. Name: "Developer Assistant". Runs in every IDE that has `com.intellij.modules.platform`, build 262 or newer.
+- Shared cases: @ide/shared/cases/, JSON files with inputs and expected results for both clients.
 - Server: the existing `/api/ide` routes in @web/src/server/ideRoutes.ts. No route is added or changed.
 
 | Part | In VS Code | In a JetBrains IDE |
 |---|---|---|
 | Token | Secret storage | Password store (`PasswordSafe`) |
-| List of changes | Side panel | Tool window "API changes" |
+| List of changes | Side panel | Tool window "API Changes" |
 | Affected lines | Problems panel, for every file | Inspection, for files open in an editor. The tool window lists every call |
 | Count | Number on the sidebar icon | Status bar and the tool window's title |
 | Details | Markdown preview | Details page beside the list, with the same content |
 | Settings | `developerAssistant.*` | Settings → Tools → Developer Assistant |
 
-Settings and their defaults: server address (`http://localhost:3000`), notify on (`risky`), notify about drafts (on), notify about other branches (off). Project IDs are stored per IDE project, outside version control.
+Settings and their defaults: server address (`http://localhost:3000`), notify on (`risky`), notify about drafts (on), notify about other branches (off), check a contract file on save (on). Project IDs and the folder and kind of generated code are stored per IDE project, outside version control.
 
 ## Normative Behavior
 
@@ -86,13 +86,15 @@ Settings and their defaults: server address (`http://localhost:3000`), notify on
 33. WHEN client code is generated, the plugin MUST show the differences and write files only after the user confirms.
 34. WHEN generated code is older than the followed contract version, the plugin MUST say so once per session.
 35. WHEN a contract update is proposed, the plugin MUST open it as an unsaved text and leave the contract file unchanged.
+36. IF the path of a generated file leaves the chosen folder, THEN both clients MUST write none of the files.
+37. WHEN a client sends a Git remote to the server, it MUST remove a user name and password from it first.
 
 ## Constraints & Invariants
 
 - Network and file access never run on the UI thread.
 - The token appears in no log, notification, error text or exported setting.
 - The plugin uses no API marked internal, sends no usage data, and installs and uninstalls without a restart.
-- The first version writes no file in the project.
+- The plugin writes nothing in the project except generated client code (33).
 - An older or newer server never breaks the plugin: unknown fields are ignored.
 
 ## Failure Behavior
@@ -117,12 +119,11 @@ Check map (`./gradlew` in @ide/jetbrains/, `npm test` in @ide/vscode/):
 - 1–8, 14–28, F1–F5: `./gradlew test`, with the platform's test framework
 - 9–13: `./gradlew test`, shared delivery cases and a local test server
 - 29–30: `./gradlew test` and `npm test`
-- 31–35: `./gradlew test`, second version
+- 31–37: `./gradlew test`, and shared cases for the rules of 36 and 37
 - Installing in PhpStorm and WebStorm, the look of the tool window, and use through a real tunnel: by hand
 
 ## Clarifications
 
 - 2026-12-25: the IDE shows inspection results for open files. VS Code marks every file at once. "Inspect Code" can cover the whole project, but the tool window is the complete list.
-- 2026-12-25: clause 2 exists because the token is sent to that address. The VS Code extension let a project's settings change it; branch `fix/vscode-server-address-scope` limits it to user settings there too.
-- 2026-12-25: the user approved 2026.2 as the oldest version. The plugin reads Git's own files, so disabled Git support changes nothing.
-- Open: the use in remote development, and the name on JetBrains Marketplace.
+- 2026-12-25: clause 2 exists because the token is sent to that address. The VS Code extension let a project's settings change it. It now reads user settings only, too.
+- 2026-12-25: the user approved 2026.2 as the oldest version. The plugin reads Git's own files, so disabled Git support changes nothing. Open: the use in remote development, and the name on JetBrains Marketplace.

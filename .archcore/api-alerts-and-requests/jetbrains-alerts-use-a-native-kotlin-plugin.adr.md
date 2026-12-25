@@ -25,12 +25,12 @@ What the JetBrains documentation says, read on 2026-12-25:
 
 ## Decision
 
-Build a native plugin in Kotlin, in @ide/jetbrains/ (new), next to the VS Code extension.
+Build a native plugin in Kotlin, in @ide/jetbrains/, next to the VS Code extension.
 
 - **One plugin for all products.** It depends on `com.intellij.modules.platform`. It reads the branch, commit and remotes from the files in `.git`, so it also works when Git support is disabled in the IDE.
 - **Versions.** 2026.2 (build 262) and newer. It is built against 2026.2, the oldest supported version.
 - **Same server.** It uses the existing `/api/ide` routes and IDE tokens. It adds no route.
-- **Two implementations, one set of test cases.** The editor-independent logic is written again in Kotlin. JSON cases in @ide/shared/cases/ (new) hold inputs and expected results, and both test suites run all of them. A behavior change starts with a case.
+- **Two implementations, one set of test cases.** The editor-independent logic is written again in Kotlin. JSON cases in @ide/shared/cases/ hold inputs and expected results, and both test suites run all of them. A behavior change starts with a case.
 - **Distribution in steps.** First a zip installed from disk. Then a plugin repository on our GitHub Pages site, so updates arrive by themselves. JetBrains Marketplace is a later, separate decision.
 
 ## Alternatives
