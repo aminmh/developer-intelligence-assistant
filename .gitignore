@@ -34,3 +34,7 @@ api/Python-Service/app/logs/
 api/Python-Service/app/tmp/
 api/Python-Service/logs/
 assets/*.zip
+ide/jetbrains/.gradle/
+ide/jetbrains/.gradle-home/
+ide/jetbrains/.intellijPlatform/
+ide/jetbrains/.kotlin/

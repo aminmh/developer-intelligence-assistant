@@ -1,0 +1,467 @@
+{
+  "about": "A server that holds requests until something happens, and the client under test. `until` waits for all its conditions, `check` tests them at once. Conditions: holding (projects whose long poll waits), shown ([event id, notified]), live, mode, states, lost (projects without access), rejected, streams (project lists asked for), quiet (no request of the project since `mark`), asked ([project, after]).",
+  "cases": [
+    {
+      "name": "an event is shown while another project still holds its request",
+      "projects": [
+        "a",
+        "b"
+      ],
+      "stream": false,
+      "steps": [
+        {
+          "until": {
+            "holding": [
+              "a",
+              "b"
+            ]
+          }
+        },
+        {
+          "check": {
+            "mode": "longpoll"
+          }
+        },
+        {
+          "push": {
+            "project": "a",
+            "seq": 7
+          }
+        },
+        {
+          "until": {
+            "shown": [
+              [
+                "ce_a_7",
+                true
+              ]
+            ]
+          }
+        },
+        {
+          "check": {
+            "holding": [
+              "b"
+            ]
+          }
+        },
+        {
+          "until": {
+            "asked": [
+              "a",
+              7
+            ]
+          }
+        },
+        {
+          "check": {
+            "shown": [
+              [
+                "ce_a_7",
+                true
+              ]
+            ],
+            "live": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "a project that answers 403 stops alone and is named once",
+      "projects": [
+        "a",
+        "b"
+      ],
+      "stream": false,
+      "steps": [
+        {
+          "until": {
+            "holding": [
+              "a",
+              "b"
+            ]
+          }
+        },
+        {
+          "fail": {
+            "project": "b",
+            "status": 403
+          }
+        },
+        {
+          "until": {
+            "lost": [
+              "b"
+            ]
+          }
+        },
+        {
+          "mark": true
+        },
+        {
+          "push": {
+            "project": "a",
+            "seq": 3
+          }
+        },
+        {
+          "until": {
+            "shown": [
+              [
+                "ce_a_3",
+                true
+              ]
+            ]
+          }
+        },
+        {
+          "wait": 40
+        },
+        {
+          "check": {
+            "lost": [
+              "b"
+            ],
+            "quiet": [
+              "b"
+            ],
+            "states": {
+              "forbidden": [
+                "b"
+              ],
+              "live": [
+                "a"
+              ]
+            },
+            "live": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "a rejected token stops every loop",
+      "projects": [
+        "a",
+        "b"
+      ],
+      "stream": false,
+      "steps": [
+        {
+          "until": {
+            "holding": [
+              "a",
+              "b"
+            ]
+          }
+        },
+        {
+          "fail": {
+            "project": "a",
+            "status": 401
+          }
+        },
+        {
+          "until": {
+            "rejected": 1
+          }
+        },
+        {
+          "mark": true
+        },
+        {
+          "wait": 40
+        },
+        {
+          "check": {
+            "rejected": 1,
+            "quiet": [
+              "a",
+              "b"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "an unreachable project does not disconnect the others, and recovers",
+      "projects": [
+        "a",
+        "b"
+      ],
+      "stream": false,
+      "steps": [
+        {
+          "until": {
+            "holding": [
+              "a",
+              "b"
+            ]
+          }
+        },
+        {
+          "fail": {
+            "project": "b",
+            "status": 502
+          }
+        },
+        {
+          "until": {
+            "states": {
+              "unreachable": [
+                "b"
+              ],
+              "live": [
+                "a"
+              ]
+            }
+          }
+        },
+        {
+          "check": {
+            "live": true
+          }
+        },
+        {
+          "recover": true
+        },
+        {
+          "push": {
+            "project": "b",
+            "seq": 4
+          }
+        },
+        {
+          "until": {
+            "shown": [
+              [
+                "ce_b_4",
+                true
+              ]
+            ],
+            "states": {
+              "unreachable": [],
+              "live": [
+                "a",
+                "b"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "history is not announced, also of a project that answers late",
+      "projects": [
+        "a",
+        "b"
+      ],
+      "stream": false,
+      "stored": [
+        {
+          "project": "a",
+          "seq": 1
+        },
+        {
+          "project": "b",
+          "seq": 2
+        }
+      ],
+      "errors": {
+        "b": 502
+      },
+      "steps": [
+        {
+          "until": {
+            "shown": [
+              [
+                "ce_a_1",
+                false
+              ]
+            ]
+          }
+        },
+        {
+          "recover": true
+        },
+        {
+          "until": {
+            "shown": [
+              [
+                "ce_a_1",
+                false
+              ],
+              [
+                "ce_b_2",
+                false
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "the live stream delivers, and what was missed is fetched",
+      "projects": [
+        "a"
+      ],
+      "stream": true,
+      "steps": [
+        {
+          "until": {
+            "live": true
+          }
+        },
+        {
+          "check": {
+            "mode": "stream"
+          }
+        },
+        {
+          "push": {
+            "project": "a",
+            "seq": 1
+          }
+        },
+        {
+          "until": {
+            "shown": [
+              [
+                "ce_a_1",
+                true
+              ]
+            ]
+          }
+        },
+        {
+          "endStream": true
+        },
+        {
+          "push": {
+            "project": "a",
+            "seq": 2
+          }
+        },
+        {
+          "until": {
+            "shown": [
+              [
+                "ce_a_1",
+                true
+              ],
+              [
+                "ce_a_2",
+                true
+              ]
+            ],
+            "streams": [
+              [
+                "a"
+              ],
+              [
+                "a"
+              ]
+            ],
+            "live": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "a stream refused because of one project goes on with the others",
+      "projects": [
+        "a",
+        "b"
+      ],
+      "stream": true,
+      "streamStatus": 403,
+      "errors": {
+        "b": 403
+      },
+      "steps": [
+        {
+          "until": {
+            "lost": [
+              "b"
+            ]
+          }
+        },
+        {
+          "allowStream": true
+        },
+        {
+          "until": {
+            "live": true,
+            "mode": "stream",
+            "lastStream": [
+              "a"
+            ]
+          }
+        },
+        {
+          "check": {
+            "lost": [
+              "b"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a server that is down is asked again",
+      "projects": [
+        "a"
+      ],
+      "stream": true,
+      "streamStatus": 502,
+      "errors": {
+        "a": 502
+      },
+      "stored": [
+        {
+          "project": "a",
+          "seq": 1
+        }
+      ],
+      "steps": [
+        {
+          "until": {
+            "states": {
+              "unreachable": [
+                "a"
+              ]
+            }
+          }
+        },
+        {
+          "check": {
+            "live": false,
+            "shown": []
+          }
+        },
+        {
+          "recover": true
+        },
+        {
+          "allowStream": true
+        },
+        {
+          "until": {
+            "live": true,
+            "shown": [
+              [
+                "ce_a_1",
+                false
+              ]
+            ],
+            "states": {
+              "unreachable": [],
+              "live": [
+                "a"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

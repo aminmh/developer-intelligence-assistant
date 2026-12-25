@@ -1,0 +1,23 @@
+<idea-plugin>
+  <id>io.github.aminmh.developer-assistant</id>
+  <name>Developer Assistant</name>
+  <vendor url="https://github.com/aminmh/developer-intelligence-assistant">Developer Assistant</vendor>
+  <description><![CDATA[
+    <p>Warns you when a change to a back-end API affects your code.</p>
+    <ul>
+      <li>A notification when a contract or the back-end code behind it changes, with who changed it and where.</li>
+      <li>A mark on every line that calls the changed operation.</li>
+      <li>A list of all changes, what each one breaks, and the calls it affects.</li>
+    </ul>
+    <p>You need a Developer Assistant server and an IDE token from its settings.</p>
+  ]]></description>
+
+  <!-- Only what every IDE has. -->
+  <depends>com.intellij.modules.platform</depends>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <!-- No language: it runs in files of every language. -->
+    <localInspection implementationClass="io.github.aminmh.developerassistant.ui.AffectedCallInspection" shortName="DeveloperAssistantAffectedCall"
+                     displayName="Call affected by an API change" groupName="Developer Assistant" enabledByDefault="true" level="WARNING"/>
+  </extensions>
+</idea-plugin>

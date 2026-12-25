@@ -1,0 +1,891 @@
+{
+  "about": "`event` in a detail holds the fields that differ from the `event` below; the contract is \"Pets API\". Lines are one-based, as the server reports them.",
+  "event": {
+    "seq": 1,
+    "event_id": "ce_1",
+    "source_id": "cs_1",
+    "provider_project_id": "backend",
+    "consumer_project_id": "web",
+    "kind": "contract",
+    "from_version_id": "cv_a",
+    "to_version_id": "cv_b",
+    "from_revision_id": null,
+    "to_revision_id": null,
+    "max_severity": "breaking",
+    "summary": {
+      "breaking": 1,
+      "risky": 0,
+      "safe": 0
+    },
+    "created_at": "2026-11-29T11:00:00Z",
+    "headline": [
+      {
+        "severity": "breaking",
+        "code": "response_property_removed",
+        "operation": "GET /pets",
+        "pointer": "",
+        "message": "tag was removed."
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "a breaking change marks each call",
+      "details": [
+        {
+          "event": {
+            "seq": 1,
+            "event_id": "ce_1"
+          },
+          "entries": [
+            {
+              "operation": "GET /pets",
+              "change": "changed",
+              "severity": "breaking",
+              "items": [
+                {
+                  "severity": "breaking",
+                  "code": "x",
+                  "operation": "GET /pets",
+                  "pointer": "",
+                  "message": "tag was removed."
+                }
+              ],
+              "calls": [
+                {
+                  "file": "src/pets.ts",
+                  "line": 12,
+                  "symbol": "load",
+                  "request": "GET /pets"
+                },
+                {
+                  "file": "src/list.vue",
+                  "line": null,
+                  "symbol": "load",
+                  "request": "GET /pets"
+                }
+              ],
+              "components": [],
+              "routes": []
+            }
+          ]
+        }
+      ],
+      "expect": [
+        {
+          "projectId": "web",
+          "file": "src/pets.ts",
+          "line": 12,
+          "request": "GET /pets",
+          "level": "breaking",
+          "message": "Pets API changed — GET /pets: tag was removed.",
+          "eventId": "ce_1",
+          "operation": "GET /pets"
+        },
+        {
+          "projectId": "web",
+          "file": "src/list.vue",
+          "line": null,
+          "request": "GET /pets",
+          "level": "breaking",
+          "message": "Pets API changed — GET /pets: tag was removed.",
+          "eventId": "ce_1",
+          "operation": "GET /pets"
+        }
+      ]
+    },
+    {
+      "name": "harmless parts are left out of the text",
+      "details": [
+        {
+          "event": {
+            "seq": 1,
+            "event_id": "ce_1"
+          },
+          "entries": [
+            {
+              "operation": "GET /pets",
+              "change": "changed",
+              "severity": "risky",
+              "items": [
+                {
+                  "severity": "risky",
+                  "code": "x",
+                  "operation": "GET /pets",
+                  "pointer": "",
+                  "message": "tag may be null."
+                },
+                {
+                  "severity": "safe",
+                  "code": "x",
+                  "operation": "GET /pets",
+                  "pointer": "",
+                  "message": "name was added."
+                }
+              ],
+              "calls": [
+                {
+                  "file": "src/pets.ts",
+                  "line": 12,
+                  "symbol": "load",
+                  "request": "GET /pets"
+                }
+              ],
+              "components": [],
+              "routes": []
+            }
+          ]
+        }
+      ],
+      "expect": [
+        {
+          "projectId": "web",
+          "file": "src/pets.ts",
+          "line": 12,
+          "request": "GET /pets",
+          "level": "risky",
+          "message": "Pets API changed — GET /pets: tag may be null.",
+          "eventId": "ce_1",
+          "operation": "GET /pets"
+        }
+      ]
+    },
+    {
+      "name": "a safe operation is not marked",
+      "details": [
+        {
+          "event": {
+            "seq": 1,
+            "event_id": "ce_1"
+          },
+          "entries": [
+            {
+              "operation": "GET /pets",
+              "change": "changed",
+              "severity": "safe",
+              "items": [
+                {
+                  "severity": "safe",
+                  "code": "x",
+                  "operation": "GET /pets",
+                  "pointer": "",
+                  "message": "tag was removed."
+                }
+              ],
+              "calls": [
+                {
+                  "file": "src/pets.ts",
+                  "line": 12,
+                  "symbol": "load",
+                  "request": "GET /pets"
+                }
+              ],
+              "components": [],
+              "routes": []
+            }
+          ]
+        }
+      ],
+      "expect": []
+    },
+    {
+      "name": "no reason named",
+      "details": [
+        {
+          "event": {
+            "seq": 1,
+            "event_id": "ce_1"
+          },
+          "entries": [
+            {
+              "operation": "GET /pets",
+              "change": "changed",
+              "severity": "risky",
+              "items": [
+                {
+                  "severity": "safe",
+                  "code": "x",
+                  "operation": "GET /pets",
+                  "pointer": "",
+                  "message": "x"
+                }
+              ],
+              "calls": [
+                {
+                  "file": "src/pets.ts",
+                  "line": 12,
+                  "symbol": "load",
+                  "request": "GET /pets"
+                }
+              ],
+              "components": [],
+              "routes": []
+            }
+          ]
+        }
+      ],
+      "expect": [
+        {
+          "projectId": "web",
+          "file": "src/pets.ts",
+          "line": 12,
+          "request": "GET /pets",
+          "level": "risky",
+          "message": "Pets API changed — GET /pets: the operation changed.",
+          "eventId": "ce_1",
+          "operation": "GET /pets"
+        }
+      ]
+    },
+    {
+      "name": "the newer of two events wins",
+      "details": [
+        {
+          "event": {
+            "seq": 1,
+            "event_id": "ce_1"
+          },
+          "entries": [
+            {
+              "operation": "GET /pets",
+              "change": "changed",
+              "severity": "breaking",
+              "items": [
+                {
+                  "severity": "breaking",
+                  "code": "x",
+                  "operation": "GET /pets",
+                  "pointer": "",
+                  "message": "tag was removed."
+                }
+              ],
+              "calls": [
+                {
+                  "file": "src/pets.ts",
+                  "line": 12,
+                  "symbol": "load",
+                  "request": "GET /pets"
+                }
+              ],
+              "components": [],
+              "routes": []
+            }
+          ]
+        },
+        {
+          "event": {
+            "seq": 2,
+            "event_id": "ce_2"
+          },
+          "entries": [
+            {
+              "operation": "GET /pets",
+              "change": "changed",
+              "severity": "risky",
+              "items": [
+                {
+                  "severity": "risky",
+                  "code": "x",
+                  "operation": "GET /pets",
+                  "pointer": "",
+                  "message": "name may be null."
+                }
+              ],
+              "calls": [
+                {
+                  "file": "src/pets.ts",
+                  "line": 12,
+                  "symbol": "load",
+                  "request": "GET /pets"
+                }
+              ],
+              "components": [],
+              "routes": []
+            }
+          ]
+        }
+      ],
+      "expect": [
+        {
+          "projectId": "web",
+          "file": "src/pets.ts",
+          "line": 12,
+          "request": "GET /pets",
+          "level": "risky",
+          "message": "Pets API changed — GET /pets: name may be null.",
+          "eventId": "ce_2",
+          "operation": "GET /pets"
+        }
+      ]
+    },
+    {
+      "name": "a running review never hides a certain change",
+      "details": [
+        {
+          "event": {
+            "seq": 1,
+            "event_id": "ce_1"
+          },
+          "entries": [
+            {
+              "operation": "GET /pets",
+              "change": "changed",
+              "severity": "breaking",
+              "items": [
+                {
+                  "severity": "breaking",
+                  "code": "x",
+                  "operation": "GET /pets",
+                  "pointer": "",
+                  "message": "tag was removed."
+                }
+              ],
+              "calls": [
+                {
+                  "file": "src/pets.ts",
+                  "line": 12,
+                  "symbol": "load",
+                  "request": "GET /pets"
+                }
+              ],
+              "components": [],
+              "routes": []
+            }
+          ]
+        },
+        {
+          "event": {
+            "seq": 9,
+            "event_id": "ce_9",
+            "kind": "code",
+            "max_severity": "risky",
+            "review": "pending"
+          },
+          "entries": [
+            {
+              "operation": "GET /pets",
+              "change": "changed",
+              "severity": "risky",
+              "items": [
+                {
+                  "severity": "risky",
+                  "code": "x",
+                  "operation": "GET /pets",
+                  "pointer": "",
+                  "message": "tag was removed."
+                }
+              ],
+              "calls": [
+                {
+                  "file": "src/pets.ts",
+                  "line": 12,
+                  "symbol": "load",
+                  "request": "GET /pets"
+                }
+              ],
+              "components": [],
+              "routes": []
+            }
+          ]
+        }
+      ],
+      "expect": [
+        {
+          "projectId": "web",
+          "file": "src/pets.ts",
+          "line": 12,
+          "request": "GET /pets",
+          "level": "breaking",
+          "message": "Pets API changed — GET /pets: tag was removed.",
+          "eventId": "ce_1",
+          "operation": "GET /pets"
+        }
+      ]
+    },
+    {
+      "name": "a change under review is information",
+      "details": [
+        {
+          "event": {
+            "seq": 3,
+            "event_id": "ce_3",
+            "kind": "code",
+            "max_severity": "risky",
+            "review": "pending"
+          },
+          "entries": [
+            {
+              "operation": "GET /pets",
+              "change": "changed",
+              "severity": "risky",
+              "items": [
+                {
+                  "severity": "risky",
+                  "code": "x",
+                  "operation": "GET /pets",
+                  "pointer": "",
+                  "message": "tag was removed."
+                }
+              ],
+              "calls": [
+                {
+                  "file": "src/pets.ts",
+                  "line": 12,
+                  "symbol": "load",
+                  "request": "GET /pets"
+                }
+              ],
+              "components": [],
+              "routes": []
+            }
+          ]
+        }
+      ],
+      "expect": [
+        {
+          "projectId": "web",
+          "file": "src/pets.ts",
+          "line": 12,
+          "request": "GET /pets",
+          "level": "info",
+          "message": "Back-end code changed (AI review running) — GET /pets: tag was removed.",
+          "eventId": "ce_3",
+          "operation": "GET /pets"
+        }
+      ]
+    },
+    {
+      "name": "a breaking change under review is an error at once",
+      "details": [
+        {
+          "event": {
+            "seq": 3,
+            "event_id": "ce_3",
+            "kind": "code",
+            "review": "pending"
+          },
+          "entries": [
+            {
+              "operation": "GET /pets",
+              "change": "changed",
+              "severity": "breaking",
+              "items": [
+                {
+                  "severity": "breaking",
+                  "code": "x",
+                  "operation": "GET /pets",
+                  "pointer": "",
+                  "message": "tag was removed."
+                }
+              ],
+              "calls": [
+                {
+                  "file": "src/pets.ts",
+                  "line": 12,
+                  "symbol": "load",
+                  "request": "GET /pets"
+                }
+              ],
+              "components": [],
+              "routes": []
+            }
+          ]
+        }
+      ],
+      "expect": [
+        {
+          "projectId": "web",
+          "file": "src/pets.ts",
+          "line": 12,
+          "request": "GET /pets",
+          "level": "breaking",
+          "message": "Back-end code changed — GET /pets: tag was removed.",
+          "eventId": "ce_3",
+          "operation": "GET /pets"
+        }
+      ]
+    },
+    {
+      "name": "a draft is at most risky",
+      "details": [
+        {
+          "event": {
+            "seq": 1,
+            "event_id": "ce_1",
+            "kind": "draft"
+          },
+          "entries": [
+            {
+              "operation": "GET /pets",
+              "change": "changed",
+              "severity": "breaking",
+              "items": [
+                {
+                  "severity": "breaking",
+                  "code": "x",
+                  "operation": "GET /pets",
+                  "pointer": "",
+                  "message": "tag was removed."
+                }
+              ],
+              "calls": [
+                {
+                  "file": "src/pets.ts",
+                  "line": 12,
+                  "symbol": "load",
+                  "request": "GET /pets"
+                }
+              ],
+              "components": [],
+              "routes": []
+            }
+          ]
+        }
+      ],
+      "expect": [
+        {
+          "projectId": "web",
+          "file": "src/pets.ts",
+          "line": 12,
+          "request": "GET /pets",
+          "level": "risky",
+          "message": "Draft: Pets API (not committed) — GET /pets: tag was removed.",
+          "eventId": "ce_1",
+          "operation": "GET /pets"
+        }
+      ]
+    },
+    {
+      "name": "a change on another branch is at most risky",
+      "details": [
+        {
+          "event": {
+            "seq": 1,
+            "event_id": "ce_1",
+            "lane": "feature/vets"
+          },
+          "entries": [
+            {
+              "operation": "GET /pets",
+              "change": "changed",
+              "severity": "breaking",
+              "items": [
+                {
+                  "severity": "breaking",
+                  "code": "x",
+                  "operation": "GET /pets",
+                  "pointer": "",
+                  "message": "tag was removed."
+                }
+              ],
+              "calls": [
+                {
+                  "file": "src/pets.ts",
+                  "line": 12,
+                  "symbol": "load",
+                  "request": "GET /pets"
+                }
+              ],
+              "components": [],
+              "routes": []
+            }
+          ]
+        }
+      ],
+      "expect": [
+        {
+          "projectId": "web",
+          "file": "src/pets.ts",
+          "line": 12,
+          "request": "GET /pets",
+          "level": "risky",
+          "message": "Pets API changed on branch feature/vets (not merged) — GET /pets: tag was removed.",
+          "eventId": "ce_1",
+          "operation": "GET /pets"
+        }
+      ]
+    },
+    {
+      "name": "a usage change marks the handler, not the calls",
+      "details": [
+        {
+          "event": {
+            "seq": 1,
+            "event_id": "ce_1",
+            "kind": "usage",
+            "recipient_project_id": "backend",
+            "max_severity": "risky"
+          },
+          "recipient_role": "provider",
+          "entries": [
+            {
+              "operation": "GET /pets",
+              "change": "changed",
+              "severity": "risky",
+              "items": [
+                {
+                  "severity": "risky",
+                  "code": "x",
+                  "operation": "GET /pets",
+                  "pointer": "",
+                  "message": "sends an unknown field."
+                }
+              ],
+              "calls": [
+                {
+                  "file": "src/pets.ts",
+                  "line": 12,
+                  "symbol": "load",
+                  "request": "GET /pets"
+                }
+              ],
+              "components": [],
+              "routes": [],
+              "handler": {
+                "file": "app/PetController.php",
+                "line": 40
+              }
+            }
+          ]
+        }
+      ],
+      "expect": [
+        {
+          "projectId": "backend",
+          "file": "app/PetController.php",
+          "line": 40,
+          "request": null,
+          "level": "risky",
+          "message": "web changed how it uses Pets API — GET /pets: sends an unknown field.",
+          "eventId": "ce_1",
+          "operation": "GET /pets"
+        }
+      ]
+    },
+    {
+      "name": "the provider's own change marks the handler",
+      "details": [
+        {
+          "event": {
+            "seq": 1,
+            "event_id": "ce_1",
+            "kind": "code",
+            "recipient_role": "provider",
+            "recipient_project_id": "backend"
+          },
+          "recipient_role": "provider",
+          "entries": [
+            {
+              "operation": "GET /pets",
+              "change": "changed",
+              "severity": "breaking",
+              "items": [
+                {
+                  "severity": "breaking",
+                  "code": "x",
+                  "operation": "GET /pets",
+                  "pointer": "",
+                  "message": "tag was removed."
+                }
+              ],
+              "calls": [
+                {
+                  "file": "src/pets.ts",
+                  "line": 12,
+                  "symbol": "load",
+                  "request": "GET /pets"
+                }
+              ],
+              "components": [],
+              "routes": [],
+              "handler": {
+                "file": "app/PetController.php",
+                "line": 40
+              }
+            }
+          ]
+        }
+      ],
+      "expect": [
+        {
+          "projectId": "backend",
+          "file": "app/PetController.php",
+          "line": 40,
+          "request": null,
+          "level": "risky",
+          "message": "Your code changed; Pets API was not updated — GET /pets: tag was removed.",
+          "eventId": "ce_1",
+          "operation": "GET /pets"
+        }
+      ]
+    },
+    {
+      "name": "no handler known, nothing to mark",
+      "details": [
+        {
+          "event": {
+            "seq": 1,
+            "event_id": "ce_1",
+            "kind": "code",
+            "recipient_role": "provider",
+            "recipient_project_id": "backend"
+          },
+          "recipient_role": "provider",
+          "entries": [
+            {
+              "operation": "GET /pets",
+              "change": "changed",
+              "severity": "breaking",
+              "items": [
+                {
+                  "severity": "breaking",
+                  "code": "x",
+                  "operation": "GET /pets",
+                  "pointer": "",
+                  "message": "tag was removed."
+                }
+              ],
+              "calls": [
+                {
+                  "file": "src/pets.ts",
+                  "line": 12,
+                  "symbol": "load",
+                  "request": "GET /pets"
+                }
+              ],
+              "components": [],
+              "routes": [],
+              "handler": null
+            }
+          ]
+        }
+      ],
+      "expect": []
+    },
+    {
+      "name": "the same place in two projects is marked in both",
+      "details": [
+        {
+          "event": {
+            "seq": 1,
+            "event_id": "ce_1"
+          },
+          "entries": [
+            {
+              "operation": "GET /pets",
+              "change": "changed",
+              "severity": "breaking",
+              "items": [
+                {
+                  "severity": "breaking",
+                  "code": "x",
+                  "operation": "GET /pets",
+                  "pointer": "",
+                  "message": "tag was removed."
+                }
+              ],
+              "calls": [
+                {
+                  "file": "src/pets.ts",
+                  "line": 12,
+                  "symbol": "load",
+                  "request": "GET /pets"
+                }
+              ],
+              "components": [],
+              "routes": []
+            }
+          ]
+        },
+        {
+          "event": {
+            "seq": 2,
+            "event_id": "ce_2",
+            "consumer_project_id": "admin"
+          },
+          "entries": [
+            {
+              "operation": "GET /pets",
+              "change": "changed",
+              "severity": "breaking",
+              "items": [
+                {
+                  "severity": "breaking",
+                  "code": "x",
+                  "operation": "GET /pets",
+                  "pointer": "",
+                  "message": "tag was removed."
+                }
+              ],
+              "calls": [
+                {
+                  "file": "src/pets.ts",
+                  "line": 12,
+                  "symbol": "load",
+                  "request": "GET /pets"
+                }
+              ],
+              "components": [],
+              "routes": []
+            }
+          ]
+        }
+      ],
+      "expect": [
+        {
+          "projectId": "admin",
+          "file": "src/pets.ts",
+          "line": 12,
+          "request": "GET /pets",
+          "level": "breaking",
+          "message": "Pets API changed — GET /pets: tag was removed.",
+          "eventId": "ce_2",
+          "operation": "GET /pets"
+        },
+        {
+          "projectId": "web",
+          "file": "src/pets.ts",
+          "line": 12,
+          "request": "GET /pets",
+          "level": "breaking",
+          "message": "Pets API changed — GET /pets: tag was removed.",
+          "eventId": "ce_1",
+          "operation": "GET /pets"
+        }
+      ]
+    },
+    {
+      "name": "a test mock that no longer matches",
+      "details": [
+        {
+          "event": {
+            "seq": 1,
+            "event_id": "ce_1"
+          },
+          "stale_mocks": [
+            {
+              "file": "src/mocks.ts",
+              "test": "lists pets",
+              "line": 7,
+              "operation": "GET /pets",
+              "fields": [],
+              "problem": "tag is gone"
+            }
+          ]
+        }
+      ],
+      "expect": [
+        {
+          "projectId": "web",
+          "file": "src/mocks.ts",
+          "line": 7,
+          "request": null,
+          "level": "risky",
+          "message": "This mock of GET /pets no longer matches Pets API: tag is gone. Test \"lists pets\" may pass while the real API differs.",
+          "eventId": "ce_1",
+          "operation": null
+        }
+      ]
+    }
+  ]
+}
