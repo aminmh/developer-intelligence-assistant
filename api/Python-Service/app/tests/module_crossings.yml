@@ -27,8 +27,6 @@ code_quality/http.py:
   - code_quality.rule_search
   - telemetry.runtime
   - telemetry.sentry.store
-code_quality/live.py:
-  - regression.replay
 code_quality/service.py:
   - code_quality.rule_index
   - code_quality.rule_search
@@ -49,8 +47,6 @@ handoff/context.py:
   - code_quality.rule_index
   - release.store
   - telemetry.runtime
-handoff/http.py:
-  - code_quality.http
 handoff/items.py:
   - checkins.plan_store
   - checkins.roadmap
@@ -69,30 +65,21 @@ rag/answer_service.py:
   - projects.frontend.service
 regression/frontend_release.py:
   - code_quality.frontend_reports
-regression/http.py:
-  - code_quality.http
 regression/inferred_contract.py:
   - api_contracts.breaking
-regression/probes.py:
-  - code_quality.performance
 regression/provenance.py:
   - release.gate
 regression/ranking.py:
   - telemetry.runtime
   - telemetry.sentry.spans
 regression/replay.py:
-  - code_quality.performance
   - testguard.compare
-regression/replay_service.py:
-  - code_quality.performance
 regression/service.py:
   - api_contracts.breaking
   - api_contracts.store
   - code_quality.frontend_reports
   - projects.frontend.service
   - testguard.service
-regression/store.py:
-  - code_quality.performance
 regression/verification.py:
   - release.gate
 routers/frontend.py:

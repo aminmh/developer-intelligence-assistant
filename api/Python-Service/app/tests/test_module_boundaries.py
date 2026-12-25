@@ -159,3 +159,12 @@ def test_semgrep_runs_without_the_assessment_module():
             if pair[0] in ("regression/drafted_rules.py", "regression/static_rules_diff.py", "code_quality/business_rules.py",
                            "code_quality/rule_index.py", "code_quality/rule_code.py")
             and pair[1].startswith("code_quality.")] == []
+
+
+def test_replay_reaches_targets_without_the_assessment_module():
+    """Saved targets, their address checks and the internal route check live in the core."""
+    found = _pairs(crossings())
+    assert [pair for pair in sorted(found) if pair[0].startswith("regression/")
+            and pair[1] in ("code_quality.http", "code_quality.performance")] == []
+    assert ("handoff/http.py", "code_quality.http") not in found
+    assert ("code_quality/live.py", "regression.replay") not in found

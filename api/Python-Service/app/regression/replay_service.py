@@ -1,7 +1,7 @@
 """Replay operations of one check: probe sets, settings, runs, and the report refresh after a run.
 
 Contract: @.archcore/regression/regression-check.spec.md clauses 10-18. Targets are the user's saved
-benchmark targets of the project (``PerformanceStore``); a Bearer token comes with the request and
+benchmark targets of the project (``LiveTargetStore``); a Bearer token comes with the request and
 is never stored.
 """
 
@@ -19,9 +19,9 @@ MAX_RESET_PATH = 200
 
 
 def _targets() -> Any:
-    from code_quality.performance import PerformanceStore
+    from infra.live_targets import LiveTargetStore
 
-    return PerformanceStore()
+    return LiveTargetStore()
 
 
 def target_for(user_id: str, project_id: str, target_id: Any, targets: Any = None) -> dict[str, Any]:
@@ -37,7 +37,7 @@ def target_for(user_id: str, project_id: str, target_id: Any, targets: Any = Non
 
 def save_settings(store: RegressionStore, project_id: str, check_id: str, value: Any) -> dict[str, Any]:
     """Targets, the disposable flag, a reset path and ignore rules (developer edits)."""
-    from code_quality.performance import PerformanceError, validate_route
+    from infra.live_targets import PerformanceError, validate_route
     from regression.diff import compile_rules
 
     if not isinstance(value, dict):

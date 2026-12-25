@@ -83,7 +83,7 @@ broker = Broker()
 
 
 def parse_answer(value: Any) -> dict[str, Any]:
-    from code_quality.performance import PerformanceError, validate_route
+    from infra.live_targets import PerformanceError, validate_route
 
     if not isinstance(value, dict) or value.get("method") not in {"bearer", "login", "skip"}:
         raise AuthError("Choose a Bearer token, a login form, or continue without authentication.")

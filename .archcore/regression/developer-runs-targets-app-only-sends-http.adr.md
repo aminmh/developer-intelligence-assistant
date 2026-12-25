@@ -8,7 +8,7 @@ tags:
 
 ## Context
 
-A regression check needs dynamic evidence: the same requests answered by the old and the new version. Several specs forbid the app from executing project code, scripts or tests (@.archcore/code-quality/codebase-quality-assessment.spec.md clause 26, @.archcore/code-quality/remote-analyzer-worker.spec.md clause 8, @.archcore/agent-tools/change-impact-analysis.spec.md). The app already sends HTTP to a developer's running app for benchmarks, with egress rules in @api/Python-Service/app/code_quality/performance.py `validate_origin`. The roadmap's open Phase 4 (@docs/plans/2026-10-01-ai-tool-use-and-refactoring-roadmap.md) planned running tests "in a constrained environment", which conflicts with those rules.
+A regression check needs dynamic evidence: the same requests answered by the old and the new version. Several specs forbid the app from executing project code, scripts or tests (@.archcore/code-quality/codebase-quality-assessment.spec.md clause 26, @.archcore/code-quality/remote-analyzer-worker.spec.md clause 8, @.archcore/agent-tools/change-impact-analysis.spec.md). The app already sends HTTP to a developer's running app for benchmarks, with egress rules in @api/Python-Service/app/infra/live_targets.py `validate_origin`. The roadmap's open Phase 4 (@docs/plans/2026-10-01-ai-tool-use-and-refactoring-roadmap.md) planned running tests "in a constrained environment", which conflicts with those rules.
 
 ## Decision
 

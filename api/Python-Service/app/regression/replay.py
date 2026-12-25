@@ -17,14 +17,13 @@ from __future__ import annotations
 import http.client
 import logging
 import re
-import socket
-import ssl
 import threading
 import time
 from hashlib import sha256
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
+from infra.live_targets import PinnedHTTPS
 from regression.diff import compare, noise_between
 from regression.model import NOT_COVERED, SUSPECTED_REGRESSION, TIER_REPLAY, TIER_TELEMETRY, UNCHANGED
 from regression.probes import SAFE_METHODS
@@ -43,25 +42,13 @@ class ReplayError(RuntimeError):
 
 # --- transport ------------------------------------------------------------------------------------------
 
-class _PinnedHTTPS(http.client.HTTPSConnection):
-    """HTTPS to a pinned address with SNI and certificate checks for the original host name."""
-
-    def __init__(self, host: str, port: int, address: str, timeout: float):
-        super().__init__(host, port, timeout=timeout, context=ssl.create_default_context())
-        self._address = address
-
-    def connect(self) -> None:
-        sock = socket.create_connection((self._address, self.port), self.timeout)
-        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
-
-
 def send(origin: str, pinned: str | None, method: str, path: str, headers: dict[str, str], body: str | None,
          timeout: float = REQUEST_TIMEOUT_S) -> dict[str, Any]:
     """One request, no redirects followed; the body is hashed in full and kept up to ``MAX_BODY_BYTES``."""
     parts = urlsplit(origin)
     host, port = parts.hostname or "", parts.port or (443 if parts.scheme == "https" else 80)
     if parts.scheme == "https":
-        conn: http.client.HTTPConnection = _PinnedHTTPS(host, port, pinned or host, timeout)
+        conn: http.client.HTTPConnection = PinnedHTTPS(host, port, pinned or host, timeout)
     else:
         conn = http.client.HTTPConnection(pinned or host, port, timeout=timeout)
     started = time.monotonic()
@@ -94,7 +81,9 @@ def send(origin: str, pinned: str | None, method: str, path: str, headers: dict[
 
 def prepare_target(target: dict[str, Any]) -> tuple[str, str | None]:
     """Failure clause 3: origin validation, HTTPS for credentials, and the pinned address."""
-    from code_quality.performance import PerformanceError, is_local_origin, request_target, validate_host_override, validate_origin
+    from infra.live_targets import (
+        PerformanceError, is_local_origin, request_target, validate_host_override, validate_origin,
+    )
 
     if target.get("auth_mode") == "http_login":
         raise ReplayError("Replay does not support HTTP-login targets yet. Use a public or Bearer-token target.")

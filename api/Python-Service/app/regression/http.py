@@ -29,11 +29,11 @@ def _store() -> RegressionStore:
 
 
 def _authorize(request: Request, project_id: str) -> str:
-    from code_quality.http import _authorize as authorize_internal
-    from code_quality.http import _performance_project
+    from infra.internal_auth import authorize_user as authorize_internal
+    from infra.internal_auth import require_project_id
 
     user_id = authorize_internal(request)
-    _performance_project(project_id)
+    require_project_id(project_id)
     return user_id
 
 
