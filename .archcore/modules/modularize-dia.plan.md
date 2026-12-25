@@ -106,13 +106,13 @@ Phases 1 to 3 are worth doing even if no module is ever switched off. The instal
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_revision_removal_hooks.py -k test_each_feature_removes_its_data_and_a_failure_keeps_the_revision` passes
    - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_revision_removal_hooks.py -k test_each_feature_removes_its_data_and_a_failure_keeps_the_revision` @ 734f5d7
 
-6. [ ] T30 Register agent tools, run recovery, Sentry errors and the feedback rebuild from `main.py`
+6. [x] T30 Register agent tools, run recovery, Sentry errors and the feedback rebuild from `main.py`
 
    - files: @api/Python-Service/app/agent_tools/builtins.py @api/Python-Service/app/runs/store.py @api/Python-Service/app/inspection/impact_service.py @api/Python-Service/app/routers/embedding_jobs.py (the route-feedback rebuild moves to @api/Python-Service/app/rag/feedback_http.py, path unchanged) @api/Python-Service/app/telemetry/sentry/store.py @api/Python-Service/app/main.py @api/Python-Service/app/tests/test_module_registrations.py (new) @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml @docs/architecture.md
    - order: last, because its check needs T25 to T29
    - covers: optional-modules#19 (its second half: no import from the core into a module; removes the core's last nine crossings)
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_core_imports_no_module` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_core_imports_no_module` @ acd8fd6
 
 ### Phase 3: Regression and the links between modules
 
