@@ -30,12 +30,26 @@ docker compose -f sonarqube-only.compose.yaml -f remote-worker.compose.yaml up -
 ```
 
 SonarQube binds its management port to loopback (default host port 9000); the worker reaches it over the
-private Compose network at `http://sonarqube:9000`. The worker listens only on the configured host
+private Compose network at `http://sonarqube:9000`. The worker port listens only on the configured host
 interface and requires mutual TLS. Restrict the worker port to the Developer Assistant host at the host
 firewall or private network boundary. Keep SonarQube volumes persistent and backed up. Configure the
 project's SonarQube URL as `http://sonarqube:9000`, set its project key, separately consent to SonarQube
 source upload, and save the token in the application host OS credential store. The worker sends only the
 selected revision to SonarQube during that opted-in scan.
+
+The worker holds project source, so its networks give it no way out: it reaches only SonarQube and the
+`analyzer-relay` container, not the internet, public DNS, or the remote host. The relay publishes the worker port and
+passes the encrypted connection through; it has no certificate and cannot read the traffic. This needs Docker
+Engine 28.0 or newer on the remote host, which added isolated networks. SonarQube itself is not cut off
+from the internet by these files.
+
+To update an earlier installation, build and load the new worker image first (the relay runs from it), copy
+both Compose files again, and run the same `up -d` command. Certificates, `.env`, and the worker address stay
+the same. Check that the worker has no way out; this must print `blocked`:
+
+```sh
+docker compose -f sonarqube-only.compose.yaml -f remote-worker.compose.yaml exec analyzer-worker python -c "import socket; s = socket.socket(); s.settimeout(5); print('blocked' if s.connect_ex(('1.1.1.1', 443)) else 'open')"
+```
 
 Keep the remote SonarQube database and volumes in the environment's backup, retention, upgrade, and rollback
 procedures; worker job files remain ephemeral.
