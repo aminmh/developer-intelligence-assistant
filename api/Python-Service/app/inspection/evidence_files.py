@@ -133,7 +133,7 @@ def is_excluded_path(relative: str) -> bool:
 
 
 def _excluded(relative: str, patterns: list[str], pattern_prefix: str = "") -> bool:
-    from code_quality.exclusions import matches_exclusion
+    from infra.exclusions import matches_exclusion
 
     if is_excluded_path(relative):
         return True
@@ -157,7 +157,7 @@ def collect(entries: Iterable[tuple[str, int]], exclusion_patterns: list[str] | 
 
     With a ``wrapper_prefix`` (the folder an archive wraps the project in), paths are classified
     relative to the project but reported as given, matching the source inventory."""
-    from code_quality.exclusions import normalize_exclusion_patterns
+    from infra.exclusions import normalize_exclusion_patterns
 
     patterns = normalize_exclusion_patterns(exclusion_patterns or [])
     files: list[dict[str, Any]] = []

@@ -73,7 +73,7 @@ def planning_records(archive_data: bytes, files: list[str], archive_sha256: str 
     from agent.core.capability import Capability
     from agent.core.records import ExposureProbeRecord
     from code_quality import route_authorization
-    from code_quality.framework_evidence import archive_context, collect_capabilities
+    from agent.core.evidence import archive_context, collect_capabilities
 
     wanted = {Capability.ROUTE_ANALYSIS, Capability.ROUTE_AUTHORIZATION, Capability.EXPOSURE_PROBES}
     try:

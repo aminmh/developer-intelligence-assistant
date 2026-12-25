@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from hashlib import sha1
 from typing import Any
 
 SHARED_COLLECTIONS = ("domain_concepts", "route_feedback", "runtime_exceptions")
@@ -30,9 +31,13 @@ class Owners:
     rule_collections: dict[str, str] = field(default_factory=dict)  # business_rules_<sha1> -> project
 
 
+def rule_collection_name(project_id: str) -> str:
+    """The vector collection of a project's business rules."""
+    return "business_rules_" + sha1(project_id.encode("utf-8")).hexdigest()[:20]
+
+
 def load_owners(registry: Any) -> Owners:
     """Build the ownership view from every snapshot row, whatever its state."""
-    from code_quality.rule_search import collection_name as rule_collection
     from telemetry.snapshot import Snapshot
 
     owners = Owners()
@@ -55,7 +60,7 @@ def load_owners(registry: Any) -> Owners:
         except (KeyError, ValueError, TypeError):
             continue
     for project_id in owners.projects:
-        owners.rule_collections[rule_collection(project_id)] = project_id
+        owners.rule_collections[rule_collection_name(project_id)] = project_id
     return owners
 
 

@@ -2,7 +2,7 @@ import json
 import sys
 import types
 
-import rag.query_normalizer as query_normalizer
+import index.query_normalizer as query_normalizer
 import rag.router as router
 import index.embeddings as embeddings
 import urllib.request

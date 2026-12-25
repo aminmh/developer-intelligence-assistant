@@ -5,7 +5,6 @@ use. Otherwise chat matches rules by keyword over the synced copy.
 """
 from __future__ import annotations
 
-from hashlib import sha1
 import ipaddress
 import logging
 import re
@@ -14,6 +13,7 @@ from urllib.parse import urlsplit
 import uuid
 
 from code_quality.rule_index import RuleIndex
+from data_admin.ownership import rule_collection_name
 
 MAX_CHUNK_CHARS = 1_500
 MAX_CHAT_RULES = 3
@@ -22,10 +22,6 @@ _WORD = re.compile(r"[A-Za-z0-9_]{3,}")
 _STOP = {"the", "and", "for", "with", "that", "this", "from", "are", "was", "how", "why", "what", "when",
          "can", "does", "should", "must", "not", "you", "our", "have", "has", "will", "into", "about"}
 logger = logging.getLogger(__name__)
-
-
-def collection_name(project_id: str) -> str:
-    return "business_rules_" + sha1(project_id.encode("utf-8")).hexdigest()[:20]
 
 
 def chunk_document(document: dict[str, Any]) -> list[dict[str, Any]]:
@@ -89,7 +85,7 @@ def refresh_rule_vectors(project_id: str, doc_ids: list[str] | None = None, *, i
         if embed is None:
             from index.embeddings import embed_texts as embed
         client = client or _client()
-        name = collection_name(project_id)
+        name = rule_collection_name(project_id)
         documents = {item["doc_id"]: item for item in index.documents(project_id)}
         wanted = list(documents) if doc_ids is None else list(dict.fromkeys(doc_ids))
         chunks = []
@@ -169,7 +165,7 @@ def search_rules(project_id: str, query: str, limit: int = MAX_CHAT_RULES, *, in
             if embed is None:
                 from index.embeddings import embed_texts as embed
             client = client or _client()
-            name = collection_name(project_id)
+            name = rule_collection_name(project_id)
             if any(item.name == name for item in client.get_collections().collections):
                 vector = embed([query[:2000]], input_type="search_query")[0]
                 from index.llamaindex_layer import qdrant_vector_search

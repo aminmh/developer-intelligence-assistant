@@ -76,7 +76,7 @@ def _candidate_hints(project_id: str, revision_id: str) -> list[dict[str, Any]]:
     import zipfile
 
     from agent.core.capability import Capability
-    from code_quality.framework_evidence import archive_context, collect_capabilities
+    from agent.core.evidence import archive_context, collect_capabilities
     from regression.service import _load_revision
 
     revision = _load_revision(project_id, revision_id)
@@ -184,7 +184,7 @@ def _base_material(project_id: str, revision_id: str, symbol_ids: list[str]) -> 
     import zipfile
 
     from agent.core.capability import Capability
-    from code_quality.framework_evidence import archive_context, collect_capabilities
+    from agent.core.evidence import archive_context, collect_capabilities
     from regression.equivalence import symbol_bodies
     from regression.service import _load_revision
 

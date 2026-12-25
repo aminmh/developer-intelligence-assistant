@@ -77,7 +77,7 @@ def priorities(project_id: str, revision_id: str, *, loader: Callable[[str, str]
     from bootstrap.churn import map_paths
     from bootstrap.complexity import GRAMMARS, measure
     from bootstrap.ranking import Evidence, errors_by_file, rank
-    from code_quality.framework_evidence import archive_context, collect_capabilities
+    from agent.core.evidence import archive_context, collect_capabilities
 
     if loader is None:
         from regression.service import _load_revision as loader
@@ -170,7 +170,7 @@ def _changed(project_id: str, check: dict[str, Any], loader: Callable[[str, str]
     (``test_conventions``). Files the uploaded reports name come first, so the limit drops the least."""
     from agent.core.capability import Capability
     from bootstrap.verify import MAX_CHANGED_FILES, MAX_FILE_BYTES, changed_lines, reported_files
-    from code_quality.framework_evidence import archive_context, collect_capabilities
+    from agent.core.evidence import archive_context, collect_capabilities
 
     base = loader(project_id, check["base_revision_id"]).archive_loader()
     candidate = loader(project_id, check["candidate_revision_id"]).archive_loader()

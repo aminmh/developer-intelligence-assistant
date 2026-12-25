@@ -42,7 +42,6 @@ modules:
     audience: developer
     requires: []
     packages:
-      - agent_tools.approvals
       - agent_tools.conversations
       - rag
       - routers.chat_prompt

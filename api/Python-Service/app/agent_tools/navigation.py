@@ -466,7 +466,7 @@ _EVIDENCE_NOTE = ("Secret-bearing files are listed by name only and cannot be re
 def _evidence_files(args: dict[str, Any], context: ToolContext) -> dict[str, Any]:
     from fnmatch import fnmatch
 
-    from code_quality.evidence_files import inventory_directory
+    from inspection.evidence_files import inventory_directory
 
     root = resolve_source(context)
     inventory = inventory_directory(root.path, root.exclusion_patterns, root.wrapper_prefix)
@@ -479,10 +479,10 @@ def _evidence_files(args: dict[str, Any], context: ToolContext) -> dict[str, Any
 
 
 def _evidence_read(args: dict[str, Any], context: ToolContext) -> dict[str, Any]:
-    from code_quality.evidence_files import SECRET, classify
+    from inspection.evidence_files import SECRET, classify
 
     from agent_tools.source import is_secret_path
-    from code_quality.evidence_files import is_excluded_path
+    from inspection.evidence_files import is_excluded_path
 
     root = resolve_source(context)
     # Source rules, except that docs/ (left out of source scoring) is readable as evidence.

@@ -515,7 +515,7 @@ def docretrieval_deps(workspace: str = ""):
 )
 def docretrieval_test(body: dict):
     """Probe the doc-retrieval pipeline for a package/query."""
-    from rag.doc_retrieval import retrieve_documentation
+    from knowledge.doc_retrieval import retrieve_documentation
 
     package = (body.get("package") or "laravel/framework").strip()
     query = (body.get("query") or "routing basics").strip()
@@ -1486,7 +1486,7 @@ def _answer_context(
     results, searched = _merge_plan_results(outputs)
     rerank_summary = None
     if settings.reranker_enabled and results:
-        from rag.reranker import rerank
+        from index.reranker import rerank
 
         results = results[:min(len(results), int(settings.reranker_max_candidates))]
         rerank_summary = rerank(query, results)

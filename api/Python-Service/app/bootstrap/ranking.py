@@ -86,7 +86,7 @@ def handler_file(record: Any, files: set[str]) -> tuple[str, str | None]:
 
 
 def _reaches(route_path: str, reference: str) -> bool:
-    from code_quality.testing_checks import reaches
+    from agent.core.evidence import reaches
 
     return reference.startswith("/") and reaches(route_path, reference)
 

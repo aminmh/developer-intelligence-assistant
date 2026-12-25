@@ -10,11 +10,8 @@ import json
 import shutil
 import subprocess
 from typing import Any
+from agent.migration.adapters import UnsupportedMigration
 from analysis.schema_model import Schema
-
-
-class UnsupportedMigration(ValueError):
-    """The requested change cannot be represented safely by the adapter."""
 
 
 def _column_metadata_changed(left, right):

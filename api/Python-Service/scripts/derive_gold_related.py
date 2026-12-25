@@ -91,7 +91,7 @@ def main() -> int:
     parser.add_argument("--archive", required=True, type=Path)
     parser.add_argument("--gold", required=True, type=Path)
     args = parser.parse_args()
-    from code_quality.framework_evidence import archive_context
+    from agent.core.evidence import archive_context
     from code_quality.service import inventory_archive
 
     data = args.archive.read_bytes()

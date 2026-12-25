@@ -28,9 +28,11 @@ import shutil
 import subprocess
 import tempfile
 import zipfile
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import quoteattr
+
+from infra.source_archive import analysable
 
 NAME = "psalm"
 VERSION = "6.20.5"
@@ -41,7 +43,6 @@ MAX_STUBS = 8
 MAX_STUB_BYTES = 256_000
 MAX_TRACE_STEPS = 16
 _STUB_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]{0,60}\.phpstub$")
-_TEST_DIRS = {"test", "tests", "spec", "specs"}
 
 # Psalm issue type → (CWE, severity, description).
 ISSUES: dict[str, tuple[str, str, str]] = {
@@ -79,14 +80,6 @@ def available() -> bool:
 def _result(status: str, reason: str | None = None, **extra: Any) -> dict[str, Any]:
     return {"name": NAME, "version": VERSION, "status": status, "findings": [], "scanned_files": 0,
             "skipped_files": 0, "supported_languages": ["php"], "reason": reason, **extra}
-
-
-def analysable(path: str) -> bool:
-    """A PHP source file worth tracing: not vendored, not a test."""
-    from infra.source_archive import is_excluded_source_path
-
-    parts = [part.lower() for part in PurePosixPath(path).parts[:-1]]
-    return path.lower().endswith(".php") and not is_excluded_source_path(path) and not _TEST_DIRS & set(parts)
 
 
 def validate_stubs(stubs: Any) -> dict[str, str]:

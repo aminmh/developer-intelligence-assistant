@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import re
-from analysis.schema_migrations import UnsupportedMigration
+
+
+class UnsupportedMigration(ValueError):
+    """The requested change cannot be represented safely by the adapter."""
+
 
 _IDENTIFIER = re.compile(r'^[A-Za-z_][A-Za-z0-9_]{0,62}$', re.ASCII)
 _TYPES = {'integer': ('integer', 'INTEGER'), 'int': ('integer', 'INTEGER'),

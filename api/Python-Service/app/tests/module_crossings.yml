@@ -1,26 +1,12 @@
 # Imports that cross a module boundary config/modules.yml does not allow: importing file -> imported files.
 # Recorded when the check was added (.archcore/modules/modularize-dia.plan.md, T9). Only remove lines:
 # test_module_boundaries.py fails on a crossing missing here and on a line whose crossing is gone.
-agent/migration/adapters.py:
-  - analysis.schema_migrations
-agent/plugins/languages/php/strict_types.py:
-  - code_quality.framework_evidence
-  - code_quality.taint_analysis
-agent/plugins/languages/php/testing.py:
-  - code_quality.evidence_files
 agent_tools/builtins.py:
   - agent_tools.contracts
   - agent_tools.frontend
   - agent_tools.regression
   - agent_tools.static_rules
   - agent_tools.testing
-agent_tools/navigation.py:
-  - code_quality.evidence_files
-agent_tools/runtime.py:
-  - agent_tools.approvals
-agent_tools/source.py:
-  - code_quality.exclusions
-  - code_quality.service
 agent_tools/testing.py:
   - projects.frontend.service
 api_contracts/ai_drift.py:
@@ -32,10 +18,7 @@ api_contracts/service.py:
   - testguard.service
 bootstrap/churn.py:
   - code_quality.history_secrets
-bootstrap/ranking.py:
-  - code_quality.testing_checks
 bootstrap/service.py:
-  - code_quality.framework_evidence
   - code_quality.history_secrets
   - telemetry.sentry.connection
   - telemetry.sentry.store
@@ -94,8 +77,6 @@ data_admin/deletion.py:
 data_admin/inventory.py:
   - telemetry.rollups
   - telemetry.runtime
-data_admin/ownership.py:
-  - code_quality.rule_search
 data_checks/draft.py:
   - code_quality.rule_index
   - telemetry.analysis
@@ -125,19 +106,10 @@ handoff/notes.py:
 handoff/work_log.py:
   - code_quality.history_secrets
   - regression.store
-index/llamaindex_layer.py:
-  - rag.query_normalizer
-  - rag.reranker
 index/storage.py:
   - code_quality.history_secrets
-infra/providers.py:
-  - rag.doc_retrieval
 inspection/impact_service.py:
   - telemetry.sentry.store
-knowledge/service.py:
-  - code_quality.framework_evidence
-pipelines/orchestrator.py:
-  - rag.doc_retrieval
 projects/frontend/component_context.py:
   - telemetry.request_evidence
 projects/frontend/handlers.py:
@@ -148,8 +120,6 @@ projects/frontend/service.py:
 rag/answer_service.py:
   - projects.frontend.component_context
   - projects.frontend.service
-regression/coverage.py:
-  - code_quality.testing_checks
 regression/drafted_rules.py:
   - code_quality.analyzers
   - code_quality.rule_generation
@@ -164,13 +134,11 @@ regression/http.py:
   - code_quality.http
 regression/inferred_contract.py:
   - api_contracts.breaking
-  - code_quality.framework_evidence
 regression/probes.py:
   - code_quality.performance
 regression/provenance.py:
   - release.gate
 regression/ranking.py:
-  - code_quality.framework_evidence
   - telemetry.runtime
   - telemetry.sentry.spans
 regression/replay.py:
@@ -179,12 +147,10 @@ regression/replay.py:
   - telemetry.span_schema
   - testguard.compare
 regression/replay_service.py:
-  - code_quality.framework_evidence
   - code_quality.performance
 regression/service.py:
   - api_contracts.breaking
   - api_contracts.store
-  - code_quality.framework_evidence
   - code_quality.frontend_reports
   - projects.frontend.service
   - testguard.service
@@ -243,5 +209,3 @@ testguard/crossapp.py:
 testguard/fixtures.py:
   - api_contracts.store
   - projects.frontend.service
-testguard/service.py:
-  - code_quality.framework_evidence

@@ -257,11 +257,7 @@ def test_revision_source_is_extracted_once_read_only_and_reused(monkeypatch, tmp
             downloads.append(key)
             return buffer.getvalue()
 
-    class Store:
-        def exclusions(self, project_id):
-            return ["app/Legacy/**"]
-
-    import code_quality.service as cq
+    import infra.exclusions as exclusions
     import index.storage as storage_module
     import telemetry.registry as registry_module
     import telemetry.snapshot as snapshot_module
@@ -269,7 +265,7 @@ def test_revision_source_is_extracted_once_read_only_and_reused(monkeypatch, tmp
     monkeypatch.setattr(source_module, "CACHE_ROOT", tmp_path / "cache")
     monkeypatch.setattr(registry_module, "default_registry", lambda: Registry())
     monkeypatch.setattr(storage_module, "storage", Storage())
-    monkeypatch.setattr(cq, "ReportStore", Store)
+    monkeypatch.setattr(exclusions, "saved_exclusions", lambda project_id: ["app/Legacy/**"])
     monkeypatch.setattr(snapshot_module, "source_reference", lambda meta: "ref")
     context = ToolContext(workflow="search", project_id="pizza", revision_id="rev_1")
 

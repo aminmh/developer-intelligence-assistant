@@ -3,7 +3,7 @@
 import json
 
 import projects.dependencies as dependencies
-import rag.doc_retrieval as doc_retrieval
+import knowledge.doc_retrieval as doc_retrieval
 
 # ─── dependency scanner ──────────────────────────────────────────────────────
 

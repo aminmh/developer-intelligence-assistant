@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import rag.reranker as reranker
+import index.reranker as reranker
 
 
 def _result(node_id: str, score: float = 0.5):

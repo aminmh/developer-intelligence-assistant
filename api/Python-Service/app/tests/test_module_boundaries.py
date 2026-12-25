@@ -96,6 +96,16 @@ def test_language_plugins_import_no_frontend_or_test_module():
     assert [pair for pair in sorted(found) if owner(pair[1], modules) in ("frontend", "test-checks")] == []
 
 
+def test_core_uses_no_feature_helper():
+    """The evidence, search and approval helpers the core calls live in the core."""
+    modules, files = load_modules(), {path.relative_to(APP).as_posix(): name for name, path in app_files().items()}
+    users = ("agent/", "agent_tools/", "infra/", "knowledge/", "pipelines/", "index/llamaindex_layer.py",
+             "data_admin/ownership.py")
+    waiting = {"agent_tools/builtins.py"}  # the features' agent tools are registered in T30
+    assert [pair for pair in sorted(_pairs(crossings()))
+            if pair[0].startswith(users) and pair[0] not in waiting and owner(files[pair[0]], modules) == CORE] == []
+
+
 def test_the_check_reads_every_way_a_file_is_imported():
     files = dict.fromkeys(["shop", "shop.cart", "shop.tax", "shop.api", "bank", "bank.pay"], Path())
     source = '''

@@ -65,3 +65,12 @@ def is_excluded_source_path(relative: str) -> bool:
     if filename in {"build.gradle.kts", "settings.gradle.kts"}:
         return True
     return any(marker in filename for marker in GENERATED_SOURCE_NAMES)
+
+
+_TEST_DIRS = {"test", "tests", "spec", "specs"}
+
+
+def analysable(path: str) -> bool:
+    """A PHP source file worth tracing: not vendored, not a test."""
+    parts = [part.lower() for part in PurePosixPath(path).parts[:-1]]
+    return path.lower().endswith(".php") and not is_excluded_source_path(path) and not _TEST_DIRS & set(parts)

@@ -103,12 +103,12 @@ class EmbeddingAdapter:
 
 
 class DocRetrieverAdapter:
-    """Wraps rag/doc_retrieval.py (Context7 primary, GitMCP fallback)."""
+    """Wraps knowledge/doc_retrieval.py (Context7 primary, GitMCP fallback)."""
 
     name = "doc_retriever"
 
     def retrieve(self, packages, query, *, enabled=None, strict=None):
-        from rag import doc_retrieval
+        from knowledge import doc_retrieval
 
         return doc_retrieval.retrieve_documentation(
             packages, query, enabled=enabled, strict=strict

@@ -25,7 +25,7 @@ def _is_archive_metadata_path(path: str) -> bool:
 
 def _wrapper_of(file_paths: list[str]) -> str:
     """The wrapper folder(s) above the project, by the one rule the evidence inventory and agent tools use."""
-    from code_quality.evidence_files import wrapper_of
+    from inspection.evidence_files import wrapper_of
 
     return wrapper_of(file_paths)
 

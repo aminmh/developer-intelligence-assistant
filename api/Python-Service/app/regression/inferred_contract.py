@@ -58,7 +58,7 @@ def revision_routes(revision: Any) -> list[Any]:
     import zipfile
 
     from agent.core.capability import Capability
-    from code_quality.framework_evidence import archive_context, collect_capabilities
+    from agent.core.evidence import archive_context, collect_capabilities
 
     archive = revision.archive_loader()
     with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
