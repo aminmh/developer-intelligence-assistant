@@ -50,7 +50,9 @@ To only try it out, run `just ide-gateway` with a Cloudflare quick tunnel (`clou
 
 Some tunnels hold back live updates. The extension notices this and asks the server for each project separately, so an alert still arrives within seconds, and a project that can't be reached doesn't delay the others. If the server is down, the extension keeps trying by itself.
 
-Give outside developers a teammate token, and set `developerAssistant.serverUrl` to the public address. The full walkthrough is in the user guide: [API change alerts in VS Code](https://aminmh.github.io/developer-intelligence-assistant/api-change-alerts.html). Draft checks send the whole contract file, so they work on the local network: the gateway caps requests at 64 KB.
+The address is `developerAssistant.serverUrl` in your **user** settings. Your token is sent there, so a value in a project's `.vscode/settings.json`, a workspace file or a remote machine's settings is ignored. If you had set it in one of those places, move it to your user settings. One address then applies to every window.
+
+Give outside developers a teammate token, and have them set `developerAssistant.serverUrl` to the public address. The full walkthrough is in the user guide: [API change alerts in VS Code](https://aminmh.github.io/developer-intelligence-assistant/api-change-alerts.html). Draft checks send the whole contract file, so they work on the local network: the gateway caps requests at 64 KB.
 
 ## Develop
 

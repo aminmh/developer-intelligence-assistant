@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
 import { anchorRequest, pathNeedles } from '../src/anchor';
 import { describe, EventList, statusLines, underReview, type ChangeEvent } from '../src/model';
@@ -196,4 +198,11 @@ test('stale MSW handlers get a warning on their line, newest event first', () =>
   assert.equal(warnings.length, 1);
   assert.deepEqual([warnings[0].file, warnings[0].line, warnings[0].eventId], ['src/mocks/handlers.ts', 12, 'ce_2']);
   assert.match(warnings[0].message, /GET \/orders no longer matches Orders API \(total\): total is string/);
+});
+
+test('a project cannot change the server that gets the token', () => {
+  const manifest = JSON.parse(readFileSync(join(__dirname, '..', '..', 'package.json'), 'utf8'));
+  // Only `application` is read from user settings alone: not from a project, a dev container or a remote machine.
+  assert.equal(manifest.contributes.configuration.properties['developerAssistant.serverUrl'].scope, 'application');
+  assert.notEqual(manifest.capabilities?.untrustedWorkspaces?.supported, true, 'stays off in projects the user does not trust');
 });

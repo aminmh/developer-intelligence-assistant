@@ -27,7 +27,7 @@ Front-end developers who should receive API change alerts may work outside the n
   - **Cloudflare quick tunnel:** nothing to host, but the address changes on every restart. For trying it out only.
   - **Named Cloudflare tunnel** (added 2026-12-25): a stable address on the team's own domain. `just ide-tunnel-cloudflare` runs it with its own ingress rules, which publish the gateway port and nothing else. A tunnel managed in Cloudflare's dashboard is not supported, because the dashboard then decides which ports are published.
   - **Self-hosted frp** (added 2026-11-29): `frps` and Caddy run on a server the team controls (@deploy/frp/), and `just ide-tunnel-frp` runs `frpc` on the laptop. `frpc` publishes only the gateway port and refuses to start if the port serves more than the IDE API. Caddy terminates TLS with `flush_interval -1`, so events are not buffered. This gives a stable address with no third-party tunnel provider.
-- **Who connects.** Outside developers authenticate with teammate tokens (@.archcore/frontend-assist/ide-tokens-are-personal-read-only-bearer-tokens.adr.md) and set `developerAssistant.serverUrl` to the public address.
+- **Who connects.** Outside developers authenticate with teammate tokens (@.archcore/frontend-assist/ide-tokens-are-personal-read-only-bearer-tokens.adr.md) and set `developerAssistant.serverUrl` to the public address. The extension reads that address from user settings only (since 2026-12-25), because the token is sent there: before, a project's own settings could name another server.
 
 Verified on 2026-11-29 against the running web app:
 - own project: 200;

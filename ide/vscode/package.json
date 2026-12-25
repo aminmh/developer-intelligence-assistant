@@ -200,7 +200,8 @@
         "developerAssistant.serverUrl": {
           "type": "string",
           "default": "http://localhost:3000",
-          "description": "Address of the Developer Assistant web app."
+          "scope": "application",
+          "description": "Address of the Developer Assistant web app. Your IDE token is sent there, so only your user settings can change it, not a project."
         },
         "developerAssistant.projects": {
           "type": "array",

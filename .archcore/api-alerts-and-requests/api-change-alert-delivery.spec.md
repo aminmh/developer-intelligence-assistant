@@ -52,7 +52,7 @@ Excluded: a relay that we host for several customers, end-to-end sealing (requir
 - @relay/ (new): the relay program and its container.
 - @api/Python-Service/app/api_contracts/outbox.py (new): outbox and envelope builder.
 - @web/src/server/relayPublisher.ts (new): publishes, pulls acknowledgements and renews the token registry. It follows @web/src/server/releaseStatusPublisher.ts, which already posts a queue that Python keeps.
-- @web/src/components/config/IdeTokensCard.vue: relay tokens. Extension settings: `developerAssistant.relayUrl` and a relay token in VS Code secret storage.
+- @web/src/components/config/IdeTokensCard.vue: relay tokens. Extension settings: `developerAssistant.relayUrl`, read from user settings only like `serverUrl`, and a relay token in VS Code secret storage.
 
 **Event fields added**
 
