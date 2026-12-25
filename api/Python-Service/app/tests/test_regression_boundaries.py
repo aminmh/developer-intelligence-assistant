@@ -82,7 +82,7 @@ def test_routes_read_and_replace_rules(tmp_path, monkeypatch):
 
 
 def test_gate_and_verdict_use_boundary_findings():
-    from release.gate import evaluate as gate, findings_from_report
+    from release.gate import POLICY_VERSION, evaluate as gate, findings_from_report
     from regression.model import new_report
 
     report = new_report("rc_1", "pizza", "rev_a", "rev_b")
@@ -101,5 +101,5 @@ def test_gate_and_verdict_use_boundary_findings():
         carried = acceptance
 
     result = gate({"check_id": "rc_1", "state": "done", "report": report}, store=Store())
-    assert result["outcome"] == "block" and result["policy_version"] == "4"
+    assert result["outcome"] == "block" and result["policy_version"] == POLICY_VERSION
     assert {c["name"]: c["status"] for c in result["checks"]}["boundaries"] == "failed"

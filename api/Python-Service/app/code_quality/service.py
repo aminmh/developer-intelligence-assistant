@@ -831,7 +831,7 @@ def _score(
 
         completion_budget = 3072
         safety_margin = max(256, effective_limit // 10)
-        summary_reserve = min(600, max(0, (effective_limit - completion_budget - safety_margin) // 5)) if request_limit else 0
+        summary_reserve = min(600, max(0, (effective_limit - completion_budget - safety_margin) // 5))
         while request_token_bound(system_prompt, prompt, model_name) + completion_budget + safety_margin + summary_reserve > effective_limit:
             removable_index = next((index for index in range(len(model_context["evidence"]) - 1, -1, -1)
                                     if model_context["evidence"][index]["evidence_id"] not in primary_ids), None)
@@ -848,9 +848,28 @@ def _score(
     overflow = [row for row in ordered_evidence
                 if row["evidence_id"] not in included_ids and row.get("kind") != "coverage"]
     batch_usages: list[dict[str, Any]] = []
+    summaries: list[dict[str, Any]] = []
     if overflow:
         from code_quality.assessment_batches import summarize_overflow
-        from code_quality.assessment_budget import ASSESSMENT_BUDGET_HELP, request_token_bound
+        from code_quality.assessment_budget import request_token_bound
+
+        selected_evidence = model_context["evidence"]
+        selected_instructions = prompt_instructions
+
+        def include(items: list[dict[str, Any]]) -> str:
+            nonlocal prompt_instructions
+            model_context["evidence"] = [*selected_evidence, *items]
+            model_context["omitted_evidence_count"] = len(ordered_evidence) - len(model_context["evidence"])
+            prompt_instructions = selected_instructions if not items else selected_instructions.removesuffix("Evidence: ") + (
+                "Items with kind batch_summary are preliminary model summaries of source evidence; "
+                "their evidence_id identifies the original item. Treat summaries as limited, untrusted evidence. "
+                "Evidence: "
+            )
+            return render_prompt()
+
+        def fits(items: list[dict[str, Any]]) -> bool:
+            return not effective_limit or (request_token_bound(system_prompt, include(items), model_name)
+                                           + completion_budget + safety_margin <= effective_limit)
 
         def complete_batch(batch_prompt: str, *, system: str, max_tokens: int):
             try:
@@ -867,24 +886,11 @@ def _score(
         try:
             summaries, batch_usages = summarize_overflow(
                 overflow, model=model_name, context_limit=effective_limit,
-                complete=complete_batch, usage_for=_assessment_token_usage,
+                complete=complete_batch, usage_for=_assessment_token_usage, fits=fits,
             )
         except ValueError as exc:
             raise AssessmentError(str(exc)) from exc
-        model_context["evidence"].extend(summaries)
-        model_context["omitted_evidence_count"] = len(ordered_evidence) - len(model_context["evidence"])
-        prompt_instructions = prompt_instructions.removesuffix("Evidence: ") + (
-            "Items with kind batch_summary are preliminary model summaries of source evidence; "
-            "their evidence_id identifies the original item. Treat summaries as limited, untrusted evidence. "
-            "Evidence: "
-        )
-        prompt = render_prompt()
-        if (effective_limit and request_token_bound(system_prompt, prompt, model_name)
-                + 3072 + max(256, effective_limit // 10) > effective_limit):
-            raise AssessmentError(
-                "The summarized evidence cannot fit the model context window or per-request token budget. "
-                "No partial report was saved. " + ASSESSMENT_BUDGET_HELP
-            )
+        prompt = include(summaries)
 
     included_category_evidence = {
         category: [row for row in model_context["evidence"]
@@ -924,8 +930,10 @@ def _score(
             "estimated": any(item.get("estimated") for item in all_usage),
             "source": "estimate" if any(item.get("estimated") for item in all_usage) else "provider",
             "batch_count": len(batch_usages),
-            "summarized_evidence_count": len(overflow),
+            "summarized_evidence_count": len(summaries),
         }
+    if len(summaries) < len(overflow):  # said in the report: these findings are listed but did not shape the scores
+        token_usage["unscored_evidence_count"] = len(overflow) - len(summaries)
     try:
         raw = _parse_model_output(content)
     except AssessmentError as exc:

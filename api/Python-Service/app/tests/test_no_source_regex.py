@@ -43,6 +43,7 @@ ALLOWED: dict[str, tuple[str, str]] = {
     "code_quality/history_secrets.py": ("validation", "commit hashes, dates and storage keys"),
     "code_quality/http.py": ("validation", "request identifiers"),
     "code_quality/live_performance.py": ("validation", "route placeholders and finding rule names"),
+    "code_quality/live_auth.py": ("validation", "login field names and login response text"),
     "code_quality/live_active.py": ("validation", "login route paths"),
     "code_quality/live_scanner.py": ("validation", "route placeholders, scanner alert CWEs and route matching"),
     "code_quality/live_browser.py": ("validation", "front-end route placeholders"),

@@ -190,7 +190,8 @@ def view(verification: dict[str, Any], check: dict[str, Any], registry: Any = No
     findings = list({f["finding_id"]: f for f in findings}.values())
     findings.sort(key=lambda f: (EFFECTS.index(f["effect"]), SEVERITIES.index(f["severity"]), f["category"],
                                  f["summary"], f["finding_id"]))
-    checks = checks_for(report, findings)
+    # The gate calls its weakened-test check "tests"; here that name belongs to the uploaded test results.
+    checks = [{**row, "name": "test_changes"} if row["name"] == "tests" else row for row in checks_for(report, findings)]
     status = {row["name"]: row["status"] for row in checks}
 
     if any(f["effect"] == BLOCKS for f in findings):

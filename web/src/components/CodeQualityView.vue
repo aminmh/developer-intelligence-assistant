@@ -65,7 +65,7 @@ type CategoryReviews = { status: 'complete' | 'partial' | 'disabled' | 'unavaila
   categories: Record<string, CategoryReview>; total_tokens?: number; seconds?: number };
 type BusinessRuleSnapshot = { rule_id: string; version: number; title: string; statement: string; category: string; source?: 'outline'; collection_id?: string; updated_at?: string; content_hash?: string };
 type BusinessRuleReview = { rule_id: string; version: number; status: 'supported' | 'concern' | 'unknown'; reason: string; evidence_ids: string[] };
-type TokenUsage = { prompt_tokens: number | null; completion_tokens: number | null; total_tokens: number; estimated: boolean; source: 'provider' | 'estimate'; batch_count?: number; summarized_evidence_count?: number };
+type TokenUsage = { prompt_tokens: number | null; completion_tokens: number | null; total_tokens: number; estimated: boolean; source: 'provider' | 'estimate'; batch_count?: number; summarized_evidence_count?: number; unscored_evidence_count?: number };
 type Report = {
   report_id: string; project_id: string; revision_id: string; commit_sha: string | null; created_at: string;
   overall_score: number | null; overall_basis?: { included: CategoryId[]; not_applicable: CategoryId[] }; categories: Record<CategoryId, CategoryScore>; weights: Record<CategoryId, number>; shadow_scoring?: { version: string; status: string; categories: Record<CategoryId, CategoryScore> };
@@ -1274,7 +1274,7 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
                     <template v-else>{{ formatTokenUsage(null, currentReport.provider) }}</template>
                   </span>
                 </div>
-                <p v-if="currentReport.token_usage" class="cq-hint">Evaluator input {{ currentReport.token_usage.prompt_tokens?.toLocaleString() ?? 'unavailable' }} · output {{ currentReport.token_usage.completion_tokens?.toLocaleString() ?? 'unavailable' }}<template v-if="currentReport.token_usage.batch_count"> · {{ currentReport.token_usage.summarized_evidence_count }} evidence items summarized across {{ currentReport.token_usage.batch_count }} requests before scoring; summaries may omit details</template>.</p>
+                <p v-if="currentReport.token_usage" class="cq-hint">Evaluator input {{ currentReport.token_usage.prompt_tokens?.toLocaleString() ?? 'unavailable' }} · output {{ currentReport.token_usage.completion_tokens?.toLocaleString() ?? 'unavailable' }}<template v-if="currentReport.token_usage.batch_count"> · {{ currentReport.token_usage.summarized_evidence_count }} evidence items summarized across {{ currentReport.token_usage.batch_count }} requests before scoring; summaries may omit details</template><template v-if="currentReport.token_usage.unscored_evidence_count"> · {{ currentReport.token_usage.unscored_evidence_count }} more evidence items did not fit the model's limit and did not affect the scores</template>.</p>
                 <p class="cq-hint">
                   <template v-if="currentReport.coverage.skipped_files">{{ currentReport.coverage.skipped_files }} over scan limits · </template>
                   <template v-if="currentReport.coverage.excluded_files">{{ currentReport.coverage.excluded_files }} artifacts excluded · </template>
