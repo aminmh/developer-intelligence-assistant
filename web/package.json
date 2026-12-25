@@ -5,11 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "NODE_ENV=development tsx watch server.ts",
-    "build": "vite build && node scripts/build-server.mjs",
+    "build": "node --max-old-space-size=3072 node_modules/vite/bin/vite.js build && node scripts/build-server.mjs",
     "start": "node dist/server.cjs",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
-    "test": "tsx --test tests/**/*.test.ts"
+    "test": "tsx --test \"tests/**/*.test.ts\""
   },
   "dependencies": {
     "@antv/layout": "^2.0.0",

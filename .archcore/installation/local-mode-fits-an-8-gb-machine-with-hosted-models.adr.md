@@ -25,6 +25,7 @@ Measurements on 2026-11-21/22, indexing skiplanner-api (2,185 files, 14,423 chun
 - Indexing keeps memory flat: vectors upsert per size-capped batch while embedding continues, and each parse job ends with `release_memory()` (@api/Python-Service/app/index/indexing_service.py).
 - Analyzers (SonarQube + worker, ~9 GiB of caps), local Ollama models and local Runtime ClickHouse are outside the 8 GB budget; they belong on the Team server or are opt-in locally.
 - The live-check scanner (Compose profile `scanner`: `live-scanner` 3 GiB, `live-egress` 128 MiB) is also outside the 8 GB budget and opt-in (added 2026-12-19, @.archcore/code-quality/assessment-includes-live-target-evidence.adr.md).
+- Building the production web image is outside the 4 GiB target, which covers running the stack. `just up` and `just up-lite` build that image on a fresh install, after the API containers start. The build peaks at about 3.8 GB with its 3 GB Node heap (@web/package.json), measured on macOS on 2026-12-25 and not yet in Docker. With 4 GiB, stop the other containers during the build, or give Docker about 6 GiB [assumption] (exception confirmed by the user on 2026-12-25).
 
 Decided by the user on 2026-11-22.
 
@@ -37,6 +38,7 @@ Decided by the user on 2026-11-22.
 ## Consequences
 
 - The installer's 8 GiB Docker-memory floor can drop to ~4 GiB for a lean hosted-model profile once Ollama becomes optional; that installer change is not done yet.
+- Most of the web build's memory goes into `@dbml/core`; loading less of it could bring the build back within 4 GiB.
 - On 8 GB the margin is thin: a large developer project stack, browser and IDE share the remaining ~4 GB.
 - Local LSP indexing still costs ~15 min per PHP revision of this size and returns partial results at the 900 s timeout [assumption: whether local mode shortens or skips it is an open product question].
 - Neo4j keeps ~800 MiB resident after heavy writes; the JVM does not return heap to the OS.

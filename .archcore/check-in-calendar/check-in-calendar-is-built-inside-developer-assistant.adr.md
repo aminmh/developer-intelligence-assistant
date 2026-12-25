@@ -1,6 +1,6 @@
 ---
 title: "The Check-in Calendar Is Built Inside Developer Assistant, Not as a Separate Stack"
-status: draft
+status: accepted
 tags:
   - "api"
   - "frontend"

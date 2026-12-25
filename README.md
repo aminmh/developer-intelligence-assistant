@@ -66,6 +66,10 @@ within its 1 GiB limit. Budget memory for your own project's containers too; the
 1.2–1.6 GiB in this measurement. A machine with 8 GB of RAM can run the application if Docker gets
 4 GiB. 16 GB is recommended. The installer still checks for 8 GiB of Docker memory and Ollama.
 
+Building the production web image needs more: the build peaks at about 3.8 GB (measured on macOS), and
+`just up` and `just up-lite` run it on a fresh install, after the API containers start. If Docker has only
+4 GiB, stop the other containers during the build or raise Docker's memory to about 6 GiB.
+
 ### AI-assisted installation
 
 Give your AI agent the [installation skill](agent/skills/install-developer-assistant/SKILL.md) and ask it
