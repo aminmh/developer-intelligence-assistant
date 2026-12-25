@@ -198,3 +198,10 @@ def test_assessment_routes_import_no_business_rules():
             if pair[0] == "code_quality/http.py" and owner(pair[1], modules) == "business-rules"] == []
     assert owner(files["code_quality/business_rules_http.py"], modules) == "business-rules"
     assert owner(files["code_quality/outline.py"], modules) == "business-rules"
+
+
+def test_runtime_imports_no_frontend_or_sentry():
+    """Runtime shows its own spans; what a page's failed request did in the back end is the UI map's reading of them."""
+    modules, files = load_modules(), {path.relative_to(APP).as_posix(): name for name, path in app_files().items()}
+    assert [pair for pair in sorted(_pairs(crossings())) if owner(files[pair[0]], modules) == "runtime"
+            and owner(pair[1], modules) in ("frontend", "check-ins")] == []

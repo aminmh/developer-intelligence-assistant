@@ -8,7 +8,7 @@ import pytest
 
 from code_quality.rule_assist import runtime_health
 from inspection import impact_service
-from telemetry.sentry.spans import span_sources
+from telemetry.runtime import span_sources
 from telemetry.sentry.store import SentryIssueStore, recent_symbol_errors
 
 PROJECT = "pizza"

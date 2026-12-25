@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import json
 import os
 import re
+from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 
@@ -903,8 +904,6 @@ def _project_runtime(project_id: str, snapshot: dict, registry) -> dict:
         "This snapshot has no indexed revision ID yet."
     )
     if revision_id and telemetry.get("available"):
-        from telemetry.sentry.spans import span_sources
-
         telemetry["span_sources"] = span_sources(clickhouse, project_id, revision_id)
     if index_available and reference and revision_id:
         try:
@@ -954,6 +953,25 @@ def _project_runtime(project_id: str, snapshot: dict, registry) -> dict:
 
 def project_runtime(project_id: str, commit_sha: str, registry) -> dict:
     return _project_runtime(project_id, registry.get(project_id, commit_sha), registry)
+
+
+def span_sources(client: Any, project_id: str, revision_id: str) -> dict[str, int] | None:
+    """How many of a revision's eligible spans came from the collector and from Sentry.
+
+    Read from the raw span table, so it covers the sampled-span retention window, not older rollups.
+    None when the table cannot be read (.archcore/runtime-telemetry/sentry-runtime-evidence.spec.md clause 32).
+    """
+    try:
+        rows = client.rows(
+            f"SELECT ResourceAttributes['indexer.source'] = 'sentry' AS sentry, count() AS spans "
+            f"FROM `{client.database}`.`{client.table}` WHERE {SPAN_SCOPE} GROUP BY sentry",
+            project_id, revision_id)
+    except Exception:  # noqa: BLE001 — the label is informational
+        return None
+    counts = {"collector": 0, "sentry": 0}
+    for row in rows:
+        counts["sentry" if int(row.get("sentry") or 0) else "collector"] += int(row.get("spans") or 0)
+    return counts
 
 
 def project_runtime_by_revision(project_id: str, revision_id: str, registry) -> dict:

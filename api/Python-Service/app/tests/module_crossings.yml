@@ -50,8 +50,9 @@ handoff/items.py:
   - checkins.store
 handoff/work_log.py:
   - regression.store
-projects/frontend/component_context.py:
-  - telemetry.request_evidence
+projects/frontend/request_evidence.py:
+  - telemetry.runtime
+  - telemetry.sentry.store
 rag/answer_service.py:
   - projects.frontend.component_context
   - projects.frontend.service
@@ -61,13 +62,6 @@ regression/service.py:
   - api_contracts.store
   - projects.frontend.service
   - testguard.service
-routers/frontend.py:
-  - telemetry.request_evidence
-telemetry/request_evidence.py:
-  - projects.frontend.handlers
-  - telemetry.sentry.store
-telemetry/runtime.py:
-  - telemetry.sentry.spans
 telemetry/runtime_http.py:
   - analysis.index_baseline
   - analysis.schema_drafts

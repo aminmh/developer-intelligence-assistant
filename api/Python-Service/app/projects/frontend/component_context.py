@@ -89,7 +89,7 @@ def _latest_source(project_id: str) -> Any:
 def _evidence(project_id: str, back_end: str, request: dict[str, Any], exception: str) -> list[str]:
     """What the back end recorded for the failed request, when that project lets its data go to the model."""
     from infra.remote_consent import remote_source_allowed
-    from telemetry.request_evidence import as_lines, request_evidence
+    from projects.frontend.request_evidence import as_lines, request_evidence
 
     if not remote_source_allowed(back_end):
         return []
