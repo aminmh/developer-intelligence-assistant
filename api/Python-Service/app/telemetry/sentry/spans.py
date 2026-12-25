@@ -14,6 +14,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Iterator
 
+from projects.api_paths import path_key
 from telemetry.sentry.resolve import SymbolIndex
 
 SCHEMA_VERSION = "indexer-telemetry-v2"
@@ -46,11 +47,6 @@ def sql_summary(statement: Any) -> tuple[str, list[str]]:
 
 
 # --- route → handler (clause 24) -------------------------------------------------------------------
-
-def _path_key(path: Any) -> str:
-    text = "/" + str(path or "").strip().strip("/")
-    return re.sub(r"\{[^}/]+\}", "{}", text.lower())
-
 
 def _snake(text: str) -> str:
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", text).lower()
@@ -90,7 +86,7 @@ class HandlerIndex:
                 symbol = normalize({"kind": "controller", "controller": route.get("action")})
             except (ValueError, TypeError, AttributeError):
                 continue
-            self._by_route.setdefault((str(route.get("method") or "ANY").upper(), _path_key(route.get("path"))), symbol)
+            self._by_route.setdefault((str(route.get("method") or "ANY").upper(), path_key(route.get("path"))), symbol)
 
     def named(self, route_name: str) -> str | None:
         """The handler of a route by the name Symfony gives it when the route sets none (``app_tenant_orders_index``)."""
@@ -105,7 +101,7 @@ class HandlerIndex:
                 return normalize({"kind": "controller", "controller": transaction.strip()})
             except ValueError:
                 pass
-        key = _path_key(route)
+        key = path_key(route)
         return self._by_route.get((method.upper(), key)) or self._by_route.get(("ANY", key))
 
 

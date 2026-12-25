@@ -43,7 +43,6 @@ handoff/brief.py:
   - release.store
 handoff/context.py:
   - api_contracts.store
-  - checkins.codeowners
   - code_quality.rule_index
   - release.store
   - telemetry.runtime
@@ -55,22 +54,16 @@ handoff/work_log.py:
   - regression.store
 projects/frontend/component_context.py:
   - telemetry.request_evidence
-projects/frontend/handlers.py:
-  - testguard.crossapp
 rag/answer_service.py:
   - projects.frontend.component_context
   - projects.frontend.service
-regression/inferred_contract.py:
-  - api_contracts.breaking
 regression/provenance.py:
   - release.gate
 regression/ranking.py:
   - telemetry.runtime
-  - telemetry.sentry.spans
 regression/replay.py:
   - testguard.compare
 regression/service.py:
-  - api_contracts.breaking
   - api_contracts.store
   - projects.frontend.service
   - testguard.service

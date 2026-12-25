@@ -20,7 +20,7 @@ Not covered: building the symbol graph or impact walk (@.archcore/agent-tools/ch
 - Package @api/Python-Service/app/regression/ [assumption: new]: `model`, `store`, `replay`, `diff`, `equivalence`, `characterize`, `http`.
 - Routes under `/projects/{id}/regression-checks` (create, read report, probes, runs, test bundle).
 - Agent tool `regression_check`, effect `read_only` for reports; starting a replay goes through the existing tool approval flow.
-- Static evidence reuses @api/Python-Service/app/inspection/impact.py `analyze_revisions`, @api/Python-Service/app/api_contracts/breaking.py `classify`, @api/Python-Service/app/agent/core/evidence.py.
+- Static evidence reuses @api/Python-Service/app/inspection/impact.py `analyze_revisions`, @api/Python-Service/app/projects/contract_breaks.py `classify`, @api/Python-Service/app/agent/core/evidence.py.
 - Replay reuses @api/Python-Service/app/infra/live_targets.py `validate_origin`, `fill_route`, `LiveTargetStore` and `replay_user_key`.
 - Framework capabilities (@api/Python-Service/app/agent/core/capability.py): `ROUTE_ANALYSIS`, `TEST_CONVENTIONS`, and new `PROBE_HINTS`, `CHARACTERIZATION_TESTS`, `RUN_HINTS`; from the knowledge layer (@.archcore/knowledge-layer/framework-knowledge-layer.spec.md), `INSTALLED_PACKAGES` and `DOC_SOURCES`.
 - Report fields: `check_id`, `base_revision_id`, `candidate_revision_id`, `tier` (`static`, `replay`, `telemetry`), `routes[]`, `symbols[]`, `uncovered[]`, `partial[]` (missing capability and reason), `contract_changes[]`, `package_changes[]` (name, from, to, change, dev, cited upgrade notes), `baseline_checklist[]`.

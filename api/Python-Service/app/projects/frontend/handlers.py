@@ -14,7 +14,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from testguard.crossapp import _fit, _param, _segments, partners, path_matches
+from projects.api_paths import is_parameter, partners, path_matches, path_segments, route_fit
 
 ROUTES_VERSION = 2                                     # raise when the stored route shape or the handler lookup changes
 MAX_POSSIBLE = 3
@@ -154,8 +154,8 @@ def _variants(path: str) -> list[str]:
 
 def _certain(address: str, template: str) -> bool:
     """False when a value the front end fills in stands where the route has fixed text: it may be any such route."""
-    mine, theirs = _segments(address), _segments(template)
-    return not any(_param(a) and not _param(b) for a, b in zip(mine[len(mine) - len(theirs):], theirs))
+    mine, theirs = path_segments(address), path_segments(template)
+    return not any(is_parameter(a) and not is_parameter(b) for a, b in zip(mine[len(mine) - len(theirs):], theirs))
 
 
 def match_handlers(method: str, url: str, routes: list[dict[str, Any]], *, with_symbols: bool = False) -> list[dict[str, Any]]:
@@ -167,7 +167,7 @@ def match_handlers(method: str, url: str, routes: list[dict[str, Any]], *, with_
     for route in routes:
         if wanted not in ("", "*") and route["method"] not in (wanted, "ANY", "*"):
             continue
-        fits = [(_fit(address, path), _certain(address, path)) for path in _variants(route["path"]) if path_matches(address, path)
+        fits = [(route_fit(address, path), _certain(address, path)) for path in _variants(route["path"]) if path_matches(address, path)
                 or (address == "/" and path == "/")]
         if fits:
             fit, sure = max(fits, key=lambda item: (item[1], item[0]))

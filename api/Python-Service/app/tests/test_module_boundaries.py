@@ -174,3 +174,12 @@ def test_frontend_checks_run_without_the_assessment_module():
     """The UI map and the regression check read front-end checks and uploaded tool reports from the core."""
     assert [pair for pair in sorted(_pairs(crossings()))
             if pair[0].startswith(("projects/frontend/", "regression/")) and "frontend_" in pair[1]] == []
+
+
+def test_api_paths_are_matched_in_the_core():
+    """Path matching, contract comparison and CODEOWNERS reading serve several modules, so the core holds them."""
+    found = _pairs(crossings())
+    assert ("projects/frontend/handlers.py", "testguard.crossapp") not in found
+    assert ("handoff/context.py", "checkins.codeowners") not in found
+    assert [pair for pair in sorted(found) if pair[0].startswith("regression/")
+            and pair[1] in ("api_contracts.breaking", "telemetry.sentry.spans")] == []

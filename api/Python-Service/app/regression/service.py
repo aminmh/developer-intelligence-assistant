@@ -2,7 +2,7 @@
 
 Contract: @.archcore/regression/regression-check.spec.md. Static evidence reuses the change impact
 engine through ``inspection.impact_service.run_impact`` (revision-pair input) and contract diffs
-through ``api_contracts.breaking.classify``. Authorization stays with the caller, as for impact:
+through ``projects.contract_breaks.classify``. Authorization stays with the caller, as for impact:
 the web server authorizes the project before proxying, and the registry is project-scoped, so a
 revision of another project is never found.
 """
@@ -182,7 +182,7 @@ def _contract_diff(project_id: str, base_revision_id: str, candidate_revision_id
     The count tells "no contract to compare" (0) from "compared and unchanged", so the report can
     fall back to a contract inferred from routes only when there was nothing to compare.
     """
-    from api_contracts.breaking import classify
+    from projects.contract_breaks import classify
 
     try:
         store = store or _contract_store()

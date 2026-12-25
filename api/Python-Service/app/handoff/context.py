@@ -129,10 +129,10 @@ def _owners(project_id: str, head: dict[str, Any] | None) -> list[dict[str, Any]
         logger.warning("handoff_context_owner_map_failed project=%s", project_id)
     if head and head.get("archive_key"):
         try:
-            from checkins.codeowners import _read_codeowners
+            from inspection.codeowners import read_codeowners
             from index.storage import storage
 
-            text = _read_codeowners(storage.get_snapshot_archive(head["archive_key"])) or ""
+            text = read_codeowners(storage.get_snapshot_archive(head["archive_key"])) or ""
             for line in text.splitlines():
                 parts = line.split("#", 1)[0].split()
                 if len(parts) >= 2:

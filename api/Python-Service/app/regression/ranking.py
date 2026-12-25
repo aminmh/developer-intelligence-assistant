@@ -18,9 +18,9 @@ W_PACKAGE, W_UNTESTED, W_TRAFFIC = 3.0, 2.0, 1.0
 
 def route_key(method: Any, path: Any) -> tuple[str, str]:
     """``(METHOD, /path/{})``: case, leading slash and placeholder names do not matter."""
-    from telemetry.sentry.spans import _path_key  # the same normalization runtime span matching uses
+    from projects.api_paths import path_key  # the same normalization runtime span matching uses
 
-    return str(method or "ANY").upper(), _path_key(path)
+    return str(method or "ANY").upper(), path_key(path)
 
 
 def handler_fqn(route: dict[str, Any]) -> str | None:

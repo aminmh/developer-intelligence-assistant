@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api_contracts import events as change_events
-from api_contracts.breaking import classify, max_severity
+from projects.contract_breaks import classify, max_severity
 from api_contracts.code_drift import changed_handlers, drift_items, handler_file
 from api_contracts.model import load_contract
 from api_contracts.service import ContractService
