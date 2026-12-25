@@ -4,7 +4,8 @@ Spec: @.archcore/frontend-assist/api-contract-sources-and-versions.spec.md.
 
 - ``upload``: the user sends the document.
 - ``repo_path``: the document is a file inside the owning (back-end) project; it is read
-  from each new committed or uploaded revision. Working-tree revisions are skipped, so
+  from each new commit as soon as its archive is stored, and from an uploaded revision once it
+  is ready. Working-tree revisions are skipped, so
   a developer's uncommitted edit never becomes the contract other projects follow.
 - ``url``: the document is downloaded from a public HTTPS address, on request or on a
   configured interval.
@@ -15,7 +16,9 @@ from __future__ import annotations
 import io
 import logging
 import posixpath
+import queue
 import re
+import threading
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -33,6 +36,8 @@ MIN_REFRESH_MINUTES = 15
 MAX_DRAFT_BYTES = 2 * 1024 * 1024
 MAX_REFRESH_MINUTES = 7 * 24 * 60
 _IGNORED_TOP_LEVEL = {"__MACOSX", ".DS_Store"}
+# States of a revision whose archive is stored. One that waits for a deployment is read when it is ready.
+_STORED_STATES = {"queued", "indexing", "ready", "failed"}
 
 
 def branch_of(revision: dict[str, Any] | None) -> str | None:
@@ -109,6 +114,11 @@ class ContractService:
         self._registry = registry
         self._storage = storage
         self._fetcher = fetcher
+        # One read at a time, so that "is a newer revision already read?" stays true until the read is recorded.
+        self._reading = threading.RLock()
+        self._stored: queue.Queue[tuple[str, str]] = queue.Queue()
+        self._reader: threading.Thread | None = None
+        self._starting = threading.Lock()
 
     @property
     def store(self) -> ContractStore:
@@ -134,18 +144,42 @@ class ContractService:
 
     def _ingest(self, source: dict[str, Any], data: bytes, *, revision_id: str | None = None,
                 resolver: Callable[[str], bytes | None] | None = None, base_path: str = "",
-                lane: str = "") -> dict[str, Any]:
+                lane: str = "", late: bool = False) -> dict[str, Any]:
         try:
             model, digest = load_contract(data, resolver=resolver, base_path=base_path)
         except ContractInvalid as exc:
-            attempt = self.store.record_failure(source["source_id"], "failed", exc.errors, revision_id)
-            return {"outcome": "failed", "version": attempt}
+            return self._failure(source, "failed", exc.errors, revision_id, late)
+        if late and revision_id:
+            version = self.store.record_late(source["source_id"], revision_id, "valid", model=model,
+                                             content_hash=digest, lane=lane)
+            return {"outcome": "unchanged", "version": version, "lane": lane}
         previous = (self.store.newest_valid_version(source["source_id"], with_model=True, lane=lane)
                     or (self.store.newest_valid_version(source["source_id"], with_model=True) if lane else None))
         version, created = self.store.record_valid(source["source_id"], model, digest, revision_id, lane=lane)
         if created and previous is not None:
             self._emit_contract_change(source, previous, version, model, lane=lane)
         return {"outcome": "created" if created else "unchanged", "version": version, "lane": lane}
+
+    def _failure(self, source: dict[str, Any], state: str, errors: list[str], revision_id: str | None,
+                 late: bool = False) -> dict[str, Any]:
+        """Record a read that gave no contract. A late one says nothing about the source as it is now."""
+        if late and revision_id:
+            return {"outcome": state, "version": self.store.record_late(source["source_id"], revision_id, state)}
+        return {"outcome": state, "version": self.store.record_failure(source["source_id"], state, errors, revision_id)}
+
+    def _is_late(self, source: dict[str, Any], revision: dict[str, Any], lane: str) -> bool:
+        """Whether a newer revision on the same branch was already read for this contract."""
+        read = self.store.revisions_read(source["source_id"])
+        if not read - {revision.get("revision_id")}:
+            return False
+        tracked = source["config"].get("branch")
+        for row in self.registry.project_revisions(source["project_id"]):      # newest first
+            if row.get("revision_id") == revision.get("revision_id"):
+                return False
+            branch = branch_of(row)
+            if row.get("revision_id") in read and (branch if branch and branch != tracked else "") == lane:
+                return True
+        return False
 
     def ingest_upload(self, source_id: str, data: bytes) -> dict[str, Any]:
         source = self.store.get_source(source_id)
@@ -156,47 +190,49 @@ class ContractService:
         return self._ingest(source, data)
 
     def ingest_revision(self, source: dict[str, Any], revision: dict[str, Any]) -> dict[str, Any]:
-        """Read a repo_path source's file from one ready revision of its project."""
+        """Read a repo_path source's file from one stored revision of its project."""
+        with self._reading:
+            return self._ingest_revision(source, revision)
+
+    def _ingest_revision(self, source: dict[str, Any], revision: dict[str, Any]) -> dict[str, Any]:
         revision_id = revision.get("revision_id")
+        lane = self._source_lane(source, revision)
+        late = self._is_late(source, revision, lane)
         path = source["config"]["path"]
         reference = revision.get("source_ref") or revision.get("commit_sha")
         key = self.registry.archive_key(source["project_id"], reference) if reference else None
         if not key:
-            attempt = self.store.record_failure(
-                source["source_id"], "failed", ["The revision's source archive is no longer available."], revision_id)
-            return {"outcome": "failed", "version": attempt}
+            return self._failure(source, "failed", ["The revision's source archive is no longer available."],
+                                 revision_id, late)
         try:
             reader = _archive_reader(self.storage.get_snapshot_archive(key))
             data = reader(path)
         except ContractInvalid as exc:
-            return {"outcome": "failed",
-                    "version": self.store.record_failure(source["source_id"], "failed", exc.errors, revision_id)}
+            return self._failure(source, "failed", exc.errors, revision_id, late)
         except (zipfile.BadZipFile, OSError, RuntimeError) as exc:
             log.warning("contract_archive_unreadable source=%s error_type=%s", source["source_id"], type(exc).__name__)
-            attempt = self.store.record_failure(
-                source["source_id"], "failed", ["The revision's source archive could not be read."], revision_id)
-            return {"outcome": "failed", "version": attempt}
+            return self._failure(source, "failed", ["The revision's source archive could not be read."],
+                                 revision_id, late)
         if data is None:
-            attempt = self.store.record_failure(
-                source["source_id"], "missing", [f"{path} is not in this revision."], revision_id)
-            return {"outcome": "missing", "version": attempt}
-        return self._ingest(source, data, revision_id=revision_id, resolver=reader, base_path=path,
-                            lane=self._source_lane(source, revision))
+            return self._failure(source, "missing", [f"{path} is not in this revision."], revision_id, late)
+        return self._ingest(source, data, revision_id=revision_id, resolver=reader, base_path=path, lane=lane, late=late)
 
     def _ingest_generated(self, source: dict[str, Any], revision: dict[str, Any]) -> dict[str, Any] | None:
         """Ingest the document uploaded for this revision's commit, if one arrived."""
         commit_sha = revision.get("commit_sha")
-        data = self.store.take_generated(source["source_id"], commit_sha) if commit_sha else None
-        if data is None:
-            return None
-        return self._ingest(source, data, revision_id=revision.get("revision_id"),
-                            lane=self._source_lane(source, revision))
+        with self._reading:
+            data = self.store.take_generated(source["source_id"], commit_sha) if commit_sha else None
+            if data is None:
+                return None
+            lane = self._source_lane(source, revision)
+            return self._ingest(source, data, revision_id=revision.get("revision_id"), lane=lane,
+                                late=self._is_late(source, revision, lane))
 
     def receive_generated(self, project_id: str, source_ref: str, commit_sha: str, data: bytes) -> dict[str, Any]:
         """A generated document for one commit, from CI or the index hook.
 
-        ``source_ref`` is the source's ID or name. The document is ingested at once when the commit is already
-        indexed, else when it becomes ready, so it is always read with that commit's branch and revision.
+        ``source_ref`` is the source's ID or name. The document is ingested at once when the commit's archive is
+        stored, else when it is, so it is always read with that commit's branch and revision.
         """
         if not data or len(data) > MAX_DOCUMENT_BYTES:
             raise ContractInputError("Send the generated document (at most 10 MB).")
@@ -209,7 +245,7 @@ class ContractService:
         source = matches[0]
         self.store.put_generated(source["source_id"], commit_sha, data)
         revision = self.registry.get(project_id, commit_sha)
-        if revision.get("state") == "ready":
+        if self._archive_stored(revision):
             result = self._ingest_generated(source, revision)
             if result is not None:
                 return {"state": "ingested", **result}
@@ -231,7 +267,7 @@ class ContractService:
         if source["kind"] == "repo_path":
             revision = self._latest_tracked(source["project_id"], source["config"].get("branch"))
             if revision is None:
-                raise ContractInputError("The project has no indexed revision to read the contract from yet.")
+                raise ContractInputError("The project has no revision to read the contract from yet.")
             return self.ingest_revision(source, revision)
         if source["kind"] == "generated":
             raise ContractInputError("A generated contract changes when its project uploads the document for a commit.")
@@ -287,23 +323,88 @@ class ContractService:
         return "", None
 
     def _latest_tracked(self, project_id: str, tracked: str | None) -> dict[str, Any] | None:
-        """The newest ready committed or uploaded revision on the tracked branch (any branch when none is set)."""
+        """The newest readable revision on the tracked branch (any branch when none is set): a commit whose archive is
+        stored, or a ready upload."""
         for row in self.registry.project_revisions(project_id):
-            if row.get("state") == "ready" and row.get("source_kind") in ("upload", "git") \
+            if (row.get("state") == "ready" or row.get("source_kind") == "git" and self._archive_stored(row)) \
+                    and row.get("source_kind") in ("upload", "git") \
                     and (not tracked or branch_of(row) in (None, tracked)):
                 return row
         return None
 
+    # ── reading a commit before it is indexed (@.archcore/api-alerts-and-requests/api-change-alert-delivery.spec.md) ──
+
+    def _archive_stored(self, revision: dict[str, Any]) -> bool:
+        return (revision.get("state") in _STORED_STATES and revision.get("source_kind") != "working_tree"
+                and bool(self.registry.archive_key(revision["project_id"], revision["commit_sha"])))
+
+    def on_revision_stored(self, project_id: str, source_ref: str) -> None:
+        """Called when a commit's archive is stored. The upload does not wait: one thread reads, in this order."""
+        with self._starting:                               # not _reading: a running read must not hold back an upload
+            if self._reader is None or not self._reader.is_alive():
+                self._reader = threading.Thread(target=self._read_stored, name="contract-reader", daemon=True)
+                self._reader.start()
+        self._stored.put((project_id, source_ref))
+
+    def wait_for_reads(self) -> None:
+        """Return once every announced revision has been read (for tests and scripts)."""
+        self._stored.join()
+
+    def _read_stored(self) -> None:
+        while True:
+            project_id, source_ref = self._stored.get()
+            try:
+                sources = self._revision_sources(project_id)
+                revision = self.registry.get(project_id, source_ref) if sources else {}
+                if self._archive_stored({"project_id": project_id, "commit_sha": source_ref, **revision}):
+                    self._read_contracts(sources, revision)
+            except Exception as exc:  # noqa: BLE001 — the ready hook reads it again
+                log.warning("contract_early_read_failed project=%s error_type=%s", project_id, type(exc).__name__)
+            finally:
+                self._stored.task_done()
+
+    def _revision_sources(self, project_id: str) -> list[dict[str, Any]]:
+        return [row for kind in ("repo_path", "generated")
+                for row in self.store.list_sources(project_id=project_id, kind=kind)]
+
+    def _read_contracts(self, sources: list[dict[str, Any]], revision: dict[str, Any]) -> int:
+        """Read each contract from the revision unless that was done before. Returns how many were read."""
+        handled = 0
+        for source in sources:
+            try:
+                if source["kind"] == "generated":
+                    if self._ingest_generated(source, revision) is None:
+                        continue
+                else:
+                    with self._reading:
+                        read = self.store.version_for_revision(source["source_id"], revision["revision_id"])
+                        if read and read["state"] in ("valid", "missing"):
+                            continue
+                        self.ingest_revision(source, revision)
+                handled += 1
+            except Exception as exc:  # noqa: BLE001 — one broken source must not stop the others
+                log.warning("contract_revision_ingest_failed source=%s error_type=%s",
+                            source["source_id"], type(exc).__name__)
+        return handled
+
+    def _own_version(self, source: dict[str, Any], project_id: str, revision_id: str | None) -> dict[str, Any] | None:
+        """The contract version read from this revision of the project that keeps the contract, with its model."""
+        if source["kind"] not in REVISION_KINDS or source["project_id"] != project_id or not revision_id:
+            return None
+        own = self.store.version_for_revision(source["source_id"], revision_id)
+        if not own or own["state"] != "valid" or not own["version_id"]:
+            return None
+        return self.store.get_version(own["version_id"], with_model=True)
+
     def on_revision_ready(self, project_id: str, source_ref: str) -> int:
         """Called when a revision finishes indexing. Never raises: indexing must not fail because of a contract.
 
-        Reads repo_path contracts from the revision, then compares the provider's code with its previous
+        Reads the contracts that were not read when its archive was stored, then compares the provider's code with its previous
         revision for changes the contract does not show.
         """
         handled = 0
         try:
-            sources = [*self.store.list_sources(project_id=project_id, kind="repo_path"),
-                       *self.store.list_sources(project_id=project_id, kind="generated")]
+            sources = self._revision_sources(project_id)
             attachments = self.store.list_attachments(project_id=project_id)
             provides = [row for row in attachments if row["role"] == "provider"]
             consumes = [row for row in attachments if row["role"] == "consumer"]
@@ -319,17 +420,7 @@ class ContractService:
                     log.warning("contract_usage_drift_failed project=%s error_type=%s", project_id, type(exc).__name__)
             if not sources and not provides:
                 return 0
-            for source in sources:
-                try:
-                    if source["kind"] == "generated":
-                        if self._ingest_generated(source, revision) is None:
-                            continue
-                    else:
-                        self.ingest_revision(source, revision)
-                    handled += 1
-                except Exception as exc:  # noqa: BLE001 — one broken source must not stop the others
-                    log.warning("contract_revision_ingest_failed source=%s error_type=%s",
-                                source["source_id"], type(exc).__name__)
+            handled = self._read_contracts(sources, revision)
             try:
                 self.detect_code_drift(project_id, revision)
             except Exception as exc:  # noqa: BLE001
@@ -611,13 +702,9 @@ class ContractService:
         header = {"project_id": attachment["project_id"], "revision_id": routes.get("revision_id"),
                   "attachment_id": attachment_id, "role": "provider", "framework": routes.get("framework"),
                   "contract": {"source_id": source["source_id"], "name": source["name"], "project_id": source["project_id"]}}
-        # A contract kept in this project's own code is compared with the version read from the same revision.
-        version = None
-        if source["kind"] == "repo_path" and source["project_id"] == attachment["project_id"] and routes.get("revision_id"):
-            own = self.store.version_for_revision(source["source_id"], routes["revision_id"])
-            if own and own["state"] == "valid" and own["version_id"]:
-                version = self.store.get_version(own["version_id"], with_model=True)
-        version = version or self.store.resolve(attachment, with_model=True)
+        # A contract kept in or generated from this project's own code is compared with the same revision's version.
+        version = (self._own_version(source, attachment["project_id"], routes.get("revision_id"))
+                   or self.store.resolve(attachment, with_model=True))
         if version is None:
             return {**header, "available": False, "version": None, "findings": [],
                     "notes": ["This contract has no valid version yet, so there is nothing to check against."]}
@@ -730,7 +817,8 @@ class ContractService:
         if not revision:
             return None
         return {**(revision.get("commit") or {}), "commit_sha": revision.get("commit_sha"),
-                "project_id": project_id, "revision_id": revision_id, "indexed_at": revision.get("updated_at")}
+                "project_id": project_id, "revision_id": revision_id,
+                "indexed_at": revision.get("updated_at") if revision.get("state") == "ready" else None}
 
     def _emit(self, source: dict[str, Any], kind: str, items: list[dict[str, Any]], *,
               origin_project_id: str | None = None, origin: dict[str, Any] | None = None, lane: str = "",
@@ -846,7 +934,9 @@ class ContractService:
             source = self.store.get_source(source_id)
             lane, tracked = self._lane_for(project_id, source, revision)
             previous = self._previous_ready(project_id, revision, lane=lane, tracked=tracked)
-            version = (self.store.newest_valid_version(source_id, with_model=True, lane=lane)
+            # The commit's own contract: a newer one may already be read while this one was being indexed.
+            own = self._own_version(source, project_id, revision["revision_id"])
+            version = (own or self.store.newest_valid_version(source_id, with_model=True, lane=lane)
                        or self.store.newest_valid_version(source_id, with_model=True))
             if previous is None or version is None:
                 continue
@@ -860,7 +950,8 @@ class ContractService:
             if source["kind"] in REVISION_KINDS and source["project_id"] == project_id:
                 before = self.store.version_for_revision(source_id, previous["revision_id"]) or {}
                 after = self.store.version_for_revision(source_id, revision["revision_id"]) or {}
-                contract_changed = before.get("version_id") != after.get("version_id")
+                contract_changed = before.get("version_id") != after.get("version_id") and not self._same_content(
+                    before.get("version_id"), after.get("version_id"))
             items = drift_items(old_routes, new_routes, version["model"], changed_files=changed,
                                 contract_changed=contract_changed)
             if both and not contract_changed:
@@ -872,6 +963,11 @@ class ContractService:
             if event:
                 events.append(event)
         return events
+
+    def _same_content(self, one: str | None, other: str | None) -> bool:
+        """Two versions with the same text: a revert, or an older commit read after a newer one."""
+        return bool(one and other) and (self.store.get_version(one, with_model=False)["content_hash"]
+                                        == self.store.get_version(other, with_model=False)["content_hash"])
 
     def detect_usage_drift(self, project_id: str, revision: dict[str, Any], *,
                            ui_map_loader: Any = None) -> list[dict[str, Any]]:

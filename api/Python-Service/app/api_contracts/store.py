@@ -96,7 +96,7 @@ class ContractStore:
                 from_revision_id TEXT, to_revision_id TEXT, max_severity TEXT, summary TEXT NOT NULL,
                 items TEXT NOT NULL, created_at TEXT NOT NULL)""")
             db.execute("CREATE INDEX IF NOT EXISTS contract_change_events_source ON contract_change_events(source_id, seq)")
-            # Generated documents uploaded for a commit that is not indexed (ready) yet; ingested when it is.
+            # Generated documents uploaded for a commit whose archive is not stored yet; ingested when it is.
             db.execute("""CREATE TABLE IF NOT EXISTS contract_generated (
                 source_id TEXT NOT NULL, commit_sha TEXT NOT NULL, data BLOB NOT NULL, received_at TEXT NOT NULL,
                 PRIMARY KEY(source_id, commit_sha))""")
@@ -110,6 +110,10 @@ class ContractStore:
             # branch a version came from. Attachments remember the branch their own project tracks.
             if "lane" not in {row[1] for row in db.execute("PRAGMA table_info(contract_versions)")}:
                 db.execute("ALTER TABLE contract_versions ADD COLUMN lane TEXT NOT NULL DEFAULT ''")
+            # late=1: read from a revision after a newer one had been read. It is that revision's contract, and never
+            # the latest, so it is left out of the version list.
+            if "late" not in {row[1] for row in db.execute("PRAGMA table_info(contract_versions)")}:
+                db.execute("ALTER TABLE contract_versions ADD COLUMN late INTEGER NOT NULL DEFAULT 0")
             if "branch" not in {row[1] for row in db.execute("PRAGMA table_info(contract_attachments)")}:
                 db.execute("ALTER TABLE contract_attachments ADD COLUMN branch TEXT")
             # An operator-set link: the consumer project calls the provider project's API, with no contract between
@@ -224,7 +228,21 @@ class ContractStore:
     @staticmethod
     def _newest_valid(db: sqlite3.Connection, source_id: str, lane: str = "") -> sqlite3.Row | None:
         return db.execute("""SELECT * FROM contract_versions WHERE source_id=? AND state='valid' AND coalesce(lane,'')=?
-                             ORDER BY seq DESC LIMIT 1""", (source_id, lane or "")).fetchone()
+                             AND late=0 ORDER BY seq DESC LIMIT 1""", (source_id, lane or "")).fetchone()
+
+    @staticmethod
+    def _insert_version(db: sqlite3.Connection, source_id: str, model: dict[str, Any], content_hash: str,
+                        changes: dict[str, Any] | None, revision_id: str | None, lane: str, now: str, *,
+                        late: bool = False) -> str:
+        version_id = "cv_" + uuid4().hex
+        db.execute("""INSERT INTO contract_versions(version_id, source_id, state, content_hash, dialect, title,
+                      api_version, operation_count, schema_count, revision_id, model, changes, created_at, lane, late)
+                      VALUES (?, ?, 'valid', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   (version_id, source_id, content_hash, model["dialect"], model["title"], model["api_version"],
+                    len(model["operations"]), len(model["schemas"]), revision_id,
+                    json.dumps(model, sort_keys=True, separators=(",", ":")), json.dumps(changes), now, lane or "",
+                    int(late)))
+        return version_id
 
     def record_valid(self, source_id: str, model: dict[str, Any], content_hash: str,
                      revision_id: str | None = None, *, lane: str = "") -> tuple[dict[str, Any], bool]:
@@ -242,14 +260,9 @@ class ContractStore:
             newest = self._newest_valid(db, source_id, lane) or (self._newest_valid(db, source_id) if lane else None)
             created = newest is None or newest["content_hash"] != content_hash
             if created:
-                version_id = "cv_" + uuid4().hex
-                changes = diff_models(_load(newest["model"]) if newest else None, model)
-                db.execute("""INSERT INTO contract_versions(version_id, source_id, state, content_hash, dialect, title,
-                              api_version, operation_count, schema_count, revision_id, model, changes, created_at, lane)
-                              VALUES (?, ?, 'valid', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                           (version_id, source_id, content_hash, model["dialect"], model["title"], model["api_version"],
-                            len(model["operations"]), len(model["schemas"]), revision_id,
-                            json.dumps(model, sort_keys=True, separators=(",", ":")), json.dumps(changes), now, lane or ""))
+                version_id = self._insert_version(db, source_id, model, content_hash,
+                                                  diff_models(_load(newest["model"]) if newest else None, model),
+                                                  revision_id, lane, now)
                 if not lane:
                     # A branch whose newest contract is now the tracked one was merged: all its open events close.
                     merged = [row["lane"] for row in db.execute(
@@ -299,10 +312,39 @@ class ContractStore:
             row = db.execute("SELECT * FROM contract_versions WHERE version_id=?", (version_id,)).fetchone()
         return self._version(row)
 
+    def record_late(self, source_id: str, revision_id: str, state: str, *, model: dict[str, Any] | None = None,
+                    content_hash: str | None = None, lane: str = "") -> dict[str, Any] | None:
+        """Record what an older revision carried after a newer one was read: only that revision's own contract.
+
+        The latest version, the source's status and the change events stay as they are. Returns the version.
+        """
+        now, row = _now(), None
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM contract_sources WHERE source_id=?", (source_id,)).fetchone() is None:
+                raise ContractNotFound("No such contract source.")
+            if model is not None:
+                same = db.execute("""SELECT version_id FROM contract_versions WHERE source_id=? AND state='valid'
+                                     AND content_hash=? ORDER BY seq DESC LIMIT 1""", (source_id, content_hash)).fetchone()
+                version_id = same["version_id"] if same else self._insert_version(
+                    db, source_id, model, content_hash or "", None, revision_id, lane, now, late=True)
+                row = db.execute("SELECT * FROM contract_versions WHERE version_id=?", (version_id,)).fetchone()
+            db.execute("""INSERT OR REPLACE INTO contract_revisions(source_id, revision_id, version_id, state, created_at)
+                          VALUES (?, ?, ?, ?, ?)""",
+                       (source_id, revision_id, row["version_id"] if row else None, state, now))
+        return self._version(row) if row else None
+
+    def revisions_read(self, source_id: str) -> set[str]:
+        """Revisions whose contract is known: a valid document, or none at the source's path."""
+        with self._connect() as db:
+            rows = db.execute("SELECT revision_id FROM contract_revisions WHERE source_id=? AND state IN ('valid','missing')",
+                              (source_id,)).fetchall()
+        return {row["revision_id"] for row in rows}
+
     def list_versions(self, source_id: str) -> list[dict[str, Any]]:
         """Newest first, valid versions and failed attempts together, without models."""
         with self._connect() as db:
-            rows = db.execute("SELECT * FROM contract_versions WHERE source_id=? ORDER BY seq DESC LIMIT ?",
+            rows = db.execute("SELECT * FROM contract_versions WHERE source_id=? AND late=0 ORDER BY seq DESC LIMIT ?",
                               (source_id, MAX_LISTED_VERSIONS)).fetchall()
         return [self._version(row) for row in rows]
 
@@ -457,7 +499,7 @@ class ContractStore:
     # ── generated documents waiting for their commit ─────────────────────────
 
     def put_generated(self, source_id: str, commit_sha: str, data: bytes) -> None:
-        """Keep a generated document until its commit's revision is ready (the newest few hundred are kept)."""
+        """Keep a generated document until its commit's archive is stored (the newest few hundred are kept)."""
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("INSERT OR REPLACE INTO contract_generated(source_id, commit_sha, data, received_at) VALUES (?, ?, ?, ?)",

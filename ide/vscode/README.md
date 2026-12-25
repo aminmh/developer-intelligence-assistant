@@ -29,7 +29,7 @@ The front-end project must be attached to a contract as a **consumer** (Knowledg
 
 ## Keep alerts automatic
 
-Changes are noticed when a commit is indexed. Run this once per checkout, in the Developer Assistant folder:
+A change in the contract file is noticed as soon as a commit is uploaded, and a change in the code once that commit is indexed. Run this once per checkout, in the Developer Assistant folder:
 
 ```bash
 just install-index-hook ~/Projects/my-api my-api --configure-credentials
