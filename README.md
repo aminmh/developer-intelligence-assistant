@@ -224,14 +224,14 @@ Explore Angular, React, and Vue projects alongside their back-end APIs:
 - **Conformance and impact:** compare front-end calls and back-end routes with a contract, review live route and status-code observations, and see which front-end code a contract change affects.
 - **Code generation:** generate TypeScript models, Angular services, React hooks, Vue composables, and mock handlers from a contract.
 - **Live browser views:** inspect reported screen views and related requests when browser telemetry is configured; the supplied relay is available for Laravel. Screens are ranked by how many views had a poor Web Vital. A screen view shows where slow interactions spent their time (input delay, processing, paint), your own `performance.measure('app:…')` timings, and third-party resource and script time. **Compare** two revisions of the same screens to catch a regression after a release or confirm a fix; a change counts when it is over 10% with at least 20 values on each side. Script time per origin and connection type come from Chromium browsers only; everything else also works in Firefox.
-- **API change alerts in VS Code:** see the next section.
+- **API change alerts in VS Code and JetBrains IDEs:** see the next section.
 
 To get started, upload or sync and index a front-end project in **Knowledge Base**, add and attach its
 API contract under **API contracts**, then open **UI map** or the contract's checks and generation panels.
 Static analysis depends on what the index can resolve. Runtime contract checks compare observed routes
 and status codes; they do not compare response bodies.
 
-### API change alerts in VS Code
+### API change alerts in VS Code and JetBrains IDEs
 
 When the back end changes an API, the front-end developers who use it find out right away, in their editor, even on another network.
 
@@ -240,7 +240,7 @@ When the back end changes an API, the front-end developers who use it find out r
   - **Code changes behind an unchanged contract:** the changed code is followed through the code graph, and through identifiers it shares with route handlers, to the endpoints that use it. An AI model then reads the diff and each endpoint's contract, and says what changes for consumers. AI findings are warnings, never errors. The review runs in the background: until it ends, the change is marked "AI review running" and nobody is notified. You get a notification if it finds an effect, and the change disappears if it finds none. Findings that need no AI, such as a removed route, are sent at once. Without a model, the affected endpoints are still listed.
 - **Fast for contract changes:** the OpenAPI file is read as soon as a commit is uploaded, before it is indexed. Alerts about code changes need the index, so they take a few minutes longer.
 - **Who changed what, where, when:** every alert names the author, branch, commit and time.
-- **In the editor** (`ide/vscode/`): a notification, an **API changes** panel with a count of new changes, a warning on each line of front-end code that calls the changed endpoint, and quick fixes to see the change, acknowledge it, or regenerate the typed client.
+- **In the editor** ([`ide/vscode/`](ide/vscode/README.md) for VS Code, [`ide/jetbrains/`](ide/jetbrains/README.md) for PhpStorm, WebStorm, IntelliJ IDEA and other JetBrains IDEs from 2026.2): a notification, an **API changes** panel with a count of new changes, a warning on each line of front-end code that calls the changed endpoint, and quick fixes to see the change, acknowledge it, or regenerate the typed client.
 - **Both directions:** back-end developers hear when a front-end commit calls something the contract lacks, relies on a deprecated operation, or stops using one.
 - **Contract behind the code:** when back-end code changes but the contract doesn't, the back-end developer is told too ("your code changed; the contract was not updated"), and **Propose contract update** asks the AI for the matching OpenAPI fragment to review. Nothing is written for you.
 - **Drafts:** saving an uncommitted contract change shows its author what it would break. **Warn consumers** shares it as a draft alert, which closes when the change is committed.
@@ -258,7 +258,7 @@ Claude Code, Codex and other MCP clients can ask Developer Assistant about the p
 
 - **Front end:** `get_ui_map` lists routes and the component each renders; with a search, each matching component comes with what it uses, what uses it, its stores and its HTTP requests. `get_component` gives one component in full. `get_selected_component` gives the one the developer pressed on the running page with the browser extension's component inspector.
 - **API contracts:** `list_api_operations` and `get_api_operation` read the contracts a project owns or uses, with every schema an operation references. `check_api_contract` compares the project's code with them. `generate_api_client` returns typed models, an Angular service, React hooks, Vue composables or mocks.
-- **Before changing code that calls an API:** `get_api_changes` returns the changes VS Code shows as alerts, with their commits and the calls they reach. Drafts, unmerged branches and changes still under AI review are marked as not final.
+- **Before changing code that calls an API:** `get_api_changes` returns the changes the editor shows as alerts, with their commits and the calls they reach. Drafts, unmerged branches and changes still under AI review are marked as not final.
 - **Behind an endpoint:** `get_api_handler` names the back-end method that answers it, with file, line and commit, and with `source` its code without secrets (personal IDE token only; Laravel and Symfony).
 - **Before changing an endpoint:** `get_api_consumers` lists the front ends that call it, from which files and on which screens. A component counts when it calls the function or service method that makes the request; one that imports the module but cannot be traced to the method is listed apart, since it may never make it.
 - **Verifying a change:** `get_impact` before the change; `validate_changes`, `submit_test_results` and `get_verification` after it. Starting a verification needs an operator's personal token; the other tools only read, so a teammate token works too.
@@ -590,6 +590,8 @@ api/                # Python service + in-image PHP CLI, shared docker-compose, 
 web/                # Node/Express server + Vue frontend
   scripts/ide-gateway.mjs   # Exposes only the IDE extension API outside your network
 ide/vscode/         # VS Code extension: API change alerts, drafts, regenerate-client quick fix
+ide/jetbrains/      # The same for JetBrains IDEs (Kotlin)
+ide/shared/cases/   # What both must do alike; both test suites run every case
 deploy/frp/         # Example frps, frpc and Caddy configuration for a self-hosted tunnel
 deploy/cloudflare/  # Example settings for a named Cloudflare tunnel
 ```

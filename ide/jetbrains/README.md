@@ -24,6 +24,22 @@ The plugin finds the project by its Git remotes. If it can't, it offers to enter
 
 The token is kept in the IDE's password store. It is sent only to the server address in these settings, which a project cannot change. In a project that you do not trust (safe mode), the plugin sends nothing. It uses the IDE's proxy and certificates.
 
+## Release
+
+`just ide-jetbrains-release` makes the files of an update site in `ide/jetbrains/build/update-site/`: the zip and `updatePlugins.xml`. Put both in one folder of a web server, for example on GitHub Pages. Developers add the address of `updatePlugins.xml` once, under Settings → Plugins → ⚙ → **Manage Plugin Repositories**. After that their IDE offers the plugin and each new version.
+
+1. Raise `version` in `gradle.properties`. An IDE only offers a higher version.
+2. Run `just ide-test` and `just ide-jetbrains-verify`.
+3. Sign it. Without a signature the IDE shows a warning when a developer installs the plugin. Set these three variables, or none of them:
+
+| Variable | Value |
+|---|---|
+| `PLUGIN_CERTIFICATE_FILE` | Path of the certificate chain (PEM) |
+| `PLUGIN_KEY_FILE` | Path of the encrypted private key (PEM) |
+| `PLUGIN_KEY_PASSWORD` | Its password |
+
+JetBrains explains [how to create the key](https://plugins.jetbrains.com/docs/intellij/plugin-signing.html). Keep it outside this repository and use the same one for every version.
+
 ## Develop
 
 You need Java 25 (`JAVA_HOME`). The one inside a JetBrains IDE works, for example `/Applications/PhpStorm.app/Contents/jbr/Contents/Home`. The first build downloads PhpStorm for the tests, about 1 GB.

@@ -46,6 +46,12 @@ intellijPlatform {
             untilBuild = provider { null }                  // `verifyPlugin` runs against every new version instead
         }
     }
+    // The key is never in this repository. Without one the zip is unsigned, and the IDE warns before it installs it.
+    signing {
+        certificateChainFile = layout.file(providers.environmentVariable("PLUGIN_CERTIFICATE_FILE").map(::File))
+        privateKeyFile = layout.file(providers.environmentVariable("PLUGIN_KEY_FILE").map(::File))
+        password = providers.environmentVariable("PLUGIN_KEY_PASSWORD")
+    }
     pluginVerification {
         ides {
             // One product per run keeps the download small: -PverifyIde=PhpStorm:2026.3.2 (see `just ide-jetbrains-verify`).
@@ -72,4 +78,18 @@ tasks.test {
 tasks.verifyPlugin {
     // The checker downloads several gigabytes: keep them in the project instead of the home folder.
     systemProperty("plugin.verifier.home.dir", layout.projectDirectory.dir(".intellijPlatform/pluginVerifier").asFile.path)
+}
+
+// The files that an update site serves, in build/update-site/: the zip, signed when there is a key, and the list that IDEs read.
+tasks.register<Sync>("updateSite") {
+    val signed = providers.environmentVariable("PLUGIN_KEY_FILE").isPresent
+    val name = "developer-assistant-jetbrains-${project.version}.zip"
+    val values = mapOf("file" to name, "version" to project.version.toString(), "since" to providers.gradleProperty("pluginSinceBuild").get())
+    inputs.properties(values)
+    from(if (signed) tasks.signPlugin.flatMap { it.signedArchiveFile } else tasks.buildPlugin.flatMap { it.archiveFile }) { rename { name } }
+    from("updatePlugins.xml") { expand(values) }
+    into(layout.buildDirectory.dir("update-site"))
+    // Signing is skipped, not failed, when one of its files is missing. Never publish a list without its zip.
+    val zip = layout.buildDirectory.file("update-site/$name")
+    doLast { check(zip.get().asFile.isFile) { "The plugin was not signed. Check PLUGIN_CERTIFICATE_FILE, PLUGIN_KEY_FILE and PLUGIN_KEY_PASSWORD." } }
 }

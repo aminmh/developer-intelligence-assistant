@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * IDE tokens for the Developer Assistant VS Code extension: personal ones, and ones issued to a teammate
+ * IDE tokens for the Developer Assistant extensions (VS Code and JetBrains): personal ones, and ones issued to a teammate
  * who has no account here (for example a front-end developer on another network), and project CI tokens for
  * the release gate (.archcore/release/projects-have-ci-tokens-that-never-accept.adr.md).
  * Spec: .archcore/frontend-assist/contract-change-notifications.spec.md
@@ -15,7 +15,7 @@ type TokenRow = {
 };
 
 const tokens = ref<TokenRow[]>([]);
-const name = ref('VS Code');
+const name = ref('My editor');
 const teammate = ref('');
 const teammateProjects = ref('');
 const knownProjects = ref<string[]>([]);
@@ -80,7 +80,7 @@ async function copy() {
     ? 'Token copied. Store it as the DIA_TOKEN secret of the project\'s CI.'
     : created.value.teammate
     ? 'Token copied. Send it to your teammate privately, with the public IDE address.'
-    : 'Token copied. Paste it into “Developer Assistant: Sign in” in VS Code.';
+    : 'Token copied. In your editor, run “Sign in” of Developer Assistant and paste it there.';
 }
 
 onMounted(() => { void load(); void loadProjects(); });
@@ -91,7 +91,7 @@ onMounted(() => { void load(); void loadProjects(); });
     <div>
       <h3 class="text-lg font-bold text-white flex items-center gap-2"><KeyRound class="w-5 h-5 text-cyan-400" /> IDE tokens</h3>
       <p class="text-xs text-slate-400 mt-1">
-        The VS Code extension uses a token to warn, inside the editor, when a back-end change to an API contract
+        The extensions for VS Code and JetBrains IDEs use a token to warn, inside the editor, when a back-end change to an API contract
         affects a front-end project. A token only reads contract changes. It expires after 90 days.
       </p>
     </div>
@@ -99,7 +99,7 @@ onMounted(() => { void load(); void loadProjects(); });
     <h4 class="text-sm font-semibold text-slate-200">Your tokens</h4>
     <form class="flex items-end gap-3" @submit.prevent="create">
       <label class="text-xs text-slate-400 flex-1">Token name
-        <input v-model="name" maxlength="80" class="field" placeholder="VS Code on my laptop" />
+        <input v-model="name" maxlength="80" class="field" placeholder="PhpStorm on my laptop" />
       </label>
       <button type="submit" :disabled="busy" class="px-3 py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold disabled:opacity-50">
         <Plus class="w-3.5 h-3.5 inline mr-1" />Create token
@@ -118,8 +118,8 @@ onMounted(() => { void load(); void loadProjects(); });
         </button>
       </div>
       <p v-if="created.teammate" class="text-xs text-slate-300">
-        Your teammate sets <code>developerAssistant.serverUrl</code> in VS Code to your public IDE address, then runs
-        “Developer Assistant: Sign in” with this token. Their projects are picked automatically.
+        Your teammate enters your public IDE address and this token under “Sign in” of the extension. In VS Code the
+        address is the setting <code>developerAssistant.serverUrl</code>. Their projects are picked automatically.
       </p>
     </div>
 

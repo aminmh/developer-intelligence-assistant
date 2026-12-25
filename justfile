@@ -428,3 +428,7 @@ ide-jetbrains-verify ide="":
 # Build the installable zip of the JetBrains plugin in ide/jetbrains/build/distributions/.
 ide-jetbrains-build:
     @cd "{{root_dir}}/ide/jetbrains" && ./gradlew buildPlugin
+
+# Build the files of the JetBrains update site in ide/jetbrains/build/update-site/. Signed when PLUGIN_KEY_FILE is set (see ide/jetbrains/README.md).
+ide-jetbrains-release:
+    @cd "{{root_dir}}/ide/jetbrains" && ./gradlew updateSite
