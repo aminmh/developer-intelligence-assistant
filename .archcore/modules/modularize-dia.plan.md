@@ -98,13 +98,13 @@ Phases 1 to 3 are worth doing even if no module is ever switched off. The instal
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_telemetry_routes_import_no_module` passes
    - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_telemetry_routes_import_no_module` @ f5e0435
 
-5. [ ] T29 Move revision removal and Git history into the core; features register what they remove or keep
+5. [x] T29 Move revision removal and Git history into the core; features register what they remove or keep
 
    - files: @api/Python-Service/app/code_quality/revision_deletion.py (moves to @api/Python-Service/app/index/revision_removal.py) @api/Python-Service/app/code_quality/history_secrets.py (the bundle and key helpers move to @api/Python-Service/app/infra/git_history.py, the Betterleaks lookup to @api/Python-Service/app/infra/secret_scanner.py; the secret scan stays) @api/Python-Service/app/code_quality/service.py @api/Python-Service/app/code_quality/http.py @api/Python-Service/app/telemetry/retention.py @api/Python-Service/app/telemetry/source.py @api/Python-Service/app/telemetry/git_source.py @api/Python-Service/app/index/storage.py @api/Python-Service/app/data_admin/deletion.py @api/Python-Service/app/bootstrap/churn.py @api/Python-Service/app/bootstrap/service.py @api/Python-Service/app/handoff/history.py @api/Python-Service/app/handoff/work_log.py @api/Python-Service/app/main.py @api/analyzer-worker/Dockerfile @api/analyzer-worker/worker.py @api/Python-Service/app/tests/test_revision_removal_hooks.py (new) @api/Python-Service/app/tests/module_crossings.yml
    - uses: `keep_revisions` in `telemetry/retention.py` for assessment reports and handoff holds, as the release gate already does
    - covers: none (removes 11 crossings, seven of them from the core)
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_revision_removal_hooks.py -k test_each_feature_removes_its_data_and_a_failure_keeps_the_revision` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_revision_removal_hooks.py -k test_each_feature_removes_its_data_and_a_failure_keeps_the_revision` @ 734f5d7
 
 6. [ ] T30 Register agent tools, run recovery, Sentry errors and the feedback rebuild from `main.py`
 
