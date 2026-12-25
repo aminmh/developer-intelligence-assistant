@@ -368,6 +368,26 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     return res.json({ ...data, back_ends: readable, hidden: all.length - readable.length });
   }));
 
+  // The back-end code that answers any one address, also one the front end does not call. Source is for personal tokens
+  // only (.archcore/api-alerts-and-requests/cross-team-requests.spec.md, clauses 6-11).
+  app.get('/api/ide/projects/:projectId/api-handler', guard('The back-end code behind the address is unavailable.', async (req, res) => {
+    const projectId = project(req, res);
+    if (!projectId) return;
+    const { method, path: address, source } = req.query;
+    if (typeof method !== 'string' || !HTTP_METHOD.test(method) || typeof address !== 'string' || !OPERATION_PATH.test(address) || address.length > 500) {
+      return res.status(400).json({ detail: 'Name an HTTP method and a path such as /orders/{id}.' });
+    }
+    const wanted = source === '1' || source === 'true';
+    const allowed = wanted && !userOf(res).issued_by;
+    const query = new URLSearchParams({ method: method.toUpperCase(), path: address, source: String(allowed) });
+    const { response, data } = await python(`/frontend/projects/${encodeURIComponent(projectId)}/api-handler?${query}`, {}, 90_000);
+    if (!response.ok) return res.status(response.status).json(data);
+    const all = Array.isArray(data.back_ends) ? data.back_ends : [];
+    const readable = all.filter((row: any) => deps.canAccessProject(userOf(res), String(row.project_id)));
+    return res.json({ ...data, back_ends: readable, hidden: all.length - readable.length,
+      ...(wanted && !allowed ? { source_refused: 'Source code needs a personal IDE token. A teammate token gets the name, file and line only.' } : {}) });
+  }));
+
   // What the back end did for one failed request: its queries, time and Sentry issues, in the back ends the user can read.
   app.get('/api/ide/projects/:projectId/request-evidence', guard('What the back end did is unavailable.', async (req, res) => {
     const projectId = project(req, res);

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from projects.frontend import handlers
-from projects.frontend.handlers import back_ends, handled_routes, handlers_for_project, match_handlers
+from projects.frontend.handlers import back_ends, handled_routes, handlers_for_project, handlers_of_address, match_handlers
 from tests.test_backend_routes import LARAVEL, SYMFONY, write
 
 
@@ -111,6 +111,9 @@ class Store:
     def links(self, project_id):
         return [row for row in self._links if project_id in row.values()]
 
+    def newest_valid_version(self, source_id, with_model=False):
+        return {"model": {"base_paths": ["/api/v1"]}}
+
     def get_source(self, source_id):
         return {"project_id": self.owners.get(source_id)}
 
@@ -152,3 +155,35 @@ def test_an_answer_without_routes_is_not_kept(tmp_path, monkeypatch):
     monkeypatch.setattr(handlers, "handled_routes", lambda _path: {"framework": "laravel", "routes": [], "notes": ["PHP facts could not be exported."]})
     [api] = handlers_for_project("web", store=Store([WEB], {"c1": "api"}), **options)["back_ends"]
     assert (api["available"], api["reason"]) == (False, "PHP facts could not be exported.") and not list((tmp_path / "cache").iterdir())
+
+
+# ── one address, also one the front end does not call ───────────────────────
+
+def test_one_address_is_found_with_or_without_the_contracts_base_path(tmp_path, monkeypatch):
+    _reads, options = project(tmp_path, monkeypatch)
+    options.pop("ui_map_loader")                                        # the front end's requests are not read
+    store = Store([WEB, {**WEB, "source_id": "c2"}], {"c1": "api", "c2": "old"})
+    for path in ("/orders/{id}", "/orders/42", "/api/v1/orders/{id}"):
+        api, old = handlers_of_address("web", "GET", path, store=store, **options)["back_ends"]
+        assert [(item["handler"], item["file"], item["line"], item["declared"]) for item in api["handlers"]] == [
+            ("OrderController@show", "app/Http/Controllers/BaseController.php", 5, "routes/api.php:6")], path
+        assert api["commit_sha"] == "abc" and "source" not in api["handlers"][0] and "span" not in api["handlers"][0]
+        assert (old["available"], old["reason"]) == (False, "It has no indexed revision yet.")
+    assert handlers_of_address("web", "GET", "/invoices", store=store, **options)["back_ends"][0]["handlers"] == []
+
+
+def test_source_is_the_handlers_own_lines_without_secrets(tmp_path, monkeypatch):
+    _reads, options = project(tmp_path, monkeypatch)
+    options.pop("ui_map_loader")
+    controller = tmp_path / "api/app/Http/Controllers/OrderController.php"
+    text = controller.read_text().replace("public function index() {}", "public function index()\n    {\n        $key = 'AKIAIOSFODNN7EXAMPLE';\n    }")
+    controller.write_text(text.replace("public function store() {}", "public function store()\n    {\n" + "        step();\n" * 300 + "    }"))
+    def ask(method: str, path: str) -> dict:
+        return handlers_of_address("web", method, path, with_source=True, store=Store([WEB], {"c1": "api"}), **options)["back_ends"][0]["handlers"][0]
+    index = ask("GET", "/orders")
+    assert index["source"].splitlines() == ["    public function index()", "    {", "        $key = '[REDACTED:aws_access_key]';", "    }"]
+    assert (index["source_from_line"], index["source_redacted"]) == (8, 1)
+    store_ = ask("POST", "/orders")
+    assert len(store_["source"].splitlines()) == 200 and store_["source_truncated"] and "#[Deprecated]" in store_["source"]
+    assert "not where its code ends" in handlers.handler_source(tmp_path, "routes/web.php", None)["source_missing"]
+    assert "not in the indexed commit" in handlers.handler_source(tmp_path / "api", "../secret.txt", [1, 2])["source_missing"]

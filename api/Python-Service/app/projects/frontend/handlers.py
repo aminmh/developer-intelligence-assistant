@@ -16,8 +16,9 @@ from typing import Any
 
 from testguard.crossapp import _fit, _param, _segments, partners, path_matches
 
-ROUTES_VERSION = 2                                     # raise when the stored route shape or the handler lookup changes
+ROUTES_VERSION = 3                                     # raise when the stored route shape or the handler lookup changes
 MAX_POSSIBLE = 3
+MAX_SOURCE_LINES = 200
 _OPTIONAL = re.compile(r"/\{[^{}/]+\?\}$")
 _building: dict[str, threading.Lock] = {}
 _building_guard = threading.Lock()
@@ -39,11 +40,11 @@ def back_ends(project_id: str, store: Any) -> list[tuple[str, str]]:
 
 # ── routes with their handlers ───────────────────────────────────────────────
 
-def _method_of(facts: Any, owner: str, name: str) -> tuple[str, int, str] | None:
-    """(file, line, class) of a method: in the class, its traits, then its parents and theirs."""
+def _method_of(facts: Any, owner: str, name: str) -> tuple[str, int, str, list[int] | None] | None:
+    """(file, line, class, first and last line) of a method: in the class, its traits, then its parents and theirs."""
     seen: set[str] = set()
 
-    def in_class(fqn: str) -> tuple[str, int, str] | None:
+    def in_class(fqn: str) -> tuple[str, int, str, list[int] | None] | None:
         if fqn in seen:
             return None
         seen.add(fqn)
@@ -52,7 +53,7 @@ def _method_of(facts: Any, owner: str, name: str) -> tuple[str, int, str] | None
             return None
         for method in cls.get("methods") or []:
             if str(method.get("name", "")).lower() == name.lower():      # PHP method names ignore case
-                return file["path"], method.get("name_line") or method.get("line"), fqn
+                return file["path"], method.get("name_line") or method.get("line"), fqn, _span(method)
         for trait in cls.get("traits") or []:
             found = in_class(str(trait).lstrip("\\"))
             if found:
@@ -66,29 +67,38 @@ def _method_of(facts: Any, owner: str, name: str) -> tuple[str, int, str] | None
     return None
 
 
+def _span(item: dict[str, Any] | None) -> list[int] | None:
+    """The first and last line of a method or function, attributes included."""
+    return [int(item["line"]), int(item["end_line"])] if item and item.get("line") and item.get("end_line") else None
+
+
 def _handler(route: dict[str, Any], facts: Any) -> dict[str, Any]:
     """How the page names a route's handler, and where it is: ``file`` is None when it is not in the project. ``symbols`` are
-    the names telemetry can know it by: of the route's class, and of the class or trait that has the method."""
+    the names telemetry can know it by: of the route's class, and of the class or trait that has the method. ``span`` holds
+    the first and last line of its code, when they are known."""
     action = str(route.get("action") or "")
     if action.startswith("function:"):
         name = action.removeprefix("function:")
-        return {"handler": name, "file": route.get("file"), "line": route.get("line"), "symbols": [name]}
+        entry = facts.file(str(route.get("file") or "")) if facts is not None else None
+        code = next((item for item in (entry or {}).get("functions") or [] if item.get("name") == name), None)
+        return {"handler": name, "file": route.get("file"), "line": route.get("line"), "symbols": [name], "span": _span(code)}
     if not action or action == "closure":
-        return {"handler": "closure", "file": route.get("file"), "line": route.get("line"), "symbols": []}
+        return {"handler": "closure", "file": route.get("file"), "line": route.get("line"), "symbols": [], "span": None}
     owner, separator, name = action.partition("@") if "@" in action else action.partition("::")
     owner, name = owner.lstrip("\\"), name or "__invoke"
     label = owner.rsplit("\\", 1)[-1] + (f"{separator}{name}" if separator else "")
     if facts is None:
-        return {"handler": label, "file": None, "line": None, "symbols": [f"{owner}::{name}"]}
+        return {"handler": label, "file": None, "line": None, "symbols": [f"{owner}::{name}"], "span": None}
     if facts.class_(owner) is None and "\\" not in owner:       # Symfony names the class of an attribute by its short name
         entry = facts.file(str(route.get("file") or ""))
         owner = next((cls["fqn"] for cls in (entry or {}).get("classes") or [] if cls.get("name") == owner), owner)
     place = _method_of(facts, owner, name)
     symbols = list(dict.fromkeys([f"{owner}::{name}", *([f"{place[2]}::{name}"] if place else [])]))
+    span = place[3] if place else None
     if place is None:                                            # a package's method: the class itself, when it is here
         cls, file = facts.class_(owner), facts.file_of(owner)
         place = (file["path"], cls.get("line")) if cls and file else (None, None)
-    return {"handler": label, "file": place[0], "line": place[1], "symbols": symbols}
+    return {"handler": label, "file": place[0], "line": place[1], "symbols": symbols, "span": span}
 
 
 def handled_routes(root: str | Path) -> dict[str, Any]:
@@ -138,7 +148,8 @@ def routes_of(project_id: str, *, registry: Any, source_resolver: Any, cache_dir
                 temporary = cache.with_suffix(f".{os.getpid()}.tmp")
                 temporary.write_text(json.dumps(stored, separators=(",", ":")))
                 os.replace(temporary, cache)
-    return {**stored, "revision_id": revision["revision_id"], "commit_sha": revision.get("commit_sha")}
+    return {**stored, "revision_id": revision["revision_id"], "commit_sha": revision.get("commit_sha"),
+            "root": str(source.path)}
 
 
 # ── matching ─────────────────────────────────────────────────────────────────
@@ -158,7 +169,7 @@ def _certain(address: str, template: str) -> bool:
     return not any(_param(a) and not _param(b) for a, b in zip(mine[len(mine) - len(theirs):], theirs))
 
 
-def match_handlers(method: str, url: str, routes: list[dict[str, Any]], *, with_symbols: bool = False) -> list[dict[str, Any]]:
+def match_handlers(method: str, url: str, routes: list[dict[str, Any]], *, with_symbols: bool = False, with_span: bool = False) -> list[dict[str, Any]]:
     """The routes that answer one request. One certain route is given alone; otherwise up to three, marked ``possible``."""
     external = re.match(r"^[a-z][a-z0-9+.-]*://[^/]*", url, re.IGNORECASE)
     address = re.split(r"[?#]", url[external.end():] if external else url, maxsplit=1)[0] or "/"
@@ -180,7 +191,8 @@ def match_handlers(method: str, url: str, routes: list[dict[str, Any]], *, with_
     for fit, route in chosen:
         if fit == best and all((route["handler"], route["file"], route["line"]) != (item["handler"], item["file"], item["line"]) for item in found):
             found.append({key: route[key] for key in ("handler", "file", "line", "declared")} | {"route": f"{route['method']} {route['path']}"}
-                         | ({"symbols": route["symbols"]} if with_symbols else {}))
+                         | ({"symbols": route["symbols"]} if with_symbols else {})
+                         | ({"span": route.get("span")} if with_span else {}))
     sure = bool(certain) and len(found) == 1 and wanted not in ("", "*") and not external
     return [item if sure else {**item, "possible": True} for item in found[:MAX_POSSIBLE]]
 
@@ -226,3 +238,68 @@ def handlers_for_project(project_id: str, *, store: Any = None, registry: Any = 
         rows.append({**row, "available": True, "framework": routes["framework"], "revision_id": routes["revision_id"],
                      "commit_sha": routes["commit_sha"], "routes": len(routes["routes"]), "handlers": handlers})
     return {"project_id": project_id, "revision_id": ui_map.get("revision_id"), "requests": len(requests), "back_ends": rows}
+
+
+# ── one address (@.archcore/api-alerts-and-requests/cross-team-requests.spec.md, clauses 6-11) ──
+
+def _contract_bases(project_id: str, store: Any) -> list[str]:
+    """The base paths of the contracts a project uses: `/orders` in a contract may be `/api/v1/orders` in the back end."""
+    bases: list[str] = []
+    for source_id in sorted({row["source_id"] for row in store.list_attachments(project_id=project_id)}):
+        model = (store.newest_valid_version(source_id, with_model=True) or {}).get("model") or {}
+        bases += [base for base in ("/" + str(item).strip("/") for item in model.get("base_paths") or []) if base != "/"]
+    return list(dict.fromkeys(bases))
+
+
+def handler_source(root: str | Path, file: str | None, span: list[int] | None) -> dict[str, Any]:
+    """The handler's own lines, without secrets: ``source``, or the ``source_missing`` reason."""
+    from guardrails.secrets import GuardrailError, redact_or_block
+
+    if not file or not span:
+        return {"source_missing": "Only the place of this handler is known, not where its code ends (a closure, or a method that is not in the project)."}
+    base = Path(root).resolve()
+    path = (base / file).resolve()
+    if not path.is_relative_to(base) or not path.is_file():
+        return {"source_missing": "The file is not in the indexed commit."}
+    first, last = span
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()[first - 1:last]
+    try:
+        clean = redact_or_block("\n".join(lines))              # before the cut: a key may cross it
+    except GuardrailError:
+        return {"source_missing": "The code could not be checked for secrets, so it is not shown."}
+    kept = clean.text.split("\n")
+    return {"source": "\n".join(kept[:MAX_SOURCE_LINES]), "source_from_line": first,
+            **({"source_truncated": True} if len(kept) > MAX_SOURCE_LINES else {}),
+            **({"source_redacted": sum(clean.counts.values())} if clean.redacted else {})}
+
+
+def handlers_of_address(project_id: str, method: str, path: str, *, with_source: bool = False, store: Any = None,
+                        registry: Any = None, source_resolver: Any = None, cache_dir: Path | None = None) -> dict[str, Any]:
+    """The code that answers ``method path`` in each back end of ``project_id``, also when the front end does not call it.
+    ``path`` is a template or an address, with or without a contract's base path. The web server drops the back ends the
+    caller cannot read, and asks for source only for a personal token."""
+    from projects.backend_routes import RoutesUnavailable
+
+    store, registry, source_resolver, cache_dir = defaults(store, registry, source_resolver, cache_dir)
+    addresses = [path, *(f"{base}{path}" for base in _contract_bases(project_id, store)
+                         if path.startswith("/") and path != base and not path.startswith(f"{base}/"))]
+    rows = []
+    for other, matched_by in back_ends(project_id, store):
+        row: dict[str, Any] = {"project_id": other, "matched_by": matched_by}
+        try:
+            routes = routes_of(other, registry=registry, source_resolver=source_resolver, cache_dir=cache_dir)
+        except RoutesUnavailable as exc:
+            rows.append({**row, "available": False, "reason": str(exc), "handlers": []})
+            continue
+        if not routes["routes"]:
+            rows.append({**row, "available": False, "reason": " ".join(routes["notes"]) or "Its routes could not be read.", "handlers": []})
+            continue
+        answers = [found for address in addresses if (found := match_handlers(method, address, routes["routes"], with_span=True))]
+        chosen = next((found for found in answers if not found[0].get("possible")), answers[0] if answers else [])
+        handlers = []
+        for found in chosen:
+            span = found.pop("span")
+            handlers.append({**found, **(handler_source(routes["root"], found["file"], span) if with_source else {})})
+        rows.append({**row, "available": True, "framework": routes["framework"], "revision_id": routes["revision_id"],
+                     "commit_sha": routes["commit_sha"], "handlers": handlers})
+    return {"project_id": project_id, "method": method, "path": path, "back_ends": rows}
