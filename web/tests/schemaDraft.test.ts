@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseSchemaInput, schemaToJson } from '../src/utils/erdTransformer';
+import { structuredSchemaToDbml } from '../src/utils/schemaDbml';
 import { importDraftSchema } from '../src/utils/schemaDraft';
 
 test('SQL import preserves table, column and relationship IDs in a draft', async () => {
@@ -107,6 +108,21 @@ test('DBML and normalized JSON imports produce structured drafts', async () => {
   const json = await parseSchemaInput(JSON.stringify({ tables: [{ id: 't', name: 'users', fields: [{ id: 'c', name: 'id', type: 'int', primaryKey: true }] }], refs: [] }), { format: 'json' });
   assert.equal(importDraftSchema(dbml).tables[0].keys.length, 2);
   assert.equal(importDraftSchema(json).tables[0].keys[0].column_ids[0], 'c');
+});
+
+test('DBML imports keep a column type\'s length and precision once', async () => {
+  const parsed = await parseSchemaInput('Table items {\n id int [pk]\n label varchar(255)\n price decimal(10, 2)\n codes varchar(20)[]\n note "character varying"(80)\n}', { format: 'dbml' });
+  const types = ['int', 'varchar(255)', 'decimal(10,2)', 'varchar(20)[]', 'character varying(80)'];
+  assert.deepEqual(parsed.tables[0].fields.map(field => field.type), types);
+  const draft = importDraftSchema(parsed);
+  assert.deepEqual(draft.tables[0].columns.map(column => column.type), types);
+  assert.match(structuredSchemaToDbml(draft), /label varchar\(255\)/);
+});
+
+test('normalized JSON types given as a name and arguments are joined once', async () => {
+  const types = [{ type_name: 'varchar', args: '255' }, { type_name: 'varchar(255)', args: '255' }, { type_name: 'decimal(10, 2)', args: '10,2' }, { type_name: 'text', args: null }, 'varchar(20)'];
+  const parsed = await parseSchemaInput({ tables: [{ id: 't', name: 'items', fields: types.map((type, index) => ({ id: `c${index}`, name: `c${index}`, type })) }], refs: [] }, { format: 'json' });
+  assert.deepEqual(parsed.tables[0].fields.map(field => field.type), ['varchar(255)', 'varchar(255)', 'decimal(10, 2)', 'text', 'varchar(20)']);
 });
 
 test('DBML preserves composite indexes and directed relationship actions', async () => {
