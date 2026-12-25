@@ -27,7 +27,7 @@ Not covered: running tests or mutation tools (the developer or their agent does)
 - Regression report section `test_changes`: `findings[]` (`signal`, `confidence`, `file`, `test_id`, `line`, `before`, `after`, `reaches[]`, `behavior_changed`, `other_side` with project, revision, operation, components and pages), `gaps[]`, `counts`.
 - A project link `consumes` (table `project_links` in @api/Python-Service/app/api_contracts/store.py; `GET|POST|DELETE /contracts/projects/{p}/links`), set by an operator of the consumer who can read the provider, pairs a consumer with a provider when no contract does; contract pairing wins over a link.
 - Contract change events gain `stale_mocks[]` per consumer (file, test, line, operation, the mismatched fields).
-- Release gate: check `tests` owning category `test_integrity` in @api/Python-Service/app/release/gate.py.
+- Release gate: check `tests` owning category `test_integrity` in @api/Python-Service/app/regression/findings.py.
 - Mutation summaries gain `survivors[]` (`file`, `line`, `mutator`, `replacement` cut to 120 characters), at most 200, in @api/Python-Service/app/bootstrap/reports.py.
 - Python routes: `GET /projects/{p}/regression-checks/{c}/test-changes`; `GET /projects/{p}/test-targets?revision_id=&base_revision_id=`; `GET /projects/{p}/api-fixtures?revision_id=&operations=`; `POST /projects/{p}/test-tools/{tool}`, which resolves the commit and runs the chat's handler.
 - Tools in @api/Python-Service/app/agent_tools/testing.py: `test_targets`, `test_changes`, `test_verification`, `upload_test_report` (side effecting) in workflows `chat`, `code_refactor`; `api_fixtures` (read only) through the IDE route only, since only the web server can check read access to the back end it names.

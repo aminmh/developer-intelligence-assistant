@@ -14,8 +14,11 @@ import zipfile
 from contextlib import ExitStack
 from typing import Any
 
-from testguard.compare import (Change, compare_coverage_ignores, compare_snapshots, compare_tests, compare_thresholds,
-                               counts, link_behavior, sort_findings)
+from regression.behavior_links import link_behavior
+from testguard.compare import (
+    Change, compare_coverage_ignores, compare_snapshots, compare_tests, compare_thresholds, counts,
+    sort_findings,
+)
 from testguard.config import snapshot_owner, thresholds
 
 logger = logging.getLogger(__name__)

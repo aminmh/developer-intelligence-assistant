@@ -18,7 +18,8 @@ from starlette.concurrency import run_in_threadpool
 
 from regression.service import RegressionBusy, RegressionRequestError, RegressionUnavailable, start_static
 from release.baseline import BaselineUnresolved, resolve_baseline
-from release.gate import CHECKS, INCOMPLETE, POLICY_VERSION, UNAVAILABLE, evaluate
+from regression.findings import CHECKS, POLICY_VERSION, UNAVAILABLE
+from release.gate import INCOMPLETE, evaluate
 from release.store import ReleaseStore, default_store, validate_commit, validate_environment
 
 router = APIRouter(tags=["Release Gate"])
@@ -87,7 +88,7 @@ def read_gate(project_id: str, candidate: str | None, environment: str, *, basel
     resolved to one commit for this read, and the answer names both. Links and statuses carry the commit.
     """
     from release.branches import newest_on_branch
-    from release.gate import NEEDS_ACCEPTANCE
+    from regression.findings import NEEDS_ACCEPTANCE
 
     if candidate and candidate_branch:
         raise ValueError("Name the candidate as a commit or a branch, not both.")
@@ -256,7 +257,7 @@ def accept_finding(project_id: str, body: dict[str, Any], *, user_id: str) -> di
     """Accept one ``needs_acceptance`` finding of a finished check; a block is never accepted."""
     from regression.store import CheckNotFound
 
-    from release.gate import NEEDS_ACCEPTANCE, findings_from_report
+    from regression.findings import NEEDS_ACCEPTANCE, findings_from_report
 
     check_id, finding_id = body.get("check_id"), body.get("finding_id")
     if not isinstance(check_id, str) or not isinstance(finding_id, str):

@@ -409,7 +409,8 @@ def escalate(report: dict[str, Any], *, consumers: list[dict[str, Any]]) -> list
     its window revisions). Returns what was compared, per consumer."""
     from api_contracts.conformance import Reach, reads_field
 
-    from testguard.compare import CONFIRMED, EXPECTATION_CHANGED
+    from regression.behavior_links import EXPECTATION_CHANGED
+    from testguard.compare import CONFIRMED
 
     section = report.get("test_changes") or {}
     routes = {f"{r.get('method') or 'ANY'} {r.get('path')}".strip(): r for r in report.get("routes") or []}

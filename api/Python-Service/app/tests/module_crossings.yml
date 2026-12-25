@@ -57,18 +57,12 @@ projects/frontend/component_context.py:
 rag/answer_service.py:
   - projects.frontend.component_context
   - projects.frontend.service
-regression/provenance.py:
-  - release.gate
 regression/ranking.py:
   - telemetry.runtime
-regression/replay.py:
-  - testguard.compare
 regression/service.py:
   - api_contracts.store
   - projects.frontend.service
   - testguard.service
-regression/verification.py:
-  - release.gate
 routers/frontend.py:
   - telemetry.request_evidence
 telemetry/request_evidence.py:

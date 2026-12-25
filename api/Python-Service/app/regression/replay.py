@@ -383,7 +383,7 @@ def merge(report: dict[str, Any], candidate: dict[str, Any] | None, deltas: dict
         for key, rows in by_route.items() if key not in known for row in rows]
     replayed = {key for key, rows in by_route.items() if any(row.get("equal") is not None for row in rows)}
     apply_coverage(report, tests=tests, replayed=replayed)
-    from testguard.compare import link_behavior
+    from regression.behavior_links import link_behavior
 
     link_behavior(report)  # a rewritten expectation on a route replay now shows as changed
     if results:

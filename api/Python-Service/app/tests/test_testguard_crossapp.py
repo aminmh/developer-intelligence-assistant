@@ -380,7 +380,7 @@ def test_escalation_confirms_when_the_front_end_still_reads_the_old_field():
 
 
 def test_escalation_confirms_on_a_mock_of_the_old_shape_and_gate_names_it():
-    from release.gate import findings_from_report
+    from regression.findings import findings_from_report
     from testguard.crossapp import escalate
 
     report = _provider_report()
@@ -396,7 +396,7 @@ def test_escalation_confirms_on_a_mock_of_the_old_shape_and_gate_names_it():
 
 
 def test_escalation_marks_a_coordinated_change_as_behavior_changed():
-    from testguard.compare import link_behavior
+    from regression.behavior_links import link_behavior
     from testguard.crossapp import escalate
 
     report = _provider_report()

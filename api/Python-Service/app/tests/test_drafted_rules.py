@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 from regression.drafted_rules import MAX_MATCHES_PER_RULE, draft_rules
 from regression.model import new_report
 from regression.structure_diff import suggest_rules
-from release.gate import evaluate, findings_from_report
+from regression.findings import findings_from_report
+from release.gate import evaluate
 
 NOW = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)
 

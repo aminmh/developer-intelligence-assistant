@@ -183,3 +183,9 @@ def test_api_paths_are_matched_in_the_core():
     assert ("handoff/context.py", "checkins.codeowners") not in found
     assert [pair for pair in sorted(found) if pair[0].startswith("regression/")
             and pair[1] in ("api_contracts.breaking", "telemetry.sentry.spans")] == []
+
+
+def test_regression_imports_no_release_gate():
+    """A regression check judges its own report; the release gate and the test checks build on it."""
+    assert [pair for pair in sorted(_pairs(crossings())) if pair[0].startswith("regression/")
+            and pair[1] in ("release.gate", "testguard.compare")] == []

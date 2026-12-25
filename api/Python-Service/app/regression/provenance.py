@@ -88,7 +88,7 @@ def fingerprint(provenance: dict[str, Any]) -> str:
 def build(project_id: str, report: dict[str, Any], base_row: dict[str, Any] | None,
           candidate_row: dict[str, Any] | None, collections: dict[Any, Any] | None) -> dict[str, Any]:
     """Clauses 17-18: the provenance block saved with a finished report."""
-    from release.gate import POLICY_VERSION
+    from regression.findings import POLICY_VERSION
 
     impact = report.get("impact") or {}
     provenance = {

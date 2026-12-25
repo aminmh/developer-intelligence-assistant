@@ -160,7 +160,7 @@ T31 to T38 move shared helpers, with no change to behavior. T39 then lets the ma
 
 6. [ ] T36 Move the gate's finding rules and the test-to-behavior link into `regression`
 
-   - files: @api/Python-Service/app/regression/findings.py (new: effects, severities, `POLICY_VERSION`, `new_finding`, `findings_from_report`, `checks_for`) @api/Python-Service/app/release/gate.py @api/Python-Service/app/release/http.py @api/Python-Service/app/regression/provenance.py @api/Python-Service/app/regression/verification.py @api/Python-Service/app/regression/replay.py @api/Python-Service/app/testguard/compare.py (`link_behavior` moves to @api/Python-Service/app/regression/test_links.py) @api/Python-Service/app/testguard/service.py @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml
+   - files: @api/Python-Service/app/regression/findings.py (new: effects, severities, `POLICY_VERSION`, `new_finding`, `findings_from_report`, `checks_for`) @api/Python-Service/app/release/gate.py @api/Python-Service/app/release/http.py @api/Python-Service/app/regression/provenance.py @api/Python-Service/app/regression/verification.py @api/Python-Service/app/regression/replay.py @api/Python-Service/app/testguard/compare.py (`link_behavior` moves to @api/Python-Service/app/regression/behavior_links.py) @api/Python-Service/app/testguard/service.py @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml
    - why there: `release-gate` and `test-checks` both require `regression` already
    - stays: `evaluate`, acceptances and baselines, in `release-gate`; `POLICY_VERSION` keeps its value
    - covers: none (removes 3 crossings)

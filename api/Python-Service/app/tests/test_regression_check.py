@@ -901,7 +901,7 @@ def _scan(content_hash="h1"):
 
 
 def test_provenance_records_inputs_and_unknowns(tmp_path):
-    from release.gate import POLICY_VERSION
+    from regression.findings import POLICY_VERSION
 
     store = RegressionStore(tmp_path / "r.sqlite")
     registry = Registry()
