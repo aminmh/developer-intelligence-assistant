@@ -50,9 +50,6 @@ test('the event list keeps one copy per event and tracks what is open', () => {
   assert.deepEqual(list.open('risky').map((row) => row.seq), [2]);
   list.add(event(1)); // a backfill without acknowledgement data keeps the local acknowledgement
   assert.equal(list.get('ce_1')?.acknowledged, true);
-  assert.equal(list.latestSeq('web'), 3);
-  assert.equal(list.latestSeq('admin'), 2);
-  assert.equal(list.latestSeq('none'), 0);
 });
 
 test('notifications read as one line', () => {
@@ -94,8 +91,6 @@ test('usage events belong to the provider that receives them; drafts never show 
   const list = new EventList();
   list.add(usage);
   list.add({ ...base, seq: 5, event_id: 'ce_5' });
-  assert.equal(list.latestSeq('backend'), 1);
-  assert.equal(list.latestSeq('web'), 5);
   list.add({ ...draft, seq: 6, event_id: 'ce_6' });
   assert.deepEqual(list.open('breaking').map((event) => event.event_id), ['ce_5']);
 });

@@ -19,7 +19,7 @@ The front-end project must be attached to a contract as a **consumer** (Knowledg
 
 - A notification for each breaking or risky change (setting `developerAssistant.notifyOn`).
 - Problems-panel errors and warnings on the lines that call a changed operation, re-found after local edits.
-- The **API changes** side panel: changes → operations → calls in this workspace.
+- The **API changes** side panel: changes → operations → calls in this workspace. The number on its icon counts new breaking and risky changes. Acknowledged ones move to the **Seen** group.
 - Quick fixes: regenerate the typed client (`developerAssistant.generatedClient.*`), show details, acknowledge.
 
 - Who changed what: each change shows its author, branch, commit and time, plus a timeline in its details.
@@ -42,6 +42,8 @@ Every commit, merge and rebase is then indexed in the background. Progress is lo
 Run `just ide-gateway`, which exposes only the IDE API. Then publish it with one of these:
 - a Cloudflare quick tunnel;
 - your own frp server, using `deploy/frp/` and `just ide-tunnel-frp`.
+
+Some tunnels hold back live updates. The extension notices this and asks the server for each project separately, so an alert still arrives within seconds, and a project that can't be reached doesn't delay the others. If the server is down, the extension keeps trying by itself.
 
 Give outside developers a teammate token, and set `developerAssistant.serverUrl` to the public address. The full walkthrough is in the user guide: [API change alerts in VS Code](https://aminmh.github.io/developer-intelligence-assistant/api-change-alerts.html). Draft checks send the whole contract file, so they work on the local network: the gateway caps requests at 64 KB.
 

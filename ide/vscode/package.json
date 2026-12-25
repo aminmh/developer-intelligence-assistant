@@ -2,7 +2,7 @@
   "name": "developer-assistant-api-changes",
   "displayName": "Developer Assistant: API change alerts",
   "description": "Warns front-end developers in the editor when a back-end change to an API contract affects their code.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "developer-assistant",
   "private": true,
   "license": "UNLICENSED",
@@ -119,7 +119,7 @@
       {
         "view": "developerAssistant.changes",
         "when": "developerAssistant.state == unreachable",
-        "contents": "Developer Assistant could not be reached. Check that the web app is running and the server address is right.\n[Retry](command:developerAssistant.refresh)\n[Open settings](command:workbench.action.openSettings?%5B%22developerAssistant.serverUrl%22%5D)"
+        "contents": "Developer Assistant could not be reached. It is tried again automatically. Check that the web app is running and the server address is right.\n[Retry](command:developerAssistant.refresh)\n[Open settings](command:workbench.action.openSettings?%5B%22developerAssistant.serverUrl%22%5D)"
       },
       {
         "view": "developerAssistant.changes",
@@ -158,17 +158,21 @@
       "view/item/context": [
         {
           "command": "developerAssistant.acknowledge",
-          "when": "view == developerAssistant.changes && viewItem == event",
+          "when": "view == developerAssistant.changes && viewItem =~ /;acknowledge;/",
           "group": "inline"
         },
         {
           "command": "developerAssistant.showChange",
-          "when": "view == developerAssistant.changes && viewItem =~ /^event/",
+          "when": "view == developerAssistant.changes && viewItem =~ /;showChange;/",
           "group": "inline"
         },
         {
           "command": "developerAssistant.regenerateClient",
-          "when": "view == developerAssistant.changes && viewItem =~ /^event/"
+          "when": "view == developerAssistant.changes && viewItem =~ /;regenerateClient;/"
+        },
+        {
+          "command": "developerAssistant.proposeContractPatch",
+          "when": "view == developerAssistant.changes && viewItem =~ /;proposeContractPatch;/"
         }
       ],
       "commandPalette": [
@@ -182,6 +186,10 @@
         },
         {
           "command": "developerAssistant.regenerateClient",
+          "when": "false"
+        },
+        {
+          "command": "developerAssistant.proposeContractPatch",
           "when": "false"
         }
       ]

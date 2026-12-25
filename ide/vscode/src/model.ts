@@ -212,11 +212,6 @@ export class EventList {
     return this.all().filter((event) => !event.acknowledged && atLeast(shownSeverity(event), threshold));
   }
 
-  /** Highest sequence number seen for a project, for polling with `after`. */
-  latestSeq(projectId: string): number {
-    return Math.max(0, ...this.all().filter((event) => projectOf(event) === projectId).map((event) => event.seq));
-  }
-
   clear(): void {
     this.byId.clear();
   }
@@ -252,6 +247,38 @@ export interface ContractPatch { event_id: string; operations: string[]; patch_y
 /** Whether the developer can ask for a contract update proposal for this event. */
 export function canProposeContractPatch(event: Pick<ChangeEvent, 'kind' | 'recipient_role'>): boolean {
   return event.kind === 'code' && event.recipient_role === 'provider';
+}
+
+/** Whether typed client code can be generated from this event: only these kinds name a contract version. */
+export function canRegenerate(event: Pick<ChangeEvent, 'kind' | 'to_version_id'>): boolean {
+  return Boolean(event.to_version_id) && (event.kind === 'contract' || event.kind === 'code');
+}
+
+/** The commands that work for an event, by their name after `developerAssistant.`. */
+export function commandsFor(event: ChangeEvent): string[] {
+  return ['showChange', ...(event.acknowledged ? [] : ['acknowledge']), ...(canRegenerate(event) ? ['regenerateClient'] : []),
+    ...(canProposeContractPatch(event) ? ['proposeContractPatch'] : [])];
+}
+
+/** The panel's `viewItem` for an event: its menu entries in package.json look for `;<command>;`. */
+export function eventContext(event: ChangeEvent): string {
+  return `event;${commandsFor(event).join(';')};`;
+}
+
+/** Status bar text and tooltip. Projects that cannot be reached are named; the others stay connected. */
+export function statusLines(state: { open: ChangeEvent[]; projects: string[]; live: boolean; mode: 'stream' | 'longpoll';
+  unreachable: string[]; forbidden: string[] }): { text: string; tooltip: string } {
+  const { open, unreachable, forbidden } = state;
+  const icon = open.some((event) => shownSeverity(event) === 'breaking') ? '$(error)' : open.length ? '$(warning)' : '$(check)';
+  const changes = open.length ? `${open.length} change${open.length === 1 ? '' : 's'}` : 'OK';
+  const missing = unreachable.length ? ` · ${unreachable.join(', ')} unreachable` : '';
+  const reached = state.projects.filter((project) => !unreachable.includes(project) && !forbidden.includes(project));
+  const connection = !state.live ? 'Reconnecting (checking every 2 minutes)'
+    : state.mode === 'longpoll' ? 'Live (long polling: this network or tunnel holds back streamed updates)' : 'Live';
+  return { text: `${icon} API ${changes}${missing}`, tooltip: ['Developer Assistant',
+    ...(reached.length ? [`${reached.join(', ')}: ${connection}`] : []),
+    ...(unreachable.length ? [`${unreachable.join(', ')}: could not be reached, trying again automatically`] : []),
+    ...(forbidden.length ? [`${forbidden.join(', ')}: you no longer have access`] : [])].join('\n') };
 }
 
 /**
