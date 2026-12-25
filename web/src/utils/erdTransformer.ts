@@ -66,7 +66,9 @@ const normaliseType = (type: unknown) => {
   if (typeof type === 'string') return type.replace(/\s+/g, ' ').trim();
   if (type && typeof type === 'object') {
     const value = type as { type_name?: string; args?: string | null };
-    return `${value.type_name || 'unknown'}${value.args ? `(${value.args})` : ''}`;
+    const name = value.type_name || 'unknown';
+    // The DBML parser already writes the arguments into the name: `varchar(255)` with args `255`.
+    return value.args && !name.includes('(') ? `${name}(${value.args})` : name;
   }
   return 'unknown';
 };
