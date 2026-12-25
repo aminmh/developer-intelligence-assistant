@@ -72,14 +72,14 @@ Phases 1 to 3 are worth doing even if no module is ever switched off. The instal
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_language_plugins_import_no_frontend_or_test_module` passes
    - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_language_plugins_import_no_frontend_or_test_module` @ ce6e876
 
-2. [ ] T26 Move the evidence, search and approval helpers the core uses out of features
+2. [x] T26 Move the evidence, search and approval helpers the core uses out of features
 
    - files: @api/Python-Service/app/code_quality/framework_evidence.py and @api/Python-Service/app/code_quality/testing_checks.py (`archive_context`, `collect_capabilities`, `reaches` move to @api/Python-Service/app/agent/core/evidence.py) @api/Python-Service/app/code_quality/evidence_files.py (moves to @api/Python-Service/app/inspection/evidence_files.py) @api/Python-Service/app/code_quality/exclusions.py (moves to @api/Python-Service/app/infra/exclusions.py, with the read of a project's patterns from `ReportStore`) @api/Python-Service/app/code_quality/taint_analysis.py (`analysable` moves to @api/Python-Service/app/infra/source_archive.py) @api/Python-Service/app/rag/reranker.py, @api/Python-Service/app/rag/query_normalizer.py and @api/Python-Service/app/rag/domain_dictionary.py (move to @api/Python-Service/app/index/) @api/Python-Service/app/rag/doc_retrieval.py (moves to @api/Python-Service/app/knowledge/) @api/Python-Service/app/code_quality/rule_search.py (the collection name moves to @api/Python-Service/app/data_admin/ownership.py) @api/Python-Service/app/analysis/schema_migrations.py (`UnsupportedMigration` moves to @api/Python-Service/app/agent/migration/adapters.py) @api/Python-Service/app/config/modules.yml @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml
    - rule: a store of exclusion patterns that exists but cannot be read raises; an empty list would open excluded files
    - map change: `agent_tools/approvals.py` becomes a core file, because the core's tool runtime stores approvals
    - covers: none (removes 22 crossings, 14 of them from the core)
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_core_uses_no_feature_helper` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_core_uses_no_feature_helper` @ 9bac994
 
 3. [ ] T27 Split the ClickHouse connection from the Runtime reports and move it into the core
 
