@@ -81,13 +81,13 @@ Phases 1 to 3 are worth doing even if no module is ever switched off. The instal
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_core_uses_no_feature_helper` passes
    - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_core_uses_no_feature_helper` @ 9bac994
 
-3. [ ] T27 Split the ClickHouse connection from the Runtime reports and move it into the core
+3. [x] T27 Split the ClickHouse connection from the Runtime reports and move it into the core
 
    - files: @api/Python-Service/app/telemetry/clickhouse.py (new: connection, `rows`, `execute`, table names, `SPAN_SCOPE`) @api/Python-Service/app/telemetry/span_times.py (new: `span_time_breakdown`) @api/Python-Service/app/telemetry/runtime.py @api/Python-Service/app/telemetry/runtime_storage.py @api/Python-Service/app/telemetry/span_schema.py @api/Python-Service/app/telemetry/rollups.py @api/Python-Service/app/telemetry/sentry/spans.py @api/Python-Service/app/data_admin/deletion.py @api/Python-Service/app/data_admin/inventory.py @api/Python-Service/app/code_quality/performance.py @api/Python-Service/app/code_quality/live_performance.py @api/Python-Service/app/code_quality/revision_deletion.py @api/Python-Service/app/regression/replay.py @api/Python-Service/app/api_contracts/runtime_observations.py @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml
    - stays: request lists, summaries, analysis and span-table creation, in the `runtime` module
    - covers: none (removes 13 crossings, three of them from the core)
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_stored_spans_are_read_without_the_runtime_module` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_stored_spans_are_read_without_the_runtime_module` @ 8348c91
 
 4. [ ] T28 Move the Runtime, chat and contract routes out of `telemetry/http.py` with unchanged paths
 
