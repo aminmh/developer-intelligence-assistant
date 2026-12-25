@@ -151,6 +151,13 @@ async def lifespan(app: FastAPI):
     except Exception:
         logging.getLogger(__name__).warning("Legacy graph data check unavailable")
 
+    try:
+        # AI reviews of code changes that the last stop interrupted.
+        from api_contracts.service import contract_service
+        await asyncio.to_thread(contract_service.reviews.start)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Interrupted contract reviews were not continued: %s", type(exc).__name__)
+
     async def telemetry_jobs():
         import time
         from index.storage import storage

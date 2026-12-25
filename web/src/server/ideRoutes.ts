@@ -186,6 +186,10 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     return res.status(response.status).json(data);
   }));
 
+  // `updates=1`: the client replaces an event it already shows when it arrives again, so it may also get changes whose
+  // AI review is still running.
+  const wantsUpdates = (req: Request) => req.query.updates === '1';
+
   app.get('/api/ide/projects/:projectId/events', guard('Contract changes are unavailable.', async (req, res) => {
     const projectId = project(req, res);
     if (!projectId) return;
@@ -194,7 +198,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     // extensions get changes through tunnels and proxies that hold back the live stream.
     const wait = Math.min(Math.max(Number.parseInt(String(req.query.wait ?? '0'), 10) || 0, 0), 25);
     const query = new URLSearchParams({ after: String(Number.isFinite(after) && after > 0 ? after : 0),
-      limit: '50', user_id: userOf(res).sub, wait: String(wait) });
+      limit: '50', user_id: userOf(res).sub, wait: String(wait), ...(wantsUpdates(req) ? { updates: '1' } : {}) });
     const { response, data } = await python(`/contracts/projects/${encodeURIComponent(projectId)}/events?${query}`, {}, (wait + 15) * 1000);
     return res.status(response.status).json(data);
   }));
@@ -797,7 +801,7 @@ export function registerIdeApi(app: Express, deps: IdeDependencies): void {
     if (projects.some((projectId) => !deps.canAccessProject(userOf(res), projectId))) {
       return res.status(403).json({ detail: 'Project access denied.' });
     }
-    await pipeEventStream(res, `${deps.apiUrl}/contracts/events/stream?projects=${encodeURIComponent(projects.join(','))}`,
+    await pipeEventStream(res, `${deps.apiUrl}/contracts/events/stream?projects=${encodeURIComponent(projects.join(','))}${wantsUpdates(req) ? '&updates=1' : ''}`,
       deps.internalSecret);
   });
 

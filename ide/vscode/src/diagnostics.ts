@@ -1,7 +1,7 @@
 /** Problems-panel warnings on the exact front-end lines that call a changed API operation. */
 import * as vscode from 'vscode';
 import { anchorRequest } from './anchor';
-import { projectOf, shownSeverity, staleMockWarnings, title, type EventDetail, type ImpactCall, type ImpactEntry } from './model';
+import { projectOf, shownSeverity, staleMockWarnings, title, underReview, type EventDetail, type ImpactCall, type ImpactEntry } from './model';
 
 export const DIAGNOSTIC_SOURCE = 'Developer Assistant';
 
@@ -41,7 +41,9 @@ export class ImpactDiagnostics implements vscode.Disposable {
     const byFile = new Map<string, { uri: vscode.Uri; diagnostics: vscode.Diagnostic[] }>();
     const shown = new Set<string>();
     this.meta.clear();
-    const sorted = [...details].sort((a, b) => b.event.seq - a.event.seq);
+    // What AI review may still withdraw comes last, so it never hides a certain change of the same call.
+    const sorted = [...details].sort((a, b) =>
+      Number(underReview(a.event)) - Number(underReview(b.event)) || b.event.seq - a.event.seq);
     for (const detail of sorted) {
       const root = rootFor(projectOf(detail.event));
       if (!root) continue;
@@ -55,7 +57,8 @@ export class ImpactDiagnostics implements vscode.Disposable {
           if (!uri) continue;
           shown.add(key);
           const line = Math.max((entry.handler.line ?? 1) - 1, 0);
-          const diagnostic = this.make(new vscode.Range(line, 0, line, 0), vscode.DiagnosticSeverity.Warning,
+          const diagnostic = this.make(new vscode.Range(line, 0, line, 0),
+            underReview(detail.event) ? vscode.DiagnosticSeverity.Information : vscode.DiagnosticSeverity.Warning,
             `${title(detail.event, detail.contract.name)} — ${entry.operation}: ${entry.items.map((item) => item.message).join(' ')}`,
             detail, entry);
           const bucket = byFile.get(uri.toString()) ?? { uri, diagnostics: [] };
@@ -110,7 +113,8 @@ export class ImpactDiagnostics implements vscode.Disposable {
       + (moved ? ' (location re-found after local edits)' : '');
     // A draft is a heads-up: never an error, since it may change before it is committed.
     const severity = detail.event.kind === 'draft' ? shownSeverity({ kind: 'draft', max_severity: entry.severity }) : entry.severity;
-    return this.make(range, severity === 'breaking' ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning,
+    return this.make(range, underReview(detail.event) ? vscode.DiagnosticSeverity.Information
+      : severity === 'breaking' ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning,
       message, detail, entry);
   }
 

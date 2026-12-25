@@ -11,7 +11,11 @@ export const shown = {
   messages: [] as string[],
   commands: new Map<string, (...args: any[]) => unknown>(),
   tree: undefined as any,
+  /** Problems-panel entries by file. */
+  diagnostics: new Map<string, any[]>(),
 };
+/** Workspace files by path; any other path does not exist. */
+export const files = new Map<string, string>();
 export const settings = new Map<string, unknown>();
 
 class Uri {
@@ -29,6 +33,7 @@ class EventEmitter {
 }
 
 class Plain { constructor(...args: any[]) { Object.assign(this, { args }); } }
+class Diagnostic { constructor(readonly range: unknown, readonly message: string, readonly severity: number) {} }
 class TreeItem { constructor(readonly label: string, readonly collapsibleState = 0) {} }
 
 const disposable = () => ({ dispose() { /* nothing to release */ } });
@@ -36,13 +41,13 @@ const message = async (text: string) => { shown.messages.push(text); return unde
 
 const stub = {
   Uri, EventEmitter, TreeItem, ThemeIcon: Plain, ThemeColor: Plain, MarkdownString: Plain, Range: Plain, Position: Plain,
-  Diagnostic: Plain, CodeAction: Plain, CodeLens: Plain, DiagnosticRelatedInformation: Plain, Location: Plain,
+  Diagnostic, RelativePattern: Plain, CodeAction: Plain, CodeLens: Plain, DiagnosticRelatedInformation: Plain, Location: Plain,
   TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
   StatusBarAlignment: { Left: 1, Right: 2 }, DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
   CodeActionKind: { QuickFix: 'quickfix' }, ProgressLocation: { Notification: 15 },
   languages: {
-    createDiagnosticCollection: () => ({ set() { /* not checked here */ }, delete() { /* not checked here */ },
-      clear() { /* not checked here */ }, dispose() { /* nothing to release */ } }),
+    createDiagnosticCollection: () => ({ set: (uri: Uri, rows: any[]) => { shown.diagnostics.set(uri.path, rows); },
+      delete: (uri: Uri) => { shown.diagnostics.delete(uri.path); }, clear: () => { shown.diagnostics.clear(); }, dispose() { /* nothing to release */ } }),
     registerCodeActionsProvider: disposable, registerCodeLensProvider: disposable,
   },
   extensions: { getExtension: () => undefined },
@@ -66,7 +71,12 @@ const stub = {
     registerTextDocumentContentProvider: disposable, onDidChangeConfiguration: disposable, onDidChangeWorkspaceFolders: disposable,
     onDidSaveTextDocument: disposable, onDidOpenTextDocument: disposable, onDidChangeTextDocument: disposable,
     onDidCloseTextDocument: disposable, asRelativePath: (uri: Uri) => uri.path, textDocuments: [],
-    fs: { readFile: async () => { throw new Error('no such file'); }, writeFile: async () => undefined },
+    findFiles: async () => [],
+    fs: { stat: async (uri: Uri) => { if (!files.has(uri.path)) throw new Error('no such file'); return {}; },
+      readFile: async (uri: Uri) => {
+        if (!files.has(uri.path)) throw new Error('no such file');
+        return new TextEncoder().encode(files.get(uri.path));
+      }, writeFile: async () => undefined },
     openTextDocument: async () => { throw new Error('no such file'); },
   },
 };

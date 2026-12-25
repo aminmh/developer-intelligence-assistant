@@ -89,7 +89,7 @@ def backend(tmp_path, monkeypatch) -> Backend:
         monkeypatch.setattr(revision_hooks, hooks, {})
     revision_hooks.on_stored("api-contracts", lambda *args: project.contracts.on_revision_stored(*args))
     revision_hooks.on_ready("api-contracts", lambda *args: project.contracts.on_revision_ready(*args))
-    monkeypatch.setattr(change_events, "publish_change", lambda event, _projects, _roles=None: project.pushed.append(event))
+    monkeypatch.setattr(change_events, "publish_change", lambda event, _projects, _roles=None, **_options: project.pushed.append(event))
     monkeypatch.setattr("projects.backend_routes.routes_for_revision",
                         lambda _project, revision_id: project.routes.get(revision_id, NO_ROUTES))
     source = project.contracts.store.create_source("backend", "repo_path", "Pets", {"path": "openapi.json"})

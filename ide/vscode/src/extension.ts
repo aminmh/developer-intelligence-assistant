@@ -11,7 +11,7 @@ import { Delivery, isTokenRejected, retryUntilReachable } from './delivery';
 import { DIAGNOSTIC_SOURCE, ImpactDiagnostics } from './diagnostics';
 import { DraftWatcher, gitHead } from './drafts';
 import { atLeast, callSitesNote, canProposeContractPatch, canRegenerate, CLIENT_MANIFEST, clientIsBehind, describe, EventList,
-  originLine, projectOf, shownSeverity, statusLines, title, type ChangeEvent, type ClientManifest, type EventDetail,
+  originLine, projectOf, shownSeverity, statusLines, title, underReview, type ChangeEvent, type ClientManifest, type EventDetail,
   type Severity } from './model';
 import { ChangesTree } from './tree';
 
@@ -33,6 +33,9 @@ class Controller implements vscode.Disposable {
   private readonly roots = new Map<string, vscode.Uri>();
   private readonly events = new EventList();
   private readonly details = new Map<string, EventDetail>();
+  /** Events the developer was notified about, so a review that ends later does not repeat the message. */
+  private readonly announced = new Set<string>();
+  private rendering: Promise<void> = Promise.resolve();
   private readonly diagnostics = new ImpactDiagnostics();
   private readonly tree: ChangesTree;
   private readonly view: vscode.TreeView<unknown>;
@@ -92,7 +95,7 @@ class Controller implements vscode.Disposable {
   private setStatus(state: PanelState, text: string, tooltip: string): void {
     this.status.text = text;
     this.status.tooltip = tooltip;
-    const waiting = this.events.open('risky').length;
+    const waiting = this.events.confirmed('risky').length;
     this.view.badge = waiting ? { value: waiting, tooltip: `${waiting} new API change${waiting === 1 ? '' : 's'}` } : undefined;
     void vscode.commands.executeCommand('setContext', 'developerAssistant.state', state);
     this.tree.refresh();
@@ -109,6 +112,7 @@ class Controller implements vscode.Disposable {
     const { signal } = this.session = new AbortController();
     this.events.clear();
     this.details.clear();
+    this.announced.clear();
     this.diagnostics.clear();
     const token = await this.context.secrets.get(TOKEN_KEY);
     if (signal.aborted) return;
@@ -226,9 +230,15 @@ class Controller implements vscode.Disposable {
   }
 
   private async received(events: ChangeEvent[], notify: boolean): Promise<void> {
-    const added = events.filter((event) => this.events.add(event));
-    if (!added.length) return;
-    if (notify) for (const event of added) this.announce(event);
+    const arrivals = events.map((event) => ({ event, arrival: this.events.add(event) })).filter(({ arrival }) => arrival !== 'same');
+    if (!arrivals.length) return;
+    for (const { event, arrival } of arrivals) {
+      if (arrival !== 'new') {                                      // what was read about the earlier copy is outdated
+        this.details.delete(event.event_id);
+        this.freshness.delete(event.event_id);
+      }
+      if (notify && arrival !== 'removed') this.announce(this.events.get(event.event_id)!);
+    }
     this.updateStatus();
     await this.refreshDiagnostics();
   }
@@ -236,7 +246,8 @@ class Controller implements vscode.Disposable {
   private updateStatus(): void {
     const { delivery } = this;
     if (!delivery) return;
-    const { text, tooltip } = statusLines({ open: this.events.open('risky'), projects: this.projects, live: delivery.live,
+    const { text, tooltip } = statusLines({ open: this.events.confirmed('risky'),
+      reviewing: this.events.open('risky').filter(underReview).length, projects: this.projects, live: delivery.live,
       mode: delivery.mode, unreachable: delivery.inState('unreachable'), forbidden: delivery.inState('forbidden') });
     this.setStatus('ready', text, tooltip);
   }
@@ -246,9 +257,10 @@ class Controller implements vscode.Disposable {
   private announce(event: ChangeEvent): void {
     const threshold = setting<Severity>('notifyOn', 'risky');
     const severity = shownSeverity(event);
-    if (event.acknowledged || !atLeast(severity, threshold)) return;
+    if (event.acknowledged || !atLeast(severity, threshold) || underReview(event) || this.announced.has(event.event_id)) return;
     if (event.kind === 'draft' && !setting('drafts.notify', true)) return;
     if (event.lane && !setting('branches.notify', false)) return;   // listed in the panel; not merged yet
+    this.announced.add(event.event_id);
     const text = `Developer Assistant: ${describe(event, this.details.get(event.event_id)?.contract.name)}`;
     const show = severity === 'breaking' ? vscode.window.showErrorMessage : vscode.window.showWarningMessage;
     const actions = canProposeContractPatch(event) ? ['Propose contract update', 'Details', 'Acknowledge']
@@ -266,6 +278,8 @@ class Controller implements vscode.Disposable {
     if (cached || !this.api) return cached;
     try {
       const detail = await this.api.eventDetail(projectOf(event), event.event_id);
+      const current = this.events.get(event.event_id);
+      if (!current || detail.event.seq < current.seq) return undefined;      // replaced while it was being read
       this.details.set(event.event_id, detail);
       const note = callSitesNote(detail.call_sites_from, await this.localHead(projectOf(event)));
       if (note) this.freshness.set(event.event_id, note);
@@ -275,7 +289,13 @@ class Controller implements vscode.Disposable {
     }
   }
 
-  private async refreshDiagnostics(): Promise<void> {
+  /** One at a time and in order, so a slower, earlier round never puts back the warnings of a removed event. */
+  private refreshDiagnostics(): Promise<void> {
+    this.rendering = this.rendering.then(() => this.renderDiagnostics()).catch(() => undefined);
+    return this.rendering;
+  }
+
+  private async renderDiagnostics(): Promise<void> {
     const open = this.events.open('risky');
     const details = (await Promise.all(open.map((event) => this.loadDetail(event)))).filter(Boolean) as EventDetail[];
     await this.diagnostics.render(details, (project) => this.roots.get(project));
@@ -288,6 +308,7 @@ class Controller implements vscode.Disposable {
     if (!event) return 'This change is no longer loaded.';
     const origin = event.origin;
     const lines = [`# ${title(event, detail?.contract.name)}`, '',
+      ...(event.review === 'pending' ? ['> AI review of the back-end code is running. This page changes when it ends.', ''] : []),
       ...(event.kind === 'draft' ? ['> Draft: this change is not committed yet and may still change. It closes when it is committed.', ''] : []),
       `- When: ${new Date(event.created_at).toLocaleString()}`,
       ...(origin ? [`- Who: ${originLine(event) || 'unknown'}`] : []),

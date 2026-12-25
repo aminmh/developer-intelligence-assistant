@@ -1,6 +1,6 @@
 /** Side panel: contract changes → affected operations → the calls in this workspace. */
 import * as vscode from 'vscode';
-import { eventContext, originLine, projectOf, shownSeverity, title, type ChangeEvent, type ChangeItem, type EventDetail,
+import { eventContext, originLine, projectOf, shownSeverity, title, underReview, type ChangeEvent, type ChangeItem, type EventDetail,
   type ImpactCall, type ImpactEntry, type Severity } from './model';
 
 type Node =
@@ -66,7 +66,8 @@ export class ChangesTree implements vscode.TreeDataProvider<Node> {
         item.description = [counts, origin || new Date(event.created_at).toLocaleString()]
           .filter(Boolean).join(' · ');
         const severity = shownSeverity(event);
-        item.iconPath = event.kind === 'draft' ? new vscode.ThemeIcon('edit', new vscode.ThemeColor('problemsWarningIcon.foreground'))
+        item.iconPath = underReview(event) ? new vscode.ThemeIcon('sync~spin')
+          : event.kind === 'draft' ? new vscode.ThemeIcon('edit', new vscode.ThemeColor('problemsWarningIcon.foreground'))
           : event.lane ? new vscode.ThemeIcon('git-branch', new vscode.ThemeColor('problemsWarningIcon.foreground'))
           : severity ? ICONS[severity] : undefined;
         item.contextValue = eventContext(event);

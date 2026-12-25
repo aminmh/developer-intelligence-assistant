@@ -101,9 +101,10 @@ class ContractStore:
                 source_id TEXT NOT NULL, commit_sha TEXT NOT NULL, data BLOB NOT NULL, received_at TEXT NOT NULL,
                 PRIMARY KEY(source_id, commit_sha))""")
             # Added later: who changed what (origin), the consumer a usage event came from, draft and branch state,
-            # and the lane: NULL for the tracked branch, else the other branch the change was made on.
+            # and the lane: NULL for the tracked branch, else the other branch the change was made on. review: the state
+            # of a background AI review, NULL for an event that was final when it was recorded.
             columns = {row[1] for row in db.execute("PRAGMA table_info(contract_change_events)")}
-            for column in ("origin", "consumer_project_id", "state", "lane"):
+            for column in ("origin", "consumer_project_id", "state", "lane", "review"):
                 if column not in columns:
                     db.execute(f"ALTER TABLE contract_change_events ADD COLUMN {column} TEXT")
             # Versions per lane: '' is the source's tracked branch (what "latest" means); any other value is the
@@ -524,7 +525,8 @@ class ContractStore:
     def _event(row: sqlite3.Row, *, with_items: bool = True) -> dict[str, Any]:
         result = {key: row[key] for key in ("seq", "event_id", "source_id", "provider_project_id", "kind",
                                             "from_version_id", "to_version_id", "from_revision_id", "to_revision_id",
-                                            "max_severity", "created_at", "consumer_project_id", "state", "lane")}
+                                            "max_severity", "created_at", "consumer_project_id", "state", "lane",
+                                            "review")}
         result["summary"] = _load(row["summary"], {})
         result["origin"] = _load(row["origin"], None)
         if with_items:
@@ -535,8 +537,12 @@ class ContractStore:
                      max_severity: str | None, summary: dict[str, int], from_version_id: str | None = None,
                      to_version_id: str | None = None, from_revision_id: str | None = None,
                      to_revision_id: str | None = None, origin: dict[str, Any] | None = None,
-                     consumer_project_id: str | None = None, lane: str | None = None) -> dict[str, Any]:
-        """Store one change event. A draft replaces the same author's open draft for the source."""
+                     consumer_project_id: str | None = None, lane: str | None = None,
+                     review: str | None = None) -> dict[str, Any]:
+        """Store one change event. A draft replaces the same author's open draft for the source.
+
+        ``review="pending"`` marks an event that ``finish_review`` completes later.
+        """
         if kind not in EVENT_KINDS:
             raise ValueError("kind must be contract, code, usage, or draft.")
         if kind == "usage" and not consumer_project_id:
@@ -557,12 +563,41 @@ class ContractStore:
                               WHERE source_id=? AND kind='draft' AND state='open'""", (source_id,))
             db.execute("""INSERT INTO contract_change_events(event_id, source_id, provider_project_id, kind,
                           from_version_id, to_version_id, from_revision_id, to_revision_id, max_severity, summary,
-                          items, created_at, origin, consumer_project_id, state, lane)
-                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                          items, created_at, origin, consumer_project_id, state, lane, review)
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                        (event_id, source_id, provider_project_id, kind, from_version_id, to_version_id,
                         from_revision_id, to_revision_id, max_severity, json.dumps(summary), json.dumps(items), _now(),
                         json.dumps(origin) if origin else None, consumer_project_id,
-                        "open" if kind == "draft" or lane else None, lane or None))
+                        "open" if kind == "draft" or lane else None, lane or None, review))
+            row = db.execute("SELECT * FROM contract_change_events WHERE event_id=?", (event_id,)).fetchone()
+        return self._event(row)
+
+    def pending_reviews(self) -> list[dict[str, Any]]:
+        """Events whose AI review has not ended, oldest first."""
+        with self._connect() as db:
+            rows = db.execute("SELECT * FROM contract_change_events WHERE review='pending' ORDER BY seq").fetchall()
+        return [self._event(row) for row in rows]
+
+    def finish_review(self, event_id: str, items: list[dict[str, Any]], *, max_severity: str | None,
+                      summary: dict[str, int], forget_acknowledgements: bool = False) -> dict[str, Any] | None:
+        """End a pending event's review with its final items; without items the event is ``cleared``.
+
+        The event gets a new, highest ``seq``, so clients that read "everything after my cursor" get it again. Returns
+        None when the event is not pending: its review ended before, or the event was deleted.
+        """
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            # sqlite_sequence remembers the highest seq ever used, also by deleted rows. Moving a row does not raise it.
+            seq = db.execute("SELECT seq FROM sqlite_sequence WHERE name='contract_change_events'").fetchone()
+            if seq is None or not db.execute(
+                    """UPDATE contract_change_events SET seq=?, items=?, max_severity=?, summary=?, review=?
+                       WHERE event_id=? AND review='pending'""",
+                    (seq["seq"] + 1, json.dumps(items), max_severity, json.dumps(summary),
+                     "done" if items else "cleared", event_id)).rowcount:
+                return None
+            db.execute("UPDATE sqlite_sequence SET seq=? WHERE name='contract_change_events'", (seq["seq"] + 1,))
+            if forget_acknowledgements:
+                db.execute("DELETE FROM contract_change_acks WHERE event_id=?", (event_id,))
             row = db.execute("SELECT * FROM contract_change_events WHERE event_id=?", (event_id,)).fetchone()
         return self._event(row)
 
@@ -574,10 +609,13 @@ class ContractStore:
         return self._event(row)
 
     def list_events(self, source_ids: list[str], *, kinds: tuple[str, ...] = EVENT_KINDS, after_seq: int = 0,
-                    limit: int = MAX_LISTED_EVENTS, with_items: bool = False) -> list[dict[str, Any]]:
+                    limit: int = MAX_LISTED_EVENTS, with_items: bool = False,
+                    updates: bool = False) -> list[dict[str, Any]]:
         """Events of the given sources and kinds with ``seq`` above ``after_seq``, newest first.
 
-        Drafts are listed only while open and younger than ``DRAFT_LIFETIME_HOURS``.
+        Drafts are listed only while open and younger than ``DRAFT_LIFETIME_HOURS``. ``updates`` is for clients that
+        know an event can change: they also get events under AI review that are not breaking so far, and, when they
+        ask with a cursor, the ones whose review found nothing.
         """
         if not source_ids or not kinds:
             return []
@@ -591,8 +629,11 @@ class ContractStore:
                                   AND kind IN ({kind_marks}) AND seq>?
                                   AND (kind!='draft' OR (state='open' AND created_at>?))
                                   AND (coalesce(lane,'')='' OR (state='open' AND created_at>?))
+                                  AND (coalesce(review,'done')='done' OR (review='pending' AND (max_severity='breaking' OR ?))
+                                       OR (review='cleared' AND ?))
                                   ORDER BY seq DESC LIMIT ?""",
                               (*source_ids, *kinds, after_seq, draft_cutoff, branch_cutoff,
+                               updates, updates and after_seq > 0,
                                max(1, min(limit, MAX_LISTED_EVENTS)))).fetchall()
         return [self._event(row, with_items=with_items) for row in rows]
 

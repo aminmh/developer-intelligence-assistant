@@ -14,15 +14,25 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
-from typing import Any, AsyncIterator, Iterable
+from typing import Any, AsyncIterator, Iterable, NamedTuple
 
 KEEPALIVE_SECONDS = 25.0
 QUEUE_LIMIT = 100
 HEADLINE_ITEMS = 5
 
 _lock = threading.Lock()
-# Each open stream: its loop, its queue, and the consumer projects it listens for.
-_subscribers: set[tuple[asyncio.AbstractEventLoop, asyncio.Queue, frozenset[str]]] = set()
+
+
+class _Subscriber(NamedTuple):
+    """One open stream: its loop, its queue, the projects it listens for, and whether it knows events can change."""
+
+    loop: asyncio.AbstractEventLoop
+    queue: asyncio.Queue
+    projects: frozenset[str]
+    updates: bool
+
+
+_subscribers: set[_Subscriber] = set()
 
 
 def headline(event: dict[str, Any], recipient_project_id: str, recipient_role: str | None = None) -> dict[str, Any]:
@@ -49,10 +59,11 @@ def _offer(queue: asyncio.Queue, message: str) -> None:
 
 
 def publish_change(event: dict[str, Any], consumer_project_ids: Iterable[str],
-                   roles: dict[str, str] | None = None) -> int:
+                   roles: dict[str, str] | None = None, *, updates_only: bool = False) -> int:
     """Send ``event`` to every stream listening for one of ``consumer_project_ids``. Returns streams reached.
 
     ``roles`` says, per project, whether it receives the event as the contract's ``provider`` or a ``consumer``.
+    ``updates_only`` leaves out clients that do not know an event can change after they got it.
     """
     roles = roles or {}
     projects = set(consumer_project_ids)
@@ -61,8 +72,8 @@ def publish_change(event: dict[str, Any], consumer_project_ids: Iterable[str],
     with _lock:
         subscribers = tuple(_subscribers)
     reached = 0
-    for loop, queue, wanted in subscribers:
-        for project_id in sorted(projects & wanted):
+    for loop, queue, wanted, updates in subscribers:
+        for project_id in sorted(projects & wanted) if updates or not updates_only else ():
             message = f"id: {event['seq']}\nevent: contract.changed\ndata: " \
                       f"{json.dumps(headline(event, project_id, roles.get(project_id)), separators=(',', ':'))}\n\n"
             try:
@@ -73,15 +84,16 @@ def publish_change(event: dict[str, Any], consumer_project_ids: Iterable[str],
     return reached
 
 
-async def change_events(project_ids: Iterable[str], keepalive: float = KEEPALIVE_SECONDS) -> AsyncIterator[str]:
+async def change_events(project_ids: Iterable[str], keepalive: float = KEEPALIVE_SECONDS,
+                        updates: bool = False) -> AsyncIterator[str]:
     """Server-sent events for the given consumer projects until the client disconnects."""
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue = asyncio.Queue(maxsize=QUEUE_LIMIT)
-    subscriber = (loop, queue, frozenset(project_ids))
+    subscriber = _Subscriber(loop, queue, frozenset(project_ids), updates)
     with _lock:
         _subscribers.add(subscriber)
     try:
-        yield f"event: connected\ndata: {json.dumps({'projects': sorted(subscriber[2])})}\n\n"
+        yield f"event: connected\ndata: {json.dumps({'projects': sorted(subscriber.projects)})}\n\n"
         while True:
             try:
                 yield await asyncio.wait_for(queue.get(), timeout=keepalive)
@@ -99,9 +111,9 @@ class ChangeWaiter:
     is not missed; then ``wait`` returns as soon as one arrives for these projects, or at the timeout.
     """
 
-    def __init__(self, project_ids: Iterable[str]) -> None:
+    def __init__(self, project_ids: Iterable[str], updates: bool = False) -> None:
         self._queue: asyncio.Queue = asyncio.Queue(maxsize=QUEUE_LIMIT)
-        self._subscriber = (asyncio.get_running_loop(), self._queue, frozenset(project_ids))
+        self._subscriber = _Subscriber(asyncio.get_running_loop(), self._queue, frozenset(project_ids), updates)
 
     def __enter__(self) -> "ChangeWaiter":
         with _lock:

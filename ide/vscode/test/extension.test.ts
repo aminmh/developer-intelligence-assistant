@@ -4,7 +4,7 @@ import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import test from 'node:test';
-import { settings, shown } from './vscodeStub';                    // before the extension: it replaces `vscode`
+import { files, settings, shown } from './vscodeStub';                    // before the extension: it replaces `vscode`
 import { activate } from '../src/extension';
 import type { ChangeEvent } from '../src/model';
 
@@ -24,14 +24,17 @@ async function until(condition: () => boolean | Promise<boolean>, message: strin
   assert.fail(`timed out: ${message}`);
 }
 
-interface Scene { server: Server; push(row: ChangeEvent): void; answers: Map<string, number> }
+interface Scene { server: Server; push(row: ChangeEvent): void; answers: Map<string, number>; asked: string[] }
 
 /** The IDE routes the extension needs to start, over real HTTP. `answers` overrides a project's status code. */
 function ideServer(listed: Record<string, ChangeEvent[]>): Scene {
   const answers = new Map<string, number>();
+  const asked: string[] = [];
+  const pushed = new Map<string, ChangeEvent>();
   let stream: ServerResponse | undefined;
   const server = createServer((request, response) => {
     const url = new URL(request.url!, 'http://localhost');
+    asked.push(request.url!);
     const json = (status: number, body: unknown) => {
       response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
     };
@@ -41,19 +44,32 @@ function ideServer(listed: Record<string, ChangeEvent[]>): Scene {
       return void response.write('event: connected\ndata: {}\n\n');
     }
     if (url.pathname.endsWith('/ack')) return json(200, { acknowledged: true });
+    const read = /\/events\/(ce_\w+)$/.exec(url.pathname)?.[1];
+    if (read && pushed.has(read)) {                                 // the detail of a pushed event: one call, on line 1
+      const row = pushed.get(read)!;
+      return json(200, { event: { ...row, items: row.headline }, consumer_project_id: 'web', attachment_id: null, revision_id: null, notes: [],
+        contract: { source_id: 'cs_1', name: 'Pets API', project_id: 'api' },
+        entries: row.headline.map((item) => ({ operation: item.operation, change: row.kind, severity: item.severity, items: [item],
+          calls: [{ file: 'src/pets.ts', line: 1, symbol: 'load', request: 'GET /pets' }], components: [], routes: [] })) });
+    }
     const project = /^\/api\/ide\/projects\/([^/]+)\/events$/.exec(url.pathname)?.[1];
     if (!project) return json(404, { detail: 'not in this test' });
     const status = answers.get(project) ?? 200;
     return json(status, status === 200 ? { events: listed[project].filter((row) => row.seq > Number(url.searchParams.get('after'))) }
       : { detail: 'refused' });
   });
-  return { server, answers, push: (row) => stream!.write(`event: contract.changed\ndata: ${JSON.stringify(row)}\n\n`) };
+  return { server, answers, asked, push: (row) => {
+    pushed.set(row.event_id, row);
+    stream!.write(`event: contract.changed\ndata: ${JSON.stringify(row)}\n\n`);
+  } };
 }
 
 function start(): { stop(): void } {
   const subscriptions: Array<{ dispose(): void }> = [];
   shown.messages.length = 0;
   shown.badge = undefined;
+  shown.diagnostics.clear();
+  Object.assign(shown.status, { text: '', tooltip: '' });
   activate({ subscriptions, workspaceState: { get: (_key: string, fallback: unknown) => fallback, update: async () => undefined },
     secrets: { get: async () => 'ide_token', store: async () => undefined, delete: async () => undefined } } as any);
   return { stop: () => { for (const item of subscriptions) item.dispose(); } };
@@ -104,6 +120,46 @@ test('losing access to one project keeps the other, and says which', async () =>
     await until(async () => (await rows()).includes('An API contract changed'), "web's change");
     assert.match(shown.status.tooltip, /admin: you no longer have access/);
   } finally { extension.stop(); scene.server.closeAllConnections(); scene.server.close(); }
+});
+
+test('a change under AI review is shown quietly, then announced once or removed', async () => {
+  const scene = ideServer({ web: [] });
+  await new Promise<void>((resolve) => scene.server.listen(0, '127.0.0.1', resolve));
+  settings.set('serverUrl', `http://127.0.0.1:${(scene.server.address() as AddressInfo).port}`);
+  files.set('/nowhere/workspace/src/pets.ts', "http.get('/pets');\n");
+  const extension = start();
+  const finding = (message: string) => [{ severity: 'risky', code: 'x', operation: 'GET /pets', pointer: '', message }] as ChangeEvent['headline'];
+  const code = (seq: number, id: string, overrides: Partial<ChangeEvent>) => event(seq, 'web', { event_id: id, kind: 'code',
+    max_severity: 'risky', summary: { breaking: 0, risky: 1, safe: 0 }, acknowledged: undefined, ...overrides });
+  const lines = () => (shown.diagnostics.get('/nowhere/workspace/src/pets.ts') ?? []).map((row) => `${row.severity} ${row.message}`);
+  try {
+    await until(() => /web: Live/.test(shown.status.tooltip), 'web is connected');
+    assert.ok(scene.asked.filter((url) => /events(\?|\/stream)/.test(url)).every((url) => url.includes('updates=1')));
+
+    scene.push(code(1, 'ce_a', { review: 'pending', headline: finding('AI review is running.') }));
+    await until(() => lines().length === 1, 'the affected line is marked');
+    assert.match(lines()[0], /^2 .*AI review running.*AI review is running/, 'as information, not as a warning');
+    assert.deepEqual(await rows(), ['Back-end code changed (AI review running)']);
+    assert.deepEqual([shown.messages.length, shown.badge], [0, undefined]);
+    assert.match(shown.status.text, /API OK/);
+
+    scene.push(code(2, 'ce_a', { review: 'done', headline: finding('AI review (response): id is gone.') }));
+    await until(() => /id is gone/.test(lines()[0] ?? ''), 'the line says what the review found');
+    assert.match(lines()[0], /^1 /, 'now a warning');
+    assert.deepEqual([shown.messages.length, shown.badge?.value], [1, 1]);
+
+    scene.push(code(3, 'ce_b', { review: 'pending', max_severity: 'breaking' }));
+    await until(() => shown.messages.length === 2, 'a breaking change is announced at once');
+    scene.push(code(4, 'ce_b', { review: 'done', max_severity: 'breaking' }));
+    scene.push(code(5, 'ce_c', { review: 'pending', headline: finding('AI review is running.') }));
+    await until(async () => (await rows()).length === 3, 'a third change');
+    await until(() => lines().length === 1, 'one warning per call');
+    assert.doesNotMatch(lines()[0], /AI review running/, 'a running review does not hide a certain change');
+
+    scene.push(code(6, 'ce_c', { review: 'cleared', max_severity: null, headline: [] }));
+    await until(async () => (await rows()).length === 2, 'the withdrawn change is gone');
+    assert.deepEqual([shown.messages.length, shown.badge?.value], [2, 2], 'the breaking change was announced once');
+  } finally { files.clear(); extension.stop(); scene.server.closeAllConnections(); scene.server.close(); }
 });
 
 /** The panel's context menu, as package.json declares it, for one event. */

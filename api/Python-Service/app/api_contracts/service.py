@@ -24,8 +24,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from api_contracts.ai_drift import Candidates, find_candidates, why_not_reviewable
 from api_contracts.fetch import FetchFailed, FetchRefused, fetch_contract, validate_url
 from api_contracts.model import MAX_DOCUMENT_BYTES, ContractInvalid, load_contract
+from api_contracts.review import BackgroundReviews, CodeFindings
 from api_contracts.store import REVISION_KINDS, ContractNotFound, ContractStore, default_store
 
 log = logging.getLogger(__name__)
@@ -119,6 +121,7 @@ class ContractService:
         self._stored: queue.Queue[tuple[str, str]] = queue.Queue()
         self._reader: threading.Thread | None = None
         self._starting = threading.Lock()
+        self.reviews = BackgroundReviews(lambda: self.store, self._find_again, self._finish_review)
 
     @property
     def store(self) -> ContractStore:
@@ -823,31 +826,41 @@ class ContractService:
     def _emit(self, source: dict[str, Any], kind: str, items: list[dict[str, Any]], *,
               origin_project_id: str | None = None, origin: dict[str, Any] | None = None, lane: str = "",
               **refs: Any) -> dict[str, Any] | None:
-        """Store a change event and push it to whoever it can affect.
-
-        Usage events go to the contract's providers; every other kind to its following consumers.
-        """
+        """Store a change event and push it to whoever it can affect."""
         from api_contracts.breaking import max_severity, summarize
-        from api_contracts.events import publish_change
 
         if not items:
             return None
         if origin is None:
             origin = self._origin(origin_project_id or source["project_id"], refs.get("to_revision_id"))
-        severity = max_severity(items)
         event = self.store.record_event(source["source_id"], source["project_id"], kind, items,
-                                        max_severity=severity, summary=summarize(items), origin=origin,
+                                        max_severity=max_severity(items), summary=summarize(items), origin=origin,
                                         lane=lane or None, **refs)
-        if severity in ("breaking", "risky") and not lane:      # branch events are listed, not pushed
-            consumers = {row["project_id"] for row in self._consumers(source["source_id"], following_only=True)}
-            providers = self._providers(source) if kind in ("usage", "code") else set()
-            if kind == "usage":
-                consumers = set()
-            # A code event also tells the provider its contract is now behind its code.
-            roles = {**{project: "consumer" for project in consumers}, **{project: "provider" for project in providers
-                                                                           if project not in consumers}}
-            publish_change(event, set(roles), roles)
+        self._publish(source, event)
         return event
+
+    def _publish(self, source: dict[str, Any], event: dict[str, Any]) -> None:
+        """Push an event to the projects it can affect, if it is worth an alert or replaces what they show.
+
+        Usage events go to the contract's providers; every other kind to its following consumers.
+        """
+        from api_contracts.events import publish_change
+
+        kind, severity, review = event["kind"], event["max_severity"], event["review"]
+        # A change that harms nobody, or that is on another branch, is listed, not pushed.
+        alert = severity in ("breaking", "risky") and not event["lane"]
+        # Clients that show the pending event need its end, whatever it is.
+        updates_only = (review in ("done", "cleared") and not alert) or (review == "pending" and severity != "breaking")
+        if (event["lane"] and review == "pending") or not (alert or updates_only):
+            return
+        consumers = {row["project_id"] for row in self._consumers(source["source_id"], following_only=True)}
+        providers = self._providers(source) if kind in ("usage", "code") else set()
+        if kind == "usage":
+            consumers = set()
+        # A code event also tells the provider its contract is now behind its code.
+        roles = {**{project: "consumer" for project in consumers}, **{project: "provider" for project in providers
+                                                                       if project not in consumers}}
+        publish_change(event, set(roles), roles, **({"updates_only": True} if updates_only else {}))
 
     def _emit_contract_change(self, source: dict[str, Any], previous: dict[str, Any], version: dict[str, Any],
                               model: dict[str, Any], *, lane: str = "") -> None:
@@ -882,38 +895,53 @@ class ContractService:
             return (same or on_tracked or [None])[0]
         return (on_tracked or [None])[0]
 
-    def _with_ai_review(self, project_id: str, previous: dict[str, Any], revision: dict[str, Any],
-                        model: dict[str, Any], old_root: Path, new_root: Path, items: list[dict[str, Any]],
-                        ai_review: Any, routes: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-        """Add graph-found, AI-reviewed items; they replace the coarser handler-changed signal per operation."""
-        from api_contracts.ai_drift import inferred_items
-        from api_contracts.breaking import MAX_ITEMS
-
-        try:
-            if ai_review is None:
-                inferred = inferred_items(project_id, previous["revision_id"], revision["revision_id"], model,
-                                          old_root, new_root, routes=routes)
-            else:
-                inferred = ai_review(project_id, previous["revision_id"], revision["revision_id"], model,
-                                     old_root, new_root)
-        except Exception as exc:  # noqa: BLE001 — the deterministic items still stand
-            log.warning("contract_ai_drift_failed project=%s error_type=%s", project_id, type(exc).__name__)
-            return items
-        covered = {item["operation"] for item in inferred}
-        kept = [item for item in items
-                if not (item["code"] == "handler_changed_contract_unchanged" and item["operation"] in covered)]
-        order = {"breaking": 0, "risky": 1, "safe": 2}
-        return sorted([*kept, *inferred], key=lambda item: (order[item["severity"]], item["operation"] or "",
-                                                            item["code"]))[:MAX_ITEMS]
-
-    def detect_code_drift(self, project_id: str, revision: dict[str, Any], *, routes_loader: Any = None,
-                          ai_review: Any = None) -> list[dict[str, Any]]:
-        """Compare a provider revision's routes and handlers with the revision before it on the same branch.
-
-        One event per contract. Commits on a branch other than the tracked one give branch events.
-        """
+    def _code_findings(self, project_id: str, old_routes: dict[str, Any], new_routes: dict[str, Any],
+                       revision_ids: tuple[str, str], model: dict[str, Any], *, contract_changed: bool) -> CodeFindings:
+        """What the code of one revision does that the contract does not say, compared with an earlier revision."""
         from api_contracts.code_drift import changed_handlers, drift_items
 
+        roots = (Path(old_routes["root"]), Path(new_routes["root"])) if old_routes.get("root") and new_routes.get("root") else None
+        changed = changed_handlers(*roots, new_routes["routes"], new_routes["framework"]) if roots else set()
+        items = drift_items(old_routes, new_routes, model, changed_files=changed, contract_changed=contract_changed)
+        candidates: Candidates | None = None
+        if roots and not contract_changed:
+            try:
+                candidates = find_candidates(project_id, *revision_ids, model, *roots, routes=new_routes["routes"])
+            except Exception as exc:  # noqa: BLE001 — the items that need no model still stand
+                log.warning("contract_ai_drift_failed project=%s error_type=%s", project_id, type(exc).__name__)
+        return CodeFindings(items, candidates)
+
+    def _find_again(self, event: dict[str, Any]) -> CodeFindings:
+        """The findings of a pending event recorded before a restart, from its two revisions."""
+        from projects.backend_routes import routes_for_revision
+
+        source, revision_ids = self.store.get_source(event["source_id"]), (event["from_revision_id"], event["to_revision_id"])
+        project_id = next(project for project in sorted(self._providers(source))
+                          if (self.registry.get_by_revision_id(project, revision_ids[1]) or {}).get("project_id") == project)
+        model = self.store.get_version(event["to_version_id"], with_model=True)["model"]
+        old_routes, new_routes = (routes_for_revision(project_id, revision_id) for revision_id in revision_ids)
+        findings = self._code_findings(project_id, old_routes, new_routes, revision_ids, model, contract_changed=False)
+        if findings.candidates is None:
+            raise LookupError("The operations this change may affect could not be found again.")
+        return findings
+
+    def _finish_review(self, event_id: str, items: list[dict[str, Any]]) -> None:
+        """Store the outcome of a review and tell everyone who may see the event."""
+        from api_contracts.breaking import max_severity, summarize
+
+        effect = any(item["code"] == "ai_inferred_change" and item["severity"] != "safe" for item in items)
+        event = self.store.finish_review(event_id, items, max_severity=max_severity(items), summary=summarize(items),
+                                         forget_acknowledgements=effect)
+        if event is not None:
+            self._publish(self.store.get_source(event["source_id"]), {**event, **({"acknowledged": False} if effect else {})})
+
+    def detect_code_drift(self, project_id: str, revision: dict[str, Any], *,
+                          routes_loader: Any = None) -> list[dict[str, Any]]:
+        """Compare a provider revision's routes and handlers with the revision before it on the same branch.
+
+        One event per contract. Commits on a branch other than the tracked one give branch events. Operations for the
+        AI model to judge are recorded as pending; their review ends in the background.
+        """
         source_ids = {row["source_id"] for row in self.store.list_attachments(project_id=project_id)
                       if row["role"] == "provider"}
         source_ids |= {row["source_id"] for kind in REVISION_KINDS
@@ -943,23 +971,26 @@ class ContractService:
             old_routes, new_routes = routes_of(previous["revision_id"]), routes_of(revision["revision_id"])
             if not new_routes.get("framework"):
                 continue
-            both = bool(old_routes.get("root") and new_routes.get("root"))
-            changed = (changed_handlers(Path(old_routes["root"]), Path(new_routes["root"]), new_routes["routes"],
-                                        new_routes["framework"]) if both else set())
             contract_changed = False
             if source["kind"] in REVISION_KINDS and source["project_id"] == project_id:
                 before = self.store.version_for_revision(source_id, previous["revision_id"]) or {}
                 after = self.store.version_for_revision(source_id, revision["revision_id"]) or {}
                 contract_changed = before.get("version_id") != after.get("version_id") and not self._same_content(
                     before.get("version_id"), after.get("version_id"))
-            items = drift_items(old_routes, new_routes, version["model"], changed_files=changed,
-                                contract_changed=contract_changed)
-            if both and not contract_changed:
-                items = self._with_ai_review(project_id, previous, revision, version["model"],
-                                             Path(old_routes["root"]), Path(new_routes["root"]), items, ai_review,
-                                             new_routes["routes"])
-            event = self._emit(source, "code", items, lane=lane, to_version_id=version["version_id"],
-                               from_revision_id=previous["revision_id"], to_revision_id=revision["revision_id"])
+            findings = self._code_findings(project_id, old_routes, new_routes, (previous["revision_id"], revision["revision_id"]),
+                                           version["model"], contract_changed=contract_changed)
+            candidates = findings.candidates or Candidates(project_id)
+            refusal = why_not_reviewable(project_id) if candidates.to_review else None
+
+            def emit(inferred: list[dict[str, Any]], **state: Any) -> dict[str, Any] | None:
+                return self._emit(source, "code", findings.with_inferred(inferred), lane=lane,
+                                  to_version_id=version["version_id"], from_revision_id=previous["revision_id"],
+                                  to_revision_id=revision["revision_id"], **state)
+
+            if candidates.to_review and refusal is None:
+                event = self.reviews.open(findings, lambda: emit(candidates.running(), review="pending"))
+            else:
+                event = emit(candidates.unreviewed(refusal or ""))
             if event:
                 events.append(event)
         return events
@@ -1015,13 +1046,13 @@ class ContractService:
                        if row["role"] == "provider"}
                       | {row["source_id"] for row in self.store.list_sources(project_id=project_id)})
 
-    def _project_events(self, project_id: str, *, after_seq: int, limit: int) -> list[dict[str, Any]]:
+    def _project_events(self, project_id: str, *, after_seq: int, limit: int, updates: bool) -> list[dict[str, Any]]:
         from api_contracts.store import CONSUMER_EVENT_KINDS, PROVIDER_EVENT_KINDS
 
         consumed = self.store.list_events(self.consumer_sources(project_id), kinds=CONSUMER_EVENT_KINDS,
-                                          after_seq=after_seq, limit=limit, with_items=True)
+                                          after_seq=after_seq, limit=limit, with_items=True, updates=updates)
         served = self.store.list_events(self.provider_sources(project_id), kinds=PROVIDER_EVENT_KINDS,
-                                        after_seq=after_seq, limit=limit, with_items=True)
+                                        after_seq=after_seq, limit=limit, with_items=True, updates=updates)
         # The consumer view wins when a project is both (it is warned about calls it makes).
         rows = {row["event_id"]: {**row, "_role": "provider"} for row in served}
         rows.update({row["event_id"]: {**row, "_role": "consumer"} for row in consumed})
@@ -1047,14 +1078,15 @@ class ContractService:
         return event
 
     def events_for_project(self, project_id: str, user_id: str | None = None, *, after_seq: int = 0,
-                           limit: int = 50) -> dict[str, Any]:
+                           limit: int = 50, updates: bool = False) -> dict[str, Any]:
         """Change events for the project, newest first, with the user's acknowledgements.
 
-        Events of contracts it consumes, plus usage events of contracts it serves.
+        Events of contracts it consumes, plus usage events of contracts it serves. ``updates``: see
+        ``ContractStore.list_events``.
         """
         from api_contracts.events import headline
 
-        events = self._project_events(project_id, after_seq=after_seq, limit=limit)
+        events = self._project_events(project_id, after_seq=after_seq, limit=limit, updates=updates)
         acked = self.store.acknowledged(user_id, [row["event_id"] for row in events]) if user_id else set()
         rows = []
         for event in events:

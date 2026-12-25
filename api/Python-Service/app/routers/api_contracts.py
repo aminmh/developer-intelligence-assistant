@@ -151,14 +151,15 @@ _MAX_STREAM_PROJECTS = 20
 
 
 @router.get("/events/stream", summary="Live contract change events for consumer projects (server-sent events)")
-async def stream_events(projects: str = "", x_internal_secret: Secret = None) -> StreamingResponse:
+async def stream_events(projects: str = "", updates: bool = False, x_internal_secret: Secret = None) -> StreamingResponse:
+    """``updates``: the client replaces an event it already shows when it arrives again."""
     _authorize(x_internal_secret)
     from api_contracts.events import change_events
 
     wanted = sorted({_project(part.strip()) for part in projects.split(",") if part.strip()})
     if not wanted or len(wanted) > _MAX_STREAM_PROJECTS:
         raise HTTPException(400, f"Name between 1 and {_MAX_STREAM_PROJECTS} projects.")
-    return StreamingResponse(change_events(wanted), media_type="text/event-stream",
+    return StreamingResponse(change_events(wanted, updates=updates), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
@@ -167,21 +168,23 @@ MAX_WAIT_SECONDS = 25
 
 @router.get("/projects/{project_id}/events", summary="Change events of the contracts a project consumes, newest first")
 async def list_events(project_id: str, after: int = 0, limit: int = 50, user_id: str | None = None, wait: int = 0,
-                      x_internal_secret: Secret = None) -> dict[str, Any]:
+                      updates: bool = False, x_internal_secret: Secret = None) -> dict[str, Any]:
     """With ``wait`` (seconds, at most 25) and nothing newer than ``after``, hold the request until a change
-    arrives or the time is up: long-polling for clients whose proxies hold back streamed responses."""
+    arrives or the time is up: long-polling for clients whose proxies hold back streamed responses.
+    ``updates`` is for clients that replace an event they already show: they also get changes under AI review."""
     _authorize(x_internal_secret)
     from api_contracts.events import ChangeWaiter
 
     _project(project_id)
 
     def read() -> dict[str, Any]:
-        return _guard(lambda: contract_service.events_for_project(project_id, user_id, after_seq=max(0, after), limit=limit))
+        return _guard(lambda: contract_service.events_for_project(project_id, user_id, after_seq=max(0, after), limit=limit,
+                                                                       updates=updates))
 
     seconds = max(0, min(wait, MAX_WAIT_SECONDS))
     if not seconds:
         return await run_in_threadpool(read)
-    with ChangeWaiter([project_id]) as waiter:  # subscribed before reading, so nothing slips between
+    with ChangeWaiter([project_id], updates) as waiter:  # subscribed before reading, so nothing slips between
         result = await run_in_threadpool(read)
         if result["events"] or not await waiter.wait(seconds):
             return result

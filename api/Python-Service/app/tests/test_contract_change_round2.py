@@ -360,9 +360,13 @@ IMPACT = {"changed": [{"fqn": "App\\Entity\\Pet", "path": "src/Entity/Pet.php", 
                      {"source": "static", "method": "GET", "path": "/api/unknown", "fqn": "X::y", "depth": 1}]}
 
 
-def test_ai_review_judges_operations_reached_through_the_graph_and_never_marks_errors(tmp_path):
-    from api_contracts.ai_drift import inferred_items
+def inferred_items(*revisions, impact, reviewer) -> list[dict]:
+    from api_contracts.ai_drift import find_candidates, review
 
+    return review(find_candidates(*revisions, impact=impact), reviewer)
+
+
+def test_ai_review_judges_operations_reached_through_the_graph_and_never_marks_errors(tmp_path):
     old, new = _trees(tmp_path)
     seen = {}
 
@@ -394,8 +398,8 @@ def test_without_the_model_the_change_is_still_reported(tmp_path):
     def refused(project_id, prompt):
         raise RemoteSourceNotAllowed(project_id)
 
-    items = ai_drift.inferred_items("backend", "rev_1", "rev_2", model(contract()), old, new,
-                                    impact=lambda *_a: IMPACT, reviewer=refused)
+    items = inferred_items("backend", "rev_1", "rev_2", model(contract()), old, new,
+                           impact=lambda *_a: IMPACT, reviewer=refused)
     assert {(i["severity"], i["code"], i["operation"]) for i in items} == {
         ("risky", "code_behind_operation_changed", "GET /pets"),
         ("risky", "code_behind_operation_changed", "DELETE /pets/{id}")}
@@ -405,8 +409,8 @@ def test_without_the_model_the_change_is_still_reported(tmp_path):
     budget = ai_drift.MAX_REVIEWED_OPERATIONS
     try:
         ai_drift.MAX_REVIEWED_OPERATIONS = 1
-        items = ai_drift.inferred_items("backend", "rev_1", "rev_2", model(contract()), old, new,
-                                        impact=lambda *_a: IMPACT, reviewer=lambda *_a: {"operations": []})
+        items = inferred_items("backend", "rev_1", "rev_2", model(contract()), old, new,
+                               impact=lambda *_a: IMPACT, reviewer=lambda *_a: {"operations": []})
     finally:
         ai_drift.MAX_REVIEWED_OPERATIONS = budget
     messages = {i["operation"]: i["message"] for i in items}
@@ -415,6 +419,9 @@ def test_without_the_model_the_change_is_still_reported(tmp_path):
 
 
 def test_ai_items_replace_the_handler_signal_and_wait_for_an_unchanged_contract(service, monkeypatch, tmp_path):
+    from api_contracts import service as service_module
+    from api_contracts.ai_drift import Candidates
+
     monkeypatch.setattr(change_events, "publish_change", lambda *_a: 0)
     source = service.store.create_source("backend", "upload", "Pets", {})
     upload(service, source["source_id"], contract())
@@ -432,13 +439,15 @@ def test_ai_items_replace_the_handler_signal_and_wait_for_an_unchanged_contract(
     docs = {"rev_1": {**OLD_ROUTES, "root": str(old_root)}, "rev_2": {**OLD_ROUTES, "root": str(new_root)}}
     calls = []
 
-    def review(project_id, previous, current, contract_model, old, new):
+    def candidates(project_id, previous, current, contract_model, old, new, *, routes):
         calls.append((previous, current, old.name, new.name))
-        return [{"severity": "risky", "code": "ai_inferred_change", "operation": "GET /pets", "pointer": "id",
-                 "location": {"file": None, "line": None}, "message": "AI review (response): id removed."}]
+        return Candidates(project_id, settled=[
+            {"severity": "risky", "code": "ai_inferred_change", "operation": "GET /pets", "pointer": "id",
+             "location": {"file": None, "line": None}, "message": "AI review (response): id removed."}])
 
+    monkeypatch.setattr(service_module, "find_candidates", candidates)
     events = service.detect_code_drift("backend", {"revision_id": "rev_2"},
-                                       routes_loader=lambda project, revision: docs[revision], ai_review=review)
+                                       routes_loader=lambda project, revision: docs[revision])
     assert calls == [("rev_1", "rev_2", "o", "n")]
     codes_seen = {(i["code"], i["operation"]) for i in events[0]["items"]}
     assert ("ai_inferred_change", "GET /pets") in codes_seen
@@ -473,3 +482,22 @@ def test_the_reviewer_retries_transient_model_failures_but_not_refused_sharing(m
     with pytest.raises(RemoteSourceNotAllowed):
         Reviewer(lambda *_a, **_k: ('{}', "m", "remote"), sleep=slept.append)("backend", {})
     assert slept == [3.0]
+
+
+def test_the_reviewer_asks_only_while_an_answer_is_still_useful(monkeypatch):
+    from api_contracts.ai_drift import Reviewer
+    from runtime import llm
+
+    monkeypatch.setattr(llm, "remote_configured", lambda: False)
+    asked, slept = [], []
+
+    def failing(*_a, timeout, **_k):
+        asked.append(timeout)
+        raise RuntimeError("busy")
+
+    with pytest.raises(RuntimeError):                    # 40 s left: no waiting past them
+        Reviewer(failing, sleep=slept.append, time_left=iter([40.0, 40.0, 5.0, 5.0]).__next__)("backend", {})
+    assert asked == [40.0, 5.0] and slept == [3.0]
+    with pytest.raises(TimeoutError):
+        Reviewer(failing, time_left=lambda: 0.0)("backend", {})
+    assert len(asked) == 2

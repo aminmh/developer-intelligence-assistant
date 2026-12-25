@@ -446,7 +446,7 @@ class ApiChangesTest(unittest.TestCase):
         item = {"severity": "breaking", "code": "field_removed", "message": "customer was removed", "operation": operation}
         row = {"seq": seq, "event_id": f"ce_{seq}", "source_id": CS1, "to_version_id": CV1, "provider_project_id": "backend", "kind": "contract",
                "max_severity": "breaking", "created_at": "2026-12-25T10:00:00Z", "headline": [item], "item_count": 1, "acknowledged": False,
-               "origin": {"commit_sha": "c" * 40, "branch": "main", "indexed_at": None}, **more}
+               "origin": {"commit_sha": "c" * 40, "branch": "main", "author": "Amin", "indexed_at": None}, **more}
         self.stub.events = [row, *getattr(self.stub, "events", [])]
         self.stub.details = {**getattr(self.stub, "details", {}), row["event_id"]: ({
             "event": {**row, "items": [item], "origin": {"author_email": "dev@example.com"}}, "contract": {"name": "Shop API"},
@@ -461,7 +461,7 @@ class ApiChangesTest(unittest.TestCase):
         self.assertEqual((answer["changes_total"], answer["cursor"], answer["older_changes_left_out"]), (25, 25, True))
         first = answer["changes"][0]
         self.assertEqual((first["kind"], first["severity"], first["final"], first["time"]), ("contract", "breaking", True, "2026-12-25T10:00:00Z"))
-        self.assertEqual(first["commit"], {"commit_sha": "c" * 40, "branch": "main"})
+        self.assertEqual(first["commit"], {"commit_sha": "c" * 40, "branch": "main", "author": "Amin"})
         self.assertEqual(first["operations"][0]["calls"], [{"file": "src/api.ts", "line": 4, "symbol": "load", "request": "GET /orders/{id}"}])
         self.assertNotIn("example.com", json.dumps(answer))
         self.assertEqual({request["method"] for request in self.stub.requests}, {"GET"})      # no acknowledgement
@@ -492,6 +492,15 @@ class ApiChangesTest(unittest.TestCase):
         self.assertEqual([rows[f"ce_{seq}"]["final"] for seq in (1, 2, 3, 4)], [False, False, False, True])
         for seq, word in ((1, "draft"), (2, "feature/x"), (3, "AI review")):
             self.assertIn(word, rows[f"ce_{seq}"]["not_final_because"][0])
+
+    def test_a_change_whose_review_found_nothing_is_withdrawn_not_listed(self):
+        self.event(1), self.event(2, kind="code", review="cleared", max_severity=None, headline=[], item_count=0)
+        for args in ({}, {"path": "/orders/{id}"}):
+            answer = self.data(args)
+            self.assertEqual(([row["event_id"] for row in answer["changes"]], answer["changes_total"], answer["cursor"]), (["ce_1"], 1, 2))
+            self.assertEqual([row["event_id"] for row in answer["withdrawn"]], ["ce_2"])
+            self.assertIn("no effect", answer["note"])
+        self.assertEqual(self.stub.requests[0]["query"]["updates"], "1")
 
     def test_a_change_whose_calls_cannot_be_read_is_still_listed(self):
         self.event(1)

@@ -50,7 +50,9 @@ function setup(access: string[], { tokenUser = { sub: 'alice' } as Record<string
   registerIdeApi(app as any, deps);
   registerIdeTokenRoutes(app as any, deps);
   const response = () => ({ statusCode: 200, body: undefined as any, locals: {} as Record<string, unknown>,
-    status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return this; } });
+    status(code: number) { this.statusCode = code; return this; }, json(body: unknown) { this.body = body; return this; },
+    on() { /* the client stays connected */ }, set() { /* not checked here */ }, flushHeaders() { /* not checked here */ },
+    write: () => true, end() { /* nothing to close */ } });
   /** Run the token middleware (for /api/ide routes) and then the route handler. */
   const call = async (route: string, req: Record<string, any> = {}) => {
     const res = response();
@@ -102,6 +104,18 @@ test('events are read as the token owner, only for projects the owner can access
     const ok = await call('GET /api/ide/projects/:projectId/events', { params: { projectId: 'web' }, query: { after: '12', user_id: 'mallory' } });
     assert.equal(ok.statusCode, 200);
     assert.deepEqual(calls, ['GET http://python-api/contracts/projects/web/events?after=12&limit=50&user_id=alice&wait=0']);
+  });
+});
+
+test('only clients that ask for updates get changes whose AI review is still running', async () => {
+  const { call } = setup(['web']);
+  await withPython(() => ({ events: [] }), async (calls) => {
+    for (const updates of ['1', '0', undefined, ['1', '1']]) {
+      await call('GET /api/ide/projects/:projectId/events', { params: { projectId: 'web' }, query: { updates } });
+      await call('GET /api/ide/events/stream', { query: { projects: 'web', updates } });
+    }
+    assert.deepEqual(calls.map((row) => /updates=1/.test(row)), [true, true, false, false, false, false, false, false]);
+    assert.match(calls[1], /events\/stream\?projects=web&updates=1$/);
   });
 });
 
