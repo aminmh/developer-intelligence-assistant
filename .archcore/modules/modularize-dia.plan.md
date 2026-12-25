@@ -118,56 +118,56 @@ Phases 1 to 3 are worth doing even if no module is ever switched off. The instal
 
 T31 to T38 move shared helpers, with no change to behavior. T39 then lets the manifest name the links that stay. The counts are of the 96 crossings the phase starts from.
 
-1. [ ] T31 Move the shared model-reply and source-excerpt helpers out of `telemetry/analysis.py` into the core
+1. [x] T31 Move the shared model-reply and source-excerpt helpers out of `telemetry/analysis.py` into the core
 
    - files: @api/Python-Service/app/telemetry/analysis.py @api/Python-Service/app/runtime/model_json.py (new: `_parse_model_json`, `AnalysisError`) @api/Python-Service/app/inspection/source_context.py (new: `_source_context`, `_redact_source`) @api/Python-Service/app/data_checks/draft.py @api/Python-Service/app/handoff/notes.py @api/Python-Service/app/code_quality/rule_generation.py @api/Python-Service/app/code_quality/rule_assist.py @api/Python-Service/app/api_contracts/ai_drift.py @api/Python-Service/app/checkins/improvement_plan.py @api/Python-Service/app/checkins/root_cause.py @api/Python-Service/app/checkins/plan_evidence.py @api/Python-Service/app/regression/drafted_rules.py @api/Python-Service/app/regression/equivalence.py @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml
    - covers: none (removes 10 crossings)
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_model_replies_are_read_without_the_runtime_module` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_model_replies_are_read_without_the_runtime_module` @ af9f62a5
 
-2. [ ] T32 Move Semgrep runs, custom rules and the names Assessment shares into the core
+2. [x] T32 Move Semgrep runs, custom rules and the names Assessment shares into the core
 
    - files: @api/Python-Service/app/code_quality/analyzers.py, @api/Python-Service/app/code_quality/rules.py and @api/Python-Service/app/code_quality/rule_generation.py (move to @api/Python-Service/app/static_rules/) @api/Python-Service/app/code_quality/service.py (`inventory_archive`, `AssessmentError`, `CATEGORIES`, `MAX_FINDINGS` and `_store_path` move to the core) @api/Python-Service/app/code_quality/semantic_context.py (`_FAILURE_REASONS` moves to @api/Python-Service/app/inspection/revisions.py) @api/Python-Service/app/code_quality/business_rules.py @api/Python-Service/app/code_quality/rule_index.py @api/Python-Service/app/code_quality/rule_code.py @api/Python-Service/app/code_quality/http.py @api/Python-Service/app/agent_tools/static_rules.py @api/Python-Service/app/regression/drafted_rules.py @api/Python-Service/app/regression/static_rules_diff.py @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml
    - uses: `saved_exclusions` in `infra/exclusions.py` where `regression` reads a project's patterns from `ReportStore` today
    - stays: the assessment itself, its reports and the custom-rule routes
    - covers: none (removes 10 crossings)
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_semgrep_runs_without_the_assessment_module` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_semgrep_runs_without_the_assessment_module` @ d8cd7adc
 
-3. [ ] T33 Move saved live targets, their address checks and the internal route check into the core
+3. [x] T33 Move saved live targets, their address checks and the internal route check into the core
 
    - files: @api/Python-Service/app/infra/live_targets.py (new: origin, host and route checks, `request_target`, `_PinnedHTTPS`, `replay_user_key`, and the store of saved targets) @api/Python-Service/app/infra/internal_auth.py (new: `_authorize`, `_performance_project`) @api/Python-Service/app/code_quality/performance.py @api/Python-Service/app/code_quality/live.py @api/Python-Service/app/code_quality/http.py @api/Python-Service/app/regression/probes.py @api/Python-Service/app/regression/replay.py @api/Python-Service/app/regression/replay_service.py @api/Python-Service/app/regression/store.py @api/Python-Service/app/regression/http.py @api/Python-Service/app/handoff/http.py @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml
    - rule: the address checks move unchanged, because they stop a target from reaching DIA's own services
    - stays: benchmark runs, jobs and reports; targets stay in the same table of `code_quality.sqlite`
    - covers: none (removes 7 crossings)
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_replay_reaches_targets_without_the_assessment_module` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_replay_reaches_targets_without_the_assessment_module` @ 4283c046
 
-4. [ ] T34 Move the front-end source checks and the uploaded tool reports into the core
+4. [x] T34 Move the front-end source checks and the uploaded tool reports into the core
 
    - files: @api/Python-Service/app/code_quality/frontend_checks.py and @api/Python-Service/app/code_quality/frontend_reports.py (move to @api/Python-Service/app/projects/ui_source/) @api/Python-Service/app/code_quality/service.py @api/Python-Service/app/code_quality/http.py @api/Python-Service/app/projects/frontend/service.py @api/Python-Service/app/regression/service.py @api/Python-Service/app/regression/frontend_release.py @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml
    - order: after T32, which moves `_store_path`
    - covers: none (removes 4 crossings)
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_frontend_checks_run_without_the_assessment_module` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_frontend_checks_run_without_the_assessment_module` @ fe93820b
 
-5. [ ] T35 Move API path matching, contract comparison and CODEOWNERS reading into the core
+5. [x] T35 Move API path matching, contract comparison and CODEOWNERS reading into the core
 
    - files: @api/Python-Service/app/projects/api_paths.py (new: `path_matches`, `partners` and their helpers from @api/Python-Service/app/testguard/crossapp.py, `_path_key` from @api/Python-Service/app/telemetry/sentry/spans.py) @api/Python-Service/app/api_contracts/breaking.py (moves to @api/Python-Service/app/projects/contract_breaks.py) @api/Python-Service/app/checkins/codeowners.py (`_read_codeowners` moves to @api/Python-Service/app/inspection/codeowners.py) @api/Python-Service/app/projects/frontend/handlers.py @api/Python-Service/app/regression/ranking.py @api/Python-Service/app/regression/inferred_contract.py @api/Python-Service/app/regression/service.py @api/Python-Service/app/handoff/context.py @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml
    - covers: none (removes 5 crossings)
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_api_paths_are_matched_in_the_core` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_api_paths_are_matched_in_the_core` @ 31dca54a
 
-6. [ ] T36 Move the gate's finding rules and the test-to-behavior link into `regression`
+6. [x] T36 Move the gate's finding rules and the test-to-behavior link into `regression`
 
    - files: @api/Python-Service/app/regression/findings.py (new: effects, severities, `POLICY_VERSION`, `new_finding`, `findings_from_report`, `checks_for`) @api/Python-Service/app/release/gate.py @api/Python-Service/app/release/http.py @api/Python-Service/app/regression/provenance.py @api/Python-Service/app/regression/verification.py @api/Python-Service/app/regression/replay.py @api/Python-Service/app/testguard/compare.py (`link_behavior` moves to @api/Python-Service/app/regression/behavior_links.py) @api/Python-Service/app/testguard/service.py @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml
    - why there: `release-gate` and `test-checks` both require `regression` already
    - stays: `evaluate`, acceptances and baselines, in `release-gate`; `POLICY_VERSION` keeps its value
    - covers: none (removes 3 crossings)
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_regression_imports_no_release_gate` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_regression_imports_no_release_gate` @ 99fcbed0
 
-7. [ ] T37 Give business rules their own router, with unchanged paths, and the Outline connection
+7. [x] T37 Give business rules their own router, with unchanged paths, and the Outline connection
 
    - files: @api/Python-Service/app/code_quality/business_rules_http.py (new: the business-rule, rule-knowledge and Outline routes) @api/Python-Service/app/code_quality/http.py @api/Python-Service/app/code_quality/outline.py @api/Python-Service/app/main.py @api/Python-Service/app/config/modules.yml @api/Python-Service/app/tests/test_api_paths.py (gains every `/code-quality` method and path, recorded before the move) @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml
    - map change: `code_quality/outline.py` and the new file belong to `business-rules`, which the spec already names as the module that uses Outline
@@ -175,23 +175,23 @@ T31 to T38 move shared helpers, with no change to behavior. T39 then lets the ma
    - order: after T32 and T33, whose shared names and route check it uses
    - covers: none (removes 6 crossings; 3 come back as links to Runtime, Sentry and Outline)
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_assessment_routes_import_no_business_rules` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_assessment_routes_import_no_business_rules` @ 851266c5
 
-8. [ ] T38 Move request evidence into the UI map module and the span-source count into Runtime
+8. [x] T38 Move request evidence into the UI map module and the span-source count into Runtime
 
    - files: @api/Python-Service/app/telemetry/request_evidence.py (moves to @api/Python-Service/app/projects/frontend/request_evidence.py) @api/Python-Service/app/projects/frontend/component_context.py @api/Python-Service/app/routers/frontend.py @api/Python-Service/app/telemetry/sentry/spans.py (`span_sources` moves to @api/Python-Service/app/telemetry/runtime.py) @api/Python-Service/app/config/modules.yml @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml
    - covers: none (removes 4 crossings; 1 comes back as a link to Runtime)
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_runtime_imports_no_frontend_or_sentry` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_runtime_imports_no_frontend_or_sentry` @ 1e27ff10
 
-9. [ ] T39 List the exact files each module may read under `uses`, and delete the crossings list
+9. [x] T39 List the exact files each module may read under `uses`, and delete the crossings list
 
    - files: @api/Python-Service/app/config/modules.yml @api/Python-Service/app/tests/test_modules_registry.py @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml (deleted) @docs/architecture.md
    - rule: the check also fails when a `uses` file is imported outside a function, when no import needs an entry, and when an entry names no file of that module
    - order: last, because it lists what T31 to T38 leave
    - covers: optional-modules#19
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_uses_names_each_link_once_and_inside_a_function` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_uses_names_each_link_once_and_inside_a_function` @ b95ac776
 
 ### Phase 4: Manifest drives routes, views and agent tools
 
@@ -232,7 +232,7 @@ The table names the groups the tasks start from.
 | `regression` | `code_quality` | framework evidence | 2 |
 | `regression` | `code_quality` | replay target checks and store, Semgrep runs, custom rules, reports, route authorization | 3 |
 
-`regression` is the module most tied to another. Until Phase 3 is proven, `release-gate` cannot run without Assessment's code, whatever the manifest says.
+`regression` is the module most tied to another. Before Phase 3, `release-gate` could not run without Assessment's code, whatever the manifest said.
 
 **What Phase 3 starts from.** 96 crossings in 49 files, between 36 pairs of modules, measured at `17da6e65`. Ten pairs import each other. A simulation of T31 to T38 on the import check's own data removes 49 crossings and brings 4 back in other files, which leaves 51 in 27 pairs. Three pairs still read each other: `check-ins` and `frontend`, `frontend` and `test-checks`, `regression` and `test-checks`.
 
