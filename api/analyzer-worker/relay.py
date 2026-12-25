@@ -1,14 +1,14 @@
-"""Pass the worker's published port through to the worker, which has no network of its own with an exit.
+"""Pass a published port through to a service that has no network of its own with an exit.
 
-The relay copies encrypted bytes only: mutual TLS ends in the worker, and the relay holds no certificate.
+Usage: relay.py LISTEN_PORT HOST:PORT. It copies bytes to that one service only and holds no certificate; the
+worker's mutual TLS ends in the worker.
 """
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import sys
 
-WORKER = ("analyzer-worker", 9443)
-PORT = 9443
 CONNECT_SECONDS = 10
 
 
@@ -20,16 +20,16 @@ async def _copy(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> N
         writer.write_eof()  # the other direction may still be sending its answer
 
 
-async def relay(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, target: tuple[str, int] = WORKER) -> None:
+async def relay(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, target: tuple[str, int]) -> None:
     upstream = None
     try:
-        worker_reader, upstream = await asyncio.wait_for(asyncio.open_connection(*target), CONNECT_SECONDS)
+        service_reader, upstream = await asyncio.wait_for(asyncio.open_connection(*target), CONNECT_SECONDS)
         async with asyncio.TaskGroup() as copies:
             request = copies.create_task(_copy(reader, upstream))
-            await _copy(worker_reader, writer)
-            request.cancel()  # the worker closed, so do not wait for a caller that may be gone
+            await _copy(service_reader, writer)
+            request.cancel()  # the service closed, so do not wait for a caller that may be gone
     except* (OSError, TimeoutError):
-        pass  # a dropped connection or a stopped worker: the caller sees its connection close
+        pass  # a dropped connection or a stopped service: the caller sees its connection close
     finally:
         for stream in (upstream, writer):
             if stream is not None:
@@ -38,11 +38,13 @@ async def relay(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, targ
                     await stream.wait_closed()
 
 
-async def main() -> None:
-    server = await asyncio.start_server(relay, "0.0.0.0", PORT)
+async def main(port: str, service: str) -> None:
+    host, _, service_port = service.rpartition(":")
+    target = (host, int(service_port))
+    server = await asyncio.start_server(lambda reader, writer: relay(reader, writer, target), "0.0.0.0", int(port))
     async with server:
         await server.serve_forever()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(main(*sys.argv[1:]))
