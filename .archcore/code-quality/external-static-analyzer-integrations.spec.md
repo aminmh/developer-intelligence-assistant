@@ -76,7 +76,7 @@ Defines optional SonarQube, SCIP, LSP indexer, and Rector analyzer integrations 
 ## Constraints & Invariants
 
 - SonarQube, SCIP, and Rector are optional evidence providers and do not replace the existing analyzer registry, Semgrep baseline, or evaluator.
-- Neither the analyzer worker nor the API container blocks outbound network at the process level today (the worker joins the default network for its published port); LSP isolation therefore rests on clause 33: every server feature that runs project code, loads dependencies, or downloads is off.
+- The analyzer worker's networks block outbound access except to SonarQube (@.archcore/code-quality/remote-analyzer-worker.spec.md, clause 26). The API container does not block it, so for LSP runs in the API process isolation rests on clause 33: every server feature that runs project code, loads dependencies, or downloads is off.
 - LSP indexing is configured per language in @api/Python-Service/app/config/lsps.yml; PHP (phpactor) is the first language (@.archcore/agent-tools/language-servers-feed-the-symbol-graph-at-index-time.adr.md).
 - LSP speed (@.archcore/agent-tools/lsp-indexing-reuses-unchanged-files-and-runs-servers-in-parallel.adr.md): `references` short timeout 3 s, long timeout 15 s [assumption]; server count per host from `LSP_INDEX_PHP_SERVERS`, default 1 in the API container and 3 on the analyzer worker. Stored exports are removed with the repo map when no other revision shares the archive (@.archcore/code-quality/revision-removal.spec.md clause 7).
 - SCIP indexing covers TypeScript/JavaScript and Python only; Java and PHP indexers need project builds or dependency installs and are out of scope (2026-11-11).

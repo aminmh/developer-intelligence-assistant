@@ -172,6 +172,7 @@ COPY Python-Service/app/infra/exception_logger.py /app/infra/exception_logger.py
 COPY Python-Service/app/lsp/ /app/lsp/
 COPY Python-Service/app/config/lsps.yml /app/config/lsps.yml
 COPY analyzer-worker/worker.py /opt/analyzer-worker/worker.py
+COPY analyzer-worker/relay.py /opt/analyzer-worker/relay.py
 
 RUN useradd --system --uid 10001 --create-home --home-dir /tmp/analyzer analyzer \
     && mkdir -p /tmp/analyzer-work \

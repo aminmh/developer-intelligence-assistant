@@ -1131,6 +1131,11 @@
       "source": "modules/modularize-dia.plan.md",
       "target": "modules/one-codebase-optional-modules-over-shared-core.adr.md",
       "type": "depends_on"
+    },
+    {
+      "source": "code-quality/analyzer-worker-has-no-way-out-except-sonarqube.adr.md",
+      "target": "code-quality/remote-analyzer-worker.spec.md",
+      "type": "extends"
     }
   ]
 }

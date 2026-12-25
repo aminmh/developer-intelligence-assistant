@@ -60,8 +60,15 @@ networks:
     ipam:
       config:
         - subnet: 172.23.0.0/16
+  # `isolated` also takes the Docker host's own address off the network; `internal` alone leaves it reachable.
+  analyzer_relay:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
   analyzer_worker_sonar:
     internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
     ipam:
       config:
         - subnet: 172.24.0.0/24
