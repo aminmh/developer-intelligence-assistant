@@ -23,6 +23,7 @@ Seams for this already exist: the installer's `optional` components (`outline`, 
 - **One repository, one image per service, as today.** Features become **modules** of that codebase, not separate products or services.
 - **A core that is always on:** projects, uploads, indexing and revisions, the code graph and vector stores, sign-in and project membership. The core never imports a module.
 - **One manifest** (@api/Python-Service/app/config/modules.yml) declares each module: its containers, required and optional settings, routers, web views, agent tools, audience (`developer`, `team` or `both`) and the modules it requires. API, web, installer and agent-tool catalog all read this one list.
+- **A module may read another only when it is on.** The manifest's `uses` lists the exact files it may read, and they are imported inside functions only. `uses` never switches a module on, and two modules may use each other. When the other module is off, the reader says so. The user chose this on 2026-12-25.
 - **A deployment chooses its modules** with `DIA_MODULES` (module names or the bundles `developer`, `team`, `all`). Unset means `all`, so existing installs do not change.
 - **Containers follow the choice.** Compose profiles start only the core's containers and the enabled modules' containers. The bundled Keycloak is a profile too: skipped when an external OIDC issuer is configured.
 - **Routes, views and tools follow the choice.** The API mounts only enabled modules' routers; the web app shows only enabled modules' views, filtered by audience and role; the agent offers only enabled modules' tools.
@@ -34,6 +35,8 @@ Seams for this already exist: the installer's `optional` components (`outline`, 
 - **Separate tools, one repository or service per feature.** What the review suggested. Rejected: indexing is shared, so each tool would either re-index (more cost) or call a shared index over the network (a distributed system to version and operate). Total maintenance grows; it only moves between teams.
 - **Microservices per bounded context.** Already out of scope (2026-11-27). Rejected for the same reasons, and the current package rules already allow extracting one module later if a team, release cadence or security boundary requires it.
 - **Kubernetes and a Helm chart now.** Deferred: packaging, not architecture. When a team asks for it, each manifest module becomes a chart value; the runtime module would need a Kubernetes-API equivalent of the Docker proxy.
+- **`uses` by whole module.** About 27 short entries instead of about 45. Rejected: once a module is listed, any of its files can be imported, so links grow unnoticed.
+- **No direct links between modules.** Every link becomes a registration in `main.py`. Rejected: about 50 more registrations, and code that is harder to follow.
 - **Keep the single stack and only document it better.** Rejected: it does not address running cost or the two audiences the review raised.
 
 ## Consequences
