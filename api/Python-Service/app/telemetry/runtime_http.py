@@ -218,7 +218,8 @@ async def runtime_request_analysis(
             raise HTTPException(422, "Choose a valid configured chat provider")
         from inspection.revisions import snapshot_definitions
         from telemetry.runtime import ClickHouseRuntime
-        from telemetry.analysis import AnalysisError, analyze_request
+        from runtime.model_json import AnalysisError
+        from telemetry.analysis import analyze_request
         detail = await run_in_threadpool(ClickHouseRuntime().request_detail, project_id, revision_id, trace_id)
         revision = {**snapshot, "project_id": project_id, "archive_key": registry.archive_key(project_id, snapshot["commit_sha"])}
         if not revision.get("archive_key"):
@@ -233,7 +234,7 @@ async def runtime_request_analysis(
     except HTTPException:
         raise
     except ValueError as exc:
-        from telemetry.analysis import AnalysisError
+        from runtime.model_json import AnalysisError
         if isinstance(exc, AnalysisError):
             raise HTTPException(502, str(exc)) from exc
         raise HTTPException(422, "Invalid request analysis identity") from exc
@@ -276,7 +277,7 @@ async def runtime_request_index_analysis(
     except HTTPException:
         raise
     except ValueError as exc:
-        from telemetry.analysis import AnalysisError
+        from runtime.model_json import AnalysisError
         if isinstance(exc, AnalysisError):
             raise HTTPException(502, str(exc)) from exc
         raise HTTPException(422, "Invalid request analysis identity") from exc
@@ -313,7 +314,7 @@ async def runtime_request_diff_preview(
     except HTTPException:
         raise
     except ValueError as exc:
-        from telemetry.analysis import AnalysisError
+        from runtime.model_json import AnalysisError
         if isinstance(exc, AnalysisError):
             raise HTTPException(422, str(exc)) from exc
         raise HTTPException(422, "Invalid request analysis identity") from exc

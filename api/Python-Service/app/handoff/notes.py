@@ -361,12 +361,12 @@ def draft_sections(store: HandoffStore, project_id: str, note_id: str, actor: st
         except Exception:  # noqa: BLE001 — a missing detail only leaves it out of the prompt
             logger.exception("handoff_ref_details_failed project=%s", project_id)
     try:
-        from telemetry.analysis import _parse_model_json
+        from runtime.model_json import parse_model_json
 
         content, model, _provider = (model_call or _model_call)(
             _prompt(note, details), system=_SYSTEM, temperature=0.2, top_p=1.0, max_tokens=1_500,
             provider="remote", timeout=120, fallback_to_local=False)
-        parsed = _parse_model_json(content)
+        parsed = parse_model_json(content)
         sections = {name: str(parsed.get(name) or "")[:MAX_SECTION] for name in SECTIONS}
         sections = clean_sections(_fit(sections))
     except Exception as exc:  # noqa: BLE001 — F6: the error text may echo the prompt; log the type only

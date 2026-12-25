@@ -140,3 +140,14 @@ NOT_A_FILE = "node:test"
 '''
     assert sorted(imported_names(ast.parse(source), ["shop"], files)) == [
         "bank", "bank.pay", "bank.pay", "shop.api", "shop.cart", "shop.tax"]
+
+
+def _module_pairs(*sources: str) -> set[tuple[str, str]]:
+    """(importing file, module it reaches) for the crossings of these files or folders."""
+    modules = load_modules()
+    return {(source, owner(target, modules)) for source, target in _pairs(crossings()) if source.startswith(sources)}
+
+
+def test_model_replies_are_read_without_the_runtime_module():
+    """Every feature that asks a model reads its reply and quotes source through the core."""
+    assert [pair for pair in sorted(_pairs(crossings())) if pair[1] == "telemetry.analysis"] == []

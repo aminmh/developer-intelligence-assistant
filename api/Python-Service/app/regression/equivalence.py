@@ -85,9 +85,9 @@ def _default_model_call(prompt: str, **kwargs: Any) -> tuple[str, str, str]:
 
 
 def _parse(content: str) -> dict[str, Any]:
-    from telemetry.analysis import _parse_model_json
+    from runtime.model_json import parse_model_json
 
-    return _parse_model_json(content)
+    return parse_model_json(content)
 
 
 def _callers(fqn: str, impacted: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -173,13 +173,13 @@ def _remote_model_call(prompt: str, **kwargs: Any) -> tuple[str, str, str]:
 def generate(pack: dict[str, Any], owners: list[str], period: dict[str, str], *,
              model_call: Callable[..., tuple[str, str, str]] = _remote_model_call) -> tuple[dict[str, Any], str, str]:
     """Ask the remote model for the plan; raises PlanError when the answer is unusable."""
-    from telemetry.analysis import AnalysisError, _parse_model_json
+    from runtime.model_json import AnalysisError, parse_model_json
 
     prompt, system, known = build_prompt(pack, owners, period)
     content, model, provider = model_call(prompt, system=system, temperature=0.2, top_p=1.0, max_tokens=4_000,
                                           provider="remote", timeout=180, fallback_to_local=False)
     try:
-        raw = _parse_model_json(content)
+        raw = parse_model_json(content)
     except AnalysisError as exc:
         raise PlanError("The model did not return a usable plan. Try again.") from exc
     return normalize_plan(raw, pack["items"], known, owners), str(model), str(provider)

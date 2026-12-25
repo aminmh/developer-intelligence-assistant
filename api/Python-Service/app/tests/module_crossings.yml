@@ -3,16 +3,12 @@
 # test_module_boundaries.py fails on a crossing missing here and on a line whose crossing is gone.
 agent_tools/testing.py:
   - projects.frontend.service
-api_contracts/ai_drift.py:
-  - telemetry.analysis
 api_contracts/service.py:
   - testguard.crossapp
   - testguard.service
 bootstrap/service.py:
   - telemetry.sentry.connection
   - telemetry.sentry.store
-checkins/improvement_plan.py:
-  - telemetry.analysis
 checkins/latency.py:
   - telemetry.runtime
 checkins/plan_evidence.py:
@@ -23,9 +19,6 @@ checkins/plan_evidence.py:
   - regression.store
   - release.gate
   - release.store
-  - telemetry.analysis
-checkins/root_cause.py:
-  - telemetry.analysis
 code_quality/business_rules.py:
   - code_quality.service
 code_quality/http.py:
@@ -38,12 +31,8 @@ code_quality/http.py:
   - telemetry.sentry.store
 code_quality/live.py:
   - regression.replay
-code_quality/rule_assist.py:
-  - telemetry.analysis
 code_quality/rule_code.py:
   - code_quality.semantic_context
-code_quality/rule_generation.py:
-  - telemetry.analysis
 code_quality/rule_index.py:
   - code_quality.service
 code_quality/service.py:
@@ -53,7 +42,6 @@ code_quality/service.py:
   - telemetry.browser
 data_checks/draft.py:
   - code_quality.rule_index
-  - telemetry.analysis
 handoff/activity.py:
   - regression.store
   - regression.verification
@@ -73,8 +61,6 @@ handoff/items.py:
   - checkins.plan_store
   - checkins.roadmap
   - checkins.store
-handoff/notes.py:
-  - telemetry.analysis
 handoff/work_log.py:
   - regression.store
 projects/frontend/component_context.py:
@@ -92,9 +78,6 @@ regression/drafted_rules.py:
   - code_quality.rule_generation
   - code_quality.rules
   - code_quality.service
-  - telemetry.analysis
-regression/equivalence.py:
-  - telemetry.analysis
 regression/frontend_release.py:
   - code_quality.frontend_reports
 regression/http.py:

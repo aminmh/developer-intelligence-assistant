@@ -102,7 +102,7 @@ def changed_bodies(report: dict[str, Any], base: Any, candidate: Any) -> list[di
 
 
 def _triage(bodies: list[dict[str, Any]], model_call: Callable[..., Any]) -> tuple[list[dict[str, Any]], str]:
-    from telemetry.analysis import _parse_model_json
+    from runtime.model_json import parse_model_json
 
     prompt, spent = [], 0
     for item in bodies:
@@ -113,7 +113,7 @@ def _triage(bodies: list[dict[str, Any]], model_call: Callable[..., Any]) -> tup
         spent += size
     content, model, _used = model_call(json.dumps({"changes": prompt}, ensure_ascii=False), system=TRIAGE,
                                        temperature=0.0, max_tokens=800, provider="remote", fallback_to_local=False)
-    answer = _parse_model_json(content)
+    answer = parse_model_json(content)
     risks = answer.get("risks") if isinstance(answer, dict) else None
     clean = [risk for risk in risks or [] if isinstance(risk, dict) and isinstance(risk.get("request"), str)
              and risk["request"].strip()][:MAX_RISKS]
