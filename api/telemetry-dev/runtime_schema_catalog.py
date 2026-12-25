@@ -1,4 +1,4 @@
-"""Database client execution and catalog normalization; no application rows are read."""
+"""Database client execution and catalog normalization. The queries in this module read no application rows."""
 from __future__ import annotations
 
 import hashlib
@@ -13,7 +13,7 @@ def error(message):
 
 def literal(value):
     # UTF-8 hex avoids SQL modes/backslash escaping in both supported catalog families.
-    return "convert_from(decode('" + value.encode().hex() + "','hex'),'UTF8')"
+    return "pg_catalog.convert_from(pg_catalog.decode('" + value.encode().hex() + "','hex'),'UTF8')"
 
 
 def mysql_literal(value):
@@ -40,13 +40,14 @@ class Client:
 
     def query(self, sql, database=None, *, raw_output=False):
         if self.engine == "postgresql":
+            # standard_conforming_strings: a server can turn it off, and then the ESCAPE '\' in discover() does not parse.
             script = ('export PGPASSWORD="${POSTGRES_PASSWORD:-${PGPASSWORD:-}}"; '
                       'if [ -n "${POSTGRES_PASSWORD_FILE:-}" ]; then export PGPASSWORD="$(cat "$POSTGRES_PASSWORD_FILE")"; fi; '
                       'unset PGHOSTADDR PGSERVICE PGSERVICEFILE; '
                       'case "${PGHOST:-}" in /*) ;; *) PGHOST=/var/run/postgresql;; esac; export PGHOST; '
                       'export PGDATABASE="$1"; '
-                      'export PGCONNECT_TIMEOUT=5 PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=45000 -c lock_timeout=2000"; '
-                      'exec psql -X -q -A -t -v ON_ERROR_STOP=1 -U "${POSTGRES_USER:-postgres}"')
+                      'export PGCONNECT_TIMEOUT=5 PGCLIENTENCODING=UTF8 PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=45000 -c lock_timeout=2000 -c standard_conforming_strings=on"; '
+                      'exec psql -X -q -A -t -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -U "${POSTGRES_USER:-postgres}"')
             transaction = "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;\n" + sql + "\nCOMMIT;\n"
             args = ["sh", "-c", script, "runtime-catalog", database or "postgres"]
         else:
@@ -65,7 +66,8 @@ class Client:
         if raw_output:
             return raw
         try:
-            rows = [json.loads(line) for line in raw.splitlines() if line.strip()]
+            # Not splitlines(): JSON leaves U+2028 and U+0085 as they are, and a value can hold them.
+            rows = [json.loads(line) for line in raw.split("\n") if line.strip()]
             if any(not isinstance(row, dict) for row in rows):
                 raise ValueError
             return rows
@@ -82,7 +84,7 @@ class Client:
 
 def discover(client, engine, configured, database=None):
     if engine == "postgresql":
-        sql = "SELECT json_build_object('kind','version','value',current_setting('server_version')); SELECT json_build_object('kind','database','value',datname) FROM pg_database WHERE datallowconn AND NOT datistemplate AND has_database_privilege(datname,'CONNECT') ORDER BY datname;"
+        sql = "SET LOCAL search_path = pg_catalog; SELECT json_build_object('kind','version','value',current_setting('server_version')); SELECT json_build_object('kind','database','value',datname) FROM pg_database WHERE datallowconn AND NOT datistemplate AND has_database_privilege(datname,'CONNECT') ORDER BY datname;"
     else:
         sql = "SELECT JSON_OBJECT('kind','version','value',VERSION()); SELECT JSON_OBJECT('kind','database','value',SCHEMA_NAME) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME NOT IN ('mysql','sys','performance_schema','information_schema') ORDER BY SCHEMA_NAME;"
     rows = client.query(sql, (database or configured) if engine == "postgresql" else None)
@@ -100,7 +102,7 @@ def discover(client, engine, configured, database=None):
         raise error("The selected database is unavailable. Refresh discovery and choose an accessible database.")
     selected = database or (configured if configured in databases else None)
     if engine == "postgresql" and selected:
-        rows = client.query("SELECT json_build_object('kind','schema','value',nspname) FROM pg_namespace WHERE nspname <> 'information_schema' AND nspname NOT LIKE 'pg\\_%' ESCAPE '\\' AND has_schema_privilege(oid,'USAGE') ORDER BY nspname;", selected)
+        rows = client.query("SET LOCAL search_path = pg_catalog; SELECT json_build_object('kind','schema','value',nspname) FROM pg_namespace WHERE nspname <> 'information_schema' AND nspname NOT LIKE 'pg\\_%' ESCAPE '\\' AND has_schema_privilege(oid,'USAGE') ORDER BY nspname;", selected)
         schemas = [row["value"] for row in rows if row.get("kind") == "schema"]
         defaults = ["public"] if "public" in schemas else []
     elif engine != "postgresql" and selected:
@@ -124,9 +126,18 @@ def postgres_sql(schemas):
         "SELECT json_build_object('kind','metadata','namespace',c.nspname,'table',c.relname,'definition',pg_get_viewdef(c.oid,true)) FROM selected c WHERE c.relkind IN ('v','m')",
         "SELECT json_build_object('kind','metadata','namespace',c.nspname,'table',c.relname,'definition','policy: '||p.polname||' USING '||coalesce(pg_get_expr(p.polqual,p.polrelid),'')||' CHECK '||coalesce(pg_get_expr(p.polwithcheck,p.polrelid),'')) FROM selected c JOIN pg_policy p ON p.polrelid=c.oid",
         "SELECT json_build_object('kind','metadata','namespace',c.nspname,'table',c.relname,'definition','User-defined type: '||tn.nspname||'.'||t.typname||' kind='||t.typtype::text||' base='||format_type(t.typbasetype,t.typtypmod)||' labels='||coalesce((SELECT string_agg(e.enumlabel,', ' ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid=t.oid),'')||' constraints='||coalesce((SELECT string_agg(pg_get_constraintdef(k.oid,true),'; ') FROM pg_constraint k WHERE k.contypid=t.oid),'')) FROM selected c JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped JOIN pg_type t ON t.oid=a.atttypid JOIN pg_namespace tn ON tn.oid=t.typnamespace WHERE tn.nspname<>'pg_catalog'",
-        "SELECT json_build_object('kind','metadata','namespace',c.nspname,'table',c.relname,'definition','Sequence for '||a.attname||': '||row_to_json(s)::text) FROM selected c JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped JOIN pg_sequence s ON s.seqrelid=pg_get_serial_sequence(format('%I.%I',c.nspname,c.relname),a.attname)::regclass",
+        "SELECT json_build_object('kind','metadata','namespace',c.nspname,'table',c.relname,'definition','Sequence for '||a.attname||': '||row_to_json(s)::text) FROM selected c JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped JOIN pg_sequence s ON s.seqrelid OPERATOR(pg_catalog.=) pg_get_serial_sequence(format('%I.%I',c.nspname,c.relname),a.attname)::regclass::oid",
     ]
-    return ";\n".join(prefix + query for query in queries) + ";"
+    return own_functions(";\n".join(prefix + query for query in queries) + ";")
+
+
+def own_functions(sql):
+    """The queries with the schema of their functions. Another user can make a function in "public" that fits the type "name"
+    better than PostgreSQL's own, and it would run with the rights of this account. The search path stays as it is here,
+    because the definitions that these queries read are written for it."""
+    names = "convert_from|current_setting|decode|format|format_type|has_\\w+_privilege|json_agg|json_build_object|pg_get_\\w+|row_to_json|string_agg|to_jsonb|unnest"
+    sql = re.sub(r"(?<![\w.])(" + names + r")\(", r"pg_catalog.\1(", sql)
+    return re.sub(r"\|\|(\w+\.(?:attname|nspname|polname|typname))\b", r"||\1::pg_catalog.text", sql)
 
 
 def mysql_sql(database):
@@ -143,6 +154,10 @@ SELECT JSON_OBJECT('kind','metadata','namespace',TABLE_SCHEMA,'table',TABLE_NAME
 
 
 def extract(client, source, engine, database, schemas):
+    return normalize(read_catalog(client, engine, database, schemas), source, engine, database)
+
+
+def read_catalog(client, engine, database, schemas):
     rows = client.query(postgres_sql(schemas) if engine == "postgresql" else mysql_sql(database), database)
     if engine != "postgresql":
         # SHOW CREATE is catalog-only, and preserves CHECK constraints and vendor attributes
@@ -154,7 +169,106 @@ def extract(client, source, engine, database, schemas):
                 definition = client.show_create(quoted)
                 if definition:
                     rows.append({"kind": "metadata", "namespace": database, "table": row["table"], "definition": definition})
-    return normalize(rows, source, engine, database)
+    return rows
+
+
+def read_enums(client, engine, database, schemas):
+    """Columns with a fixed list of values, as rows of namespace, table, column and values."""
+    if engine == "postgresql":
+        scope = ",".join(literal(item) for item in schemas)
+        return client.query("SET LOCAL search_path = pg_catalog; SELECT json_build_object('namespace',n.nspname,'table',c.relname,'column',a.attname,'values',(SELECT json_agg(e.enumlabel ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid=t.oid)) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped JOIN pg_type t ON t.oid=a.atttypid WHERE t.typtype='e' AND c.relkind IN ('r','p') AND n.nspname IN (" + scope + ") ORDER BY n.nspname,c.relname,a.attnum;", database)
+    rows = client.query("SELECT JSON_OBJECT('namespace',TABLE_SCHEMA,'table',TABLE_NAME,'column',COLUMN_NAME,'type',COLUMN_TYPE) FROM information_schema.COLUMNS WHERE DATA_TYPE='enum' AND TABLE_SCHEMA=" + mysql_literal(database) + " ORDER BY TABLE_NAME,ORDINAL_POSITION;", database)
+    return [{**{key: row[key] for key in ("namespace", "table", "column")},
+             "values": [value.replace("''", "'") for value in re.findall(r"'((?:[^']|'')*)'", row["type"])]} for row in rows]
+
+
+# The type below a domain, with its length or precision, and whether it brings code of its own: a type of an extension, or an
+# enum whose owner made a conversion for it.
+_BASE_TYPE = ("CROSS JOIN LATERAL (WITH RECURSIVE below(oid,modifier) AS (SELECT a.atttypid,a.atttypmod UNION ALL "
+              "SELECT d.typbasetype,d.typtypmod FROM below JOIN pg_type d ON d.oid=below.oid WHERE d.typtype='d') "
+              "SELECT format_type(below.oid,below.modifier) AS name, yn.nspname<>'pg_catalog' AND (y.typtype='b' AND y.typcategory<>'A' OR EXISTS(SELECT 1 FROM pg_cast WHERE castfunc<>0 AND y.oid IN (castsource,casttarget))) AS foreign_type, y.typcollation "
+              "FROM below JOIN pg_type y ON y.oid=below.oid JOIN pg_namespace yn ON yn.oid=y.typnamespace WHERE y.typtype<>'d') base ")
+
+
+def read_tables(client, engine, database, names):
+    """Only the named tables: whether each is a base table, its columns with their types, and its primary key."""
+    if engine == "postgresql":
+        chosen = " OR ".join("(n.nspname=" + literal(space) + " AND c.relname=" + literal(table) + ")" for space, table in names)
+        source = " FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+        # With this search path a type from another schema comes with the name of its schema.
+        sql = ("SET LOCAL search_path = pg_catalog;"
+               "SELECT json_build_object('kind','table','namespace',n.nspname,'table',c.relname,'base',c.relkind IN ('r','p'),'hidden',row_security_active(c.oid))" + source + "WHERE " + chosen + ";"
+               "SELECT json_build_object('kind','column','namespace',n.nspname,'table',c.relname,'name',a.attname,'type',base.name,'extension',base.foreign_type)" + source + "JOIN pg_attribute a ON a.attrelid=c.oid " + _BASE_TYPE + "WHERE a.attnum>0 AND NOT a.attisdropped AND (" + chosen + ") ORDER BY a.attnum;"
+               "SELECT json_build_object('kind','key','namespace',n.nspname,'table',c.relname,'name',a.attname)" + source + "JOIN pg_index i ON i.indrelid=c.oid AND i.indisprimary CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY u(num,ord) JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=u.num WHERE " + chosen + " ORDER BY u.ord;")
+    else:
+        chosen = " OR ".join("(TABLE_SCHEMA=" + mysql_literal(space) + " AND TABLE_NAME=" + mysql_literal(table) + ")" for space, table in names)
+        sql = ("SELECT JSON_OBJECT('kind','table','namespace',TABLE_SCHEMA,'table',TABLE_NAME,'base',TABLE_TYPE='BASE TABLE') FROM information_schema.TABLES WHERE " + chosen + ";"
+               "SELECT JSON_OBJECT('kind','column','namespace',TABLE_SCHEMA,'table',TABLE_NAME,'name',COLUMN_NAME,'type',COLUMN_TYPE) FROM information_schema.COLUMNS WHERE " + chosen + " ORDER BY ORDINAL_POSITION;"
+               "SELECT JSON_OBJECT('kind','key','namespace',TABLE_SCHEMA,'table',TABLE_NAME,'name',COLUMN_NAME) FROM information_schema.STATISTICS WHERE INDEX_NAME='PRIMARY' AND (" + chosen + ") ORDER BY SEQ_IN_INDEX;")
+    tables = {}
+    for row in client.query(sql, database):
+        name = (row["namespace"], row["table"])
+        if row["kind"] == "table":
+            tables[name] = {"base": row["base"] in (True, 1, "1"), "columns": {}, "primary_key": [], "extension": [],
+                            "hidden": row.get("hidden") in (True, 1, "1")}
+        elif name in tables and row["kind"] == "column":
+            tables[name]["columns"][row["name"]] = row["type"]
+            if row.get("extension"):
+                tables[name]["extension"].append(row["name"])
+        elif name in tables:
+            tables[name]["primary_key"].append(row["name"])
+    return tables
+
+
+def read_update_facts(client, engine, database, name):
+    """What an UPDATE of one table meets: columns that may be null, that the database sets itself, and triggers."""
+    space, table = name
+    if engine == "postgresql":
+        where = "n.nspname=" + literal(space) + " AND c.relname=" + literal(table)
+        source = " FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+        # With this search path a type from another schema comes with the name of its schema.
+        sql = ("SET LOCAL search_path = pg_catalog;"
+               "SELECT json_build_object('kind','column','name',a.attname,'type',base.name,'collation',(SELECT json_build_array(cn.nspname,co.collname) FROM pg_collation co JOIN pg_namespace cn ON cn.oid=co.collnamespace WHERE co.oid=a.attcollation AND a.attcollation<>base.typcollation),'nullable',NOT a.attnotnull,'generated',a.attgenerated<>'' OR a.attidentity='a','calculated',a.attgenerated<>'','domain',ty.typtype='d','enum',ty.typtype='e','on_update',false)" + source + "JOIN pg_attribute a ON a.attrelid=c.oid JOIN pg_type ty ON ty.oid=a.atttypid " + _BASE_TYPE + "WHERE a.attnum>0 AND NOT a.attisdropped AND " + where + " ORDER BY a.attnum;"
+               # Bit 16 of tgtype is UPDATE. An internal trigger only checks a constraint.
+               "SELECT DISTINCT jsonb_build_object('kind','trigger','name',t.tgname)" + source + "JOIN pg_trigger t ON t.tgrelid=c.oid OR t.tgrelid IN (SELECT relid FROM pg_partition_tree(c.oid)) WHERE NOT t.tgisinternal AND t.tgenabled<>'D' AND (t.tgtype::integer & 16)<>0 AND " + where + ";"
+               "SELECT json_build_object('kind','triggers_known','value',true);"
+               # Foreign keys of other tables that change their own rows when this one changes.
+               "SELECT DISTINCT jsonb_build_object('kind','reference','column',a.attname,'table',o.relname)" + source + "JOIN pg_constraint k ON (k.confrelid=c.oid OR k.confrelid IN (SELECT relid FROM pg_partition_tree(c.oid))) AND k.contype='f' AND k.confupdtype IN ('c','n','d') JOIN pg_class o ON o.oid=k.conrelid CROSS JOIN LATERAL unnest(k.confkey) u(num) JOIN pg_attribute a ON a.attrelid=k.confrelid AND a.attnum=u.num WHERE " + where + ";"
+               "SELECT json_build_object('kind','references_known','value',true);"
+               "SELECT json_build_object('kind','table','inherited',c.relkind<>'p' AND EXISTS(SELECT 1 FROM pg_inherits WHERE inhparent=c.oid),'partition',c.relispartition,'transactional',true,'time_zone',current_setting('TimeZone'))" + source + "WHERE " + where + ";")
+    else:
+        space, table = mysql_literal(space), mysql_literal(table)
+        # An account that may read the tables of the server itself sees the rights of others here too.
+        mine = " AND GRANTEE=CONCAT('''',REPLACE(CURRENT_USER(),'@','''@'''),'''')"
+        sql = ("SELECT JSON_OBJECT('kind','column','name',COLUMN_NAME,'type',COLUMN_TYPE,'collation',COLLATION_NAME,'nullable',IS_NULLABLE='YES','generated',EXTRA LIKE '%GENERATED%' AND EXTRA NOT LIKE '%DEFAULT_GENERATED%' OR EXTRA LIKE '%PERSISTENT%','calculated',EXTRA LIKE '%GENERATED%' AND EXTRA NOT LIKE '%DEFAULT_GENERATED%' OR EXTRA LIKE '%PERSISTENT%','on_update',EXTRA LIKE '%on update%') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=" + space + " AND TABLE_NAME=" + table + " ORDER BY ORDINAL_POSITION;"
+               "SELECT JSON_OBJECT('kind','trigger','name',TRIGGER_NAME) FROM information_schema.TRIGGERS WHERE EVENT_MANIPULATION='UPDATE' AND EVENT_OBJECT_SCHEMA=" + space + " AND EVENT_OBJECT_TABLE=" + table + " ORDER BY TRIGGER_NAME;"
+               # Without the TRIGGER privilege the list above is empty and says nothing.
+               "SELECT JSON_OBJECT('kind','triggers_known','value',EXISTS(SELECT 1 FROM information_schema.USER_PRIVILEGES WHERE PRIVILEGE_TYPE='TRIGGER'" + mine + ")"
+               " OR EXISTS(SELECT 1 FROM information_schema.SCHEMA_PRIVILEGES WHERE PRIVILEGE_TYPE='TRIGGER' AND " + space + " LIKE TABLE_SCHEMA" + mine + ")"
+               " OR EXISTS(SELECT 1 FROM information_schema.TABLE_PRIVILEGES WHERE PRIVILEGE_TYPE='TRIGGER' AND TABLE_SCHEMA=" + space + " AND TABLE_NAME=" + table + mine + "));"
+               "SELECT JSON_OBJECT('kind','reference','column',k.REFERENCED_COLUMN_NAME,'table',k.TABLE_NAME) FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r ON r.CONSTRAINT_SCHEMA=k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME=k.CONSTRAINT_NAME AND r.TABLE_NAME=k.TABLE_NAME WHERE r.UPDATE_RULE IN ('CASCADE','SET NULL','SET DEFAULT') AND k.REFERENCED_TABLE_SCHEMA=" + space + " AND k.REFERENCED_TABLE_NAME=" + table + " ORDER BY k.TABLE_NAME;"
+               # Tables of other databases are listed only for an account that may read them all.
+               "SELECT JSON_OBJECT('kind','references_known','value',EXISTS(SELECT 1 FROM information_schema.USER_PRIVILEGES WHERE PRIVILEGE_TYPE='SELECT'" + mine + ")"
+               # MySQL 8 can take single databases out of such a right. MariaDB and older servers read this as a comment.
+               "/*!80016 AND @@GLOBAL.partial_revokes=0 */);"
+               # InnoDB lets a foreign key refer to a column only when an index has it.
+               "SELECT DISTINCT JSON_OBJECT('kind','indexed','name',COLUMN_NAME) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=" + space + " AND TABLE_NAME=" + table + ";"
+               "SELECT JSON_OBJECT('kind','table','inherited',false,'partition',false,'transactional',EXISTS(SELECT 1 FROM information_schema.TABLES t JOIN information_schema.ENGINES e ON e.ENGINE=t.ENGINE WHERE e.TRANSACTIONS='YES' AND t.TABLE_SCHEMA=" + space + " AND t.TABLE_NAME=" + table + "),'time_zone',IF(@@session.time_zone<>'SYSTEM',@@session.time_zone,IF(@@system_time_zone='UTC','UTC','SYSTEM')));")
+    rows = client.query(sql, database)
+    yes = lambda value: value in (True, 1, "1")          # MariaDB can write a boolean as the text "0", which is not false
+    named = lambda key: [row["name"] for row in rows if row["kind"] == "column" and yes(row.get(key))]
+    columns = [row for row in rows if row["kind"] == "column"]
+    as_list = lambda collation: collation if isinstance(collation, list) else [collation]
+    return {"types": {row["name"]: row["type"] for row in columns},
+            "collations": {row["name"]: as_list(row["collation"]) for row in columns if row.get("collation")},
+            **next(({"inherited": yes(row["inherited"]), "partition": yes(row["partition"]), "transactional": yes(row["transactional"]), "time_zone": row["time_zone"]}
+                    for row in rows if row["kind"] == "table"), {"inherited": True, "partition": True, "transactional": False, "time_zone": ""}),
+            "references": [{"column": row["column"], "table": row["table"]} for row in rows if row["kind"] == "reference"],
+            "references_known": any(row["kind"] == "references_known" and yes(row["value"]) for row in rows),
+            "indexed": [row["name"] for row in rows if row["kind"] == "indexed"],
+            "domains": named("domain"), "enums": named("enum"), "calculated": named("calculated"), "nullable": named("nullable"), "generated": named("generated"), "on_update": named("on_update"),
+            "triggers": sorted(row["name"] for row in rows if row["kind"] == "trigger"),
+            "triggers_known": any(row["kind"] == "triggers_known" and yes(row["value"]) for row in rows)}
 
 
 def constant_default(expression, *, postgres=False):

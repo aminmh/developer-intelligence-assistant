@@ -6,7 +6,7 @@ export type RuntimeSchemaScope = { source: RuntimeSchemaSource; database?: strin
 export type RuntimeSchemaSsh = { host: string; ssh_user?: string; ssh_port?: number; host_fingerprint?: string; confirmed?: boolean };
 type Request = (url: string, init?: RequestInit) => Promise<Response>;
 
-async function jsonResponse(response: Response): Promise<any> {
+export async function jsonResponse(response: Response): Promise<any> {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : typeof data.error === 'string' ? data.error : `Request failed (${response.status}).`);
   return data;

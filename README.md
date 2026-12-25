@@ -19,6 +19,7 @@ https://github.com/user-attachments/assets/32b5506e-93f9-42e9-baa6-1e068a45313d
 - [Front-End Assistant](#front-end-assistant)
 - [Coding agents (MCP)](#coding-agents-mcp)
 - [Code Quality and analyzers](#code-quality-assessment)
+- [Data checks and repair](#data-checks-and-repair)
 - [Framework version support](#framework-version-support)
 - [Release gate](#release-gate)
 - [Check-ins, improvement plan and roadmap](#check-ins-improvement-plan-and-roadmap)
@@ -272,6 +273,16 @@ Open **Handoff** in the sidebar, under Analyze, to see what changed on the selec
 - **Work log and attribution.** The **Work log** tab lists what coding agents recorded through `record_work_log`, with the current verdict of each verification an entry cites. Every text field is scanned for secrets with the bundled Betterleaks, and an entry is refused when the scanner finds one or cannot run. Entries expire after 90 days unless a published note cites them. Commits carrying a `Co-authored-by` trailer from an agent address are marked *agent-assisted*; the addresses are the `agentIdentities` setting (default `noreply@anthropic.com`). Attribution describes; it never decides access, verdicts or the release gate.
 - **Digest.** The daily check-in digest adds one line when you joined a project or a note named you as successor.
 - **Privacy.** Nothing here scores or ranks people. Data management deletes a project's handoff data with the project; your commit addresses stay with you.
+
+### Data checks and repair
+
+On the Database Schema page, **Data checks** finds rows that break a rule your code relies on and writes the SQL that repairs them. It works with PostgreSQL, MySQL and MariaDB, for a project in any language.
+
+- **Where it runs:** on your computer through the Runtime helper, in containers that report to Runtime, and only in environments that a project administrator has allowed. Environments with a production name are always refused.
+- **Finding bad rows:** accept a suggestion from the database, fill in a form, or describe the problem and let the external model draft a check from your source. Every check is explained in plain words, and none runs before you confirm it. Read a drafted check with care: a wrong one often finds no rows.
+- **Your data stays with you:** sample rows are shown in your browser only. Developer Assistant stores counts, and for a check with a time column the earliest and latest time.
+- **Repair files:** preview the old and new values, then download numbered SQL files that apply, verify and undo the repair. Developer Assistant never changes the database. A row is changed only while it still has its old value, and nothing is changed above the row limit you set. Repairs cover the common column types; approximate numbers such as `double` can be checked but not repaired. Tables where an undo could not work are refused, and the screen says what the database account could not see.
+- **Before production:** the preview looks at your local or staging database. The tables must be defined the same way where you run the files; the `00_README.md` in the package says what to compare.
 
 ### Chat conversations
 

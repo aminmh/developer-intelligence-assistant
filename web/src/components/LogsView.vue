@@ -311,6 +311,8 @@ onBeforeUnmount(() => {
               <p v-if="event.details.query" class="lg-query"><b>query</b>{{ event.details.query }}</p>
               <p v-if="event.type === 'exception' && event.details.stackTrace && event.details.message" class="lg-query"><b>message</b>{{ event.details.message }}</p>
 
+              <p v-if="event.details.note" class="lg-query">{{ event.details.note }}</p>
+
               <dl v-if="event.type === 'router_fallback'" class="lg-kv">
                 <div v-for="field in routerFields(event)" :key="field.label"><dt>{{ field.label }}</dt><dd>{{ field.value }}</dd></div>
                 <div v-if="hasConfidence(event)"><dt>confidence</dt><dd class="lg-conf">{{ event.details.confidence?.toFixed(2) }}<i :style="{ '--lg-conf': confidencePercent(event) }"></i></dd></div>

@@ -24,6 +24,7 @@ import { registerCheckinIngress } from './src/server/checkinIngress';
 import { registerWorkingTreeGrants, registerWorkingTreeUpload, type WorkingTreeDependencies } from './src/server/workingTreeRoutes';
 import { registerSchemaDraftRoutes } from './src/server/schemaDraftRoutes';
 import { registerRuntimeSchemaRoutes } from './src/server/runtimeSchemaRoutes';
+import { registerDataCheckRoutes } from './src/server/dataCheckRoutes';
 import { registerContractRoutes } from './src/server/contractRoutes';
 import { registerIdeApi, registerIdeTokenRoutes, type IdeDependencies } from './src/server/ideRoutes';
 import { registerGitLabWebhook, type GitTarget } from './src/server/gitWebhookRoutes';
@@ -389,6 +390,15 @@ async function startServer() {
     getUser: (res) => (res.locals as any).authUser,
     isGlobalAdmin: (user) => Boolean(user && authIsGlobalAdmin(user)),
   });
+  registerDataCheckRoutes(app, {
+    apiUrl: PYTHON_API_URL,
+    internalSecret: INTERNAL_SECRET,
+    webOrigin: process.env.WEB_ORIGIN || 'http://localhost:3000',
+    getUser: (res) => (res.locals as any).authUser,
+    canAccessProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId))),
+    canOperateProject: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || ['operator', 'admin'].includes(authRoleFor(user, projectId) || ''))),
+    isProjectAdmin: (user, projectId) => Boolean(user && (authIsGlobalAdmin(user) || authRoleFor(user, projectId) === 'admin')),
+  });
   registerWorkingTreeGrants(app, workingTree);
   registerCodeImpactRoutes(app, {
     apiUrl: PYTHON_API_URL,
@@ -622,7 +632,7 @@ async function startServer() {
     }
   });
 
-  // Prompt log: off by default, no source text; full-prompt debug mode expires and needs a global
+  // Prompt log: no prompt or answer text by default; full-prompt debug mode expires and needs a global
   // administrator (@.archcore/security/prompt-logs-hold-no-source-by-default.adr.md).
   app.get('/api/logs/prompt-logging', async (_req, res) => {
     try {

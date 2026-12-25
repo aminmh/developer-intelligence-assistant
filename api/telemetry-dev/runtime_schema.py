@@ -31,6 +31,14 @@ class SchemaError(RuntimeError):
         self.status = status
 
 
+class CommandFailed(SchemaError):
+    """The message is safe to show. ``diagnostics`` can hold row values, so it is only for telling failures apart."""
+
+    def __init__(self, message, diagnostics):
+        super().__init__(message)
+        self.diagnostics = diagnostics
+
+
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
 
@@ -39,15 +47,27 @@ def fingerprint(value):
     return str(value).replace(":", "").lower()
 
 
+CATALOG_MESSAGES = {
+    "slow": "Catalog inspection exceeded 60 seconds. Select fewer schemas and retry.",
+    "large": "Catalog output exceeded 4 MiB. Select fewer schemas and retry.",
+    "failed": "Catalog access failed. Verify the container client, database permissions, and SSH access; no changes were made.",
+    "unreadable": "Catalog inspection timed out or returned unreadable metadata.",
+}
+
+
 class Budget:
-    def __init__(self):
-        self.deadline = time.monotonic() + TIMEOUT
+    """Time and output shared by every command of one operation."""
+
+    def __init__(self, *, timeout=None, max_bytes=None, messages=CATALOG_MESSAGES):
+        self.deadline = time.monotonic() + (TIMEOUT if timeout is None else timeout)
+        self.max_bytes = MAX_BYTES if max_bytes is None else max_bytes
+        self.messages = messages
         self.bytes = 0
 
     def remaining(self):
         remaining = self.deadline - time.monotonic()
         if remaining <= 0:
-            raise SchemaError("Catalog inspection exceeded 60 seconds. Select fewer schemas and retry.", 408)
+            raise SchemaError(self.messages["slow"], 408)
         return remaining
 
     def run(self, args, *, input_data=None, env=None, check=True):
@@ -73,15 +93,15 @@ class Budget:
                                 selector.unregister(key.fileobj)
                                 continue
                             self.bytes += len(chunk)
-                            if self.bytes > MAX_BYTES:
-                                raise SchemaError("Catalog output exceeded 4 MiB. Select fewer schemas and retry.", 413)
+                            if self.bytes > self.max_bytes:
+                                raise SchemaError(self.messages["large"], 413)
                             output[key.data].extend(chunk)
                     process.wait(timeout=self.remaining())
                 if check and process.returncode:
-                    raise SchemaError("Catalog access failed. Verify the container client, database permissions, and SSH access; no changes were made.")
+                    raise CommandFailed(self.messages["failed"], bytes(output["stderr"][-4096:]).decode("utf-8", "replace"))
                 return bytes(output["stdout"]).decode("utf-8", "strict")
             except (UnicodeError, subprocess.TimeoutExpired):
-                raise SchemaError("Catalog inspection timed out or returned unreadable metadata.") from None
+                raise SchemaError(self.messages["unreadable"]) from None
             finally:
                 if process.poll() is None:
                     os.killpg(process.pid, signal.SIGKILL)
@@ -90,9 +110,9 @@ class Budget:
                 process.stderr.close()
 
 
-def authorize(operation, body, token, origin, helper):
-    if not helper.verify_helper_token(token, origin, operation="runtime-schema-" + operation):
-        raise SchemaError("Runtime schema authorization is invalid or expired.", 403)
+def authorize(operation, body, token, origin, helper, *, prefix="runtime-schema-", feature="Runtime schema"):
+    if not helper.verify_helper_token(token, origin, operation=prefix + operation):
+        raise SchemaError(feature + " authorization is invalid or expired.", 403)
     try:
         head, encoded, _ = token.split(".")
         header = json.loads(base64.urlsafe_b64decode(head + "=" * (-len(head) % 4)))
@@ -119,7 +139,7 @@ def authorize(operation, body, token, origin, helper):
             raise ValueError
         return claims
     except (ValueError, KeyError, TypeError):
-        raise SchemaError("Runtime schema authorization does not match the selected source or catalog scope.", 403) from None
+        raise SchemaError(feature + " authorization does not match the selected source or catalog scope.", 403) from None
 
 
 def association_path(helper):
@@ -228,6 +248,23 @@ def local_docker(helper, budget):
     return Docker(prefix, budget)
 
 
+def connect(source, helper, budget, directory):
+    """Docker on the host that reports this source: this computer, or the SSH host associated with it."""
+    try:
+        is_local = fingerprint(helper.cert_fingerprint(timeout=min(8, budget.remaining()))) == fingerprint(source["host_id"])
+    except Exception:
+        is_local = False
+    if is_local:
+        return local_docker(helper, budget)
+    with ASSOCIATION_LOCK:
+        target = associations(helper).get(source["host_id"])
+    if not target:
+        raise SchemaError("Associate this reporting host with an SSH host before inspecting its databases.", 409)
+    docker = remote_docker(target, budget, directory)
+    verify_reporting_host(docker, source)
+    return docker
+
+
 def signed_result(schema, provenance, claims, helper):
     envelope = {"schema": schema, "provenance": provenance, "sub": claims["sub"], "origin": claims["origin"],
                 "expires_at": int(time.time()) + 120}
@@ -245,10 +282,6 @@ def handle(operation, body, token, origin, helper):
     if operation == "ssh-scan":
         scanned = scan_ssh(body.get("ssh") or {}, helper, budget)
         return {key: scanned[key] for key in ("host", "ssh_user", "ssh_port", "fingerprint")}
-    try:
-        is_local = fingerprint(helper.cert_fingerprint(timeout=min(8, budget.remaining()))) == fingerprint(source["host_id"])
-    except Exception:
-        is_local = False
     with tempfile.TemporaryDirectory(prefix="runtime-schema-ssh-") as directory:
         if operation == "associate":
             ssh = body.get("ssh") or {}
@@ -269,15 +302,7 @@ def handle(operation, body, token, origin, helper):
                 os.chmod(temp, 0o600)
                 os.replace(temp, path)
             return {"associated": True, "host_id": source["host_id"]}
-        if is_local:
-            docker = local_docker(helper, budget)
-        else:
-            with ASSOCIATION_LOCK:
-                target = associations(helper).get(source["host_id"])
-            if not target:
-                raise SchemaError("Associate this reporting host with an SSH host before inspecting its databases.", 409)
-            docker = remote_docker(target, budget, directory)
-            verify_reporting_host(docker, source)
+        docker = connect(source, helper, budget, directory)
         config = inspect_source(docker, source)
         engine, configured = catalog.detect_engine(config)
         query = catalog.Client(docker, source["container_id"], engine)

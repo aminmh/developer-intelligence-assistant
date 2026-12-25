@@ -36,3 +36,4 @@ Until 2026-11-28 `_log_prompt` in @api/Python-Service/app/rag/answer.py appended
 - A chunk hash identifies *which* text was sent, without revealing it.
 - Turning debug mode on is an auditable, time-boxed administrator action.
 - Spec: @.archcore/security/prompt-guardrails.spec.md.
+- 2026-12-24, decided by the user: prompts and answers are kept in debug mode only, for every feature. This ends the change of 2026-12-10 (`5dd98e5`), which kept them whenever logging was on. That change also made `summary` the default mode, and this part stays: an entry then says who called which model, when, with how many tokens, and what kind of error came back. The viewer hides text that was stored in between until it ages out.

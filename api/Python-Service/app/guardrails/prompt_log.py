@@ -1,10 +1,11 @@
-"""The prompt log: off by default, no source text, expiring full-prompt debug mode, retention.
+"""The prompt log: no prompt or answer text by default, expiring full-prompt debug mode, retention.
 
 Decision: @.archcore/security/prompt-logs-hold-no-source-by-default.adr.md.
 
 Entries are JSON lines in ``<log_dir>/llm-prompts.log``. Summary entries hold the redacted
 question, the route, each cited chunk as ``path:line`` plus a short SHA-256 of its text, and token
-counts. Only debug entries add the assembled prompt, and debug mode always carries an expiry.
+counts. Only debug entries add the prompt and the answer, and debug mode always carries an expiry:
+the log covers the whole server, and administrators of any project can read it.
 """
 
 from __future__ import annotations
@@ -14,9 +15,11 @@ import json
 import os
 import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
 
 LOG_FILE = "llm-prompts.log"
 SETTING_KEY = "prompt_log"
@@ -160,7 +163,7 @@ def record(question: str, *, contexts: Iterable[dict[str, Any]] | None = None, r
             "citations": citations(contexts),
             "usage": _usage(usage),
         }
-        if prompt is not None:
+        if prompt is not None and config["mode"] == "debug":
             entry["prompt"] = _redacted(prompt)
         if config["mode"] == "debug":
             entry["debug_until"] = config["debug_until"]
@@ -199,6 +202,31 @@ def _redacted(text: str | None) -> str | None:
         return "[unavailable: could not be redacted]"
 
 
+def _error_kind(error: BaseException | str | None) -> str | None:
+    """What failed, without the message: a provider's message can quote the prompt."""
+    if not error:
+        return None
+    status = getattr(error, "status_code", None)
+    kind = type(error).__name__ if isinstance(error, BaseException) else "error"
+    return f"{kind} (HTTP {status})" if isinstance(status, int) else kind
+
+
+_without_text: ContextVar[bool] = ContextVar("prompt_log_without_text", default=False)
+
+
+@contextmanager
+def without_text() -> Iterator[None]:
+    """Calls made inside are logged without their prompt and answer, in every mode.
+
+    For prompts with the source of one project: the log covers the whole server, so others can read it.
+    """
+    token = _without_text.set(True)
+    try:
+        yield
+    finally:
+        _without_text.reset(token)
+
+
 def record_call(*, model: str | None, provider: str | None, usage: dict[str, Any] | None = None,
                 prompt: str | None = None, response: str | None = None, duration_ms: int | None = None,
                 error: BaseException | str | None = None, purpose: str | None = None, stream: bool = False) -> None:
@@ -225,13 +253,15 @@ def record_call(*, model: str | None, provider: str | None, usage: dict[str, Any
             "duration_ms": duration_ms,
             "stream": stream,
             "status": "error" if error else "ok",
-            "error": (f"{type(error).__name__}: {error}"[:300] if isinstance(error, BaseException) else str(error)[:300]) if error else None,
+            "error": _error_kind(error),
         }
-        # Logging on means full detail: the prompt and the model's answer, with secrets redacted.
-        entry["prompt"] = _redacted(prompt)
-        entry["response"] = _redacted(response)
         if config["mode"] == "debug":
             entry["debug_until"] = config["debug_until"]
+            if not _without_text.get():
+                entry["prompt"] = _redacted(prompt)
+                entry["response"] = _redacted(response)
+                if error:
+                    entry["error"] = _redacted(f"{entry['error']}: {error}"[:300])
         path = log_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         with _lock, open(path, "a", encoding="utf-8") as handle:

@@ -319,6 +319,23 @@ def serve_helper() -> None:
                 return None
             return body if isinstance(body, dict) else None
 
+        def _data_check(self, operation: str) -> None:
+            """Describe a database or run one saved check in it. The answer can hold sample rows, so it is never logged."""
+            import runtime_data_checks
+            if not self._authorized(operation=runtime_data_checks.PREFIX + operation):
+                return self._json(403, {"detail": "Data check authorization is invalid or expired."})
+            body = self._read_json(runtime_data_checks.MAX_REQUEST)
+            if body is None:
+                return self._json(400, {"detail": "Invalid data check request."})
+            try:
+                result = runtime_data_checks.handle(operation, body, self.headers.get("Authorization", "")[7:],
+                                                    self.headers.get("Origin", ""), sys.modules[__name__])
+            except runtime_data_checks.SchemaError as exc:
+                return self._json(exc.status, {"detail": str(exc)})
+            except Exception:
+                return self._json(422, {"detail": "The data check failed. Check Docker, SSH access, and the container database client configuration."})
+            return self._json(200, result)
+
         def _setup_wizard_step(self) -> None:
             """Read-only steps of the browser setup wizard. Nothing here changes files or containers."""
             if not self._authorized(unscoped=True):
@@ -532,6 +549,8 @@ def serve_helper() -> None:
                 except Exception:
                     return self._json(422, {"detail": "Runtime catalog inspection failed. Check Docker, SSH access, and the container database client configuration."})
                 return self._json(200, result)
+            if self.path in {"/runtime-data-checks/describe", "/runtime-data-checks/check", "/runtime-data-checks/preview"}:
+                return self._data_check(self.path.rsplit("/", 1)[-1])
             if self.path == "/working-tree/grant":
                 return self._working_tree_grant()
             if self.path in {"/code-quality-github", "/code-quality-github-use"}:

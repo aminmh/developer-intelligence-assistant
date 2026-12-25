@@ -78,10 +78,15 @@ def _prompt_entry(item: dict[str, Any], offset: int, raw: str) -> dict[str, Any]
     if item.get("kind") == "call":
         for key in ("model", "provider", "duration_ms", "stream", "status", "error"):
             details[key] = item.get(key)
-    if isinstance(item.get("prompt"), str):
-        details["prompt"] = item["prompt"]
-    if isinstance(item.get("response"), str):
-        details["response"] = item["response"]
+    if item.get("mode") == "debug":
+        for key in ("prompt", "response"):
+            if isinstance(item.get(key), str):
+                details[key] = item[key]
+    else:
+        if isinstance(details.get("error"), str):
+            details["error"] = details["error"].split(":", 1)[0]      # the kind; a message can quote the prompt
+        # Entries written from 2026-12-10 on hold text in summary mode too. It ages out with them and is not shown.
+        details["note"] = "The prompt and the answer are kept only in debug mode, which a global administrator can turn on for up to 24 hours."
     if item.get("debug_until"):
         details["debugUntil"] = item.get("debug_until")
     title = "LLM prompt (debug)" if item.get("mode") == "debug" else "LLM prompt"

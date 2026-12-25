@@ -14,6 +14,7 @@ import { normalizeSavedSchema, parseSchemaInput, schemaToDbml, schemaToJson, typ
 import ConfirmModal from './ConfirmModal.vue';
 import SchemaDraftPanel, { type DraftStatus } from './SchemaDraftPanel.vue';
 import RuntimeSchemaLoader from './runtime/RuntimeSchemaLoader.vue';
+import DataChecksPanel from './data-checks/DataChecksPanel.vue';
 import OpenDrawioButton from './runtime/OpenDrawioButton.vue';
 import type { SavedSchemaDraft } from '../types';
 import RuleLinksPanel from './code-quality/RuleLinksPanel.vue';
@@ -473,6 +474,8 @@ const tableRuntimeMax = computed(() => Math.max(1, ...tableRuntime.value.map((ro
         <button v-if="!draftStatus.editorActive" type="button" class="sc-btn sc-btn-sm sc-push" data-variant="primary" :disabled="draftStatus.busy" title="Opens this draft in Draw.io in a new tab. Close any older Draw.io tab first: it does not update by itself." @click="draftPanel?.openEditor()"><ExternalLink aria-hidden="true" />Open in Draw.io</button>
         <button type="button" class="sc-btn sc-btn-sm" :class="{ 'sc-push': draftStatus.editorActive }" :data-variant="draftStatus.dirty ? 'primary' : undefined" :disabled="!draftStatus.dirty || draftStatus.busy" @click="draftPanel?.saveDraft()"><Save aria-hidden="true" />Save draft</button>
       </div>
+
+      <DataChecksPanel :project-id="scope.projectId.value" :schema="schema" :selected-table="selectedTable" />
 
       <div v-if="runtimeError" class="sc-banner" data-tone="warn"><AlertTriangle aria-hidden="true" /><span>{{ runtimeError }}</span></div>
       <div v-if="loading" class="sc-card sc-loading" role="status"><RefreshCw class="sc-spin" aria-hidden="true" />Loading schema…</div>
