@@ -13,7 +13,7 @@ from inspection.revisions import snapshot_definitions
 from telemetry.runtime import ClickHouseRuntime, runtime_sampling_policy
 from telemetry.snapshot import runtime_reference, storage_id
 from telemetry.rollups import roll_up_closed_hours
-from telemetry.span_schema import SPAN_SCOPE
+from telemetry.clickhouse import SPAN_SCOPE
 
 logger = logging.getLogger(__name__)
 _SAFE_TABLE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,190}$")

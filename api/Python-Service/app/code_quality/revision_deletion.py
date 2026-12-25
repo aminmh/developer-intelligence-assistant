@@ -207,13 +207,11 @@ def _remove_archive_caches(archive_sha256: str) -> None:
 
 
 def _remove_runtime(project_id: str, revision_id: str) -> None:
-    from telemetry.runtime import ClickHouseRuntime
+    from telemetry.clickhouse import ROLLUP_TABLE, ClickHouse
 
-    runtime = ClickHouseRuntime()
+    runtime = ClickHouse()
     if not runtime.configured:
         return
-    from telemetry.rollups import ROLLUP_TABLE
-
     names = {runtime.table, runtime.trace_table, runtime.profile_table, "unresolved_symbols", ROLLUP_TABLE}
     parameters = {"mutations_sync": "1", "param_project_id": project_id, "param_revision_id": revision_id}
     for name in names:

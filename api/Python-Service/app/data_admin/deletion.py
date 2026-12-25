@@ -380,9 +380,9 @@ def _minio_remove(key: str) -> str:
 
 
 def _clickhouse_delete(project_id: str | None, revision_id: str | None, table: str | None = None) -> str:
-    from telemetry.runtime import ClickHouseRuntime
+    from telemetry.clickhouse import ClickHouse
 
-    runtime = ClickHouseRuntime()
+    runtime = ClickHouse()
     if not runtime.configured:
         return "not configured"
     tables = [table] if table else inventory._runtime_tables(runtime)

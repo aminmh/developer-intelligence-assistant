@@ -179,7 +179,7 @@ def collect_minio(owners: Owners, client: Any = None, bucket: str | None = None)
 
 
 def _runtime_tables(runtime: Any) -> list[str]:
-    from telemetry.rollups import ROLLUP_TABLE
+    from telemetry.clickhouse import ROLLUP_TABLE
 
     return sorted({runtime.table, runtime.trace_table, runtime.profile_table, "unresolved_symbols", ROLLUP_TABLE})
 
@@ -198,8 +198,8 @@ def runtime_scope_columns(runtime: Any, table: str) -> tuple[str, str] | None:
 
 def collect_clickhouse(owners: Owners, runtime: Any = None) -> list[dict[str, Any]]:
     if runtime is None:
-        from telemetry.runtime import ClickHouseRuntime
-        runtime = ClickHouseRuntime()
+        from telemetry.clickhouse import ClickHouse
+        runtime = ClickHouse()
     if not runtime.configured:
         return []
     sizes = {row["table"]: row for row in runtime.rows(

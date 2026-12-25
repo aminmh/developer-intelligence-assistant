@@ -58,9 +58,6 @@ MATERIALIZED_COLUMNS = (
     ("HttpRoute", "String MATERIALIZED SpanAttributes['http.route']"),
 )
 
-# Scope filter for one indexed revision; uses the sort-key prefix.
-SPAN_SCOPE = "ProjectId = {project_id:String} AND RevisionId = {revision_id:String} AND Eligible"
-
 _ready: set[tuple[str, str, str, int]] = set()
 
 

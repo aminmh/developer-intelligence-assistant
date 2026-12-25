@@ -1,23 +1,19 @@
 """Read-side runtime aggregates from ClickHouse, separate from the symbol graph."""
 from __future__ import annotations
 
-import base64
 from datetime import datetime, timezone
 import json
 import os
 import re
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urlsplit
-from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
 
+from telemetry.clickhouse import RUNTIME_POLICY_KEY, SPAN_SCOPE, ClickHouse, clickhouse_connection, runtime_sampling_policy
+from telemetry.span_times import span_time_breakdown
 
-from telemetry.span_schema import SPAN_SCOPE
-
-_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 _METHOD_HOOK_ID = re.compile(
     r"^(?:[A-Za-z_][A-Za-z0-9_]*\\)*[A-Za-z_][A-Za-z0-9_]*::[A-Za-z_][A-Za-z0-9_]*$"
 )
-# Materialized scope columns from the owned span schema (telemetry/span_schema.py).
 _SCOPE = SPAN_SCOPE
 REQUEST_OUTCOMES = ("all", "errors", "slow")
 
@@ -29,21 +25,6 @@ def _table_display_name(table_id: str) -> str:
         if "." in value:
             value = value.split(".", 1)[1]
     return value.rsplit(".", 1)[-1]
-
-
-def _timestamp_epoch_ms(value) -> float | None:
-    if isinstance(value, datetime):
-        timestamp = value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-        return timestamp.timestamp() * 1000
-    if not isinstance(value, str):
-        return None
-    try:
-        timestamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if timestamp.tzinfo is None:
-        timestamp = timestamp.replace(tzinfo=timezone.utc)
-    return timestamp.timestamp() * 1000
 
 
 _METHOD_GAP_UNKNOWN = (
@@ -137,35 +118,6 @@ def _method_activity(raw, peers: dict | None = None) -> dict:
     }
 
 
-RUNTIME_POLICY_KEY = "sampling_policy"
-
-
-def runtime_sampling_policy(registry=None) -> dict:
-    """Read the persisted sampling controls, bounded by pre-tail span retention."""
-    if registry is None:
-        from telemetry.registry import default_registry
-        registry = default_registry()
-    try:
-        retention_hours = max(1, min(24 * 365, int(os.getenv("TELEMETRY_AGGREGATION_RETENTION_HOURS", "168"))))
-    except ValueError:
-        retention_hours = 168
-    saved = registry.get_runtime_setting(RUNTIME_POLICY_KEY)
-    value = saved["value"] if isinstance(saved, dict) and isinstance(saved.get("value"), dict) else {}
-    default_window = min(24, retention_hours)
-    window_hours = value.get("p95_window_hours", default_window)
-    refresh_minutes = value.get("refresh_minutes", 5)
-    if type(window_hours) is not int or not 1 <= window_hours <= retention_hours:
-        window_hours = default_window
-    if type(refresh_minutes) is not int or not 1 <= refresh_minutes <= 60:
-        refresh_minutes = 5
-    return {
-        "p95_window_hours": window_hours,
-        "refresh_minutes": refresh_minutes,
-        "aggregation_retention_hours": retention_hours,
-        "updated_at": saved.get("updated_at") if isinstance(saved, dict) else None,
-    }
-
-
 def update_runtime_sampling_policy(payload: dict, registry=None) -> dict:
     if not isinstance(payload, dict):
         raise ValueError("Runtime sampling settings must be an object")
@@ -196,7 +148,7 @@ def telemetry_settings(registry=None) -> dict:
         recording_ratio = 0.1
     recording_ratio = min(1.0, max(0.0, recording_ratio))
     policy = runtime_sampling_policy(registry)
-    from telemetry.runtime_storage import clickhouse_connection, public_storage_target
+    from telemetry.runtime_storage import public_storage_target
     connection = clickhouse_connection(registry)
     target = public_storage_target(registry)
     display_connection = None
@@ -372,47 +324,6 @@ def _ai_summary_bucket(row: dict) -> str | None:
     return None
 
 
-def span_time_breakdown(root: dict | None, children: list[dict], total_ms: float, bucket_of) -> dict[str, float]:
-    """Time inside one request spent in each child-span bucket, counting overlapping time once.
-
-    ``bucket_of`` maps a child span to a bucket name or ``None`` to ignore it. When spans of different
-    buckets overlap, the time goes to the first bucket in name order. Without a root start time,
-    child durations are summed (capped at the request duration).
-    """
-    buckets: dict[str, list[tuple[float, float]]] = {}
-    root_start = _timestamp_epoch_ms((root or {}).get("timestamp"))
-    for row in children:
-        bucket = bucket_of(row)
-        if bucket is None:
-            continue
-        duration_ms = max(0.0, float(row.get("duration_ms") or 0.0))
-        if duration_ms <= 0 or total_ms <= 0:
-            continue
-        start = _timestamp_epoch_ms(row.get("timestamp"))
-        if root_start is None or start is None:
-            buckets.setdefault(bucket, []).append((0.0, min(total_ms, duration_ms)))
-            continue
-        offset = start - root_start
-        begin = max(0.0, offset)
-        end = min(total_ms, offset + duration_ms)
-        if end > begin:
-            buckets.setdefault(bucket, []).append((begin, end))
-
-    spent = {name: 0.0 for name in buckets}
-    if root_start is None:
-        for name, intervals in buckets.items():
-            spent[name] = min(total_ms, sum(end - start for start, end in intervals))
-        return spent
-    boundaries = sorted({point for intervals in buckets.values() for interval in intervals for point in interval})
-    for start, end in zip(boundaries, boundaries[1:]):
-        if end <= start:
-            continue
-        covering = next((name for name in sorted(buckets) if any(left <= start and right >= end for left, right in buckets[name])), None)
-        if covering is not None:
-            spent[covering] += end - start
-    return spent
-
-
 def _ratio(value) -> float | None:
     """Head-sampling ratio from the indexer.sampling.ratio resource attribute; None when unknown."""
     try:
@@ -448,43 +359,8 @@ def _top(rows: list[dict], count_key: str, limit: int) -> list[dict]:
     return sorted(rows, key=lambda row: row[count_key], reverse=True)[:limit]
 
 
-class ClickHouseRuntime:
-    def __init__(self) -> None:
-        from telemetry.runtime_storage import clickhouse_connection
-        configured = clickhouse_connection()
-        self.url = configured["url"]
-        parsed = urlsplit(self.url) if self.url else None
-        if parsed and (parsed.scheme not in {"http", "https"} or not parsed.hostname
-                       or parsed.username or parsed.password or parsed.query or parsed.fragment):
-            self.url = ""
-        self.user = configured["username"]
-        self.password = configured["password"]
-        self.database = configured["database"]
-        self.ssl_context = configured["ssl_context"]
-        self.table = os.getenv("TELEMETRY_CLICKHOUSE_FULL_TABLE", "otel_spans_full")
-        self.trace_table = os.getenv("TELEMETRY_CLICKHOUSE_TABLE", "otel_traces")
-        self.profile_table = os.getenv("TELEMETRY_PROFILE_TABLE", "otel_profiles")
-        self.window_hours = runtime_sampling_policy()["p95_window_hours"]
-        if (not _IDENTIFIER.fullmatch(self.database) or not _IDENTIFIER.fullmatch(self.table)
-                or not _IDENTIFIER.fullmatch(self.profile_table)):
-            raise ValueError("Invalid ClickHouse telemetry table configuration")
-
-    @property
-    def configured(self) -> bool:
-        return bool(self.url)
-
-    def rows(self, sql: str, project_id: str, revision_id: str, extra_parameters: dict[str, str] | None = None) -> list[dict]:
-        parameters = urlencode({"param_project_id": project_id, "param_revision_id": revision_id, **(extra_parameters or {})})
-        url = f"{self.url}/?{parameters}"
-        token = base64.b64encode(f"{self.user}:{self.password}".encode()).decode("ascii")
-        request = Request(
-            url,
-            data=(sql.rstrip() + " FORMAT JSONEachRow").encode("utf-8"),
-            headers={"Authorization": f"Basic {token}", "Content-Type": "text/plain"},
-            method="POST",
-        )
-        with urlopen(request, timeout=5, context=self.ssl_context) as response:
-            return [json.loads(line) for line in response.read().decode("utf-8").splitlines() if line]
+class ClickHouseRuntime(ClickHouse):
+    """What the Runtime pages show, read from the stored spans."""
 
     def requests(self, project_id: str, revision_id: str, outcome: str = "all", *, hide_unmatched_404: bool = False) -> dict:
         """Return bounded, privacy-shaped server request spans for one revision.
@@ -777,39 +653,6 @@ class ClickHouseRuntime:
             {"frame": frame, "sample_percentage": round(100 * count / total_samples, 1)}
             for frame, count in sorted(frame_samples.items(), key=lambda item: (-item[1], item[0]))[:10]
         ], str(rows[0].get("event_type") or "") or None
-
-    def unscoped_rows(self, sql: str) -> list[dict]:
-        if not self.configured:
-            raise RuntimeError("ClickHouse is not configured")
-        token = base64.b64encode(f"{self.user}:{self.password}".encode()).decode("ascii")
-        request = Request(
-            f"{self.url}/",
-            data=(sql.rstrip() + " FORMAT JSONEachRow").encode("utf-8"),
-            headers={"Authorization": f"Basic {token}", "Content-Type": "text/plain"},
-            method="POST",
-        )
-        with urlopen(request, timeout=10) as response:
-            return [json.loads(line) for line in response.read().decode("utf-8").splitlines() if line]
-
-    def execute(
-        self,
-        sql: str,
-        body: bytes | None = None,
-        extra_parameters: dict[str, str] | None = None,
-        timeout: int = 15,
-    ) -> None:
-        if not self.configured:
-            raise RuntimeError("ClickHouse is not configured")
-        token = base64.b64encode(f"{self.user}:{self.password}".encode()).decode("ascii")
-        query = urlencode({"database": self.database, **(extra_parameters or {}), **({"query": sql} if body is not None else {})})
-        request = Request(
-            f"{self.url}/?{query}",
-            data=body if body is not None else sql.encode("utf-8"),
-            headers={"Authorization": f"Basic {token}", "Content-Type": "text/plain"},
-            method="POST",
-        )
-        with urlopen(request, timeout=timeout) as response:
-            response.read()
 
     def delete_requests(self, project_id: str, revision_id: str, trace_ids: list[str]) -> dict:
         """Permanently remove the selected request traces within one indexed revision."""

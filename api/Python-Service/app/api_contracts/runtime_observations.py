@@ -21,9 +21,9 @@ class RuntimeUnavailable(LookupError):
 
 def observed_responses(project_id: str, revision_id: str, *, runtime: Any = None) -> list[dict[str, Any]]:
     """``[{"method", "route", "status_code", "requests"}]`` for the revision, most frequent first."""
-    from telemetry.runtime import _SCOPE, ClickHouseRuntime
+    from telemetry.clickhouse import SPAN_SCOPE, ClickHouse
 
-    runtime = runtime or ClickHouseRuntime()
+    runtime = runtime or ClickHouse()
     if not runtime.configured:
         raise RuntimeUnavailable("Runtime telemetry is not configured, so live traffic cannot be compared.")
     table = f"`{runtime.database}`.`{runtime.table}`"
@@ -31,7 +31,7 @@ def observed_responses(project_id: str, revision_id: str, *, runtime: Any = None
     sql = (
         "SELECT upper(SpanAttributes['http.request.method']) AS method, HttpRoute AS route, "
         "toInt32OrNull(SpanAttributes['http.response.status_code']) AS status_code, count() AS requests "
-        f"FROM {table} WHERE {_SCOPE}{window} AND SpanKind = 'Server' AND HttpRoute != '' "
+        f"FROM {table} WHERE {SPAN_SCOPE}{window} AND SpanKind = 'Server' AND HttpRoute != '' "
         f"GROUP BY method, route, status_code ORDER BY requests DESC LIMIT {MAX_ROWS}"
     )
     try:

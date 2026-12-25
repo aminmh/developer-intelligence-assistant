@@ -11,8 +11,6 @@ agent_tools/testing.py:
   - projects.frontend.service
 api_contracts/ai_drift.py:
   - telemetry.analysis
-api_contracts/runtime_observations.py:
-  - telemetry.runtime
 api_contracts/service.py:
   - testguard.crossapp
   - testguard.service
@@ -49,15 +47,6 @@ code_quality/http.py:
   - telemetry.sentry.store
 code_quality/live.py:
   - regression.replay
-code_quality/live_performance.py:
-  - telemetry.runtime
-  - telemetry.span_schema
-code_quality/performance.py:
-  - telemetry.runtime
-  - telemetry.span_schema
-code_quality/revision_deletion.py:
-  - telemetry.rollups
-  - telemetry.runtime
 code_quality/rule_assist.py:
   - telemetry.analysis
 code_quality/rule_code.py:
@@ -73,10 +62,6 @@ code_quality/service.py:
   - telemetry.browser
 data_admin/deletion.py:
   - code_quality.revision_deletion
-  - telemetry.runtime
-data_admin/inventory.py:
-  - telemetry.rollups
-  - telemetry.runtime
 data_checks/draft.py:
   - code_quality.rule_index
   - telemetry.analysis
@@ -143,8 +128,6 @@ regression/ranking.py:
   - telemetry.sentry.spans
 regression/replay.py:
   - code_quality.performance
-  - telemetry.runtime
-  - telemetry.span_schema
   - testguard.compare
 regression/replay_service.py:
   - code_quality.performance
@@ -198,7 +181,6 @@ telemetry/retention.py:
 telemetry/runtime.py:
   - telemetry.sentry.spans
 telemetry/sentry/spans.py:
-  - telemetry.runtime
   - telemetry.span_schema
 telemetry/source.py:
   - code_quality.revision_deletion

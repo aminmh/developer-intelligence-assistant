@@ -213,7 +213,7 @@ def test_runtime_summary_reads_rollups_and_live_spans_in_one_query(monkeypatch):
     monkeypatch.setattr("telemetry.profiles.profile_edges", lambda *_args: {"edges": [], "samples": 0, "profiles": 0, "hot_path_share": {}})
     monkeypatch.setattr("telemetry.profiles.method_hook_edges", lambda *_args: [])
     monkeypatch.setattr(
-        "telemetry.runtime.runtime_sampling_policy",
+        "telemetry.clickhouse.runtime_sampling_policy",
         lambda _registry=None: {
             "p95_window_hours": 24,
             "refresh_minutes": 5,
@@ -257,7 +257,7 @@ def test_runtime_request_reads_are_revision_scoped_and_privacy_shaped(monkeypatc
     monkeypatch.setattr(ClickHouseRuntime, "configured", property(lambda _self: True))
     monkeypatch.setattr(ClickHouseRuntime, "rows", rows)
     monkeypatch.setattr(
-        "telemetry.runtime.runtime_sampling_policy",
+        "telemetry.clickhouse.runtime_sampling_policy",
         lambda _registry=None: {"p95_window_hours": 24, "refresh_minutes": 5, "aggregation_retention_hours": 168},
     )
     clickhouse = ClickHouseRuntime()
@@ -300,7 +300,7 @@ def test_runtime_request_list_filters_errors_and_slow_requests_before_the_limit(
     monkeypatch.setattr(ClickHouseRuntime, "configured", property(lambda _self: True))
     monkeypatch.setattr(ClickHouseRuntime, "rows", rows)
     monkeypatch.setattr(
-        "telemetry.runtime.runtime_sampling_policy",
+        "telemetry.clickhouse.runtime_sampling_policy",
         lambda _registry=None: {"p95_window_hours": 24, "refresh_minutes": 5, "aggregation_retention_hours": 168},
     )
     clickhouse = ClickHouseRuntime()
@@ -370,7 +370,7 @@ def test_runtime_request_endpoint_validates_and_forwards_unmatched_filter(monkey
 def test_runtime_request_detail_rejects_malformed_trace_id(monkeypatch):
     import pytest
     monkeypatch.setattr(
-        "telemetry.runtime.runtime_sampling_policy",
+        "telemetry.clickhouse.runtime_sampling_policy",
         lambda _registry=None: {"p95_window_hours": 24, "refresh_minutes": 5, "aggregation_retention_hours": 168},
     )
 
@@ -382,7 +382,7 @@ def test_runtime_request_delete_is_bounded_parameterized_and_revision_scoped(mon
     captured = []
     trace_ids = ["a" * 32, "B" * 32]
     monkeypatch.setattr(
-        "telemetry.runtime.runtime_sampling_policy",
+        "telemetry.clickhouse.runtime_sampling_policy",
         lambda _registry=None: {"p95_window_hours": 24, "refresh_minutes": 5, "aggregation_retention_hours": 168},
     )
     monkeypatch.setattr(ClickHouseRuntime, "configured", property(lambda _self: True))
@@ -432,7 +432,7 @@ def test_runtime_request_delete_rejects_unbounded_or_invalid_trace_ids(monkeypat
     import pytest
 
     monkeypatch.setattr(
-        "telemetry.runtime.runtime_sampling_policy",
+        "telemetry.clickhouse.runtime_sampling_policy",
         lambda _registry=None: {"p95_window_hours": 24, "refresh_minutes": 5, "aggregation_retention_hours": 168},
     )
     monkeypatch.setattr(ClickHouseRuntime, "configured", property(lambda _self: True))
@@ -453,7 +453,7 @@ def test_runtime_request_delete_rejects_traces_outside_the_current_list(monkeypa
     import pytest
 
     monkeypatch.setattr(
-        "telemetry.runtime.runtime_sampling_policy",
+        "telemetry.clickhouse.runtime_sampling_policy",
         lambda _registry=None: {"p95_window_hours": 24, "refresh_minutes": 5, "aggregation_retention_hours": 168},
     )
     monkeypatch.setattr(ClickHouseRuntime, "configured", property(lambda _self: True))
@@ -481,7 +481,7 @@ def test_runtime_delete_endpoint_publishes_refresh_after_success(monkeypatch, tm
     monkeypatch.setattr(http, "authorize_internal", lambda _request: None)
     monkeypatch.setattr(http, "get_registry", Registry)
     monkeypatch.setattr(
-        "telemetry.runtime.runtime_sampling_policy",
+        "telemetry.clickhouse.runtime_sampling_policy",
         lambda _registry=None: {"p95_window_hours": 24, "refresh_minutes": 5, "aggregation_retention_hours": 168},
     )
     monkeypatch.setattr(
@@ -552,7 +552,7 @@ def test_runtime_request_detail_exposes_bounded_method_hook_counts(monkeypatch):
         lambda *_args: {"excimer_hotspots": []},
     )
     monkeypatch.setattr(
-        "telemetry.runtime.runtime_sampling_policy",
+        "telemetry.clickhouse.runtime_sampling_policy",
         lambda _registry=None: {
             "p95_window_hours": 24,
             "refresh_minutes": 5,
@@ -631,7 +631,7 @@ def test_runtime_request_detail_compares_a_request_without_method_calls_with_its
     monkeypatch.setattr(ClickHouseRuntime, "configured", property(lambda _self: True))
     monkeypatch.setattr(ClickHouseRuntime, "rows", rows)
     monkeypatch.setattr(ClickHouseRuntime, "_trace_ai_summary", lambda *_args: {"excimer_hotspots": []})
-    monkeypatch.setattr("telemetry.runtime.runtime_sampling_policy", lambda _registry=None: {
+    monkeypatch.setattr("telemetry.clickhouse.runtime_sampling_policy", lambda _registry=None: {
         "p95_window_hours": 24, "refresh_minutes": 5, "aggregation_retention_hours": 168})
 
     detail = ClickHouseRuntime().request_detail("pizza", "rev_test", "a" * 32)
