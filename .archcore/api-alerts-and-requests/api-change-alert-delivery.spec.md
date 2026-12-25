@@ -79,7 +79,7 @@ Excluded: a relay that we host for several customers, end-to-end sealing (requir
 9. The contracts module MUST read stored revisions one at a time, in the order announced, and MUST NOT make the upload request wait for them.
 10. WHEN a revision becomes ready, the service MUST skip each contract whose read of that revision is already recorded as `valid` or `missing`. It MUST read contracts with no recorded read, or whose read `failed`.
 11. IF a newer revision on the same branch has already been read, THEN reading an older revision MUST NOT record an event and MUST NOT change the contract's latest version.
-12. WHEN a generated document arrives for a commit whose archive is stored, the service MUST ingest it at once, whether or not the revision is ready. Before that, it MUST keep the document as today.
+12. WHEN a generated document arrives for a commit whose archive is stored, the service MUST ingest it at once, whether or not the revision is ready. Before that, it MUST keep the document, and ingest it when the archive is stored.
 13. WHEN code drift judges a provider revision, it MUST use the contract version read from that revision when there is one, not the newest version.
 14. WHEN provider conformance checks a revision, it MUST do the same for repository-path and generated contracts of that project.
 15. WHEN an event's revision is not ready, its origin's `indexed_at` MUST be empty.
@@ -93,7 +93,7 @@ A revision that waits for a matching deployment is not announced as stored. Its 
 18. WHEN code drift finds operations that a model will review, the service MUST record the `code` event at once with `review: pending`, and the ready hook MUST return without waiting for the model.
 19. A pending event MUST hold the findings that need no model, plus one `code_behind_operation_changed` item per candidate operation, saying that AI review is running.
 20. WHEN a pending event has a `breaking` item, the service MUST push it to every client. WHEN its most severe item is `risky`, the service MUST push and list it only for clients that sent `updates=1`.
-21. WHEN a review ends, the service MUST, in one transaction, store the final items, severity and summary in the same event, set `review: done`, and give it a `seq` higher than any used before. It MUST then push the event to every client that may see it.
+21. WHEN a review ends, the service MUST, in one transaction, store the final items, severity and summary in the same event, set `review: done`, and give it a `seq` higher than any used before. It MUST then push the event to every client that may see it. An event that ends `safe`, or that is on another branch, MUST be pushed only to clients that sent `updates=1`.
 22. IF the review leaves no items, THEN the service MUST set `review: cleared`. It MUST send the cleared event to `updates=1` clients that ask with a cursor, and MUST NOT list it to anyone else.
 23. WHILE an event is pending and not breaking, the extension MUST show it in the panel and on affected lines as "AI review running", and MUST NOT show a notification.
 24. WHEN a review ends with a `breaking` or `risky` item, the extension MUST replace the cached event and its detail, and notify once, unless it already notified for this event.
@@ -109,7 +109,7 @@ A revision that waits for a matching deployment is not announced as stored. Its 
 31. Service files MUST use absolute program paths and MUST NOT contain secrets. The frp token stays in @deploy/frp/frpc.env with mode 600.
 32. WHEN a tunnel service starts, it MUST refuse to publish a port where no gateway answers or that serves more than the IDE API, and try again after a delay.
 33. WHEN `just ide-services status` runs, it MUST check these in order and name the first that fails, with its fix: the app, the gateway, the tunnel service, public `/healthz` (200), public `/api/config` (404), public `/api/ide/me` without a token (401).
-34. WHEN Docker or the host restarts, every container the alerts need MUST start again unless the user stopped it. `python-api`, `qdrant`, `minio`, `tusd` and `neo4j` have no restart policy today.
+34. WHEN Docker or the host restarts, every container the alerts need MUST start again unless the user stopped it. These are `python-api`, `qdrant`, `minio`, `tusd`, `neo4j` and web.
 35. WHEN the services or the app are uninstalled, the uninstaller MUST remove the service files and stop the services.
 36. On Linux, IF user services would stop at sign-out, THEN install MUST say so and name the command that keeps them running.
 37. The user guide MUST present the quick tunnel as a trial option only.
@@ -167,6 +167,7 @@ A revision that waits for a matching deployment is not announced as stored. Its 
 | Alerts spec, clauses 1 and 39–45 | A repository-path contract may be read before its revision is ready (clauses 7–11 here) |
 | Alerts spec, clauses 10c–10f | The findings arrive as an update of a recorded event (clauses 18–29) |
 | Alerts spec, clause 11 | Adds the pending exception (clause 20) |
+| Alerts spec, clause 43 | The end of a review of a branch event is pushed to clients that show it (clause 21) |
 | Alerts spec, clause 13b | Long-polling is per project (clauses 1–5) |
 | Alerts spec, clause 14 | For the relay, impact is computed when published and refreshed on a new consumer revision (clause 51) |
 | Alerts spec, clauses 49–50 | Generated documents need the archive, not a ready revision (clause 12) |
@@ -208,5 +209,10 @@ Check map (Python tests: `docker compose run --rm --no-deps python-api python -m
 - 2026-12-25, read in the code: the review runs inside the index worker's lock and before the release gate's hook, so it also delays the next indexing job and the gate's checks. Clause 27 removes both waits.
 - 2026-12-25, read in the code: acknowledged events stay mixed with new ones, the sidebar icon has no number, "Regenerate API client" is offered for drafts and usage changes where it does nothing, and "Propose Contract Update" is missing from the menu. Clauses 53–57 fix these.
 - 2026-12-25, corrected: `neo4j` added to clause 34. AI review finds the operations it judges in the code graph (@api/Python-Service/app/api_contracts/ai_drift.py), so code alerts need it. Docker does not apply `depends_on` when it restarts containers by itself.
+- 2026-12-25, built: clauses 1–37 and 53–57, except what the plan's T3, T9, T10 and T14 still have to check on a real host. The limits in the table above describe the code before that. The relay (clauses 38–52) is not built.
+- 2026-12-25, built: only the search for candidates (code graph and diffs) stays in the ready hook. The table of events is the review queue, so nothing extra is stored for a restart: an interrupted review finds its candidates again from the two revisions. Source code is never stored for a review.
+- 2026-12-25, built: `forget acknowledgements` (clause 26) applies when the review finds a `breaking` or `risky` effect. If the model failed, nothing new was found, so an acknowledged event stays acknowledged.
+- 2026-12-25, built: a running review is marked on affected lines as information, not as a warning, and never hides a certain change of the same call.
+- 2026-12-25, not verified: launchd and systemd were stand-ins in the tests. macOS may stop a service from reading an external volume; `just ide-services status` then points to its log and to Full Disk Access.
 - Open: the relay RFC's decisions. This spec assumes its proposals: level Contract by default, a 72-hour limit when the instance is offline, and no code generation. The user has not confirmed them.
 - Open: the 5-minute review limit (clause 28) and the 10-second target (clause 17) are assumptions.

@@ -16,6 +16,7 @@ Not covered: what the handler calls (services, queries), and routes registered a
 ## Surface
 
 - `GET /api/ide/projects/{project}/request-handlers`: `back_ends`, each with `project_id`, `matched_by`, `available`, `reason` or `handlers`, a map from "METHOD address" to `handler`, `file`, `line`, `route`, `declared` and, when not certain, `possible`; and `hidden`, the number of back ends left out.
+- `GET /api/ide/projects/{project}/api-handler?method=&path=&source=1`: the same for one address, also one the front end never calls. Each back end has `commit_sha` and `handlers`, a list; with `source`, a handler has its own lines. The rules are clauses 6 to 11 of @.archcore/api-alerts-and-requests/cross-team-requests.spec.md.
 
 ## Normative Behavior
 

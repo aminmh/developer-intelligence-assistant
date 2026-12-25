@@ -40,7 +40,7 @@ Excluded: free chat between agents, starting an agent because a request arrived,
 - @ide/mcp/dia_mcp.py: tools `draft_request` and `get_requests`.
 - @ide/vscode/: a "Requests" section above "API changes" in the sidebar, and a request page that opens in an editor tab (@ide/vscode/src/requestPage.ts, new).
 
-The MCP server has 29 tools today. This adds four.
+Parts A and B are built and part C is not. The MCP server had 29 tools before; the two of parts A and B make 31, and part C adds two more.
 
 **A request**
 
@@ -69,7 +69,7 @@ The MCP server has 29 tools today. This adds four.
 
 1. WHEN `get_api_changes` is called, the MCP server MUST return the project's open change events, newest first, at most 20. Each MUST have its kind, severity, affected operations, commit and time, and the affected calls in this project with file and line.
 2. WHEN an operation is given, the tool MUST return only events that touch it. WHEN `after` is given, it MUST return only later events, and it MUST always return the cursor to use next.
-3. The tool MUST mark drafts, changes on branches that are not merged, and events whose AI review is still running, so an agent does not treat them as final.
+3. The tool MUST mark drafts, changes on branches that are not merged, and events whose AI review is still running, so an agent does not treat them as final. WHEN `after` is given, it MUST name changes whose review found no effect as withdrawn, apart from the others.
 4. The tool MUST NOT acknowledge an event. That stays the developer's action.
 5. The setup snippet in @ide/mcp/README.md MUST tell agents to call the tool before changing code that calls an API, and again before reporting that work as done. The session-start hook MUST name the tool.
 
@@ -216,5 +216,6 @@ Check map (Python: `docker compose run --rm --no-deps python-api python -m pytes
 - 2026-12-25, corrected after a review against the code: old tokens count as `agent` (clause 13), so everyone's current VS Code token can neither send nor answer. Clause 15a tells them, and clause 18 now lets a teammate get an `editor` token too.
 - 2026-12-25, corrected: only the MCP tool was kept from returning the other team's text (clause 40). An agent could have read it from the list route or the stream with its own token. Clause 14a closes this.
 - 2026-12-25: the screens and this spec differed in two places. Clause 28f adds "Regenerate API client", which the screen for a finished request shows. The screen for a draft has no choice of contract or `place`; clause 25 asks for both.
+- 2026-12-25, built: a closure handler, or a method outside the project, gets its name, file and line but no source, because only its first line is known. The answer says so.
 - Open: the numbers in clauses 22, 24 and 39 are assumptions.
 - Open: whether clause 8 also needs a switch that the back-end team controls. This spec relies on project access alone.

@@ -26,27 +26,27 @@ Background review comes after the stable host because its gain is smaller: a cod
 
 ### Phase 1: Independent polling and panel fixes
 
-1. [ ] T1 Move the polling logic out of `extension.ts` into a module without `vscode`, with one loop, cursor and backoff per project; stop only the project that answers 403, and all loops on 401
+1. [x] T1 Move the polling logic out of `extension.ts` into a module without `vscode`, with one loop, cursor and backoff per project; stop only the project that answers 403, and all loops on 401
 
    - files: @ide/vscode/src/delivery.ts @ide/vscode/src/extension.ts @ide/vscode/test/delivery.test.ts
    - covers: api-change-alert-delivery#1-5
    - done when: `npm test` in @ide/vscode/ passes, with one test where project B holds its request while A's event is shown, and one where B answers 403
-   - proof: —
+   - proof: npm test in ide/vscode (test/delivery.test.ts) @ 32fe79d
 
-2. [ ] T2 Retry the first connection while the server is unreachable
+2. [x] T2 Retry the first connection while the server is unreachable
 
    - files: @ide/vscode/src/delivery.ts @ide/vscode/src/extension.ts @ide/vscode/test/delivery.test.ts
    - covers: api-change-alert-delivery#6
    - done when: a test starts with a refused connection, the server appears, and the extension connects without a command
-   - proof: —
+   - proof: npm test in ide/vscode (test/delivery.test.ts, test/extension.test.ts) @ 32fe79d
 
-3. [ ] T22 Fix the panel: "Seen" group, icon number, working menus and a line per unreachable project
+3. [x] T22 Fix the panel: "Seen" group, icon number, working menus and a line per unreachable project
 
    - files: @ide/vscode/src/tree.ts @ide/vscode/src/extension.ts @ide/vscode/src/model.ts @ide/vscode/package.json @ide/vscode/test/units.test.ts
    - covers: api-change-alert-delivery#53-57
    - needs: T1
    - done when: `npm test` in @ide/vscode/ passes, with one test per event kind for the commands it offers
-   - proof: —
+   - proof: npm test in ide/vscode (test/extension.test.ts) @ 32fe79d
 
 4. [ ] T3 Release extension 0.2.0, and correct the guide's "about 25 seconds" text
 
@@ -54,48 +54,55 @@ Background review comes after the stable host because its gain is smaller: a cod
    - covers: none
    - needs: T1, T2, T22
    - done when: the `.vsix` builds, and an alert through a real tunnel with two projects arrives without the 25-second wait
+   - open: the `.vsix` 0.2.0 builds (32fe79d). The check through a real tunnel and the guide's text are left
    - proof: —
 
 ### Phase 2: Early contract read
 
-4. [ ] T4 Add the `stored` hook to the core and announce it after `upload_git_snapshot` releases the registry lock
+4. [x] T4 Add the `stored` hook to the core and announce it after `upload_git_snapshot` releases the registry lock
 
    - files: @api/Python-Service/app/index/revision_hooks.py @api/Python-Service/app/telemetry/source.py @api/Python-Service/app/main.py @api/Python-Service/app/tests/test_revision_hooks.py
    - covers: api-change-alert-delivery#7, api-change-alert-delivery#F1
    - done when: a hook that raises does not fail the upload, and `tests/test_module_boundaries.py` still passes
+   - proof: pytest tests/test_revision_hooks.py tests/test_module_boundaries.py @ 964ae60
 
-5. [ ] T5 Write the ordering tests first: early read then ready, two commits read before either is ready, an older commit read late, a revert commit, a branch commit, and a failed early read
+5. [x] T5 Write the ordering tests first: early read then ready, two commits read before either is ready, an older commit read late, a revert commit, a branch commit, and a failed early read
 
    - files: @api/Python-Service/app/tests/test_contract_early_read.py
    - covers: api-change-alert-delivery#8-11, api-change-alert-delivery#F1-F2
    - done when: the tests run, and those for clauses 8, 10 and 11 fail for the expected reason
+   - proof: pytest tests/test_contract_early_read.py @ 964ae60
 
-6. [ ] T6 Read contracts from stored revisions on one background thread; skip revisions already read; never let an older revision become the latest version
+6. [x] T6 Read contracts from stored revisions on one background thread; skip revisions already read; never let an older revision become the latest version
 
    - files: @api/Python-Service/app/api_contracts/service.py @api/Python-Service/app/api_contracts/store.py
    - covers: api-change-alert-delivery#8-11, api-change-alert-delivery#15-16
    - needs: T4, T5
    - done when: `python -m pytest tests/test_contract_early_read.py` passes
+   - proof: pytest tests/test_contract_early_read.py @ 964ae60
 
-7. [ ] T7 Ingest generated documents once the archive is stored
+7. [x] T7 Ingest generated documents once the archive is stored
 
    - files: @api/Python-Service/app/api_contracts/service.py @api/Python-Service/app/tests/test_contract_early_read.py
    - covers: api-change-alert-delivery#12
    - needs: T6
    - done when: a document uploaded while its revision is `indexing` records its event at once
+   - proof: pytest tests/test_contract_early_read.py @ 964ae60
 
-8. [ ] T8 Make code drift and provider conformance use the revision's own contract version, generated contracts included
+8. [x] T8 Make code drift and provider conformance use the revision's own contract version, generated contracts included
 
    - files: @api/Python-Service/app/api_contracts/service.py @api/Python-Service/app/tests/test_contract_early_read.py @api/Python-Service/app/tests/test_contract_conformance.py
    - covers: api-change-alert-delivery#13-14
    - needs: T6
    - done when: with a newer contract already read, the older ready revision reports no finding that belongs to the newer contract
+   - proof: pytest tests/test_contract_early_read.py tests/test_contract_conformance.py @ 964ae60
 
 9. [ ] T9 Measure on one real back-end project: time from archive stored to alert shown, before and after
 
    - files: this plan's Clarifications, @README.md, `api-change-alerts.html` on branch `gh-pages`
    - covers: api-change-alert-delivery#17
    - done when: both times are recorded here, and the guide says that contract alerts no longer wait for indexing
+   - open: see Measured times in the Clarifications
 
 ### Phase 3: Stable host
 
@@ -104,25 +111,29 @@ Background review comes after the stable host because its gain is smaller: a cod
     - files: @api/docker-compose.yml
     - covers: api-change-alert-delivery#34
     - done when: after a Docker restart, `python-api`, `qdrant`, `minio`, `tusd`, `neo4j` and web run again; after `just stop` and a Docker restart, they do not
+    - open: the policy is set and a test checks it (`tests/installer/test_compose.py`, e2f60c3). Docker was not restarted
 
-11. [ ] T11 Install, report and remove the gateway and tunnel as launchd or systemd user services
+11. [x] T11 Install, report and remove the gateway and tunnel as launchd or systemd user services
 
     - files: @scripts/ide-services.py @justfile @scripts/tests/test_ide_services.py
     - covers: api-change-alert-delivery#30-33, api-change-alert-delivery#36, api-change-alert-delivery#F4
     - done when: `python3 -m unittest discover -s scripts/tests -v` passes, including a check that no generated file holds the frp token
+    - proof: python3 -m unittest discover -s scripts/tests @ e2f60c3
 
-12. [ ] T12 Add the named Cloudflare tunnel, with the same two safety checks as the frp script
+12. [x] T12 Add the named Cloudflare tunnel, with the same two safety checks as the frp script
 
     - files: @scripts/ide-tunnel-cloudflare.sh @justfile @scripts/tests/test_ide_services.py
     - covers: api-change-alert-delivery#30, api-change-alert-delivery#32
     - done when: the script refuses port 3000 (the web app) and a port where nothing answers
+    - proof: python3 -m unittest discover -s scripts/tests @ e2f60c3
 
-13. [ ] T13 Remove the services on uninstall
+13. [x] T13 Remove the services on uninstall
 
     - files: @scripts/installer/uninstall.py @scripts/installer/tests/test_uninstall.py @.archcore/clean-uninstall.spec.md
     - covers: api-change-alert-delivery#35
     - needs: T11
     - done when: `python3 -m unittest discover -s scripts/installer/tests -v` passes
+    - proof: python3 -m unittest discover -s scripts/installer/tests @ e2f60c3
 
 14. [ ] T14 Restart the host once and check the full path from an outside network; rewrite the guide's public-access step
 
@@ -130,10 +141,11 @@ Background review comes after the stable host because its gain is smaller: a cod
     - covers: api-change-alert-delivery#37
     - needs: T10, T11
     - done when: `just ide-services status` passes after the restart with no manual start, and the guide presents the quick tunnel for trials only
+    - open: both READMEs and docs/installation.md are done (e2f60c3). The host restart, the check from an outside network and the guide are left
 
 ### Phase 4: Background AI review
 
-15. [ ] T15 Record code events before the review, finish them in a background worker, and teach the clients about updates. In order:
+15. [x] T15 Record code events before the review, finish them in a background worker, and teach the clients about updates. In order:
     - T15a separate finding candidates from asking the model;
     - T15b add the `review` column and `finish_review`, which raises `seq` and `sqlite_sequence` in one transaction;
     - T15c add the review worker, its restart recovery and its 5-minute limit;
@@ -144,6 +156,7 @@ Background review comes after the stable host because its gain is smaller: a cod
     - covers: api-change-alert-delivery#18-29, api-change-alert-delivery#F3
     - needs: T1
     - done when: the three test suites pass, a client without `updates=1` shows each event once and never sees a `risky` event before its review ends, and the next index job starts while a review is still running
+    - proof: pytest tests/test_contract_background_review.py, npx tsx --test tests/ideRoutes.test.ts, npm test in ide/vscode @ 64d6041
 
 ### Phase 5: Self-hosted relay
 
@@ -216,10 +229,11 @@ Background review comes after the stable host because its gain is smaller: a cod
 
 ## Clarifications
 
-- 2026-12-25: written against branch `release.1.10.0` at `f2df7dd`. Nothing here is built.
+- 2026-12-25: written against branch `release.1.10.0` at `f2df7dd`.
+- 2026-12-25: Phases 1 to 4 are built on branch `feature/api-change-alert-delivery`. T3, T9, T10 and T14 stay open: each needs a check on a real host, tunnel or back end, or the user guide.
 - 2026-12-25: order changed from the first suggestion. S4 now comes before S3, and S3 no longer notifies before the review, because the review can find that nothing changed.
 - 2026-12-25: Phases 1, 2 and 3 do not depend on each other and can run in parallel.
 - 2026-12-25: T22 added after the extension's UI was reviewed. It does not depend on cross-team requests. It was first called T2a and had no number, so progress tracking did not count it.
 - 2026-12-25: `neo4j` added to T10, because AI review reads the code graph. Web already restarts by itself.
-- 2026-12-25: tasks get their `proof` line when their phase starts. Phase 1 has them.
-- Measured times for T9: to be recorded.
+- 2026-12-25: tasks get their `proof` line when their phase starts. Phases 1 to 4 have them.
+- Measured times for T9: to be recorded. The database read on 2026-12-25 held no past contract or code event, so history gives no "before" time. Measure one commit without this change and one with it.

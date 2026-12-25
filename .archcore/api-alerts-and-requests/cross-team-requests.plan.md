@@ -23,19 +23,19 @@ Let a developer's coding agent get facts about the other team's project from DIA
 
 ### Phase 1: Lookup tools
 
-1. [ ] T1 Add `get_api_changes` to the MCP server, over the existing event routes
+1. [x] T1 Add `get_api_changes` to the MCP server, over the existing event routes
 
    - files: @ide/mcp/dia_mcp.py @ide/mcp/test_dia_mcp.py
    - covers: cross-team-requests#1-4
    - done when: `python3 -m unittest test_dia_mcp` in @ide/mcp/ passes, with a draft and an unmerged change marked as such, and no acknowledgement sent
-   - proof: —
+   - proof: python3 -m unittest test_dia_mcp in ide/mcp @ 5b258e2
 
-2. [ ] T2 Look up the handler of one address, and add the IDE route and `get_api_handler`
+2. [x] T2 Look up the handler of one address, and add the IDE route and `get_api_handler`
 
    - files: @api/Python-Service/app/projects/frontend/handlers.py @api/Python-Service/app/routers/frontend.py @web/src/server/ideRoutes.ts @ide/mcp/dia_mcp.py @api/Python-Service/app/tests/test_frontend_handlers.py @web/tests/ideImpactRoutes.test.ts @ide/mcp/test_dia_mcp.py
    - covers: cross-team-requests#6-11
    - done when: an endpoint that the front end never calls is found, a teammate token gets no source, and a secret in a handler is redacted
-   - proof: —
+   - proof: pytest tests/test_frontend_handlers.py, npx tsx --test tests/ideImpactRoutes.test.ts, python3 -m unittest test_dia_mcp @ 5b258e2
 
 3. [ ] T3 Tell agents when to use both tools, and release
 
@@ -43,6 +43,7 @@ Let a developer's coding agent get facts about the other team's project from DIA
    - covers: cross-team-requests#5
    - needs: T1, T2
    - done when: in a real Claude Code session on a front-end project, the agent calls `get_api_changes` before it edits an API call
+   - open: the snippet, the session-start hook and version 0.5.0 are done (5b258e2). The check in a real session is left
    - proof: —
 
 4. [ ] T4 Look for real cases before building Phase 2
@@ -166,7 +167,8 @@ Let a developer's coding agent get facts about the other team's project from DIA
 
 ## Clarifications
 
-- 2026-12-25: written against branch `release.1.10.0` at `f2df7dd`. Nothing here is built.
+- 2026-12-25: written against branch `release.1.10.0` at `f2df7dd`.
+- 2026-12-25: Phase 1 is built on branch `feature/api-change-alert-delivery`, except the check in a real session (T3). Phase 2 waits for the user's decision in T4.
 - 2026-12-25: recommended order across both plans: alert delivery Phases 1 and 2, then this plan's Phase 1, then the decision in T4.
 - 2026-12-25: T10 grew from a panel group to a section and a page, after the extension's UI was reviewed. Screens for T10, and for T22 of the alert delivery plan: https://claude.ai/artifact/7TD2CsEB4tXPdnMjaZQhAh. Their colors are samples; the extension must use the colors of the user's VS Code theme.
 - 2026-12-25: reviewed against the code. T5, T8, T9 and T10 now cover old tokens, a second token for teammates, and keeping the other team's text away from agent tokens. The reasons are in the spec's Clarifications.
