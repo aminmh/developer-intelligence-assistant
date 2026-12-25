@@ -1,18 +1,20 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Set up API change alerts in VS Code — Developer Intelligence Assistant guide"><title>API change alerts · Developer Intelligence Assistant</title><link rel="stylesheet" href="style.css"><style>.table-scroll{overflow-x:auto;margin:1rem 0}.table-scroll table{border-collapse:collapse;width:100%;min-width:34rem}.table-scroll th,.table-scroll td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}.table-scroll th{background:var(--soft)}main :not(pre)>code{overflow-wrap:anywhere}</style></head><body><header><p class="eyebrow">User guide</p><h1>API change alerts in VS Code</h1><p class="lede">When a back-end developer changes an API, the front-end developers who use it find out right away, in their editor. That holds even when they work on another network. This page shows how to set it up from start to finish.</p><details class="topics"><summary>Topics</summary><nav aria-label="Guide topics"><a href="index.html">Overview</a><a href="architecture.html">Architecture</a><a href="install.html">Install and recovery</a><a href="git-sign-in.html">Sign in with Git</a><a href="workflows.html">Index and Chat</a><a href="business-rules.html">Business rule documents</a><a href="frontend-assistant.html">Front-End assistant</a><a href="api-change-alerts.html">API change alerts</a><a href="schema.html">Database schema</a><a href="data-checks.html">Data checks</a><a href="quality.html">Code Quality</a><a href="live-checks.html">Live checks</a><a href="regression-tracker.html">Regression tracker</a><a href="release-gate.html">Release gate</a><a href="coding-agents.html">Coding agents (MCP)</a><a href="agent-tests.html">Tests written by agents</a><a href="check-ins.html">Check-ins</a><a href="improvement-plan.html">Check-in improvement plan</a><a href="project-handoff.html">Project handoff</a><a href="runtime.html">Runtime telemetry</a><a href="live-screens.html">Live screens</a><a href="reference.html">Reference and limits</a></nav></details><details class="topics"><summary>On this page</summary><nav aria-label="On this page"><a href="#how-it-works">How it works</a><a href="#what-you-need">What you need</a><a href="#part-1-the-host-the-back-end-side">Part 1: The host (the back-end side)</a><a href="#part-2-make-it-reachable-from-outside-your-network">Part 2: Make it reachable from outside your network</a><a href="#part-3-invite-a-developer">Part 3: Invite a developer</a><a href="#part-4-the-outside-developer">Part 4: The outside developer</a><a href="#part-5-check-that-it-works">Part 5: Check that it works</a><a href="#what-the-alerts-look-like">What the alerts look like</a><a href="#keeping-contracts-accurate">Keeping contracts accurate</a><a href="#troubleshooting">Troubleshooting</a><a href="#security-notes-and-limits">Security notes and limits</a></nav></details></header><main><div class="callout"><strong>New after Release 1.0.</strong> This feature came with <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/20">pull request #20</a>, now merged into <code>release.1.0</code>.</div><h2 id="how-it-works">How it works</h2>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Set up API change alerts in VS Code — Developer Intelligence Assistant guide"><title>API change alerts · Developer Intelligence Assistant</title><link rel="stylesheet" href="style.css"><style>.table-scroll{overflow-x:auto;margin:1rem 0}.table-scroll table{border-collapse:collapse;width:100%;min-width:34rem}.table-scroll th,.table-scroll td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}.table-scroll th{background:var(--soft)}main :not(pre)>code{overflow-wrap:anywhere}</style></head><body><header><p class="eyebrow">User guide</p><h1>API change alerts in VS Code</h1><p class="lede">When a back-end developer changes an API, the front-end developers who use it find out right away, in their editor. That holds even when they work on another network. This page shows how to set it up from start to finish.</p><details class="topics"><summary>Topics</summary><nav aria-label="Guide topics"><a href="index.html">Overview</a><a href="architecture.html">Architecture</a><a href="install.html">Install and recovery</a><a href="git-sign-in.html">Sign in with Git</a><a href="workflows.html">Index and Chat</a><a href="business-rules.html">Business rule documents</a><a href="frontend-assistant.html">Front-End assistant</a><a href="api-change-alerts.html">API change alerts</a><a href="schema.html">Database schema</a><a href="data-checks.html">Data checks</a><a href="quality.html">Code Quality</a><a href="live-checks.html">Live checks</a><a href="regression-tracker.html">Regression tracker</a><a href="release-gate.html">Release gate</a><a href="coding-agents.html">Coding agents (MCP)</a><a href="agent-tests.html">Tests written by agents</a><a href="check-ins.html">Check-ins</a><a href="improvement-plan.html">Check-in improvement plan</a><a href="project-handoff.html">Project handoff</a><a href="runtime.html">Runtime telemetry</a><a href="live-screens.html">Live screens</a><a href="reference.html">Reference and limits</a></nav></details><details class="topics"><summary>On this page</summary><nav aria-label="On this page"><a href="#how-it-works">How it works</a><a href="#what-you-need">What you need</a><a href="#part-1-the-host-the-back-end-side">Part 1: The host (the back-end side)</a><a href="#part-2-make-it-reachable-from-outside-your-network">Part 2: Make it reachable from outside your network</a><a href="#part-3-invite-a-developer">Part 3: Invite a developer</a><a href="#part-4-the-outside-developer">Part 4: The outside developer</a><a href="#part-5-check-that-it-works">Part 5: Check that it works</a><a href="#what-the-alerts-look-like">What the alerts look like</a><a href="#keeping-contracts-accurate">Keeping contracts accurate</a><a href="#troubleshooting">Troubleshooting</a><a href="#security-notes-and-limits">Security notes and limits</a></nav></details></header><main><div class="callout"><strong>Release 1.10.0 and later.</strong> This page describes the alerts as of <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/176">pull request #176</a>: contract changes no longer wait for indexing, the AI review runs in the background, and the address for outside developers stays up. The alerts themselves exist since <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/20">pull request #20</a>, after Release 1.0.</div><h2 id="how-it-works">How it works</h2>
 <pre><code>back-end repo ──commit──▶ Developer Assistant (your machine)
-                           │  indexes the commit
-                           │  compares it with the previous one
-                           │  (contract diff + code graph + AI review)
+                           │  1. compares the contract with the previous one
+                           │  2. indexes the commit and compares the code
+                           │  3. AI reviews code changes in the background
                            ▼
                         change event ──▶ IDE gateway ──▶ HTTPS tunnel ──▶ VS Code extension
                                          (only /api/ide)                 (front-end developer)
 </code></pre>
 <ol>
 <li>Your API is described by an OpenAPI or Swagger file kept in the back-end repository. Developer Assistant calls it the <strong>contract</strong>.</li>
-<li>Every commit to the back end is indexed automatically, through a Git hook or a GitLab webhook.</li>
+<li>Every commit to the back end is sent to Developer Assistant and indexed automatically, through a Git hook or a GitLab webhook.</li>
 <li>Developer Assistant compares the new commit with the previous one:
-   - <strong>Contract changes:</strong> fields, types, required parameters or operations that changed in the OpenAPI file.
-   - <strong>Code changes behind an unchanged contract:</strong> the changed code is followed through the code graph to the endpoints that use it. An AI model then reads the diff and each endpoint's contract, and says whether the request or response changes.</li>
+<ul>
+<li><strong>Contract changes:</strong> fields, types, required parameters or operations that changed in the OpenAPI file. These are found as soon as the commit arrives, before it is indexed.</li>
+<li><strong>Code changes behind an unchanged contract:</strong> the changed code is followed through the code graph to the endpoints that use it, once the commit is indexed. An AI model then reads the diff and each endpoint's contract, and says whether the request or response changes.</li>
+</ul></li>
 <li>Each change becomes an <strong>alert</strong> that names who made it, on which branch, in which commit, and when. The alert goes to every project that consumes the contract.</li>
 <li>The VS Code extension shows the alert as a notification, an entry in the side panel, and a warning on the exact line of front-end code that calls the changed endpoint.</li>
 </ol>
@@ -24,9 +26,11 @@
 <li>The back-end project and the front-end project, both indexed in Developer Assistant.</li>
 <li>An OpenAPI or Swagger file committed in the back-end repository (for example <code>openapi.yaml</code>).</li>
 <li>For AI review of code changes: a remote model configured under <strong>Settings → Models and providers</strong>, with <strong>Send source to the external model</strong> switched on for the back-end project. Without it you still get alerts, just without the AI explanation.</li>
-<li>For developers outside your network, one of these:</li>
-<li><code>cloudflared</code>, which needs nothing hosted;</li>
-<li>a small public server you control, for <a href="https://github.com/fatedier/frp">frp</a>, which gives a stable address.</li>
+<li>For developers outside your network, one of these:
+<ul>
+<li><a href="https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/">cloudflared</a> and a domain on Cloudflare; nothing to host;</li>
+<li>a small public server you control, for <a href="https://github.com/fatedier/frp">frp</a>.</li>
+</ul></li>
 </ul>
 <p><strong>On the outside developer's machine:</strong></p>
 <ul>
@@ -43,13 +47,17 @@
 <ol>
 <li>In Developer Assistant, open <strong>Knowledge base → API contracts</strong>.</li>
 <li>Select the back-end project <code>my-api</code> and <strong>add a source</strong>:
-   - <strong>Kind:</strong> <em>File in this project's code</em>
-   - <strong>Path in the project:</strong> the file's path inside the repository, for example <code>openapi.yaml</code></li>
+<ul>
+<li><strong>Kind:</strong> <em>File in this project's code</em></li>
+<li><strong>Path in the project:</strong> the file's path inside the repository, for example <code>openapi.yaml</code></li>
+</ul></li>
 <li><strong>Attach</strong> the source:
-   - to <code>my-api</code> as <strong>provider</strong>;
-   - to <code>my-web</code> as <strong>consumer</strong>. New attachments follow the latest version; keep it that way. A consumer <em>pinned</em> to one version still sees alerts in its list, but isn't notified.</li>
+<ul>
+<li>to <code>my-api</code> as <strong>provider</strong></li>
+<li>to <code>my-web</code> as <strong>consumer</strong>. New attachments follow the latest version; keep it that way. A consumer <em>pinned</em> to one version still sees alerts in its list, but isn't notified.</li>
+</ul></li>
 </ol>
-<p>The contract gets its first version the next time a back-end commit is indexed (step 1.3). There's no alert for a first version, because there is nothing earlier to compare with.</p>
+<p>The contract gets its first version from the next back-end commit (step 1.3). There's no alert for a first version, because there is nothing earlier to compare with.</p>
 <h3 id="13-index-every-commit-automatically">1.3 Index every commit automatically</h3>
 <p>Choose one way, or both.</p>
 <p><strong>A. Git hook (recommended for local repositories).</strong> Run this once per checkout:</p>
@@ -72,30 +80,36 @@
 </code></pre>
 <ol start="3">
 <li>In GitLab, open <strong>Settings → Webhooks → Add new webhook</strong> and fill in:
-   - <strong>URL:</strong> <code>https://&lt;your public address&gt;/api/git/gitlab/webhook</code> (Part 2 sets up the public address)
-   - <strong>Secret token:</strong> the same secret
-   - <strong>Trigger:</strong> <em>Push events</em>, for the branch you configured</li>
+<ul>
+<li><strong>URL:</strong> <code>https://&lt;your public address&gt;/api/git/gitlab/webhook</code> (Part 2 sets up the public address)</li>
+<li><strong>Secret token:</strong> the same secret</li>
+<li><strong>Trigger:</strong> <em>Push events</em>, for the branch you configured</li>
+</ul></li>
 <li>A verified push makes Developer Assistant fetch that branch and index it. Every 10 minutes a scheduled check also catches any push whose webhook was missed.</li>
 </ol>
 <h3 id="14-check-the-first-version">1.4 Check the first version</h3>
-<p>Make a commit in the back end, or push if you use the webhook. When indexing finishes, <strong>API contracts</strong> should show the source with a valid version.</p>
+<p>Make a commit in the back end, or push if you use the webhook. Shortly after the commit is uploaded, <strong>API contracts</strong> should show the source with a valid version.</p>
 <h2 id="part-2-make-it-reachable-from-outside-your-network">Part 2: Make it reachable from outside your network</h2>
 <p>Never expose the whole web app. Expose only the <strong>IDE gateway</strong>. It forwards just the extension's API (<code>/api/ide/*</code>) and the GitLab webhook, never sends cookies, and answers <em>404</em> to everything else: the UI, settings, token management and admin APIs.</p>
-<h3 id="21-start-the-gateway">2.1 Start the gateway</h3>
-<pre><code class="language-bash">just ide-gateway
+<div class="callout"><strong>Release 1.10.0 and later.</strong> <code>just ide-services</code> and the named Cloudflare tunnel came with <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/176">pull request #176</a>. In an earlier release, set up Option B and keep <code>just ide-gateway</code> and <code>just ide-tunnel-frp</code> running yourself, each in its own terminal.</div>
+<h3 id="21-choose-an-address">2.1 Set up an address that stays the same</h3>
+<p>Every developer enters this address in VS Code, so it should not change. Choose one option. You don't start anything yet; step 2.2 does that.</p>
+<p><strong>Option A: A named Cloudflare tunnel (nothing to host)</strong></p>
+<p>You need a domain whose DNS is managed by Cloudflare.</p>
+<ol>
+<li>Install <code>cloudflared</code>, sign in, create a tunnel, and point a name at it:</li>
+</ol>
+<pre><code class="language-bash">brew install cloudflared
+cloudflared tunnel login
+cloudflared tunnel create developer-assistant
+cloudflared tunnel route dns developer-assistant dia.example.com
 </code></pre>
-<p>It listens on <code>127.0.0.1:3080</code>. Keep it running for as long as outside developers should receive alerts.</p>
-<h3 id="22-put-an-https-address-in-front-of-it">2.2 Put an HTTPS address in front of it</h3>
-<p>Choose one.</p>
-<p><strong>Option A: Cloudflare quick tunnel (nothing to host)</strong></p>
-<pre><code class="language-bash">cloudflared tunnel --protocol http2 --url http://localhost:3080
-</code></pre>
-<ul>
-<li>It prints an address like <code>https://random-words.trycloudflare.com</code>.</li>
-<li>The address <strong>changes every time you restart it</strong>, and developers then have to update their setting.</li>
-<li>On some networks the quick tunnel holds back live updates. The extension notices and switches to checking every few seconds, so alerts still arrive within about 25 seconds.</li>
-</ul>
-<p><strong>Option B: Your own frp server (stable address, no third-party tunnel)</strong></p>
+<ol start="2">
+<li>Copy <code>deploy/cloudflare/tunnel.env.example</code> to <code>deploy/cloudflare/tunnel.env</code>. Set <code>CLOUDFLARE_TUNNEL</code> to the tunnel's name and <code>CLOUDFLARE_HOSTNAME</code> to your name.</li>
+<li>If your network blocks outgoing UDP port 7844, also set <code>CLOUDFLARE_PROTOCOL=http2</code>.</li>
+</ol>
+<p>Create the tunnel with these commands, not in Cloudflare's dashboard. A tunnel managed in the dashboard decides there what it publishes, so Developer Assistant could not make sure that it publishes only the gateway.</p>
+<p><strong>Option B: Your own frp server (no third-party tunnel)</strong></p>
 <p>You need a server with a public IP address, and a DNS name such as <code>dia.example.com</code> that points at it.</p>
 <p><em>On the server:</em></p>
 <ol>
@@ -120,25 +134,45 @@
 </ol>
 <pre><code class="language-bash">chmod 600 deploy/frp/frpc.env
 </code></pre>
-<ol start="3">
-<li>Start the tunnel. It refuses to publish anything except the gateway.</li>
-</ol>
-<pre><code class="language-bash">just ide-tunnel-frp
+<p>Your public address is <code>https://dia.example.com</code>, with your own name in place of <code>dia.example.com</code>.</p>
+<h3 id="22-keep-it-running">2.2 Start the gateway and the tunnel, and keep them running</h3>
+<p>Run one of these on the host machine:</p>
+<pre><code class="language-bash">just ide-services install --tunnel cloudflare   # Option A
+just ide-services install --tunnel frp          # Option B
 </code></pre>
-<p>Your public address is <code>https://dia.example.com</code>.</p>
-<h3 id="23-check-it-from-outside">2.3 Check it from outside</h3>
-<p>From any machine:</p>
+<ul>
+<li>The gateway and the tunnel now run as services of your user: launchd on macOS, systemd on Linux. They start when you sign in, and start again if they end.</li>
+<li>If a program or a setting is missing, the command names it and changes nothing.</li>
+<li>If you started <code>just ide-gateway</code> by hand, stop it first.</li>
+<li>The tunnel publishes nothing except the gateway, which listens on <code>127.0.0.1:3080</code>.</li>
+<li>On Linux, services of a user stop when that user signs out. If that applies to you, the command prints how to keep them running.</li>
+<li>The app itself comes back too when Docker starts, if you started it with <code>just up</code>. After <code>just up-dev</code>, the web app does not: run <code>just up-dev</code> again after a restart. If you installed before Release 1.10.0, start the app once after updating, so its containers get this setting.</li>
+</ul>
+<p>To stop both and remove them, run <code>just ide-services uninstall</code>.</p>
+<h3 id="23-check-it-from-outside">2.3 Check it</h3>
+<pre><code class="language-bash">just ide-services status
+</code></pre>
+<p>It checks the way an alert travels, step by step: the app, the gateway, the tunnel, the public address, and that only the extension's API can be reached. It stops at the first step that fails and tells you how to fix it. The first start of the tunnel can take a minute.</p>
+<p>You can also check from another network:</p>
 <pre><code class="language-bash">curl -s https://&lt;your public address&gt;/healthz          # {&quot;detail&quot;:&quot;ok&quot;}
 curl -s -o /dev/null -w '%{http_code}\n' https://&lt;your public address&gt;/api/ide/me   # 401: needs a token
 curl -s -o /dev/null -w '%{http_code}\n' https://&lt;your public address&gt;/            # 404: the UI is not exposed
 </code></pre>
+<h3 id="24-quick-tunnel">2.4 Only trying it out? Use a quick tunnel</h3>
+<p>A Cloudflare quick tunnel needs no domain and no account. Run each command in its own terminal:</p>
+<pre><code class="language-bash">just ide-gateway
+cloudflared tunnel --protocol http2 --url http://localhost:3080
+</code></pre>
+<p>It prints an address like <code>https://random-words.trycloudflare.com</code>. <strong>The address changes every time you restart it</strong>, and then every developer has to enter the new one. Don't use it for more than a trial.</p>
 <h2 id="part-3-invite-a-developer">Part 3: Invite a developer</h2>
 <h3 id="31-issue-a-teammate-token">3.1 Issue a teammate token</h3>
 <ol>
 <li>Open http://localhost:3000, then <strong>Settings → IDE extension → Tokens for teammates</strong>.</li>
 <li>Fill in:
-   - <strong>Teammate:</strong> their name, for example <code>Sara (front end)</code>;
-   - <strong>Front-end projects:</strong> the projects they work on, for example <code>my-web</code>.</li>
+<ul>
+<li><strong>Teammate:</strong> their name, for example <code>Sara (front end)</code></li>
+<li><strong>Front-end projects:</strong> the projects they work on, for example <code>my-web</code>.</li>
+</ul></li>
 <li>Copy the token (<code>ide_…</code>). <strong>It is shown only once.</strong></li>
 </ol>
 <p>How teammate tokens behave:</p>
@@ -153,7 +187,7 @@ curl -s -o /dev/null -w '%{http_code}\n' https://&lt;your public address&gt;/   
 npm install
 npx @vscode/vsce package --no-dependencies
 </code></pre>
-<p>This creates <code>developer-assistant-api-changes-0.1.0.vsix</code>.</p>
+<p>This creates <code>developer-assistant-api-changes-0.2.0.vsix</code>. If you gave developers version 0.1.0, send them this one: it brings the <strong>Seen</strong> group, <em>AI review running</em> and the separate connection per project. The old version still works, but it shows a code change only when its AI review has ended, unless the change is certainly breaking.</p>
 <h3 id="33-send-them-three-things">3.3 Send them three things</h3>
 <ol>
 <li>the <code>.vsix</code> file;</li>
@@ -166,7 +200,7 @@ npx @vscode/vsce package --no-dependencies
 <li><strong>Point it at the server.</strong> Open <strong>Settings</strong>, search for <em>Developer Assistant</em>, and set <strong>Server Url</strong> (<code>developerAssistant.serverUrl</code>) to the public address, for example <code>https://dia.example.com</code>.</li>
 <li><strong>Open the front-end project</strong> folder.</li>
 <li><strong>Sign in.</strong> Run <strong>Developer Assistant: Sign in</strong> from the Command Palette and paste the token. The token already names your projects, so you don't have to choose any.</li>
-<li>The <strong>API changes</strong> panel appears in the activity bar. The status bar shows <strong>API OK</strong> when connected, or the number of open changes.</li>
+<li>The <strong>API changes</strong> panel appears in the activity bar. The status bar shows <strong>API OK</strong>, or the number of open changes. It also names each project it cannot reach.</li>
 </ol>
 <p>Optional settings:</p>
 <div class="table-scroll"><table>
@@ -181,7 +215,7 @@ npx @vscode/vsce package --no-dependencies
 <tr>
 <td><code>developerAssistant.notifyOn</code></td>
 <td><code>risky</code></td>
-<td>Which changes show a notification: <code>breaking</code>, <code>risky</code> or <code>safe</code></td>
+<td>Which changes show a notification: <code>breaking</code> for breaking changes only, or <code>risky</code> for both</td>
 </tr>
 <tr>
 <td><code>developerAssistant.drafts.notify</code></td>
@@ -203,14 +237,16 @@ npx @vscode/vsce package --no-dependencies
 <h2 id="part-5-check-that-it-works">Part 5: Check that it works</h2>
 <ol>
 <li>On the host, change a response in the contract file. For example, remove a property that the front end reads. Then commit.</li>
-<li>Follow indexing in <code>.git/developer-assistant-index.log</code>. A commit takes a few minutes to index.</li>
-<li>When it finishes, the outside developer sees:
-   - a notification such as <em>"API changed (by Amin on main): Response property <code>tag</code> was removed"</em>;
-   - the change in the <strong>API changes</strong> panel, with who, branch, commit and time;
-   - a warning in the <strong>Problems</strong> panel on each line that calls the changed endpoint.</li>
+<li>Follow the upload in <code>.git/developer-assistant-index.log</code>. The alert doesn't wait for indexing to finish.</li>
+<li>Shortly after the upload, the outside developer sees:
+<ul>
+<li>a notification such as <em>"API changed (by Amin on main): Response property <code>tag</code> was removed"</em></li>
+<li>the change in the <strong>API changes</strong> panel, with who, branch, commit and time</li>
+<li>a warning in the <strong>Problems</strong> panel on each line that calls the changed endpoint.</li>
+</ul></li>
 <li>Undo the test change with another commit. That produces its own, safe alert.</li>
 </ol>
-<p>To test a code-only change, edit the code behind an endpoint without touching the contract file, and commit. The alert then carries an <strong>AI review</strong> explanation.</p>
+<p>To test a code-only change, edit the code behind an endpoint without touching the contract file, and commit. This one needs the index, so it takes a few minutes. The change first shows as <em>AI review running</em>. When the review ends, the alert carries the AI's explanation, or the change disappears because the API stays the same.</p>
 <h2 id="what-the-alerts-look-like">What the alerts look like</h2>
 <div class="table-scroll"><table>
 <thead>
@@ -247,6 +283,21 @@ npx @vscode/vsce package --no-dependencies
 <li><strong>Breaking</strong> shows as an error, <strong>risky</strong> as a warning, <strong>safe</strong> only in the panel.</li>
 <li>AI findings are never shown as errors: they come with the model's explanation and its confidence.</li>
 </ul>
+<h3 id="panel">The API changes panel</h3>
+<ul>
+<li>The number on the panel's icon counts new breaking and risky changes.</li>
+<li>When you acknowledge a change, it moves to the <strong>Seen</strong> group at the bottom.</li>
+<li>Each project has its own connection. If one can't be reached, the others keep working, and the extension keeps trying by itself.</li>
+</ul>
+<h3 id="ai-review-running">AI review running</h3>
+<p>When back-end code changes but the contract doesn't, an AI model checks whether the API changes too. That takes a moment, so the change is listed at once as <em>AI review running</em>:</p>
+<ul>
+<li>Until the review ends, you get no notification and the change isn't counted. Your calls to the endpoint are marked as information, not as a warning.</li>
+<li>If the review finds an effect, the change is updated and you are notified once.</li>
+<li>If it finds none, the change disappears.</li>
+<li>If the review can't finish within 5 minutes, the change stays as a <em>risky</em> one and says that AI did not review it.</li>
+<li>Something that is certain without AI, such as a removed route, is sent at once.</li>
+</ul>
 <p><strong>Quick fixes on a warning:</strong></p>
 <ul>
 <li><em>Regenerate API client from the new contract</em></li>
@@ -259,7 +310,7 @@ npx @vscode/vsce package --no-dependencies
 <li><strong>Warn consumers</strong> sends it to them as a draft. The draft closes when you commit, or after 72 hours.</li>
 </ul>
 <h2 id="keeping-contracts-accurate">Keeping contracts accurate</h2>
-<div class="callout"><strong>Coming with <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/21">pull request #21</a>.</strong> These build on the steps above.</div>
+<div class="callout"><strong>Available since <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/21">pull request #21</a></strong>, after Release 1.0. These build on the steps above.</div>
 <h3 id="branches">Branches</h3>
 <p>Each contract follows one branch. It adopts the branch of the first commit it is read from; to change it, open <strong>API contracts</strong> and choose <strong>Branch</strong> on the contract. Only that branch defines the latest contract. A change on another branch shows in the panel as <em>on branch X (not merged)</em>. It is not pushed as a notification unless you turn on <code>developerAssistant.branches.notify</code>, and it closes when the branch's contract reaches the tracked branch.</p>
 <h3 id="no-openapi-file">No OpenAPI file in the repository</h3>
@@ -289,12 +340,16 @@ npx @vscode/vsce package --no-dependencies
 <td>It was revoked or expired, or it was issued for another server. Ask for a new teammate token.</td>
 </tr>
 <tr>
-<td>Status bar says <em>Reconnecting</em></td>
-<td>Is the host machine on? Are <code>just ide-gateway</code> and the tunnel running? Did the quick-tunnel address change? If so, update <code>serverUrl</code>.</td>
+<td>Status bar says a project is <em>unreachable</em></td>
+<td>The extension keeps trying by itself. On the host machine, run <code>just ide-services status</code>: it names what is down and how to fix it. With a quick tunnel, the address may have changed; then update <code>serverUrl</code>.</td>
+</tr>
+<tr>
+<td>On macOS, <code>status</code> says the gateway or the tunnel doesn't run, and the log says <em>Operation not permitted</em></td>
+<td>macOS may stop services from reading some folders or an external drive. Allow <code>bash</code> and <code>node</code> under <strong>System Settings → Privacy &amp; Security → Full Disk Access</strong>.</td>
 </tr>
 <tr>
 <td>No alert after a commit</td>
-<td>Read <code>.git/developer-assistant-index.log</code>. Indexing must finish first, which takes a few minutes. The log also says when the API was down or a credential is missing.</td>
+<td>Read <code>.git/developer-assistant-index.log</code>. It says when the API was down or a credential is missing. A contract change arrives shortly after the upload. A code change arrives only after indexing, which takes a few minutes, and after its AI review.</td>
 </tr>
 <tr>
 <td>Alert arrives but has no warning on my code</td>
@@ -305,8 +360,8 @@ npx @vscode/vsce package --no-dependencies
 <td>No remote model is configured, sending source is turned off for the project, or the model was unavailable. The alert still lists the affected endpoints.</td>
 </tr>
 <tr>
-<td>Alerts arrive with a delay of about 25 seconds</td>
-<td>The tunnel holds back live updates and the extension switched to periodic checks. That's expected with the quick tunnel; frp usually streams live.</td>
+<td>The status bar's tooltip says <em>long polling</em></td>
+<td>The tunnel holds back live updates, so the extension keeps a request open for each project instead. Nothing to fix: alerts still arrive promptly.</td>
 </tr>
 <tr>
 <td>The first contract commit gave no alert</td>
@@ -318,9 +373,11 @@ npx @vscode/vsce package --no-dependencies
 <ul>
 <li><strong>What is exposed:</strong> only the IDE gateway: the token-checked extension API and the secret-checked GitLab webhook. The web app, settings and token management stay private.</li>
 <li><strong>Teammate tokens</strong> are read-only, scoped to named projects, revocable, and valid only while you, the issuer, keep access.</li>
-<li><strong>What leaves your machine:</strong></li>
+<li><strong>What leaves your machine:</strong>
+<ul>
 <li>AI review sends the changed code and the affected endpoints' contracts to the configured model, and only when the project allows it.</li>
 <li>Draft checks send the whole contract file, so they run only on the host's own network: the gateway caps requests at 64 KB.</li>
-<li><strong>Availability:</strong> alerts reach outside developers only while the host machine, the gateway and the tunnel are up. After an outage the extension catches up on what it missed.</li>
-<li><strong>Timing:</strong> an alert arrives after the commit is indexed (minutes, not seconds). AI review adds about 40 seconds.</li>
-</ul><h2>Source</h2><p>These steps follow the feature branch: <a href="https://github.com/aminmh/developer-intelligence-assistant/tree/feature/api-change-alerts-ide/ide/vscode">VS Code extension</a>, <a href="https://github.com/aminmh/developer-intelligence-assistant/tree/feature/api-change-alerts-ide/deploy/frp">frp examples</a> and the <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/20">pull request</a>.</p></main><footer><p>Documentation scope: <strong>after Release 1.0</strong> (pull request #20).</p><p><a href="index.html">Back to the user guide</a></p></footer></body></html>
+</ul></li>
+<li><strong>Availability:</strong> alerts reach outside developers only while the host machine is on and signed in, with the app, the gateway and the tunnel running. After an outage the extension catches up on what it missed.</li>
+<li><strong>Timing:</strong> a contract change is sent when the commit is uploaded, before it is indexed. A code change is found after indexing, which takes a few minutes. Its AI review runs after that, for at most 5 minutes, and does not hold up indexing.</li>
+</ul><h2>Source</h2><p>These steps follow <code>ide/vscode/README.md</code>, <code>deploy/frp/</code>, <code>deploy/cloudflare/</code> and <code>scripts/ide-services.py</code> in the repository, as of <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/176">pull request #176</a>.</p></main><footer><p>Documentation scope: <strong>Release 1.10.0 and later</strong> (PR #176).</p><p><a href="index.html">Back to the user guide</a></p></footer></body></html>
