@@ -12,11 +12,12 @@ removed by retention when it is:
 - pinned by a project administrator (the ``pinned`` list);
 - a Git source's last synced revision;
 - held for a project handoff (an active row in ``handoff_holds``,
-  @.archcore/project-handoff/project-handoff-and-re-entry.spec.md clause 34).
+  @.archcore/project-handoff/project-handoff-and-re-entry.spec.md clause 34);
+- one a module asked to keep through ``keep_revisions``, such as a recorded release baseline.
 
 Ready revisions are chosen by the rules above. A failed or cancelled revision is removed once a
-newer revision is ready (unless it is pinned, reported or deployed), so a push whose indexing
-failed leaves its failure visible only until the next good revision; queued, indexing and
+newer revision is ready (unless it is pinned, reported, held, kept for a module or deployed), so a push whose
+indexing failed leaves its failure visible only until the next good revision; queued, indexing and
 deployment-waiting rows have their own lifecycles. A removal interrupted part-way (state ``deleting``)
 is retried on every pass until it completes, and so is a working tree a newer one
 superseded (state ``superseded``). Cleanup runs in the index worker loop between jobs,
@@ -39,8 +40,27 @@ _lock = threading.Lock()
 log = logging.getLogger(__name__)
 
 
+# module -> (reason shown to people, project ID -> revision IDs to keep). Retention imports no module for this:
+# ``main.py`` registers them.
+_keepers: dict[str, tuple[str, Callable[[str], set[str]]]] = {}
+
+
 class InvalidRetention(ValueError):
     pass
+
+
+def keep_revisions(module: str, reason: str, revisions: Callable[[str], set[str]]) -> None:
+    """Never remove the revisions ``revisions(project_id)`` returns while it returns them."""
+    _keepers[module] = (reason, revisions)
+
+
+def _kept_for_modules(project_id: str) -> dict[str, list[str]]:
+    """Revision ID -> why modules keep it. Raises when a module cannot say, so nothing is removed by mistake."""
+    kept: dict[str, list[str]] = {}
+    for reason, revisions in _keepers.values():
+        for revision_id in revisions(project_id):
+            kept.setdefault(revision_id, []).append(reason)
+    return kept
 
 
 def _store(store: Any = None) -> Any:
@@ -109,12 +129,14 @@ HELD_REASON = "Held for a project handoff."
 
 def revision_usage(rows: list[dict[str, Any]], *, registry: Any, project_id: str,
                    policy: dict[str, Any], reported: set[str], git_revisions: set[str],
-                   held: set[str] = frozenset()) -> dict[str, dict[str, Any]]:
+                   held: set[str] = frozenset(),
+                   kept_for: dict[str, list[str]] | None = None) -> dict[str, dict[str, Any]]:
     """Explain the same protections used by retention, without changing stored data."""
     from telemetry.snapshot import source_reference
 
     ready = [row for row in rows if row.get("state") == "ready"]  # newest first
     latest = ready[0]["revision_id"] if ready else None
+    kept_for = kept_for or {}
     kept_trees = kept = 0
     newer_ready = False   # rows are newest first: a ready row seen earlier is newer than the row at hand
     usage = {}
@@ -130,6 +152,7 @@ def revision_usage(rows: list[dict[str, Any]], *, registry: Any, project_id: str
                     reasons.append("Has a Code Quality assessment report.")
                 if revision_id in held:
                     reasons.append(HELD_REASON)
+                reasons += kept_for.get(revision_id, [])
                 if registry.has_deployment(project_id, source_reference(row)):
                     reasons.append("Used by a running deployment.")
                 usage[revision_id] = {"status": "kept" if reasons else "unused",
@@ -149,6 +172,7 @@ def revision_usage(rows: list[dict[str, Any]], *, registry: Any, project_id: str
             reasons.append("Last synced revision of a Git source.")
         if revision_id in held:
             reasons.append(HELD_REASON)
+        reasons += kept_for.get(revision_id, [])
         if registry.has_deployment(project_id, source_reference(row)):
             reasons.append("Used by a running deployment.")
         if row.get("source_kind") == "working_tree":
@@ -166,18 +190,19 @@ def revision_usage(rows: list[dict[str, Any]], *, registry: Any, project_id: str
 
 def removable_revisions(project_id: str, *, registry: Any, policy: dict[str, Any],
                         reported: set[str], git_revisions: set[str],
-                        held: set[str] = frozenset()) -> list[dict[str, Any]]:
+                        held: set[str] = frozenset(),
+                        kept_for: dict[str, list[str]] | None = None) -> list[dict[str, Any]]:
     """The project's ready revisions retention would remove now, oldest last kept first."""
     rows = registry.project_revisions(project_id)
     usage = revision_usage(rows, registry=registry, project_id=project_id, policy=policy,
-                           reported=reported, git_revisions=git_revisions, held=held)
+                           reported=reported, git_revisions=git_revisions, held=held, kept_for=kept_for)
     return [row for row in rows if usage[row["revision_id"]]["status"] == "unused"]
 
 
 def project_revision_usage(project_id: str, rows: list[dict[str, Any]], *, registry: Any) -> dict[str, dict[str, Any]]:
     return revision_usage(rows, registry=registry, project_id=project_id, policy=get_policy(project_id),
                           reported=_reported_revisions(project_id), git_revisions=_git_revisions(registry, project_id),
-                          held=_held_revisions(project_id))
+                          held=_held_revisions(project_id), kept_for=_kept_for_modules(project_id))
 
 
 def _held_revisions(project_id: str) -> set[str]:
@@ -213,10 +238,16 @@ def plan_cleanup(*, registry: Any = None, store: Any = None) -> dict[str, list[d
         # A removal that failed part-way (e.g. ClickHouse down) leaves the row in 'deleting';
         # its index data may already be gone, so it is finished first, whatever the policy.
         interrupted = [row for row in registry.project_revisions(project_id) if row.get("state") in ("deleting", "superseded")]
-        rows = interrupted + removable_revisions(project_id, registry=registry, policy=get_policy(project_id, store=store),
-                                   reported=_reported_revisions(project_id),
-                                   git_revisions=_git_revisions(registry, project_id),
-                                   held=_held_revisions(project_id))
+        try:
+            kept_for = _kept_for_modules(project_id)
+        except Exception as exc:  # noqa: BLE001 — removal cannot be undone, so the project waits for the next pass
+            log.warning("retention_kept_revisions_unavailable project=%s error_type=%s", project_id, type(exc).__name__)
+            rows = interrupted
+        else:
+            rows = interrupted + removable_revisions(
+                project_id, registry=registry, policy=get_policy(project_id, store=store),
+                reported=_reported_revisions(project_id), git_revisions=_git_revisions(registry, project_id),
+                held=_held_revisions(project_id), kept_for=kept_for)
         if rows:
             plan[project_id] = rows
     return plan

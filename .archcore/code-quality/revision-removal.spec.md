@@ -16,7 +16,7 @@ Remove one immutable revision and its application-owned source and index data wh
 - Removal service: @api/Python-Service/app/code_quality/revision_deletion.py.
 - Authorized route: @api/Python-Service/app/code_quality/http.py and @web/src/server/codeQualityRoutes.ts.
 - Confirmation and selection: @web/src/components/CodeQualityView.vue.
-- Retention (automatic removal): @api/Python-Service/app/telemetry/retention.py, run by the index worker loop in @api/Python-Service/app/main.py; settings in Project access (@web/src/App.vue).
+- Retention (automatic removal): @api/Python-Service/app/telemetry/retention.py, run by the index worker loop in @api/Python-Service/app/main.py; settings in Project access (@web/src/App.vue). @api/Python-Service/app/main.py registers the revisions a module needs kept through `keep_revisions`; the release gate registers its recorded baselines (@api/Python-Service/app/release/baseline.py).
 
 ## Normative Behavior
 
@@ -28,8 +28,9 @@ Remove one immutable revision and its application-owned source and index data wh
 6. WHEN removal succeeds, the service MUST remove the revision registry record.
 7. WHEN removal succeeds and no other revision has the same source archive checksum, the service MUST remove the archive's stored repo map, code-tools source cache and stored LSP export.
 8. WHEN retention selects ready revisions, it MUST remove only those beyond the project's `keep_latest` (default 3, minimum 1) newest non-working-tree revisions and beyond the newest working-tree revision.
-8a. WHEN a newer revision is ready, retention MUST remove an older failed or cancelled revision, unless it is pinned, has an assessment report, has a running deployment or has an active handoff hold.
-9. WHEN retention runs, it MUST NOT remove the project's latest ready revision, a revision with an assessment report, a revision with a running deployment, a revision pinned in Project access, a Git source's last synced revision, or a revision held by an active handoff hold (project-handoff-and-re-entry spec, clause 34).
+8a. WHEN a newer revision is ready, retention MUST remove an older failed or cancelled revision, unless it is pinned, has an assessment report, has a running deployment, has an active handoff hold or is a recorded release baseline.
+9. WHEN retention runs, it MUST NOT remove the project's latest ready revision, a revision with an assessment report, a revision with a running deployment, a revision pinned in Project access, a Git source's last synced revision, a revision held by an active handoff hold (project-handoff-and-re-entry spec, clause 34), or the revision of a commit recorded as an environment's release baseline.
+9a. WHEN another commit replaces a recorded release baseline, retention MUST apply clause 8 to the replaced revision again.
 10. WHEN retention runs, it MUST run between index jobs and leave a busy or failing revision for the next pass.
 
 ## Constraints & Invariants
@@ -40,7 +41,8 @@ Shared project settings and other revisions remain available. Runtime tables mus
 
 1. IF a running deployment uses the revision, THEN the service MUST reject removal.
 2. IF cleanup is incomplete, THEN the API MUST report failure and permit retry.
+3. IF the recorded release baselines cannot be read, THEN retention MUST select no new revision of that project in this pass, log it, and still finish interrupted removals.
 
 ## Conformance
 
-Verification covers authorization, confirmation, scoped deletion, active job exclusion, partial failure, and retry.
+Verification covers authorization, confirmation, scoped deletion, active job exclusion, partial failure, and retry. Clauses 9 and 9a and failure 3 for release baselines: @api/Python-Service/app/tests/test_retention.py.

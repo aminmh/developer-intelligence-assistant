@@ -62,3 +62,10 @@ def resolve_baseline(project_id: str, environment: str, *, requested: str | None
         commit_sha, source = running[0], "deployment"
     return {"commit_sha": commit_sha, "revision_id": _revision_id(registry, project_id, commit_sha),
             "source": source, **extra}
+
+
+def recorded_revisions(project_id: str) -> set[str]:
+    """The indexed revisions of the project's recorded baselines; retention keeps them for the gate."""
+    registry = _registry()
+    rows = [registry.get(project_id, row["commit_sha"]) for row in default_store().baselines(project_id)]
+    return {row["revision_id"] for row in rows if row.get("revision_id")}

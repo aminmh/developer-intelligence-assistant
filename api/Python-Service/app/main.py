@@ -397,6 +397,9 @@ from testguard.http import router as testguard_router  # noqa: E402 — after ap
 app.include_router(testguard_router)
 from release.http import router as release_router  # noqa: E402 — after app exists
 app.include_router(release_router)
+from release.baseline import recorded_revisions  # noqa: E402 — after app exists
+from telemetry.retention import keep_revisions  # noqa: E402 — after app exists
+keep_revisions("release-gate", "Recorded release baseline of an environment.", recorded_revisions)
 app.include_router(remote_consent_router)
 app.include_router(tool_approvals_router)
 from routers.api_contracts import router as api_contracts_router  # noqa: E402 — after app exists
