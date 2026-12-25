@@ -1,0 +1,97 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Find rows that break a rule your code relies on, and repair them with SQL files that can be undone — Developer Intelligence Assistant guide"><title>Data checks and repair · Developer Intelligence Assistant</title><link rel="stylesheet" href="style.css"><style>.table-scroll{overflow-x:auto;margin:1rem 0}.table-scroll table{border-collapse:collapse;width:100%;min-width:0}.table-scroll th,.table-scroll td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}.table-scroll th{background:var(--soft)}main :not(pre)>code{overflow-wrap:anywhere}pre{overflow-x:auto}</style></head><body><header><p class="eyebrow">User guide</p><h1>Data checks and repair</h1><p class="lede">A bug is fixed, but the wrong rows it left behind are still in the database. Data checks find them, and write the SQL files that repair them and can be undone.</p><details class="topics"><summary>Topics</summary><nav aria-label="Guide topics"><a href="index.html">Overview</a><a href="architecture.html">Architecture</a><a href="install.html">Install and recovery</a><a href="git-sign-in.html">Sign in with Git</a><a href="workflows.html">Index and Chat</a><a href="business-rules.html">Business rule documents</a><a href="frontend-assistant.html">Front-End assistant</a><a href="api-change-alerts.html">API change alerts</a><a href="schema.html">Database schema</a><a href="data-checks.html">Data checks</a><a href="quality.html">Code Quality</a><a href="live-checks.html">Live checks</a><a href="regression-tracker.html">Regression tracker</a><a href="release-gate.html">Release gate</a><a href="coding-agents.html">Coding agents (MCP)</a><a href="agent-tests.html">Tests written by agents</a><a href="check-ins.html">Check-ins</a><a href="improvement-plan.html">Check-in improvement plan</a><a href="project-handoff.html">Project handoff</a><a href="runtime.html">Runtime telemetry</a><a href="live-screens.html">Live screens</a><a href="reference.html">Reference and limits</a></nav></details><details class="topics"><summary>On this page</summary><nav aria-label="On this page"><a href="#before">Before you start</a><a href="#find">Find bad rows</a><a href="#result">Read the result</a><a href="#repair">Repair the rows</a><a href="#run">Run the files</a><a href="#data">Where your data goes</a><a href="#limits">Limits</a></nav></details></header><main><div class="callout"><strong>Release 1.10.0 and later.</strong> Data checks came with <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/157">pull request #157</a>. They work with PostgreSQL, MySQL and MariaDB, for a project in any language.</div>
+
+<p>An example: orders with a discount were saved with the full price. The code is corrected now, but 4 old orders still show the wrong total. One check finds them, and one set of files puts them right.</p>
+
+<h2 id="before">Before you start</h2>
+<ul>
+<li><strong>Your database runs in a container that reports to Runtime</strong>, and the Runtime helper runs on your computer. See <a href="runtime.html">Runtime telemetry</a>.</li>
+<li><strong>A project administrator allows the environment.</strong> On <strong>Database Schema</strong>, open <strong>Data checks &rarr; Environments</strong>, choose <strong>Allow checks</strong> and confirm that it is not production. Names such as <code>production</code>, <code>prod</code> and <code>live</code> are always refused.</li>
+<li><strong>You are an operator of the project.</strong> Viewers can read the checks and download their queries.</li>
+</ul>
+<p>Without the helper you can still write a check, download its query and run it yourself.</p>
+
+<h2 id="find">Find bad rows</h2>
+<p>Open <strong>Database Schema</strong> and choose <strong>Load tables from the database</strong>. Then use one of three ways:</p>
+<ul>
+<li><strong>Accept a suggestion.</strong> The app guesses rules from the structure and the names in your database. Read each one, then choose <strong>This is right</strong>, <strong>Change</strong> or <strong>Dismiss</strong>.</li>
+<li><strong>Fill in a form.</strong> Choose a table and <strong>New check</strong>.</li>
+<li><strong>Describe the problem.</strong> Choose <strong>Describe a problem</strong> and write, for example, &ldquo;The total of some orders ignores the discount&rdquo;. An external model drafts a check from your description and the project's source, if an administrator allows sending source to it.</li>
+</ul>
+<figure>
+<img src="assets/steps/data-checks-suggestions.jpg" alt="Suggestions for the orders table, each with its rule in plain words and the reason for it" loading="lazy">
+<figcaption>Suggestions for the orders table, each with its rule in plain words and the reason for it.</figcaption>
+</figure>
+<div class="table-scroll"><table>
+<thead><tr><th>A check can find</th><th>Example</th></tr></thead>
+<tbody>
+<tr><td>A row that points to a missing row</td><td>An order of a customer who no longer exists</td></tr>
+<tr><td>A value outside a fixed set</td><td>A status <code>Paid</code> where only <code>paid</code> and <code>open</code> are allowed</td></tr>
+<tr><td>An empty value that should not be empty</td><td>A paid order without a payment date</td></tr>
+<tr><td>Two values in the wrong order</td><td>A booking that ends before it starts</td></tr>
+<tr><td>A number out of range</td><td>A negative discount</td></tr>
+<tr><td>A stored total that differs from its rows</td><td>An order total that ignores the discount</td></tr>
+<tr><td>A repeated value</td><td>Two customers with the same email address</td></tr>
+</tbody></table></div>
+<p>Every check is explained in one sentence, and none runs before you confirm it. That sentence is the rule, so read it carefully.</p>
+
+<h2 id="result">Read the result</h2>
+<p>Choose <strong>Run check</strong>. It only reads. You see how many rows are bad and up to 20 of them.</p>
+<figure>
+<img src="assets/steps/data-checks-result.jpg" alt="4 of 840 orders have a total that ignores the discount" loading="lazy">
+<figcaption>4 of 840 orders have a total that ignores the discount.</figcaption>
+</figure>
+<ul>
+<li><strong>Many bad rows?</strong> The rule may be wrong and the data right. Look at a few rows, and ask someone who knows the rule.</li>
+<li><strong>No bad rows from a check that AI drafted?</strong> That does not prove that the data is right. A draft that misses the problem often finds nothing.</li>
+<li><strong>Bad rows that changed in the last day?</strong> The bug may still be active. Fix it before you repair the data.</li>
+</ul>
+
+<h2 id="repair">Repair the rows</h2>
+<ol>
+<li>Choose <strong>Repair</strong> and say what should happen: make the value empty, set one value, copy another column, replace wrong values, or calculate the total again.</li>
+<li>Choose <strong>Preview new values</strong>. You see old and new values, and how many bad rows this repair would leave as they are.</li>
+<li>Read the warnings. They name the triggers that will run and what your application will not notice.</li>
+<li>Enter the highest number of rows that may change, say whether the cause is fixed, and choose <strong>Download repair files</strong>.</li>
+</ol>
+<figure>
+<img src="assets/steps/data-checks-repair.jpg" alt="The preview shows the old and the new total of each order, and warns about a trigger" loading="lazy">
+<figcaption>The preview shows the old and the new total of each order, and warns about a trigger.</figcaption>
+</figure>
+<p>Repeated values have no repair, because the database cannot say which row is the right one.</p>
+
+<h2 id="run">Run the files</h2>
+<p>Developer Assistant never changes your database. You review the files and run them with your own database client. Run <code>01</code> to <code>05</code> in this order, and stop at the first error:</p>
+<div class="table-scroll"><table>
+<thead><tr><th>File</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>00_README.md</code></td><td>What to compare and what to know. Start here.</td></tr>
+<tr><td><code>01_detect.sql</code></td><td>Counts and lists the bad rows. Only reads.</td></tr>
+<tr><td><code>02_create.sql</code>, <code>03_fill.sql</code></td><td>Keep the old and the new value of each row in a separate table.</td></tr>
+<tr><td><code>04_update.sql</code></td><td>Changes the rows.</td></tr>
+<tr><td><code>05_verify.sql</code></td><td>Counts what was changed, what was skipped and what is still bad.</td></tr>
+<tr><td><code>06_undo.sql</code></td><td>Not part of a normal run. Puts the old values back, if you want to take the repair back.</td></tr>
+<tr><td><code>99_drop.sql</code></td><td>For later, when you are sure. Removes the separate table, and with it the undo.</td></tr>
+</tbody></table></div>
+<ul>
+<li>A row is changed only while it still has its old value. If more rows are bad than your limit, nothing is changed.</li>
+<li>The undo leaves a row alone that was changed again since. It does not take back what a trigger did.</li>
+</ul>
+<div class="callout"><strong>Before production:</strong> have a backup, and try the files on a copy first. The preview looked at your local or staging database, so the tables in production must be defined the same way: columns, types, keys and triggers.</div>
+<p>Afterwards, run the check again. It should find no bad rows.</p>
+
+<h2 id="data">Where your data goes</h2>
+<ul>
+<li><strong>Bad rows and previews stay in your browser tab.</strong> The check runs on your computer.</li>
+<li><strong>The app stores counts</strong>, and for a check with a time column also the earliest and latest time of the bad rows.</li>
+<li><strong>Values that you type</strong> into a check or a repair are sent to the app. Row values are never filled in for you.</li>
+<li><strong>The external model</strong> gets your description, the structure of the related tables, and matching source and linked business rules. It gets no rows. Do not paste any into the description.</li>
+</ul>
+
+<h2 id="limits">Limits</h2>
+<ul>
+<li><strong>Approximate numbers</strong> (<code>real</code>, <code>float</code>, <code>double</code>) can be checked but not repaired. A total needs a tolerance, such as 0.005.</li>
+<li><strong>Some tables are refused</strong>, because an undo could not work: tables without a primary key, MyISAM tables, and columns that other tables follow through a foreign key with <code>ON UPDATE</code>. The app names the reason.</li>
+<li><strong>Tested versions:</strong> PostgreSQL 16, MySQL 5.7 and 8.4, and MariaDB 11.4. PostgreSQL older than 12 is not supported.</li>
+<li><strong>Suggestions come from the database only.</strong> They do not read your code yet.</li>
+</ul>
+</main><footer><p>Documentation scope: <strong>Release 1.10.0</strong>.</p><p><a href="schema.html">Database schema</a> · <a href="index.html">Back to the user guide</a></p></footer></body></html>
