@@ -153,9 +153,6 @@ handoff/notes.py:
 handoff/work_log.py:
   - code_quality.history_secrets
   - regression.store
-index/indexing_service.py:
-  - api_contracts.service
-  - release.auto
 index/llamaindex_layer.py:
   - rag.query_normalizer
   - rag.reranker
@@ -243,7 +240,6 @@ telemetry/http.py:
   - analysis.schema_drafts
   - api_contracts.service
   - rag.revision_source
-  - release.auto
   - telemetry.analysis
   - telemetry.browser
   - telemetry.events
@@ -269,9 +265,7 @@ telemetry/sentry/spans.py:
   - telemetry.runtime
   - telemetry.span_schema
 telemetry/source.py:
-  - api_contracts.service
   - code_quality.revision_deletion
-  - release.auto
 testguard/config.py:
   - projects.frontend.parsing
   - projects.frontend.ui_map

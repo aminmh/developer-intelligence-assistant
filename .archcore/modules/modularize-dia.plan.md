@@ -18,34 +18,34 @@ Phases 1 and 2 are worth doing even if no module is ever switched off. The insta
 
 ### Phase 1: Boundary check and the core's indexing path
 
-1. [ ] T20 Draft the manifest: put every API package under one module and declare what each requires
+1. [x] T20 Draft the manifest: put every API package under one module and declare what each requires
 
    - files: @api/Python-Service/app/config/modules.yml @api/Python-Service/app/tests/test_modules_registry.py
    - covers: none (package map that optional-modules#19 is checked against)
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_modules_registry.py -k test_every_package_has_one_module` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_modules_registry.py -k test_every_package_has_one_module` @ 1ec372f
 
-2. [ ] T9 Add the import check with a list of today's crossings that can only shrink
+2. [x] T9 Add the import check with a list of today's crossings that can only shrink
 
    - files: @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml
    - covers: optional-modules#19
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_imports_follow_requires` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_imports_follow_requires` @ 1ec372f
 
-3. [ ] T21 Move the source-archive helpers and limits out of `code_quality/service.py` into `infra`
+3. [x] T21 Move the source-archive helpers and limits out of `code_quality/service.py` into `infra`
 
    - files: @api/Python-Service/app/infra/source_archive.py @api/Python-Service/app/code_quality/service.py @api/Python-Service/app/lsp/jobs.py @api/Python-Service/app/agent_tools/navigation.py @api/Python-Service/app/agent_tools/source.py @api/analyzer-worker/Dockerfile @api/analyzer-worker/worker.py @api/Python-Service/app/tests/test_worker_image_files.py @api/Python-Service/app/tests/module_crossings.yml
    - covers: none (removes one `lsp` and one `agent_tools` crossing)
    - done when: `docker compose run --rm --no-deps -v "$PWD/analyzer-worker:/analyzer-worker:ro" python-api python -m pytest tests/test_worker_image_files.py -k test_image_copies_every_imported_file` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps -v "$PWD/analyzer-worker:/analyzer-worker:ro" python-api python -m pytest tests/test_worker_image_files.py -k test_image_copies_every_imported_file` @ 1ec372f
 
-4. [ ] T22 Move the indexed-revision and symbol-hash helpers from `code_quality/rule_code.py` into `inspection`
+4. [x] T22 Move the indexed-revision and symbol-hash helpers from `code_quality/rule_code.py` into `inspection`
 
    - files: @api/Python-Service/app/inspection/revisions.py @api/Python-Service/app/code_quality/rule_code.py @api/Python-Service/app/inspection/impact.py @api/Python-Service/app/inspection/impact_service.py @api/Python-Service/app/regression/service.py @api/Python-Service/app/regression/predictions.py @api/Python-Service/app/regression/ranking.py @api/Python-Service/app/tests/test_module_boundaries.py
    - also moves: `snapshot_definitions` and `snapshot_symbol_definitions` from @api/Python-Service/app/telemetry/runtime.py and `definition_map` from @api/Python-Service/app/telemetry/analysis.py, because `load_revision` uses them and the core may not import Runtime
    - covers: none (removes 13 crossings, among them `inspection`'s use of `rule_code` and three of `regression`'s)
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_inspection_imports_no_code_quality` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_inspection_imports_no_code_quality` @ 1ec372f
 
 5. [ ] T23 Announce ready and deployed revisions through core hooks instead of calling contracts and the gate
 

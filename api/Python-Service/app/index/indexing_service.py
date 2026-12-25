@@ -200,10 +200,8 @@ class IndexingService:
                     if current.get("state") != "ready":
                         registry.transition(snapshot, "indexing")
                         registry.finish_job(snapshot.project_id, snapshot.reference, success=True)
-                        from api_contracts.service import contract_service
-                        contract_service.on_revision_ready(snapshot.project_id, snapshot.reference)
-                        from release.auto import start_checks_quietly
-                        start_checks_quietly(snapshot.project_id, snapshot.reference)
+                        from index.revision_hooks import announce_ready
+                        announce_ready(snapshot.project_id, snapshot.reference)
                     from index.embedding_rebuild import activate_generation
                     activate_generation(collection_name, vector_collection_name)
             else:

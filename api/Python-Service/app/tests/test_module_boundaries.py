@@ -74,6 +74,20 @@ def test_inspection_imports_no_code_quality():
                                                                           "telemetry.analysis"))] == []
 
 
+def test_indexing_calls_no_feature_module_when_a_revision_is_ready():
+    """Modules register in index/revision_hooks.py, so the core indexes the same without them."""
+    found = _pairs({source: targets for source, targets in crossings().items()
+                    if source in ("index/indexing_service.py", "telemetry/source.py", "telemetry/http.py")})
+    assert [pair for pair in sorted(found) if pair[1].startswith("release")] == []
+    assert [pair for pair in sorted(found) if pair[1].startswith("api_contracts")] == [
+        ("telemetry/http.py", "api_contracts.service")]  # the contract upload route, which moves in Phase 2
+
+
+def test_indexing_service_and_lsp_import_no_module():
+    assert {source: targets for source, targets in crossings().items()
+            if source.startswith("lsp/") or source == "index/indexing_service.py"} == {}
+
+
 def test_the_check_reads_every_way_a_file_is_imported():
     files = dict.fromkeys(["shop", "shop.cart", "shop.tax", "shop.api", "bank", "bank.pay"], Path())
     source = '''

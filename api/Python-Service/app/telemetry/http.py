@@ -10,6 +10,7 @@ from fastapi import APIRouter, Body, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
+from index.revision_hooks import announce_deployed
 from telemetry.registry import SnapshotConflict, SnapshotRegistry, default_registry
 from telemetry.snapshot import validate_project_id, validate_revision_id, validate_scope
 from telemetry.source import MAX_ARCHIVE_BYTES, SourceService
@@ -915,11 +916,9 @@ async def report_deployments(request: Request) -> dict:
         from telemetry.events import publish_runtime_update
         publish_runtime_update()
     queued = sum(registry.queue_if_deployable(project, commit) for project, commit in pairs)
-    if changed:  # recorded release baselines follow the one commit an environment now runs
-        from release.auto import record_deployed_quietly
-
+    if changed:
         for project in sorted({record["project_id"] for record in clean}):
-            record_deployed_quietly(project)
+            announce_deployed(project)
     if event_id is not None:
         registry.mark_event(host_id, event_id)
     return {"accepted": True, "containers": len(clean), "queued": queued}
