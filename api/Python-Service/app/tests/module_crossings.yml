@@ -19,15 +19,13 @@ checkins/plan_evidence.py:
   - regression.store
   - release.gate
   - release.store
-code_quality/http.py:
-  - code_quality.business_rules
-  - code_quality.rule_assist
-  - code_quality.rule_code
-  - code_quality.rule_index
-  - code_quality.rule_search
+code_quality/business_rules_http.py:
   - telemetry.runtime
   - telemetry.sentry.store
+code_quality/http.py:
+  - telemetry.runtime
 code_quality/service.py:
+  - code_quality.outline
   - code_quality.rule_index
   - code_quality.rule_search
   - projects.frontend.service

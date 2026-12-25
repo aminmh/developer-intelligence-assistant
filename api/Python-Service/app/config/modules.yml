@@ -160,6 +160,8 @@ modules:
     requires: []
     packages:
       - code_quality.business_rules
+      - code_quality.business_rules_http
+      - code_quality.outline
       - code_quality.rule_assist
       - code_quality.rule_code
       - code_quality.rule_index

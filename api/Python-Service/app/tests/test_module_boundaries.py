@@ -189,3 +189,12 @@ def test_regression_imports_no_release_gate():
     """A regression check judges its own report; the release gate and the test checks build on it."""
     assert [pair for pair in sorted(_pairs(crossings())) if pair[0].startswith("regression/")
             and pair[1] in ("release.gate", "testguard.compare")] == []
+
+
+def test_assessment_routes_import_no_business_rules():
+    """Business rules and the Outline connection have their own router, under the same paths."""
+    modules, files = load_modules(), {path.relative_to(APP).as_posix(): name for name, path in app_files().items()}
+    assert [pair for pair in sorted(_pairs(crossings()))
+            if pair[0] == "code_quality/http.py" and owner(pair[1], modules) == "business-rules"] == []
+    assert owner(files["code_quality/business_rules_http.py"], modules) == "business-rules"
+    assert owner(files["code_quality/outline.py"], modules) == "business-rules"

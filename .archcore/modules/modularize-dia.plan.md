@@ -171,6 +171,7 @@ T31 to T38 move shared helpers, with no change to behavior. T39 then lets the ma
 
    - files: @api/Python-Service/app/code_quality/business_rules_http.py (new: the business-rule, rule-knowledge and Outline routes) @api/Python-Service/app/code_quality/http.py @api/Python-Service/app/code_quality/outline.py @api/Python-Service/app/main.py @api/Python-Service/app/config/modules.yml @api/Python-Service/app/tests/test_api_paths.py (gains every `/code-quality` method and path, recorded before the move) @api/Python-Service/app/tests/test_module_boundaries.py @api/Python-Service/app/tests/module_crossings.yml
    - map change: `code_quality/outline.py` and the new file belong to `business-rules`, which the spec already names as the module that uses Outline
+   - shared: `read_outline_payload` goes to @api/Python-Service/app/infra/request_body.py, because starting an assessment reads the same body
    - order: after T32 and T33, whose shared names and route check it uses
    - covers: none (removes 6 crossings; 3 come back as links to Runtime, Sentry and Outline)
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_assessment_routes_import_no_business_rules` passes

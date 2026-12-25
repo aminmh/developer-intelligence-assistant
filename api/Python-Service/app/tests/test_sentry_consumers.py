@@ -100,14 +100,14 @@ def test_impact_stands_without_the_sentry_store(monkeypatch):
 
 
 def test_rule_health_route_stands_without_the_sentry_store(monkeypatch):
-    from code_quality import http
+    from code_quality import business_rules_http
 
     class Broken:
         def __init__(self, *args, **kwargs):
             raise OSError("disk")
 
     monkeypatch.setattr("telemetry.sentry.store.SentryIssueStore", Broken)
-    assert http._sentry_errors(PROJECT) == {}
+    assert business_rules_http._sentry_errors(PROJECT) == {}
 
 
 class _ClickHouse:
