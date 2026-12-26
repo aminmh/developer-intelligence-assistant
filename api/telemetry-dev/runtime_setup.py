@@ -47,6 +47,7 @@ TERMINAL_OPERATION_START_TIMEOUT_SECONDS = 30
 TERMINAL_OPERATION_TIMEOUT_SECONDS = 3600
 LOCAL_DOCKER_COMMAND_TIMEOUT_SECONDS = 120
 import live_views_local
+from runtime_stack import compose_env
 
 LIVE_SITES = live_views_local.LiveSites(Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / "devassistant" / "runtime" / "live-sites.json")
 HELPER_STATE: dict = {"status": "idle", "message": "Ready", "updated": time.time()}
@@ -1705,7 +1706,7 @@ def start_ingress_and_agent() -> tuple[dict, str]:
 def start_host_containers() -> None:
     """Start the local API ingress and the host telemetry agent (the certificates must exist)."""
     print("\nStarting local API ingress and host agent…")
-    run(["docker", "compose", "--profile", "runtime-host", "up", "-d", "python-api", "telemetry-caddy"], cwd=API)
+    run(["docker", "compose", "--profile", "runtime-host", "up", "-d", "python-api", "telemetry-caddy"], cwd=API, env=compose_env())
     socket_path = Path(os.environ.get("DOCKER_SOCK_PATH", "/var/run/docker.sock"))
     if not socket_path.exists():
         raise RuntimeError(f"Docker socket not found at {socket_path}; set DOCKER_SOCK_PATH and retry")
@@ -2650,7 +2651,7 @@ def ensure_host_services() -> None:
         return
     print("==> Starting local Runtime ingress and host agent")
     run(["docker", "compose", "--profile", "runtime-host", "up", "-d", "python-api", "telemetry-caddy"],
-        cwd=API)
+        cwd=API, env=compose_env())
     run(compose["args"] + ["up", "-d"], cwd=command["cwd"], env=command["env"])
 
 
@@ -2807,7 +2808,7 @@ def cleanup(approve=None, project_id: str | None = None, environment: str | None
             before, after = update_env_scope(fingerprint, state["project_id"], state["environment"], remove=True)
             if before != after:
                 write_text_atomic(ENV_FILE, after)
-                run(["docker", "compose", "up", "-d", "python-api"], cwd=API, check=False)
+                run(["docker", "compose", "up", "-d", "python-api"], cwd=API, env=compose_env(), check=False)
         if certs_applicable:
             shutil.rmtree(CERT_DIR)
     except Exception as exc:

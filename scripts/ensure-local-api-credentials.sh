@@ -39,7 +39,7 @@ if ! update="$(python3 "$ROOT_DIR/scripts/configure-local-api-credentials.py" "$
 fi
 echo "$update; secret values remain stored in api/.env. Recreating the Python API container…"
 env -u TELEMETRY_CI_PROJECT_TOKENS -u DOWNLOAD_TOKEN_SECRET \
-  docker compose -f "$API_DIR/docker-compose.yml" --project-directory "$API_DIR" up -d --no-deps --force-recreate python-api >/dev/null
+  python3 "$API_DIR/telemetry-dev/runtime_stack.py" recreate-api >/dev/null
 bash "$ROOT_DIR/scripts/wait-for-local-api.sh" "$API_DIR"
 if [[ "$(credentials_status || echo missing)" != ready ]]; then
   echo 'The API container still has missing or invalid local API credentials. Check the Docker Compose environment configuration.' >&2
