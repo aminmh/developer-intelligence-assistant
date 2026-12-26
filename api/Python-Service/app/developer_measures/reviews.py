@@ -39,6 +39,8 @@ def read(store: MeasuresStore, repository: dict[str, Any], client: gitlab.GitLab
         found = gitlab.describe(merge, [])
         if found["iid"] in known or not gitlab.usable(merge, floor):
             continue
+        if not store.settings(project)["enabled"]:  # switched off while this ran
+            break
         given, threads = count(client.discussions(found["iid"]), found["author_username"])
         people = Counter()
         for name, comments in given.items():

@@ -368,6 +368,64 @@ def test_a_round_reads_only_what_is_new_until_the_team_changes(client, read, pla
     assert "refused the token" in failed["last_error"] and store.rows("measure_merges", "shop") != [], "what was read stays"
 
 
+def test_old_facts_and_people_who_left_go_also_while_the_switch_or_the_module_is_off(client, read, planning, store, monkeypatch, tmp_path):
+    from data_admin import paths
+    from developer_measures import module
+
+    store.save_settings("shop", SETTINGS | {"enabled": False}, actor="ada")
+    team.change(planning, "shop", who(planning, "ann"), {"status": "left_out"}, actor="olga")
+    monkeypatch.setattr(collect, "MeasuresStore", lambda: store)
+    monkeypatch.setattr(collect, "PlanningStore", lambda: planning)
+    collect.collect_due()
+    assert {row["person_id"] for row in store.rows("measure_commits", "shop")} == {who(planning, "bob")}
+    with store.connect() as db:
+        db.execute("UPDATE measure_commits SET at=?", (ago(181),))
+    monkeypatch.setattr(paths, "sqlite_files", lambda: {"measures": store.path})
+    module.keep_data()
+    assert store.rows("measure_commits", "shop") == []
+    monkeypatch.setattr(paths, "sqlite_files", lambda: {"measures": tmp_path / "none.sqlite"})
+    module.keep_data()
+    assert not (tmp_path / "none.sqlite").exists()
+
+
+def test_a_round_that_is_switched_off_writes_nothing_more(client, read, planning, lab, repo, store):
+    repo.commit("ann", 1, "late", {"app/late.py": "late = 1\n"})
+    lab.add("shop/web", 5, "Late", "ann", merged_at=ago(1).replace("+00:00", "Z"), updated_at=ago(1).replace("+00:00", "Z"))
+
+    def slow(*_args):
+        store.save_settings("shop", SETTINGS | {"enabled": False}, actor="ada")
+        return repo.packed()
+    collect.collect(store, planning, "shop", send=lab, history=slow)
+    assert "late" not in {row["subject"] for row in store.rows("measure_commits", "shop")} and [row["iid"] for row in store.rows("measure_merges", "shop")] == [1]
+    collect._running.add("shop")
+    try:
+        assert client.delete(f"{SCREEN}/facts").status_code == 409, "a round could write after the deletion"
+    finally:
+        collect._running.clear()
+
+
+def test_a_corrected_author_also_moves_commits_that_left_the_history(client, read, planning, store, repo, monkeypatch):
+    monkeypatch.setattr(rework, "MAX_COMMITS", 1)  # the history DIA holds now ends after the newest commit
+    with store.connect() as db:
+        db.execute("INSERT INTO measure_authors VALUES('shop', 'ann@example.com', 'Ann', 1, 'unmatched', NULL, ?)", (ago(170),))
+    mine = lambda: {row["subject"] for row in store.rows("measure_commits", "shop") if row["person_id"] == who(planning, "ann")}
+    assert mine() == {"SHOP-1 cart", "SHOP-2 cart again"}
+    assert client.put(f"{SCREEN}/authors", json={"email": "ann@example.com", "person_id": None}).status_code == 204
+    read()
+    assert mine() == set() and {"SHOP-1 cart", "SHOP-2 cart again"} <= {row["subject"] for row in store.rows("measure_commits", "shop")}, "they can still be the fix of a bug"
+    monkeypatch.setattr(rework, "MAX_COMMITS", 500)
+    repo.commit("ann", 1, "still here", {"app/late.py": "late = 1\n"})
+    read()
+    assert next(row for row in store.rows("measure_authors", "shop") if row["email"] == "ann@example.com")["seen_at"] == ago(1), "the choice stays while the author commits"
+
+
+def test_merges_stay_while_gitlab_does_not_answer(client, read, planning, lab, store):
+    assert client.put(f"{SCREEN}/authors", json={"email": "eve@example.com", "person_id": who(planning, "bob")}).status_code == 204
+    lab.status = 401
+    read()
+    assert [row["iid"] for row in store.rows("measure_merges", "shop")] == [1]
+
+
 def test_figures_reach_nothing_outside_the_module():
     """No prompt, MCP tool, export or other route can hold a figure: no other file imports the module or opens its database."""
     app = Path(http.__file__).parents[1]

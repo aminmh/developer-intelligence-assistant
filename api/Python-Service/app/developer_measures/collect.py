@@ -22,6 +22,7 @@ from planning.store import PlanningStore, now_iso
 
 logger = logging.getLogger(__name__)
 ROUND_MINUTES = 60
+MAX_AT_ONCE = 3  # projects per timed run: each one starts Git
 MATCHED, UNMATCHED, NOBODY = "matched", "unmatched", "nobody"
 _running: set[str] = set()
 _lock = threading.Lock()
@@ -90,12 +91,19 @@ def read_code(store: MeasuresStore, project_id: str, code_project: str, people: 
         if commit["email"] and commit["email"] not in people.chosen and people.of_commit(commit["name"], commit["email"]) is None:
             row = authors.setdefault(commit["email"], {"name": commit["name"], "commits": 0, "seen_at": commit["at"]})
             row["commits"] += 1
+    agents = _agents(code_project, facts)
+    if not store.settings(project_id)["enabled"]:  # switched off while this ran
+        return
     with store.connect() as db:
-        for fact, agent in zip(facts, _agents(code_project, facts)):
-            db.execute("INSERT OR REPLACE INTO measure_commits VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (
-                project_id, code_project, fact["sha"], people.of_commit(fact["name"], fact["email"]), fact["at"], fact["subject"], json.dumps(keys(fact)), fact["added"], int(fact["bulk"]), agent, json.dumps(fact["origins"])))
         if not same_people:
-            db.execute("DELETE FROM measure_authors WHERE project_id=? AND state=?", (project_id, UNMATCHED))
+            _reassign(db, project_id, code_project, people, {commit["sha"] for commit in commits})
+        for fact, agent in zip(facts, agents):
+            person = people.of_commit(fact["name"], fact["email"])
+            db.execute("INSERT OR REPLACE INTO measure_commits VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (
+                project_id, code_project, fact["sha"], person, fact["at"], fact["subject"], json.dumps(keys(fact)), fact["added"], int(fact["bulk"]), agent, json.dumps(fact["origins"]), fact["email"] if person else None))
+        for commit in commits:  # a choice stays while its author still commits
+            if commit["email"] in people.chosen:
+                db.execute("UPDATE measure_authors SET seen_at=MAX(seen_at, ?) WHERE project_id=? AND email=?", (commit["at"], project_id, commit["email"]))
         for email, row in authors.items():
             db.execute("INSERT INTO measure_authors VALUES(?, ?, ?, ?, ?, NULL, ?) ON CONFLICT(project_id, email) DO UPDATE SET name=excluded.name, commits=MAX(commits, excluded.commits), seen_at=excluded.seen_at",
                        (project_id, email, row["name"], row["commits"], UNMATCHED, row["seen_at"]))
@@ -103,11 +111,26 @@ def read_code(store: MeasuresStore, project_id: str, code_project: str, people: 
     _done(store, project_id, source, code_project, head, people.mark, max(since, floor))
 
 
+def _reassign(db, project_id: str, code_project: str, people: People, read_again: set[str]) -> None:
+    """The team list or an author's match changed: commits that are read again start over, and older ones follow the
+    admin's choice for their address."""
+    db.execute("DELETE FROM measure_authors WHERE project_id=? AND state=?", (project_id, UNMATCHED))
+    where = "project_id=? AND repository=?"
+    db.executemany(f"DELETE FROM measure_commits WHERE {where} AND sha=?", [(project_id, code_project, sha) for sha in read_again])
+    for email, person in people.chosen.items():
+        if person:
+            db.execute(f"UPDATE measure_commits SET person_id=? WHERE {where} AND email=?", (person, project_id, code_project, email))
+        else:
+            db.execute(f"DELETE FROM measure_commits WHERE {where} AND email=? AND keys_json='[]'", (project_id, code_project, email))
+            db.execute(f"UPDATE measure_commits SET person_id=NULL, email=NULL WHERE {where} AND email=?", (project_id, code_project, email))
+
+
 def read_merges(store: MeasuresStore, planning: PlanningStore, repository: dict[str, Any], people: People, *, send=None) -> None:
     project_id, source = repository["project_id"], f"gitlab:{repository['repository_id']}"
     before, floor = _source(store, project_id, source), oldest()
     client = gitlab.client_for(planning, repository, send=send)
     if before.get("people") not in (None, people.mark):  # someone joined or was matched: count again for the new list
+        client.check()  # what was read stays while GitLab does not answer
         with store.connect() as db:
             db.execute("DELETE FROM measure_merges WHERE project_id=? AND repository_id=?", (project_id, repository["repository_id"]))
         before = {}
@@ -155,6 +178,8 @@ def collect(store: MeasuresStore, planning: PlanningStore, project_id: str, *, s
                 table, column = ("measure_commits", "repository") if kind == "git" else ("measure_merges", "repository_id")
                 db.execute(f"DELETE FROM {table} WHERE project_id=? AND {column}=?", (project_id, name))
     for name in code:
+        if not store.settings(project_id)["enabled"]:  # switched off while this ran
+            return
         try:
             read_code(store, project_id, name, people, jira["project_keys"] if jira else [], history=history)
         except (RemoteError, OSError, subprocess.SubprocessError, ValueError) as exc:
@@ -191,6 +216,8 @@ def running(project_id: str) -> bool:
 
 
 def collect_due() -> None:
-    store = MeasuresStore()
-    for project_id in store.due(oldest(ROUND_MINUTES / 1_440)):
-        start_round(store, PlanningStore(), project_id)
+    store, planning = MeasuresStore(), PlanningStore()
+    for project_id in store.projects():  # also where the switch is off: what was read before must not stay longer
+        forget(store, planning, project_id)
+    for project_id in store.due(oldest(ROUND_MINUTES / 1_440))[:MAX_AT_ONCE]:
+        start_round(store, planning, project_id)

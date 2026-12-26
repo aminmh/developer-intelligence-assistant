@@ -24,10 +24,11 @@ _SCHEMA = (
         project_id TEXT NOT NULL, source TEXT NOT NULL, label TEXT NOT NULL, cursor TEXT, people TEXT, since TEXT, last_done_at TEXT,
         last_error TEXT, PRIMARY KEY (project_id, source))""",
     # ``origins_json``: earlier commit -> number of its lines that this commit changed. ``person_id`` is NULL for a commit
-    # by someone else that names a Jira issue: it can be the fix of a bug.
+    # by someone else that names a Jira issue: it can be the fix of a bug. ``email`` is kept for people on the team only, so
+    # that a corrected author also moves the commits that left the history DIA holds.
     """CREATE TABLE IF NOT EXISTS measure_commits (
         project_id TEXT NOT NULL, repository TEXT NOT NULL, sha TEXT NOT NULL, person_id TEXT, at TEXT NOT NULL, subject TEXT NOT NULL,
-        keys_json TEXT NOT NULL, added INTEGER NOT NULL, bulk INTEGER NOT NULL, agent INTEGER, origins_json TEXT NOT NULL,
+        keys_json TEXT NOT NULL, added INTEGER NOT NULL, bulk INTEGER NOT NULL, agent INTEGER, origins_json TEXT NOT NULL, email TEXT,
         PRIMARY KEY (project_id, repository, sha))""",
     # Commit authors that matched nobody, and what an admin chose for them.
     """CREATE TABLE IF NOT EXISTS measure_authors (
@@ -48,6 +49,7 @@ _SCHEMA = (
         view_id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL, actor TEXT NOT NULL, what TEXT NOT NULL, at TEXT NOT NULL)""",
     "CREATE INDEX IF NOT EXISTS measure_views_project ON measure_views(project_id, view_id)",
 )
+_AGES = (("measure_commits", "at"), ("measure_merges", "merged_at"), ("measure_bugs", "decided_at"), ("measure_exclusions", "at"), ("measure_authors", "seen_at"), ("measure_views", "at"))
 _OFF = {"enabled": False, "review": [], "rejected": [], "bug_types": [], "updated_at": None}
 
 
@@ -76,9 +78,20 @@ class MeasuresStore(ProjectStore):
                        "bug_types_json=excluded.bug_types_json, updated_by=excluded.updated_by, updated_at=excluded.updated_at", (project_id, *values))
 
     def due(self, before: str) -> list[str]:
-        """The projects that measure and whose last round ended before ``before``."""
+        """The projects that measure and whose last round ended before ``before``, the one that waits longest first."""
         with self.connect() as db:
-            return [row["project_id"] for row in db.execute("SELECT project_id FROM measure_settings WHERE enabled=1 AND COALESCE(last_round_at, '')<? ORDER BY project_id", (before,))]
+            return [row["project_id"] for row in db.execute("SELECT project_id FROM measure_settings WHERE enabled=1 AND COALESCE(last_round_at, '')<? ORDER BY COALESCE(last_round_at, ''), project_id", (before,))]
+
+    def projects(self) -> list[str]:
+        """Every project that ever measured, also while its switch is off."""
+        with self.connect() as db:
+            return [row["project_id"] for row in db.execute("SELECT project_id FROM measure_settings ORDER BY project_id")]
+
+    def forget_old(self) -> None:
+        """Delete what is older than 180 days in every project (clause 16)."""
+        with self.connect() as db:
+            for table, column in _AGES:
+                db.execute(f"DELETE FROM {table} WHERE {column}<?", (oldest(),))
 
     def viewed(self, project_id: str, actor: str, what: str) -> None:
         with self.connect() as db:
@@ -91,12 +104,11 @@ class MeasuresStore(ProjectStore):
 
     def forget(self, project_id: str, member_ids: set[str]) -> None:
         """Delete what is older than 180 days and every fact about someone who left the team list (clause 17)."""
-        old, marks = oldest(), ",".join("?" * len(member_ids))
-        gone = f"person_id IS NOT NULL AND person_id NOT IN ({marks})"
+        self.forget_old()
+        gone = f"person_id IS NOT NULL AND person_id NOT IN ({','.join('?' * len(member_ids))})"
         with self.connect() as db:
-            for table, column in (("measure_commits", "at"), ("measure_merges", "merged_at"), ("measure_bugs", "decided_at"), ("measure_exclusions", "at"), ("measure_authors", "seen_at")):
-                db.execute(f"DELETE FROM {table} WHERE project_id=? AND ({column}<? OR ({gone}))", (project_id, old, *member_ids))
-            db.execute("DELETE FROM measure_views WHERE project_id=? AND at<?", (project_id, old))
+            for table in ("measure_commits", "measure_merges", "measure_bugs", "measure_exclusions", "measure_authors"):
+                db.execute(f"DELETE FROM {table} WHERE project_id=? AND {gone}", (project_id, *member_ids))
             for row in db.execute("SELECT repository_id, iid, person_id, given_json FROM measure_merges WHERE project_id=?", (project_id,)).fetchall():
                 given = json.loads(row["given_json"])
                 kept = {person: count for person, count in given.items() if person in member_ids}

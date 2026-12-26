@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import Field
 
 from developer_measures import bug_origin, report
-from developer_measures.collect import start_round
+from developer_measures.collect import running, start_round
 from developer_measures.store import MeasuresStore
 from planning.http import Actor, Project, _Body, _guard
 from planning.store import PlanningStore
@@ -120,6 +120,8 @@ def delete_facts(project: Project, actor: Actor) -> None:
     store = MeasuresStore()
     if store.settings(project)["enabled"]:
         raise HTTPException(409, "Switch the measures off first.")
+    if running(project):
+        raise HTTPException(409, "DIA is still stopping the last round. Try again in a minute.")
     store.erase(project)
 
 

@@ -18,7 +18,7 @@ ENOUGH_TASKS = 5
 PERIODS = (30, 90, KEPT_DAYS)
 KINDS = ("task", "commit", "merge")
 # What every member of the project is told while the measures are on. It holds no figure.
-NOTICE = ("Tasks you finished, and tasks that were rejected, reopened or sent back while they were assigned to you", "How many of your lines you changed again within 30 days",
+NOTICE = ("Tasks you finished, and tasks that were rejected, reopened or sent back while they were assigned to you", "Your commits that name a task, and which of them were made with a coding agent", "How many of your lines you changed again within 30 days",
           "How many comments others wrote on your merge requests, and how many you wrote on theirs", "Bugs that an admin traced to one of your commits")
 
 

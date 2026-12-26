@@ -33,7 +33,7 @@ Excluded: a combined score, measures for anyone but project and global admins, v
 
 Switch and access
 1. WHILE a project's switch is off, Developer measures MUST collect nothing and show no figure. The switch is off at first.
-2. WHEN a project admin switches it on, the admin MUST have named the statuses that mean review, test and rejected.
+2. WHEN a project admin saves the statuses that mean review, test or rejected, Developer measures MUST refuse a status that means both.
 3. WHEN anyone but an admin of that project or a global admin asks for a figure, the web server and the API MUST each answer 404 with the same text.
 4. WHILE the switch is on, Developer measures MUST tell every member of the project what is measured, without a figure.
 
@@ -44,7 +44,7 @@ Task results
 
 Rework
 8. WHEN Developer measures reads a commit, it MUST leave out changed white space, moved lines, generated files, files that are not source code and merges.
-9. WHEN a commit changes more than 3,000 lines or 100 files, Developer measures MUST count none of its lines.
+9. WHEN a commit changes more than 3,000 lines of source code or 100 files, Developer measures MUST count none of its lines.
 10. WHEN the origin of a line lies before the stored history, Developer measures MUST credit nobody.
 
 Bugs
@@ -57,7 +57,7 @@ Review comments
 15. WHEN Developer measures reads a comment, it MUST NOT store its text.
 
 Keeping and correcting
-16. WHEN a fact is older than 180 days, Developer measures MUST delete it.
+16. WHEN a fact is older than 180 days, Developer measures MUST delete it, also while the switch is off. While the module is off, this happens when the API starts.
 17. WHEN a person leaves the team list, Developer measures MUST delete every fact about them before the next answer.
 18. WHEN an admin leaves an item out, Developer measures MUST keep it visible with the reason and count it no longer.
 19. WHEN an admin opens the comparison or a person, Developer measures MUST log who looked at what and when.
@@ -66,7 +66,8 @@ Keeping and correcting
 
 - There is no combined score, and people are listed by name.
 - Nothing outside the package imports it or opens its database, so no figure reaches a prompt, an MCP tool, an export, an assignment or a next-task suggestion.
-- A commit author is matched by an address or full name on the team list, or by an admin's choice. More than one match counts as none.
+- A commit author is matched by an address or full name on the team list, or by an admin's choice. More than one match counts as none. An admin's choice also moves that address's older commits.
+- A round that is switched off while it runs stores nothing more. Deleting the facts waits until it has stopped.
 - Code history exists only for DIA projects with a Git source. A repository linked by address counts for review comments only, and the page says so.
 - Each merge request is counted once, when DIA first sees it merged. Later comments don't count.
 - Commits of others are stored only when they name a Jira issue, without their author.
