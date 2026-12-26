@@ -28,4 +28,4 @@ tags:
 
 - Projects uploaded as archives rank without churn until they sync from Git.
 - The weights are a starting point; they should be revisited once developers report ranks they disagree with.
-- Proposed 2026-12-19; `draft` until the user accepts it.
+- Since 2026-12-20 a linked front end adds a fourth factor, the components and pages that call a route (weight 0.3): clause 41 of @.archcore/agent-test-checks/agent-written-test-checks.spec.md.
