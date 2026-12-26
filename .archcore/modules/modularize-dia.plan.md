@@ -309,7 +309,7 @@ Measured on `4c8fffcc`: every API path belongs to exactly one module, and the we
    - done when: `npx tsx --test --test-name-pattern="only operators are offered gate actions" tests/modulesNav.test.ts` in @web/ passes
    - proof: `npx tsx --test --test-name-pattern="only operators are offered gate actions" tests/modulesNav.test.ts` @ 6f76609a
 
-6. [ ] T51 List every module under Settings, and offer `DIA_MODULES` in Compose and the docs
+6. [x] T51 List every module under Settings, and offer `DIA_MODULES` in Compose and the docs
 
    - files: @web/src/components/config/ModulesCard.vue (new) @web/src/components/RAGConfig.vue @web/src/utils/modules.ts @web/tests/modulesNav.test.ts @api/Python-Service/app/config/modules.yml (gains `purpose`, one sentence per module) @api/Python-Service/app/modules/http.py @api/Python-Service/app/tests/test_modules_registry.py @api/docker-compose.yml (`DIA_MODULES: ${DIA_MODULES:-}`) @api/.env.example @docs/installation.md @docs/architecture.md @README.md
    - shows: audience, purpose, status, reason and missing settings of each module, read-only, for every signed-in user
@@ -317,7 +317,7 @@ Measured on `4c8fffcc`: every API path belongs to exactly one module, and the we
    - order: last, because it makes the setting known to users
    - covers: optional-modules#9
    - done when: `npx tsx --test --test-name-pattern="Modules lists every module with its status and reason" tests/modulesNav.test.ts` in @web/ passes
-   - proof: —
+   - proof: `npx tsx --test --test-name-pattern="Modules lists every module with its status and reason" tests/modulesNav.test.ts` @ 87272b30
 
 ### Phase 6: Deferred: planner, installer and My commits
 
