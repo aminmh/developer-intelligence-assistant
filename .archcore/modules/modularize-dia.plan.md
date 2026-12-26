@@ -245,13 +245,13 @@ T40 and T41 move routes with no change to behavior. T42 to T45 add the selection
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_modules_registry.py -k test_uses_of_a_disabled_module_is_reported_off` passes
    - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_modules_registry.py -k test_uses_of_a_disabled_module_is_reported_off` @ 18ed1a96
 
-6. [ ] T45 Serve `GET /modules` with each module's status, reason, views and missing settings
+6. [x] T45 Serve `GET /modules` with each module's status, reason, views and missing settings
 
    - files: @api/Python-Service/app/modules/registry.py @api/Python-Service/app/modules/http.py (new) @api/Python-Service/app/config/modules.yml (gains `views` and `settings`) @api/Python-Service/app/modules/startup.py @api/Python-Service/app/telemetry/runtime_module.py @api/Python-Service/app/code_quality/module.py (their own checks) @api/Python-Service/app/main.py @api/Python-Service/app/tests/test_modules_registry.py @docs/architecture.md
    - order: after T43, whose load failures it reports
    - covers: optional-modules#6, optional-modules#13, optional-modules#F4
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_modules_registry.py -k test_status_reasons_and_degraded` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_modules_registry.py -k test_status_reasons_and_degraded` @ 0436f3c1
 
 ### Phase 5: The web app and the CI step follow the selection
 
