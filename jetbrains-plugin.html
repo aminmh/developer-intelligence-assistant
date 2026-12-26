@@ -29,6 +29,7 @@ just ide-jetbrains-build
 <li>Choose <strong>Sign in…</strong> in the empty list.</li>
 <li>Enter the server address and the IDE token.</li>
 </ol>
+<figure><img src="assets/steps/jetbrains-sign-in.jpg" width="568" height="158" alt="The sign-in dialog with the fields Server address and IDE token." loading="lazy"><figcaption>The sign-in dialog.</figcaption></figure>
 <p>You sign in once for all projects. When you are connected, the status bar shows <strong>API OK</strong>, or the number of new changes.</p>
 <p><strong>Which token?</strong> Tokens are made in Developer Assistant under <strong>Settings → IDE extension</strong>. They are shown only once and expire after 90 days.</p>
 <div class="table-scroll"><table>
@@ -42,7 +43,9 @@ just ide-jetbrains-build
 
 <h2 id="changes">See what changed</h2>
 <p>When an API that your code uses changes, you get a notification that says what changed, who changed it and on which branch. A notification about a breaking change stays until you close it. The others disappear by themselves.</p>
+<figure><img src="assets/steps/jetbrains-notification.jpg" width="400" height="155" alt="A notification: An API contract changed, by Sara on main. Response field discount was removed. Below it, the status bar shows API 2 changes." loading="lazy"><figcaption>A notification about a breaking change, and the number of new changes in the status bar.</figcaption></figure>
 <p>The <strong>API Changes</strong> window lists every change. Select one to read the details beside the list.</p>
+<figure><img src="assets/steps/jetbrains-changes.jpg" width="1358" height="838" alt="The IDE with the file orders.ts, where two API calls are underlined. Below it, the API Changes window shows the change to the Orders API, the two places that call it, and its details." loading="lazy"><figcaption>One change to the Orders API breaks two places in this project. The call in the open file is underlined.</figcaption></figure>
 <ul>
 <li><strong>Open a change</strong> to see the operations it touches and the places in your code that call them. Double-click a place to go there.</li>
 <li><strong>Acknowledge</strong> a change by right-clicking it. It moves to the <strong>Seen</strong> group, and its marks disappear from your code.</li>
@@ -54,10 +57,11 @@ just ide-jetbrains-build
 <p>The plugin marks the lines that call a changed operation: a breaking change as an error, a risky one as a warning. The marks follow your edits, also before you save. The plugin also marks test mocks that no longer match the API.</p>
 <p>Put the cursor on a mark and press <kbd>Alt</kbd>+<kbd>Enter</kbd> (<kbd>Option</kbd>+<kbd>Enter</kbd> on a Mac):</p>
 <ul>
-<li><strong>Show what changed</strong></li>
 <li><strong>Acknowledge this API change</strong></li>
 <li><strong>Regenerate the API client from the new contract</strong></li>
+<li><strong>Show what changed</strong></li>
 </ul>
+<figure><img src="assets/steps/jetbrains-quick-fixes.jpg" width="880" height="540" alt="The menu on an underlined call. Its first three entries are Acknowledge this API change, Regenerate the API client from the new contract, and Show what changed." loading="lazy"><figcaption>The first three entries come from the plugin.</figcaption></figure>
 <p>You see marks only in files that are open in the editor. For the complete list of places, use the <strong>API Changes</strong> window.</p>
 
 <h2 id="client">Generate the API client again</h2>
@@ -68,6 +72,7 @@ just ide-jetbrains-build
 <li>Choose <strong>Show Changes</strong> and compare each file with the present one.</li>
 <li>Choose <strong>Write … Files</strong>. Until then, nothing in your project changes.</li>
 </ol>
+<figure><img src="assets/steps/jetbrains-review.jpg" width="978" height="428" alt="The present file and the generated file side by side, with three differences and the button Write 1 File." loading="lazy"><figcaption>Compare the present file with the generated one before you write it.</figcaption></figure>
 <p>The plugin also writes <code>.developer-assistant.json</code> to that folder, with the contract version it used. When the project follows a newer version later, the plugin tells you and offers to generate again. The VS Code extension uses the same file.</p>
 
 <h2 id="back-end">For back-end developers</h2>
@@ -78,12 +83,14 @@ just ide-jetbrains-build
 <li>If the change would affect consumers, the plugin tells you and marks the operations in the file. <strong>Show what it breaks</strong> lists the details.</li>
 <li>To tell the front-end developers before you commit, choose <strong>Warn consumers</strong>. They get the change as a draft. It closes when you commit, or after 72 hours.</li>
 </ol>
+<figure><img src="assets/steps/jetbrains-draft.jpg" width="662" height="462" alt="The dialog for a contract change that is not committed: it lists two calls in shop-web and one in shop-mobile, with the button Warn Consumers." loading="lazy"><figcaption>What a change that is not committed yet would break, per project.</figcaption></figure>
 <p>Other developers see nothing until you choose <strong>Warn consumers</strong>. To check without a new save, right-click in the file and choose <strong>Check What This Contract Change Breaks</strong>.</p>
 <h3>Update a contract that fell behind the code</h3>
 <p>When your code changed but the contract didn't, right-click that change and choose <strong>Propose Contract Update</strong>. The AI writes the matching part of the contract, and the plugin opens it as a separate text. Your contract file stays as it is: check the text and copy what is right. For this, <strong>Send source to the external model</strong> must be on for the project.</p>
 
 <h2 id="settings">Settings</h2>
 <p>Open <strong>Settings → Tools → Developer Assistant</strong>.</p>
+<figure><img src="assets/steps/jetbrains-settings.jpg" width="898" height="675" alt="The settings page with the server address, the notification choices and the contract check." loading="lazy"><figcaption>The settings with their default values.</figcaption></figure>
 <div class="table-scroll"><table>
 <thead><tr><th>Setting</th><th>Default</th><th>What it does</th></tr></thead>
 <tbody>
