@@ -234,7 +234,7 @@ if [[ "$is_compose" == true ]]; then
   if [[ "$authorization" == added ]]; then
     ui_note "Allowed the host agent to report '$project_id' ($environment); reloading the API."
     env -u TELEMETRY_CI_PROJECT_TOKENS -u DOWNLOAD_TOKEN_SECRET -u TELEMETRY_HOST_SCOPES \
-      docker compose -f "$API_DIR/docker-compose.yml" --project-directory "$API_DIR" up -d --no-deps --force-recreate python-api >/dev/null
+      python3 "$API_DIR/telemetry-dev/runtime_stack.py" recreate-api >/dev/null
     bash "$ROOT_DIR/scripts/wait-for-local-api.sh" "$API_DIR" >/dev/null
   fi
   python3 "$API_DIR/telemetry-dev/runtime_setup.py" ensure-host-services >/dev/null \

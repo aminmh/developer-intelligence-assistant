@@ -8,6 +8,7 @@ import ast
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -111,6 +112,50 @@ class PruneIndexedRevisionsTests(unittest.TestCase):
         code, output = self.prune("--dry-run")
         self.assertEqual((code, self.deleted), (0, []), output)
         self.assertIn(OLD, output)
+
+
+# Stands in for ``docker``: notes each ``up`` with its SSH agent source; the API has its credentials after the first one.
+RECREATE_DOCKER = '''#!{python}
+import json, os, sys
+log = os.environ["TEST_LOG"]
+if "up" in sys.argv:
+    with open(log, "a") as out:
+        out.write(json.dumps([os.getcwd(), sys.argv[1:], os.environ.get("RUNTIME_SSH_AGENT_SOURCE")]) + "\\n")
+elif "exec" in sys.argv:
+    print("ready" if os.path.exists(log) else "missing")
+'''
+
+
+class RecreateApiTests(unittest.TestCase):
+    """Only the caller's environment says where the SSH agent is, so a bare ``compose up`` drops it on macOS."""
+
+    def test_new_credentials_keep_the_ssh_agent(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            shutil.copytree(ROOT / "scripts", root / "scripts")
+            (root / "api/telemetry-dev").mkdir(parents=True)
+            shutil.copy(ROOT / "api/telemetry-dev/runtime_stack.py", root / "api/telemetry-dev")
+            (root / "api/.env").write_text("")
+            (root / "bin").mkdir()
+            (root / "bin/docker").write_text(RECREATE_DOCKER.format(python=sys.executable))
+            (root / "bin/docker").chmod(0o755)
+            env = {**os.environ, "PATH": f"{root / 'bin'}:{os.environ['PATH']}", "TEST_LOG": str(root / "log"), "HOME": str(root)}
+            env.pop("RUNTIME_SSH_AGENT_SOURCE", None)
+            run = subprocess.run(["bash", str(root / "scripts/ensure-local-api-credentials.sh"), "shop"],
+                                 env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            [(cwd, args, agent)] = [json.loads(line) for line in (root / "log").read_text().splitlines()]
+        self.assertEqual(cwd, str(root / "api"))
+        self.assertTrue(args[-1] == "python-api" and "--force-recreate" in args and "--no-deps" in args, args)
+        self.assertEqual(agent, "/run/host-services/ssh-auth.sock" if sys.platform == "darwin"
+                         else str(root / ".local/state/devassistant/runtime-host/ssh-agent.sock"))
+
+    def test_nothing_recreates_the_api_without_the_ssh_agent(self):
+        files = [*ROOT.glob("scripts/*.sh"), *ROOT.glob("docs/*.md"), ROOT / "README.md", *ROOT.glob("api/*/README.md"),
+                 ROOT / "api/telemetry-dev/runtime_setup.py"]
+        bare = re.compile(r"docker compose[^\n]* up [^\n]*python-api|\"docker\", \"compose\"[^\]]*\"up\"[^\]]*\"python-api\"[^\]]*\](?![^)]*compose_env\()")
+        found = [f"{path.relative_to(ROOT)}: {match[0]}" for path in files for match in bare.finditer(path.read_text(encoding="utf-8"))]
+        self.assertEqual(found, [], "use `just api-up`, runtime_stack.py recreate-api or compose_env()")
 
 
 class AppImportTests(unittest.TestCase):

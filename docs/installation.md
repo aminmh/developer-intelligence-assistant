@@ -135,8 +135,11 @@ data management and settings are the core and always run.
 After a change, recreate the API container and reload the web app:
 
 ```bash
-cd api && docker compose up -d --no-deps python-api
+just api-up
 ```
+
+Use this command after any change to `api/.env`. On macOS a plain `docker compose up` cuts the API off from your SSH
+agent, and Git repositories can then no longer be read over SSH.
 
 A name that does not exist stops the API, and its log lists the valid names. **Settings > Modules** shows every signed-in
 user what each module is for, whether it runs, and which settings it lacks.
