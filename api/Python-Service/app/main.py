@@ -127,17 +127,7 @@ async def lifespan(app: FastAPI):
     except Exception:
         logging.getLogger(__name__).warning("Automatic bug reporting unavailable")
 
-    try:
-        from agent_tools.conversations import ConversationStore
-        ConversationStore().prune()   # conversations idle for a month
-    except Exception as exc:
-        logging.getLogger(__name__).warning("Chat conversation cleanup skipped: %s", type(exc).__name__)
-
-    try:
-        from telemetry.runtime_storage import initialize_runtime_storage
-        initialize_runtime_storage()
-    except Exception as exc:
-        logging.getLogger(__name__).warning("Runtime Collector target configuration was not applied: %s", exc)
+    module_host.run_startup()
 
     try:
         # One warning when filename-keyed graph data is still stored
@@ -155,14 +145,7 @@ async def lifespan(app: FastAPI):
         service = SourceService(default_registry(), storage)
         next_maintenance = 0.0
         next_retention = 0.0
-        next_aggregation = 0.0
-        next_policy_refresh = 0.0
-        next_schema_check = 0.0
-        next_contract_refresh = 0.0
-        next_checkin_digest = 0.0
-        next_checkin_plan_refresh = 0.0
         next_framework_check = 0.0
-        schema_ready = False
         while True:
             try:
                 worked = await asyncio.to_thread(service.process_one)
@@ -170,17 +153,6 @@ async def lifespan(app: FastAPI):
                 if worked:
                     # A finished job may have made an older or superseded working tree removable.
                     next_retention = 0.0
-                if now >= next_schema_check:
-                    # Cached per storage target, so this is a no-op once the active target is ready.
-                    # Policy and aggregation query the owned columns, so they wait for it.
-                    try:
-                        from telemetry.span_schema import ensure_active_span_schema
-                        schema_ready = await asyncio.to_thread(ensure_active_span_schema)
-                        next_schema_check = now + 30
-                    except Exception as exc:
-                        schema_ready = False
-                        logging.getLogger(__name__).warning("Runtime span schema is not ready: %s", exc)
-                        next_schema_check = now + 60
                 if now >= next_maintenance:
                     await asyncio.to_thread(service.expire_unmatched)
                     next_maintenance = now + 3600
@@ -192,35 +164,6 @@ async def lifespan(app: FastAPI):
                     except Exception as exc:
                         logging.getLogger(__name__).warning("Revision retention failed: %s", exc)
                     next_retention = now + 600
-                if now >= next_contract_refresh:
-                    # URL contract sources with a refresh interval; each source decides whether it is due.
-                    try:
-                        from api_contracts.service import contract_service
-                        await asyncio.to_thread(contract_service.refresh_due_urls)
-                    except Exception as exc:
-                        logging.getLogger(__name__).warning("Contract URL refresh failed: %s", type(exc).__name__)
-                    next_contract_refresh = now + 300
-                if now >= next_checkin_digest:
-                    # Daily check-in digests, once per subscriber per UTC day (check-in-digest-and-noise-budget spec);
-                    # nothing is sent until CHECKIN_SMTP_HOST is configured.
-                    try:
-                        from checkins.digest import send_due_digests
-                        from checkins.http import _app_url
-                        from checkins.store import CheckInStore
-                        await asyncio.to_thread(send_due_digests, CheckInStore(), app_url=_app_url())
-                    except Exception as exc:
-                        logging.getLogger(__name__).warning("Check-in digest round failed: %s", type(exc).__name__)
-                    next_checkin_digest = now + 300
-                if now >= next_checkin_plan_refresh:
-                    # Weekly recheck of improvement plans (check-in-improvement-plan spec); the model is asked
-                    # only where a project switched auto-regenerate on and allows the remote model.
-                    try:
-                        from checkins.plan_service import refresh_due_plans
-                        from checkins.store import CheckInStore
-                        await asyncio.to_thread(refresh_due_plans, CheckInStore())
-                    except Exception as exc:
-                        logging.getLogger(__name__).warning("Improvement plan round failed: %s", type(exc).__name__)
-                    next_checkin_plan_refresh = now + 3600
                 if now >= next_framework_check:
                     # Framework release check on the administrator's schedule (off by default); the check
                     # decides whether it is due from its last run (decision: framework-plugins-declare-
@@ -231,26 +174,7 @@ async def lifespan(app: FastAPI):
                     except Exception as exc:
                         logging.getLogger(__name__).warning("Framework release check round failed: %s", type(exc).__name__)
                     next_framework_check = now + 600
-                if schema_ready and now >= next_policy_refresh:
-                    try:
-                        from telemetry.policy import refresh_sampling_policy
-                        from telemetry.runtime import runtime_sampling_policy
-                        policy = runtime_sampling_policy(default_registry())
-                        await asyncio.to_thread(refresh_sampling_policy, default_registry())
-                        next_policy_refresh = now + max(60, policy["refresh_minutes"] * 60)
-                    except Exception as exc:
-                        logging.getLogger(__name__).warning("Runtime sampling policy refresh failed: %s", exc)
-                        next_policy_refresh = now + 60
-                if schema_ready and now >= next_aggregation:
-                    try:
-                        from telemetry.aggregation import aggregate_runtime
-                        result = await asyncio.to_thread(aggregate_runtime)
-                        if result.get("processed", 0) > 0:
-                            from telemetry.events import publish_runtime_update
-                            publish_runtime_update()
-                    except Exception as exc:
-                        logging.getLogger(__name__).warning("Runtime aggregation cycle failed: %s", exc)
-                    next_aggregation = now + 300
+                await module_host.run_due(now)
                 if not worked:
                     await asyncio.sleep(2)
             except asyncio.CancelledError:
@@ -259,12 +183,6 @@ async def lifespan(app: FastAPI):
                 capture_exception(exc, "job", "background", handled=True)
                 await asyncio.sleep(5)
 
-    try:
-        # Benchmarks run in API threads: none survive a restart, and their k6 scripts may hold secrets.
-        from code_quality.performance import cleanup_stale_scripts
-        cleanup_stale_scripts()
-    except Exception as exc:  # noqa: BLE001 — never block API startup on benchmark housekeeping
-        logging.getLogger(__name__).warning("performance_startup_cleanup_failed error_type=%s", type(exc).__name__)
     try:
         # Background runs live in API threads, so none survive a restart: fail them once, here,
         # for every feature (.archcore/runs/analysis-run-store.spec.md clauses 10–12).
@@ -349,133 +267,37 @@ app = FastAPI(
     redoc_url="/redoc",
 )
 
-from telemetry.http import (
-    router as telemetry_router,
-    host_router as telemetry_host_router,
-    git_router as telemetry_git_router,
+from data_admin.http import router as data_admin_router  # noqa: E402 — after app exists
+from inspection.http import router as inspection_router  # noqa: E402 — after app exists
+from modules.startup import start_modules  # noqa: E402 — after app exists
+from routers.bug_reporting import router as bug_reporting_router  # noqa: E402 — after app exists
+from routers.developer_logs import router as developer_logs_router  # noqa: E402 — after app exists
+from routers.embedding_jobs import router as embedding_jobs_router  # noqa: E402 — after app exists
+from routers.framework_updates import router as framework_updates_router  # noqa: E402 — after app exists
+from routers.project_settings import router as project_settings_router  # noqa: E402 — after app exists
+from routers.remote_consent import router as remote_consent_router  # noqa: E402 — after app exists
+from routers.revisions import router as revisions_router  # noqa: E402 — after app exists
+from routers.system import router as system_router  # noqa: E402 — after app exists
+from runs.http import router as runs_router  # noqa: E402 — after app exists
+from telemetry.http import (  # noqa: E402 — after app exists
     chat_router as telemetry_chat_router,
+    git_router as telemetry_git_router,
+    host_router as telemetry_host_router,
     project_list_router as telemetry_project_list_router,
-    report_revision_activity,
+    router as telemetry_router,
     working_tree_router as telemetry_working_tree_router,
 )
-from telemetry.runtime_http import runtime_router as telemetry_runtime_router  # noqa: E402 — after app exists
-app.include_router(telemetry_router)
-app.include_router(telemetry_host_router)
-app.include_router(telemetry_runtime_router)
-app.include_router(telemetry_git_router)
-app.include_router(telemetry_chat_router)
-app.include_router(telemetry_project_list_router)
-app.include_router(telemetry_working_tree_router)
 
-from inspection.http import router as inspection_router  # noqa: E402 — after app exists
-from routers.developer_logs import router as developer_logs_router  # noqa: E402 — after app exists
-from routers.chat_prompt import router as chat_prompt_router  # noqa: E402 — after app exists
-from routers.system import router as system_router  # noqa: E402 — after app exists
-from routers.evaluator import router as evaluator_router  # noqa: E402 — after app exists
-from routers.embedding_jobs import router as embedding_jobs_router  # noqa: E402 — after app exists
-from routers.revisions import router as revisions_router  # noqa: E402 — after app exists
-from routers.project_settings import router as project_settings_router  # noqa: E402 — after app exists
-from code_quality.http import router as code_quality_router  # noqa: E402 — after app exists
-from code_quality.business_rules_http import router as business_rules_router  # noqa: E402 — after app exists
-from analysis.schema_draft_routes import router as schema_draft_router  # noqa: E402 — after app exists
+for core_router in (
+    telemetry_router, telemetry_host_router, telemetry_git_router, telemetry_chat_router, telemetry_project_list_router,
+    telemetry_working_tree_router, inspection_router, developer_logs_router, system_router, embedding_jobs_router,
+    revisions_router, project_settings_router, remote_consent_router, runs_router, data_admin_router,
+    bug_reporting_router, framework_updates_router,
+):
+    app.include_router(core_router)
 
-app.include_router(inspection_router)
-app.include_router(developer_logs_router)
-app.include_router(chat_prompt_router)
-app.include_router(system_router)
-app.include_router(evaluator_router)
-app.include_router(embedding_jobs_router)
-from rag.feedback_http import router as route_feedback_router  # noqa: E402 — after app exists
-from rag.http import router as chat_router  # noqa: E402 — after app exists
-app.include_router(chat_router)
-app.include_router(route_feedback_router)
-app.include_router(revisions_router)
-app.include_router(project_settings_router)
-app.include_router(code_quality_router)
-app.include_router(business_rules_router)
-app.include_router(schema_draft_router)
-from routers.code_tools import router as code_tools_router  # noqa: E402 — after app exists
-from routers.remote_consent import router as remote_consent_router  # noqa: E402 — after app exists
-from routers.tool_approvals import router as tool_approvals_router  # noqa: E402 — after app exists
-app.include_router(code_tools_router)
-from regression.http import router as regression_router  # noqa: E402 — after app exists
-app.include_router(regression_router)
-from bootstrap.http import router as bootstrap_router  # noqa: E402 — after app exists
-app.include_router(bootstrap_router)
-from testguard.http import router as testguard_router  # noqa: E402 — after app exists
-app.include_router(testguard_router)
-from release.http import router as release_router  # noqa: E402 — after app exists
-app.include_router(release_router)
-from release.baseline import recorded_revisions  # noqa: E402 — after app exists
-from code_quality.service import remove_revision_reports, reported_revisions  # noqa: E402 — after app exists
-from handoff.holds import held_revisions  # noqa: E402 — after app exists
-from index.revision_removal import remove_with_revision  # noqa: E402 — after app exists
-from telemetry.retention import keep_revisions  # noqa: E402 — after app exists
-# What a feature stores or needs per revision. A feature that is switched off keeps its data, so it still registers.
-remove_with_revision("assessment", remove_revision_reports)
-keep_revisions("assessment", "Has a Code Quality assessment report.", reported_revisions)
-keep_revisions("handoff", "Held for a project handoff.", held_revisions)
-keep_revisions("release-gate", "Recorded release baseline of an environment.", recorded_revisions)
-app.include_router(remote_consent_router)
-app.include_router(tool_approvals_router)
-from routers.api_contracts import router as api_contracts_router, upload_router as contract_upload_router  # noqa: E402
-app.include_router(api_contracts_router)
-app.include_router(contract_upload_router)
-from routers.frontend import router as frontend_router  # noqa: E402 — after app exists
-app.include_router(frontend_router)
-from runs.http import router as runs_router  # noqa: E402 — after app exists
-app.include_router(runs_router)
-from telemetry.sentry.http import router as sentry_router  # noqa: E402 — after app exists
-app.include_router(sentry_router)
-from checkins.http import router as checkins_router  # noqa: E402 — after app exists
-app.include_router(checkins_router)
-from checkins.plan_http import router as checkin_plan_router  # noqa: E402
-app.include_router(checkin_plan_router)
-from data_admin.http import router as data_admin_router  # noqa: E402 — after app exists
-app.include_router(data_admin_router)
-from handoff.http import router as handoff_router  # noqa: E402 — after app exists
-app.include_router(handoff_router)
-from routers.bug_reporting import router as bug_reporting_router
-app.include_router(bug_reporting_router)
-from routers.framework_updates import router as framework_updates_router  # noqa: E402 — after app exists
-app.include_router(framework_updates_router)
-from data_checks.http import router as data_checks_router  # noqa: E402 — after app exists
-app.include_router(data_checks_router)
-
-# Modules that act on a ready or deployed revision. Order matters: contracts are read from the revision before the
-# release gate starts its checks.
-from api_contracts.service import contract_service  # noqa: E402 — after app exists
-from index import revision_hooks  # noqa: E402 — after app exists
-from release.auto import record_deployed_quietly, start_checks_quietly  # noqa: E402 — after app exists
-from telemetry.revision_activity import with_activity  # noqa: E402 — after app exists
-from telemetry.events import publish_runtime_update  # noqa: E402 — after app exists
-revision_hooks.on_ready("api-contracts", contract_service.on_revision_ready)
-revision_hooks.on_ready("release-gate", start_checks_quietly)
-revision_hooks.on_deployed("release-gate", record_deployed_quietly)
-revision_hooks.on_deployments_changed("runtime", publish_runtime_update)
-
-# What features add to the core: tools for the model, recovery of runs a restart interrupted, and errors for change
-# impact. Code that uses these without importing main gets the core's part only.
-from agent_tools.builtins import register_tools  # noqa: E402 — after app exists
-from agent_tools.contracts import CONTRACT_TOOLS  # noqa: E402 — after app exists
-from agent_tools.frontend import FRONTEND_TOOLS  # noqa: E402 — after app exists
-from agent_tools.regression import REGRESSION_TOOLS  # noqa: E402 — after app exists
-from agent_tools.static_rules import STATIC_RULE_TOOLS  # noqa: E402 — after app exists
-from agent_tools.testing import TESTING_TOOLS  # noqa: E402 — after app exists
-from code_quality.performance import on_runs_interrupted  # noqa: E402 — after app exists
-from inspection.impact_service import report_symbol_errors  # noqa: E402 — after app exists
-from regression.store import on_checks_interrupted, on_replays_interrupted  # noqa: E402 — after app exists
-from runs.store import register_recovery  # noqa: E402 — after app exists
-from telemetry.sentry.store import recent_symbol_errors  # noqa: E402 — after app exists
-register_tools("frontend", [*CONTRACT_TOOLS, *FRONTEND_TOOLS])
-register_tools("regression", REGRESSION_TOOLS)
-register_tools("test-checks", TESTING_TOOLS)
-register_tools("code-quality", STATIC_RULE_TOOLS)
-register_recovery("regression_check", on_checks_interrupted)
-register_recovery("regression_replay", on_replays_interrupted)
-register_recovery("performance", on_runs_interrupted)
-report_symbol_errors(recent_symbol_errors)
-report_revision_activity(with_activity)
+# Chat, Runtime, Release gate and the other optional modules: the ones DIA_MODULES selects, or all of them.
+module_host = start_modules(app)
 
 app.add_middleware(
     CORSMiddleware,

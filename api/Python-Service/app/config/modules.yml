@@ -4,6 +4,7 @@
 # packages: Python packages or single files; the longest matching entry wins, so a file can belong to
 #           another module than its package. Every file belongs to exactly one module
 #           (tests/test_modules_registry.py). main.py wires all modules together and belongs to none.
+# entry:    the file that starts the module (modules/startup.py); it imports the module only inside its functions.
 # requires: the modules this one cannot work without. It may import any of their files, besides the core.
 #           The core imports no module (tests/test_module_boundaries.py).
 # uses:     files of other modules this one reads only when that module is on, by module. Such an import stays
@@ -43,6 +44,7 @@ modules:
 
   chat:
     title: Chat
+    entry: rag.module
     audience: developer
     requires: []
     uses:
@@ -57,6 +59,7 @@ modules:
 
   frontend:
     title: UI map and API contracts
+    entry: projects.frontend.module
     audience: developer
     requires: []
     uses:
@@ -73,6 +76,7 @@ modules:
 
   schema:
     title: Database schema
+    entry: analysis.schema_module
     audience: developer
     requires: []
     packages:
@@ -82,6 +86,7 @@ modules:
       - analysis.schema_inspection
       - analysis.schema_migrations
       - analysis.schema_model
+      - analysis.schema_module
       - analysis.schema_runtime
       - analysis.schema_sources
       - evaluator
@@ -89,6 +94,7 @@ modules:
 
   data-checks:
     title: Data checks and repair
+    entry: data_checks.module
     audience: developer
     requires: []
     uses:
@@ -98,6 +104,7 @@ modules:
 
   runtime:
     title: Runtime
+    entry: telemetry.runtime_module
     audience: developer
     bundled: false         # it adds four containers
     requires: []
@@ -117,6 +124,7 @@ modules:
       - telemetry.rollups
       - telemetry.runtime
       - telemetry.runtime_http
+      - telemetry.runtime_module
       - telemetry.runtime_provisioning
       - telemetry.runtime_storage
       - telemetry.span_schema
@@ -124,6 +132,7 @@ modules:
 
   check-ins:
     title: Check-ins and improvement plan
+    entry: checkins.module
     audience: both
     requires: []
     uses:
@@ -138,6 +147,7 @@ modules:
 
   handoff:
     title: Project handoff
+    entry: handoff.module
     audience: both
     requires: []
     uses:
@@ -152,6 +162,7 @@ modules:
 
   regression:
     title: Regression check
+    entry: regression.module
     audience: both
     requires: []
     uses:
@@ -164,6 +175,7 @@ modules:
 
   test-checks:
     title: Test bootstrapper and checks for agent-written tests
+    entry: testguard.module
     audience: developer
     requires: [regression]
     uses:
@@ -176,6 +188,7 @@ modules:
 
   release-gate:
     title: Release gate
+    entry: release.module
     audience: team
     requires: [regression]
     packages:
@@ -183,6 +196,7 @@ modules:
 
   code-quality:
     title: Assessment
+    entry: code_quality.module
     audience: team
     requires: []
     uses:
@@ -195,6 +209,7 @@ modules:
 
   business-rules:
     title: Business rules
+    entry: code_quality.business_rules_module
     audience: both
     requires: []
     uses:
@@ -203,6 +218,7 @@ modules:
     packages:
       - code_quality.business_rules
       - code_quality.business_rules_http
+      - code_quality.business_rules_module
       - code_quality.outline
       - code_quality.rule_assist
       - code_quality.rule_code

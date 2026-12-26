@@ -4,7 +4,7 @@ Only read operations of the built-in PHP tools are model-callable. The
 ``chunk_code`` orchestrator tool ingests into Qdrant and Neo4j, so it stays an
 orchestrator-only step and has no definition here.
 
-A feature registers its own tools with ``register_tools`` in ``main.py``.
+A feature registers its own tools with ``register_tools`` in its entry file (modules/startup.py).
 """
 
 from __future__ import annotations

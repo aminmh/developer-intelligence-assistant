@@ -11,7 +11,8 @@ profile hot-reloads.
 
 ```
 app/
-  main.py                 # FastAPI routes and router registration
+  main.py                 # the core's FastAPI routes and routers; starts the modules
+  modules/                # which optional modules run (DIA_MODULES) and starting them
   infra/                  # cross-cutting: settings (env+dynamic), settings_store
                           #   (KV sqlite), exception_logger, php_tools,
                           #   providers.py (resource Protocols + registry)
@@ -36,7 +37,7 @@ app/
   agent/                  # framework/language plugin registry + Laravel/php
                           #   plugins (knowledge extraction stays here)
   lsp/                    # language-server adapters (code validation back-end)
-  config/                 # YAML: orchestrator.yml, lsps.yml
+  config/                 # YAML: modules.yml, orchestrator.yml, lsps.yml
   tests/                  # pytest suite
 ```
 
@@ -48,8 +49,11 @@ app/
 - **The core imports no module.** `api/Python-Service/app/config/modules.yml` lists the core and the optional
   modules (Chat, Runtime, Release gate, Assessment and others) and which files each owns. A module may import the
   core and the modules it `requires`. A file of another module that it reads only when that module is on is listed
-  by exact name under `uses`, and imported inside a function. What a module adds to the core (tools for the model,
-  revision hooks, data to remove or keep, run recovery) is registered in `main.py`.
+  by exact name under `uses`, and imported inside a function. Each module has one entry file (`entry` in the
+  manifest), which `modules/startup.py` calls. `start` adds its routes, tools for the model, revision hooks, startup
+  and timed work, and runs only when the module is on. `keep_data` registers the data to remove or keep with a
+  revision and the recovery of interrupted runs, and runs also when the module is off. A module that cannot be
+  loaded is logged and the others start; an unknown name in the selection stops the API.
   `tests/test_module_boundaries.py` fails on any other import across a boundary, on a `uses` file imported at the
   top of a file, and on an entry no import needs.
 - **No main-app module imports framework/language internals.** Framework

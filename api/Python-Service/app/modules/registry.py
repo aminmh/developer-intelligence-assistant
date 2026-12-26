@@ -64,6 +64,18 @@ def is_enabled(name: str) -> bool:
     return name in enabled()
 
 
+_failed_to_load: set[str] = set()
+
+
+def mark_failed_to_load(name: str) -> None:
+    """This module is on, but the API runs without it (modules/startup.py)."""
+    _failed_to_load.add(name)
+
+
+def failed_to_load(name: str) -> bool:
+    return name in _failed_to_load
+
+
 @lru_cache(maxsize=8)
 def _resolved(selection: str) -> tuple[str, ...]:
     return resolve(selection, manifest())

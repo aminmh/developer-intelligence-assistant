@@ -1,7 +1,7 @@
 """Remove the data owned by one immutable source revision.
 
 Spec: @.archcore/code-quality/revision-removal.spec.md. The core removes the archive, index and stored spans; a
-feature registers what it stores per revision with ``remove_with_revision`` in ``main.py``.
+feature registers what it stores per revision with ``remove_with_revision`` in its entry file.
 """
 from __future__ import annotations
 

@@ -17,7 +17,7 @@ Not covered: index jobs (`index_jobs` in @api/Python-Service/app/telemetry/regis
 
 - Store: @api/Python-Service/app/runs/store.py (`RunStore`, `RunBusy`), model: @api/Python-Service/app/runs/model.py.
 - Listing: `GET /runs` (@api/Python-Service/app/runs/http.py), proxied by the web server.
-- Recovery: called once from the `lifespan` of @api/Python-Service/app/main.py, which also registers each feature's handler (`register_recovery`).
+- Recovery: called once from the `lifespan` of @api/Python-Service/app/main.py. Each feature registers its handler (`register_recovery`) in its entry file (@api/Python-Service/app/regression/module.py, @api/Python-Service/app/code_quality/module.py), also while its module is off.
 - Migrated features: @api/Python-Service/app/regression/, @api/Python-Service/app/code_quality/performance.py, @api/Python-Service/app/data_admin/.
 
 ## Normative Behavior

@@ -189,7 +189,7 @@ class ReportStore:
 
 
 def reported_revisions(project_id: str) -> set[str]:
-    """Retention keeps these revisions (registered in main.py)."""
+    """Retention keeps these revisions (registered in code_quality/module.py)."""
     with ReportStore()._connect() as db:
         rows = db.execute("SELECT DISTINCT revision_id FROM assessment_reports WHERE project_id=?",
                           (project_id,)).fetchall()
@@ -197,7 +197,7 @@ def reported_revisions(project_id: str) -> set[str]:
 
 
 def remove_revision_reports(project_id: str, revision_id: str) -> None:
-    """Goes with a removed revision (registered in main.py)."""
+    """Goes with a removed revision (registered in code_quality/module.py)."""
     with ReportStore()._connect() as db:
         db.execute("DELETE FROM assessment_reports WHERE project_id=? AND revision_id=?", (project_id, revision_id))
 

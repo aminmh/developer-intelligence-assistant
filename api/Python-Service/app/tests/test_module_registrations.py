@@ -1,4 +1,4 @@
-"""What features add to the core in main.py, and the core without them (.archcore/modules/optional-modules.spec.md)."""
+"""What features add to the core from their entry files, and the core without them (.archcore/modules/optional-modules.spec.md)."""
 from __future__ import annotations
 
 import time
@@ -24,12 +24,16 @@ def test_every_feature_tool_is_offered_once_and_the_core_keeps_its_own(monkeypat
     assert {tool.name for tool in builtins.builtin_tools()} == core
 
 
-def test_every_feature_with_background_runs_recovers_its_own():
-    from code_quality.performance import on_runs_interrupted
-    from regression.store import on_checks_interrupted, on_replays_interrupted
-
-    assert runs_store._HANDLERS == {"regression_check": on_checks_interrupted,
-                                    "regression_replay": on_replays_interrupted, "performance": on_runs_interrupted}
+def test_every_feature_with_background_runs_recovers_its_own(monkeypatch):
+    called = []
+    monkeypatch.setattr("regression.store.on_checks_interrupted", lambda runs: called.append(("checks", runs)))
+    monkeypatch.setattr("regression.store.on_replays_interrupted", lambda runs: called.append(("replays", runs)))
+    monkeypatch.setattr("code_quality.performance.on_runs_interrupted", lambda runs: called.append(("benchmarks", runs)))
+    assert set(runs_store._HANDLERS) == {"regression_check", "regression_replay", "performance"}
+    for kind in ("regression_check", "regression_replay", "performance"):
+        runs_store._HANDLERS[kind]([{"id": kind}])
+    assert called == [("checks", [{"id": "regression_check"}]), ("replays", [{"id": "regression_replay"}]),
+                      ("benchmarks", [{"id": "performance"}])]
 
 
 def test_change_impact_reads_sentry_errors_only_when_registered(monkeypatch):

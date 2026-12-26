@@ -215,17 +215,17 @@ T40 and T41 move routes with no change to behavior. T42 to T45 add the selection
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_main_defines_no_chat_route` passes
    - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_main_defines_no_chat_route` @ ae1ede8b
 
-3. [ ] T42 Resolve `DIA_MODULES` and the bundles from the manifest, and refuse unknown names
+3. [x] T42 Resolve `DIA_MODULES` and the bundles from the manifest, and refuse unknown names
 
    - files: @api/Python-Service/app/modules/registry.py (new) @api/Python-Service/app/config/modules.yml (the `modules` package, and `bundled: false` on `runtime`) @api/Python-Service/app/tests/test_modules_registry.py
    - rule: bundles are computed from `audience`, never listed a second time
    - covers: optional-modules#1-2, optional-modules#26, optional-modules#F1-F2
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_modules_registry.py -k test_resolve_and_refuse` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_modules_registry.py -k test_resolve_and_refuse` @ a703637d
 
 4. [ ] T43 Start each enabled module from its own entry file instead of `main.py`
 
-   - files: @api/Python-Service/app/modules/registry.py @api/Python-Service/app/main.py @api/Python-Service/app/config/modules.yml (names each entry file) @api/Python-Service/app/rag/module.py @api/Python-Service/app/projects/frontend/module.py @api/Python-Service/app/analysis/schema_module.py @api/Python-Service/app/data_checks/module.py @api/Python-Service/app/telemetry/runtime_module.py @api/Python-Service/app/checkins/module.py @api/Python-Service/app/handoff/module.py @api/Python-Service/app/regression/module.py @api/Python-Service/app/testguard/module.py @api/Python-Service/app/release/module.py @api/Python-Service/app/code_quality/module.py @api/Python-Service/app/code_quality/business_rules_module.py (all new) @api/Python-Service/app/tests/test_modules_registry.py @docs/architecture.md
+   - files: @api/Python-Service/app/modules/startup.py (new) @api/Python-Service/app/modules/registry.py @api/Python-Service/app/main.py @api/Python-Service/app/config/modules.yml (names each entry file) @api/Python-Service/app/rag/module.py @api/Python-Service/app/projects/frontend/module.py @api/Python-Service/app/analysis/schema_module.py @api/Python-Service/app/data_checks/module.py @api/Python-Service/app/telemetry/runtime_module.py @api/Python-Service/app/checkins/module.py @api/Python-Service/app/handoff/module.py @api/Python-Service/app/regression/module.py @api/Python-Service/app/testguard/module.py @api/Python-Service/app/release/module.py @api/Python-Service/app/code_quality/module.py @api/Python-Service/app/code_quality/business_rules_module.py (all new) @api/Python-Service/app/tests/test_modules_registry.py @docs/architecture.md
    - on only: routes, agent tools, revision hooks, change-impact errors, startup work and timed work
    - always: removal with a revision, kept revisions and run recovery, also for a module that is off
    - rule: the entry file imports the module inside its functions, so a module that is off loads no route

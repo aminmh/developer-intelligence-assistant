@@ -16,10 +16,10 @@ Excluded: splitting the repository or services, Kubernetes packaging, the multi-
 
 ## Surface
 
-- @api/Python-Service/app/config/modules.yml: the module manifest. It lists each module's files, audience, `requires` and `uses` today; nothing reads it at run time yet. `uses` lists, for each other module, the exact files this module may read when that module is on.
-- @api/Python-Service/app/modules/registry.py (new): loads the manifest, resolves `DIA_MODULES`, mounts routers, serves `GET /modules`.
-- @api/Python-Service/app/main.py: calls the registry instead of registering every router.
-- @api/Python-Service/app/agent_tools/catalog.py: offers only enabled modules' tools.
+- @api/Python-Service/app/config/modules.yml: the module manifest. It lists each module's files, entry file, audience, `requires` and `uses`. `uses` lists, for each other module, the exact files this module may read when that module is on.
+- @api/Python-Service/app/modules/registry.py: loads the manifest and resolves `DIA_MODULES`.
+- @api/Python-Service/app/modules/startup.py: starts each enabled module from its entry file, which adds its routes, agent tools, hooks and timed work. The part of an entry file that keeps stored data right runs for every module.
+- @api/Python-Service/app/main.py: serves the core and calls `start_modules`.
 - @web/server.ts and @web/src/server/: proxy `GET /api/modules`; answer `module_disabled` for disabled modules, IDE and CI routes included.
 - @web/src/App.vue: builds navigation from `GET /api/modules`.
 - @api/docker-compose.yml plus an overlay: Compose profiles per module.

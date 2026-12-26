@@ -13,11 +13,11 @@ Remove one immutable revision and its application-owned source and index data wh
 
 ## Surface
 
-- Removal service: @api/Python-Service/app/index/revision_removal.py, in the core. @api/Python-Service/app/main.py registers what a feature stores per revision through `remove_with_revision`; Code Quality registers its assessment reports (@api/Python-Service/app/code_quality/service.py).
+- Removal service: @api/Python-Service/app/index/revision_removal.py, in the core. A feature registers what it stores per revision through `remove_with_revision` in its entry file, also while its module is off; Code Quality registers its assessment reports (@api/Python-Service/app/code_quality/module.py).
 - Authorized route: @api/Python-Service/app/routers/revisions.py and @web/src/server/codeQualityRoutes.ts.
 - Command-line removal: @scripts/prune-indexed-revisions.sh (`just php-otel-prune`), through the authorized route.
 - Confirmation and selection: @web/src/components/CodeQualityView.vue.
-- Retention (automatic removal): @api/Python-Service/app/telemetry/retention.py, run by the index worker loop in @api/Python-Service/app/main.py; settings in Project access (@web/src/App.vue). @api/Python-Service/app/main.py registers the revisions a feature needs kept through `keep_revisions`: Code Quality its reported revisions, project handoff its active holds (@api/Python-Service/app/handoff/holds.py) and the release gate its recorded baselines (@api/Python-Service/app/release/baseline.py).
+- Retention (automatic removal): @api/Python-Service/app/telemetry/retention.py, run by the index worker loop in @api/Python-Service/app/main.py; settings in Project access (@web/src/App.vue). A feature registers the revisions it needs kept through `keep_revisions` in its entry file, also while its module is off: Code Quality its reported revisions, project handoff its active holds (@api/Python-Service/app/handoff/holds.py) and the release gate its recorded baselines (@api/Python-Service/app/release/baseline.py).
 
 ## Normative Behavior
 

@@ -39,7 +39,7 @@ log = logging.getLogger(__name__)
 
 
 # module -> (reason shown to people, project ID -> revision IDs to keep). Retention imports no module for this:
-# ``main.py`` registers them.
+# their entry files register them (modules/startup.py).
 _keepers: dict[str, tuple[str, Callable[[str], set[str]]]] = {}
 
 
