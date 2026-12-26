@@ -217,3 +217,33 @@ def test_runtime_edges_join_lookups_and_traces_only_for_their_revision():
             ("magic", "runtime"), ("static", "lsp"), ("static", "runtime")]
     finally:
         store.structured_query("MATCH (s:Symbol {collection: $c}) DETACH DELETE s", param_map={"c": collection})
+
+
+def test_removing_a_revision_deletes_its_ui_maps_and_no_other():
+    from index.llamaindex_layer import CodePropertyGraph
+    from index.revision_removal import _delete_graph_in_batches
+    from projects.frontend.service import write_ui_graph
+    from telemetry.snapshot import ui_graph_collection
+
+    store = CodePropertyGraph()._get_graph_store()
+    assert store is not None, "Neo4j graph store is unavailable"
+    project, old, new = f"ui-{uuid4().hex}", f"rev_{uuid4().hex}", f"rev_{uuid4().hex}"
+    ui_map = {"components": [{"id": "src/Row.tsx#Row", "name": "Row", "file": "src/Row.tsx", "http_calls": [1]}],
+              "routes": [{"path": "/rows", "file": "src/Row.tsx", "component_id": "src/Row.tsx#Row"}],
+              "http_calls": [{"id": 1, "method": "GET", "url": "/api/rows", "file": "src/Row.tsx", "line": 2}]}
+    gone = [ui_graph_collection(project, old), ui_graph_collection(project, old, "apps/admin")]
+    kept = [ui_graph_collection(project, new), ui_graph_collection(project + "-2", old)]
+
+    def nodes():
+        rows = store.structured_query("MATCH (n) WHERE n.collection IN $names RETURN n.collection AS name, count(*) AS n",
+                                      param_map={"names": gone + kept})
+        return {row["name"]: row["n"] for row in rows}
+
+    try:
+        for collection in gone + kept:
+            assert write_ui_graph(collection, ui_map)["components"] == 1
+        assert nodes() == dict.fromkeys(gone + kept, 3)
+        _delete_graph_in_batches(store, [], project, old)
+        assert nodes() == dict.fromkeys(kept, 3)
+    finally:
+        store.structured_query("MATCH (n) WHERE n.collection IN $names DETACH DELETE n", param_map={"names": gone + kept})

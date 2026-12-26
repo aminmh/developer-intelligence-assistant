@@ -66,6 +66,21 @@ def test_each_feature_removes_its_data_and_a_failure_keeps_the_revision(shop, mo
     assert _reported(shop) == {kept} and shop.registry.get_by_revision_id("shop", kept)
 
 
+def test_removal_covers_the_ui_map_of_every_application_folder():
+    """The core deletes the names the UI map is written under, so no module has to be on (revision-removal clause 2)."""
+    from index.revision_removal import _delete_graph_in_batches
+    from telemetry.snapshot import ui_graph_collection
+
+    asked, revision = [], "rev_" + "a" * 32
+    store = SimpleNamespace(structured_query=lambda query, param_map: asked.append((query, param_map)) or [{"removed": 0}])
+    _delete_graph_in_batches(store, ["snapshot_x"], "shop", revision)
+    [(query, params)] = asked
+    assert params["collections"] == ["snapshot_x", ui_graph_collection("shop", revision)]
+    assert "n.collection STARTS WITH $ui_folders" in query
+    assert ui_graph_collection("shop", revision, "apps/admin").startswith(params["ui_folders"])
+    assert not ui_graph_collection("shop-2", revision, "apps/admin").startswith(params["ui_folders"])
+
+
 def test_retention_keeps_reported_and_held_revisions_through_their_features(shop, monkeypatch):
     import telemetry.retention as retention
 

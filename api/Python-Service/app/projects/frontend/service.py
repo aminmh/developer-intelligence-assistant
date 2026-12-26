@@ -20,6 +20,7 @@ from typing import Any
 
 from projects.ui_source.ui_map import EXTRACTOR_VERSION, build_ui_map, find_apps, module_coupling, unresolved_notes
 from projects.ui_source.workspace import app_view
+from telemetry.snapshot import ui_graph_collection
 
 _APP_ROOT = re.compile(r"^[A-Za-z0-9_.@-]+(/[A-Za-z0-9_.@-]+){0,3}$")
 
@@ -146,11 +147,6 @@ def _with_coverage(components: list[dict[str, Any]], project_id: str, commit_sha
                         "percent": round(100 * covered / total, 1) if total else None}
         out.append({**component, "coverage": coverage})
     return out
-
-
-def ui_graph_collection(project_id: str, revision_id: str, app_root: str = "") -> str:
-    """The code-graph collection holding one revision's UI map (per application folder)."""
-    return f"ui:{project_id}:{revision_id}" + (f":{app_root}" if app_root else "")
 
 
 def write_ui_graph(collection: str, ui_map: dict[str, Any], *, graph: Any = None) -> dict[str, int]:
