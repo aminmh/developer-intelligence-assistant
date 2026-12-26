@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { ref } from 'vue';
 import { APP_TABS, CONFIG_PANELS, KNOWLEDGE_PANELS, QUALITY_PANELS, moduleViews, type ModuleInfo } from '../src/utils/modules';
+import { mayOperate } from '../src/utils/releaseGate';
 import { mountView, renderView } from './viewHarness';
 
 // The rows come from the real manifest, so a view that is renamed in only one place fails here.
@@ -148,4 +149,23 @@ test('a page makes no call to a module that is off', async () => {
   assert.deepEqual(await asked('components/DatabaseSchemaView.vue', { modules: only('schema') }, (view) => view.state.loadRuntime()), []);
   assert.equal((await asked('components/UiMapView.vue', { modules: only('frontend') }, (view) => view.state.openLive())).some((url) => /screens/.test(url)), false);
   assert.equal((await asked('components/UiMapView.vue', { modules: ROWS }, (view) => view.state.openLive())).some((url) => /screens/.test(url)), true);
+});
+
+test('only operators are offered gate actions', async () => {
+  const roles = (role: string, project_id = 'shop') => [{ project_id: 'other', role: 'admin' }, { project_id, role }];
+  assert.deepEqual([roles('viewer'), roles('operator'), roles('admin'), roles('admin', '*'), []].map((projects) => mayOperate(projects, 'shop')),
+    [false, true, true, true, false], 'an administrator of every project has the project *');
+  assert.equal(mayOperate([{ project_id: 'shop', role: 'viewer' }, { project_id: '*', role: 'admin' }], 'shop'), true);
+
+  const held = { outcome: 'conditional', reason: 'needs_acceptance', check_id: 'rc_1', baseline: null, checks: [], acceptances: [], findings: [
+    { finding_id: 'f1', category: 'contract', severity: 'high', confidence: 'probable', effect: 'needs_acceptance', summary: 'A field became optional', evidence: [], acceptance: null }] };
+  const page = async (canOperate: boolean) => (await renderView('components/release/ReleaseGate.vue', {
+    modules: ROWS, props: { projectId: 'shop', candidateCommit: 'a'.repeat(40), canOperate }, state: { gate: held } })).replace(/<!--.*?-->/g, '');
+  const viewer = await page(false);
+  assert.match(viewer, /A field became optional/, 'a viewer still reads the gate');
+  assert.equal(/Accept…|Record baseline/.test(viewer), false);
+  const operator = await page(true);
+  assert.match(operator, /Accept…/); assert.match(operator, /Record baseline/);
+  assert.match(readFileSync(fileURLToPath(new URL('../src/components/CodeQualityView.vue', import.meta.url)), 'utf8'), /<ReleaseGate[^>]*:can-operate="mayOperate\(roles, /);
+  assert.match(readFileSync(fileURLToPath(new URL('../src/App.vue', import.meta.url)), 'utf8'), /<CodeQualityView[^>]*:roles="authProjects"/);
 });

@@ -1742,7 +1742,7 @@ onUnmounted(() => narrowQuery?.removeEventListener('change', syncNarrow));
         :source="handoffSource" @source-handled="handoffSource = ''" />
 
       <RuntimeView v-else-if="activeTab === 'runtime'" :use-remote="useRemote" />
-      <CodeQualityView v-else-if="activeTab === 'code-quality'" :files="files" @open-knowledge-base="activeTab = 'files'" @revision-removed="fetchFiles" @ask-agent="askAgentFromView" />
+      <CodeQualityView v-else-if="activeTab === 'code-quality'" :files="files" :roles="authProjects" @open-knowledge-base="activeTab = 'files'" @revision-removed="fetchFiles" @ask-agent="askAgentFromView" />
       </template>
       </div>
       </Transition>

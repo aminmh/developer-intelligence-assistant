@@ -4,16 +4,18 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { createContext, runInContext } from 'node:vm';
 import { dirname, resolve } from 'node:path';
-import { compileScript, parse } from '@vue/compiler-sfc';
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc';
 import { transformSync } from 'esbuild';
 import { createSSRApp, h, nextTick, reactive, ref } from 'vue';
 import { renderToString } from '@vue/server-renderer';
 import { moduleViews, type ModuleInfo } from '../src/utils/modules';
 
 export type Request = { url: string; init?: RequestInit };
-type Options = { modules?: ModuleInfo[] | null; props?: Record<string, unknown>; address?: string; respond?: (request: Request) => unknown; stubs?: Record<string, unknown> };
+type Options = { modules?: ModuleInfo[] | null; props?: Record<string, unknown>; address?: string; respond?: (request: Request) => unknown; stubs?: Record<string, unknown>;
+  /** For renderView: values its refs hold when it is drawn, by name. */
+  state?: Record<string, unknown> };
 
-function load(path: string, { modules = null, address = '/', respond = () => ({}), stubs = {} }: Options, inlineTemplate: boolean) {
+function load(path: string, { modules = null, address = '/', respond = () => ({}), stubs = {} }: Options) {
   const filename = fileURLToPath(new URL(`../src/${path}`, import.meta.url));
   const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
   const requests: Request[] = [];
@@ -51,13 +53,16 @@ function load(path: string, { modules = null, address = '/', respond = () => ({}
     loaded.set(file, module.exports);
     return module.exports;
   };
-  const component = run(filename, compileScript(descriptor, { id: 'view-test', inlineTemplate }).content).default;
-  return { component, requests, list, page };
+  const script = compileScript(descriptor, { id: 'view-test' });
+  const component = run(filename, script.content).default;
+  const template = () => run(`${filename}.html`, compileTemplate({ id: 'view-test', filename, source: descriptor.template!.content,
+    compilerOptions: { bindingMetadata: script.bindings, expressionPlugins: ['typescript'] } }).code).render;
+  return { component, template, requests, list, page };
 }
 
 /** The state of a view after its setup, as if it were on screen. */
 export function mountView(path: string, options: Options = {}) {
-  const { component, requests, list, page } = load(path, options, false);
+  const { component, requests, list, page } = load(path, options);
   const emitted: [string, unknown[]][] = [];
   const props = reactive({ ...options.props });
   const state = component.setup(props, { expose: () => {}, emit: (event: string, ...args: unknown[]) => emitted.push([event, args]) });
@@ -67,6 +72,11 @@ export function mountView(path: string, options: Options = {}) {
 
 /** The HTML a view shows first, before anything it loads on opening. */
 export async function renderView(path: string, options: Options = {}): Promise<string> {
-  const { component } = load(path, options, true);
-  return renderToString(createSSRApp(component, options.props ?? {}));
+  const { component, template } = load(path, options);
+  const setup = (props: unknown, context: unknown) => {
+    const state = component.setup(props, context);
+    for (const [name, value] of Object.entries(options.state ?? {})) state[name].value = value;
+    return state;
+  };
+  return renderToString(createSSRApp({ ...component, setup, render: template() }, options.props ?? {}));
 }

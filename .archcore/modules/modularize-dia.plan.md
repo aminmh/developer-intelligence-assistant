@@ -290,7 +290,7 @@ Measured on `4c8fffcc`: every API path belongs to exactly one module, and the we
    - done when: `npx tsx --test --test-name-pattern="navigation follows the modules of the API" tests/modulesNav.test.ts` in @web/ passes
    - proof: `npx tsx --test --test-name-pattern="navigation follows the modules of the API" tests/modulesNav.test.ts` @ c7d181ac
 
-4. [ ] T49 Show parts of a switched-off module as off, and hide buttons leading into it
+4. [x] T49 Show parts of a switched-off module as off, and hide buttons leading into it
 
    - files: @web/src/utils/modules.ts @web/src/App.vue (loading saved chats, and Hand off in the members panel) @web/src/components/CodeQualityView.vue, @web/src/components/regression/RegressionCheck.vue, @web/src/components/regression/RegressionDependencies.vue, @web/src/components/regression/TestsView.vue and @web/src/components/regression/TestPriorities.vue (Ask the agent, Open tests, test changes) @web/src/components/release/ReleaseGate.vue (saving a drafted rule needs `code-quality`) @web/src/components/checkins/SonarQubePanel.vue (`code-quality`) @web/src/components/UiMapView.vue and @web/src/components/LiveSetup.vue (`runtime`) @web/src/components/DatabaseSchemaView.vue (`data-checks`, `runtime`, `schema`) @web/src/components/KnowledgeBaseView.vue (contracts badge) @web/src/components/code-quality/performance/RunResult.vue (link to Runtime) @web/src/components/ModulePartOff.vue (new: the note shown in place of such a part) @web/tests/modulesNav.test.ts
    - also, found while building: @web/src/components/code-quality/RuleLinksPanel.vue and @web/src/components/RuntimeView.vue (`business-rules`), and @web/src/components/config/ExternalModelCard.vue (route feedback of `chat`)
@@ -298,7 +298,7 @@ Measured on `4c8fffcc`: every API path belongs to exactly one module, and the we
    - order: after T48
    - covers: optional-modules#30-31
    - done when: `npx tsx --test --test-name-pattern="parts of a module that is off say so" tests/modulesNav.test.ts` in @web/ passes
-   - proof: —
+   - proof: `npx tsx --test --test-name-pattern="parts of a module that is off say so" tests/modulesNav.test.ts` @ 2bb39b0c
 
 5. [ ] T50 Offer accepting findings and recording baselines only to operators
 

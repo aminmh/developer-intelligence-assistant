@@ -19,7 +19,7 @@ import ModulePartOff from '../../components/ModulePartOff.vue';
 
 const modules = useModules();
 
-const props = defineProps<{ projectId: string; candidateCommit: string }>();
+const props = defineProps<{ projectId: string; candidateCommit: string; canOperate: boolean }>();
 
 const environment = ref('production');
 const candidate = ref(props.candidateCommit);
@@ -372,7 +372,7 @@ async function recordBaseline() {
               <p v-if="finding.acceptance" class="mt-1.5 text-emerald-300">
                 Accepted by {{ finding.acceptance.user }} until {{ new Date(finding.acceptance.expires_at).toLocaleDateString() }}: {{ finding.acceptance.reason }}
               </p>
-              <template v-else-if="finding.effect === 'needs_acceptance'">
+              <template v-else-if="finding.effect === 'needs_acceptance' && canOperate">
                 <button v-if="!draftFor(finding).open" type="button" class="mt-2 min-h-9 rounded-lg border border-slate-700 px-3 text-xs"
                         @click="draftFor(finding).open = true">Accept…</button>
                 <form v-else class="mt-2 grid gap-2 sm:grid-cols-[1fr_6rem_auto] sm:items-end" @submit.prevent="accept(finding)">
@@ -430,7 +430,7 @@ async function recordBaseline() {
       </template>
     </template>
 
-    <details class="mt-6 rounded-lg border border-slate-800 p-3 text-xs">
+    <details v-if="canOperate" class="mt-6 rounded-lg border border-slate-800 p-3 text-xs">
       <summary class="cursor-pointer text-sm font-semibold text-slate-200">Record the commit running in {{ environment || 'an environment' }}</summary>
       <p class="mt-2 text-slate-500">
         Operators record which commit runs in an environment when the runtime monitor cannot tell, or reports more than one.

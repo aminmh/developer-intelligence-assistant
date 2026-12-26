@@ -55,6 +55,7 @@ Not covered: the regression check's own evidence (@.archcore/regression/regressi
 24. WHEN a commit is indexed and an environment has a baseline, the gate service MUST start a static check against that baseline. [assumption] For a project with a Git source this also covers environments running exactly one commit, and every gate answer carries `links` (@.archcore/release/release-gate-automation.spec.md).
 25. WHEN a finding's category and evidence key were accepted against the same baseline commit, the gate service MUST apply that acceptance until it expires.
 26. WHEN the CI step finishes, the CI step MUST publish the outcome as a commit status linking to the release gate panel.
+27. WHEN a user without operator access opens the release gate panel, the web UI MUST hide the forms that accept findings or record baselines.
 
 ## Constraints & Invariants
 
@@ -104,6 +105,7 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 - F8a: test_modules_registry.py::test_uses_of_a_disabled_module_is_reported_off_in_a_release_check
 - 19: test_release_gate.py::test_repeat_read_is_stable
 - 21–22, F10: `python3 -m unittest ide/ci/release-gate/test_release_gate_step.py`
+- 27: web/tests/modulesNav.test.ts "only operators are offered gate actions"
 
 ## Clarifications
 

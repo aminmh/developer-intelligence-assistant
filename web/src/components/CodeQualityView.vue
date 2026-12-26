@@ -26,14 +26,14 @@ import { QUALITY_PANELS } from '../utils/modules';
 import ModuleOff from './ModuleOff.vue';
 import { useProjectScope } from '../composables/useProjectScope';
 import type { UploadedFile } from '../types';
-import { openLegacyGateLink } from '../utils/releaseGate';
+import { mayOperate, openLegacyGateLink } from '../utils/releaseGate';
 import { captureHtml, documentHtml, downloadHtml } from '../utils/exportRenderedHtml';
 import { commitSubject } from '../utils/chatRevisions';
 import { assessmentRevisions, isWorkingTreeRevision, revisionKey, type ProjectRevision } from '../code-quality/projectRevisions';
 import { liveDifferences, producerDifferences, withoutRunLocation, type ProducerRow } from '../code-quality/reportEquivalence';
 import { confirmationLabel, confirmationTone, type Confirmation, type LiveReport } from '../code-quality/liveReport';
 
-const props = defineProps<{ files: UploadedFile[] }>();
+const props = defineProps<{ files: UploadedFile[]; roles: { project_id: string; role: string }[] }>();
 const emit = defineEmits<{ openKnowledgeBase: []; revisionRemoved: []; askAgent: [prompt: string] }>();
 
 const categories = [
@@ -1675,7 +1675,8 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
                    :revisions="projects.filter((item) => item.project_id === selectedProject?.project_id)" :preferred-check-id="testsCheckId" />
       </div>
       <div v-else-if="activeTab === 'release-gate'" id="quality-release-gate-panel" role="tabpanel" aria-labelledby="quality-release-gate-tab" class="cq-legacy">
-        <ReleaseGate :project-id="selectedProject?.project_id || ''" :candidate-commit="selectedProject?.commit_sha || ''" />
+        <ReleaseGate :project-id="selectedProject?.project_id || ''" :candidate-commit="selectedProject?.commit_sha || ''"
+                     :can-operate="mayOperate(roles, selectedProject?.project_id || '')" />
       </div>
       <div v-else-if="activeTab === 'performance'" id="quality-performance-panel" role="tabpanel" aria-labelledby="quality-performance-tab" class="cq-legacy">
         <PerformanceSetup :project-id="selectedProject?.project_id || ''" :revision-id="selectedProject?.revision_id || ''" />
