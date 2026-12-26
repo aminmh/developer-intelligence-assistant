@@ -18,6 +18,7 @@ The VS Code extension must read contract change events outside a browser session
 - A token can do the following:
   - read events, impact and generated code;
   - read the UI map, contract versions and operations, conformance reports, and where consumers call an operation (added 2026-12-07 for the MCP server's project knowledge tools);
+  - find the back-end handler of one endpoint: its name, file, line and commit (added 2026-12-25). A personal token whose owner can read the back-end project may also read the handler's own lines, at most 200 and with secrets redacted; a teammate token never gets source code (@.archcore/api-alerts-and-requests/cross-team-requests.spec.md, clauses 6–11);
   - acknowledge events for its owner;
   - ask DIA's AI about the component its owner selected (added 2026-12-23; personal tokens only, since each question uses the model);
   - save the component its owner selected in the browser, for the owner's own coding agent (added 2026-12-23; teammate tokens too, since nobody else reads it);

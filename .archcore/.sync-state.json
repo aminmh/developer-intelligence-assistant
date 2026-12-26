@@ -1136,6 +1136,26 @@
       "source": "code-quality/analyzer-worker-has-no-way-out-except-sonarqube.adr.md",
       "target": "code-quality/remote-analyzer-worker.spec.md",
       "type": "extends"
+    },
+    {
+      "source": "api-alerts-and-requests/api-change-alert-delivery.plan.md",
+      "target": "api-alerts-and-requests/api-change-alert-delivery.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "api-alerts-and-requests/cross-team-requests.plan.md",
+      "target": "api-alerts-and-requests/cross-team-requests.spec.md",
+      "type": "implements"
+    },
+    {
+      "source": "api-alerts-and-requests/cross-team-requests.plan.md",
+      "target": "api-alerts-and-requests/api-change-alert-delivery.plan.md",
+      "type": "depends_on"
+    },
+    {
+      "source": "api-alerts-and-requests/api-change-alert-delivery.spec.md",
+      "target": "frontend-assist/contract-change-notifications.spec.md",
+      "type": "extends"
     }
   ]
 }

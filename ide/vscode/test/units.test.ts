@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
 import { anchorRequest, pathNeedles } from '../src/anchor';
-import { describe, EventList, type ChangeEvent } from '../src/model';
+import { describe, EventList, statusLines, underReview, type ChangeEvent } from '../src/model';
 import { SseParser } from '../src/sse';
 
 test('SSE messages are parsed across chunk boundaries and comments are skipped', () => {
@@ -39,8 +41,8 @@ function event(seq: number, overrides: Partial<ChangeEvent> = {}): ChangeEvent {
 
 test('the event list keeps one copy per event and tracks what is open', () => {
   const list = new EventList();
-  assert.equal(list.add(event(1)), true);
-  assert.equal(list.add(event(1)), false, 'a repeated push is not new');
+  assert.equal(list.add(event(1)), 'new');
+  assert.equal(list.add(event(1)), 'same', 'a repeated push is not new');
   list.add(event(3, { max_severity: 'safe', summary: { breaking: 0, risky: 0, safe: 1 } }));
   list.add(event(2, { max_severity: 'risky', consumer_project_id: 'admin' }));
   assert.deepEqual(list.all().map((row) => row.seq), [3, 2, 1]);
@@ -50,9 +52,34 @@ test('the event list keeps one copy per event and tracks what is open', () => {
   assert.deepEqual(list.open('risky').map((row) => row.seq), [2]);
   list.add(event(1)); // a backfill without acknowledgement data keeps the local acknowledgement
   assert.equal(list.get('ce_1')?.acknowledged, true);
-  assert.equal(list.latestSeq('web'), 3);
-  assert.equal(list.latestSeq('admin'), 2);
-  assert.equal(list.latestSeq('none'), 0);
+});
+
+test('a change under AI review is shown but not counted, then replaced or withdrawn', () => {
+  const list = new EventList();
+  const pending = { ...event(1, { kind: 'code', max_severity: 'risky', review: 'pending' }) };
+  assert.equal(list.add(pending), 'new');
+  assert.match(title(pending), /AI review running/);
+  assert.deepEqual([list.open('risky').length, list.confirmed('risky').length], [1, 0]);
+  assert.equal(underReview({ review: 'pending', max_severity: 'breaking' }), false, 'a breaking change does not wait for the review');
+  list.acknowledge('ce_1');
+
+  const done = { ...pending, seq: 7, review: 'done' as const, acknowledged: false };
+  assert.equal(list.add(done), 'updated');
+  assert.deepEqual(list.confirmed('risky').map((row) => row.seq), [7], 'an effect brings back a change that was marked as seen');
+  assert.equal(list.add(pending), 'same', 'an older copy that arrives late changes nothing');
+  assert.equal(list.get('ce_1')?.review, 'done');
+
+  list.add({ ...pending, event_id: 'ce_2', seq: 8 });
+  assert.equal(list.add({ ...pending, event_id: 'ce_2', seq: 9, review: 'cleared', max_severity: null }), 'removed');
+  assert.equal(list.add({ ...pending, event_id: 'ce_2', seq: 8 }), 'same');
+  assert.equal(list.get('ce_2'), undefined);
+  assert.equal(list.add({ ...pending, event_id: 'ce_3', seq: 10, review: 'cleared' }), 'same', 'never shown, nothing to remove');
+});
+
+test('the status bar names running reviews without counting them', () => {
+  const { text, tooltip } = statusLines({ open: [], reviewing: 2, projects: ['web'], live: true, mode: 'stream', unreachable: [], forbidden: [] });
+  assert.equal(text, '$(check) API OK');
+  assert.match(tooltip, /AI review running for 2 more changes/);
 });
 
 test('notifications read as one line', () => {
@@ -94,8 +121,6 @@ test('usage events belong to the provider that receives them; drafts never show 
   const list = new EventList();
   list.add(usage);
   list.add({ ...base, seq: 5, event_id: 'ce_5' });
-  assert.equal(list.latestSeq('backend'), 1);
-  assert.equal(list.latestSeq('web'), 5);
   list.add({ ...draft, seq: 6, event_id: 'ce_6' });
   assert.deepEqual(list.open('breaking').map((event) => event.event_id), ['ce_5']);
 });
@@ -173,4 +198,11 @@ test('stale MSW handlers get a warning on their line, newest event first', () =>
   assert.equal(warnings.length, 1);
   assert.deepEqual([warnings[0].file, warnings[0].line, warnings[0].eventId], ['src/mocks/handlers.ts', 12, 'ce_2']);
   assert.match(warnings[0].message, /GET \/orders no longer matches Orders API \(total\): total is string/);
+});
+
+test('a project cannot change the server that gets the token', () => {
+  const manifest = JSON.parse(readFileSync(join(__dirname, '..', '..', 'package.json'), 'utf8'));
+  // Only `application` is read from user settings alone: not from a project, a dev container or a remote machine.
+  assert.equal(manifest.contributes.configuration.properties['developerAssistant.serverUrl'].scope, 'application');
+  assert.notEqual(manifest.capabilities?.untrustedWorkspaces?.supported, true, 'stays off in projects the user does not trust');
 });

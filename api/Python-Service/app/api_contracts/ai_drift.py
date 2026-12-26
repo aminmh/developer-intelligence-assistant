@@ -9,13 +9,17 @@ Nothing here knows a framework or a project. Between two provider revisions:
 2. handlers that share a rare identifier with the changed lines are added (a serialization group, a DTO,
    a config key: links the call graph does not record), by plain token matching on the handler's body;
 3. each candidate route is matched to the contract operations it serves;
-3. the AI model reads the changed code, the call path to the handler, and each operation's contract
+4. the AI model reads the changed code, the call path to the handler, and each operation's contract
    (parameters, request body, responses) and says whether the request or response changes, which
    fields, and how sure it is.
 
 AI findings are capped at ``risky``: they warn, they never mark consumer code as an error. Operations the
 model did not review (no model, source sharing off, over the per-change budget) are still reported, as
 ``code_behind_operation_changed``, so a code change is never silent.
+
+Finding the candidates and asking the model are two steps, because the second one is slow: the change is
+recorded after the first, and @api/Python-Service/app/api_contracts/review.py does the second in the background
+(@.archcore/api-alerts-and-requests/api-change-alert-delivery.spec.md clauses 18-29).
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ import difflib
 import json
 import logging
 import re
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
@@ -39,6 +44,11 @@ MAX_PROMPT_DIFF_CHARS = 16000
 MAX_CONTRACT_CHARS = 3000
 IMPACT_DEPTH = 4
 IMPACT_MAX_NODES = 600
+MODEL_TIMEOUT_SECONDS = 120.0
+
+RUNNING = "AI review is running."
+CONSENT_OFF = "not reviewed by AI: sending source to the AI model is turned off for this project."
+NO_MODEL = "not reviewed by AI: no AI model is configured."
 
 SYSTEM_PROMPT = """You review back-end code changes for their effect on an HTTP API's consumers.
 You get unified diffs of the changed code and, for each API operation whose handler can reach that code,
@@ -66,10 +76,12 @@ class Reviewer:
     RETRY_DELAYS = (3.0, 10.0)   # remote models fail transiently (rate limits, cold starts); consent is never retried
 
     def __init__(self, model_call: Callable[..., Any] | None = None, sleep: Callable[[float], None] | None = None,
-                 system: str = SYSTEM_PROMPT):
+                 system: str = SYSTEM_PROMPT, time_left: Callable[[], float] | None = None):
+        """``time_left`` gives the seconds until an answer is no longer useful; without it there is no limit."""
         self.model_call = model_call
         self.sleep = sleep
         self.system = system
+        self.time_left = time_left or (lambda: float("inf"))
 
     def __call__(self, project_id: str, prompt: dict[str, Any]) -> dict[str, Any]:
         import time
@@ -83,15 +95,19 @@ class Reviewer:
             require_remote_source_allowed(project_id)       # raises when source may not leave
         call = self.model_call or llm.complete_with_model
         for attempt, delay in enumerate((*self.RETRY_DELAYS, None)):
+            left = self.time_left()
+            if left <= 0:
+                raise TimeoutError("There was no time left to ask the model.")
             try:
                 content, _model, used = call(json.dumps(prompt, ensure_ascii=False), system=self.system,
-                                             temperature=0.1, max_tokens=1800, provider=provider, timeout=120,
+                                             temperature=0.1, max_tokens=1800, provider=provider,
+                                             timeout=min(MODEL_TIMEOUT_SECONDS, left),
                                              fallback_to_local=False)
                 if provider == "remote" and used != "remote":
                     raise RuntimeError("The remote model did not answer.")
                 return parse_model_json(content)
             except Exception as exc:  # noqa: BLE001 — retried, then reported by the caller
-                if delay is None:
+                if delay is None or delay >= self.time_left():
                     raise
                 log.info("contract_ai_drift_retry attempt=%s error_type=%s", attempt + 1, type(exc).__name__)
                 (self.sleep or time.sleep)(delay)
@@ -231,6 +247,45 @@ def _unreviewed(entry: dict[str, Any], reason: str) -> dict[str, Any]:
             "message": f"Code that {entry['operation']} runs changed ({path or entry['handler']}); {reason}"}
 
 
+@dataclass(frozen=True)
+class Candidates:
+    """Operations a code change may affect, and what to ask the model about them."""
+
+    project_id: str
+    to_review: list[dict[str, Any]] = field(default_factory=list)   # operations the model judges
+    settled: list[dict[str, Any]] = field(default_factory=list)     # items for operations it is not asked about
+    prompt: dict[str, Any] = field(default_factory=dict)
+
+    def running(self) -> list[dict[str, Any]]:
+        """The items to show while the model works."""
+        return [*self.settled, *({**_unreviewed(entry, RUNNING), "review": "pending"} for entry in self.to_review)]
+
+    def unreviewed(self, reason: str) -> list[dict[str, Any]]:
+        return [*self.settled, *(_unreviewed(entry, reason) for entry in self.to_review)]
+
+
+def end_unreviewed(items: list[dict[str, Any]], reason: str) -> list[dict[str, Any]]:
+    """The items of an event whose review ended without an answer: the running ones now say why."""
+    return [{**{key: value for key, value in item.items() if key != "review"},
+             "message": item["message"].replace(RUNNING, reason)} if item.get("review") == "pending" else item
+            for item in items]
+
+
+def why_not_reviewable(project_id: str) -> str | None:
+    """Why no model can be asked about this project's code; None when one can."""
+    from infra.remote_consent import RemoteSourceNotAllowed, require_remote_source_allowed
+    from infra.settings import settings
+    from runtime import llm
+
+    if not llm.remote_configured():
+        return None if (settings.ollama_llm_model or "").strip() else NO_MODEL
+    try:
+        require_remote_source_allowed(project_id)
+    except RemoteSourceNotAllowed:
+        return CONSENT_OFF
+    return None
+
+
 def _changed_paths(old_root: Path, new_root: Path) -> list[str]:
     """Source files that differ between the two application folders (vendor and build folders skipped)."""
     import hashlib
@@ -254,12 +309,11 @@ def _changed_paths(old_root: Path, new_root: Path) -> list[str]:
                   if digests["old"].get(path) != digests["new"].get(path))
 
 
-def inferred_items(project_id: str, previous_revision_id: str, revision_id: str, model: dict[str, Any],
-                   old_root: Path, new_root: Path, *, routes: list[dict[str, Any]] | None = None,
-                   impact: Callable[..., dict[str, Any]] | None = None,
-                   definitions: Callable[[str, str], dict[str, dict]] | None = None,
-                   reviewer: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-    """Items for operations whose code changed between two revisions, reviewed by the AI model when possible."""
+def find_candidates(project_id: str, previous_revision_id: str, revision_id: str, model: dict[str, Any],
+                    old_root: Path, new_root: Path, *, routes: list[dict[str, Any]] | None = None,
+                    impact: Callable[..., dict[str, Any]] | None = None,
+                    definitions: Callable[[str, str], dict[str, dict]] | None = None) -> Candidates:
+    """The operations whose code changed between two revisions. No model is asked."""
     if impact is None:
         from inspection.impact_service import run_impact as impact
     if definitions is None:
@@ -283,27 +337,33 @@ def inferred_items(project_id: str, previous_revision_id: str, revision_id: str,
         except Exception as exc:  # noqa: BLE001 — graph candidates still stand
             log.info("contract_ai_drift_identifiers_unavailable project=%s error_type=%s", project_id, type(exc).__name__)
     entries = affected_operations(report, model, linked)
-    if not entries:
-        return []
     reviewed, rest = entries[:MAX_REVIEWED_OPERATIONS], entries[MAX_REVIEWED_OPERATIONS:]
     items = [_unreviewed(entry, f"not reviewed by AI: more than {MAX_REVIEWED_OPERATIONS} operations are affected.")
              for entry in rest]
     if not diffs:
-        return items + [_unreviewed(entry, "the changed code could not be read for review.") for entry in reviewed]
-    prompt = {"changes": diffs, "operations": [
+        return Candidates(project_id, settled=items + [
+            _unreviewed(entry, "the changed code could not be read for review.") for entry in reviewed])
+    return Candidates(project_id, to_review=reviewed, settled=items, prompt={"changes": diffs, "operations": [
         {"operation": entry["operation"], "handler": entry["handler"], "why_candidate": entry["reason"],
          "call_path": entry["call_path"],
-         "contract": _contract(model["operations"].get(entry["operation"]) or {})} for entry in reviewed]}
+         "contract": _contract(model["operations"].get(entry["operation"]) or {})} for entry in reviewed]})
+
+
+def review(candidates: Candidates,
+           reviewer: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Ask the model about the candidates. Without an answer, each one is reported as not reviewed."""
+    if not candidates.to_review:
+        return candidates.settled
     try:
-        answer = (reviewer or Reviewer())(project_id, prompt)
+        answer = (reviewer or Reviewer())(candidates.project_id, candidates.prompt)
+        verdicts = {row.get("operation"): row for row in answer.get("operations") or [] if isinstance(row, dict)}
     except Exception as exc:  # noqa: BLE001 — without the model the change is still reported
         from infra.remote_consent import RemoteSourceNotAllowed
-        reason = ("not reviewed by AI: sending source to the AI model is turned off for this project."
-                  if isinstance(exc, RemoteSourceNotAllowed) else "not reviewed by AI: the model is unavailable.")
-        log.info("contract_ai_drift_unreviewed project=%s error_type=%s", project_id, type(exc).__name__)
-        return items + [_unreviewed(entry, reason) for entry in reviewed]
-    verdicts = {row.get("operation"): row for row in answer.get("operations") or [] if isinstance(row, dict)}
-    for entry in reviewed:
+        log.info("contract_ai_drift_unreviewed project=%s error_type=%s", candidates.project_id, type(exc).__name__)
+        return candidates.unreviewed(CONSENT_OFF if isinstance(exc, RemoteSourceNotAllowed)
+                                     else "not reviewed by AI: the model is unavailable.")
+    items = list(candidates.settled)
+    for entry in candidates.to_review:
         verdict = verdicts.get(entry["operation"])
         if verdict is None:
             items.append(_unreviewed(entry, "the AI review did not cover it."))

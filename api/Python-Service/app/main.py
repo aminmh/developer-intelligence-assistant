@@ -151,6 +151,13 @@ async def lifespan(app: FastAPI):
     except Exception:
         logging.getLogger(__name__).warning("Legacy graph data check unavailable")
 
+    try:
+        # AI reviews of code changes that the last stop interrupted.
+        from api_contracts.service import contract_service
+        await asyncio.to_thread(contract_service.reviews.start)
+    except Exception as exc:
+        logging.getLogger(__name__).warning("Interrupted contract reviews were not continued: %s", type(exc).__name__)
+
     async def telemetry_jobs():
         import time
         from index.storage import storage
@@ -437,12 +444,13 @@ app.include_router(framework_updates_router)
 from data_checks.http import router as data_checks_router  # noqa: E402 — after app exists
 app.include_router(data_checks_router)
 
-# Modules that act on a ready or deployed revision. Order matters: contracts are read from the revision before the
+# Modules that act on a stored, ready or deployed revision. Order matters: contracts are read from the revision before the
 # release gate starts its checks.
 from api_contracts.service import contract_service  # noqa: E402 — after app exists
 from index import revision_hooks  # noqa: E402 — after app exists
 from release.auto import record_deployed_quietly, start_checks_quietly  # noqa: E402 — after app exists
 from telemetry.events import publish_runtime_update  # noqa: E402 — after app exists
+revision_hooks.on_stored("api-contracts", contract_service.on_revision_stored)
 revision_hooks.on_ready("api-contracts", contract_service.on_revision_ready)
 revision_hooks.on_ready("release-gate", start_checks_quietly)
 revision_hooks.on_deployed("release-gate", record_deployed_quietly)

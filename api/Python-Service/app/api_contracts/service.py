@@ -4,7 +4,8 @@ Spec: @.archcore/frontend-assist/api-contract-sources-and-versions.spec.md.
 
 - ``upload``: the user sends the document.
 - ``repo_path``: the document is a file inside the owning (back-end) project; it is read
-  from each new committed or uploaded revision. Working-tree revisions are skipped, so
+  from each new commit as soon as its archive is stored, and from an uploaded revision once it
+  is ready. Working-tree revisions are skipped, so
   a developer's uncommitted edit never becomes the contract other projects follow.
 - ``url``: the document is downloaded from a public HTTPS address, on request or on a
   configured interval.
@@ -15,14 +16,18 @@ from __future__ import annotations
 import io
 import logging
 import posixpath
+import queue
 import re
+import threading
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from api_contracts.ai_drift import Candidates, find_candidates, why_not_reviewable
 from api_contracts.fetch import FetchFailed, FetchRefused, fetch_contract, validate_url
 from api_contracts.model import MAX_DOCUMENT_BYTES, ContractInvalid, load_contract
+from api_contracts.review import BackgroundReviews, CodeFindings
 from api_contracts.store import REVISION_KINDS, ContractNotFound, ContractStore, default_store
 
 log = logging.getLogger(__name__)
@@ -33,6 +38,8 @@ MIN_REFRESH_MINUTES = 15
 MAX_DRAFT_BYTES = 2 * 1024 * 1024
 MAX_REFRESH_MINUTES = 7 * 24 * 60
 _IGNORED_TOP_LEVEL = {"__MACOSX", ".DS_Store"}
+# States of a revision whose archive is stored. One that waits for a deployment is read when it is ready.
+_STORED_STATES = {"queued", "indexing", "ready", "failed"}
 
 
 def branch_of(revision: dict[str, Any] | None) -> str | None:
@@ -109,6 +116,12 @@ class ContractService:
         self._registry = registry
         self._storage = storage
         self._fetcher = fetcher
+        # One read at a time, so that "is a newer revision already read?" stays true until the read is recorded.
+        self._reading = threading.RLock()
+        self._stored: queue.Queue[tuple[str, str]] = queue.Queue()
+        self._reader: threading.Thread | None = None
+        self._starting = threading.Lock()
+        self.reviews = BackgroundReviews(lambda: self.store, self._find_again, self._finish_review)
 
     @property
     def store(self) -> ContractStore:
@@ -134,18 +147,42 @@ class ContractService:
 
     def _ingest(self, source: dict[str, Any], data: bytes, *, revision_id: str | None = None,
                 resolver: Callable[[str], bytes | None] | None = None, base_path: str = "",
-                lane: str = "") -> dict[str, Any]:
+                lane: str = "", late: bool = False) -> dict[str, Any]:
         try:
             model, digest = load_contract(data, resolver=resolver, base_path=base_path)
         except ContractInvalid as exc:
-            attempt = self.store.record_failure(source["source_id"], "failed", exc.errors, revision_id)
-            return {"outcome": "failed", "version": attempt}
+            return self._failure(source, "failed", exc.errors, revision_id, late)
+        if late and revision_id:
+            version = self.store.record_late(source["source_id"], revision_id, "valid", model=model,
+                                             content_hash=digest, lane=lane)
+            return {"outcome": "unchanged", "version": version, "lane": lane}
         previous = (self.store.newest_valid_version(source["source_id"], with_model=True, lane=lane)
                     or (self.store.newest_valid_version(source["source_id"], with_model=True) if lane else None))
         version, created = self.store.record_valid(source["source_id"], model, digest, revision_id, lane=lane)
         if created and previous is not None:
             self._emit_contract_change(source, previous, version, model, lane=lane)
         return {"outcome": "created" if created else "unchanged", "version": version, "lane": lane}
+
+    def _failure(self, source: dict[str, Any], state: str, errors: list[str], revision_id: str | None,
+                 late: bool = False) -> dict[str, Any]:
+        """Record a read that gave no contract. A late one says nothing about the source as it is now."""
+        if late and revision_id:
+            return {"outcome": state, "version": self.store.record_late(source["source_id"], revision_id, state)}
+        return {"outcome": state, "version": self.store.record_failure(source["source_id"], state, errors, revision_id)}
+
+    def _is_late(self, source: dict[str, Any], revision: dict[str, Any], lane: str) -> bool:
+        """Whether a newer revision on the same branch was already read for this contract."""
+        read = self.store.revisions_read(source["source_id"])
+        if not read - {revision.get("revision_id")}:
+            return False
+        tracked = source["config"].get("branch")
+        for row in self.registry.project_revisions(source["project_id"]):      # newest first
+            if row.get("revision_id") == revision.get("revision_id"):
+                return False
+            branch = branch_of(row)
+            if row.get("revision_id") in read and (branch if branch and branch != tracked else "") == lane:
+                return True
+        return False
 
     def ingest_upload(self, source_id: str, data: bytes) -> dict[str, Any]:
         source = self.store.get_source(source_id)
@@ -156,47 +193,49 @@ class ContractService:
         return self._ingest(source, data)
 
     def ingest_revision(self, source: dict[str, Any], revision: dict[str, Any]) -> dict[str, Any]:
-        """Read a repo_path source's file from one ready revision of its project."""
+        """Read a repo_path source's file from one stored revision of its project."""
+        with self._reading:
+            return self._ingest_revision(source, revision)
+
+    def _ingest_revision(self, source: dict[str, Any], revision: dict[str, Any]) -> dict[str, Any]:
         revision_id = revision.get("revision_id")
+        lane = self._source_lane(source, revision)
+        late = self._is_late(source, revision, lane)
         path = source["config"]["path"]
         reference = revision.get("source_ref") or revision.get("commit_sha")
         key = self.registry.archive_key(source["project_id"], reference) if reference else None
         if not key:
-            attempt = self.store.record_failure(
-                source["source_id"], "failed", ["The revision's source archive is no longer available."], revision_id)
-            return {"outcome": "failed", "version": attempt}
+            return self._failure(source, "failed", ["The revision's source archive is no longer available."],
+                                 revision_id, late)
         try:
             reader = _archive_reader(self.storage.get_snapshot_archive(key))
             data = reader(path)
         except ContractInvalid as exc:
-            return {"outcome": "failed",
-                    "version": self.store.record_failure(source["source_id"], "failed", exc.errors, revision_id)}
+            return self._failure(source, "failed", exc.errors, revision_id, late)
         except (zipfile.BadZipFile, OSError, RuntimeError) as exc:
             log.warning("contract_archive_unreadable source=%s error_type=%s", source["source_id"], type(exc).__name__)
-            attempt = self.store.record_failure(
-                source["source_id"], "failed", ["The revision's source archive could not be read."], revision_id)
-            return {"outcome": "failed", "version": attempt}
+            return self._failure(source, "failed", ["The revision's source archive could not be read."],
+                                 revision_id, late)
         if data is None:
-            attempt = self.store.record_failure(
-                source["source_id"], "missing", [f"{path} is not in this revision."], revision_id)
-            return {"outcome": "missing", "version": attempt}
-        return self._ingest(source, data, revision_id=revision_id, resolver=reader, base_path=path,
-                            lane=self._source_lane(source, revision))
+            return self._failure(source, "missing", [f"{path} is not in this revision."], revision_id, late)
+        return self._ingest(source, data, revision_id=revision_id, resolver=reader, base_path=path, lane=lane, late=late)
 
     def _ingest_generated(self, source: dict[str, Any], revision: dict[str, Any]) -> dict[str, Any] | None:
         """Ingest the document uploaded for this revision's commit, if one arrived."""
         commit_sha = revision.get("commit_sha")
-        data = self.store.take_generated(source["source_id"], commit_sha) if commit_sha else None
-        if data is None:
-            return None
-        return self._ingest(source, data, revision_id=revision.get("revision_id"),
-                            lane=self._source_lane(source, revision))
+        with self._reading:
+            data = self.store.take_generated(source["source_id"], commit_sha) if commit_sha else None
+            if data is None:
+                return None
+            lane = self._source_lane(source, revision)
+            return self._ingest(source, data, revision_id=revision.get("revision_id"), lane=lane,
+                                late=self._is_late(source, revision, lane))
 
     def receive_generated(self, project_id: str, source_ref: str, commit_sha: str, data: bytes) -> dict[str, Any]:
         """A generated document for one commit, from CI or the index hook.
 
-        ``source_ref`` is the source's ID or name. The document is ingested at once when the commit is already
-        indexed, else when it becomes ready, so it is always read with that commit's branch and revision.
+        ``source_ref`` is the source's ID or name. The document is ingested at once when the commit's archive is
+        stored, else when it is, so it is always read with that commit's branch and revision.
         """
         if not data or len(data) > MAX_DOCUMENT_BYTES:
             raise ContractInputError("Send the generated document (at most 10 MB).")
@@ -209,7 +248,7 @@ class ContractService:
         source = matches[0]
         self.store.put_generated(source["source_id"], commit_sha, data)
         revision = self.registry.get(project_id, commit_sha)
-        if revision.get("state") == "ready":
+        if self._archive_stored(revision):
             result = self._ingest_generated(source, revision)
             if result is not None:
                 return {"state": "ingested", **result}
@@ -231,7 +270,7 @@ class ContractService:
         if source["kind"] == "repo_path":
             revision = self._latest_tracked(source["project_id"], source["config"].get("branch"))
             if revision is None:
-                raise ContractInputError("The project has no indexed revision to read the contract from yet.")
+                raise ContractInputError("The project has no revision to read the contract from yet.")
             return self.ingest_revision(source, revision)
         if source["kind"] == "generated":
             raise ContractInputError("A generated contract changes when its project uploads the document for a commit.")
@@ -287,23 +326,88 @@ class ContractService:
         return "", None
 
     def _latest_tracked(self, project_id: str, tracked: str | None) -> dict[str, Any] | None:
-        """The newest ready committed or uploaded revision on the tracked branch (any branch when none is set)."""
+        """The newest readable revision on the tracked branch (any branch when none is set): a commit whose archive is
+        stored, or a ready upload."""
         for row in self.registry.project_revisions(project_id):
-            if row.get("state") == "ready" and row.get("source_kind") in ("upload", "git") \
+            if (row.get("state") == "ready" or row.get("source_kind") == "git" and self._archive_stored(row)) \
+                    and row.get("source_kind") in ("upload", "git") \
                     and (not tracked or branch_of(row) in (None, tracked)):
                 return row
         return None
 
+    # ── reading a commit before it is indexed (@.archcore/api-alerts-and-requests/api-change-alert-delivery.spec.md) ──
+
+    def _archive_stored(self, revision: dict[str, Any]) -> bool:
+        return (revision.get("state") in _STORED_STATES and revision.get("source_kind") != "working_tree"
+                and bool(self.registry.archive_key(revision["project_id"], revision["commit_sha"])))
+
+    def on_revision_stored(self, project_id: str, source_ref: str) -> None:
+        """Called when a commit's archive is stored. The upload does not wait: one thread reads, in this order."""
+        with self._starting:                               # not _reading: a running read must not hold back an upload
+            if self._reader is None or not self._reader.is_alive():
+                self._reader = threading.Thread(target=self._read_stored, name="contract-reader", daemon=True)
+                self._reader.start()
+        self._stored.put((project_id, source_ref))
+
+    def wait_for_reads(self) -> None:
+        """Return once every announced revision has been read (for tests and scripts)."""
+        self._stored.join()
+
+    def _read_stored(self) -> None:
+        while True:
+            project_id, source_ref = self._stored.get()
+            try:
+                sources = self._revision_sources(project_id)
+                revision = self.registry.get(project_id, source_ref) if sources else {}
+                if self._archive_stored({"project_id": project_id, "commit_sha": source_ref, **revision}):
+                    self._read_contracts(sources, revision)
+            except Exception as exc:  # noqa: BLE001 — the ready hook reads it again
+                log.warning("contract_early_read_failed project=%s error_type=%s", project_id, type(exc).__name__)
+            finally:
+                self._stored.task_done()
+
+    def _revision_sources(self, project_id: str) -> list[dict[str, Any]]:
+        return [row for kind in ("repo_path", "generated")
+                for row in self.store.list_sources(project_id=project_id, kind=kind)]
+
+    def _read_contracts(self, sources: list[dict[str, Any]], revision: dict[str, Any]) -> int:
+        """Read each contract from the revision unless that was done before. Returns how many were read."""
+        handled = 0
+        for source in sources:
+            try:
+                if source["kind"] == "generated":
+                    if self._ingest_generated(source, revision) is None:
+                        continue
+                else:
+                    with self._reading:
+                        read = self.store.version_for_revision(source["source_id"], revision["revision_id"])
+                        if read and read["state"] in ("valid", "missing"):
+                            continue
+                        self.ingest_revision(source, revision)
+                handled += 1
+            except Exception as exc:  # noqa: BLE001 — one broken source must not stop the others
+                log.warning("contract_revision_ingest_failed source=%s error_type=%s",
+                            source["source_id"], type(exc).__name__)
+        return handled
+
+    def _own_version(self, source: dict[str, Any], project_id: str, revision_id: str | None) -> dict[str, Any] | None:
+        """The contract version read from this revision of the project that keeps the contract, with its model."""
+        if source["kind"] not in REVISION_KINDS or source["project_id"] != project_id or not revision_id:
+            return None
+        own = self.store.version_for_revision(source["source_id"], revision_id)
+        if not own or own["state"] != "valid" or not own["version_id"]:
+            return None
+        return self.store.get_version(own["version_id"], with_model=True)
+
     def on_revision_ready(self, project_id: str, source_ref: str) -> int:
         """Called when a revision finishes indexing. Never raises: indexing must not fail because of a contract.
 
-        Reads repo_path contracts from the revision, then compares the provider's code with its previous
+        Reads the contracts that were not read when its archive was stored, then compares the provider's code with its previous
         revision for changes the contract does not show.
         """
         handled = 0
         try:
-            sources = [*self.store.list_sources(project_id=project_id, kind="repo_path"),
-                       *self.store.list_sources(project_id=project_id, kind="generated")]
+            sources = self._revision_sources(project_id)
             attachments = self.store.list_attachments(project_id=project_id)
             provides = [row for row in attachments if row["role"] == "provider"]
             consumes = [row for row in attachments if row["role"] == "consumer"]
@@ -319,17 +423,7 @@ class ContractService:
                     log.warning("contract_usage_drift_failed project=%s error_type=%s", project_id, type(exc).__name__)
             if not sources and not provides:
                 return 0
-            for source in sources:
-                try:
-                    if source["kind"] == "generated":
-                        if self._ingest_generated(source, revision) is None:
-                            continue
-                    else:
-                        self.ingest_revision(source, revision)
-                    handled += 1
-                except Exception as exc:  # noqa: BLE001 — one broken source must not stop the others
-                    log.warning("contract_revision_ingest_failed source=%s error_type=%s",
-                                source["source_id"], type(exc).__name__)
+            handled = self._read_contracts(sources, revision)
             try:
                 self.detect_code_drift(project_id, revision)
             except Exception as exc:  # noqa: BLE001
@@ -611,13 +705,9 @@ class ContractService:
         header = {"project_id": attachment["project_id"], "revision_id": routes.get("revision_id"),
                   "attachment_id": attachment_id, "role": "provider", "framework": routes.get("framework"),
                   "contract": {"source_id": source["source_id"], "name": source["name"], "project_id": source["project_id"]}}
-        # A contract kept in this project's own code is compared with the version read from the same revision.
-        version = None
-        if source["kind"] == "repo_path" and source["project_id"] == attachment["project_id"] and routes.get("revision_id"):
-            own = self.store.version_for_revision(source["source_id"], routes["revision_id"])
-            if own and own["state"] == "valid" and own["version_id"]:
-                version = self.store.get_version(own["version_id"], with_model=True)
-        version = version or self.store.resolve(attachment, with_model=True)
+        # A contract kept in or generated from this project's own code is compared with the same revision's version.
+        version = (self._own_version(source, attachment["project_id"], routes.get("revision_id"))
+                   or self.store.resolve(attachment, with_model=True))
         if version is None:
             return {**header, "available": False, "version": None, "findings": [],
                     "notes": ["This contract has no valid version yet, so there is nothing to check against."]}
@@ -730,36 +820,47 @@ class ContractService:
         if not revision:
             return None
         return {**(revision.get("commit") or {}), "commit_sha": revision.get("commit_sha"),
-                "project_id": project_id, "revision_id": revision_id, "indexed_at": revision.get("updated_at")}
+                "project_id": project_id, "revision_id": revision_id,
+                "indexed_at": revision.get("updated_at") if revision.get("state") == "ready" else None}
 
     def _emit(self, source: dict[str, Any], kind: str, items: list[dict[str, Any]], *,
               origin_project_id: str | None = None, origin: dict[str, Any] | None = None, lane: str = "",
               **refs: Any) -> dict[str, Any] | None:
-        """Store a change event and push it to whoever it can affect.
-
-        Usage events go to the contract's providers; every other kind to its following consumers.
-        """
+        """Store a change event and push it to whoever it can affect."""
         from projects.contract_breaks import max_severity, summarize
-        from api_contracts.events import publish_change
 
         if not items:
             return None
         if origin is None:
             origin = self._origin(origin_project_id or source["project_id"], refs.get("to_revision_id"))
-        severity = max_severity(items)
         event = self.store.record_event(source["source_id"], source["project_id"], kind, items,
-                                        max_severity=severity, summary=summarize(items), origin=origin,
+                                        max_severity=max_severity(items), summary=summarize(items), origin=origin,
                                         lane=lane or None, **refs)
-        if severity in ("breaking", "risky") and not lane:      # branch events are listed, not pushed
-            consumers = {row["project_id"] for row in self._consumers(source["source_id"], following_only=True)}
-            providers = self._providers(source) if kind in ("usage", "code") else set()
-            if kind == "usage":
-                consumers = set()
-            # A code event also tells the provider its contract is now behind its code.
-            roles = {**{project: "consumer" for project in consumers}, **{project: "provider" for project in providers
-                                                                           if project not in consumers}}
-            publish_change(event, set(roles), roles)
+        self._publish(source, event)
         return event
+
+    def _publish(self, source: dict[str, Any], event: dict[str, Any]) -> None:
+        """Push an event to the projects it can affect, if it is worth an alert or replaces what they show.
+
+        Usage events go to the contract's providers; every other kind to its following consumers.
+        """
+        from api_contracts.events import publish_change
+
+        kind, severity, review = event["kind"], event["max_severity"], event["review"]
+        # A change that harms nobody, or that is on another branch, is listed, not pushed.
+        alert = severity in ("breaking", "risky") and not event["lane"]
+        # Clients that show the pending event need its end, whatever it is.
+        updates_only = (review in ("done", "cleared") and not alert) or (review == "pending" and severity != "breaking")
+        if (event["lane"] and review == "pending") or not (alert or updates_only):
+            return
+        consumers = {row["project_id"] for row in self._consumers(source["source_id"], following_only=True)}
+        providers = self._providers(source) if kind in ("usage", "code") else set()
+        if kind == "usage":
+            consumers = set()
+        # A code event also tells the provider its contract is now behind its code.
+        roles = {**{project: "consumer" for project in consumers}, **{project: "provider" for project in providers
+                                                                       if project not in consumers}}
+        publish_change(event, set(roles), roles, **({"updates_only": True} if updates_only else {}))
 
     def _emit_contract_change(self, source: dict[str, Any], previous: dict[str, Any], version: dict[str, Any],
                               model: dict[str, Any], *, lane: str = "") -> None:
@@ -794,38 +895,53 @@ class ContractService:
             return (same or on_tracked or [None])[0]
         return (on_tracked or [None])[0]
 
-    def _with_ai_review(self, project_id: str, previous: dict[str, Any], revision: dict[str, Any],
-                        model: dict[str, Any], old_root: Path, new_root: Path, items: list[dict[str, Any]],
-                        ai_review: Any, routes: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-        """Add graph-found, AI-reviewed items; they replace the coarser handler-changed signal per operation."""
-        from api_contracts.ai_drift import inferred_items
-        from projects.contract_breaks import MAX_ITEMS
-
-        try:
-            if ai_review is None:
-                inferred = inferred_items(project_id, previous["revision_id"], revision["revision_id"], model,
-                                          old_root, new_root, routes=routes)
-            else:
-                inferred = ai_review(project_id, previous["revision_id"], revision["revision_id"], model,
-                                     old_root, new_root)
-        except Exception as exc:  # noqa: BLE001 — the deterministic items still stand
-            log.warning("contract_ai_drift_failed project=%s error_type=%s", project_id, type(exc).__name__)
-            return items
-        covered = {item["operation"] for item in inferred}
-        kept = [item for item in items
-                if not (item["code"] == "handler_changed_contract_unchanged" and item["operation"] in covered)]
-        order = {"breaking": 0, "risky": 1, "safe": 2}
-        return sorted([*kept, *inferred], key=lambda item: (order[item["severity"]], item["operation"] or "",
-                                                            item["code"]))[:MAX_ITEMS]
-
-    def detect_code_drift(self, project_id: str, revision: dict[str, Any], *, routes_loader: Any = None,
-                          ai_review: Any = None) -> list[dict[str, Any]]:
-        """Compare a provider revision's routes and handlers with the revision before it on the same branch.
-
-        One event per contract. Commits on a branch other than the tracked one give branch events.
-        """
+    def _code_findings(self, project_id: str, old_routes: dict[str, Any], new_routes: dict[str, Any],
+                       revision_ids: tuple[str, str], model: dict[str, Any], *, contract_changed: bool) -> CodeFindings:
+        """What the code of one revision does that the contract does not say, compared with an earlier revision."""
         from api_contracts.code_drift import changed_handlers, drift_items
 
+        roots = (Path(old_routes["root"]), Path(new_routes["root"])) if old_routes.get("root") and new_routes.get("root") else None
+        changed = changed_handlers(*roots, new_routes["routes"], new_routes["framework"]) if roots else set()
+        items = drift_items(old_routes, new_routes, model, changed_files=changed, contract_changed=contract_changed)
+        candidates: Candidates | None = None
+        if roots and not contract_changed:
+            try:
+                candidates = find_candidates(project_id, *revision_ids, model, *roots, routes=new_routes["routes"])
+            except Exception as exc:  # noqa: BLE001 — the items that need no model still stand
+                log.warning("contract_ai_drift_failed project=%s error_type=%s", project_id, type(exc).__name__)
+        return CodeFindings(items, candidates)
+
+    def _find_again(self, event: dict[str, Any]) -> CodeFindings:
+        """The findings of a pending event recorded before a restart, from its two revisions."""
+        from projects.backend_routes import routes_for_revision
+
+        source, revision_ids = self.store.get_source(event["source_id"]), (event["from_revision_id"], event["to_revision_id"])
+        project_id = next(project for project in sorted(self._providers(source))
+                          if (self.registry.get_by_revision_id(project, revision_ids[1]) or {}).get("project_id") == project)
+        model = self.store.get_version(event["to_version_id"], with_model=True)["model"]
+        old_routes, new_routes = (routes_for_revision(project_id, revision_id) for revision_id in revision_ids)
+        findings = self._code_findings(project_id, old_routes, new_routes, revision_ids, model, contract_changed=False)
+        if findings.candidates is None:
+            raise LookupError("The operations this change may affect could not be found again.")
+        return findings
+
+    def _finish_review(self, event_id: str, items: list[dict[str, Any]]) -> None:
+        """Store the outcome of a review and tell everyone who may see the event."""
+        from projects.contract_breaks import max_severity, summarize
+
+        effect = any(item["code"] == "ai_inferred_change" and item["severity"] != "safe" for item in items)
+        event = self.store.finish_review(event_id, items, max_severity=max_severity(items), summary=summarize(items),
+                                         forget_acknowledgements=effect)
+        if event is not None:
+            self._publish(self.store.get_source(event["source_id"]), {**event, **({"acknowledged": False} if effect else {})})
+
+    def detect_code_drift(self, project_id: str, revision: dict[str, Any], *,
+                          routes_loader: Any = None) -> list[dict[str, Any]]:
+        """Compare a provider revision's routes and handlers with the revision before it on the same branch.
+
+        One event per contract. Commits on a branch other than the tracked one give branch events. Operations for the
+        AI model to judge are recorded as pending; their review ends in the background.
+        """
         source_ids = {row["source_id"] for row in self.store.list_attachments(project_id=project_id)
                       if row["role"] == "provider"}
         source_ids |= {row["source_id"] for kind in REVISION_KINDS
@@ -846,32 +962,43 @@ class ContractService:
             source = self.store.get_source(source_id)
             lane, tracked = self._lane_for(project_id, source, revision)
             previous = self._previous_ready(project_id, revision, lane=lane, tracked=tracked)
-            version = (self.store.newest_valid_version(source_id, with_model=True, lane=lane)
+            # The commit's own contract: a newer one may already be read while this one was being indexed.
+            own = self._own_version(source, project_id, revision["revision_id"])
+            version = (own or self.store.newest_valid_version(source_id, with_model=True, lane=lane)
                        or self.store.newest_valid_version(source_id, with_model=True))
             if previous is None or version is None:
                 continue
             old_routes, new_routes = routes_of(previous["revision_id"]), routes_of(revision["revision_id"])
             if not new_routes.get("framework"):
                 continue
-            both = bool(old_routes.get("root") and new_routes.get("root"))
-            changed = (changed_handlers(Path(old_routes["root"]), Path(new_routes["root"]), new_routes["routes"],
-                                        new_routes["framework"]) if both else set())
             contract_changed = False
             if source["kind"] in REVISION_KINDS and source["project_id"] == project_id:
                 before = self.store.version_for_revision(source_id, previous["revision_id"]) or {}
                 after = self.store.version_for_revision(source_id, revision["revision_id"]) or {}
-                contract_changed = before.get("version_id") != after.get("version_id")
-            items = drift_items(old_routes, new_routes, version["model"], changed_files=changed,
-                                contract_changed=contract_changed)
-            if both and not contract_changed:
-                items = self._with_ai_review(project_id, previous, revision, version["model"],
-                                             Path(old_routes["root"]), Path(new_routes["root"]), items, ai_review,
-                                             new_routes["routes"])
-            event = self._emit(source, "code", items, lane=lane, to_version_id=version["version_id"],
-                               from_revision_id=previous["revision_id"], to_revision_id=revision["revision_id"])
+                contract_changed = before.get("version_id") != after.get("version_id") and not self._same_content(
+                    before.get("version_id"), after.get("version_id"))
+            findings = self._code_findings(project_id, old_routes, new_routes, (previous["revision_id"], revision["revision_id"]),
+                                           version["model"], contract_changed=contract_changed)
+            candidates = findings.candidates or Candidates(project_id)
+            refusal = why_not_reviewable(project_id) if candidates.to_review else None
+
+            def emit(inferred: list[dict[str, Any]], **state: Any) -> dict[str, Any] | None:
+                return self._emit(source, "code", findings.with_inferred(inferred), lane=lane,
+                                  to_version_id=version["version_id"], from_revision_id=previous["revision_id"],
+                                  to_revision_id=revision["revision_id"], **state)
+
+            if candidates.to_review and refusal is None:
+                event = self.reviews.open(findings, lambda: emit(candidates.running(), review="pending"))
+            else:
+                event = emit(candidates.unreviewed(refusal or ""))
             if event:
                 events.append(event)
         return events
+
+    def _same_content(self, one: str | None, other: str | None) -> bool:
+        """Two versions with the same text: a revert, or an older commit read after a newer one."""
+        return bool(one and other) and (self.store.get_version(one, with_model=False)["content_hash"]
+                                        == self.store.get_version(other, with_model=False)["content_hash"])
 
     def detect_usage_drift(self, project_id: str, revision: dict[str, Any], *,
                            ui_map_loader: Any = None) -> list[dict[str, Any]]:
@@ -919,13 +1046,13 @@ class ContractService:
                        if row["role"] == "provider"}
                       | {row["source_id"] for row in self.store.list_sources(project_id=project_id)})
 
-    def _project_events(self, project_id: str, *, after_seq: int, limit: int) -> list[dict[str, Any]]:
+    def _project_events(self, project_id: str, *, after_seq: int, limit: int, updates: bool) -> list[dict[str, Any]]:
         from api_contracts.store import CONSUMER_EVENT_KINDS, PROVIDER_EVENT_KINDS
 
         consumed = self.store.list_events(self.consumer_sources(project_id), kinds=CONSUMER_EVENT_KINDS,
-                                          after_seq=after_seq, limit=limit, with_items=True)
+                                          after_seq=after_seq, limit=limit, with_items=True, updates=updates)
         served = self.store.list_events(self.provider_sources(project_id), kinds=PROVIDER_EVENT_KINDS,
-                                        after_seq=after_seq, limit=limit, with_items=True)
+                                        after_seq=after_seq, limit=limit, with_items=True, updates=updates)
         # The consumer view wins when a project is both (it is warned about calls it makes).
         rows = {row["event_id"]: {**row, "_role": "provider"} for row in served}
         rows.update({row["event_id"]: {**row, "_role": "consumer"} for row in consumed})
@@ -951,14 +1078,15 @@ class ContractService:
         return event
 
     def events_for_project(self, project_id: str, user_id: str | None = None, *, after_seq: int = 0,
-                           limit: int = 50) -> dict[str, Any]:
+                           limit: int = 50, updates: bool = False) -> dict[str, Any]:
         """Change events for the project, newest first, with the user's acknowledgements.
 
-        Events of contracts it consumes, plus usage events of contracts it serves.
+        Events of contracts it consumes, plus usage events of contracts it serves. ``updates``: see
+        ``ContractStore.list_events``.
         """
         from api_contracts.events import headline
 
-        events = self._project_events(project_id, after_seq=after_seq, limit=limit)
+        events = self._project_events(project_id, after_seq=after_seq, limit=limit, updates=updates)
         acked = self.store.acknowledged(user_id, [row["event_id"] for row in events]) if user_id else set()
         rows = []
         for event in events:

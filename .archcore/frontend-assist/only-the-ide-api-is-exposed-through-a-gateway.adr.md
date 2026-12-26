@@ -23,10 +23,11 @@ Front-end developers who should receive API change alerts may work outside the n
   - strips `Set-Cookie` and CORS headers from answers, so a browser session is unusable through it;
   - caps bodies at 64 KB;
   - streams server-sent events through.
-- **The tunnel.** An HTTPS tunnel points at the gateway; the gateway does not terminate TLS. Two options:
-  - **Cloudflare quick tunnel:** nothing to host, but the address changes on every restart.
+- **The tunnel.** An HTTPS tunnel points at the gateway; the gateway does not terminate TLS. Three options:
+  - **Cloudflare quick tunnel:** nothing to host, but the address changes on every restart. For trying it out only.
+  - **Named Cloudflare tunnel** (added 2026-12-25): a stable address on the team's own domain. `just ide-tunnel-cloudflare` runs it with its own ingress rules, which publish the gateway port and nothing else. A tunnel managed in Cloudflare's dashboard is not supported, because the dashboard then decides which ports are published.
   - **Self-hosted frp** (added 2026-11-29): `frps` and Caddy run on a server the team controls (@deploy/frp/), and `just ide-tunnel-frp` runs `frpc` on the laptop. `frpc` publishes only the gateway port and refuses to start if the port serves more than the IDE API. Caddy terminates TLS with `flush_interval -1`, so events are not buffered. This gives a stable address with no third-party tunnel provider.
-- **Who connects.** Outside developers authenticate with teammate tokens (@.archcore/frontend-assist/ide-tokens-are-personal-read-only-bearer-tokens.adr.md) and set `developerAssistant.serverUrl` to the public address.
+- **Who connects.** Outside developers authenticate with teammate tokens (@.archcore/frontend-assist/ide-tokens-are-personal-read-only-bearer-tokens.adr.md) and set `developerAssistant.serverUrl` to the public address. The extension reads that address from user settings only (since 2026-12-25), because the token is sent there: before, a project's own settings could name another server.
 
 Verified on 2026-11-29 against the running web app:
 - own project: 200;
@@ -45,7 +46,7 @@ Verified on 2026-11-29 against the running web app:
 ## Consequences
 
 - **The public surface** is the token-authenticated IDE API plus one secret-checked webhook path.
-- **Uptime.** The tunnel and gateway must run whenever outside developers should receive alerts. While they are down, extensions poll and catch up later.
+- **Uptime.** The tunnel and gateway must run whenever outside developers should receive alerts. `just ide-services` keeps both running as launchd or systemd user services (added 2026-12-25). While they are down, extensions poll and catch up later.
 - **Stable address.** A quick tunnel's address changes on restart. A stable address needs a named Cloudflare tunnel or the frp setup. The GitLab webhook needs a stable address.
 - **Finding, 2026-11-29: Cloudflare over HTTP/2 delivered no events.**
   - Where outbound UDP 7844 (QUIC) is blocked, cloudflared falls back to HTTP/2. `--protocol http2` must be passed, or it keeps retrying QUIC.

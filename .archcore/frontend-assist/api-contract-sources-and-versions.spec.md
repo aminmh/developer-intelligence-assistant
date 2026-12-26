@@ -35,7 +35,8 @@ Terms: a **contract source** is a configured origin of one document. A **contrac
 7. WHEN the hash equals the hash of the source's newest valid version, the store MUST reuse that version.
 8. WHEN the hash differs from the source's newest valid version, the store MUST create a new immutable contract version.
 9. WHEN the store creates a version after an earlier one, the store MUST record the added, removed, and changed operations and schemas.
-10. WHEN a back-end project registers a new revision, the ingester MUST read each `repo_path` source's configured path from that revision's archive.
+10. WHEN a back-end project registers a new revision, the ingester MUST read each `repo_path` source's configured path from that revision's archive as soon as the archive is stored (@.archcore/api-alerts-and-requests/api-change-alert-delivery.spec.md, clauses 7 to 11).
+10a. IF a newer revision of the same branch was read first, THEN the store MUST record the older revision's contract for that revision only, and MUST leave the source's newest valid version, its status and its version list unchanged.
 11. WHEN a `repo_path` document holds relative file references, the ingester MUST resolve them inside the same revision archive.
 12. WHEN a user requests a refresh of a `url` source, the fetcher MUST download the document through the controlled outbound path.
 13. WHERE a `url` source has a refresh interval, the scheduler MUST refresh that source on the interval. [assumption]

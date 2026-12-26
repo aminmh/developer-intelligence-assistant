@@ -25,6 +25,8 @@ build/
 *.sqlite3
 *.db
 api/analyzer-worker/certs/
+deploy/frp/frpc.env
+deploy/cloudflare/tunnel.env
 api/telemetry-dev/host/certs/
 api/Python-Service/app/snapshots/
 api/Python-Service/app/data/

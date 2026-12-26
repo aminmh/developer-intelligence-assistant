@@ -54,6 +54,25 @@ def read_request_handlers(
         raise HTTPException(400, str(exc)) from exc
 
 
+@router.get("/projects/{project_id}/api-handler", summary="The back-end code that answers one address")
+def read_api_handler(
+    project_id: str,
+    method: Annotated[str, Query(pattern=r"^[A-Za-z]{3,7}$")],
+    path: Annotated[str, Query(min_length=1, max_length=500)],
+    source: bool = False,
+    x_internal_secret: Annotated[str | None, Header(alias="X-Internal-Secret")] = None,
+) -> dict[str, Any]:
+    from projects.frontend.handlers import handlers_of_address
+
+    if not settings.internal_secret or x_internal_secret != settings.internal_secret:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        validate_project_id(project_id)
+        return handlers_of_address(project_id, method.upper(), path, with_source=source)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @router.get("/projects/{project_id}/request-evidence", summary="What the back end did for one failed request of a front end")
 def read_request_evidence(
     project_id: str,

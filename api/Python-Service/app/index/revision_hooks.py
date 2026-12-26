@@ -1,4 +1,4 @@
-"""What optional modules do when a revision becomes ready or a deployment changes.
+"""What optional modules do when a revision is stored or becomes ready, or a deployment changes.
 
 The core announces these events and imports no module to do it: ``main.py`` registers each module's hook. Hooks run
 one after another in the order they were registered, and a hook that raises is logged and skipped, because a
@@ -11,9 +11,19 @@ from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
+_stored: dict[str, Callable[[str, str], Any]] = {}
 _ready: dict[str, Callable[[str, str], Any]] = {}
 _deployed: dict[str, Callable[[str], Any]] = {}
 _deployments_changed: dict[str, Callable[[], Any]] = {}
+
+
+def on_stored(module: str, hook: Callable[[str, str], Any]) -> None:
+    """Call ``hook(project_id, source_ref)`` once a commit's archive is stored and its indexing is queued.
+
+    The request that uploaded the archive waits for the hook, and announces the same revision again when it is
+    uploaded again before it is ready.
+    """
+    _stored[module] = hook
 
 
 def on_ready(module: str, hook: Callable[[str, str], Any]) -> None:
@@ -29,6 +39,10 @@ def on_deployed(module: str, hook: Callable[[str], Any]) -> None:
 def on_deployments_changed(module: str, hook: Callable[[], Any]) -> None:
     """Call ``hook()`` once for a report that changed anything, also when it lists no container any more."""
     _deployments_changed[module] = hook
+
+
+def announce_stored(project_id: str, source_ref: str) -> None:
+    _run("stored", _stored, project_id, source_ref)
 
 
 def announce_ready(project_id: str, source_ref: str) -> None:

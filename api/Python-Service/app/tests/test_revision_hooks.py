@@ -1,4 +1,4 @@
-"""Modules hear about ready and deployed revisions through core hooks (index/revision_hooks.py)."""
+"""Modules hear about stored, ready and deployed revisions through core hooks (index/revision_hooks.py)."""
 from __future__ import annotations
 
 import json
@@ -26,6 +26,7 @@ def registry(monkeypatch, tmp_path):
 @pytest.fixture
 def hooks(monkeypatch):
     """No module registered; the test adds its own."""
+    monkeypatch.setattr(revision_hooks, "_stored", {})
     monkeypatch.setattr(revision_hooks, "_ready", {})
     monkeypatch.setattr(revision_hooks, "_deployed", {})
     monkeypatch.setattr(revision_hooks, "_deployments_changed", {})
@@ -78,6 +79,30 @@ def test_ready_runs_contracts_then_gate_and_never_fails_indexing(registry, hooks
 
     assert calls == [("contracts", "shop", COMMIT, "ready"), ("gate", "shop", COMMIT)]
     assert registry.get("shop", COMMIT)["state"] == "ready"
+
+
+def test_a_stored_commit_is_announced_after_the_lock_and_never_fails_the_upload(registry, hooks):
+    from telemetry.source import SourceService
+
+    calls = []
+
+    def contracts(project_id, source_ref):
+        with registry.lock(project_id, source_ref, blocking=False):     # raises while the upload still holds it
+            calls.append((project_id, source_ref, registry.get(project_id, source_ref)["state"]))
+        raise RuntimeError("contract store is down")
+
+    revision_hooks.on_stored("api-contracts", contracts)
+    service = SourceService(registry, MemoryStorage(), indexer=lambda *_a, **_k: dict(INDEXED))
+    assert service.upload_git_snapshot("shop", COMMIT, archive())["state"] == "queued"
+    assert calls == [("shop", COMMIT, "queued")]
+
+    service.upload("shop", "c" * 40, archive(b"<?php echo 'waits for its deployment';"))
+    service.upload_working_tree("shop", archive(b"<?php echo 'not committed';"))
+    assert len(calls) == 1, "only a commit whose indexing is queued is announced"
+    while service.process_one():
+        pass
+    service.upload_git_snapshot("shop", COMMIT, archive())
+    assert len(calls) == 1, "a ready revision was announced as ready"
 
 
 def test_a_failed_index_announces_nothing(registry, hooks):
@@ -144,9 +169,11 @@ def test_the_last_container_stopping_still_refreshes_runtime(registry, hooks, mo
 
 def test_the_app_registers_contracts_before_the_gate():
     import main  # noqa: F401 — wires the modules
+    from api_contracts.service import contract_service
     from release.auto import record_deployed_quietly, start_checks_quietly
     from telemetry.events import publish_runtime_update
 
+    assert revision_hooks._stored == {"api-contracts": contract_service.on_revision_stored}
     assert list(revision_hooks._ready) == ["api-contracts", "release-gate"]
     assert revision_hooks._ready["release-gate"] is start_checks_quietly
     assert revision_hooks._deployed == {"release-gate": record_deployed_quietly}

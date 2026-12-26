@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Optional Claude Code hooks for the Developer Assistant MCP server (see ../README.md).
 
-    dia_hooks.py session-start   SessionStart: tells Claude the catch-up and work-log tools exist.
+    dia_hooks.py session-start   SessionStart: tells Claude the catch-up, API change and work-log tools exist.
     dia_hooks.py stop            Stop: when code was edited after the last work-log entry of this session,
                                  asks Claude once to call record_work_log before it stops.
 
@@ -28,6 +28,8 @@ def session_start() -> dict[str, Any]:
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": (
         f"Developer Assistant MCP tools are available in this project. {_tool('get_reentry_brief')} returns what "
         "changed since the user was last on the project; it fits requests to catch up. "
+        f"{_tool('get_api_changes')} returns what changed in the APIs this project uses; it fits the moment before code "
+        "that calls an API is changed, and the moment before that work is reported as done. "
         f"{_tool('record_work_log')} records one work-log entry when a task that changed code is finished.")}}
 
 

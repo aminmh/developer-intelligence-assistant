@@ -149,6 +149,9 @@ class CommitRegistry(BranchRegistry):
         return next((row for row in self.rows if row.get("commit_sha") == commit_sha),
                     {"project_id": project_id, "commit_sha": commit_sha, "state": "awaiting_source"})
 
+    def archive_key(self, project_id, commit_sha):
+        return f"{project_id}/{commit_sha}.zip"
+
 
 def commit_rev(revision_id: str, sha: str, branch: str | None, state: str = "ready") -> dict:
     return {**rev(revision_id, branch), "commit_sha": sha, "source_ref": sha, "state": state}
@@ -158,7 +161,7 @@ def test_a_generated_contract_waits_for_its_commit_and_follows_its_branch(servic
     source = service.store.create_source("backend", "generated", "Pets", {})
     service.store.attach(source["source_id"], "web", "consumer")
     first, second, third = "a" * 40, "b" * 40, "c" * 40
-    registry = CommitRegistry([commit_rev("r1", first, "main", state="indexing")])
+    registry = CommitRegistry([commit_rev("r1", first, "main", state="awaiting_deployment")])
     service._registry = registry
     waiting = service.receive_generated("backend", "Pets", first, json.dumps(contract()).encode())
     assert waiting["state"] == "waiting_for_revision" and service.store.list_versions(source["source_id"]) == []

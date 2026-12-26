@@ -1,6 +1,6 @@
 /** Side panel: contract changes → affected operations → the calls in this workspace. */
 import * as vscode from 'vscode';
-import { originLine, projectOf, shownSeverity, title, type ChangeEvent, type ChangeItem, type EventDetail,
+import { eventContext, originLine, projectOf, shownSeverity, title, underReview, type ChangeEvent, type ChangeItem, type EventDetail,
   type ImpactCall, type ImpactEntry, type Severity } from './model';
 
 type Node =
@@ -9,7 +9,9 @@ type Node =
   | { kind: 'item'; event: ChangeEvent; item: ChangeItem }
   | { kind: 'call'; event: ChangeEvent; call: ImpactCall }
   | { kind: 'handler'; event: ChangeEvent; entry: ImpactEntry }
-  | { kind: 'message'; text: string };
+  | { kind: 'message'; text: string }
+  | { kind: 'unreachable'; project: string }
+  | { kind: 'seen'; events: ChangeEvent[] };
 
 const ICONS: Record<Severity, vscode.ThemeIcon> = {
   breaking: new vscode.ThemeIcon('error', new vscode.ThemeColor('problemsErrorIcon.foreground')),
@@ -22,6 +24,8 @@ export interface TreeSource {
   detail(eventId: string): EventDetail | undefined;
   loadDetail(event: ChangeEvent): Promise<EventDetail | undefined>;
   rootFor(projectId: string): vscode.Uri | undefined;
+  /** Projects whose changes could not be loaded. */
+  unreachable(): string[];
 }
 
 export class ChangesTree implements vscode.TreeDataProvider<Node> {
@@ -38,6 +42,20 @@ export class ChangesTree implements vscode.TreeDataProvider<Node> {
     switch (node.kind) {
       case 'message':
         return new vscode.TreeItem(node.text);
+      case 'unreachable': {
+        const item = new vscode.TreeItem(`${node.project} can't be reached`);
+        item.description = 'Click to try again';
+        item.iconPath = new vscode.ThemeIcon('debug-disconnect', new vscode.ThemeColor('problemsWarningIcon.foreground'));
+        item.command = { command: 'developerAssistant.refresh', title: 'Try again' };
+        return item;
+      }
+      case 'seen': {
+        const item = new vscode.TreeItem('Seen', vscode.TreeItemCollapsibleState.Collapsed);
+        item.id = 'seen';
+        item.description = String(node.events.length);
+        item.iconPath = new vscode.ThemeIcon('eye');
+        return item;
+      }
       case 'event': {
         const { event } = node;
         const counts = [event.summary.breaking && `${event.summary.breaking} breaking`, event.summary.risky && `${event.summary.risky} risky`,
@@ -45,13 +63,14 @@ export class ChangesTree implements vscode.TreeDataProvider<Node> {
         const label = title(event, this.source.detail(event.event_id)?.contract.name);
         const item = new vscode.TreeItem(label, vscode.TreeItemCollapsibleState.Collapsed);
         const origin = originLine(event);
-        item.description = [counts, event.acknowledged && 'seen', origin || new Date(event.created_at).toLocaleString()]
+        item.description = [counts, origin || new Date(event.created_at).toLocaleString()]
           .filter(Boolean).join(' · ');
         const severity = shownSeverity(event);
-        item.iconPath = event.kind === 'draft' ? new vscode.ThemeIcon('edit', new vscode.ThemeColor('problemsWarningIcon.foreground'))
+        item.iconPath = underReview(event) ? new vscode.ThemeIcon('sync~spin')
+          : event.kind === 'draft' ? new vscode.ThemeIcon('edit', new vscode.ThemeColor('problemsWarningIcon.foreground'))
           : event.lane ? new vscode.ThemeIcon('git-branch', new vscode.ThemeColor('problemsWarningIcon.foreground'))
           : severity ? ICONS[severity] : undefined;
-        item.contextValue = event.acknowledged ? 'event.acknowledged' : 'event';
+        item.contextValue = eventContext(event);
         item.tooltip = new vscode.MarkdownString([
           event.kind === 'draft' ? '_Draft — not committed yet. It may still change before it lands._\n' : '',
           event.origin?.subject ? `“${event.origin.subject}”\n` : '',
@@ -107,8 +126,13 @@ export class ChangesTree implements vscode.TreeDataProvider<Node> {
   async getChildren(node?: Node): Promise<Node[]> {
     if (!node) {
       // Empty when there is nothing to list, so VS Code shows the welcome content with its buttons.
-      return this.source.events().map((event): Node => ({ kind: 'event', event }));
+      const events = this.source.events();
+      const seen = events.filter((event) => event.acknowledged);
+      return [...this.source.unreachable().map((project): Node => ({ kind: 'unreachable', project })),
+        ...events.filter((event) => !event.acknowledged).map((event): Node => ({ kind: 'event', event })),
+        ...(seen.length ? [{ kind: 'seen', events: seen } as Node] : [])];
     }
+    if (node.kind === 'seen') return node.events.map((event): Node => ({ kind: 'event', event }));
     if (node.kind === 'event') {
       const detail = this.source.detail(node.event.event_id) ?? await this.source.loadDetail(node.event);
       if (!detail) return node.event.headline.map((item) => ({ kind: 'item', event: node.event, item }));

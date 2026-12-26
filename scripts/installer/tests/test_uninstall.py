@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 from contextlib import closing
 import sys
@@ -93,6 +94,39 @@ class UninstallTest(unittest.TestCase):
         self.assertLess(purge, titles.index("Remove containers, volumes, networks and images"))
         self.assertLess(titles.index("Remove containers, volumes, networks and images"),
                         titles.index("Delete secrets, tokens and app data files"))
+
+    def test_gateway_and_tunnel_services_are_removed_before_the_files(self):
+        titles = [title for title, _ in self.u.plan(lambda prompt: False)]
+        self.assertLess(titles.index("Stop the IDE gateway and tunnel services"), titles.index("Delete secrets, tokens and app data files"))
+        home, scripts = Path(self.temp.name) / "home", self.root / "scripts"
+        scripts.mkdir()
+        shutil.copy(INSTALLER.parent / "ide-services.py", scripts)
+        tools = Path(self.temp.name) / "tools"
+        tools.mkdir()
+        for name in ("launchctl", "systemctl"):       # never the real service manager
+            (tools / name).write_text(f'#!/bin/sh\necho "{name} $*" >> "{tools}/calls"\n[ "$1" != print ]\n')
+            (tools / name).chmod(0o755)
+        files = [home / "Library/LaunchAgents/dev.developer-assistant.ide-gateway.plist",
+                 home / "Library/LaunchAgents/dev.developer-assistant.ide-tunnel.plist"] if sys.platform == "darwin" else [
+                 home / ".config/systemd/user/developer-assistant-ide-gateway.service",
+                 home / ".config/systemd/user/developer-assistant-ide-tunnel.service"]
+        files[0].parent.mkdir(parents=True)
+        for path in files:
+            path.write_text("x")
+        env = {"HOME": str(home), "PATH": f"{tools}:{os.environ['PATH']}"}
+        with patch.dict(os.environ, env):
+            os.environ.pop("XDG_CONFIG_HOME", None)
+            self.assertIn("deleted 2 file(s)", self.u.remove_ide_services())
+            self.assertIn("were not installed", self.u.remove_ide_services())      # a second run is safe
+        self.assertEqual([path.exists() for path in files], [False, False])
+        self.assertIn("ide-tunnel", (tools / "calls").read_text())
+
+    def test_a_named_cloudflare_tunnel_is_on_the_checklist(self):
+        settings = self.root / "deploy/cloudflare/tunnel.env"
+        settings.parent.mkdir(parents=True)
+        settings.write_text("CLOUDFLARE_TUNNEL=dia\nCLOUDFLARE_HOSTNAME=dia.example.com\n")
+        self.assertIn("cloudflared tunnel delete dia", "\n".join(self.u.collect_checklist()))
+        self.assertIn(settings.resolve(), self.u.data_paths())
 
     def test_locked_store_stops_every_later_step(self):
         ran = []
