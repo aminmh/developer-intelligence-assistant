@@ -19,6 +19,10 @@ import TestChangesSummary from './TestChangesSummary.vue';
 import UpgradeBaseline from './UpgradeBaseline.vue';
 import { attentionTarget, shortRevision, type AttentionItem, type FrameworkVersion, type Summary, type Tab, type Verdict } from './regressionView';
 import { useRevisionChecks, type CheckHead } from './useRevisionChecks';
+import { useModules } from '../../composables/useModules';
+import ModulePartOff from '../../components/ModulePartOff.vue';
+
+const modules = useModules();
 
 type Head = { tier: string; coverage: string; notes: string[]; partial: { capability: string; status: string; affects: string; reasons: string[] }[];
   framework_versions?: FrameworkVersion[];
@@ -94,7 +98,8 @@ watch(() => [props.projectId, props.candidateRevisionId], () => { tab.value = 'r
       <p class="mt-4 font-mono text-xs text-slate-500">base {{ shortRevision(done.base_revision_id) }} → candidate {{ shortRevision(done.candidate_revision_id) }} · {{ new Date(done.created_at).toLocaleString() }}</p>
       <RegressionHeader :summary="done.summary" :tier="done.report.tier" :partial="done.report.partial" :notes="done.report.notes" :framework-versions="done.report.framework_versions ?? []" />
       <RegressionAttention :items="done.summary.attention" :total="done.summary.attention_total" @open="openItem" />
-      <TestChangesSummary :key="reportVersion" :project-id="projectId" :check-id="done.check_id" @open="emit('openTests', done.check_id)" />
+      <ModulePartOff module="test-checks" part="Tests in this change" />
+      <TestChangesSummary v-if="modules.on('test-checks')" :key="reportVersion" :project-id="projectId" :check-id="done.check_id" @open="emit('openTests', done.check_id)" />
 
       <nav class="mt-6 flex flex-wrap gap-1 border-b border-slate-800" role="tablist" aria-label="Regression report sections">
         <button v-for="item in tabs" :id="`regression-tab-${item.id}`" :key="item.id" type="button" role="tab"

@@ -1211,7 +1211,7 @@ const historyRefresh = ref(0);
 let threadSaveTimer: ReturnType<typeof setTimeout> | null = null;
 const saveThread = async () => {
   const id = conversationId.value;
-  if (!id || !authUser.value || messages.value.some((m) => m.streaming)) return;
+  if (!modules.on('chat') || !id || !authUser.value || messages.value.some((m) => m.streaming)) return;
   if (!messages.value.some((m) => m.role === 'user' && m.content.trim())) return;
   try {
     const res = await makeRequest(`/api/chat-history/${encodeURIComponent(id)}`, {
@@ -1290,7 +1290,7 @@ const resumeAnswer = async (msgId: string) => {
 
 const restoreConversation = async () => {
   const key = chatStoreKey();
-  if (!key || messages.value.length) return;
+  if (!key || messages.value.length || !modules.on('chat')) return;
   let restored: Message[] = [];
   try {
     const parsed = JSON.parse(localStorage.getItem(key) || '[]');
@@ -1569,7 +1569,7 @@ onUnmounted(() => narrowQuery?.removeEventListener('change', syncNarrow));
               <span v-for="member in members" :key="member.subject" class="app-tag">
                 <button type="button" class="member-name" :title="`${member.subject}. Click to set the role by hand.`" @click="memberSubject = member.subject; memberRole = member.role">{{ member.name || member.subject }} · {{ member.role }}</button>
                 <small v-if="member.git" :data-paused="!member.git.active">{{ gitMemberNote(member.git) }}</small>
-                <button v-if="isProjectAdmin" type="button" class="app-icon-btn" :aria-label="`Hand off ${member.subject}'s work`" :title="`Hand off ${member.subject}'s work`" @click="handOff(member.subject)">
+                <button v-if="isProjectAdmin && modules.on('handoff')" type="button" class="app-icon-btn" :aria-label="`Hand off ${member.subject}'s work`" :title="`Hand off ${member.subject}'s work`" @click="handOff(member.subject)">
                   <ArrowRightLeft aria-hidden="true" />
                 </button>
                 <button v-if="!member.git" type="button" class="app-icon-btn" :aria-label="`Remove ${member.subject}`" :title="`Remove ${member.subject}`" @click="deleteProjectMember(member.subject)">

@@ -18,6 +18,9 @@ import RuleLinksPanel from './code-quality/RuleLinksPanel.vue';
 import RuleImpactResults from './code-quality/RuleImpactResults.vue';
 import { ruleKnowledgePath, ruleRequest, type ImpactResult } from './code-quality/ruleKnowledge';
 import type { RuntimeAnalysisFinding, RuntimeDatabaseCall, RuntimeDatabaseGroup, RuntimeDatabaseSummary, RuntimeDiffPreview, RuntimeIndexAnalysis, RuntimeProjectRecord, RuntimeRequest, RuntimeRequestAnalysis, RuntimeRequestDetail, RuntimeSnapshotData } from '../types';
+import { useModules } from '../composables/useModules';
+
+const modules = useModules();
 
 const props = defineProps<{ useRemote: boolean }>();
 const runtimePageUrl = window.location.href;
@@ -1511,7 +1514,7 @@ const setupBannerTone = computed(() => (setupState.value === 'error' ? 'bad' : s
                               <div class="rt-diff-head"><FileCode aria-hidden="true" />Read-only preview · {{ diffPreviews[requestAnalysisKey(request.trace_id)].file_path }} · revision {{ diffPreviews[requestAnalysisKey(request.trace_id)].revision_id }} · {{ diffPreviews[requestAnalysisKey(request.trace_id)].provider }} / {{ diffPreviews[requestAnalysisKey(request.trace_id)].model }}</div>
                               <pre tabindex="0"><span v-for="(line, index) in diffPreviews[requestAnalysisKey(request.trace_id)].diff.split('\n')" :key="index" :data-line="line.startsWith('@@') ? 'hunk' : line.startsWith('+') && !line.startsWith('+++') ? 'add' : line.startsWith('-') && !line.startsWith('---') ? 'remove' : undefined">{{ line || ' ' }}</span></pre>
                               <div class="rt-diff-foot">
-                                <button type="button" class="rt-btn rt-btn-sm" :disabled="ruleImpactLoading[requestAnalysisKey(request.trace_id)]" @click="checkDiffAgainstRules(request.trace_id)"><Scale aria-hidden="true" />{{ ruleImpactLoading[requestAnalysisKey(request.trace_id)] ? 'Checking business rules…' : 'Check against business rules' }}</button>
+                                <button v-if="modules.on('business-rules')" type="button" class="rt-btn rt-btn-sm" :disabled="ruleImpactLoading[requestAnalysisKey(request.trace_id)]" @click="checkDiffAgainstRules(request.trace_id)"><Scale aria-hidden="true" />{{ ruleImpactLoading[requestAnalysisKey(request.trace_id)] ? 'Checking business rules…' : 'Check against business rules' }}</button>
                                 <RuleImpactResults v-if="ruleImpacts[requestAnalysisKey(request.trace_id)]" :result="ruleImpacts[requestAnalysisKey(request.trace_id)]!" :instance-url="null" />
                               </div>
                             </div>

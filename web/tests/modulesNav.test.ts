@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { ref } from 'vue';
 import { APP_TABS, CONFIG_PANELS, KNOWLEDGE_PANELS, QUALITY_PANELS, moduleViews, type ModuleInfo } from '../src/utils/modules';
-import { mountView } from './viewHarness';
+import { mountView, renderView } from './viewHarness';
 
 // The rows come from the real manifest, so a view that is renamed in only one place fails here.
 const manifest = readFileSync(fileURLToPath(new URL('../../api/Python-Service/app/config/modules.yml', import.meta.url)), 'utf8').split('\nmodules:\n')[1];
@@ -88,4 +88,64 @@ test('Code quality, Knowledge base and Settings offer only the panels of modules
   assert.deepEqual([linked.state.activeTab.value, linked.state.panelOff.value], ['rules', true], 'a link is not redirected');
   const settings = mountView('components/RAGConfig.vue', { modules, props: { config: {}, appearance: {} } });
   assert.equal(settings.state.visibleSections.value.some((section: any) => ['prompt', 'runtime'].includes(section.value)), false);
+});
+
+const CHECK = { check_id: 'rc_1', state: 'done', base_revision_id: 'rev_a', candidate_revision_id: 'rev_b', created_at: '2026-12-01T00:00:00Z',
+  summary: { sections: { routes: 0, symbols: 0, packages: 0, rules: 0 }, attention: [], attention_total: 0 }, report: { contract_changes: [], partial: [], notes: [] } };
+const checks = { useRevisionChecks: () => ({ base: ref(''), bases: ref([]), busy: ref(false), current: ref(CHECK), error: ref(''), loaded: ref(true), open() {},
+  pairChecks: ref([CHECK]), root: () => '/api/regression/projects/shop/checks', running: ref(false), start() {} }) };
+const upgrade = { useRegressionRows: () => ({ filters: { q: '', verdict: '' }, total: ref(1), counts: ref({}), page: ref(1), pages: ref(1), pageSize: 50, loading: ref(false),
+  error: ref(''), go() {}, rows: ref([{ name: 'laravel', from: '10.0', to: '11.0', change: 'major', dev: false, notes: null }]) }) };
+const partOff = (html: string, module: string) => new RegExp(`<stub[^>]* module="${module}"[^>]*>`).test(html);
+
+test('parts of a module that is off say so', async () => {
+  const part = await renderView('components/ModulePartOff.vue', { modules: only(), props: { module: 'runtime', part: 'Live screens' } });
+  assert.match(part.replace(/<[^>]+>/g, ''), /Live screens: off\. This install runs without the module Runtime\b/);
+  assert.equal((await renderView('components/ModulePartOff.vue', { modules: ROWS, props: { module: 'runtime', part: 'Live screens' } })).includes('Live screens'), false);
+  const broken = changed('runtime', { status: 'degraded', reason: 'failed_to_load' });
+  assert.match((await renderView('components/ModulePartOff.vue', { modules: broken, props: { module: 'runtime', part: 'Live screens' } })).replace(/<[^>]+>/g, ''), /could not be loaded/);
+
+  // The regression report without the test checks, and its upgrade notes without the chat.
+  const report = { props: { projectId: 'shop', candidateRevisionId: 'rev_b', revisions: [] }, stubs: { useRevisionChecks: checks } };
+  const alone = await renderView('components/regression/RegressionCheck.vue', { ...report, modules: only('regression') });
+  assert.ok(partOff(alone, 'test-checks') && !alone.includes('name="TestChangesSummary"'));
+  assert.ok((await renderView('components/regression/RegressionCheck.vue', { ...report, modules: ROWS })).includes('name="TestChangesSummary"'));
+  const packages = { props: { projectId: 'shop', checkUrl: '/x', contractChanges: [], focus: null }, stubs: { useRegressionRows: upgrade } };
+  assert.match(await renderView('components/regression/RegressionDependencies.vue', { ...packages, modules: ROWS }), /with the agent/);
+  assert.equal((await renderView('components/regression/RegressionDependencies.vue', { ...packages, modules: without('chat') })).includes('with the agent'), false);
+
+  // Database schema belongs to two modules, and shows figures of a third.
+  const schema = await renderView('components/DatabaseSchemaView.vue', { modules: only('data-checks') });
+  assert.ok(partOff(schema, 'schema') && partOff(schema, 'runtime') && schema.includes('name="DataChecksPanel"') && !schema.includes('name="SchemaDraftPanel"'));
+  const drafts = await renderView('components/DatabaseSchemaView.vue', { modules: only('schema') });
+  assert.ok(partOff(drafts, 'data-checks') && drafts.includes('name="SchemaDraftPanel"') && !drafts.includes('name="DataChecksPanel"'));
+
+  assert.ok(partOff(await renderView('components/checkins/SonarQubePanel.vue', { modules: only('check-ins'), props: { projectId: 'shop' } }), 'code-quality'));
+  assert.ok(partOff(await renderView('components/code-quality/RuleLinksPanel.vue', { modules: only('runtime'), props: { projectId: 'shop', file: 'a.php', symbolIds: [] } }), 'business-rules'));
+});
+
+test('a page makes no call to a module that is off', async () => {
+  const asked = async (path: string, options: Parameters<typeof mountView>[1], act?: (view: ReturnType<typeof mountView>) => unknown) => {
+    const view = mountView(path, options);
+    await act?.(view); await view.settle();
+    return view.requests.map((request) => request.url);
+  };
+  const files = [{ id: 'f', name: 'shop.zip', project_id: 'shop', revision_id: `rev_${'a'.repeat(32)}`, state: 'ready' }];
+  const open = (view: ReturnType<typeof mountView>) => view.state.loadProjectsAndPreferences().then(view.settle);
+  const respond = ({ url }: { url: string }) => (url.endsWith('/api/code-quality/projects') ? { projects: files } : {});
+  assert.deepEqual([...new Set(await asked('components/CodeQualityView.vue', { modules: only('release-gate', 'regression'), props: { files: [] }, respond }, open))],
+    ['/api/code-quality/projects'], 'the revision list is core; everything else on opening belongs to the assessment');
+  assert.ok((await asked('components/CodeQualityView.vue', { modules: ROWS, props: { files: [] }, respond }, open)).some((url) => url.endsWith('/reports')));
+
+  const badges = async (modules: ModuleInfo[]) => asked('components/KnowledgeBaseView.vue', { modules, props: { files: [], projectId: 'shop', commitSha: '' } },
+    (view) => view.state.loadStatus('shop'));
+  assert.deepEqual(await badges(only()), ['/api/code-quality/projects/shop/git-source']);
+  assert.equal((await badges(ROWS)).length, 3);
+
+  const sonar = (view: ReturnType<typeof mountView>) => view.state.loadIssues();
+  assert.deepEqual(await asked('components/checkins/SonarQubePanel.vue', { modules: only('check-ins'), props: { projectId: 'shop' } }, sonar), []);
+  assert.deepEqual(await asked('components/code-quality/RuleLinksPanel.vue', { modules: only('runtime'), props: { projectId: 'shop', file: 'a.php', symbolIds: [] } }), []);
+  assert.deepEqual(await asked('components/DatabaseSchemaView.vue', { modules: only('schema') }, (view) => view.state.loadRuntime()), []);
+  assert.equal((await asked('components/UiMapView.vue', { modules: only('frontend') }, (view) => view.state.openLive())).some((url) => /screens/.test(url)), false);
+  assert.equal((await asked('components/UiMapView.vue', { modules: ROWS }, (view) => view.state.openLive())).some((url) => /screens/.test(url)), true);
 });

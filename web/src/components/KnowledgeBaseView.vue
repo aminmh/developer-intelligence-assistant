@@ -194,8 +194,8 @@ const loadStatus = async (projectId: string) => {
       return response.ok ? await response.json() : null;
     } catch { return null; }
   };
-  const [git, outline, contracts] = await Promise.all([read(`${base}/git-source`), read(`${base}/outline`),
-    read(`/api/projects/${encodeURIComponent(projectId)}/contracts`)]);
+  const [git, outline, contracts] = await Promise.all([read(`${base}/git-source`), modules.on('business-rules') ? read(`${base}/outline`) : null,
+    modules.on('frontend') ? read(`/api/projects/${encodeURIComponent(projectId)}/contracts`) : null]);
   if (sequence !== statusSequence) return;
   gitReady.value = git?.source?.status === 'ready';
   rulesConnected.value = !!outline?.connection;

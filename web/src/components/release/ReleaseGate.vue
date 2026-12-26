@@ -14,6 +14,10 @@ import {
   inferredBy, needsGitSource, outcomeView, replacementReady, shouldPoll, withSuggestion,
   type BoundaryRule, type BoundarySuggestion, type BranchList, type DraftedRule, type Gate, type GateFinding,
 } from '../../utils/releaseGate';
+import { useModules } from '../../composables/useModules';
+import ModulePartOff from '../../components/ModulePartOff.vue';
+
+const modules = useModules();
 
 const props = defineProps<{ projectId: string; candidateCommit: string }>();
 
@@ -401,6 +405,7 @@ async function recordBaseline() {
               <pre class="mt-1 max-h-64 overflow-auto whitespace-pre rounded bg-slate-950/70 p-2 font-mono text-[11px] text-slate-300">{{ rule.yaml }}</pre>
             </details>
             <p v-if="saved[`rule:${rule.pack_id}`]" class="mt-2 text-emerald-300">Saved as a project rule pack.</p>
+            <ModulePartOff v-else-if="!modules.on('code-quality')" module="code-quality" part="Saving this as a rule pack" />
             <button v-else type="button" class="mt-2 min-h-9 rounded-lg border border-slate-700 px-3 disabled:opacity-50"
                     :disabled="busy || !projectId" @click="saveDraftedRule(rule)">Save as project rule pack</button>
           </li>

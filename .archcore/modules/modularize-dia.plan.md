@@ -279,7 +279,7 @@ Measured on `4c8fffcc`: every API path belongs to exactly one module, and the we
    - done when: `python3 -m unittest ide/ci/release-gate/test_release_gate_step.py -k test_module_that_is_off` passes
    - proof: `python3 -m unittest ide/ci/release-gate/test_release_gate_step.py -k test_module_that_is_off` @ d6e6f61b
 
-3. [ ] T48 Build the sidebar, tabs and Settings sections from `GET /api/modules`
+3. [x] T48 Build the sidebar, tabs and Settings sections from `GET /api/modules`
 
    - files: @web/src/utils/modules.ts (new: which views show, the first view, and the reason for one that is off) @web/src/composables/useModules.ts (new) @web/src/components/ModuleOff.vue (new) @web/src/App.vue @web/src/components/CodeQualityView.vue @web/src/components/KnowledgeBaseView.vue @web/src/components/RAGConfig.vue @web/tests/modulesNav.test.ts (new) @api/Python-Service/app/config/modules.yml (`chat` gains the view `config/prompt`, which it lacks today)
    - rule: a view of two modules, such as Database schema, stays while one of them runs
@@ -288,11 +288,12 @@ Measured on `4c8fffcc`: every API path belongs to exactly one module, and the we
    - order: after T46, which serves the list
    - covers: optional-modules#7-8, optional-modules#29, optional-modules#F5
    - done when: `npx tsx --test --test-name-pattern="navigation follows the modules of the API" tests/modulesNav.test.ts` in @web/ passes
-   - proof: —
+   - proof: `npx tsx --test --test-name-pattern="navigation follows the modules of the API" tests/modulesNav.test.ts` @ c7d181ac
 
 4. [ ] T49 Show parts of a switched-off module as off, and hide buttons leading into it
 
-   - files: @web/src/utils/modules.ts @web/src/App.vue (loading saved chats, and Hand off in the members panel) @web/src/components/CodeQualityView.vue, @web/src/components/regression/RegressionCheck.vue, @web/src/components/regression/RegressionDependencies.vue, @web/src/components/regression/TestsView.vue and @web/src/components/regression/TestPriorities.vue (Ask the agent, Open tests, test changes) @web/src/components/release/ReleaseGate.vue (saving a drafted rule needs `code-quality`) @web/src/components/checkins/SonarQubePanel.vue (`code-quality`) @web/src/components/UiMapView.vue and @web/src/components/LiveSetup.vue (`runtime`) @web/src/components/DatabaseSchemaView.vue (`data-checks`, `runtime`, `schema`) @web/src/components/KnowledgeBaseView.vue (contracts badge) @web/src/components/code-quality/performance/RunResult.vue (link to Runtime) @web/tests/modulesNav.test.ts
+   - files: @web/src/utils/modules.ts @web/src/App.vue (loading saved chats, and Hand off in the members panel) @web/src/components/CodeQualityView.vue, @web/src/components/regression/RegressionCheck.vue, @web/src/components/regression/RegressionDependencies.vue, @web/src/components/regression/TestsView.vue and @web/src/components/regression/TestPriorities.vue (Ask the agent, Open tests, test changes) @web/src/components/release/ReleaseGate.vue (saving a drafted rule needs `code-quality`) @web/src/components/checkins/SonarQubePanel.vue (`code-quality`) @web/src/components/UiMapView.vue and @web/src/components/LiveSetup.vue (`runtime`) @web/src/components/DatabaseSchemaView.vue (`data-checks`, `runtime`, `schema`) @web/src/components/KnowledgeBaseView.vue (contracts badge) @web/src/components/code-quality/performance/RunResult.vue (link to Runtime) @web/src/components/ModulePartOff.vue (new: the note shown in place of such a part) @web/tests/modulesNav.test.ts
+   - also, found while building: @web/src/components/code-quality/RuleLinksPanel.vue and @web/src/components/RuntimeView.vue (`business-rules`), and @web/src/components/config/ExternalModelCard.vue (route feedback of `chat`)
    - rule: an enabled page makes no call to a module that is off
    - order: after T48
    - covers: optional-modules#30-31

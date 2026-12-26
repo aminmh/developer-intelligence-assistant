@@ -2,22 +2,21 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { runInNewContext } from 'node:vm';
+import { createContext, runInContext } from 'node:vm';
+import { dirname, resolve } from 'node:path';
 import { compileScript, parse } from '@vue/compiler-sfc';
 import { transformSync } from 'esbuild';
-import { nextTick, reactive, ref } from 'vue';
+import { createSSRApp, h, nextTick, reactive, ref } from 'vue';
+import { renderToString } from '@vue/server-renderer';
 import { moduleViews, type ModuleInfo } from '../src/utils/modules';
 
 export type Request = { url: string; init?: RequestInit };
 type Options = { modules?: ModuleInfo[] | null; props?: Record<string, unknown>; address?: string; respond?: (request: Request) => unknown; stubs?: Record<string, unknown> };
 
-export function mountView(path: string, { modules = null, props = {}, address = '/', respond = () => ({}), stubs = {} }: Options = {}) {
+function load(path: string, { modules = null, address = '/', respond = () => ({}), stubs = {} }: Options, inlineTemplate: boolean) {
   const filename = fileURLToPath(new URL(`../src/${path}`, import.meta.url));
   const { descriptor } = parse(readFileSync(filename, 'utf8'), { filename });
-  const code = transformSync(compileScript(descriptor, { id: 'view-test' }).content, { loader: 'ts', format: 'cjs' }).code;
-  const componentRequire = createRequire(filename);
   const requests: Request[] = [];
-  const emitted: [string, unknown[]][] = [];
   const list = ref(modules);
   const page = new URL(address, 'http://web');
   const window = { location: page, history: { state: null, pushState: (_s: unknown, _t: string, url: URL) => { page.href = String(url); }, replaceState() {} },
@@ -26,23 +25,48 @@ export function mountView(path: string, { modules = null, props = {}, address = 
   (globalThis as any).window = window;
   const makeRequest = async (url: string, init?: RequestInit) => { requests.push({ url, init }); const body = await respond({ url, init });
     return body instanceof Response ? body : Response.json(body); };
-  const module = { exports: {} as any };
-  runInNewContext(code, {
-    module, exports: module.exports, URLSearchParams, URL, console, Date, Intl, setTimeout, clearTimeout, setInterval, clearInterval, Blob, AbortController, window,
+  // The view and the app files it imports run in one context, so all of them get the same stand-ins.
+  const context = createContext({
+    URLSearchParams, URL, console, Date, Intl, setTimeout, clearTimeout, setInterval, clearInterval, Blob, AbortController, window, Response,
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, document: { getElementById: () => null, addEventListener() {}, removeEventListener() {} },
-    require: (name: string) => {
+  });
+  const loaded = new Map<string, any>();
+  const run = (file: string, source: string) => {
+    const code = transformSync(source, { loader: 'ts', format: 'cjs', define: { 'import.meta.env': '{}' } }).code;
+    const module = { exports: {} as any };
+    loaded.set(file, module.exports);
+    runInContext(`(function (module, exports, require) {${code}\n})`, context, { filename: file })(module, module.exports, (name: string) => {
       const stub = Object.keys(stubs).find((end) => name.endsWith(end));
       if (stub) return stubs[stub];
       if (name.endsWith('/ui/makeRequest')) return { makeRequest };
       if (name.endsWith('/composables/useModules')) return { useModules: () => ({ modules: list, load: async () => {}, ...moduleViews(list) }) };
       if (name.endsWith('/composables/useProjectScope')) return { useProjectScope: () => ({ projectId: ref('shop'), revision: ref('latest'), projects: ref([]), loaded: ref(true),
-        loadError: ref(''), currentProject: ref(null), refresh: async () => {}, load: async () => {}, select() {} }) };
-      if (name.endsWith('.vue')) return { default: {} };
-      return componentRequire(name);
-    },
-  });
-  const reactiveProps = reactive({ ...props });
-  const state = module.exports.default.setup(reactiveProps, { expose: () => {}, emit: (event: string, ...args: unknown[]) => emitted.push([event, args]) });
+        loadError: ref(''), currentProject: ref(null), resolvedRevision: ref(null), refresh: async () => {}, load: async () => {}, select() {} }) };
+      // Another component shows as its name and what it was given.
+      if (name.endsWith('.vue')) return { __esModule: true, default: { render: () => h('stub', { name: name.split('/').at(-1)!.replace('.vue', '') }) } };
+      if (!name.startsWith('.')) return createRequire(file)(name);
+      const path = resolve(dirname(file), name.endsWith('.ts') ? name : `${name}.ts`);
+      return loaded.get(path) ?? run(path, readFileSync(path, 'utf8'));
+    });
+    loaded.set(file, module.exports);
+    return module.exports;
+  };
+  const component = run(filename, compileScript(descriptor, { id: 'view-test', inlineTemplate }).content).default;
+  return { component, requests, list, page };
+}
+
+/** The state of a view after its setup, as if it were on screen. */
+export function mountView(path: string, options: Options = {}) {
+  const { component, requests, list, page } = load(path, options, false);
+  const emitted: [string, unknown[]][] = [];
+  const props = reactive({ ...options.props });
+  const state = component.setup(props, { expose: () => {}, emit: (event: string, ...args: unknown[]) => emitted.push([event, args]) });
   const settle = async () => { for (let i = 0; i < 10; i++) { await new Promise((resolve) => setImmediate(resolve)); await nextTick(); } };
-  return { state, props: reactiveProps, requests, emitted, settle, list, page };
+  return { state, props, requests, emitted, settle, list, page };
+}
+
+/** The HTML a view shows first, before anything it loads on opening. */
+export async function renderView(path: string, options: Options = {}): Promise<string> {
+  const { component } = load(path, options, true);
+  return renderToString(createSSRApp(component, options.props ?? {}));
 }

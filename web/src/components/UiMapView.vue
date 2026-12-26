@@ -15,6 +15,10 @@ import {
   percent, requestsOf, routesOf, screenLine, shortRevision, storeKindLabel, usedBy, verdictLabel, verdictTone, vitalTone,
   type CheckArea, type FrontendChecks, type ScreenComparison, type ScreenViewDetail, type ScreenViews, type UiComponent, type UiMap,
 } from '../utils/uiMap';
+import { useModules } from '../composables/useModules';
+import ModulePartOff from './ModulePartOff.vue';
+
+const modules = useModules();
 
 const scope = useProjectScope();
 const map = ref<UiMap | null>(null);
@@ -90,7 +94,7 @@ const openChecks = () => { section.value = 'checks'; void loadChecks(); };
 
 // Live: screen views reported by the browser snippet. Read on demand; the data changes as people use the app.
 const loadLive = async () => {
-  if (liveLoading.value || !projectId.value) return;
+  if (liveLoading.value || !projectId.value || !modules.on('runtime')) return;
   const current = sequence;
   liveLoading.value = true;
   try {
@@ -252,6 +256,7 @@ const ownersOf = (callId: number) => (map.value?.components || [])
             </div>
 
             <div v-else-if="section === 'live'" class="um-rows" role="tabpanel" aria-label="Live screen views">
+              <ModulePartOff module="runtime" part="Live screens" />
               <p v-if="liveLoading && !live" class="kb-note" role="status"><LoaderCircle class="kb-spin" aria-hidden="true" /> Reading screen views…</p>
               <p v-else-if="live && !live.available" class="kb-rev-note" data-tone="warn"><CircleAlert aria-hidden="true" />{{ live.reason }}</p>
               <template v-else-if="live">
@@ -325,7 +330,7 @@ const ownersOf = (callId: number) => (map.value?.components || [])
               </template>
               <button type="button" class="kb-btn" @click="comparison = null">Back to screen views</button>
             </template>
-            <template v-else-if="section === 'live'">
+            <template v-else-if="section === 'live' && modules.on('runtime')">
               <h2 class="kb-panel-title"><Activity aria-hidden="true" />{{ allScreens ? 'All screen views' : liveRoute || 'Screen views' }}</h2>
               <p v-if="liveComponent" class="kb-project-meta">Built in <button type="button" class="um-chip" @click="select(liveComponent.id); section = 'routes'">{{ liveComponent.name }}</button> {{ liveComponent.file }}</p>
               <p class="kb-note">Timings are reported by users' browsers. A view is sampled, so counts are a share of real traffic.</p>

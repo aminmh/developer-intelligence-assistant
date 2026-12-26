@@ -104,6 +104,8 @@ const reportSection = useUrlTab<ReportSection>({ values: ['diagnostics', 'plan',
 openLegacyGateLink();
 const activeTab = useUrlTab<QualityTab>({ values: QUALITY_PANELS, fallback: () => modules.first(QUALITY_PANELS, 'code-quality') });
 const visibleTabs = computed(() => qualityTabs.filter((tab) => modules.shown(`code-quality/${tab.id}`)));
+// This page also holds the regression check, the tests and the release gate, which run without the assessment.
+const assessmentOn = computed(() => modules.on('code-quality'));
 const panelOff = computed(() => modules.stopped(`code-quality/${activeTab.value}`).length > 0);
 // The check a link on the Regression check tab opens on the Tests tab; opening Tests any other way shows the newest one.
 const testsCheckId = ref('');
@@ -381,13 +383,13 @@ const loadProjectsAndPreferences = async () => {
   error.value = '';
   try {
     const [projectResponse, preferenceResponse] = await Promise.all([
-      makeRequest('/api/code-quality/projects'), makeRequest('/api/code-quality/preferences'),
+      makeRequest('/api/code-quality/projects'), assessmentOn.value ? makeRequest('/api/code-quality/preferences') : null,
     ]);
     if (!projectResponse.ok) throw new Error(await readError(projectResponse, 'Indexed projects are unavailable.'));
     registeredRevisions.value = (await projectResponse.json()).projects || [];
-    if (!preferenceResponse.ok) throw new Error(await readError(preferenceResponse, 'Assessment preferences are unavailable.'));
-    const preference = await preferenceResponse.json();
-    if (preference.weights) { weights.value = preference.weights; savedWeights.value = { ...preference.weights }; }
+    if (preferenceResponse && !preferenceResponse.ok) throw new Error(await readError(preferenceResponse, 'Assessment preferences are unavailable.'));
+    const preference = await preferenceResponse?.json();
+    if (preference?.weights) { weights.value = preference.weights; savedWeights.value = { ...preference.weights }; }
     applyScope(false);
   } catch (cause: any) {
     recoveryAction.value = 'projects';
@@ -401,7 +403,7 @@ const loadProjectExclusions = async (projectId = selectedProject.value?.project_
   const requestId = ++exclusionsRequest;
   exclusionMessage.value = '';
   exclusionSettingsUnavailable.value = false;
-  if (!projectId) {
+  if (!projectId || !assessmentOn.value) {
     exclusionPatterns.value = [];
     savedExclusionPatterns.value = [];
     loadingExclusions.value = false;
@@ -433,7 +435,7 @@ const loadSourceDirectories = async () => {
   const project = selectedProject.value;
   const requestId = ++sourceDirectoriesRequest;
   sourceDirectoryError.value = '';
-  if (!project?.revision_id || project.state !== 'ready') {
+  if (!project?.revision_id || project.state !== 'ready' || !assessmentOn.value) {
     sourceDirectories.value = [];
     sourceWrapper.value = '';
     loadingSourceDirectories.value = false;
@@ -593,7 +595,7 @@ const fpError = ref('');
 const fpPath = (suffix = '') => `/api/code-quality/projects/${encodeURIComponent(selectedProject.value?.project_id || '')}/false-positives${suffix}`;
 const loadFalsePositives = async () => {
   falsePositiveMarks.value = [];
-  if (!selectedProject.value) return;
+  if (!selectedProject.value || !assessmentOn.value) return;
   try {
     const response = await makeRequest(fpPath());
     if (response.ok) falsePositiveMarks.value = (await response.json()).marks || [];
@@ -640,7 +642,7 @@ const loadHistory = async (options: { preserveReport?: boolean; preferredReportI
     leftCompareId.value = '';
     rightCompareId.value = '';
   }
-  if (!project) return;
+  if (!project || !assessmentOn.value) return;
   loadingHistory.value = true;
   error.value = '';
   try {
@@ -855,7 +857,7 @@ const resumeAssessment = async () => {
   assessmentFollow += 1;
   assessing.value = false;
   const project = selectedProject.value;
-  if (!project?.revision_id) return;
+  if (!project?.revision_id || !assessmentOn.value) return;
   try {
     const response = await makeRequest(assessmentRunPath(project.project_id, project.revision_id));
     if (!response.ok) return;
@@ -893,6 +895,7 @@ const checkIndex = async () => {
   const requestId = ++indexCheckRequest;
   const project = selectedProject.value;
   indexReadiness.value = null;
+  if (!assessmentOn.value) return false;
   checkingIndex.value = true;
   try {
     if (!project?.revision_id) {
@@ -1131,7 +1134,7 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
           </select>
           <ChevronsUpDown aria-hidden="true" />
         </label>
-        <span class="cq-state" :data-tone="indexState === 'ready' ? 'ok' : indexState === 'blocked' ? 'warn' : undefined" role="status">
+        <span v-if="assessmentOn" class="cq-state" :data-tone="indexState === 'ready' ? 'ok' : indexState === 'blocked' ? 'warn' : undefined" role="status">
           <LoaderCircle v-if="indexState === 'checking' || indexState === 'loading'" class="cq-spin" aria-hidden="true" />
           <CircleCheck v-else-if="indexState === 'ready'" aria-hidden="true" />
           <TriangleAlert v-else aria-hidden="true" />
@@ -1145,7 +1148,7 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
           <button v-if="currentReport" type="button" class="cq-btn cq-btn-sm" title="Save this report as an HTML file that looks like the screen" @click="exportReportHtml">
             <Download aria-hidden="true" />Export HTML
           </button>
-          <button type="button" class="cq-btn cq-btn-lg" data-variant="primary" :disabled="!canAssess" @click="startAssessment">
+          <button v-if="assessmentOn" type="button" class="cq-btn cq-btn-lg" data-variant="primary" :disabled="!canAssess" @click="startAssessment">
             <LoaderCircle v-if="assessing" class="cq-spin" aria-hidden="true" /><Play v-else aria-hidden="true" />
             {{ assessing ? 'Assessing revision…' : weightsChanged ? 'Save weights and assess' : 'Assess this revision' }}
           </button>
@@ -1539,7 +1542,7 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
                       <p v-if="aiFixFor(row.evidenceId)!.tests.length" class="cq-hint">Test: {{ aiFixFor(row.evidenceId)!.tests.join(' · ') }}</p>
                       <p class="cq-hint">AI advice from {{ aiModelOf('fix', row.evidenceId) }}. It is not applied; review it before using it.</p>
                       <div class="cq-fp-actions">
-                        <button type="button" class="cq-btn cq-btn-sm" @click="askAgentToApplyAiFix(row.finding, aiFixFor(row.evidenceId)!)">Ask the agent to apply</button>
+                        <button v-if="modules.on('chat')" type="button" class="cq-btn cq-btn-sm" @click="askAgentToApplyAiFix(row.finding, aiFixFor(row.evidenceId)!)">Ask the agent to apply</button>
                         <button type="button" class="cq-btn cq-btn-sm" @click="startAi('fix', row.evidenceId)"><RefreshCw aria-hidden="true" />Regenerate</button>
                       </div>
                     </details>
@@ -1547,7 +1550,7 @@ const statusTone = (status?: string) => (status === 'complete' || status === 'av
                   <details v-if="row.finding?.fix_diff" class="cq-finding-more">
                     <summary>Suggested fix from {{ ruleLabel(row.finding.rule) }}</summary>
                     <pre class="cq-fix-diff">{{ row.finding.fix_diff }}</pre>
-                    <button type="button" class="cq-btn cq-btn-sm" @click="askAgentToApplyFix(row.finding)">Ask the agent to apply</button>
+                    <button v-if="modules.on('chat')" type="button" class="cq-btn cq-btn-sm" @click="askAgentToApplyFix(row.finding)">Ask the agent to apply</button>
                   </details>
                   <ol v-if="row.evidence?.trace?.nodes?.length" class="cq-trace">
                     <li v-for="(node, index) in row.evidence.trace.nodes" :key="`${node.file}:${node.start_line}:${node.symbol}`">

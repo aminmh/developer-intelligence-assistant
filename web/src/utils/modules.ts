@@ -31,6 +31,8 @@ export function moduleViews(modules: Ref<ModuleInfo[] | null>) {
     shown, stopped,
     /** Whether a module runs; a page asks before it calls or offers something of another module. */
     on: (name: string) => (modules.value ?? []).every((module) => module.name !== name || runs(module)),
+    /** Selected, but its files could not be loaded. */
+    failed: (name: string) => (modules.value ?? []).some((module) => module.name === name && module.reason === 'failed_to_load'),
     title: (name: string) => modules.value?.find((module) => module.name === name)?.title ?? name,
     /** The modules of exactly this view that run with something missing. */
     limited: (view: string) => (modules.value ?? []).filter((module) => runs(module) && module.status === 'degraded' && module.detail && module.views.includes(view)),

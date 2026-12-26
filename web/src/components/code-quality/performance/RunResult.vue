@@ -3,6 +3,9 @@ import { computed, ref, watch } from 'vue';
 import { AlertTriangle, CheckCircle2, Download, FileCode2, Star, Trash2, XCircle } from 'lucide-vue-next';
 import { download, ms, pct, perfRequest, projectPath, runCsv, shortRevision, workloadLabel, type RouteSuggestion, type Run } from './performance';
 import { breakdownLegend, breakdownSegments, type TimeBreakdown } from './timeBreakdown';
+import { useModules } from '../../../composables/useModules';
+
+const modules = useModules();
 
 const props = defineProps<{ projectId: string; run: Run; production: RouteSuggestion[]; baseline: boolean; canOperate: boolean }>();
 const emit = defineEmits<{ baseline: []; deleted: [] }>();
@@ -106,7 +109,7 @@ watch(() => props.run.run_id, () => void loadTraces(), { immediate: true });
             </table>
           </div>
         </div>
-        <p class="mt-3 text-xs text-slate-500">Sampled requests that carried this run's id. Find them in <a href="/?tab=runtime" class="text-indigo-200 hover:underline">Runtime</a> (Slow filter) to see their database queries and method activity.</p>
+        <p class="mt-3 text-xs text-slate-500">Sampled requests that carried this run's id. <template v-if="modules.on('runtime')">Find them in <a href="/?tab=runtime" class="text-indigo-200 hover:underline">Runtime</a> (Slow filter) to see their database queries and method activity.</template></p>
         <div class="mt-2 overflow-x-auto rounded-lg border border-slate-800">
           <table class="w-full min-w-[36rem] text-left text-xs">
             <thead class="bg-slate-950/60 text-slate-400"><tr><th class="px-3 py-2">Slowest traced request</th><th class="px-3 py-2">Status</th><th class="px-3 py-2">Duration</th><th class="px-3 py-2">Trace</th></tr></thead>
