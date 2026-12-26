@@ -12,7 +12,7 @@ tags:
 
 Make DIA easier to change by giving its modules real boundaries: the core imports no module, and a module imports only the modules it declares. Then let one manifest switch routes, views and agent tools, as @.archcore/modules/optional-modules.spec.md specifies and @.archcore/modules/one-codebase-optional-modules-over-shared-core.adr.md decides.
 
-Phases 1 to 3 are worth doing even if no module is ever switched off. The installer questions, the container planner and My commits are deferred to Phase 5. Existing installs see no change in Phases 1 to 4.
+Phases 1 to 3 are worth doing even if no module is ever switched off. The installer questions, the container planner and My commits are deferred to Phase 6. Existing installs see no change in Phases 1 to 5.
 
 ## Tasks
 
@@ -193,18 +193,77 @@ T31 to T38 move shared helpers, with no change to behavior. T39 then lets the ma
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_uses_names_each_link_once_and_inside_a_function` passes
    - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_uses_names_each_link_once_and_inside_a_function` @ b95ac776
 
-### Phase 4: Manifest drives routes, views and agent tools
+### Phase 4: The API runs only the selected modules
 
-Covers: optional-modules#1-10, optional-modules#13, optional-modules#16, optional-modules#18, optional-modules#26-27, optional-modules#F1-F5; expand when Phase 3 is proven.
+T40 and T41 move routes with no change to behavior. T42 to T45 add the selection. `DIA_MODULES` is not offered in the Compose file or the docs before Phase 5, because until then the web app still shows every page.
 
-### Phase 5: Deferred: planner, installer and My commits
+1. [ ] T40 Move the routes that core pages and other modules need into the core, paths unchanged
 
-Covers: optional-modules#11-12, optional-modules#14-15, optional-modules#17, optional-modules#20-25, optional-modules#F6; expand when Phase 4 is proven.
+   - files: @api/Python-Service/app/routers/revisions.py (new: remove, re-index, cancel and progress of a revision) @api/Python-Service/app/routers/project_settings.py (new: saved live targets, analyzer worker settings and checks, uploaded tool reports) @api/Python-Service/app/code_quality/http.py @api/Python-Service/app/code_quality/external_analyzers.py (`capability_snapshot` moves to @api/Python-Service/app/analyzer_worker/settings.py) @api/Python-Service/app/telemetry/http.py (gains the project list of `/telemetry/runtime/projects`) @api/Python-Service/app/telemetry/runtime_http.py @api/Python-Service/app/main.py @api/Python-Service/app/tests/test_api_paths.py @api/Python-Service/app/tests/test_module_boundaries.py
+   - why: the Knowledge base, the file list and Database schema call these; with Assessment or Runtime off they would stop working
+   - rule: Runtime registers what adds trace activity to the project list; without Runtime the list has no activity
+   - stays: SonarQube checks and issues, custom rules, exclusions and benchmark runs, in `code-quality`
+   - covers: none (without it optional-modules#3 breaks core pages)
+   - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_routes_of_core_pages_belong_to_the_core` passes
+   - proof: —
+
+2. [ ] T41 Move the chat routes out of `main.py` into the chat module, paths unchanged
+
+   - files: @api/Python-Service/app/rag/http.py (new: `/classify`, `/extract`, `/answer`, `/feedback`, `/evaluate`, `/retrieval-insights` and the saved chats) @api/Python-Service/app/main.py @api/Python-Service/app/tests/test_api_paths.py (gains every path of `main.py`, recorded before the move) @api/Python-Service/app/tests/test_module_boundaries.py
+   - stays: the other 43 routes of `main.py`, which are the core's
+   - covers: none (the API cannot leave out routes that `main.py` defines)
+   - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_main_defines_no_chat_route` passes
+   - proof: —
+
+3. [ ] T42 Resolve `DIA_MODULES` and the bundles from the manifest, and refuse unknown names
+
+   - files: @api/Python-Service/app/modules/registry.py (new) @api/Python-Service/app/config/modules.yml (the `modules` package, and `bundled: false` on `runtime`) @api/Python-Service/app/tests/test_modules_registry.py
+   - rule: bundles are computed from `audience`, never listed a second time
+   - covers: optional-modules#1-2, optional-modules#26, optional-modules#F1-F2
+   - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_modules_registry.py -k test_resolve_and_refuse` passes
+   - proof: —
+
+4. [ ] T43 Start each enabled module from its own entry file instead of `main.py`
+
+   - files: @api/Python-Service/app/modules/registry.py @api/Python-Service/app/main.py @api/Python-Service/app/config/modules.yml (names each entry file) @api/Python-Service/app/rag/module.py @api/Python-Service/app/projects/frontend/module.py @api/Python-Service/app/analysis/schema_module.py @api/Python-Service/app/data_checks/module.py @api/Python-Service/app/telemetry/runtime_module.py @api/Python-Service/app/checkins/module.py @api/Python-Service/app/handoff/module.py @api/Python-Service/app/regression/module.py @api/Python-Service/app/testguard/module.py @api/Python-Service/app/release/module.py @api/Python-Service/app/code_quality/module.py @api/Python-Service/app/code_quality/business_rules_module.py (all new) @api/Python-Service/app/tests/test_modules_registry.py @docs/architecture.md
+   - on only: routes, agent tools, revision hooks, change-impact errors, startup work and timed work
+   - always: removal with a revision, kept revisions and run recovery, also for a module that is off
+   - rule: the entry file imports the module inside its functions, so a module that is off loads no route
+   - order: after T40 to T42
+   - covers: optional-modules#3, optional-modules#10, optional-modules#16, optional-modules#F3
+   - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_modules_registry.py -k test_only_enabled_modules_start` passes
+   - proof: —
+
+5. [ ] T44 Report a link into a module that is off instead of reading it
+
+   - files: @api/Python-Service/app/modules/registry.py, and the 22 files that read another module: @api/Python-Service/app/agent_tools/testing.py @api/Python-Service/app/api_contracts/service.py @api/Python-Service/app/bootstrap/service.py @api/Python-Service/app/checkins/latency.py @api/Python-Service/app/checkins/plan_evidence.py @api/Python-Service/app/code_quality/business_rules_http.py @api/Python-Service/app/code_quality/http.py @api/Python-Service/app/code_quality/service.py @api/Python-Service/app/data_checks/draft.py @api/Python-Service/app/handoff/activity.py @api/Python-Service/app/handoff/brief.py @api/Python-Service/app/handoff/context.py @api/Python-Service/app/handoff/items.py @api/Python-Service/app/handoff/work_log.py @api/Python-Service/app/projects/frontend/request_evidence.py @api/Python-Service/app/rag/answer_service.py @api/Python-Service/app/regression/ranking.py @api/Python-Service/app/regression/service.py @api/Python-Service/app/telemetry/runtime_http.py @api/Python-Service/app/telemetry/sentry/spans.py @api/Python-Service/app/testguard/crossapp.py @api/Python-Service/app/testguard/fixtures.py @api/Python-Service/app/tests/test_modules_registry.py
+   - rule: the reader uses the "not available, because" answer it already has, with the module's name as the reason
+   - rule: with `frontend` off, a release check reads no contract file and says so; it never reads as "no breaking change"
+   - order: after T42
+   - covers: optional-modules#27
+   - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_modules_registry.py -k test_uses_of_a_disabled_module_is_reported_off` passes
+   - proof: —
+
+6. [ ] T45 Serve `GET /modules` with each module's status, reason, views and missing settings
+
+   - files: @api/Python-Service/app/modules/registry.py @api/Python-Service/app/modules/http.py (new) @api/Python-Service/app/config/modules.yml (gains `views` and `settings`) @api/Python-Service/app/main.py @api/Python-Service/app/tests/test_modules_registry.py
+   - order: after T43, whose load failures it reports
+   - covers: optional-modules#6, optional-modules#13, optional-modules#F4
+   - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_modules_registry.py -k test_status_reasons_and_degraded` passes
+   - proof: —
+
+### Phase 5: The web app and the CI step follow the selection
+
+Covers: optional-modules#4-5, optional-modules#7-9, optional-modules#18, optional-modules#F5; expand when Phase 4 is proven.
+
+### Phase 6: Deferred: planner, installer and My commits
+
+Covers: optional-modules#11-12, optional-modules#14-15, optional-modules#17, optional-modules#20-25, optional-modules#F6; expand when Phase 5 is proven.
 
 ## Waiting on
 
 - Whether "hard to maintain" means running DIA or changing its code (owner: Platform team).
-- A request for a module choice at install, a selection planner or My commits, before Phase 5 is expanded (owner: Platform team or user).
+- A request for a module choice at install, a selection planner or My commits, before Phase 6 is expanded (owner: Platform team or user).
 
 ## Boundary map
 
@@ -238,12 +297,25 @@ The table names the groups the tasks start from.
 
 Those 51 are real: one feature reads another's results, such as a handoff brief that lists release baselines. `requires` cannot hold them. It would form cycles (F2), and 10 of the 12 optional modules would each switch on at least 9 of the 12. T39 lists them as `uses` instead: 45 entries in 27 pairs, for 51 links. All of them are inside functions.
 
+**What Phase 4 starts from.** Measured at `65fe7f4e`:
+
+- **What it saves.** The routes of all modules together take about 25 MB more idle memory than the core alone (255 against 229 MB). Only `runtime` has containers of its own. Phase 4 is therefore about which features run and which pages appear, not about cost.
+- **Boundaries hold.** Loading the core with the modules of `developer`, `team` or `release-gate` loads no file of a module that is off.
+- **Routes.** 417 in all: 70 in core files, 56 in `main.py`, 4 of FastAPI's own, 287 in the 12 modules. 13 of those in `main.py` are chat's.
+- **Agent tools.** 27: 12 of the core, 5 each of `frontend` and `code-quality`, 4 of `test-checks`, 1 of `regression`.
+- **Timed work.** Six of the nine timers in `main.py` belong to a module: three to `runtime`, two to `check-ins`, one to `frontend` (contract URLs).
+
 Hazards for whoever moves the code:
 
 - **Worker image.** @api/analyzer-worker/Dockerfile copies app files one by one. A moved helper that is not copied breaks the worker while every API test passes; T21 adds the check and T24 relies on it.
 - **Stored data.** Worker settings and reports live in `code_quality.sqlite`. Moving code must not move or rename that file.
 - **Indexing never fails because of a hook.** Contracts run before gate checks today, and neither can fail indexing. T23 keeps both properties on all three indexing paths: queued Git jobs, browser uploads, and a new vector generation.
 - **Framework evidence registers Assessment checks at import.** T26 moves only the two collector helpers; the list of checks stays in Assessment. Importing the new file must not import a check.
+- **A module that fails to load still protects its revisions.** If its kept revisions cannot be registered (F3), cleanup must not run, or it removes what a baseline, report or handoff needs.
+- **Order of revision hooks.** Contracts are read before the release gate starts its checks. T43 keeps that order through the order of the manifest.
+- **The CI step stops on a 404.** `ide/ci/release-gate/release-gate.sh` calls `curl -f`, so a disabled gate ends the job with a curl error, not `incomplete`. It never passes, but clause 5 needs a change to the script in Phase 5. Pipelines with an older copy keep the curl error.
+- **Page addresses do not follow modules.** Check-ins and data checks live under `/api/runtime/…`, and Git sources under `/api/code-quality/…`. Phase 5 must map routes one by one, never by prefix.
+- **Open PRs.** #176 and #181 also change `main.py`, `routers/api_contracts.py` and `routers/frontend.py`. Whichever merges second moves its registrations into the entry files.
 - **Removal must not depend on a module being on.** T29's registrations in `main.py` (`remove_with_revision`, `keep_revisions`) stay in place for a module that is switched off later, so Phase 4 must not skip them with the module's routes. Otherwise removing a revision leaves that module's data behind, and cleanup removes revisions its reports or holds protect.
 - **A removal that fails part-way is retried.** Today a revision stays `deleting` until every store answered. A registered removal that raises must keep it there.
 - **Registration happens in `main.py`.** Code that imports `agent_tools` without it sees core tools only, so tests of the app's tools import `main`, at the top of the file: a first import inside a test that has replaced a registry loses the registrations. When Phase 4 switches a module off, its tools go with it, but its run recovery stays registered.
@@ -256,7 +328,9 @@ Hazards for whoever moves the code:
 - Phase 2: every API method and path is the same as before, and the worker image still copies every file its code imports.
 - Phase 3: the crossings list is gone, every link between modules is declared as `requires` or, by exact file, as `uses`, and the import check fails on any other.
 - Phase 3: every API method and path is the same as before, and saved targets, custom rules and tool reports are read from the same database file.
-- Phase 4: with `DIA_MODULES=release-gate`, a chat request answers `module_disabled` and the CI gate step returns an outcome.
+- Phase 4: every API method and path is the same as before with `DIA_MODULES` unset.
+- Phase 4: with `DIA_MODULES=release-gate`, the API serves no chat route, indexing and the Knowledge base's calls work, and the gate can still reach `pass`.
+- Phase 5: with `DIA_MODULES=release-gate`, a chat request answers `module_disabled` and the CI gate step returns an outcome.
 - With `DIA_MODULES` unset, routes, views and agent tools match today's install.
 - The existing API test suite passes after each task, with no change to paths, response shapes or stored data.
 
@@ -274,7 +348,8 @@ Hazards for whoever moves the code:
 - `amend` — @.archcore/modules/one-codebase-optional-modules-over-shared-core.adr.md: enforced boundaries, not a smaller footprint, become the answer to "hard to maintain".
 - `amend` — @docs/architecture.md: the dependency rules name the core, the modules and the import check.
 - `amend` — @.archcore/code-quality/revision-removal.spec.md: Surface names the new files, and features register what they remove or keep (T29).
-- `amend` — @.archcore/modules/optional-modules.spec.md: clause 19 allows links listed under `uses`; clauses 26 and 27 say what such a link does when the other module is off (T39 and Phase 4).
+- `amend` — @.archcore/modules/optional-modules.spec.md: clause 19 allows links listed under `uses`; clauses 26 and 27 say what such a link does when the other module is off (T39 and T44).
+- `amend` — @.archcore/modules/optional-modules.spec.md: bundles follow the audience, and the audience hides no page (clause 7).
 - `amend` — @.archcore/modules/one-codebase-optional-modules-over-shared-core.adr.md: `uses` by exact file, and the two alternatives turned down.
 - `amend` — Specs whose Surface names a file T31 to T38 move, such as @.archcore/regression/regression-check.spec.md and @.archcore/release/release-readiness-gate.spec.md: the new paths, in the task that moves the file.
 - `preserve` — Paths, response shapes, stored data, and worker and gate behavior during Phases 1 to 3.
@@ -287,4 +362,6 @@ Hazards for whoever moves the code:
 - 2026-12-25: the drafted package map (T20) puts data management in the core, because several modules use its store paths; Sentry in `check-ins`, because its issues become check-ins and it needs no Runtime container; and the test bootstrapper with the agent-test checks, because they import each other. The user confirmed these three on 2026-12-25, after seeing the crossings each alternative would cause, and then the full map of 13 modules, with `data-checks` separate from `schema`.
 - 2026-12-25: Phase 1 was merged into `release.1.10.0`. Phase 2 was then split: it now ends when the core imports no module, and Phase 3 takes the links between modules. The later phases moved up by one number.
 - 2026-12-25: the user chose how a module declares that it reads another one only when it is there: a `uses` list of exact files. Turned down: listing whole modules, and no direct links at all. Phase 3 was then expanded into T31 to T39.
+- 2026-12-26: Phase 3 was merged into `release.1.10.0`, and Phase 4 was expanded into T40 to T45. It was split, because all of it would be more than six tasks: Phase 4 now ends with the API, Phase 5 takes the web app and the CI step, and the deferred work became Phase 6.
+- 2026-12-26: the user chose bundles by audience, `runtime` excepted, and that nobody loses a page because of their role.
 - 2026-12-25: tasks T1 to T8 and T10 to T19 of the earlier version were removed unproven; their identifiers are not reused. T9 is the same import check, moved first.
