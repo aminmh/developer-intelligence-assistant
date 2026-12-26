@@ -4,6 +4,8 @@ import os
 from infra.settings_store import settings_store
 from infra.log_paths import configured_log_dir
 
+CONTEXT_PREVIEW_MODES = {"off", "inline", "gate"}
+
 
 class Settings(BaseModel):
     app_name: str = "code-intelligence-service"

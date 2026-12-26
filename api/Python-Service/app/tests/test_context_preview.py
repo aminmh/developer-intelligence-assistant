@@ -11,6 +11,7 @@ import json
 import pytest
 
 import main as main_module
+import rag.http as chat_http
 from rag import answer
 
 # ─── render_context_window ─────────────────────────────────────────────────
@@ -144,27 +145,27 @@ def test_generate_answer_stream_inline_starts_with_context(monkeypatch):
     assert events[-1]["answer"] == "a"
 
 
-# ─── settings resolution (main._resolve_preview_mode) ──────────────────────
+# ─── settings resolution (rag.http._resolve_preview_mode) ──────────────────────
 
 
 def test_resolve_preview_mode_uses_body_when_valid(monkeypatch):
-    monkeypatch.setattr(main_module.settings, "context_preview_mode", "off")
-    assert main_module._resolve_preview_mode({"preview_mode": "gate"}) == "gate"
-    assert main_module._resolve_preview_mode({"preview_mode": "inline"}) == "inline"
+    monkeypatch.setattr(chat_http.settings, "context_preview_mode", "off")
+    assert chat_http._resolve_preview_mode({"preview_mode": "gate"}) == "gate"
+    assert chat_http._resolve_preview_mode({"preview_mode": "inline"}) == "inline"
 
 
 def test_resolve_preview_mode_falls_back_to_settings(monkeypatch):
-    monkeypatch.setattr(main_module.settings, "context_preview_mode", "inline")
-    assert main_module._resolve_preview_mode({}) == "inline"
-    assert main_module._resolve_preview_mode({"preview_mode": "bogus"}) == "inline"
+    monkeypatch.setattr(chat_http.settings, "context_preview_mode", "inline")
+    assert chat_http._resolve_preview_mode({}) == "inline"
+    assert chat_http._resolve_preview_mode({"preview_mode": "bogus"}) == "inline"
 
 
 def test_resolve_preview_mode_unknown_falls_to_off(monkeypatch):
-    monkeypatch.setattr(main_module.settings, "context_preview_mode", "gate")
-    assert main_module._resolve_preview_mode({"preview_mode": 42}) == "gate"
+    monkeypatch.setattr(chat_http.settings, "context_preview_mode", "gate")
+    assert chat_http._resolve_preview_mode({"preview_mode": 42}) == "gate"
     # Settings value itself invalid -> hard "off".
-    monkeypatch.setattr(main_module.settings, "context_preview_mode", "wat")
-    assert main_module._resolve_preview_mode({}) == "off"
+    monkeypatch.setattr(chat_http.settings, "context_preview_mode", "wat")
+    assert chat_http._resolve_preview_mode({}) == "off"
 
 
 # ─── /settings PUT validation ──────────────────────────────────────────────

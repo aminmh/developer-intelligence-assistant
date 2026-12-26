@@ -43,6 +43,7 @@ modules:
     audience: developer
     requires: []
     uses:
+      business-rules: [code_quality.rule_index, code_quality.rule_search]
       frontend: [projects.frontend.component_context, projects.frontend.service]
     packages:
       - agent_tools.conversations

@@ -262,3 +262,14 @@ def test_routes_of_core_pages_belong_to_the_core():
         ("GET", "/telemetry/runtime/projects"),
     ]
     assert {route: owners.get(route) for route in routes} == dict.fromkeys(routes, CORE)
+
+
+def test_main_defines_no_chat_route():
+    """main.py is served whichever modules are on, so a chat route there could not be left out."""
+    import main
+
+    owners = {route.path: route.endpoint.__module__ for route in main.app.routes if hasattr(route, "endpoint")}
+    chat = ["/classify", "/extract", "/answer", "/answer/stream", "/answer/conversations/{conversation_id}", "/answer/threads",
+            "/answer/threads/{conversation_id}", "/answer/threads/{conversation_id}/archive", "/feedback", "/evaluate",
+            "/retrieval-insights/{trace_id}"]
+    assert {path: owners.get(path) for path in chat} == dict.fromkeys(chat, "rag.http")

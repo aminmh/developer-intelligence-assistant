@@ -197,7 +197,7 @@ T31 to T38 move shared helpers, with no change to behavior. T39 then lets the ma
 
 T40 and T41 move routes with no change to behavior. T42 to T45 add the selection. `DIA_MODULES` is not offered in the Compose file or the docs before Phase 5, because until then the web app still shows every page.
 
-1. [ ] T40 Move the routes that core pages and other modules need into the core, paths unchanged
+1. [x] T40 Move the routes that core pages and other modules need into the core, paths unchanged
 
    - files: @api/Python-Service/app/routers/revisions.py (new: remove, re-index, cancel and progress of a revision) @api/Python-Service/app/routers/project_settings.py (new: saved live targets, analyzer worker settings and checks, uploaded tool reports) @api/Python-Service/app/code_quality/http.py @api/Python-Service/app/code_quality/external_analyzers.py (`capability_snapshot` moves to @api/Python-Service/app/analyzer_worker/client.py) @api/Python-Service/app/code_quality/performance.py (checking and saving a target moves to @api/Python-Service/app/infra/target_settings.py) @api/Python-Service/app/telemetry/http.py (gains the project list of `/telemetry/runtime/projects`) @api/Python-Service/app/telemetry/runtime_http.py @api/Python-Service/app/main.py @api/Python-Service/app/tests/test_api_paths.py @api/Python-Service/app/tests/test_module_boundaries.py
    - why: the Knowledge base, the file list and Database schema call these; with Assessment or Runtime off they would stop working
@@ -205,7 +205,7 @@ T40 and T41 move routes with no change to behavior. T42 to T45 add the selection
    - stays: SonarQube checks and issues, custom rules, exclusions and benchmark runs, in `code-quality`
    - covers: none (without it optional-modules#3 breaks core pages)
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_routes_of_core_pages_belong_to_the_core` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_routes_of_core_pages_belong_to_the_core` @ 09ad7009
 
 2. [ ] T41 Move the chat routes out of `main.py` into the chat module, paths unchanged
 
@@ -236,7 +236,7 @@ T40 and T41 move routes with no change to behavior. T42 to T45 add the selection
 
 5. [ ] T44 Report a link into a module that is off instead of reading it
 
-   - files: @api/Python-Service/app/modules/registry.py, and the 22 files that read another module: @api/Python-Service/app/agent_tools/testing.py @api/Python-Service/app/api_contracts/service.py @api/Python-Service/app/bootstrap/service.py @api/Python-Service/app/checkins/latency.py @api/Python-Service/app/checkins/plan_evidence.py @api/Python-Service/app/code_quality/business_rules_http.py @api/Python-Service/app/code_quality/http.py @api/Python-Service/app/code_quality/service.py @api/Python-Service/app/data_checks/draft.py @api/Python-Service/app/handoff/activity.py @api/Python-Service/app/handoff/brief.py @api/Python-Service/app/handoff/context.py @api/Python-Service/app/handoff/items.py @api/Python-Service/app/handoff/work_log.py @api/Python-Service/app/projects/frontend/request_evidence.py @api/Python-Service/app/rag/answer_service.py @api/Python-Service/app/regression/ranking.py @api/Python-Service/app/regression/service.py @api/Python-Service/app/telemetry/runtime_http.py @api/Python-Service/app/telemetry/sentry/spans.py @api/Python-Service/app/testguard/crossapp.py @api/Python-Service/app/testguard/fixtures.py @api/Python-Service/app/tests/test_modules_registry.py
+   - files: @api/Python-Service/app/modules/registry.py, and the 23 files that read another module: @api/Python-Service/app/agent_tools/testing.py @api/Python-Service/app/api_contracts/service.py @api/Python-Service/app/bootstrap/service.py @api/Python-Service/app/checkins/latency.py @api/Python-Service/app/checkins/plan_evidence.py @api/Python-Service/app/code_quality/business_rules_http.py @api/Python-Service/app/code_quality/http.py @api/Python-Service/app/code_quality/service.py @api/Python-Service/app/data_checks/draft.py @api/Python-Service/app/handoff/activity.py @api/Python-Service/app/handoff/brief.py @api/Python-Service/app/handoff/context.py @api/Python-Service/app/handoff/items.py @api/Python-Service/app/handoff/work_log.py @api/Python-Service/app/projects/frontend/request_evidence.py @api/Python-Service/app/rag/answer_service.py @api/Python-Service/app/rag/http.py (business rules in a chat answer; `main.py` hid this link until T41) @api/Python-Service/app/regression/ranking.py @api/Python-Service/app/regression/service.py @api/Python-Service/app/telemetry/runtime_http.py @api/Python-Service/app/telemetry/sentry/spans.py @api/Python-Service/app/testguard/crossapp.py @api/Python-Service/app/testguard/fixtures.py @api/Python-Service/app/tests/test_modules_registry.py
    - rule: the reader uses the "not available, because" answer it already has, with the module's name as the reason
    - rule: with `frontend` off, a release check reads no contract file and says so; it never reads as "no breaking change"
    - order: after T42

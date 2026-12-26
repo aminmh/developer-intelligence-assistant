@@ -26,7 +26,7 @@ The application has one URL route, `/`, and seven conditional tab sections rathe
 - **Purpose:** Ask questions against an attached code archive or available indexed collections.
 - **What it displays:** Conversation, message status and pipeline progress, retrieved matches/context preview, code validation, feedback, optional retrieval insights and evaluation modal (`App.vue`, `RAGChat.vue`, `PipelineProgress.vue`, `RetrievalInsights.vue`, `EvaluationModal.vue`).
 - **User actions available:** Send prompts, attach/select/clear a project archive, preview or confirm context depending on configured preview mode, provide feedback, inspect retrieval insights, evaluate an answer (`App.vue`, `RAGChat.vue`).
-- **Data sources:** `POST /api/query`, `POST /api/query/result`, `POST /api/query/stream`, `POST /api/feedback`, `GET /api/query/:queryId/insights`, `POST /api/query/:queryId/evaluate`; API handlers are in `web/server.ts`, Python answer/retrieval handlers in `api/Python-Service/app/main.py`.
+- **Data sources:** `POST /api/query`, `POST /api/query/result`, `POST /api/query/stream`, `POST /api/feedback`, `GET /api/query/:queryId/insights`, `POST /api/query/:queryId/evaluate`; API handlers are in `web/server.ts`, Python answer/retrieval handlers in `api/Python-Service/app/rag/http.py`.
 - **Screenshot:** Not captured; see section 8.
 
 ### Knowledge Base (Files)
@@ -96,9 +96,9 @@ The UI-facing `/api/*` handlers are declared in `web/server.ts`; most proxy to `
 | POST | `/api/upload`, `/api/rag/upload` | Upload or create resumable upload session | MinIO via Python RAG upload service (`web/server.ts`, `app/index/upload_service.py`) |
 | POST | `/api/rag/parse-code` | Parse/index uploaded source | Python PHP parser, Qdrant and Neo4j through indexing service (`app/main.py`, `app/index/indexing_service.py`, `app/index/llamaindex_layer.py`) |
 | DELETE | `/api/files/:id` | Remove upload record/archive | Node file tracking and Python MinIO upload (`web/server.ts`, `app/main.py`) |
-| POST | `/api/query`, `/api/query/result`, `/api/query/stream` | Start/query/poll or stream RAG response | Qdrant vector retrieval and Neo4j graph expansion (`web/server.ts`, `app/main.py`, `app/index/llamaindex_layer.py`) |
-| POST | `/api/feedback` | Record route feedback | Qdrant feedback collection (`app/main.py`, `app/rag/router.py`) |
-| GET; POST | `/api/query/:queryId/insights`; `/api/query/:queryId/evaluate` | Retrieval trace and response evaluation | In-memory per-response cache; retrieval/evaluation services (`web/server.ts`, `app/main.py`) |
+| POST | `/api/query`, `/api/query/result`, `/api/query/stream` | Start/query/poll or stream RAG response | Qdrant vector retrieval and Neo4j graph expansion (`web/server.ts`, `app/rag/http.py`, `app/index/llamaindex_layer.py`) |
+| POST | `/api/feedback` | Record route feedback | Qdrant feedback collection (`app/rag/http.py`, `app/rag/router.py`) |
+| GET; POST | `/api/query/:queryId/insights`; `/api/query/:queryId/evaluate` | Retrieval trace and response evaluation | In-memory per-response cache; retrieval/evaluation services (`web/server.ts`, `app/rag/http.py`) |
 | GET | `/api/inspect/projects` | List indexed symbol projects | Neo4j `PhpSymbol` nodes (`app/inspection/queries.py`) |
 | GET | `/api/inspect/definitions` | Filter/paginate symbols | Neo4j `PhpSymbol` nodes via Cypher (`app/inspection/queries.py`) |
 | GET | `/api/analysis?limit=100` | List saved analysis sessions | Analysis SQLite store (`app/analysis/analysis_store.py`) |
@@ -116,7 +116,7 @@ Other backend routes exist for indexing, evaluator runs, system monitoring, and 
 
 - **Neo4j symbol browsing:** `inspection/queries.py` matches `PhpSymbol` by collection/FQN/name; project and definition lists use `MATCH`, filters, `ORDER BY`, `SKIP`, and `LIMIT`. References and call hierarchy use `REFERENCES`; implementations use `DECLARES` with `kind` `implements`/`extends` (`api/Python-Service/app/inspection/queries.py`).
 - **Neo4j code graph:** Indexing creates code symbol nodes and `CALLS`, structural, and knowledge relations; retrieval queries neighboring nodes after vector hits (`api/Python-Service/app/index/llamaindex_layer.py`).
-- **Qdrant RAG retrieval:** The query path embeds the query, searches relevant code/knowledge collections, optionally filters from extracted intent, merges results, then expands graph neighbors; feedback routing uses a separate feedback collection (`app/index/llamaindex_layer.py`, `app/rag/router.py`, `app/main.py`).
+- **Qdrant RAG retrieval:** The query path embeds the query, searches relevant code/knowledge collections, optionally filters from extracted intent, merges results, then expands graph neighbors; feedback routing uses a separate feedback collection (`app/index/llamaindex_layer.py`, `app/rag/router.py`, `app/rag/http.py`).
 - **Saved analyses:** These are read from the SQLite analysis store (`app/analysis/analysis_store.py`, `app/main.py`).
 
 ### Graph data model as exposed

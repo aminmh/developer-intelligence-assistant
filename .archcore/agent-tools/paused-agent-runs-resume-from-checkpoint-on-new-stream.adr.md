@@ -8,7 +8,7 @@ tags:
 
 ## Context
 
-The LangChain spec (@.archcore/agent-tools/langchain-tool-orchestration.spec.md, clauses 12–17) pauses side-effecting tool calls for approval and resumes the run after `POST /tool-approvals/{approval_id}`. Answers stream as SSE from `/answer/stream` (@api/Python-Service/app/main.py, @api/Python-Service/app/rag/answer_service.py `stream`), proxied by @web/server.ts. Read-only tools, including all navigation tools, never pause.
+The LangChain spec (@.archcore/agent-tools/langchain-tool-orchestration.spec.md, clauses 12–17) pauses side-effecting tool calls for approval and resumes the run after `POST /tool-approvals/{approval_id}`. Answers stream as SSE from `/answer/stream` (@api/Python-Service/app/rag/http.py, @api/Python-Service/app/rag/answer_service.py `stream`), proxied by @web/server.ts. Read-only tools, including all navigation tools, never pause.
 
 ## Decision
 
