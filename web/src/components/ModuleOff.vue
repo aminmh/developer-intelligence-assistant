@@ -25,7 +25,7 @@ const selection = computed(() => stopped.value.filter((module) => module.status 
       <p>This install runs without {{ selection.length > 1 ? 'these modules' : 'this module' }}. Data saved earlier is kept.</p>
       <p>Whoever runs this install can switch {{ selection.length > 1 ? 'one of them' : 'it' }} on: add
         <template v-for="(name, index) in selection" :key="name"><template v-if="index"> or </template><code>{{ name }}</code></template>
-        to <code>DIA_MODULES</code> and restart the API.</p>
+        to <code>DIA_MODULES</code> and recreate the API container.</p>
     </template>
   </section>
   <p v-else-if="limited.length" role="status" class="module-limited">

@@ -22,7 +22,7 @@ onMounted(() => void load());
       <template v-else>
         <h3>{{ rows.length }} modules <span class="br-status" :data-on="!off">{{ off ? `${off} off` : 'All on' }}</span></h3>
         <div class="fu-table-wrap">
-          <table class="fu-table">
+          <table class="fu-table mod-table">
             <thead><tr><th scope="col">Module</th><th scope="col">For</th><th scope="col">Status</th><th scope="col">Why, and what is missing</th></tr></thead>
             <tbody>
               <tr v-for="row in rows" :key="row.name" :data-module="row.name">
