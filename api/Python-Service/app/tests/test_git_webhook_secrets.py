@@ -5,6 +5,7 @@ import hashlib
 
 import pytest
 
+from infra.app_secrets import KEY_FILE
 from telemetry.registry import SnapshotRegistry
 from telemetry import webhook_secrets
 from telemetry.webhook_secrets import WebhookSecretUnavailable, generate_secret, provider_for, verification_material
@@ -47,7 +48,7 @@ def test_github_secret_is_stored_encrypted(registry, tmp_path):
     assert secret not in row["webhook_secret_enc"]
     assert secret.encode() not in (tmp_path / "snapshots.sqlite").read_bytes()
     assert verification_material(registry.git_source_for_repository(GITHUB), registry.root) == {"provider": "github", "secret": secret}
-    key_file = tmp_path / webhook_secrets.KEY_FILE
+    key_file = tmp_path / KEY_FILE
     assert key_file.exists() and oct(key_file.stat().st_mode & 0o777) == "0o600"
 
 
@@ -68,7 +69,7 @@ def test_a_source_without_a_secret_has_no_material(registry):
 def test_an_environment_key_wins_over_the_key_file(registry, tmp_path, monkeypatch):
     monkeypatch.setenv("APP_SECRETS_KEY", "k" * 40)
     secret = generate_secret(registry, "user-1", "blog")
-    assert not (tmp_path / webhook_secrets.KEY_FILE).exists()
+    assert not (tmp_path / KEY_FILE).exists()
     assert verification_material(registry.git_source_for_repository(GITHUB), registry.root)["secret"] == secret
     monkeypatch.setenv("APP_SECRETS_KEY", "x" * 40)  # another key cannot read it
     assert verification_material(registry.git_source_for_repository(GITHUB), registry.root) is None
@@ -76,7 +77,7 @@ def test_an_environment_key_wins_over_the_key_file(registry, tmp_path, monkeypat
 
 def test_a_missing_key_refuses_github_secrets(registry, monkeypatch):
     """F5: without an app key no GitHub secret is stored."""
-    monkeypatch.setattr(webhook_secrets, "_key", lambda _root: None)
+    monkeypatch.setattr(webhook_secrets, "app_key", lambda _root: None)
     with pytest.raises(WebhookSecretUnavailable, match="key"):
         generate_secret(registry, "user-1", "blog")
     assert registry.get_git_source("user-1", "blog")["webhook_secret_enc"] is None

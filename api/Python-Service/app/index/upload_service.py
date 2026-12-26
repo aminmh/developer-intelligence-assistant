@@ -61,6 +61,24 @@ class UploadService:
         }
 
     @staticmethod
+    def may_start(upload: dict[str, Any]) -> bool:
+        """Whether tusd may create this upload: a valid session token, and no larger than that session allows.
+
+        Without this check anybody who reaches the upload address could fill the disk
+        (.archcore/installation/public-server-mode.spec.md clause 14).
+        """
+        metadata = upload.get("MetaData") or {}
+        try:
+            claims = jwt.decode(metadata.get("upload_token") or "", settings.upload_token_secret, algorithms=["HS256"])
+        except jwt.PyJWTError:
+            return False
+        size, allowed = upload.get("Size"), claims.get("maximum_size")
+        return (claims.get("upload_kind") == "rag-document" == metadata.get("upload_kind")
+                and claims.get("upload_session_id") == metadata.get("upload_session_id")
+                and not upload.get("SizeIsDeferred")
+                and isinstance(size, int) and isinstance(allowed, int) and 0 <= size <= allowed)
+
+    @staticmethod
     def decode_content(content: str) -> bytes:
         try:
             return base64.b64decode(content, validate=True)

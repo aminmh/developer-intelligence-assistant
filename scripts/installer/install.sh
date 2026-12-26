@@ -98,8 +98,12 @@ build() { retry ctl compose api build; retry ctl compose web build web; }
 services() {
   run ctl prepare
   docker network inspect devassistant_net >/dev/null 2>&1 || run docker network create devassistant_net
+  local server=0
+  if ctl is-server; then server=1; fi
+  # The desktop helper and the system monitor listen on every interface without a login of their own, so a public
+  # server never starts them (.archcore/installation/public-server-mode.spec.md clause 5).
   # Existing Runtime/Make owners pick up the generated automatic overrides.
-  run just --justfile "$ROOT/justfile" _ensure-runtime-helper
+  if [[ "$server" == 0 ]]; then run just --justfile "$ROOT/justfile" _ensure-runtime-helper; fi
   if [[ "$(uname -s)" == Darwin ]]; then
     export RUNTIME_SSH_AGENT_SOURCE=/run/host-services/ssh-auth.sock
   else
@@ -110,8 +114,9 @@ services() {
     fi
   fi
   run ctl compose api up -d --wait --wait-timeout 300
-  run just --justfile "$ROOT/justfile" _ensure-host-services
+  if [[ "$server" == 0 ]]; then run just --justfile "$ROOT/justfile" _ensure-host-services; fi
   run ctl compose web up -d --wait --wait-timeout 300
+  if [[ "$server" == 1 ]]; then return 0; fi
   run just --justfile "$ROOT/justfile" _ensure-sysmon
   run python3 "$ROOT/api/telemetry-dev/runtime_stack.py" start
 }

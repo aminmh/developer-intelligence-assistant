@@ -13,7 +13,7 @@ import { installOidcAuth, authRoleFor, authIsGlobalAdmin, authCanRunRuntimeSetup
   authCreateIdeToken, authIssueCiToken, authIssueTeammateToken, authListIdeTokens, authRevokeIdeToken, authUserForIdeToken,
   authIssueEventToken, authListEventTokens, authRevokeEventToken, authEventTokenFor,
   authIssueFeedToken, authFeedTokenStatus, authRevokeFeedToken, authUserForFeedToken,
-  authOnMembershipChange, authOnSignIn, authMemberships, authGitProject } from './src/server/oidcAuth';
+  authIsKnownCaller, authOnMembershipChange, authOnSignIn, authMemberships, authGitProject } from './src/server/oidcAuth';
 import { registerHandoffRoutes } from './src/server/handoffRoutes';
 import { registerDataAdminRoutes } from './src/server/dataAdminRoutes';
 import { createCredentialHelper, registerCodeQualityRoutes } from './src/server/codeQualityRoutes';
@@ -34,9 +34,11 @@ import { registerRegressionRoutes } from './src/server/regressionRoutes';
 import { registerReleaseGateRoutes } from './src/server/releaseGateRoutes';
 import { createReleaseStatusPublisher } from './src/server/releaseStatusPublisher';
 import { registerBugReporting } from './src/server/bugReportingRoutes';
+import { bodyParsers, refuseUnsafeStart } from './src/server/serverMode';
 import { createModules, moduleRunning, needs, registerModuleList } from './src/server/modules';
 
 dotenv.config();
+refuseUnsafeStart(); // before anything is served (.archcore/installation/public-server-mode.spec.md clause 6)
 
 const PYTHON_API_URL = process.env.PYTHON_API_URL || 'http://localhost:9002';
 const INTERNAL_SECRET = process.env.RAG_CALLBACK_SECRET || '';
@@ -287,12 +289,12 @@ async function startServer() {
   app.use('/api/bug-reporting', express.json({ limit: '4kb' }));
   // Custom check-in events come from scripts with an event token, before any session check: keep bodies small.
   app.use('/api/checkin-events', express.json({ limit: '256kb' }));
-  app.use(express.json({ limit: '100mb', verify: (req, _res, buf) => {
-    if ((req as any).path === '/api/code-quality/github/webhook') (req as any).rawBody = Buffer.from(buf);
-  } }));
-  app.use(express.urlencoded({ limit: '100mb', extended: true }));
+  app.use(bodyParsers(authIsKnownCaller, (req, _res, buf) => {
+    if (req.path === '/api/code-quality/github/webhook') req.rawBody = Buffer.from(buf);
+  }));
 
-  // Dockerfile language intelligence is isolated from runtime management.
+  // Dockerfile language intelligence is isolated from runtime management. Each session starts a process, so it needs a sign-in.
+  app.use('/api/dockerfile', (req, res, next) => (authIsKnownCaller(req) ? next() : res.status(401).json({ success: false, error: 'Authentication required.' })));
   app.get('/api/dockerfile/language/status', (_req, res) => res.json({ success: true, ...bridgeStatus() }));
   app.post('/api/dockerfile/language/open', async (req, res) => {
     try { res.json({ success: true, ...(await openDocument(req.body ?? {})) }); }

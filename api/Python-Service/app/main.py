@@ -122,6 +122,9 @@ service = CodeIntelligenceIndex()
 async def lifespan(app: FastAPI):
     import asyncio
 
+    from infra.server_mode import refuse_unsafe_start
+    refuse_unsafe_start()  # before anything is served (.archcore/installation/public-server-mode.spec.md clause 6)
+
     try:
         reporter().start()
     except Exception:
@@ -1005,8 +1008,9 @@ def rag_parse_code(body: dict):
     tags=["Upload & TUS"],
     summary="TUSD Webhook Handler",
     description=(
-        "Receives post-finish hook events from tusd after a resumable ZIP upload "
-        "completes. Verifies the upload-session JWT carried in the tus metadata and "
+        "Before a resumable upload starts (pre-create), refuses one without a valid "
+        "upload-session JWT or larger than its session allows. After it completes "
+        "(post-finish), verifies the same JWT carried in the tus metadata and "
         "moves the object under rag-uploads/{session}/{filename}. No text extraction "
         "is performed — code archives are parsed on demand."
     ),
@@ -1014,6 +1018,10 @@ def rag_parse_code(body: dict):
 def tusd_hook(body: dict):
     from index.storage import RAG_UPLOADS_PREFIX, storage
 
+    if body.get("Type") == "pre-create":
+        if upload_service.may_start((body.get("Event") or {}).get("Upload") or {}):
+            return {}
+        return {"RejectUpload": True, "HTTPResponse": {"StatusCode": 401, "Body": "Upload not authorized."}}
     if body.get("Type") != "post-finish":
         return {"ok": True, "handled": False}
 

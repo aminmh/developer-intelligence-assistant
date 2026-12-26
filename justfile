@@ -200,6 +200,7 @@ api-up: _ensure-runtime-helper
 _api-runtime-up:
     #!/usr/bin/env bash
     set -euo pipefail
+    if bash "{{root_dir}}/scripts/is-server-mode.sh"; then exit 0; fi  # a public server starts no host helper
     python3 "{{runtime_stack_script}}" start
 
 # Stop API services while keeping their containers.
@@ -266,6 +267,7 @@ web-logs:
 _ensure-host-services:
     #!/usr/bin/env bash
     set -euo pipefail
+    if bash "{{root_dir}}/scripts/is-server-mode.sh"; then exit 0; fi  # a public server starts no host helper
     if ! python3 "{{runtime_script}}" ensure-host-services; then
       echo "==> WARNING: local Runtime host agent did not start; run 'just runtime-status' for setup details"
     fi
@@ -288,6 +290,7 @@ _stop-host-services:
 _ensure-sysmon:
     #!/usr/bin/env bash
     set -euo pipefail
+    if bash "{{root_dir}}/scripts/is-server-mode.sh"; then exit 0; fi  # a public server starts no host helper
     sysmon_running() {
       curl -s -m 2 http://localhost:8765/stats >/dev/null 2>&1
     }
@@ -334,6 +337,7 @@ _stop-sysmon:
 _ensure-runtime-helper:
     #!/usr/bin/env bash
     set -euo pipefail
+    if bash "{{root_dir}}/scripts/is-server-mode.sh"; then exit 0; fi  # a public server starts no host helper
     helper_pid_file=/tmp/devassistant-runtime-helper.pid
     helper_log_file=/tmp/devassistant-runtime-helper.log
     helper_url=http://127.0.0.1:47831/health

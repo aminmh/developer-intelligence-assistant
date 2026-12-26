@@ -70,6 +70,12 @@ Building the production web image takes about another 1 GB of Docker memory (mea
 containers stopped). `just up` and `just up-lite` run it on a fresh install, after the API containers start.
 If Docker has only 4 GiB and your own project's containers leave less than that free, stop them while it runs.
 
+### On a public server
+
+DIA can run on one public Ubuntu or Debian server for a whole team. Answer `server` when the installer asks where DIA
+runs. Only HTTPS is reachable from outside, and DIA doesn't start with weak or default secrets. See
+[DIA on a public server](docs/server-installation.md).
+
 ### AI-assisted installation
 
 Give your AI agent the [installation skill](agent/skills/install-developer-assistant/SKILL.md) and ask it
@@ -613,6 +619,8 @@ Key environment variables / flags (with defaults):
 | Var | Default | Purpose |
 |---|---|---|
 | `DIA_MODULES` | empty (every module) | Modules and bundles this install runs, separated by commas |
+| `APP_DEPLOYMENT_MODE` | `developer` | `production` for a public server; DIA then refuses to start with weak or missing secrets |
+| `APP_SECRETS_KEY` | unset | Encrypts the tokens DIA keeps itself; required on a public server, at least 32 characters |
 | `OLLAMA_BASE_URL` | `http://host.docker.internal:11434` | Ollama server |
 | `OLLAMA_EMBED_MODEL` | `BGE-M3` | Embedding model |
 | `OLLAMA_LLM_MODEL` | `gemma3-4b` | Chat/LLM model |

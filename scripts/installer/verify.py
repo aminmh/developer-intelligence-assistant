@@ -6,6 +6,7 @@ import io
 from html.parser import HTMLParser
 from http.cookiejar import CookieJar
 import json
+import socket
 import ssl
 import subprocess
 import time
@@ -15,14 +16,14 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit, urljoin
 from urllib.request import Request, build_opener, HTTPSHandler, HTTPCookieProcessor, ProxyHandler
 
-from config import SERVICES, selected, url, validate
+from config import KEYCLOAK_ADMIN, SERVICES, is_server, selected, url, validate
 from state import ROOT, STATE, atomic, env_read, load, save, redact
 from system import desktop, run
 
 
-def browser():
-    caroot = run("mkcert", "-CAROOT")
-    context = ssl.create_default_context(cafile=caroot + "/rootCA.pem")
+def browser(server: bool = False):
+    # A public server must satisfy everybody's trust store; a local install has its own certificate authority.
+    context = ssl.create_default_context(cafile=None if server else run("mkcert", "-CAROOT") + "/rootCA.pem")
     cookies = CookieJar()
     return build_opener(ProxyHandler({}), HTTPSHandler(context=context), HTTPCookieProcessor(cookies)), cookies
 
@@ -56,7 +57,8 @@ class LoginForm(HTMLParser):
 
 
 def configure_oidc(opener, c: dict, web: dict) -> None:
-    base = url(c, "keycloak")
+    # The administration of a public server answers on the server itself only.
+    base = KEYCLOAK_ADMIN if is_server(c) else url(c, "keycloak")
     status, body, _ = request(opener, base + "/realms/master/protocol/openid-connect/token", data=urlencode({
         "grant_type": "password", "client_id": "admin-cli", "username": web["KEYCLOAK_ADMIN_USERNAME"],
         "password": web["KEYCLOAK_ADMIN_PASSWORD"]}).encode())
@@ -185,6 +187,9 @@ def report(statuses: dict, note: str) -> None:
         "drawio": ("N/A", "N/A", "no standalone authentication; loopback only"),
     }
     rows = [note, "Status is from this installation run, not a continuous monitor.", "", "Service | Status | Hostname | Full address | Published / internal ports | Username | Password / API key | Authentication"]
+    if is_server(c):
+        report_server(c, credentials, statuses, rows[:3])
+        return
     for name in selected(c):
         user, password, method = credentials[name]
         rows.append(f"{name} | {statuses.get(name, 'PENDING')} | {c['hosts'][name]['hostname']} | {url(c, name)} | {c['hosts'][name]['port']} / {SERVICES[name][1]} | {user} | {password} | {method}")
@@ -206,11 +211,25 @@ def report(statuses: dict, note: str) -> None:
     atomic(STATE / "services.txt", "\n".join(rows) + "\n")
 
 
+def report_server(c: dict, credentials: dict, statuses: dict, head: list[str]) -> None:
+    rows = [*head, "Address | Status | Username | Password | Authentication"]
+    for name in selected(c):
+        user, password, method = credentials["app" if name == "app" else name]
+        rows.append(f"{url(c, name)} | {statuses.get(name, 'PENDING')} | {user} | {password} | {method}")
+    rows += ["", "Accounts: ssh -L 8180:localhost:8180 this-server, then open",
+             f"  {KEYCLOAK_ADMIN}/admin/developer-assistant/console/ and sign in as developer-admin.",
+             "The keycloak row is the master account. It works only on this server, for example with kcadm.sh in the container.",
+             "Keep APP_SECRETS_KEY from api/.env in a password manager. Without it, saved tokens have to be entered again.",
+             "Guide: docs/server-installation.md. Recovery: bash install.sh"]
+    atomic(STATE / "services.txt", "\n".join(rows) + "\n")
+
+
 def verify() -> None:
     c = validate(load(STATE / "choices.json"))
     statuses = {}
     failures = []
-    opener, cookies = browser()
+    server = is_server(c)
+    opener, cookies = browser(server)
 
     def check(name, action):
         for attempt in range(3):
@@ -242,6 +261,8 @@ def verify() -> None:
             allowed |= {"404", "405"}
         if name == "qdrant":
             allowed = {"401"}
+        if name == "keycloak" and server:
+            address += "/realms/developer-assistant/.well-known/openid-configuration"
         require(result.returncode == 0 and result.stdout in allowed, "HTTPS trust or route failed")
 
     for name in selected(c):
@@ -254,7 +275,11 @@ def verify() -> None:
         key = env_read(STATE / "proxy.env")["QDRANT_PUBLIC_API_KEY"]
         status, body, _ = request(opener, url(c, "qdrant") + "/collections", headers={"api-key": key})
         require(status == 200 and json.loads(body).get("status") == "ok", "Qdrant authentication failed")
-    check("qdrant-auth", qdrant)
+    if server:
+        check("closed-ports", lambda: closed_ports_check(c))
+        check("closed-addresses", lambda: closed_addresses_check(opener, c))
+    else:
+        check("qdrant-auth", qdrant)
     check("upload-transfer", lambda: upload_check(opener, c))
 
     def container(code):
@@ -262,12 +287,14 @@ def verify() -> None:
         compose("api", "exec", "-T", "python-api", "python", "-c", code, capture=True)
 
     check("api", lambda: container("import urllib.request; urllib.request.urlopen('http://127.0.0.1:9002/health', timeout=20).read()"))
-    check("models", lambda: container("import json, os, urllib.request; u='http://host.docker.internal:11434/api/embed'; r=urllib.request.Request(u, data=json.dumps({'model':os.environ['OLLAMA_EMBED_MODEL'], 'input':'installation readiness'}).encode(),headers={'Content-Type':'application/json'}); d=json.load(urllib.request.urlopen(r,timeout=120)); assert d['embeddings']"))
+    if not server:
+        check("models", lambda: container("import json, os, urllib.request; u='http://host.docker.internal:11434/api/embed'; r=urllib.request.Request(u, data=json.dumps({'model':os.environ['OLLAMA_EMBED_MODEL'], 'input':'installation readiness'}).encode(),headers={'Content-Type':'application/json'}); d=json.load(urllib.request.urlopen(r,timeout=120)); assert d['embeddings']"))
     check("minio-auth", lambda: container("import os; from minio import Minio; c=Minio('minio:9000',access_key=os.environ['AWS_ACCESS_KEY_ID'],secret_key=os.environ['AWS_SECRET_ACCESS_KEY'],secure=False); assert c.bucket_exists('tus-uploads')"))
-    check("bolt", lambda: bolt_check(c))
-    check("grpc", lambda: grpc_check(c))
-    check("runtime", lambda: require(json.loads(request(opener, "http://127.0.0.1:47831/health")[1]).get("api_version") == 28, "Runtime helper version mismatch"))
-    check("sysmon", lambda: require(request(opener, "http://127.0.0.1:8765/stats")[0] == 200, "System monitor unavailable"))
+    if not server:
+        check("bolt", lambda: bolt_check(c))
+        check("grpc", lambda: grpc_check(c))
+        check("runtime", lambda: require(json.loads(request(opener, "http://127.0.0.1:47831/health")[1]).get("api_version") == 28, "Runtime helper version mismatch"))
+        check("sysmon", lambda: require(request(opener, "http://127.0.0.1:8765/stats")[0] == 200, "System monitor unavailable"))
     check("logout", lambda: logout(opener, c))
     if "login" in failures or "logout" in failures:
         statuses["app"] = "FAILED application credentials/OIDC"
@@ -284,6 +311,31 @@ def verify() -> None:
     save(STATE / "verification.json", {"statuses": statuses, "failed_checks": failures})
     report(statuses, "Installation verified" if not failures else "Installation incomplete; failed checks: " + ", ".join(failures))
     require(not failures, "Live verification failed. Private details: just install-info. Reconcile stored credentials if accounts changed; resume: bash install.sh")
+
+
+# What DIA's containers and host helpers listen on. On a public server none of these may answer from outside.
+INTERNAL_PORTS = (1080, 3000, 3020, 6333, 6334, 7474, 7687, 8123, 8180, 8765, 9000, 9001, 9002, 11434, 18081, 24318, 47831)
+
+
+def closed_ports_check(c: dict) -> None:
+    """From this server, through its public address. A scan from another network is still needed: see the guide."""
+    address = socket.getaddrinfo(c["hosts"]["app"]["hostname"], 443, type=socket.SOCK_STREAM)[0][4][0]
+    reachable = []
+    for port in INTERNAL_PORTS:
+        try:
+            socket.create_connection((address, port), timeout=2).close()
+            reachable.append(str(port))
+        except OSError:
+            pass
+    require(not reachable, "These ports answer on the public address and must be closed: " + ", ".join(reachable))
+
+
+def closed_addresses_check(opener, c: dict) -> None:
+    signin = url(c, "keycloak")
+    for path in ("/admin/", "/realms/master/.well-known/openid-configuration", "/metrics", "/health"):
+        require(request(opener, signin + path)[0] == 404, "The Keycloak administration is reachable from the internet")
+    status, _, _ = request(opener, url(c, "uploads") + "/files/", data=b"", headers={"Tus-Resumable": "1.0.0", "Upload-Length": "1"})
+    require(status == 401, "An upload without a session was not refused")
 
 
 def bolt_check(c):

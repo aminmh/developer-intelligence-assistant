@@ -137,7 +137,7 @@ const saveSource = async () => {
     }
     const status = await request(`${sourceUrl()}/credential`);
     credentialSaved.value = status.saved === true;
-    message.value = kept ? 'Repository and branch saved. The token is kept in the OS credential store; other projects on this host can reuse it.' : sharedFrom.value ? 'Repository and branch saved, using the token saved for this host.' : 'Repository and branch saved.';
+    message.value = kept ? 'Repository and branch saved. The token is saved too; other projects on this host can reuse it.' : sharedFrom.value ? 'Repository and branch saved, using the token saved for this host.' : 'Repository and branch saved.';
     inspectToken.value = ''; sharedFrom.value = '';
   } catch (cause: any) { error.value = cause?.message || 'Repository settings could not be saved.'; }
   finally { busy.value = false; }
@@ -161,7 +161,7 @@ const saveToken = async () => {
   busy.value = true; error.value = ''; message.value = '';
   try {
     await request(`${sourceUrl()}/credential`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: token.value }) });
-    token.value = ''; credentialSaved.value = true; message.value = 'Token saved to the OS credential store.';
+    token.value = ''; credentialSaved.value = true; message.value = 'Token saved.';
   } catch (cause: any) { error.value = cause?.message || 'GitHub token could not be saved.'; }
   finally { busy.value = false; }
 };
@@ -251,7 +251,7 @@ const synchronize = async () => {
   <section class="kb-two git-source-grid" aria-labelledby="git-source-heading">
     <div class="kb-panel">
       <h2 id="git-source-heading" class="kb-panel-title"><GitBranch aria-hidden="true" />Git source</h2>
-      <p class="kb-lead">Enter an HTTPS or SSH repository URL, fetch its branches, then choose the one to clone into an immutable source revision. Tokens live in your OS credential store; the API never saves them.</p>
+      <p class="kb-lead">Enter an HTTPS or SSH repository URL, fetch its branches, then choose the one to clone into an immutable source revision. A token is kept in this computer's credential store or, on a shared server, encrypted by DIA. It is never shown again.</p>
       <label class="kb-field">Project ID<input v-model="projectId" autocomplete="off" spellcheck="false" class="kb-input" placeholder="Project ID, or choose a project in the header" title="Defaults to the project chosen in the header; you can type another ID" @change="projectChanged" /></label>
       <label class="kb-field">Repository URL
         <span class="kb-inline">

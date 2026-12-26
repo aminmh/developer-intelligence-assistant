@@ -3,23 +3,21 @@
 Each Git source may have its own webhook secret, generated here and returned once. GitLab sends its
 secret verbatim in ``X-Gitlab-Token``, so only the SHA-256 is kept and the web server compares hashes.
 GitHub signs the body with HMAC-SHA256, so verifying needs the secret itself: it is kept encrypted with
-AES-GCM under the app key. The key comes from ``APP_SECRETS_KEY``, else from a key file generated once
-in the registry's data directory (mode 0600). Decision:
+AES-GCM under the app key (infra/app_secrets.py). Decision:
 @.archcore/code-quality/git-webhook-secrets-are-per-source-and-set-up-by-a-handshake.adr.md.
 """
 from __future__ import annotations
 
-import base64
 import re
 import hashlib
-import os
 import secrets
 from pathlib import Path
 from urllib.parse import urlsplit
 from typing import Any
 
-KEY_FILE = "app-secrets.key"
-_NONCE_BYTES = 12
+from infra.app_secrets import app_key, decrypt, encrypt
+
+_PURPOSE = "git-webhook"
 
 
 class WebhookSecretUnavailable(RuntimeError):
@@ -30,43 +28,6 @@ def provider_for(source: dict[str, Any]) -> str:
     """``github`` for a github.com ``owner/name`` identity, ``gitlab`` for a ``host/path`` identity."""
     owner = str(source.get("repository") or "").split("/", 1)[0]
     return "gitlab" if "." in owner else "github"
-
-
-def _key(root: Path) -> bytes | None:
-    """32 bytes from ``APP_SECRETS_KEY`` (any length, hashed), else the key file, created when missing."""
-    configured = os.environ.get("APP_SECRETS_KEY", "")
-    if configured:
-        return hashlib.sha256(configured.encode()).digest()
-    path = Path(root) / KEY_FILE
-    try:
-        if not path.exists():
-            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(descriptor, "wb") as handle:
-                handle.write(secrets.token_bytes(32))
-        data = path.read_bytes()
-    except FileExistsError:  # another process created it first
-        data = path.read_bytes()
-    except OSError:
-        return None
-    return data if len(data) == 32 else None
-
-
-def _encrypt(key: bytes, plaintext: str) -> str:
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
-    nonce = secrets.token_bytes(_NONCE_BYTES)
-    return base64.b64encode(nonce + AESGCM(key).encrypt(nonce, plaintext.encode(), b"git-webhook")).decode()
-
-
-def _decrypt(key: bytes, token: str) -> str | None:
-    from cryptography.exceptions import InvalidTag
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
-    try:
-        raw = base64.b64decode(token)
-        return AESGCM(key).decrypt(raw[:_NONCE_BYTES], raw[_NONCE_BYTES:], b"git-webhook").decode()
-    except (InvalidTag, ValueError):
-        return None
 
 
 SECRET = re.compile(r"[A-Za-z0-9_-]{32,200}")
@@ -90,11 +51,11 @@ def store_secret(registry: Any, user_id: str, project_id: str, secret: str, hook
     if provider_for(source) == "gitlab":
         stored = {"secret_sha256": hashlib.sha256(secret.encode()).hexdigest(), "secret_enc": None}
     else:
-        key = _key(registry.root)
+        key = app_key(registry.root)
         if key is None:
             raise WebhookSecretUnavailable("No app key is available to encrypt a GitHub webhook secret. "
                                            "Set APP_SECRETS_KEY or make the API data directory writable.")
-        stored = {"secret_sha256": None, "secret_enc": _encrypt(key, secret)}
+        stored = {"secret_sha256": None, "secret_enc": encrypt(key, secret, _PURPOSE)}
     if not registry.set_webhook_secret(user_id, project_id, **stored, hook_id=hook_id):
         raise LookupError("No Git source is configured for this project.")
 
@@ -110,8 +71,8 @@ def verification_material(source: dict[str, Any] | None, root: Path | None = Non
             from telemetry.registry import default_registry
 
             root = default_registry().root
-        key = _key(root)
-        secret = _decrypt(key, source["webhook_secret_enc"]) if key else None
+        key = app_key(root)
+        secret = decrypt(key, source["webhook_secret_enc"], _PURPOSE) if key else None
         return {"provider": "github", "secret": secret} if secret else None
     return None
 

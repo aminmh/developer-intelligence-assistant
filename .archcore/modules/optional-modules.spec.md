@@ -47,6 +47,8 @@ Module catalog. Modules, audiences and `requires` match the manifest; the other 
 | `release-gate` | team | `regression` | — | — | — |
 | `runtime` | developer | — | telemetry-clickhouse (local storage only), telemetry-clickhouse-router, runtime-ssh-tunnel, telemetry-collector-runtime, telemetry-collector-reloader | Docker host | chat model (request analysis) |
 | `business-rules` | both | — | — | — | Outline (the installer's existing `outline` choice); chat model (rule checks, test skeletons) |
+| `planning` (planned: roadmap, ranking, assignment, next task) | both | — | — | — | Jira; GitLab; chat model (reasons) |
+| `developer-measures` (planned; outside the bundles) | team | `planning` | — | — | — |
 | auth (bundled Keycloak) | — | — | keycloak | no external OIDC issuer | — |
 
 Bundles: `developer` and `team` each hold every module whose audience is theirs or `both`, except `runtime`; `all` = every module, `runtime` included. Today that is:

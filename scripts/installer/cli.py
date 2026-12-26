@@ -8,7 +8,7 @@ import os
 import subprocess
 import sys
 
-from config import choose, generate, validate
+from config import choose, generate, is_server, validate
 from state import ROOT, STATE, STAGES, checkpoint, load, private_dir, redact, save
 import system
 
@@ -53,6 +53,8 @@ def main() -> int:
         return 0 if system.report(strict="strict" in args) else 1
     elif action == "choose":
         choose(edit="edit" in args)
+    elif action == "is-server":
+        return 0 if system.server_install() else 1
     elif action == "review":
         system.review()
     elif action == "dependencies":
@@ -71,6 +73,8 @@ def main() -> int:
         checkpoint(args[0])
     elif action == "valid":
         return 0 if checkpoint(args[0], valid=True) else 1
+    elif action in ("models", "probe") and args[:1] in ([], ["models"]) and is_server(load(STATE / "choices.json", {})):
+        print("Models: chosen in Settings after the installation; a public server runs none itself.")
     elif action == "probe":
         if args[0] in ("images", "build"):
             return 0 if image_probe(args[0] == "build") else 1

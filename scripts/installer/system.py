@@ -1,6 +1,7 @@
 """Host preflight, reviewed dependency actions and local certificate provisioning."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import platform
@@ -11,7 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from config import hosts_block, selected, url, validate
+from config import hosts_block, is_server, selected, url, validate
 from state import ROOT, STATE, atomic, load, private_dir, env_read, env_update, save
 
 
@@ -38,17 +39,31 @@ DEPENDENCIES = (
 )
 
 
+# Local certificates, local models and the desktop's system monitor; a public server uses none of them.
+LOCAL_ONLY = {"mkcert", "ollama", "node"}
+
+
+def server_install() -> bool:
+    return is_server(load(STATE / "choices.json", {}))
+
+
 def report(strict: bool = False) -> bool:
+    server = server_install()
     system = platform.system()
     machine = platform.machine()
     supported = system in {"Darwin", "Linux"} and machine in {"arm64", "aarch64", "x86_64", "amd64"}
     if system == "Linux":
         release = Path("/etc/os-release").read_text()
         supported = supported and bool(re.search(r"(?m)^(?:ID|ID_LIKE)=.*(?:ubuntu|debian)", release))
+    if server and system != "Linux":
+        print("ACTION: a public server needs Ubuntu or Debian")
+        supported = False
     print(f"Host: {system} {machine}; {'supported' if supported else 'UNSUPPORTED'}; {'desktop' if desktop() else 'headless'}")
     good = supported
     print("Dependency | Required | Detected | Status | Purpose | Proposed action")
     for name, minimum, command, purpose, action in DEPENDENCIES:
+        if server and name in LOCAL_ONLY:
+            continue
         detected = run(*command, check=False) if shutil.which(command[0]) else ""
         ok = version(detected) >= minimum
         print(f"{name} | {'.'.join(map(str, minimum))}+ | {detected or 'missing'} | {'OK' if ok else 'ACTION'} | {purpose} | {'none' if ok else action}")
@@ -107,7 +122,8 @@ def install_dependencies() -> None:
         subprocess.run(["brew", "install", "nss"], check=True)
     elif platform.system() == "Linux":
         subprocess.run(["sudo", "apt-get", "update"], check=True)
-        subprocess.run(["sudo", "apt-get", "install", "-y", "ca-certificates", "curl", "openssl", "make", "openssh-client", "python3", "python3-venv", "mkcert", "libnss3-tools"], check=True)
+        local = [] if server_install() else ["mkcert", "libnss3-tools"]
+        subprocess.run(["sudo", "apt-get", "install", "-y", "ca-certificates", "curl", "openssl", "make", "openssh-client", "python3", "python3-venv", *local], check=True)
     else:
         raise RuntimeError("Unsupported host OS")
     if not report(strict=True):
@@ -116,7 +132,10 @@ def install_dependencies() -> None:
 
 def check_ports() -> None:
     c = validate(load(STATE / "choices.json"))
-    desired = {c["hosts"][n]["port"] for n in selected(c)} | {c["bolt_port"], c["grpc_port"]}
+    server = is_server(c)
+    # Port, and the address it is published on. 8180 is Keycloak's administration, for an SSH tunnel.
+    desired = ({80: "0.0.0.0", 443: "0.0.0.0", 8180: "127.0.0.1"} if server else
+               {port: "127.0.0.1" for port in {c["hosts"][n]["port"] for n in selected(c)} | {c["bolt_port"], c["grpc_port"]}})
     owned = set()
     # Existing installer containers may already own these exact ports on resume.
     if shutil.which("docker"):
@@ -128,24 +147,40 @@ def check_ports() -> None:
                 if isinstance(rows, dict):
                     rows = [rows]
                 for row in rows:
-                    if row.get("Service") in {"local-https", "neo4j"}:
+                    if row.get("Service") in {"local-https", "neo4j", *(["keycloak"] if server else [])}:
                         owned.update(int(p["PublishedPort"]) for p in row.get("Publishers") or [] if p.get("PublishedPort"))
     for port in sorted(desired):
         with socket.socket() as sock:
             try:
-                sock.bind(("127.0.0.1", port))
+                sock.bind((desired[port], port))
             except PermissionError:
                 # Rootless Docker may also need explicit low-port OS setup.
                 print(f"Port {port}: low-port binding needs Docker permission; verify Docker can publish it")
             except OSError:
                 if port not in owned:
                     raise RuntimeError(f"Port {port} is occupied by another process; edit .install/choices.json and resume")
-    print("Published ports checked (loopback only).")
+    print("Published ports checked (" + ("80 and 443 public, 8180 on this server only" if server else "loopback only") + ").")
+
+
+def check_public_names(c: dict) -> None:
+    """Stop before any container starts when a name has no public address: no certificate could be issued for it."""
+    for name in selected(c):
+        hostname = c["hosts"][name]["hostname"]
+        try:
+            found = sorted({row[4][0] for row in socket.getaddrinfo(hostname, 443, type=socket.SOCK_STREAM)})
+        except OSError:
+            raise RuntimeError(f"{hostname} does not resolve. Add its DNS record, wait until it is visible, then resume.") from None
+        private = [address for address in found if not ipaddress.ip_address(address.split("%")[0]).is_global]
+        if private:
+            raise RuntimeError(f"{hostname} resolves to {', '.join(private)}, which is not a public address. Correct its DNS record, then resume.")
+        print(f"{hostname} -> {', '.join(found)} (check that this is this server)")
 
 
 def review() -> None:
     c = validate(load(STATE / "choices.json"))
     print("\nINSTALLATION REVIEW")
+    if is_server(c):
+        return review_server(c)
     print("Packages: macOS Homebrew mkcert/nss, Node 22 and Ollama if needed; Ubuntu/Debian apt utilities, Python/venv, mkcert/NSS. Docker and unsupported versions may need manual setup.")
     print("Privileged changes: sudo apt on Linux; mkcert OS/NSS root trust; one marked /etc/hosts block. Existing hosts outside the block are preserved.")
     print("Application changes: back up existing env files privately; fill missing credentials; update public URLs and persisted OIDC client redirects/origins, preserving passwords and data.")
@@ -154,6 +189,20 @@ def review() -> None:
         print(f"  127.0.0.1 {c['hosts'][name]['hostname']} -> {url(c, name)}")
     print(f"  Neo4j encrypted Bolt: {c['bolt_port']}; Qdrant TLS gRPC: {c['grpc_port']}")
     print("The local CA private key stays on this host. Runtime ingress/mTLS is separate.")
+
+
+def review_server(c: dict) -> None:
+    print("Public server for one organization. Everybody on the internet can reach these addresses:")
+    for name in selected(c):
+        print(f"  {url(c, name)} ({name})")
+    print("Open ports 80 and 443 in the server's firewall, and no others besides SSH.")
+    print(f"Certificates: requested from a public certificate authority, which receives {c['acme_email']} and publishes the hostnames in its public log.")
+    print("Keycloak administration: only from this server, at http://localhost:8180/admin/developer-assistant/console/ through an SSH tunnel.")
+    print("Not published: databases, file storage and their consoles. Not started: the desktop helper and the system monitor.")
+    print("Off by default: Runtime, which needs the desktop helper, and developer measures. DIA_MODULES in api/.env selects modules.")
+    print("Privileged changes: sudo apt. /etc/hosts and the system's trusted certificates stay as they are.")
+    print("Application changes: back up existing env files privately; fill missing credentials; set public URLs and sign-in addresses.")
+    print("Containers and images will be downloaded and built; data and volumes persist.")
 
 
 def mkcert_ca_record(caroot: str, key_exists: bool, issued_before: bool) -> dict | None:
@@ -169,6 +218,10 @@ def mkcert_ca_record(caroot: str, key_exists: bool, issued_before: bool) -> dict
 
 def certificates() -> None:
     c = validate(load(STATE / "choices.json"))
+    if is_server(c):
+        check_public_names(c)
+        print("The proxy requests the certificates when it starts.")
+        return
     caroot = run("mkcert", "-CAROOT")
     if not (STATE / "mkcert-ca.json").exists():
         record = mkcert_ca_record(caroot, Path(caroot, "rootCA-key.pem").exists(),

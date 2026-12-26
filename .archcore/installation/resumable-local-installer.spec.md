@@ -5,7 +5,7 @@ status: draft
 
 ## Purpose & Scope
 
-Install the complete downloaded application folder on macOS Intel/ARM and Ubuntu/Debian desktop/headless hosts. Public hosting, LAN access, upgrades and uninstall are excluded.
+Install the complete downloaded application folder on macOS Intel/ARM and Ubuntu/Debian desktop/headless hosts. LAN access, upgrades and uninstall are excluded. Public hosting is the server mode of @.archcore/installation/public-server-mode.spec.md; this document describes the local mode.
 
 ## Surface
 

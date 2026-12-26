@@ -1,3 +1,11 @@
+**DIA on a public server**
+
+- The installer can set up DIA on one public server for a team, with automatic HTTPS certificates. Only the app, sign-in and uploads are reachable from outside. See [DIA on a public server](server-installation.md).
+- On a server, DIA doesn't start with missing, default or short secrets, and it keeps the Git source token encrypted in its own database, so no desktop helper is needed.
+- On a server, only global administrators can change settings that affect every project.
+- On every install, an upload is now checked before it starts, and the Dockerfile editor's service needs a sign-in.
+- A new install's first administrator is no longer asked for a name at the first sign-in.
+
 **Changes to existing tabs:**
 
 - **Extracted Definitions** gets the biggest upgrade. Next to each class and method you'll see how often it runs, when it last ran, how fast it is, and how often it fails. New filters let you find code that never runs (possibly dead) or runs a lot (hot). Opening a method shows who actually calls it, which pages or routes lead to it, and which database tables it uses.

@@ -109,6 +109,42 @@ async def configure_git_source(project_id: str, request: Request) -> dict:
         raise HTTPException(503, "Git source configuration could not be saved.") from exc
 
 
+@git_router.post("/projects/{project_id}/credential")
+async def git_credential(project_id: str, request: Request, response: Response) -> dict:
+    """Save, check, read or remove the token of a project's Git source. In server mode the web server calls this
+    instead of the desktop helper (@.archcore/installation/public-server-mode.spec.md clause 9)."""
+    from telemetry.connector_tokens import GIT, ConnectorTokens, TokenStoreUnavailable, TokenUnreadable
+    authorize_internal(request)
+    payload = await _read_git_source_json(request)
+    action, credential_id = payload.get("action"), payload.get("credential_id")
+    if action not in {"save", "status", "read", "remove"} or not isinstance(credential_id, str):
+        raise HTTPException(422, "Choose save, status, read or remove, and name the credential.")
+    registry = get_registry()
+    if not registry.has_git_credential(project_id, credential_id):
+        raise HTTPException(404, "This project's Git source does not use this credential.")
+    response.headers["Cache-Control"] = "no-store"
+    tokens = ConnectorTokens(registry, GIT)
+    try:
+        if action == "save":
+            tokens.save(credential_id, payload.get("token"))
+            return {"saved": True}
+        if action == "remove":
+            tokens.remove(credential_id)
+            return {"saved": False}
+        token = tokens.read(credential_id)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except TokenUnreadable as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except TokenStoreUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    if action == "status":
+        return {"saved": token is not None}
+    if token is None:
+        raise HTTPException(404, "No token is saved for this Git source.")
+    return {"token": token}
+
+
 @git_router.get("/credential-sources")
 def git_credential_sources(repository: str, request: Request, project_id: str | None = None) -> dict:
     """The user's other projects whose Git source is on this repository's host, so one saved token can be reused."""
