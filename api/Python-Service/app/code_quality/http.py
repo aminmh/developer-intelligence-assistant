@@ -531,6 +531,9 @@ def performance_routes(project_id: str, revision_id: str, request: Request) -> d
         from telemetry.registry import default_registry
         if default_registry().get_by_revision_id(project_id, revision_id) is None:
             raise HTTPException(404, "Indexed revision was not found.")
+        from modules.registry import why_off
+        if off := why_off("runtime"):
+            return {"available": False, "reason": off, "window_hours": None, "routes": []}
         from infra.live_targets import route_parameters
         from telemetry.runtime import ClickHouseRuntime
         summary = ClickHouseRuntime().summary(project_id, revision_id, set())

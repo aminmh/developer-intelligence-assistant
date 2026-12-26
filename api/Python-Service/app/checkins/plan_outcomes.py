@@ -17,6 +17,7 @@ from typing import Any
 
 from checkins.plan_evidence import ACTIVE_STATUSES, Period, Sources, cq_id, newest_done_check
 from checkins.store import parse_time
+from modules.registry import ModuleOff
 
 # key -> (direction, label); direction says which way is better.
 METRICS: dict[str, tuple[str, str]] = {
@@ -47,8 +48,9 @@ def _metric(key: str, value: Any) -> dict[str, Any]:
     return {"value": value, "available": value is not None, "direction": METRICS[key][0], "label": METRICS[key][1]}
 
 
-def _unavailable(keys: tuple[str, ...]) -> dict[str, dict[str, Any]]:
-    return {key: _metric(key, None) for key in keys}
+def _unavailable(keys: tuple[str, ...], exc: Exception | None = None) -> dict[str, dict[str, Any]]:
+    off = {"reason": str(exc)} if isinstance(exc, ModuleOff) else {}
+    return {key: {**_metric(key, None), **off} for key in keys}
 
 
 def _in(window: Period, value: str | None) -> bool:
@@ -94,8 +96,8 @@ def source_metrics(sources: Sources, project_id: str, window: Period) -> dict[st
                   if isinstance(value, dict) and isinstance(value.get("score"), (int, float))]
         result["cq_overall_score"] = _metric("cq_overall_score", (report or {}).get("overall_score"))
         result["cq_lowest_category"] = _metric("cq_lowest_category", min(scores) if scores else None)
-    except Exception:  # noqa: BLE001
-        result.update(_unavailable(("cq_overall_score", "cq_lowest_category")))
+    except Exception as exc:  # noqa: BLE001
+        result.update(_unavailable(("cq_overall_score", "cq_lowest_category"), exc))
     try:
         check = newest_done_check(sources, project_id)
         findings = [f for f in sources.gate_findings(check) if not f.get("acceptance")] if check else None
@@ -103,8 +105,8 @@ def source_metrics(sources: Sources, project_id: str, window: Period) -> dict[st
                                           sum(1 for f in findings if f.get("effect") == "blocks"))
         result["gate_needs_acceptance"] = _metric("gate_needs_acceptance", None if findings is None else
                                                   sum(1 for f in findings if f.get("effect") == "needs_acceptance"))
-    except Exception:  # noqa: BLE001
-        result.update(_unavailable(("gate_blocking", "gate_needs_acceptance")))
+    except Exception as exc:  # noqa: BLE001
+        result.update(_unavailable(("gate_blocking", "gate_needs_acceptance"), exc))
     try:
         comparison = sources.route_comparison(project_id)
         rows = comparison["routes"] if comparison.get("baseline_revision") else None
@@ -112,8 +114,8 @@ def source_metrics(sources: Sources, project_id: str, window: Period) -> dict[st
                                         sum(1 for row in rows if row["increase_pct"] >= 15))
         result["worst_p95_increase_pct"] = _metric("worst_p95_increase_pct", None if not rows else
                                                    max(row["increase_pct"] for row in rows))
-    except Exception:  # noqa: BLE001
-        result.update(_unavailable(("slow_routes", "worst_p95_increase_pct")))
+    except Exception as exc:  # noqa: BLE001
+        result.update(_unavailable(("slow_routes", "worst_p95_increase_pct"), exc))
     try:
         from checkins.sentry import fingerprint
 

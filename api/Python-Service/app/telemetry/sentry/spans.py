@@ -260,6 +260,9 @@ class SpanWriter:
 
     def __init__(self, client: Any = None):
         if client is None:
+            from modules.registry import require_on
+
+            require_on("runtime")
             from telemetry.clickhouse import ClickHouse
             from telemetry.span_schema import ensure_active_span_schema
 

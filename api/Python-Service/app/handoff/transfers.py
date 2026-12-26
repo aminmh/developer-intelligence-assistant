@@ -54,6 +54,7 @@ def apply(store: HandoffStore, stores: Stores, project_id: str, actor: str, *, a
             raise TransferError(f"Each item needs a kind from {', '.join(KINDS)} and an id.")
         wanted.append((item["kind"], item["id"]))
     _check_target(store, project_id, target_sub)
+    stores = stores.ready()   # nothing can move while the check-ins module is off
     batch_id, at, rows = "trb_" + uuid4().hex, now_iso(), []
     for kind, item_id in dict.fromkeys(wanted):
         outcome, detail = "moved", None
@@ -93,6 +94,7 @@ def undo(store: HandoffStore, stores: Stores, project_id: str, batch_id: str, ac
     current = batch(store, project_id, batch_id)
     if actor not in (current["from_sub"], current["actor"]) and not admin:
         raise TransferForbidden("Only the source member, the requester or a project admin undoes a transfer.")
+    stores = stores.ready()
     restored, skipped = [], []
     for row in current["items"]:
         if row["outcome"] != "moved" or row["undone_at"]:

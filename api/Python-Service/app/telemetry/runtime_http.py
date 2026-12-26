@@ -252,6 +252,9 @@ async def runtime_request_index_analysis(
         provider = payload.get("provider") if isinstance(payload, dict) else None
         if provider not in {"local", "remote"}:
             raise HTTPException(422, "Choose a valid configured chat provider")
+        from modules.registry import why_off
+        if off := why_off("schema"):
+            return {"status": "no_baseline", "findings": [], "coverage_gaps": [f"Indexes were not analyzed. {off}"]}
         from analysis.analysis_store import DB_PATH
         from analysis.index_baseline import resolve_baseline
         from analysis.schema_drafts import SchemaDraftStore

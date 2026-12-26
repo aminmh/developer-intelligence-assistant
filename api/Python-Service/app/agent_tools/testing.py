@@ -290,13 +290,18 @@ def upload_test_report(args: dict[str, Any], context: ToolContext, *, store: Any
 def api_fixtures(args: dict[str, Any], context: ToolContext, *, build: Any = None) -> dict[str, Any]:
     """Only through the IDE route: the web server checks read access to the back end project it names before the
     result leaves it, which DIA's chat cannot (clause 45)."""
-    from projects.frontend.service import UiMapUnavailable
-    from testguard.fixtures import FixturesUnavailable
-    from testguard.fixtures import api_fixtures as build_default
+    from modules.registry import why_off
 
     refused = _not_indexed(context)
     if refused:
         return {**refused, "files": [], "operations": [], "missing": []}
+    if off := why_off("frontend"):
+        return {"state": "unavailable", "project_id": context.project_id, "revision_id": context.revision_id,
+                "files": [], "operations": [], "missing": [], "detail": off}
+    from projects.frontend.service import UiMapUnavailable
+    from testguard.fixtures import FixturesUnavailable
+    from testguard.fixtures import api_fixtures as build_default
+
     try:
         return {"state": "done", **(build or build_default)(context.project_id, context.revision_id,
                                                              provider_project_id=args.get("provider_project_id"))}

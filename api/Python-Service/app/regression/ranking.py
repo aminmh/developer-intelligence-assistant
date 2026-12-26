@@ -89,6 +89,10 @@ def _routes(project_id: str, revision_id: str) -> list[dict[str, Any]]:
 
 
 def _traffic(project_id: str, revision_id: str) -> dict[str, Any]:
+    from modules.registry import why_off
+
+    if off := why_off("runtime"):
+        return {"available": False, "reason": off}
     from telemetry.runtime import ClickHouseRuntime
 
     return ClickHouseRuntime().summary(project_id, revision_id, set())

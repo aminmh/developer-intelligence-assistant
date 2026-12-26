@@ -49,7 +49,8 @@ app/
 - **The core imports no module.** `api/Python-Service/app/config/modules.yml` lists the core and the optional
   modules (Chat, Runtime, Release gate, Assessment and others) and which files each owns. A module may import the
   core and the modules it `requires`. A file of another module that it reads only when that module is on is listed
-  by exact name under `uses`, and imported inside a function. Each module has one entry file (`entry` in the
+  by exact name under `uses`, and imported inside a function that first asks `modules/registry.py` (`why_off` or
+  `require_on`): with that module off, the reader reports the part as off, by name. Each module has one entry file (`entry` in the
   manifest), which `modules/startup.py` calls. `start` adds its routes, tools for the model, revision hooks, startup
   and timed work, and runs only when the module is on. `keep_data` registers the data to remove or keep with a
   revision and the recovery of interrupted runs, and runs also when the module is off. A module that cannot be

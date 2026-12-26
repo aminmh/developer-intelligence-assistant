@@ -12,8 +12,9 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 import pytest
 import yaml
 
@@ -269,3 +270,224 @@ def test_runtime_waits_for_its_span_table(monkeypatch):
     assert (work.refresh_policy(), work.aggregate(), calls) == (0, 0, [])
     work.check_schema()
     assert (work.refresh_policy(), work.aggregate(), calls) == (300, None, ["policy", "aggregate", "publish"])
+
+
+# --- reading a module that is off (T44) ---------------------------------------------------------------------------------
+
+# Helpers that import a `uses` file without asking: every caller asks first (consumer_checks, provider_checks,
+# consumer_views and _stale_mocks).
+ASKED_BY_THE_CALLER = {("testguard.crossapp", name) for name in ("mock_drift", "_against_schema", "schema_type", "_has_field",
+                                                               "escalate", "route_usage")}
+
+
+def _asks(function: ast.AST, module: str) -> bool:
+    return any(isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("why_off", "require_on")
+               and [ast.literal_eval(arg) for arg in node.args if isinstance(arg, ast.Constant)] == [module]
+               for node in ast.walk(function))
+
+
+def test_uses_of_a_disabled_module_is_reported_off_by_every_reader():
+    """Whoever imports a file listed under `uses` asks the registry about its module in the same outer function."""
+    modules, files = load_modules(), app_files()
+    silent = set()
+    for name, path in files.items():
+        listed = {target: other for other, targets in modules[owner(name, modules)].get("uses", {}).items() for target in targets}
+        tree = ast.parse(path.read_text(encoding="utf-8")) if listed else ast.Module([], [])
+        outer = [node for top in tree.body for node in (top.body if isinstance(top, ast.ClassDef) else [top])
+                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+        for function in outer:
+            for node in ast.walk(function):
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    imported = [node.module, *(f"{node.module}.{alias.name}" for alias in node.names)]
+                elif isinstance(node, ast.Import):
+                    imported = [alias.name for alias in node.names]
+                else:
+                    continue
+                silent |= {(name, function.name) for target in imported if target in listed
+                           and not _asks(function, listed[target])}
+    assert silent == ASKED_BY_THE_CALLER
+
+
+@pytest.fixture
+def core_only(monkeypatch):
+    """Every optional module off, and none of the files a link would read can be imported."""
+    monkeypatch.setenv("DIA_MODULES", "core")
+
+    def block(reader: str) -> None:
+        for targets in load_modules()[reader].get("uses", {}).values():
+            for target in targets:
+                monkeypatch.setitem(sys.modules, target, None)
+    return block
+
+
+def _off(name: str) -> str:
+    return f"The module {load_modules()[name]['title']} is switched off."
+
+
+def test_uses_of_a_disabled_module_is_reported_off_in_a_release_check(core_only, tmp_path, monkeypatch):
+    from regression import service
+    from regression.findings import checks_for, findings_from_report
+    from regression.store import RegressionStore
+    from release import gate
+
+    core_only("regression")
+    revision = {"state": "ready", "commit_sha": "c" * 40}
+    registry = SimpleNamespace(get_by_revision_id=lambda _project, revision_id: {**revision, "revision_id": revision_id})
+    store = RegressionStore(tmp_path / "regression.sqlite")
+    monkeypatch.setattr("regression.static_rules_diff.rule_changes", lambda *_: {"state": "done", "introduced": [], "rule_packs": [{"pack_id": "x"}]})
+
+    def check(routes):
+        started = service.create_check("shop", "rev_a", "rev_b", store=store, registry=registry)
+        done = service.run_static(
+            "shop", started["check_id"], store=store, registry=registry, revisions=lambda _project, revision_id: revision_id,
+            impact=lambda *_: {"coverage": "complete", "changed": [], "impacted": [], "routes": [], "tests": []},
+            reviewer=lambda *_: {"reviewed": 0}, evidence=lambda *_: ({}, {}), upgrades=lambda *_: [], routes=routes,
+            structure=lambda *_a, **_k: {"state": "done", "boundary_findings": [], "module_edges": {}})
+        assert done["state"] == "done", done["error"]
+        report = done["report"]
+        return done, {row["name"]: row for row in checks_for(report, findings_from_report(report))}
+
+    route = SimpleNamespace(path="/orders", methods=("GET",))
+    done, rows = check(lambda _revision: [route])
+    assert rows["contracts"] == {"name": "contracts", "status": "unavailable", "reason": f"No contract file was read. {_off('frontend')}"}
+    assert (rows["frontend"]["status"], rows["frontend"]["reason"]) == ("skipped", _off("frontend"))
+    assert (rows["tests"]["status"], rows["tests"]["reason"]) == ("unavailable", _off("test-checks"))
+    assert f"No contract file was read. {_off('frontend')}" in done["report"]["notes"]
+    assert gate.evaluate(done, store=SimpleNamespace())["outcome"] == "pass", "a module that is off does not hold the gate"
+
+    done, rows = check(lambda revision_id: [route] if revision_id == "rev_a" else [])
+    assert rows["contracts"]["status"] == "failed" and _off("frontend") in rows["contracts"]["reason"]
+    assert "the project has no contract file" not in rows["contracts"]["reason"]
+
+
+def test_uses_of_a_disabled_module_is_reported_off_in_plans_and_priorities(core_only, tmp_path, monkeypatch):
+    from bootstrap import service as bootstrap
+    from checkins import http as checkins_http, plan_evidence, plan_outcomes
+    from checkins.store import CheckInStore
+    from regression import ranking
+    from telemetry.sentry import spans
+    from testguard import crossapp, fixtures
+
+    for reader in ("check-ins", "regression", "test-checks"):
+        core_only(reader)
+    monkeypatch.setattr("telemetry.registry.default_registry", lambda: SimpleNamespace(
+        project_revisions=lambda _project: [{"state": "ready", "revision_id": "rev_1"}]))
+    sources = plan_evidence.Sources(CheckInStore(tmp_path / "checkins.sqlite"))
+    period = plan_evidence.parse_period(None, None)
+    coverage = plan_evidence.collect_pack("shop", period, sources)["coverage"]
+    assert {name: row["reason"] for name, row in coverage.items() if row["status"] == "unavailable" and name != "sentry"} == {
+        "gate": _off("regression"), "code_quality": _off("code-quality"), "routes": _off("runtime"), "contracts": _off("frontend")}
+    metrics = plan_outcomes.source_metrics(sources, "shop", period)
+    assert metrics["cq_overall_score"]["reason"] == _off("code-quality") and metrics["slow_routes"]["reason"] == _off("runtime")
+    with pytest.raises(registry.ModuleOff, match="Release gate is switched off"):
+        sources.gate_findings({})
+    with pytest.raises(HTTPException) as refused:
+        checkins_http._dry_run_routes("shop", {"when": {}}, sources.store)
+    assert refused.value.status_code == 503 and _off("runtime") in refused.value.detail
+    with pytest.raises(registry.ModuleOff, match="Runtime is switched off"):
+        spans.SpanWriter()
+
+    assert ranking._traffic("shop", "rev_1") == {"available": False, "reason": _off("runtime")}
+    assert bootstrap._sentry_issues("shop") is None
+    notes: list[str] = []
+    assert crossapp.consumer_views("shop", notes=notes) == [] and notes == [f"The front ends that call this project are left out. {_off('frontend')}"]
+    findings, cross = crossapp.consumer_checks("shop", "rev_1")([])
+    assert findings == [] and cross["state"] == "skipped" and _off("frontend") in cross["reason"]
+    report = {"test_changes": {"state": "done", "findings": [{"signal": "expectation_changed"}]}}
+    crossapp.provider_checks("shop")(report)
+    assert _off("frontend") in report["test_changes"]["cross_app"]["consumers_reason"]
+    with pytest.raises(fixtures.FixturesUnavailable, match="UI map and API contracts is switched off"):
+        fixtures.api_fixtures("shop", "rev_1")
+
+
+def test_uses_of_a_disabled_module_is_reported_off_in_a_handoff(core_only, tmp_path):
+    from handoff import activity, brief, context, http as handoff_http, notes, transfers, work_log
+    from handoff.items import Stores
+    from handoff.store import HandoffStore
+
+    core_only("handoff")
+    store = HandoffStore(tmp_path / "handoff.sqlite")
+    context.clear_cache()
+    sections = context.project_context("shop", head={"revision_id": "rev_1"}, sections={
+        name: context.SECTIONS[name] for name in ("busiest_routes", "rules", "contracts", "plan_tasks", "release_gate")})["sections"]
+    context.clear_cache()
+    assert {name: (row["status"], row["reason"]) for name, row in sections.items()} == {
+        "busiest_routes": ("unavailable", _off("runtime")), "rules": ("unavailable", _off("business-rules")),
+        "contracts": ("unavailable", _off("frontend")), "plan_tasks": ("unavailable", _off("check-ins")),
+        "release_gate": ("unavailable", _off("release-gate"))}
+
+    sources = brief.BriefSources(head=lambda _project: None, context=lambda _project: {})
+    sources.sections = {**brief.BriefSources().change_sections(), "agent_activity": activity.brief_section}
+    composed = brief.compose(store, "shop", "alice", sources=sources, record=False)
+    assert composed["coverage"]["modules_off"] == {
+        "your_open_items": _off("check-ins"), "check_ins": _off("check-ins"), "roadmap": _off("check-ins"),
+        "contracts": _off("frontend"), "rules": _off("business-rules"), "release_gate": _off("release-gate"),
+        "agent_activity": _off("regression")}
+    assert set(composed["coverage"]["sections"].values()) == {"unavailable"}
+    assert notes.start_draft(store, "shop", "alice")["refs_off"] == [_off("check-ins"), _off("regression")]
+    with pytest.raises(HTTPException) as refused:
+        handoff_http._guard(transfers.candidates, Stores(), "shop", "alice")
+    assert refused.value.status_code == 503 and _off("check-ins") in refused.value.detail
+
+    entry = {"goal": "g", "done": "d", "verification_ids": ["av_1"]}
+    clean = {"scanner": lambda _field, _text: False}
+    refused_entry = work_log.record(store, "shop", "alice", entry, **clean)
+    assert (refused_entry["dropped_verification_ids"], refused_entry["dropped_reason"]) == (["av_1"], _off("regression"))
+    kept = work_log.record(store, "shop", "alice", entry, verifications=lambda _project, ids: set(ids), **clean)
+    edited = work_log.edit(store, "shop", kept["entry_id"], "alice", {"done": "more", "verification_ids": ["av_1", "av_2"]}, **clean)
+    assert edited["verification_ids"] == ["av_1"], "an edit loses no verification that was checked before"
+    assert activity.with_verdicts("shop", [edited])[0]["verifications"] == [
+        {"verification_id": "av_1", "verdict": "unknown", "tests": "not_run", "reason": _off("regression")}]
+
+
+def test_uses_of_a_disabled_module_is_reported_off_in_answers_and_reports(core_only, monkeypatch):
+    from agent_tools.testing import api_fixtures
+    from agent_tools.types import ToolContext
+    from api_contracts.service import contract_service
+    from code_quality import business_rules_http, http as code_quality_http, rule_assist, service as code_quality
+    from data_checks import draft
+    from projects.frontend.request_evidence import evidence_of
+    from rag import answer_service, http as rag_http
+    from telemetry import runtime_http
+
+    for reader in ("chat", "frontend", "data-checks", "runtime", "test-checks", "code-quality"):
+        core_only(reader)
+    body = {"project_id": "shop", "business_rules": True, "selected_component": {"name": "Cart"}}
+    assert rag_http._maybe_business_rule_context(body, "why?") == (None, [])
+    assert answer_service.AnswerService._rules_off(body) == {"business_rules_off": _off("business-rules")}
+    assert answer_service.AnswerService._rules_off({}) == {}, "only an answer that asked for the rules says it"
+    with pytest.raises(answer_service.InvalidAnswerRequest, match="UI map and API contracts is switched off"):
+        answer_service.AnswerService._focus(body)
+
+    missing = evidence_of("shop", {"handler": "h", "route": "GET /orders"}, status=500, at=0, ms=0)["missing"]
+    assert [text for name in ("runtime", "check-ins") for text in missing if _off(name) in text] == missing and len(missing) == 2
+    stale_notes: list[str] = []
+    assert contract_service._stale_mocks({"kind": "contract", "to_version_id": "v2"}, {}, "shop", "rev_1", set(), stale_notes) == []
+    assert stale_notes == [f"Mocks this change made stale are not listed. {_off('test-checks')}"]
+    assert draft._rules("shop", [], {}) == ({}, [f"Linked business rules were left out. {_off('business-rules')}"])
+    tool = api_fixtures({}, ToolContext(workflow="chat", project_id="shop", revision_id="rev_1", commit_sha="c"))
+    assert (tool["state"], tool["detail"]) == ("unavailable", _off("frontend"))
+    assert code_quality._browser_context("shop", "rev_1") == {"ui_map_routes": [], "screen_views": [],
+                                                              "page_sources_off": [_off("frontend"), _off("runtime")]}
+
+    stored = SimpleNamespace(get_by_revision_id=lambda *_: {"revision_id": "rev_1", "commit_sha": "c"})
+    monkeypatch.setattr("telemetry.registry.default_registry", lambda: stored)
+    monkeypatch.setattr(runtime_http, "get_registry", lambda: stored)
+    for module, name in ((code_quality_http, "authorize_user"), (business_rules_http, "authorize_user"), (runtime_http, "authorize_internal")):
+        monkeypatch.setattr(module, name, lambda _request: None)
+    for module in (code_quality_http, business_rules_http, runtime_http):
+        monkeypatch.setattr(module, "validate_revision_id", lambda _revision: None)
+    assert code_quality_http.performance_routes("shop", "rev_1", None) == {
+        "available": False, "reason": _off("runtime"), "window_hours": None, "routes": []}
+    analysis = asyncio.run(runtime_http.runtime_request_index_analysis("shop", "rev_1", "a" * 32, None, {"provider": "local"}))
+    assert analysis["findings"] == [] and _off("schema") in analysis["coverage_gaps"][0]
+    monkeypatch.setattr(rule_assist, "RuleIndex", lambda: SimpleNamespace(links=lambda *_a, **_k: [], documents=lambda _project: []))
+    health = asyncio.run(business_rules_http.get_rule_runtime("shop", None, "rev_1"))
+    assert (health["available"], health["reason"], health["errors_reported_reason"]) == (False, _off("runtime"), _off("check-ins"))
+
+
+def test_uses_of_a_disabled_module_is_reported_off_when_it_could_not_be_loaded(monkeypatch):
+    monkeypatch.delenv("DIA_MODULES", raising=False)
+    monkeypatch.setattr(registry, "_failed_to_load", {"runtime"})
+    assert registry.why_off("chat") is None
+    assert registry.why_off("runtime") == "The module Runtime could not be loaded."

@@ -76,6 +76,24 @@ def failed_to_load(name: str) -> bool:
     return name in _failed_to_load
 
 
+class ModuleOff(RuntimeError):
+    """A module this one only ``uses`` does not run here; the message names it and can be shown."""
+
+
+def why_off(name: str) -> str | None:
+    """Why nothing may be read from this module, for the reader's "not available, because"; None while it runs."""
+    if is_enabled(name) and not failed_to_load(name):
+        return None
+    title = manifest()[name]["title"]
+    return f"The module {title} " + ("could not be loaded." if is_enabled(name) else "is switched off.")
+
+
+def require_on(name: str) -> None:
+    """For a reader that already reports any failure of its source: raise ``ModuleOff`` unless the module runs."""
+    if reason := why_off(name):
+        raise ModuleOff(reason)
+
+
 @lru_cache(maxsize=8)
 def _resolved(selection: str) -> tuple[str, ...]:
     return resolve(selection, manifest())

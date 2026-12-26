@@ -29,6 +29,10 @@ def _names(archive: bytes) -> list[str]:
 
 def _sentry_issues(project_id: str) -> list[dict[str, Any]] | None:
     """The project's stored Sentry issues; None when Sentry is not connected."""
+    from modules.registry import why_off
+
+    if why_off("check-ins"):
+        return None
     try:
         from telemetry.sentry.connection import SentryConnectionStore
         from telemetry.sentry.store import SentryIssueStore
@@ -78,6 +82,7 @@ def priorities(project_id: str, revision_id: str, *, loader: Callable[[str, str]
     from bootstrap.complexity import GRAMMARS, measure
     from bootstrap.ranking import Evidence, errors_by_file, rank
     from agent.core.evidence import archive_context, collect_capabilities
+    from modules.registry import why_off
 
     if loader is None:
         from regression.service import _load_revision as loader
@@ -110,6 +115,8 @@ def priorities(project_id: str, revision_id: str, *, loader: Callable[[str, str]
         consumers=views)
     result = rank(evidence)
     result["notes"] += consumer_notes
+    if issues is None and (off := why_off("check-ins")):
+        result["notes"].append(f"Sentry errors are left out. {off}")
     if history_note:
         result["notes"].insert(0, history_note)
     gaps = [gap["reason"] for capability in (Capability.ROUTE_ANALYSIS, Capability.TEST_CONVENTIONS)

@@ -438,6 +438,9 @@ def _maybe_business_rule_context(body: dict, query: str) -> tuple[str | None, li
         validate_project_id(project_id)
     except ValueError:
         return None, []
+    from modules.registry import why_off
+    if why_off("business-rules"):   # AnswerService says so in the answer
+        return None, []
     from code_quality.rule_index import RuleIndex
     from code_quality.rule_search import chat_context
     from runtime.llm import remote_configured

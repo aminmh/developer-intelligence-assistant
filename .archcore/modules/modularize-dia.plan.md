@@ -223,7 +223,7 @@ T40 and T41 move routes with no change to behavior. T42 to T45 add the selection
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_modules_registry.py -k test_resolve_and_refuse` passes
    - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_modules_registry.py -k test_resolve_and_refuse` @ a703637d
 
-4. [ ] T43 Start each enabled module from its own entry file instead of `main.py`
+4. [x] T43 Start each enabled module from its own entry file instead of `main.py`
 
    - files: @api/Python-Service/app/modules/startup.py (new) @api/Python-Service/app/modules/registry.py @api/Python-Service/app/main.py @api/Python-Service/app/config/modules.yml (names each entry file) @api/Python-Service/app/rag/module.py @api/Python-Service/app/projects/frontend/module.py @api/Python-Service/app/analysis/schema_module.py @api/Python-Service/app/data_checks/module.py @api/Python-Service/app/telemetry/runtime_module.py @api/Python-Service/app/checkins/module.py @api/Python-Service/app/handoff/module.py @api/Python-Service/app/regression/module.py @api/Python-Service/app/testguard/module.py @api/Python-Service/app/release/module.py @api/Python-Service/app/code_quality/module.py @api/Python-Service/app/code_quality/business_rules_module.py (all new) @api/Python-Service/app/tests/test_modules_registry.py @docs/architecture.md
    - on only: routes, agent tools, revision hooks, change-impact errors, startup work and timed work
@@ -232,11 +232,12 @@ T40 and T41 move routes with no change to behavior. T42 to T45 add the selection
    - order: after T40 to T42
    - covers: optional-modules#3, optional-modules#10, optional-modules#16, optional-modules#F3
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_modules_registry.py -k test_only_enabled_modules_start` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_modules_registry.py -k test_only_enabled_modules_start` @ a10d9273
 
 5. [ ] T44 Report a link into a module that is off instead of reading it
 
    - files: @api/Python-Service/app/modules/registry.py, and the 23 files that read another module: @api/Python-Service/app/agent_tools/testing.py @api/Python-Service/app/api_contracts/service.py @api/Python-Service/app/bootstrap/service.py @api/Python-Service/app/checkins/latency.py @api/Python-Service/app/checkins/plan_evidence.py @api/Python-Service/app/code_quality/business_rules_http.py @api/Python-Service/app/code_quality/http.py @api/Python-Service/app/code_quality/service.py @api/Python-Service/app/data_checks/draft.py @api/Python-Service/app/handoff/activity.py @api/Python-Service/app/handoff/brief.py @api/Python-Service/app/handoff/context.py @api/Python-Service/app/handoff/items.py @api/Python-Service/app/handoff/work_log.py @api/Python-Service/app/projects/frontend/request_evidence.py @api/Python-Service/app/rag/answer_service.py @api/Python-Service/app/rag/http.py (business rules in a chat answer; `main.py` hid this link until T41) @api/Python-Service/app/regression/ranking.py @api/Python-Service/app/regression/service.py @api/Python-Service/app/telemetry/runtime_http.py @api/Python-Service/app/telemetry/sentry/spans.py @api/Python-Service/app/testguard/crossapp.py @api/Python-Service/app/testguard/fixtures.py @api/Python-Service/app/tests/test_modules_registry.py
+   - also: where those readers' answers are built, so the reason reaches the user: @api/Python-Service/app/checkins/http.py @api/Python-Service/app/checkins/plan_outcomes.py @api/Python-Service/app/handoff/http.py @api/Python-Service/app/handoff/notes.py @api/Python-Service/app/handoff/transfers.py @api/Python-Service/app/regression/findings.py
    - rule: the reader uses the "not available, because" answer it already has, with the module's name as the reason
    - rule: with `frontend` off, a release check reads no contract file and says so; it never reads as "no breaking change"
    - order: after T42

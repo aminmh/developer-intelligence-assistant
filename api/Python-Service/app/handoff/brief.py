@@ -15,6 +15,7 @@ from typing import Any, Callable
 from handoff import assignments, holds, notes
 from handoff.items import Stores, open_items
 from handoff.store import HandoffStore, now_iso, parse_time
+from modules.registry import ModuleOff, require_on
 
 NEWCOMER_NOTE_DAYS = 90
 MAX_SECTION_ITEMS = 100
@@ -88,6 +89,7 @@ def _roadmap(stores: Stores) -> ChangeSection:
 
 
 def _contracts(project_id: str, since: str, member: str) -> list[dict[str, Any]]:
+    require_on("frontend")
     from api_contracts.service import contract_service
 
     events = contract_service.events_for_project(project_id, member, limit=MAX_SECTION_ITEMS)["events"]
@@ -97,6 +99,7 @@ def _contracts(project_id: str, since: str, member: str) -> list[dict[str, Any]]
 
 
 def _rules(project_id: str, since: str, _member: str) -> list[dict[str, Any]]:
+    require_on("business-rules")
     from code_quality.rule_index import RuleIndex
 
     index = RuleIndex()
@@ -110,6 +113,7 @@ def _rules(project_id: str, since: str, _member: str) -> list[dict[str, Any]]:
 
 
 def _release_gate(project_id: str, since: str, _member: str) -> list[dict[str, Any]]:
+    require_on("release-gate")
     from release.store import default_store
 
     return [{"environment": row["environment"], "commit_sha": row["commit_sha"], "recorded_at": row["recorded_at"],
@@ -289,11 +293,14 @@ def compose(store: HandoffStore, project_id: str, member: str, *, sources: Brief
     brief["notes"] = [{**{k: note[k] for k in ("note_id", "author_sub", "successor_sub", "published_at", "sections",
                                                  "refs", "reviewed_by_author")},
                        "source": {"kind": "handoff_note", "id": note["note_id"]}} for note in published]
+    off: dict[str, str] = {}   # parts left out because their module does not run here
     try:
         brief["your_open_items"] = [{**item, "source": {"kind": item["kind"], "id": item["id"]}}
                                     for item in open_items(sources.stores, project_id, member)]
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
         brief["your_open_items"] = []
+        if isinstance(exc, ModuleOff):
+            off["your_open_items"] = str(exc)
     sections_status: dict[str, str] = {}
     for name, section in sources.change_sections().items():
         try:
@@ -301,11 +308,16 @@ def compose(store: HandoffStore, project_id: str, member: str, *, sources: Brief
             brief[name] = items[:MAX_SECTION_ITEMS] if name != "rules" else (items[0] if items else {"events": [], "drift": []})
             sections_status[name] = "complete"
         except Exception as exc:  # noqa: BLE001 — a missing store leaves that section empty, and says so
-            logger.warning("handoff_brief_section_failed project=%s section=%s error_type=%s",
-                           project_id, name, type(exc).__name__)
+            if isinstance(exc, ModuleOff):
+                off[name] = str(exc)
+            else:
+                logger.warning("handoff_brief_section_failed project=%s section=%s error_type=%s",
+                               project_id, name, type(exc).__name__)
             brief[name] = {"events": [], "drift": []} if name == "rules" else []
             sections_status[name] = "unavailable"
     brief["coverage"]["sections"] = sections_status
+    if off:
+        brief["coverage"]["modules_off"] = off
     if baseline["newcomer"]:
         try:
             brief["context"] = sources.context(project_id)

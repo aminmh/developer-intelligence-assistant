@@ -378,6 +378,10 @@ async def check_rule_impact(project_id: str, request: Request) -> dict:
 
 def _sentry_errors(project_id: str) -> dict[str, dict]:
     """Recent Sentry issues per symbol; rule health stands without them (spec clause 33)."""
+    from modules.registry import why_off
+
+    if why_off("check-ins"):
+        return {}
     try:
         from telemetry.sentry.store import SentryIssueStore
 
@@ -394,15 +398,22 @@ async def get_rule_runtime(project_id: str, request: Request, revision_id: str =
     try:
         validate_project_id(project_id)
         validate_revision_id(revision_id)
+        from modules.registry import why_off
         from telemetry.registry import default_registry
-        from telemetry.runtime import project_runtime_by_revision
-        try:
-            runtime = await run_in_threadpool(project_runtime_by_revision, project_id, revision_id, default_registry())
-        except KeyError as exc:
-            raise HTTPException(404, "The selected revision is not indexed.") from exc
+        if off := why_off("runtime"):
+            if await run_in_threadpool(default_registry().get_by_revision_id, project_id, revision_id) is None:
+                raise HTTPException(404, "The selected revision is not indexed.")
+            runtime = {"available": False, "reason": off}
+        else:
+            from telemetry.runtime import project_runtime_by_revision
+            try:
+                runtime = await run_in_threadpool(project_runtime_by_revision, project_id, revision_id, default_registry())
+            except KeyError as exc:
+                raise HTTPException(404, "The selected revision is not indexed.") from exc
         sentry_errors = await run_in_threadpool(_sentry_errors, project_id)
+        errors_off = {"errors_reported_reason": reason} if (reason := why_off("check-ins")) else {}
         return {"revision_id": revision_id, **runtime_health(project_id, runtime.get("telemetry") or runtime,
-                                                             sentry_errors=sentry_errors)}
+                                                             sentry_errors=sentry_errors), **errors_off}
     except Exception as exc:
         raise _rule_error(exc, "runtime", project_id) from exc
 

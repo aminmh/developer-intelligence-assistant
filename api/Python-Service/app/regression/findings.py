@@ -91,8 +91,9 @@ def _inferred_contract(check_id: str, report: dict[str, Any]) -> list[dict[str, 
         return [_finding(
             check_id, "contract_missing", "contract_missing", severity="low", confidence="unknown", effect=ADVISORY,
             origin=INFERRED,
-            summary=("No API contract to compare and none could be inferred: " + (inferred.get("reason") or "")
-                     + " Add an OpenAPI file to the project's contract sources to check API compatibility."),
+            summary=("No API contract to compare and none could be inferred: " + (inferred.get("reason") or "") + " "
+                     + (report.get("contracts_off")
+                        or "Add an OpenAPI file to the project's contract sources to check API compatibility.")),
             evidence=[{"type": "gap", "gap": "contract_missing", "reason": inferred.get("reason")}])]
     if inferred.get("state") != "done":
         return []
@@ -106,7 +107,7 @@ def _inferred_contract(check_id: str, report: dict[str, Any]) -> list[dict[str, 
             check_id, "api_compatibility", key, severity="high" if severity == "breaking" else "medium",
             confidence="probable", effect=NEEDS_ACCEPTANCE, origin=INFERRED,
             summary=f"{item.get('operation') or 'Route'}: {item.get('message') or item.get('code')}"
-                    " (inferred from routes; no contract file)",
+                    f" (inferred from routes; {'contract files not read' if report.get('contracts_off') else 'no contract file'})",
             evidence=[{"type": "inferred_contract_diff", "inferred_by": inferred.get("inferred_by"),
                        **{k: item.get(k) for k in ("code", "operation", "pointer", "severity")}}]))
     return out
@@ -411,12 +412,15 @@ def checks_for(report: dict[str, Any], findings: list[dict[str, Any]]) -> list[d
     else:
         runtime = check_row("runtime", PASSED)  # Sentry history is advisory: it informs, never fails
 
-    inferred = report.get("inferred_contract") or {}
+    inferred, contracts_off = report.get("inferred_contract") or {}, report.get("contracts_off")
     if any(f["origin"] == INFERRED and f["effect"] != ADVISORY for f in findings if f["category"] == "api_compatibility") \
             and not any(f["origin"] == CONFIRMED_SOURCE and f["effect"] != ADVISORY
                         for f in findings if f["category"] == "api_compatibility"):
         contracts = check_row("contracts", FAILED, "Routes inferred from code changed in a breaking or risky way; "
-                                                    "the project has no contract file to compare.")
+                               + (f"no contract file was read. {contracts_off}" if contracts_off
+                                  else "the project has no contract file to compare."))
+    elif contracts_off and not _acts(findings, "contracts"):
+        contracts = check_row("contracts", UNAVAILABLE, f"No contract file was read. {contracts_off}")
     elif inferred.get("state") == "unavailable" and not _acts(findings, "contracts"):
         contracts = check_row("contracts", UNAVAILABLE, "No contract file to compare and no routes to infer one from.")
     else:

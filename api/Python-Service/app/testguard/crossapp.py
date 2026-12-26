@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from typing import Any, Callable
 
+from modules.registry import why_off
 from projects.api_paths import CONTRACT, MATCHED_BY_PATH, partners, path_matches, route_fit
 
 
@@ -265,6 +266,8 @@ def consumer_checks(project_id: str, revision_id: str | None, *, contracts: Any 
 
     def run(cases: list[Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         nonlocal contracts, registry, regression_store, recordings, ui_map_loader
+        if off := why_off("frontend"):
+            return [], skipped(f"Test mocks were not compared with a back end. {off}")
         if contracts is None:
             from api_contracts.store import default_store
             contracts = default_store()
@@ -483,12 +486,16 @@ def provider_checks(project_id: str, *, contracts: Any = None, registry: Any = N
             return
         if not any(f.get("signal") == "expectation_changed" for f in section.get("findings") or []):
             return
+        cross = section.setdefault("cross_app", {}) or {}
+        section["cross_app"] = cross
+        if off := why_off("frontend"):
+            cross["consumers"] = []
+            cross["consumers_reason"] = f"Changed expectations were not compared with what a front end reads. {off}"
+            return
         if contracts is None:
             from api_contracts.store import default_store
             contracts = default_store()
         consumers = [p for p in partners(project_id, contracts) if p.role == "consumer"]
-        cross = section.setdefault("cross_app", {}) or {}
-        section["cross_app"] = cross
         if not consumers:
             cross["consumers"] = []
             cross["consumers_reason"] = skipped("No front end is linked to this project, so changed expectations "
@@ -529,6 +536,10 @@ def consumer_views(project_id: str, *, contracts: Any = None, registry: Any = No
                    test_loader: Any = None, notes: list[str] | None = None) -> list[dict[str, Any]]:
     """Each consumer of ``project_id`` at its newest ready revision: UI map, test cases and tests. A consumer that
     cannot be read is named in ``notes`` and left out."""
+    if off := why_off("frontend"):
+        if notes is not None:
+            notes.append(f"The front ends that call this project are left out. {off}")
+        return []
     if contracts is None:
         from api_contracts.store import default_store
         contracts = default_store()

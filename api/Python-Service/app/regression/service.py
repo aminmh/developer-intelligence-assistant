@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable
 
+from modules.registry import require_on, why_off
 from regression.model import NOT_COVERED, new_report
 from regression.provenance import build as build_provenance
 from regression.roles import assign_roles
@@ -43,6 +44,7 @@ def _run_impact(project_id: str, revision_id: str, args: dict[str, Any]) -> dict
 
 
 def _contract_store() -> Any:
+    require_on("frontend")
     from api_contracts.store import default_store
 
     return default_store()
@@ -392,6 +394,8 @@ def frontend_facts(project_id: str, base_row: dict[str, Any], candidate_row: dic
                    ui_map_loader: Any = None, checks_loader: Any = None, reports_loader: Any = None) -> dict[str, Any]:
     """Front-end release facts of the pair (spec frontend-release-checks): UI maps, front-end checks, and the tool
     reports CI uploaded for both commits. A project without a front end, or without a map, says why."""
+    if off := why_off("frontend"):
+        return {"available": False, "reason": off}
     from projects.frontend.service import UiMapUnavailable, checks_for_revision, ui_map_for_revision
     from regression.frontend_release import frontend_release_facts
 
@@ -442,6 +446,9 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
         report = new_report(check_id, project_id, base_id, candidate_id)
         static_evidence(project_id, base_id, candidate_id, report, impact=impact)
         report["contract_changes"], compared = _contract_diff(project_id, base_id, candidate_id, contracts)
+        if contracts is None and (off := why_off("frontend")):
+            report["contracts_off"] = off
+            report["notes"].append(f"No contract file was read. {off}")
         base, candidate = revisions(project_id, base_id), revisions(project_id, candidate_id)
         if compared:
             report["inferred_contract"] = {"state": "skipped", "reason": "A provider contract was compared."}
@@ -479,10 +486,13 @@ def run_static(project_id: str, check_id: str, *, store: RegressionStore | None 
             report["frontend"] = {"available": False, "reason": "The front-end facts could not be computed."}
         finish_static(report, collections, files)
         # Weakened tests in the pair (@.archcore/agent-test-checks/agent-written-test-checks.spec.md clauses 1-16).
-        from testguard.service import apply as apply_test_changes
+        if off := why_off("test-checks"):
+            report["test_changes"] = {"state": "unavailable", "findings": [], "counts": {}, "gaps": [], "reason": off}
+        else:
+            from testguard.service import apply as apply_test_changes
 
-        apply_test_changes(report, base, candidate, checker=test_changes,
-                           tests=_records(collections, "test_conventions") if collections else None)
+            apply_test_changes(report, base, candidate, checker=test_changes,
+                               tests=_records(collections, "test_conventions") if collections else None)
         _structure_evidence(project_id, report, base_row, candidate_row, collections, prefix,
                             store.boundary_rules(project_id)["rules"], structure)
         report["provenance"] = build_provenance(project_id, report, base_row, candidate_row, collections)

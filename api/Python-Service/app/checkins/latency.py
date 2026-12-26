@@ -22,7 +22,10 @@ RouteSummary = Callable[[str, str], list[dict[str, Any]]]
 
 
 def runtime_route_summary(project_id: str, revision_id: str) -> list[dict[str, Any]]:
-    """Per-route requests and p95 of one revision from the Runtime rollups; raises when ClickHouse is unavailable."""
+    """Per-route requests and p95 of one revision from the Runtime rollups; raises when it cannot be read."""
+    from modules.registry import require_on
+
+    require_on("runtime")
     from telemetry.runtime import ClickHouseRuntime
 
     summary = ClickHouseRuntime().summary(project_id, revision_id, set())

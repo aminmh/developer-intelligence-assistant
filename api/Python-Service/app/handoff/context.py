@@ -14,6 +14,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from modules.registry import ModuleOff, require_on
+
 CACHE_SECONDS = 600
 BUSIEST_ROUTES, ROUTE_DAYS = 10, 14
 MAX_ITEMS = 50
@@ -46,6 +48,7 @@ def _profile(project_id: str, head: dict[str, Any] | None) -> list[dict[str, Any
 
 
 def _busiest_routes(project_id: str, head: dict[str, Any] | None) -> list[dict[str, Any]]:
+    require_on("runtime")
     from telemetry.runtime import ClickHouseRuntime
 
     if not head:
@@ -61,6 +64,7 @@ def _busiest_routes(project_id: str, head: dict[str, Any] | None) -> list[dict[s
 
 
 def _rules(project_id: str, _head: dict[str, Any] | None) -> list[dict[str, Any]]:
+    require_on("business-rules")
     from code_quality.rule_index import RuleIndex
 
     index = RuleIndex()
@@ -71,6 +75,7 @@ def _rules(project_id: str, _head: dict[str, Any] | None) -> list[dict[str, Any]
 
 
 def _contracts(project_id: str, _head: dict[str, Any] | None) -> list[dict[str, Any]]:
+    require_on("frontend")
     from api_contracts.store import default_store
 
     store = default_store()
@@ -97,6 +102,7 @@ def _plan_tasks(project_id: str, _head: dict[str, Any] | None) -> list[dict[str,
 
 
 def _release_gate(project_id: str, _head: dict[str, Any] | None) -> list[dict[str, Any]]:
+    require_on("release-gate")
     from release.store import default_store
 
     baselines = default_store().baselines(project_id)
@@ -196,7 +202,7 @@ def project_context(project_id: str, *, head: dict[str, Any] | None = None, sect
     for name, section in (sections or SECTIONS).items():
         try:
             result["sections"][name] = {"status": "complete", "items": section(project_id, head)}
-        except Unavailable as exc:
+        except (Unavailable, ModuleOff) as exc:
             result["sections"][name] = {"status": "unavailable", "reason": str(exc), "items": []}
         except Exception as exc:  # noqa: BLE001 — one failing source never hides the others
             logger.warning("handoff_context_section_failed project=%s section=%s error_type=%s",
