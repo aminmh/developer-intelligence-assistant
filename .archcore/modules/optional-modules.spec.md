@@ -22,8 +22,10 @@ Excluded: splitting the repository or services, Kubernetes packaging, the multi-
 - @api/Python-Service/app/modules/http.py: `GET /modules` (`GET /api/modules` in the web app). Each module has `name`, `title`, `audience`, `requires`, `status`, `reason` (`not_selected`, `failed_to_load`, `requires_failed`, `unhealthy`, `setting_missing`), `detail` (text for people, with the container's name), `views` and `settings`. Each setting has `name`, `title`, `required`, `set_in` (`install`, `project`, `web`), `features`, `configured` and `reason`. `configured` is null when the module does not run, or when the API cannot check the setting for the whole install. A missing required setting makes the module `degraded`; a missing optional one leaves it `enabled`, with only that setting's features unavailable.
 - Clause 27 in answers: a part that already had a status or reason uses it. These fields are added only while a module is off: `coverage.modules_off` (re-entry brief), `refs_off` (handoff draft), `dropped_reason` (work-log entry), `business_rules_off` (chat answer), `errors_reported_reason` (rule health), `live.browser.page_sources_off` (assessment report), `contracts_off` (regression report), `sentry.reason` (change impact and regression reports).
 - @api/Python-Service/app/main.py: serves the core, calls `start_modules` and mounts `GET /modules`.
-- @web/server.ts and @web/src/server/: proxy `GET /api/modules`; answer `module_disabled` for disabled modules, IDE and CI routes included.
-- @web/src/App.vue: builds navigation from `GET /api/modules`.
+- @web/server.ts and @web/src/server/: proxy `GET /api/modules`; answer `module_disabled` for disabled modules, IDE and CI routes included. Each web route names its module where it is registered; the check runs after sign-in or the token check. The answer holds `code`, `module`, `title` and `detail`.
+- @web/src/App.vue: builds navigation from `GET /api/modules`. The built-in list gives only labels, icons and order.
+- Settings, section Modules (`config/modules`): the page of clause 9.
+- @ide/ci/release-gate/release-gate.sh: the CI step of clauses 5 and 28.
 - @api/docker-compose.yml plus an overlay: Compose profiles per module.
 - @scripts/modules.py (new), @justfile (`up-modules`), @scripts/installer/config.py (`modules` choice): plan and start a selection.
 - @scripts/installer/cli.py: asks what the install is for and shows the resulting selection in the existing review step.
@@ -94,6 +96,11 @@ Installer question (fresh interactive installs):
 25. WHEN an existing install has no saved selection, the installer MUST NOT ask and MUST keep every module on.
 26. WHEN a module is enabled, the registry MUST NOT enable another module because of a `uses` entry.
 27. WHEN a module would read a `uses` file of a disabled module, it MUST report that part as off, with the module's name, instead of reading it.
+28. WHEN the CI step records a deployed commit and `release-gate` is disabled, it MUST print that nothing was recorded and why, and exit 0.
+29. WHEN the address names no view, the web app MUST open the first enabled view in navigation order.
+30. WHEN an enabled view holds a part of a disabled module, the web app MUST show that part as off, with the module's name.
+31. WHEN a module is disabled, the web app MUST hide the buttons and links that lead from other views into it.
+32. WHEN a module is disabled, the web server MUST skip its timed work for that module.
 
 ## Constraints & Invariants
 
@@ -113,6 +120,7 @@ Installer question (fresh interactive installs):
 - F4. IF a module's container is unhealthy, THEN `GET /api/modules` MUST report the module `degraded` with the container's name.
 - F5. IF the web app's built-in list and `GET /api/modules` disagree, THEN the web app MUST follow `GET /api/modules`.
 - F6. IF `modules` in `.install/choices.json` names an unknown module or bundle, THEN the installer MUST stop before changing anything and name it.
+- F7. IF `GET /api/modules` cannot be read, THEN the web app MUST show every view and the web server MUST pass requests on to the API.
 
 ## Conformance
 
@@ -126,9 +134,10 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 
 - 1–2, 26, F1–F2: test_modules_registry.py::test_resolve_and_refuse
 - 3, 10, 16, F3: test_modules_registry.py::test_only_enabled_modules_start
-- 4–5: `npx tsx --test tests/modules.test.ts` in @web/ ("disabled module answers module_disabled for browser, IDE and CI")
+- 4–5, 32, F7: `npx tsx --test tests/modules.test.ts` in @web/ ("disabled module answers module_disabled for browser, IDE and CI")
+- 5, 28: `python3 -m unittest ide/ci/release-gate/test_release_gate_step.py` (test_module_that_is_off)
 - 6, 13, F4: test_modules_registry.py::test_status_reasons_and_degraded
-- 7–9, 17–18, F5: `npx tsx --test tests/modulesNav.test.ts` in @web/
+- 7–9, 17–18, 29–31, F5, F7: `npx tsx --test tests/modulesNav.test.ts` in @web/
 - 11–15: `python3 -m unittest scripts/installer/tests/test_modules_plan.py`
 - 19: test_module_boundaries.py::test_imports_follow_requires_and_uses, test_core_imports_no_module, test_uses_names_each_link_once_and_inside_a_function; test_modules_registry.py::test_uses_names_files_of_other_optional_modules
 - 27: test_modules_registry.py::test_uses_of_a_disabled_module_is_reported_off
@@ -147,3 +156,4 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 - 2026-12-26: the user chose bundles by audience, `runtime` excepted. Turned down: adding only the developer modules, and keeping the bundles at four and three modules.
 - 2026-12-26: correction: the catalog named containers that @api/docker-compose.yml does not have (`docker-proxy`, `runtime-agent`); it now names the five of the Runtime profiles.
 - 2026-12-26: clause 7 hid views by role before. DIA's roles are viewer, operator and admin, none of which means developer or team, and hiding views would change existing installs. The user chose that a role hides no view.
+- 2026-12-26: the user chose that a deploy job which only records the commit passes with a warning while `release-gate` is off, because the deploy already happened (clause 28). Turned down: failing the job. The gate check itself still reports `incomplete` and fails.
