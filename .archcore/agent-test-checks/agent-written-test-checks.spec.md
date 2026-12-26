@@ -90,7 +90,7 @@ Not covered: running tests or mutation tools (the developer or their agent does)
 38. WHEN an `expectation_changed` finding is on a route whose consumer still reads the old field or mocks the old shape, the checker MUST raise it to confidence `confirmed` and set `other_side`.
 39. WHEN an `expectation_changed` finding is on a route whose consumer mocks or page snapshots changed to match in the same window, the checker MUST set `behavior_changed` and list the route, field, components and pages.
 40. WHEN the checker takes a consumer window, it MUST use the consumer revisions that were newest when the provider's base and candidate revisions were indexed.
-41. WHEN `test_targets` ranks provider routes, it MUST add the consumer components and pages that call each route to its reasons and weight.
+41. WHEN `test_targets` ranks provider routes, it MUST add the consumer components and pages that call each route to its reasons and weight; files that no route or page reaches MUST rank without that weight.
 42. WHEN the consumer's typed models name the response fields it reads, `test_targets` MUST list those fields for the route.
 43. WHEN tests to run are listed for a provider change, the list MUST include consumer tests that mock or call the changed operations and page tests of the pages that render the calling components.
 44. WHEN `api_fixtures` is called, the service MUST build an MSW handler file and JSON fixtures from the provider's newest baseline recordings for the operations the consumer revision calls.
@@ -129,7 +129,7 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 - 22-26, 29, 31: test_agent_testing_tools.py
 - 27-28: web/tests/ideRoutes.test.ts (test tools)
 - 30, F5: ide/mcp/test/adapter.test.ts
-- 32-46, F6-F7: test_testguard_crossapp.py: msw, module_mock, contract_drift, recording_drift, stale_mocks, escalation, window, targets, fixtures
+- 32-46, F6-F7: test_testguard_crossapp.py: msw, module_mock, mock_adapter, shapes, pairing, addresses_match, drift_against, check_step, stale_mocks, escalation, window, targets, files_no_route, fixtures
 
 ## Clarifications
 
