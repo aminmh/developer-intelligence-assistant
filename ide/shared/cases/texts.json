@@ -1,0 +1,622 @@
+{
+  "about": "`event` in a case holds the fields that differ from the `event` below.",
+  "event": {
+    "seq": 1,
+    "event_id": "ce_1",
+    "source_id": "cs_1",
+    "provider_project_id": "backend",
+    "consumer_project_id": "web",
+    "kind": "contract",
+    "from_version_id": "cv_a",
+    "to_version_id": "cv_b",
+    "from_revision_id": null,
+    "to_revision_id": null,
+    "max_severity": "breaking",
+    "summary": {
+      "breaking": 1,
+      "risky": 0,
+      "safe": 0
+    },
+    "created_at": "2026-11-29T11:00:00Z",
+    "headline": [
+      {
+        "severity": "breaking",
+        "code": "response_property_removed",
+        "operation": "GET /pets",
+        "pointer": "",
+        "message": "tag was removed."
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "a contract change",
+      "call": "title",
+      "event": {},
+      "contract": "Pets API",
+      "expect": "Pets API changed"
+    },
+    {
+      "name": "a contract without a name",
+      "call": "title",
+      "event": {},
+      "contract": null,
+      "expect": "An API contract changed"
+    },
+    {
+      "name": "back-end code",
+      "call": "title",
+      "event": {
+        "kind": "code"
+      },
+      "contract": "Pets API",
+      "expect": "Back-end code changed"
+    },
+    {
+      "name": "the provider's own code",
+      "call": "title",
+      "event": {
+        "kind": "code",
+        "recipient_role": "provider",
+        "recipient_project_id": "backend"
+      },
+      "contract": "Pets API",
+      "expect": "Your code changed; Pets API was not updated"
+    },
+    {
+      "name": "under review",
+      "call": "title",
+      "event": {
+        "kind": "code",
+        "max_severity": "risky",
+        "review": "pending"
+      },
+      "contract": null,
+      "expect": "Back-end code changed (AI review running)"
+    },
+    {
+      "name": "a draft",
+      "call": "title",
+      "event": {
+        "kind": "draft"
+      },
+      "contract": "Pets API",
+      "expect": "Draft: Pets API (not committed)"
+    },
+    {
+      "name": "a usage change",
+      "call": "title",
+      "event": {
+        "kind": "usage",
+        "recipient_project_id": "backend"
+      },
+      "contract": "Pets API",
+      "expect": "web changed how it uses Pets API"
+    },
+    {
+      "name": "another branch",
+      "call": "title",
+      "event": {
+        "lane": "feature/vets"
+      },
+      "contract": "Pets API",
+      "expect": "Pets API changed on branch feature/vets (not merged)"
+    },
+    {
+      "name": "one finding",
+      "call": "describe",
+      "event": {},
+      "contract": "Pets API",
+      "expect": "Pets API changed: tag was removed."
+    },
+    {
+      "name": "more findings",
+      "call": "describe",
+      "event": {
+        "summary": {
+          "breaking": 2,
+          "risky": 1,
+          "safe": 4
+        }
+      },
+      "contract": "Pets API",
+      "expect": "Pets API changed: tag was removed. (+2 more)"
+    },
+    {
+      "name": "the author and branch",
+      "call": "describe",
+      "event": {
+        "origin": {
+          "author": "Amin",
+          "branch": "release.5.6.0"
+        }
+      },
+      "contract": "Pets API",
+      "expect": "Pets API changed (by Amin on release.5.6.0): tag was removed."
+    },
+    {
+      "name": "no finding named",
+      "call": "describe",
+      "event": {
+        "origin": {
+          "pushed_by": "Sara"
+        },
+        "headline": []
+      },
+      "contract": "Pets API",
+      "expect": "Pets API changed (by Sara)."
+    },
+    {
+      "name": "nothing known about the origin",
+      "call": "originLine",
+      "event": {},
+      "expect": ""
+    },
+    {
+      "name": "pushed by someone else",
+      "call": "originLine",
+      "event": {
+        "origin": {
+          "author": "Amin",
+          "pushed_by": "Sara",
+          "branch": "main",
+          "commit_sha": "a81f12c9e0"
+        }
+      },
+      "expect": "by Amin (pushed by Sara) · main · a81f12c"
+    },
+    {
+      "name": "received as provider",
+      "call": "projectOf",
+      "event": {
+        "recipient_project_id": "backend"
+      },
+      "expect": "backend"
+    },
+    {
+      "name": "received from an older server",
+      "call": "projectOf",
+      "event": {},
+      "expect": "web"
+    },
+    {
+      "name": "a draft is at most risky",
+      "call": "shownSeverity",
+      "event": {
+        "kind": "draft"
+      },
+      "expect": "risky"
+    },
+    {
+      "name": "a safe draft stays safe",
+      "call": "shownSeverity",
+      "event": {
+        "kind": "draft",
+        "max_severity": "safe"
+      },
+      "expect": "safe"
+    },
+    {
+      "name": "a merged change",
+      "call": "shownSeverity",
+      "event": {},
+      "expect": "breaking"
+    },
+    {
+      "name": "commands of a contract change",
+      "call": "commands",
+      "event": {},
+      "expect": [
+        "showChange",
+        "acknowledge",
+        "regenerateClient"
+      ]
+    },
+    {
+      "name": "commands of a seen change",
+      "call": "commands",
+      "event": {
+        "acknowledged": true
+      },
+      "expect": [
+        "showChange",
+        "regenerateClient"
+      ]
+    },
+    {
+      "name": "commands without a contract version",
+      "call": "commands",
+      "event": {
+        "kind": "code",
+        "to_version_id": null
+      },
+      "expect": [
+        "showChange",
+        "acknowledge"
+      ]
+    },
+    {
+      "name": "commands of a draft",
+      "call": "commands",
+      "event": {
+        "kind": "draft"
+      },
+      "expect": [
+        "showChange",
+        "acknowledge"
+      ]
+    },
+    {
+      "name": "commands of a usage change",
+      "call": "commands",
+      "event": {
+        "kind": "usage"
+      },
+      "expect": [
+        "showChange",
+        "acknowledge"
+      ]
+    },
+    {
+      "name": "commands of the provider's own change",
+      "call": "commands",
+      "event": {
+        "kind": "code",
+        "recipient_role": "provider",
+        "recipient_project_id": "backend",
+        "to_version_id": null
+      },
+      "expect": [
+        "showChange",
+        "acknowledge",
+        "proposeContractPatch"
+      ]
+    },
+    {
+      "name": "nothing open, reviews running",
+      "call": "status",
+      "state": {
+        "open": [],
+        "reviewing": 2,
+        "projects": [
+          "web"
+        ],
+        "live": true,
+        "mode": "stream",
+        "unreachable": [],
+        "forbidden": []
+      },
+      "expect": {
+        "level": "ok",
+        "text": "API OK",
+        "tooltip": "Developer Assistant\nAI review running for 2 more changes\nweb: Live"
+      }
+    },
+    {
+      "name": "one project cannot be reached",
+      "call": "status",
+      "state": {
+        "open": [
+          {}
+        ],
+        "reviewing": 0,
+        "projects": [
+          "web",
+          "admin"
+        ],
+        "live": true,
+        "mode": "longpoll",
+        "unreachable": [
+          "admin"
+        ],
+        "forbidden": []
+      },
+      "expect": {
+        "level": "breaking",
+        "text": "API 1 change · admin unreachable",
+        "tooltip": "Developer Assistant\nweb: Live (long polling: this network or tunnel holds back streamed updates)\nadmin: could not be reached, trying again automatically"
+      }
+    },
+    {
+      "name": "reconnecting, and access lost",
+      "call": "status",
+      "state": {
+        "open": [
+          {
+            "max_severity": "risky"
+          },
+          {
+            "kind": "draft"
+          }
+        ],
+        "reviewing": 0,
+        "projects": [
+          "web",
+          "admin"
+        ],
+        "live": false,
+        "mode": "stream",
+        "unreachable": [],
+        "forbidden": [
+          "admin"
+        ]
+      },
+      "expect": {
+        "level": "risky",
+        "text": "API 2 changes",
+        "tooltip": "Developer Assistant\nweb: Reconnecting (checking every 2 minutes)\nadmin: you no longer have access"
+      }
+    },
+    {
+      "name": "the checkout is at the indexed commit",
+      "call": "callSitesNote",
+      "from": {
+        "revision_id": "rev_1",
+        "commit_sha": "dddddddddddddddddddddddddddddddddddddddd",
+        "branch": "develop",
+        "indexed_at": "2026-11-30 08:00:00"
+      },
+      "head": "dddddddddddddddddddddddddddddddddddddddd",
+      "expect": null
+    },
+    {
+      "name": "the checkout is unknown",
+      "call": "callSitesNote",
+      "from": {
+        "revision_id": "rev_1",
+        "commit_sha": "dddddddddddddddddddddddddddddddddddddddd",
+        "branch": "develop",
+        "indexed_at": "2026-11-30 08:00:00"
+      },
+      "head": null,
+      "expect": null
+    },
+    {
+      "name": "the indexed commit is unknown",
+      "call": "callSitesNote",
+      "from": null,
+      "head": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "expect": null
+    },
+    {
+      "name": "another commit is indexed",
+      "call": "callSitesNote",
+      "from": {
+        "revision_id": "rev_1",
+        "commit_sha": "dddddddddddddddddddddddddddddddddddddddd",
+        "branch": "develop",
+        "indexed_at": "2026-11-30 08:00:00"
+      },
+      "head": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "expect": "Call sites come from commit ddddddd on develop, indexed 2026-11-30 08:00; your checkout is at eeeeeee. Lines are re-found in your files, but calls added since then are not checked."
+    },
+    {
+      "name": "a mock is reported once, by the newest contract change",
+      "call": "staleMocks",
+      "contract": "Orders API",
+      "details": [
+        {
+          "seq": 1,
+          "kind": "contract",
+          "mocks": [
+            {
+              "file": "src/mocks/handlers.ts",
+              "test": "orders > lists",
+              "line": 12,
+              "operation": "GET /orders",
+              "fields": [
+                "total"
+              ],
+              "problem": "old"
+            }
+          ]
+        },
+        {
+          "seq": 2,
+          "kind": "contract",
+          "mocks": [
+            {
+              "file": "src/mocks/handlers.ts",
+              "test": "orders > lists",
+              "line": 12,
+              "operation": "GET /orders",
+              "fields": [
+                "total"
+              ],
+              "problem": "total is string, the contract says number"
+            }
+          ]
+        },
+        {
+          "seq": 3,
+          "kind": "draft",
+          "mocks": [
+            {
+              "file": "src/mocks/handlers.ts",
+              "test": "orders > lists",
+              "line": 12,
+              "operation": "GET /orders",
+              "fields": [
+                "total"
+              ],
+              "problem": "draft"
+            }
+          ]
+        }
+      ],
+      "expect": [
+        {
+          "projectId": "web",
+          "file": "src/mocks/handlers.ts",
+          "line": 12,
+          "eventId": "ce_2",
+          "message": "This mock of GET /orders no longer matches Orders API (total): total is string, the contract says number. Test \"orders > lists\" may pass while the real API differs."
+        }
+      ]
+    },
+    {
+      "name": "a draft that affects calls",
+      "call": "draftSummary",
+      "contract": "Pets API",
+      "preview": {
+        "source_id": "cs_1",
+        "base_version_id": "cv_1",
+        "draft_hash": "h",
+        "unchanged": false,
+        "max_severity": "breaking",
+        "summary": {
+          "breaking": 2,
+          "risky": 1,
+          "safe": 0
+        },
+        "items": [],
+        "consumers": [
+          {
+            "project_id": "web",
+            "call_count": 3,
+            "calls": []
+          },
+          {
+            "project_id": "admin",
+            "call_count": 0,
+            "calls": []
+          }
+        ]
+      },
+      "expect": "Your uncommitted change to Pets API affects 3 calls in web."
+    },
+    {
+      "name": "a draft without matching calls",
+      "call": "draftSummary",
+      "contract": "Pets API",
+      "preview": {
+        "source_id": "cs_1",
+        "base_version_id": "cv_1",
+        "draft_hash": "h",
+        "unchanged": false,
+        "max_severity": "breaking",
+        "summary": {
+          "breaking": 2,
+          "risky": 1,
+          "safe": 0
+        },
+        "items": [],
+        "consumers": [
+          {
+            "project_id": "admin",
+            "call_count": 0,
+            "calls": []
+          }
+        ]
+      },
+      "expect": "Your uncommitted change to Pets API touches 3 operation changes (no matching calls found in admin)."
+    },
+    {
+      "name": "a draft nobody follows",
+      "call": "draftSummary",
+      "contract": "Pets API",
+      "preview": {
+        "source_id": "cs_1",
+        "base_version_id": "cv_1",
+        "draft_hash": "h",
+        "unchanged": false,
+        "max_severity": "breaking",
+        "summary": {
+          "breaking": 2,
+          "risky": 1,
+          "safe": 0
+        },
+        "items": [],
+        "consumers": []
+      },
+      "expect": "Your uncommitted change to Pets API has 3 breaking or risky changes (no project follows this contract yet)."
+    },
+    {
+      "name": "a client from another version",
+      "call": "clientIsBehind",
+      "made": "cv_1",
+      "followed": "cv_2",
+      "expect": true
+    },
+    {
+      "name": "a client from the followed version",
+      "call": "clientIsBehind",
+      "made": "cv_1",
+      "followed": "cv_1",
+      "expect": false
+    },
+    {
+      "name": "a client whose project follows nothing",
+      "call": "clientIsBehind",
+      "made": "cv_1",
+      "followed": null,
+      "expect": false
+    },
+    {
+      "name": "a remote with a user name and password",
+      "call": "withoutCredentials",
+      "remote": "https://amin:s3cr3t@git.example/shop/web.git",
+      "expect": "https://git.example/shop/web.git"
+    },
+    {
+      "name": "an SSH remote stays as it is",
+      "call": "withoutCredentials",
+      "remote": "git@git.example:shop/web.git",
+      "expect": "git@git.example:shop/web.git"
+    },
+    {
+      "name": "an at sign in the path is not a user",
+      "call": "withoutCredentials",
+      "remote": "https://git.example/@shop/web.git",
+      "expect": "https://git.example/@shop/web.git"
+    },
+    {
+      "name": "a generated file in a folder below stays inside",
+      "call": "staysInside",
+      "path": "models/pet.ts",
+      "expect": true
+    },
+    {
+      "name": "a generated file may not go up",
+      "call": "staysInside",
+      "path": "../../.git/hooks/pre-commit",
+      "expect": false
+    },
+    {
+      "name": "a generated file may not go up from below",
+      "call": "staysInside",
+      "path": "models/../../x.ts",
+      "expect": false
+    },
+    {
+      "name": "a generated file may not start at the root",
+      "call": "staysInside",
+      "path": "/etc/x",
+      "expect": false
+    },
+    {
+      "name": "a generated file may not name a drive",
+      "call": "staysInside",
+      "path": "C:/x.ts",
+      "expect": false
+    },
+    {
+      "name": "a generated file may not use backslashes",
+      "call": "staysInside",
+      "path": "..\\x.ts",
+      "expect": false
+    },
+    {
+      "name": "a generated file may not be in .git",
+      "call": "staysInside",
+      "path": ".GIT/config",
+      "expect": false
+    },
+    {
+      "name": "a generated file needs a name",
+      "call": "staysInside",
+      "path": "",
+      "expect": false
+    }
+  ]
+}

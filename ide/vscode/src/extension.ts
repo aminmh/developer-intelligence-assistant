@@ -11,7 +11,7 @@ import { Delivery, isTokenRejected, retryUntilReachable } from './delivery';
 import { DIAGNOSTIC_SOURCE, ImpactDiagnostics } from './diagnostics';
 import { DraftWatcher, gitHead } from './drafts';
 import { atLeast, callSitesNote, canProposeContractPatch, canRegenerate, CLIENT_MANIFEST, clientIsBehind, describe, EventList,
-  originLine, projectOf, shownSeverity, statusLines, title, underReview, type ChangeEvent, type ClientManifest, type EventDetail,
+  originLine, projectOf, shownSeverity, statusLines, staysInside, title, underReview, type ChangeEvent, type ClientManifest, type EventDetail,
   type Severity } from './model';
 import { ChangesTree } from './tree';
 
@@ -437,6 +437,11 @@ class Controller implements vscode.Disposable {
       title: 'Developer Assistant: generating client code' }, () => this.api!.generate(sourceId, versionId, kind))
       .then((value) => value, (error) => { void vscode.window.showErrorMessage(`Developer Assistant: ${error.message}`); return undefined; });
     if (!result) return false;
+    const outside = result.files.find((file) => !staysInside(file.path));
+    if (outside) {
+      void vscode.window.showErrorMessage(`Developer Assistant: nothing was written. The server named a file outside the folder: ${outside.path}`);
+      return false;
+    }
     const folder = vscode.Uri.joinPath(root, setting('generatedClient.outputDir', 'src/api/generated'));
     for (const file of result.files) this.generated.set(`/${key}/${file.path}`, file.content);
     const choice = await vscode.window.showInformationMessage(

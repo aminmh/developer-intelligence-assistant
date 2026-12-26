@@ -1,0 +1,149 @@
+{
+  "about": "Lines and columns are zero-based in results; `line` in a case is the server's one-based line.",
+  "cases": [
+    {
+      "name": "literal parts of a path, longest first",
+      "needles": "GET /api/pets/${id}/photos",
+      "expect": [
+        "/api/pets/",
+        "/photos"
+      ]
+    },
+    {
+      "name": "the host is not part of the path",
+      "needles": "POST https://shop.example/api/orders",
+      "expect": [
+        "/api/orders"
+      ]
+    },
+    {
+      "name": "a request without literal parts",
+      "needles": "GET ${base}",
+      "expect": []
+    },
+    {
+      "name": "route parameters in two notations",
+      "needles": "GET /shops/{shop}/orders/:order/lines",
+      "expect": [
+        "/orders/",
+        "/shops/",
+        "/lines"
+      ]
+    },
+    {
+      "name": "the reported line still holds the request",
+      "find": "GET /api/pets/${id}",
+      "line": 3,
+      "text": "import x\n\nexport const getPet = (id) => http.get(`/api/pets/${id}`);",
+      "expect": {
+        "line": 2,
+        "startColumn": 40,
+        "endColumn": 50,
+        "exact": true
+      }
+    },
+    {
+      "name": "the request moved down",
+      "find": "GET /api/pets/${id}",
+      "line": 3,
+      "text": "import x\nimport y\n// comment\n\nexport const getPet = (id) => http.get(`/api/pets/${id}`);",
+      "expect": {
+        "line": 4,
+        "startColumn": 40,
+        "endColumn": 50,
+        "exact": false
+      }
+    },
+    {
+      "name": "the nearest of two lines wins, the one above first",
+      "find": "GET /pets",
+      "line": 3,
+      "text": "get('/pets')\nget('/pets')\n\nget('/pets')",
+      "expect": {
+        "line": 1,
+        "startColumn": 5,
+        "endColumn": 10,
+        "exact": false
+      }
+    },
+    {
+      "name": "the request is gone",
+      "find": "GET /api/pets/${id}",
+      "line": 1,
+      "text": "nothing here",
+      "expect": null
+    },
+    {
+      "name": "a line after the end of the file",
+      "find": "GET /api/pets/${id}",
+      "line": 999,
+      "text": "import x\n\nexport const getPet = (id) => http.get(`/api/pets/${id}`);",
+      "expect": {
+        "line": 2,
+        "startColumn": 40,
+        "endColumn": 50,
+        "exact": true
+      }
+    },
+    {
+      "name": "no line reported",
+      "find": "GET /api/pets/${id}",
+      "line": null,
+      "text": "import x\n\nexport const getPet = (id) => http.get(`/api/pets/${id}`);",
+      "expect": {
+        "line": 2,
+        "startColumn": 40,
+        "endColumn": 50,
+        "exact": false
+      }
+    },
+    {
+      "name": "Windows line ends, and a letter outside the basic plane before the match",
+      "find": "GET /pets",
+      "line": 2,
+      "text": "// a\r\n/* 😀 */ get('/pets')\r\n",
+      "expect": {
+        "line": 1,
+        "startColumn": 14,
+        "endColumn": 19,
+        "exact": true
+      }
+    },
+    {
+      "name": "a method in YAML",
+      "operation": "POST /pets",
+      "text": "openapi: 3.0.3\npaths:\n  /pets:\n    get:\n      summary: list\n    post:\n      summary: add\n  /pets/{id}:\n    delete:\n      summary: remove",
+      "expect": 5
+    },
+    {
+      "name": "a method of the second path in YAML",
+      "operation": "DELETE /pets/{id}",
+      "text": "openapi: 3.0.3\npaths:\n  /pets:\n    get:\n      summary: list\n    post:\n      summary: add\n  /pets/{id}:\n    delete:\n      summary: remove",
+      "expect": 8
+    },
+    {
+      "name": "the method is missing: the path line",
+      "operation": "GET /pets/{id}",
+      "text": "openapi: 3.0.3\npaths:\n  /pets:\n    get:\n      summary: list\n    post:\n      summary: add\n  /pets/{id}:\n    delete:\n      summary: remove",
+      "expect": 7
+    },
+    {
+      "name": "the path is missing",
+      "operation": "GET /owners",
+      "text": "openapi: 3.0.3\npaths:\n  /pets:\n    get:\n      summary: list\n    post:\n      summary: add\n  /pets/{id}:\n    delete:\n      summary: remove",
+      "expect": null
+    },
+    {
+      "name": "not an operation",
+      "operation": "pets",
+      "text": "openapi: 3.0.3\npaths:\n  /pets:\n    get:\n      summary: list\n    post:\n      summary: add\n  /pets/{id}:\n    delete:\n      summary: remove",
+      "expect": null
+    },
+    {
+      "name": "a method in JSON",
+      "operation": "POST /pets",
+      "text": "{\n  \"paths\": {\n    \"/pets\": {\n      \"get\": {},\n      \"post\": {}\n    }\n  }\n}",
+      "expect": 4
+    }
+  ]
+}

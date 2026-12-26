@@ -329,3 +329,14 @@ export const CLIENT_MANIFEST = '.developer-assistant.json';
 export function clientIsBehind(manifest: ClientManifest | undefined, followedVersionId: string | null | undefined): boolean {
   return Boolean(manifest && followedVersionId && manifest.version_id !== followedVersionId);
 }
+
+/** Whether a path stays in the folder it is relative to. The paths of generated files come from the server. */
+export function staysInside(path: string): boolean {
+  return Boolean(path.trim()) && !/[\\:\0]/.test(path)
+    && path.split('/').every((part) => part && part !== '.' && part !== '..' && part.toLowerCase() !== '.git');
+}
+
+/** A Git remote without the user name and password that some checkouts keep in it. */
+export function withoutCredentials(remote: string): string {
+  return remote.replace(/^(https?:\/\/)[^/@]*@/i, '$1');
+}

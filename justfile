@@ -415,3 +415,20 @@ ide-tunnel-cloudflare port="3080":
 # Keep the IDE gateway and its tunnel running: install --tunnel frp|cloudflare, status, or uninstall.
 ide-services *args:
     @python3 "{{root_dir}}/scripts/ide-services.py" {{args}}
+
+# Test the IDE clients: the shared cases and each client's own tests. The JetBrains part needs Java 25 (JAVA_HOME).
+ide-test:
+    @cd "{{root_dir}}/ide/vscode" && npm test
+    @cd "{{root_dir}}/ide/jetbrains" && ./gradlew test
+
+# Check the JetBrains plugin against one IDE version, for example: just ide-jetbrains-verify WebStorm:2026.3.2 (none: all six).
+ide-jetbrains-verify ide="":
+    @cd "{{root_dir}}/ide/jetbrains" && ./gradlew verifyPlugin {{ if ide == "" { "" } else { "-PverifyIde=" + ide } }}
+
+# Build the installable zip of the JetBrains plugin in ide/jetbrains/build/distributions/.
+ide-jetbrains-build:
+    @cd "{{root_dir}}/ide/jetbrains" && ./gradlew buildPlugin
+
+# Build the files of the JetBrains update site in ide/jetbrains/build/update-site/. Signed when PLUGIN_KEY_FILE is set (see ide/jetbrains/README.md).
+ide-jetbrains-release:
+    @cd "{{root_dir}}/ide/jetbrains" && ./gradlew updateSite

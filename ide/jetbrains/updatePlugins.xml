@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A custom plugin repository: IDEs that know this file's address offer the plugin and its updates. The `updateSite` task fills it in. -->
+<plugins>
+  <plugin id="io.github.aminmh.developer-assistant" url="${file}" version="${version}">
+    <idea-version since-build="${since}"/>
+    <name>Developer Assistant</name>
+    <description><![CDATA[Warns you when a change to a back-end API affects your code.]]></description>
+  </plugin>
+</plugins>

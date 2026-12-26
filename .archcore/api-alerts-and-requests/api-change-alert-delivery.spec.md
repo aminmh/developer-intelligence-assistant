@@ -14,7 +14,7 @@ Remove the five limits of API change alerts named in the user guide: the delay b
 
 This spec covers when alerts are produced, how they reach an IDE, and the small panel changes that the new states need. What counts as a change, its severity, branches and drafts stay in @.archcore/frontend-assist/contract-change-notifications.spec.md (the *alerts spec*), which this one amends (see Amendments). The relay design comes from @.archcore/frontend-assist/api-change-alerts-through-an-event-relay.rfc.md (the *relay RFC*).
 
-Excluded: a relay that we host for several customers, end-to-end sealing (required before any hosted relay), code generation through the relay, faster indexing itself, and IDEs other than VS Code.
+Excluded: a relay that we host for several customers, end-to-end sealing (required before any hosted relay), code generation through the relay, faster indexing itself, and IDEs other than VS Code (JetBrains IDEs: @.archcore/api-alerts-and-requests/jetbrains-api-alert-plugin.spec.md).
 
 | # | Limit today | Cause in the code | Solution |
 |---|---|---|---|

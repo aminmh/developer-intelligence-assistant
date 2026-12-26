@@ -1,0 +1,55 @@
+<idea-plugin>
+  <id>io.github.aminmh.developer-assistant</id>
+  <name>Developer Assistant</name>
+  <vendor url="https://github.com/aminmh/developer-intelligence-assistant">Developer Assistant</vendor>
+  <description><![CDATA[
+    <p>Warns you when a change to a back-end API affects your code.</p>
+    <ul>
+      <li>A notification when a contract or the back-end code behind it changes, with who changed it and where.</li>
+      <li>A mark on every line that calls the changed operation.</li>
+      <li>A list of all changes, what each one breaks, and the calls it affects.</li>
+      <li>Client code generated from the new contract, written only after you have seen the differences.</li>
+      <li>For back-end developers: what a contract change would break, before it is committed.</li>
+    </ul>
+    <p>You need a Developer Assistant server and an IDE token from its settings.</p>
+  ]]></description>
+
+  <!-- Only what every IDE has. -->
+  <depends>com.intellij.modules.platform</depends>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <postStartupActivity implementation="io.github.aminmh.developerassistant.AlertsStartup"/>
+    <applicationConfigurable parentId="tools" id="developerAssistant" displayName="Developer Assistant"
+                             instance="io.github.aminmh.developerassistant.settings.AlertConfigurable"/>
+    <toolWindow id="API Changes" anchor="bottom" icon="/icons/changes.svg" factoryClass="io.github.aminmh.developerassistant.ui.ChangesToolWindow"/>
+    <statusBarWidgetFactory id="DeveloperAssistant.Status" implementation="io.github.aminmh.developerassistant.ui.StatusWidgetFactory"/>
+    <notificationGroup id="Developer Assistant" displayType="BALLOON"/>
+    <notificationGroup id="Developer Assistant: breaking changes" displayType="STICKY_BALLOON"/>
+    <!-- No language: it runs in files of every language. -->
+    <localInspection implementationClass="io.github.aminmh.developerassistant.ui.AffectedCallInspection" shortName="DeveloperAssistantAffectedCall"
+                     displayName="Call affected by an API change" groupName="Developer Assistant" enabledByDefault="true" level="WARNING"/>
+  </extensions>
+
+  <applicationListeners>
+    <listener class="io.github.aminmh.developerassistant.TrustListener" topic="com.intellij.ide.trustedProjects.TrustedProjectsListener"/>
+  </applicationListeners>
+
+  <actions>
+    <group id="DeveloperAssistant.ToolWindow">
+      <action id="DeveloperAssistant.SignIn" class="io.github.aminmh.developerassistant.ui.SignInAction"
+              text="Sign In to Developer Assistant…" icon="AllIcons.General.User"/>
+      <action id="DeveloperAssistant.Refresh" class="io.github.aminmh.developerassistant.ui.RefreshAction"
+              text="Refresh API Changes" icon="AllIcons.Actions.Refresh"/>
+      <action id="DeveloperAssistant.Projects" class="io.github.aminmh.developerassistant.ui.ChooseProjectsAction"
+              text="Choose Developer Assistant Projects…" icon="AllIcons.Nodes.Module"/>
+      <action id="DeveloperAssistant.Settings" class="io.github.aminmh.developerassistant.ui.OpenSettingsAction"
+              text="Developer Assistant Settings" icon="AllIcons.General.Settings"/>
+      <action id="DeveloperAssistant.SignOut" class="io.github.aminmh.developerassistant.ui.SignOutAction"
+              text="Sign Out of Developer Assistant" icon="AllIcons.Actions.Exit"/>
+    </group>
+    <action id="DeveloperAssistant.CheckContract" class="io.github.aminmh.developerassistant.ui.CheckContractAction"
+            text="Check What This Contract Change Breaks" icon="AllIcons.Actions.Preview">
+      <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+    </action>
+  </actions>
+</idea-plugin>
