@@ -51,7 +51,7 @@ export function registerPlanningRoutes(server: Express, deps: PlanningDependenci
       const caller = allowed(req, res, needed); if (!caller) return;
       const { id } = req.params as { id?: string };
       if (id !== undefined && !ID.test(id)) return res.status(404).json({ detail: 'It was not found. Reload the page.' });
-      const json = ['post', 'put', 'patch'].includes(method) && !path.endsWith('/recommendations');
+      const json = ['post', 'put', 'patch'].includes(method) && !['/recommendations', '/jira/check', '/jira/sync'].includes(path);
       return forward(req, res, caller.sub, path.replace(':id', id ?? ''), json
         ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req.body ?? {}) } : {}, method === 'get' && !path ? { role: caller.role } : {});
     });
@@ -74,6 +74,13 @@ export function registerPlanningRoutes(server: Express, deps: PlanningDependenci
   route('post', '/recommendations', 'operator');
   route('post', '/recommendations/:id/decisions', 'operator');
   route('put', '/suggestions/:id', 'operator');
+  // The Jira token goes one way: into the API, which keeps it encrypted. No answer holds it.
+  route('put', '/jira', 'admin');
+  route('delete', '/jira', 'admin');
+  route('post', '/jira/check', 'admin');
+  route('post', '/jira/links', 'operator');
+  route('delete', '/jira/links/:id', 'operator');
+  route('post', '/jira/sync', 'operator');
 
   // The file itself is the body, so it is read only after the caller may import.
   const file = express.raw({ type: 'application/octet-stream', limit: MAX_FILE });

@@ -19,9 +19,10 @@ Exists:
 - @api/Python-Service/app/planning/: store, imports, candidates, priority, recommendation, endpoints under `/planning/projects/{project_id}`.
 - `planning.sqlite`: every table holds `project_id`.
 - @web/src/server/planningRoutes.ts and @web/src/components/PlanningView.vue: panels Recommendation, Roadmap, Inputs, Decisions.
+- @api/Python-Service/app/planning/jira/: connection, client, links and sync. @api/Python-Service/app/infra/public_https.py makes every outbound request.
 - @web/src/server/oidcAuth.ts: adding a request is the only write that a viewer may do.
 
-Planned, no file exists yet: Jira, velocity, assignment, GitLab and next task; the panels Assign and My next task; GitLab merge request events in @web/src/server/gitWebhookRoutes.ts; a notification that links to DIA in `ide/vscode/` and `ide/jetbrains/`.
+Planned, no file exists yet: velocity, assignment, GitLab and next task; the panels Assign and My next task; GitLab merge request events in @web/src/server/gitWebhookRoutes.ts; a notification that links to DIA in `ide/vscode/` and `ide/jetbrains/`.
 
 | Role | May do |
 |---|---|
@@ -53,7 +54,7 @@ Ranking
 Jira
 14. WHEN Planning syncs Jira, it MUST leave out issues that have a security level.
 15. WHEN Planning stores an issue, it MUST NOT store its description or comments.
-16. WHEN a stored issue row is older than 180 days, Planning MUST delete it.
+16. WHEN an issue was finished more than 180 days ago, or left every link, Planning MUST delete its row at the next sync that finds this.
 
 Velocity and assignment
 17. WHEN Planning computes velocity, it MUST use the board's last 6 closed sprints, or the last 12 weeks without sprints.
@@ -77,7 +78,10 @@ Next task
 - No prompt, MCP answer or export holds a person's velocity or measure, an e-mail address, or a name from the owner and capacity fields. A name that Planning doesn't know can stay in free text, and the consent switch says so.
 - A skipped suggestion and its reason are never a measure.
 - Planning works with every other optional module off, and names the source that is off.
-- Tokens never appear in an answer, a log or the browser.
+- Tokens never appear in an answer, a log or the browser. A token is encrypted for one project and one address, so a changed address needs the token again.
+- Every Jira query is limited to the Jira projects that an admin named. Members of the DIA project see all issues of these projects that the shared account can read and that have no security level.
+- Outbound requests use HTTPS, follow no redirect and connect to the address that was checked. Private addresses need `PLANNING_ALLOW_PRIVATE_HOSTS=1`; loopback and link-local addresses are always refused.
+- A refused token stops the timed sync until someone saves the connection or starts a sync, because repeated failures can lock the shared account.
 - Every reason shown for an assignment or next-task suggestion is written by code. Reasons in the ranked list that the model wrote are marked as AI.
 - A move applies to the list it was made on. A new list starts from the computed order.
 
@@ -95,6 +99,7 @@ Next task
 Tests in `api/Python-Service/app/tests/`, run with `python -m pytest tests/<file>`:
 
 - 1–4, F1: @api/Python-Service/app/tests/test_planning_imports.py
+- 5–6, 14–16, F2: @api/Python-Service/app/tests/test_planning_jira.py
 - 7–13, F4: @api/Python-Service/app/tests/test_planning_ranking.py
 - Endpoints, consent, F6: @api/Python-Service/app/tests/test_planning_http.py
 - Roles: @web/tests/planningRoutes.test.ts and @web/tests/serverMode.test.ts (the sign-in guard)
@@ -102,7 +107,6 @@ Tests in `api/Python-Service/app/tests/`, run with `python -m pytest tests/<file
 
 Planned, none exists yet:
 
-- 5–6, 14–16, F2: `test_planning_jira.py`
 - 17–22, F3: `test_planning_assignment.py`
 - 23–29, F5: `test_planning_next_task.py`
 

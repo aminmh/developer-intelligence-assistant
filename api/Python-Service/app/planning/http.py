@@ -208,11 +208,14 @@ def _runs(project_id: str) -> tuple[bool, str | None]:
 def overview(project: Project) -> dict[str, Any]:
     from runtime import llm
 
+    from planning.jira.http import jira_view
+
     store = _store()
     running, failed = _runs(project)
     names = {row["goal_id"]: row["title"] for row in store.rows("planning_goals", project)}
     items = [row | {"goal": names.get(row["goal_id"], "")} for row in store.rows("planning_items", project, "position")]
     return {"model": {"consent": store.model_consent(project), "configured": llm.remote_configured()},
+            "jira": jira_view(store, project),
             "roadmaps": [{key: value for key, value in row.items() if key != "layout_json"} | {"items": [item for item in items if item["roadmap_id"] == row["roadmap_id"]]}
                          for row in store.rows("planning_roadmaps", project)],
             "goals": store.rows("planning_goals", project), "requests": store.rows("planning_requests", project, "created_at DESC"),

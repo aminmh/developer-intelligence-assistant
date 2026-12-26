@@ -56,9 +56,30 @@ _SCHEMA = (
         candidate_id TEXT NOT NULL, title TEXT NOT NULL, action TEXT NOT NULL, before_id TEXT, reason TEXT NOT NULL,
         actor TEXT NOT NULL, at TEXT NOT NULL, inputs_hash TEXT NOT NULL, row_json TEXT NOT NULL)""",
     "CREATE INDEX IF NOT EXISTS planning_decisions_project ON planning_decisions(project_id, decision_id)",
+    # Jira (planning/jira). The token is encrypted; ``fields_json`` holds the ids of the points and epic fields.
+    """CREATE TABLE IF NOT EXISTS planning_jira (
+        project_id TEXT PRIMARY KEY, base_url TEXT NOT NULL, username TEXT NOT NULL DEFAULT '', token_enc TEXT NOT NULL,
+        project_keys_json TEXT NOT NULL, fields_json TEXT NOT NULL DEFAULT '{"epic": null, "points": null}',
+        statuses_json TEXT NOT NULL DEFAULT '{}', last_sync_at TEXT, last_full_at TEXT, last_try_at TEXT,
+        last_error TEXT, paused INTEGER NOT NULL DEFAULT 0,
+        left_out INTEGER NOT NULL DEFAULT 0, updated_by TEXT NOT NULL, updated_at TEXT NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS planning_jira_links (
+        link_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL, label TEXT NOT NULL,
+        jql TEXT NOT NULL, board_id TEXT, url TEXT NOT NULL, error TEXT, created_by TEXT NOT NULL, created_at TEXT NOT NULL,
+        UNIQUE (project_id, kind, ref))""",
+    """CREATE TABLE IF NOT EXISTS planning_jira_issues (
+        project_id TEXT NOT NULL, issue_key TEXT NOT NULL, title TEXT NOT NULL, type TEXT NOT NULL, status_id TEXT NOT NULL,
+        status TEXT NOT NULL, category TEXT NOT NULL, priority TEXT, assignee TEXT, points REAL, epic_key TEXT,
+        components_json TEXT NOT NULL, labels_json TEXT NOT NULL, created_at TEXT, updated_at TEXT, resolved_at TEXT, due_on TEXT,
+        blocked_by_json TEXT NOT NULL, blocks_json TEXT NOT NULL, history_json TEXT NOT NULL, link_ids_json TEXT NOT NULL,
+        seen_at TEXT NOT NULL, PRIMARY KEY (project_id, issue_key))""",
+    """CREATE TABLE IF NOT EXISTS planning_jira_sprints (
+        project_id TEXT NOT NULL, board_id TEXT NOT NULL, sprint_id TEXT NOT NULL, name TEXT NOT NULL, state TEXT NOT NULL,
+        start_at TEXT, end_at TEXT, PRIMARY KEY (project_id, board_id, sprint_id))""",
 )
 TABLES = ("planning_settings", "planning_roadmaps", "planning_items", "planning_goals", "planning_requests",
-          "planning_capacity", "planning_recommendations", "planning_suggestions", "planning_decisions")
+          "planning_capacity", "planning_recommendations", "planning_suggestions", "planning_decisions",
+          "planning_jira", "planning_jira_links", "planning_jira_issues", "planning_jira_sprints")
 KEPT_RECOMMENDATIONS = 50
 
 

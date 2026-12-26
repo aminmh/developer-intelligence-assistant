@@ -69,7 +69,7 @@ const addCapacity = () => send('/capacity', 'POST', { ...capacity, days: Number(
         <button v-if="operator" type="button" class="rt-btn rt-btn-sm" :disabled="busy" :aria-label="`Delete the capacity of ${row.label}`" @click="send(`/capacity/${row.capacity_id}`, 'DELETE')"><Trash2 aria-hidden="true" /></button></li></ul></section>
 
     <section class="rt-card" aria-labelledby="pl-model"><h2 id="pl-model" class="rt-sec-title"><Sparkles aria-hidden="true" />External model</h2>
-      <p class="rt-hint">When this is on, task titles and descriptions, goals, constraints and the total number of available days go to the external model, which writes the reasons. The text of a file goes only when an operator asks for it during an import.
+      <p class="rt-hint">When this is on, task titles and descriptions, goals, constraints and the total number of available days go to the external model, which writes the reasons. For Jira issues at the top of the list, DIA reads the description for that one request and doesn't keep it. The text of a file goes only when an operator asks for it during an import.
         DIA removes secrets, e-mail addresses, and names it knows from the owner and capacity fields. Other names in free text can still be sent. Without this, the ranking works the same, without written reasons.</p>
       <ToggleCard v-if="overview.role === 'admin'" :model-value="overview.model.consent" label="Send planning data to the external model" :disabled="busy" @update:model-value="send('/settings', 'PUT', { model_consent: $event })" />
       <p v-else class="rt-note">{{ overview.model.consent ? 'On' : 'Off' }}. A project admin can change this.</p>

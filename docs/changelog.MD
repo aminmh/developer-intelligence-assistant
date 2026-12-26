@@ -11,6 +11,7 @@
 - Import a roadmap from a spreadsheet, document, Markdown or text file, or a PDF with selectable text. You check what DIA read before it is saved, and a newer version first shows what changed.
 - Get one ranked list of what the project should do next, from the roadmap, the team's requests, goals and the problems DIA found. Every row shows how its score was made.
 - Accept, reject or move tasks; DIA records who decided, and why.
+- Connect Jira Data Center to rank its issues together with the roadmap. Paste a link to a board, filter, search, epic or release; DIA only reads.
 - A project admin can switch on reasons written by the external model. This is off by default and never changes the order.
 - Planning appears after the upgrade in installs that don't set `DIA_MODULES`, and in the `developer` and `team` bundles.
 

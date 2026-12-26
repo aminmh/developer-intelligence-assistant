@@ -1,4 +1,4 @@
-"""One list of what the project could do next: roadmap items, requests and the problems DIA found
+"""One list of what the project could do next: roadmap items, Jira issues, requests and the problems DIA found
 (.archcore/planning/planning.spec.md clause 7)."""
 from __future__ import annotations
 
@@ -17,7 +17,8 @@ logger = logging.getLogger(__name__)
 MAX_EVIDENCE = 40
 MAX_ROWS = 200
 HORIZON_DAYS = 14
-_SOURCE_ORDER = {"roadmap": 0, "request": 1, "evidence": 2}
+_SOURCE_ORDER = {"roadmap": 0, "jira": 1, "request": 2, "evidence": 3}
+_STATUS_OF_CATEGORY = {"new": "todo", "indeterminate": "in_progress"}
 _PRIORITY_ORDER = {"highest": 0, "high": 1, "medium": 2, "low": 3, None: 4}
 
 
@@ -34,7 +35,7 @@ def _candidate(identity: str, source: str, row: dict[str, Any], **more: Any) -> 
     return {"id": identity, "source": source, "title": row["title"], "detail": row.get("detail") or "", "status": row.get("status") or "todo",
             "start_on": row.get("start_on"), "due_on": row.get("due_on"), "size": row.get("size"), "priority": row.get("priority"),
             "jira_key": row.get("jira_key"), "goal_ids": [row["goal_id"]] if row.get("goal_id") else [], "owner": row.get("owner") or "",
-            "evidence_score": None, "evidence_count": 0, "merged": [], **more}
+            "evidence_score": None, "evidence_count": 0, "merged": [], "blocked_by": row.get("blocked_by") or [], **more}
 
 
 def _merge(group: list[dict[str, Any]]) -> dict[str, Any]:
@@ -47,6 +48,7 @@ def _merge(group: list[dict[str, Any]]) -> dict[str, Any]:
     first["priority"] = min((row["priority"] for row in group), key=_PRIORITY_ORDER.__getitem__)
     first["evidence_score"] = max((row["evidence_score"] for row in group if row["evidence_score"] is not None), default=None)
     first["evidence_count"] = sum(row["evidence_count"] for row in group)
+    first["blocked_by"] = sorted({key for row in group for key in row["blocked_by"]})
     for field in ("size", "jira_key", "owner", "detail"):
         first[field] = next((row[field] for row in group if row[field]), first[field])
     if any(row["status"] == "in_progress" for row in group):
@@ -85,13 +87,39 @@ def capacity_days(rows: list[dict[str, Any]], today: date) -> float | None:
     return round(total, 1) if found else None
 
 
+def jira_rows(store: PlanningStore, project_id: str) -> list[dict[str, Any]]:
+    """What the ranking uses of each stored Jira issue."""
+    return [{key: row[key] for key in ("issue_key", "title", "type", "category", "priority", "points", "due_on", "epic_key")} | {
+        "blocked_by": sorted(other["key"] for other in json.loads(row["blocked_by_json"]) if other["category"] != "done")}
+        for row in store.rows("planning_jira_issues", project_id, "issue_key")]
+
+
+def _jira_candidates(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Open issues. An epic is a container for its issues, not a task."""
+    epics = {row["epic_key"] for row in rows if row["epic_key"]}
+    return [_candidate(f"jira:{row['issue_key']}", "jira", {
+        "title": row["title"], "status": _STATUS_OF_CATEGORY.get(row["category"], "todo"), "due_on": row["due_on"], "priority": row["priority"],
+        "size": f"{row['points']:g}p" if row["points"] else None, "jira_key": row["issue_key"], "blocked_by": row["blocked_by"]}, origin=row["type"], section="")
+        for row in rows if row["category"] != "done" and row["issue_key"] not in epics and row["type"].lower() != "epic"]
+
+
+def _jira_coverage(store: PlanningStore, project_id: str) -> dict[str, Any]:
+    connection = next(iter(store.rows("planning_jira", project_id)), None)
+    if connection is None:
+        return {"status": "off"}
+    known = {"last_sync_at": connection["last_sync_at"], "left_out": connection["left_out"]}
+    if connection["last_error"] or not connection["last_sync_at"]:
+        return known | {"status": "unavailable", "reason": connection["last_error"] or "Jira has not been read yet."}
+    return known | {"status": "ok"}
+
+
 def local_inputs(store: PlanningStore, project_id: str) -> dict[str, Any]:
     """Everything people entered or confirmed that changes the ranking."""
     confirmed = [row for row in store.rows("planning_suggestions", project_id) if row["status"] == "confirmed"]
     roadmaps = {row["roadmap_id"]: row["name"] for row in store.rows("planning_roadmaps", project_id)}
     return {"items": [row | {"roadmap": roadmaps.get(row["roadmap_id"], "")} for row in store.rows("planning_items", project_id, "roadmap_id, position")],
             "requests": store.rows("planning_requests", project_id), "goals": store.rows("planning_goals", project_id),
-            "capacity": store.rows("planning_capacity", project_id),
+            "capacity": store.rows("planning_capacity", project_id), "jira": jira_rows(store, project_id),
             "goal_links": sorted((row["candidate_id"], row["target_id"]) for row in confirmed if row["kind"] == "goal"),
             "duplicates": sorted((row["candidate_id"], row["target_id"]) for row in confirmed if row["kind"] == "duplicate")}
 
@@ -121,7 +149,9 @@ def build(store: PlanningStore, project_id: str, *, today: date,
              for row in inputs["items"] if row["status"] not in ("done", "dropped")]
     found += [_candidate(f"request:{row['request_id']}", "request", row | {"status": "todo"}, origin="Request", section="")
               for row in inputs["requests"] if row["status"] == "open"]
-    coverage: dict[str, Any] = {"evidence": {"status": "ok"}}
+    finished = {row["issue_key"] for row in inputs["jira"] if row["category"] == "done"}
+    found = [row for row in found + _jira_candidates(inputs["jira"]) if row["jira_key"] not in finished]  # Jira knows best what is done
+    coverage: dict[str, Any] = {"evidence": {"status": "ok"}, "jira": _jira_coverage(store, project_id)}
     try:
         pack = evidence(project_id)
         # Only the title and the score go on: the facts name the owner of a check-in.
@@ -140,9 +170,14 @@ def build(store: PlanningStore, project_id: str, *, today: date,
     for row in found:
         row["goal_ids"] = sorted({*row["goal_ids"], *links.get(row["id"], [])} & goals.keys())
     left_out = rejected(store.decisions(project_id))
-    candidates = [row for row in merge(found, inputs["duplicates"]) if row["id"] not in left_out]
+    candidates = [row for row in merge(found, inputs["duplicates"]) if not left_out & {row["id"], *(other["id"] for other in row["merged"])}]
     for row in candidates:
         row["goals"] = [{key: goals[goal][key] for key in ("goal_id", "title", "importance")} for goal in row.pop("goal_ids")]
+    jira = next(iter(store.rows("planning_jira", project_id)), None)
+    allowed = set(json.loads(jira["project_keys_json"])) if jira else set()
+    for row in candidates:
+        ours = row["jira_key"] and row["jira_key"].rpartition("-")[0] in allowed
+        row["jira_url"] = f"{jira['base_url']}/browse/{row['jira_key']}" if ours else None
     rows = priority.rank(candidates, today)
     days = capacity_days(inputs["capacity"], today)
     priority.fit(rows, days)

@@ -25,6 +25,7 @@ services:
       APP_DEPLOYMENT_MODE: ${APP_DEPLOYMENT_MODE:-developer}
       # Encrypts the tokens DIA keeps itself. Unset, a local install uses a key file in its data folder.
       APP_SECRETS_KEY: ${APP_SECRETS_KEY:-}
+      PLANNING_ALLOW_PRIVATE_HOSTS: ${PLANNING_ALLOW_PRIVATE_HOSTS:-}
       ANALYZER_WORKER_CA_FILE: /run/analyzer-tls/worker-ca.crt
       ANALYZER_WORKER_CLIENT_CERT_FILE: /run/analyzer-tls/api.crt
       ANALYZER_WORKER_CLIENT_KEY_FILE: /run/analyzer-tls/api.key

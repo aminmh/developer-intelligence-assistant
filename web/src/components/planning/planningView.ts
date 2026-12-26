@@ -13,20 +13,25 @@ export interface Wish {
 export interface Capacity { capacity_id: string; label: string; days: number; starts_on: string; ends_on: string }
 export interface Part { part: string; points: number; reason: string }
 export interface Row {
-  id: string; source: 'roadmap' | 'request' | 'evidence'; origin: string; title: string; detail: string; owner: string; score: number; parts: Part[];
-  due_on: string | null; size: string | null; jira_key: string | null; waits: string | null; fit: 'fits' | 'over' | 'unknown' | null;
+  id: string; source: 'roadmap' | 'jira' | 'request' | 'evidence'; origin: string; title: string; detail: string; owner: string; score: number; parts: Part[];
+  due_on: string | null; size: string | null; jira_key: string | null; jira_url: string | null; waits: string | null; fit: 'fits' | 'over' | 'unknown' | null;
   merged: { id: string; source: string; title: string }[]; computed_position: number; moved?: boolean;
   decision: { action: string; reason: string; actor: string; at: string } | null; note: { why: string; risks: string[]; missing: string[] } | null;
 }
 export interface Suggestion { suggestion_id: string; kind: 'goal' | 'duplicate'; title: string; target_title: string; why: string }
-export interface Coverage { evidence: { status: 'ok' | 'off' | 'unavailable'; count?: number; unavailable?: string[]; reason?: string } }
+export interface Coverage { evidence: { status: 'ok' | 'off' | 'unavailable'; count?: number; unavailable?: string[]; reason?: string };
+  jira?: { status: 'ok' | 'off' | 'unavailable'; reason?: string; last_sync_at?: string | null; left_out?: number } }
+export interface Jira {
+  base_url: string; username: string; project_keys: string[]; last_sync_at: string | null; last_error: string | null; left_out: number; issues: number; syncing: boolean;
+  links: { link_id: string; kind: string; label: string; url: string; error: string | null; issues: number }[];
+}
 export interface Recommendation {
   recommendation_id: string; version: number; created_at: string; created_by: string; model: string | null; model_note: string | null; summary: string; rows: Row[];
   total: number; capacity_days: number | null; coverage: Coverage; inputs_changed: boolean; suggestions: Suggestion[];
   rejected_rows: { id: string; title: string; reason: string; actor: string; at: string }[];
 }
 export interface Overview {
-  role: Role; model: { consent: boolean; configured: boolean }; roadmaps: Roadmap[]; goals: Goal[]; requests: Wish[]; capacity: Capacity[];
+  role: Role; jira: Jira | null; model: { consent: boolean; configured: boolean }; roadmaps: Roadmap[]; goals: Goal[]; requests: Wish[]; capacity: Capacity[];
   recommendation: Recommendation | null; running: boolean; failed: string | null;
 }
 export interface Changes { added: string[]; removed: string[]; changed: { title: string; fields: Record<string, [string | null, string | null]> }[] }
@@ -39,7 +44,7 @@ export interface Decision { decision_id: number; version: number | null; title: 
 export const FILE_TYPES = '.xlsx,.csv,.docx,.md,.txt,.pdf';
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 export const STALE_DAYS = 7;
-export const SOURCES: Record<string, string> = { roadmap: 'Roadmap', request: 'Request', evidence: 'Problem DIA found' };
+export const SOURCES: Record<string, string> = { roadmap: 'Roadmap', jira: 'Jira', request: 'Request', evidence: 'Problem DIA found' };
 export const STATUSES: Record<string, string> = { todo: 'To do', in_progress: 'In progress', blocked: 'Blocked', done: 'Done', dropped: 'Dropped' };
 export const PRIORITIES: Record<string, string> = { highest: 'Highest', high: 'High', medium: 'Medium', low: 'Low' };
 export const PARTS: Record<string, string> = { goals: 'Goals', date: 'Due date', priority: 'Priority', evidence: 'Problems found', size: 'Size' };
@@ -49,6 +54,8 @@ export const FIELDS: Record<string, string> = {
   jira_key: 'Jira key', reference: 'Reference' };
 
 export const day = (value: string | null | undefined) => (value ? value.slice(0, 10) : '');
+/** Date and time in the reader's own time zone. */
+export const when = (value: string | null | undefined) => (value ? new Date(value).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'never');
 export const plural = (count: number, one: string, many = `${one}s`) => `${count.toLocaleString('en-US')} ${count === 1 ? one : many}`;
 export const canOperate = (role: Role) => role !== 'viewer';
 
@@ -60,9 +67,10 @@ export function staleSentence(found: Recommendation, now = Date.now()): string {
 }
 
 /** What the list could not see, said plainly; empty when nothing is missing. */
-export function coverageSentences({ evidence }: Coverage): string[] {
-  if (evidence.status !== 'ok') return [`Problems DIA found are not on the list. ${evidence.reason ?? ''}`.trim()];
-  return (evidence.unavailable ?? []).map((reason) => `Not read: ${reason}`);
+export function coverageSentences({ evidence, jira }: Coverage): string[] {
+  const other = jira?.status === 'unavailable' ? [`Jira was not up to date: ${jira.reason}${jira.last_sync_at ? ` Its last sync was ${when(jira.last_sync_at)}.` : ''}`] : [];
+  if (evidence.status !== 'ok') return [`Problems DIA found are not on the list. ${evidence.reason ?? ''}`.trim(), ...other];
+  return [...(evidence.unavailable ?? []).map((reason) => `Not read: ${reason}`), ...other];
 }
 
 export function fitSentence(row: Row, capacityDays: number | null): string {

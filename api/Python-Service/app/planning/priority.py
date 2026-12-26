@@ -83,6 +83,8 @@ def not_ready(candidate: dict[str, Any], today: date) -> str | None:
     """Why work cannot start now, or None."""
     if candidate["status"] == "blocked":
         return "It is blocked or on hold."
+    if candidate["blocked_by"]:
+        return f"It waits for {', '.join(candidate['blocked_by'])} in Jira."
     if candidate["start_on"] and date.fromisoformat(candidate["start_on"]) > today + timedelta(days=SOON_DAYS):
         return f"It is planned to start on {candidate['start_on']}."
     return None

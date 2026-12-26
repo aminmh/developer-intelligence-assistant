@@ -33,9 +33,10 @@ async function withServers(user: string | null, run: (base: string, received: an
 
 const OPERATOR: [string, string][] = [['PATCH', `/requests/${ID}`], ['DELETE', `/requests/${ID}`], ['POST', '/imports/apply'], ['POST', '/imports/preview'],
   ['DELETE', `/roadmaps/${ID}`], ['PATCH', `/items/${ID}`], ['POST', '/goals'], ['PUT', `/goals/${ID}`], ['DELETE', `/goals/${ID}`], ['POST', '/capacity'],
-  ['DELETE', `/capacity/${ID}`], ['POST', '/recommendations'], ['POST', `/recommendations/${ID}/decisions`], ['PUT', `/suggestions/${ID}`]];
+  ['DELETE', `/capacity/${ID}`], ['POST', '/recommendations'], ['POST', `/recommendations/${ID}/decisions`], ['PUT', `/suggestions/${ID}`],
+  ['POST', '/jira/links'], ['DELETE', `/jira/links/${ID}`], ['POST', '/jira/sync']];
 const MEMBER: [string, string][] = [['GET', ''], ['GET', '/decisions'], ['POST', '/requests']];
-const ADMIN: [string, string][] = [['PUT', '/settings']];
+const ADMIN: [string, string][] = [['PUT', '/settings'], ['PUT', '/jira'], ['DELETE', '/jira'], ['POST', '/jira/check']];
 
 async function statuses(base: string, project: string, routes: [string, string][]) {
   return Promise.all(routes.map(async ([method, address]) => (await fetch(`${base}/${project}${address}`, { method,

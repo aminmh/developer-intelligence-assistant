@@ -364,12 +364,15 @@ Step-by-step setup with a CI script: [Release gate](https://aminmh.github.io/dev
 Open **Planning** in the sidebar, under Analyze, for one ranked list of what the selected project should do next.
 
 - **Roadmap.** An operator imports `.xlsx`, `.csv`, `.docx`, `.md`, `.txt` or a `.pdf` with selectable text, up to 20 MB. DIA shows the tasks it read, and the columns can be corrected, before anything is saved. A newer version of the file first shows what was added, changed and removed. DIA keeps the tasks, not the file.
+- **Jira.** A project admin connects one Jira Data Center with a shared account and names the Jira projects DIA may read. Operators paste links to a board, filter, search, epic or release, and DIA reads those issues every 10 minutes: their status, dates, points, assignee and what blocks them. Finished issues leave the list, and blocked ones say what they wait for. Issues with a security level are left out, and DIA doesn't store descriptions or comments. An Advanced Roadmaps plan can't be read by link; export it as CSV and import that.
 - **Inputs.** Every member can add requests. Operators add goals, constraints and team capacity.
 - **Recommendation.** The list joins roadmap tasks, open requests and the problems Check-ins collected; tasks with the same Jira key count once. DIA's code computes the order from goals, due date, priority, problems found and size, and every row shows where its points come from. With Check-ins off, the list works and says so.
 - **Written reasons are optional.** A project admin can let the external model write a summary, reasons and risks, and propose goal links and duplicates. It is off by default, can't change the order, and a proposal counts only once an operator confirms it. DIA removes secrets, e-mail addresses and the names in the owner and capacity fields first; other names in free text can still be sent.
 - **Decisions.** Operators accept, reject or move tasks. DIA records who did it, why, and on which version of the list. A rejected task stays off new lists until it is reopened.
 
-Jira, assignment suggestions and next-task suggestions are not part of this version.
+DIA refuses a Jira on a private address, so that a public server can't be used to reach your internal network. For an install inside the company network, set `PLANNING_ALLOW_PRIVATE_HOSTS=1` in `api/.env`.
+
+Assignment suggestions and next-task suggestions are not part of this version.
 
 ### Check-ins, improvement plan and roadmap
 

@@ -172,7 +172,7 @@ def test_every_module_starts_when_none_is_selected(monkeypatch, unregistered):
     assert list(revision_hooks._ready) == ["api-contracts", "release-gate"], "contracts are read before the gate checks them"
     assert _labels(host) == {"Chat conversation cleanup", "Benchmark script cleanup", "Runtime Collector target configuration",
                              "Continuing interrupted contract reviews", "Contract URL refresh", "Check-in digest round", "Improvement plan round",
-                             "Runtime span schema check", "Runtime sampling policy refresh", "Runtime aggregation cycle"}
+                             "Runtime span schema check", "Runtime sampling policy refresh", "Runtime aggregation cycle", "Jira sync round"}
 
 
 def test_the_api_serves_no_route_of_a_module_that_is_off():

@@ -4,12 +4,12 @@ import { changesSentence, coverageSentences, remap, staleSentence, type Overview
 import { mountView, renderView, type Request } from './viewHarness';
 
 const row = (id: string, more: Partial<Row> = {}): Row => ({ id, source: 'roadmap', origin: '2027', title: `Task ${id}`, detail: '', owner: '', score: 20,
-  parts: [{ part: 'goals', points: 20, reason: 'Serves “Grow” (medium).' }], due_on: null, size: null, jira_key: null, waits: null, fit: null, merged: [], computed_position: 1,
+  parts: [{ part: 'goals', points: 20, reason: 'Serves “Grow” (medium).' }], due_on: null, size: null, jira_key: null, jira_url: null, waits: null, fit: null, merged: [], computed_position: 1,
   decision: null, note: null, ...more });
 const list = (more: Partial<Recommendation> = {}): Recommendation => ({ recommendation_id: `prc_${'a'.repeat(32)}`, version: 3, created_at: '2027-01-10T10:00:00Z', created_by: 'olga',
   model: null, model_note: null, summary: '', rows: [row('a'), row('b')], total: 2, capacity_days: null, coverage: { evidence: { status: 'ok' } }, inputs_changed: false,
   suggestions: [], rejected_rows: [], ...more });
-const overview = (more: Partial<Overview> = {}): Overview => ({ role: 'operator', model: { consent: false, configured: true }, roadmaps: [], goals: [], requests: [], capacity: [],
+const overview = (more: Partial<Overview> = {}): Overview => ({ role: 'operator', jira: null, model: { consent: false, configured: true }, roadmaps: [], goals: [], requests: [], capacity: [],
   recommendation: list(), running: false, failed: null, ...more });
 const call = async () => ({});
 /** A plain copy: views run in their own JavaScript context, whose arrays and objects are never strictly equal to ours. */
@@ -26,6 +26,7 @@ test('the page says when a list may be out of date', () => {
 test('what the list could not see is named', () => {
   assert.deepEqual(coverageSentences({ evidence: { status: 'ok', unavailable: ['Release gate is off.'] } }), ['Not read: Release gate is off.']);
   assert.deepEqual(coverageSentences({ evidence: { status: 'unavailable', reason: 'It failed.' } }), ['Problems DIA found are not on the list. It failed.']);
+  assert.match(coverageSentences({ evidence: { status: 'ok' }, jira: { status: 'unavailable', reason: 'It refused the token.' } })[0], /^Jira was not up to date: It refused the token\.$/);
   assert.equal(changesSentence({ added: [], removed: [], changed: [] }), 'Nothing differs from the stored version.');
 });
 

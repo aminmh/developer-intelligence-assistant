@@ -35,7 +35,7 @@ async function load() {
     if (mine !== latest) return;  // the project changed, or a newer answer is on its way
     overview.value = found; error.value = '';
   } catch (cause) { if (mine === latest) error.value = messageOf(cause); }
-  if (mine === latest && overview.value?.running) timer = setTimeout(load, POLL_MS);
+  if (mine === latest && (overview.value?.running || overview.value?.jira?.syncing)) timer = setTimeout(load, POLL_MS);
 }
 watch(projectId, () => { overview.value = null; error.value = ''; void load(); }, { immediate: true });
 onUnmounted(() => { latest += 1; clearTimeout(timer); });

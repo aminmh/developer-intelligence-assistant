@@ -120,6 +120,13 @@ def _ask(prompt: str, system: str, model_call: ModelCall | None) -> tuple[dict[s
         raise ModelAnswerError("The model did not return a usable answer.") from exc
 
 
+def with_descriptions(ranking: dict[str, Any], read: Callable[[list[str]], dict[str, str]]) -> dict[str, Any]:
+    """The ranking for the prompt only: rows without a text get their Jira description, which is never stored (clause 15)."""
+    wanted = [row["jira_key"] for row in ranking["rows"][:MAX_CANDIDATES] if row["jira_url"] and not row["detail"]]
+    texts = read(wanted) if wanted else {}
+    return ranking | {"rows": [row | {"detail": row["detail"] or texts.get(row["jira_key"], "")} for row in ranking["rows"]]}
+
+
 def explain(ranking: dict[str, Any], inputs: dict[str, Any],
             model_call: ModelCall | None = None) -> tuple[dict[str, Any], list[dict[str, str]], str]:
     prompt, known = build_prompt(ranking, inputs)
