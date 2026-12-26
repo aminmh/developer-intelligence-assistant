@@ -408,7 +408,9 @@ def checks_for(report: dict[str, Any], findings: list[dict[str, Any]]) -> list[d
     if not sentry:
         runtime = check_row("runtime", UNAVAILABLE, "This check recorded no Sentry evidence.")
     elif not sentry.get("available"):
-        runtime = check_row("runtime", UNAVAILABLE, "Sentry evidence could not be read.")
+        off = sentry.get("reason")  # why nothing was read, while the module that reads Sentry does not run
+        runtime = check_row("runtime", UNAVAILABLE,
+                            f"No Sentry evidence was read. {off}" if off else "Sentry evidence could not be read.")
     else:
         runtime = check_row("runtime", PASSED)  # Sentry history is advisory: it informs, never fails
 

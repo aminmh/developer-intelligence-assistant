@@ -328,12 +328,20 @@ def _off(name: str) -> str:
 
 
 def test_uses_of_a_disabled_module_is_reported_off_in_a_release_check(core_only, tmp_path, monkeypatch):
+    from inspection import impact_service
     from regression import service
     from regression.findings import checks_for, findings_from_report
     from regression.store import RegressionStore
     from release import gate
 
     core_only("regression")
+    monkeypatch.setattr(impact_service, "_symbol_errors", None)   # what a start without Check-ins leaves
+
+    def impact(*_):
+        report = {"coverage": "complete", "changed": [], "impacted": [], "routes": [], "tests": []}
+        impact_service._add_sentry_errors(report, impact_service._sentry_errors("shop", []))
+        return report
+
     revision = {"state": "ready", "commit_sha": "c" * 40}
     registry = SimpleNamespace(get_by_revision_id=lambda _project, revision_id: {**revision, "revision_id": revision_id})
     store = RegressionStore(tmp_path / "regression.sqlite")
@@ -343,8 +351,8 @@ def test_uses_of_a_disabled_module_is_reported_off_in_a_release_check(core_only,
         started = service.create_check("shop", "rev_a", "rev_b", store=store, registry=registry)
         done = service.run_static(
             "shop", started["check_id"], store=store, registry=registry, revisions=lambda _project, revision_id: revision_id,
-            impact=lambda *_: {"coverage": "complete", "changed": [], "impacted": [], "routes": [], "tests": []},
-            reviewer=lambda *_: {"reviewed": 0}, evidence=lambda *_: ({}, {}), upgrades=lambda *_: [], routes=routes,
+            impact=impact, reviewer=lambda *_: {"reviewed": 0}, evidence=lambda *_: ({}, {}), upgrades=lambda *_: [],
+            routes=routes,
             structure=lambda *_a, **_k: {"state": "done", "boundary_findings": [], "module_edges": {}})
         assert done["state"] == "done", done["error"]
         report = done["report"]
@@ -355,6 +363,7 @@ def test_uses_of_a_disabled_module_is_reported_off_in_a_release_check(core_only,
     assert rows["contracts"] == {"name": "contracts", "status": "unavailable", "reason": f"No contract file was read. {_off('frontend')}"}
     assert (rows["frontend"]["status"], rows["frontend"]["reason"]) == ("skipped", _off("frontend"))
     assert (rows["tests"]["status"], rows["tests"]["reason"]) == ("unavailable", _off("test-checks"))
+    assert rows["runtime"] == {"name": "runtime", "status": "unavailable", "reason": f"No Sentry evidence was read. {_off('check-ins')}"}
     assert f"No contract file was read. {_off('frontend')}" in done["report"]["notes"]
     assert gate.evaluate(done, store=SimpleNamespace())["outcome"] == "pass", "a module that is off does not hold the gate"
 

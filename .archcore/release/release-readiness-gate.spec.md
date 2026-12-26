@@ -80,6 +80,7 @@ Not covered: the regression check's own evidence (@.archcore/regression/regressi
 6. IF an acceptance comes from an IDE token or a user without operator access, THEN the web server MUST refuse it with 403.
 7. IF an acceptance has expired, THEN the gate service MUST treat its finding as not accepted.
 8. IF Sentry evidence cannot be read, THEN the gate service MUST mark the `runtime` check `unavailable` and keep the outcome.
+8a. IF the module `check-ins` did not run at the time of the check, THEN the reason of the `runtime` check MUST name that module instead of a failed read.
 9. IF a CI token requests a route outside its three allowed actions, THEN the web server MUST refuse it with 403.
 10. IF the repository URL matches no project or several, THEN the CI step MUST fail and name the matching projects.
 
@@ -99,6 +100,7 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 - 16: test_release_store.py::test_acceptance_recorded_with_expiry
 - 17, F6: web/tests/releaseGateRoutes.test.ts "ide token reads gate but cannot accept"
 - 18, F4–F5, F8: test_release_gate.py::test_check_statuses_and_incomplete
+- F8a: test_modules_registry.py::test_uses_of_a_disabled_module_is_reported_off_in_a_release_check
 - 19: test_release_gate.py::test_repeat_read_is_stable
 - 21–22, F10: `python3 -m unittest ide/ci/release-gate/test_release_gate_step.py`
 
