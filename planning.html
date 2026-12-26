@@ -1,0 +1,142 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="description" content="Rank the roadmap and Jira in one list, assign tasks, and suggest the next one after a merge — Developer Intelligence Assistant guide"><title>Planning · Developer Intelligence Assistant</title><link rel="stylesheet" href="style.css"><style>.table-scroll{overflow-x:auto;margin:1rem 0}.table-scroll table{border-collapse:collapse;width:100%;min-width:0}.table-scroll th,.table-scroll td{border:1px solid var(--line);padding:.45rem .6rem;text-align:left;vertical-align:top}.table-scroll th{background:var(--soft)}main :not(pre)>code{overflow-wrap:anywhere}pre{overflow-x:auto}</style></head><body><header><p class="eyebrow">User guide</p><h1>Planning</h1><p class="lede">See what your project should do next and why, from your roadmap, Jira and the team's requests. Then decide who takes each task.</p><details class="topics"><summary>Topics</summary><nav aria-label="Guide topics"><a href="index.html">Overview</a><a href="architecture.html">Architecture</a><a href="install.html">Install and recovery</a><a href="git-sign-in.html">Sign in with Git</a><a href="workflows.html">Index and Chat</a><a href="business-rules.html">Business rule documents</a><a href="frontend-assistant.html">Front-End assistant</a><a href="api-change-alerts.html">API change alerts</a><a href="jetbrains-plugin.html">JetBrains plugin</a><a href="schema.html">Database schema</a><a href="data-checks.html">Data checks</a><a href="quality.html">Code Quality</a><a href="live-checks.html">Live checks</a><a href="regression-tracker.html">Regression tracker</a><a href="release-gate.html">Release gate</a><a href="coding-agents.html">Coding agents (MCP)</a><a href="agent-tests.html">Tests written by agents</a><a href="check-ins.html">Check-ins</a><a href="improvement-plan.html">Check-in improvement plan</a><a href="planning.html">Planning</a><a href="project-handoff.html">Project handoff</a><a href="runtime.html">Runtime telemetry</a><a href="live-screens.html">Live screens</a><a href="reference.html">Reference and limits</a></nav></details><details class="topics"><summary>On this page</summary><nav aria-label="On this page"><a href="#start">Get a first list</a><a href="#roadmap">Import a roadmap</a><a href="#jira">Connect Jira</a><a href="#list">Read and use the list</a><a href="#assign">Assign tasks</a><a href="#next">Next task after a merge</a><a href="#measures">Developer measures</a><a href="#roles">Who can do what</a><a href="#data">Where your data goes</a><a href="#limits">Limits</a></nav></details></header><main><div class="callout"><strong>Release 1.11.0 and later.</strong> Planning came with pull requests <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/188">#188</a>, <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/189">#189</a> and <a href="https://github.com/aminmh/developer-intelligence-assistant/pull/190">#190</a>. It works with Jira Data Center and with GitLab, also when you host them yourself.</div>
+
+<p>Planning brings the roadmap, the team's requests, Jira and the problems the app found into one ranked list for one project. From that list it suggests who could take each task, and what a developer can do next after a merge. People decide: nothing changes in Jira before someone confirms it.</p>
+
+<h2 id="start">Get a first list</h2>
+<ol>
+<li>Pick a project in the header and open <strong>Planning</strong> in the sidebar.</li>
+<li>Give it something to rank: <a href="#roadmap">import a roadmap</a>, <a href="#jira">connect Jira</a>, or add a request under <strong>Inputs</strong>.</li>
+<li>Under <strong>Inputs</strong>, add your goals and say how important each one is. Goals weigh most in the ranking. You can also add the team's available days.</li>
+<li>Under <strong>Recommendation</strong>, choose <strong>Recommend what to do next</strong>.</li>
+</ol>
+<p>You need to be an operator of the project for this. Every member can read the list and add requests.</p>
+
+<h2 id="roadmap">Import a roadmap</h2>
+<p>Open <strong>Roadmap</strong>, choose <strong>Import a roadmap</strong> and pick a file. The app shows the tasks it read. Nothing is saved until you choose <strong>Save</strong>.</p>
+<figure>
+<img src="assets/steps/planning-import.jpg" alt="The tasks read from a file, before they are saved" loading="lazy">
+<figcaption>The tasks read from a file, before they are saved.</figcaption>
+</figure>
+<ul>
+<li><strong>Files:</strong> <code>.xlsx</code>, <code>.csv</code>, <code>.docx</code>, <code>.md</code>, <code>.txt</code>, and <code>.pdf</code> with selectable text, up to 20 MB.</li>
+<li><strong>A column is in the wrong place?</strong> Open <strong>Columns</strong> and correct it. Leave out a task by clearing its box.</li>
+<li><strong>Add a Jira key column</strong> if you have one. A roadmap task and a Jira issue with the same key then count as one.</li>
+<li><strong>The roadmap changed?</strong> Choose <strong>New version</strong> and upload the new file. You first see what was added, changed and removed.</li>
+</ul>
+
+<h2 id="jira">Connect Jira</h2>
+<p>A project administrator does this once per project:</p>
+<ol>
+<li>In Jira, use one shared account that can see only the projects this team may see. Create a token under <strong>Profile &rarr; Personal Access Tokens</strong>.</li>
+<li>In Planning, open <strong>Roadmap</strong> and choose <strong>Connect Jira</strong>. Enter the address, the project keys and the token, then choose <strong>Save and check</strong>.</li>
+<li>Paste a link to the work you want to rank, and choose <strong>Add link</strong>. It can be a board, a filter, a search, an epic or a release.</li>
+</ol>
+<p>The app reads these issues every 10 minutes. Reading is enough for the list. To assign tasks, the shared account also needs the permission <strong>Assign Issues</strong>.</p>
+<div class="callout"><strong>Check who sees what.</strong> Every member of the project in Developer Assistant sees the issues that the shared account can read in the Jira projects you name. Only issues with a Jira security level are left out.</div>
+<p>An Advanced Roadmaps plan can't be read from its link. Export the plan as CSV and import that file, or link the boards behind it.</p>
+
+<h2 id="list">Read and use the list</h2>
+<figure>
+<img src="assets/steps/planning-list.jpg" alt="The first task with the five parts of its score" loading="lazy">
+<figcaption>The first task with the five parts of its score.</figcaption>
+</figure>
+<p>Open <strong>Score and details</strong> to see where the points of a task come from: goals, due date, priority, problems found, and size. The same inputs always give the same order. A task that waits for another one comes after the tasks that can start.</p>
+<ul>
+<li><strong>Accept</strong>, <strong>Reject</strong> or <strong>Move</strong> a task. Rejecting and moving need a reason. <strong>Decisions</strong> keeps who decided what, when and why.</li>
+<li><strong>A rejected task</strong> stays off new lists until someone reopens it. <strong>A moved task</strong> keeps its new place in this list only.</li>
+<li><strong>Something changed?</strong> Choose <strong>Make a new list</strong>.</li>
+</ul>
+<p><strong>Written reasons are optional.</strong> A project administrator can let the external model explain the list, under <strong>Inputs</strong>. The model never changes the order. If it proposes that a task serves a goal, or that two tasks are the same, that counts only after an operator confirms it.</p>
+
+<h2 id="assign">Assign tasks</h2>
+<ol>
+<li>Open <strong>Assign</strong>. Under <strong>Team</strong>, choose who belongs to the team, and set how much of their time is available.</li>
+<li>For each open Jira issue without an assignee, look at the person the app suggests and the reasons. Choose someone else if you know better.</li>
+<li>Choose <strong>Review and assign</strong>, check the names and confirm.</li>
+</ol>
+<figure>
+<img src="assets/steps/planning-assign.jpg" alt="Three open issues, each with a suggested person and the reasons" loading="lazy">
+<figcaption>Three open issues, each with a suggested person and the reasons.</figcaption>
+</figure>
+<p>The app looks at each issue again before it writes. If someone took the issue in the meantime, it is skipped. Jira shows the change under the shared account, and Planning keeps who confirmed it.</p>
+<p>The app looks first at who has room, then at who knows the area. So it can suggest someone for whom <strong>No related past work is known</strong>. Read the reasons before you confirm.</p>
+<h3>Velocity</h3>
+<p>Velocity is what a person usually finishes in a sprint or in two weeks, shown as a range. It is off until a project administrator switches it on under <strong>Inputs</strong>. It uses story points when at least 80% of the finished issues have them, and the number of issues otherwise. Operators see it while they assign, and everyone sees their own under <strong>My work</strong>. Before you switch it on, check whether your team has to be told or has to agree.</p>
+
+<h2 id="next">Next task after a merge</h2>
+<p>When a merge request is merged in GitLab, its author gets a suggestion for what to do next, with up to two alternatives.</p>
+<figure>
+<img src="assets/steps/planning-next-task.jpg" alt="A suggested next task, one alternative and the person's own velocity" loading="lazy">
+<figcaption>A suggested next task, one alternative and the person's own velocity.</figcaption>
+</figure>
+<h3>For developers</h3>
+<ul>
+<li>Open <strong>My work</strong>. The first time, you may have to pick your name in Jira, and an operator confirms it. If the address you sign in with is verified and also in Jira, this happens by itself.</li>
+<li><strong>Take it</strong> assigns the task to you in Jira. <strong>Skip these</strong> is fine too: it is not counted anywhere, and the same task isn't suggested to you again for 30 days.</li>
+<li>The first task is kept free for you for 24 hours.</li>
+<li>VS Code and the <a href="jetbrains-plugin.html">JetBrains plugin</a> also show the suggestion, if you connected them with your own token. Taking it happens in the browser.</li>
+</ul>
+<h3>For project administrators</h3>
+<p>Open <strong>Roadmap &rarr; Merge requests</strong> and link each GitLab repository of the team, for example the front end and the back end. Choose one of these:</p>
+<ul>
+<li><strong>A project in DIA</strong> uses the Git source of that project. You must be an administrator of it too.</li>
+<li><strong>Another address</strong> needs a token with the scope <code>read_api</code>.</li>
+</ul>
+<p>The app looks for merges every 10 minutes. For a project in DIA that has a webhook, it hears of them at once. If you set up the webhook before this version, switch on <strong>Merge request events</strong> for it in GitLab.</p>
+<p>Suggestions follow the list. They leave out tasks that are taken or blocked in Jira, and prefer the area a person works in, read from the components of their past issues. To say that a screen waits for an endpoint, link the two issues with <strong>blocks</strong> in Jira: once the endpoint is merged, the screen can be suggested to a front-end developer.</p>
+
+<h2 id="measures">Developer measures</h2>
+<p>Project administrators can compare how each developer's work turned out. This is off until an administrator switches it on under <strong>Measures</strong>, and only administrators see that tab.</p>
+<div class="callout"><strong>Before you switch it on:</strong> many countries require that you tell people before you measure them, and some that staff agree. The app can't check this for you. While it is on, every member sees in Planning what is measured, without the figures.</div>
+<p>First connect Jira. Then open <strong>Measures</strong> and, under <strong>Setup</strong>, say which Jira statuses mean review or test, which mean rejected, and which issue types are bugs.</p>
+<figure>
+<img src="assets/steps/planning-measures.jpg" alt="Each figure stands beside the amount of work it belongs to" loading="lazy">
+<figcaption>Each figure stands beside the amount of work it belongs to.</figcaption>
+</figure>
+<div class="table-scroll"><table>
+<thead><tr><th>Measure</th><th>What counts</th><th>Read it with care because</th></tr></thead>
+<tbody>
+<tr><td>Work on the plan</td><td>Finished tasks and their points, and commits that name a task</td><td>Reviews, design and help for others don't show</td></tr>
+<tr><td>Task results</td><td>A task failed when it was rejected, reopened after it was done, or sent back from review or test. Otherwise it succeeded once it is done</td><td>The result goes to the person it was assigned to at that moment. If you reassign tasks to a tester, it goes to the tester</td></tr>
+<tr><td>Rework</td><td>The share of a developer's new lines that they changed again within 30 days</td><td>Changed requirements and healthy clean-up count too</td></tr>
+<tr><td>Review comments</td><td>Comments that other people wrote on their merged merge requests, and comments they gave</td><td>Large merge requests get more comments, and many are questions or praise</td></tr>
+<tr><td>Bugs</td><td>Fixed bugs that an administrator traced to one of their commits</td><td>The commit that last changed a line is often not the cause</td></tr>
+</tbody></table></div>
+<ul>
+<li><strong>Open a person</strong> to see the tasks, commits and merge requests behind the figures. Use <strong>Leave out</strong>, with a reason, for an item that should not count.</li>
+<li><strong>Under Where fixed bugs came from</strong>, the app suggests commits. A bug counts only after you confirm one.</li>
+<li><strong>With fewer than 5 task results</strong>, a person has no figures yet.</li>
+<li><strong>There is no overall score</strong>, and the figures never influence who gets a task.</li>
+<li><strong>Every look is logged.</strong> The data is deleted after 180 days, or when someone leaves the team list.</li>
+</ul>
+<p>Rework and bugs need the code history. The app has it only for projects with a <strong>Git source</strong>.</p>
+
+<h2 id="roles">Who can do what</h2>
+<div class="table-scroll"><table>
+<thead><tr><th>Role in the project</th><th>In Planning</th></tr></thead>
+<tbody>
+<tr><td>Every member</td><td>Read the list and the roadmap, add requests, see their own velocity, take or skip their own next task</td></tr>
+<tr><td>Operator</td><td>Also import roadmaps, add Jira links, edit goals and capacity, make a list, decide, and assign tasks</td></tr>
+<tr><td>Administrator</td><td>Also connect Jira, link repositories, and switch on velocity, written reasons and developer measures</td></tr>
+</tbody></table></div>
+<p>Signing in with GitLab makes someone an operator at most. Give the administrator role by hand under <strong>Project access</strong>. See <a href="git-sign-in.html">Sign in with Git</a>.</p>
+
+<h2 id="data">Where your data goes</h2>
+<ul>
+<li><strong>Roadmap files are not kept</strong>, only the tasks you save.</li>
+<li><strong>From Jira</strong>, the app keeps the title, status, dates, points, assignee and status history of an issue. It never stores descriptions or comments. Finished issues are removed after 180 days.</li>
+<li><strong>From merge requests</strong>, it counts the comments and does not store their text.</li>
+<li><strong>Tokens</strong> are stored encrypted and never shown again.</li>
+<li><strong>The external model gets nothing</strong> unless a project administrator allows it. Then it gets task titles and descriptions, goals and the total of available days. Secrets, e-mail addresses and the names in the owner and capacity fields are removed first. Other names in free text can still be sent. Velocity and developer measures are never sent.</li>
+</ul>
+
+<h2 id="limits">Limits</h2>
+<ul>
+<li><strong>Jira Cloud and GitHub</strong> are not supported here.</li>
+<li><strong>Old Office files</strong> (<code>.xls</code>, <code>.doc</code>), files with macros and scanned PDFs are refused. The app says what to do instead.</li>
+<li><strong>Jira or GitLab inside your company network:</strong> set <code>PLANNING_ALLOW_PRIVATE_HOSTS=1</code> in <code>api/.env</code>. Leave it empty on a public server.</li>
+<li><strong>A merge from a long-lived branch</strong>, such as <code>develop</code> or a release branch, gives no suggestion.</li>
+<li><strong>Fewer than three periods with finished work</strong> are not enough for a velocity.</li>
+<li><strong>If you choose the modules of your install yourself,</strong> add <code>planning</code> to <code>DIA_MODULES</code>. It is part of the bundles <code>developer</code> and <code>team</code>. Add <code>developer-measures</code> by name.</li>
+</ul>
+</main><footer><p>Documentation scope: <strong>Release 1.11.0</strong>.</p><p><a href="improvement-plan.html">Check-in improvement plan</a> · <a href="index.html">Back to the user guide</a></p></footer></body></html>
