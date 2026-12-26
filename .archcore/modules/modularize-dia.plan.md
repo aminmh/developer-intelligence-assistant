@@ -207,13 +207,13 @@ T40 and T41 move routes with no change to behavior. T42 to T45 add the selection
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_routes_of_core_pages_belong_to_the_core` passes
    - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_routes_of_core_pages_belong_to_the_core` @ 09ad7009
 
-2. [ ] T41 Move the chat routes out of `main.py` into the chat module, paths unchanged
+2. [x] T41 Move the chat routes out of `main.py` into the chat module, paths unchanged
 
    - files: @api/Python-Service/app/rag/http.py (new: `/classify`, `/extract`, `/answer`, `/feedback`, `/evaluate`, `/retrieval-insights` and the saved chats) @api/Python-Service/app/main.py @api/Python-Service/app/tests/test_api_paths.py (gains every path of `main.py`, recorded before the move) @api/Python-Service/app/tests/test_module_boundaries.py
    - stays: the other 43 routes of `main.py`, which are the core's
    - covers: none (the API cannot leave out routes that `main.py` defines)
    - done when: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_main_defines_no_chat_route` passes
-   - proof: —
+   - proof: `docker compose run --rm --no-deps python-api python -m pytest tests/test_module_boundaries.py -k test_main_defines_no_chat_route` @ ae1ede8b
 
 3. [ ] T42 Resolve `DIA_MODULES` and the bundles from the manifest, and refuse unknown names
 

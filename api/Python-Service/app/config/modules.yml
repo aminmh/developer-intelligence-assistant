@@ -8,9 +8,11 @@
 #           The core imports no module (tests/test_module_boundaries.py).
 # uses:     files of other modules this one reads only when that module is on, by module. Such an import stays
 #           inside a function, so this module loads without the other one.
-# audience: developer, team or both. It decides what is shown, never what is allowed.
+# audience: developer, team or both. It decides which bundle holds the module, never who may open or do something.
+# bundled:  false keeps a module out of the developer and team bundles; select it by name, or with "all".
 #
-# Nothing reads this file at run time yet.
+# modules/registry.py reads this file when the API starts. DIA_MODULES selects modules and bundles, separated by
+# commas; unset or empty runs all of them.
 modules:
   core:
     title: Projects, indexing, code graph and shared services
@@ -29,6 +31,7 @@ modules:
       - inspection
       - knowledge
       - lsp
+      - modules            # reads this file
       - pipelines
       - producers
       - projects
@@ -96,6 +99,7 @@ modules:
   runtime:
     title: Runtime
     audience: developer
+    bundled: false         # it adds four containers
     requires: []
     uses:
       schema: [analysis.index_baseline, analysis.schema_drafts]
