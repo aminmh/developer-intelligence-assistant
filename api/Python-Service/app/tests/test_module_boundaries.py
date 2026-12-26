@@ -241,3 +241,24 @@ def test_runtime_imports_no_frontend_or_sentry():
     modules, files = load_modules(), {path.relative_to(APP).as_posix(): name for name, path in app_files().items()}
     assert [pair for pair in sorted(_pairs(crossings())) if owner(files[pair[0]], modules) == "runtime"
             and owner(pair[1], modules) in ("frontend", "check-ins")] == []
+
+
+def test_routes_of_core_pages_belong_to_the_core():
+    """The Knowledge base, the file list, Database schema and replay call these, whichever modules are on."""
+    import main
+
+    modules = load_modules()
+    owners = {(method, route.path): owner(route.endpoint.__module__, modules) for route in main.app.routes
+              for method in getattr(route, "methods", None) or ()}
+    project, revision = "/code-quality/projects/{project_id}", "/code-quality/projects/{project_id}/revisions/{revision_id}"
+    routes = [
+        ("DELETE", revision), ("POST", f"{revision}/reindex"), ("POST", f"{revision}/cancel-index"),
+        ("GET", f"{revision}/index-progress"),
+        ("GET", f"{project}/performance/targets"), ("POST", f"{project}/performance/targets"),
+        ("GET", f"{project}/performance/targets/{{target_id}}"), ("DELETE", f"{project}/performance/targets/{{target_id}}"),
+        ("GET", f"{project}/external-analyzers"), ("PUT", f"{project}/external-analyzers"),
+        ("POST", f"{project}/external-analyzers/worker/check"), ("POST", f"{project}/external-analyzers/worker/fingerprint"),
+        ("POST", f"{project}/tool-reports"),
+        ("GET", "/telemetry/runtime/projects"),
+    ]
+    assert {route: owners.get(route) for route in routes} == dict.fromkeys(routes, CORE)

@@ -63,7 +63,7 @@ def test_parse_and_store(tmp_path, monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    import code_quality.http as http
+    import routers.project_settings as http
     monkeypatch.setenv("RAG_CALLBACK_SECRET", "x" * 40)
     monkeypatch.setattr(http, "ToolReportStore", lambda: ToolReportStore(tmp_path / "route.sqlite"), raising=False)
     app = FastAPI()

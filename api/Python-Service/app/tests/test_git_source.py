@@ -297,12 +297,12 @@ class GitSourceTests(unittest.TestCase):
         self.assertEqual(len(seen), count)
 
     def test_reindex_http_route_queues_a_ready_git_revision_and_reports_conflicts(self):
-        from code_quality import http as quality_http
+        from routers.revisions import router
         git = GitSourceService(self.registry, self.source_service, lambda *_a: ("a" * 40, self.archived))
         revision_id = git.synchronize("user-1", "sample")["revision_id"]
         self.assertTrue(self.source_service.process_one())
         app = FastAPI()
-        app.include_router(quality_http.router)
+        app.include_router(router)
         client = TestClient(app)
         headers = {"x-internal-secret": "s" * 40, "x-user-id": "user-1"}
         url = f"/code-quality/projects/sample/revisions/{revision_id}/reindex"

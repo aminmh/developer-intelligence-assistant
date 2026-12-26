@@ -7,9 +7,9 @@ import code_quality.performance as performance
 from infra import live_targets
 from code_quality.performance import (
     PerformanceBusy, PerformanceStore, build_script, compare_runs, export_script, interpret_output, start_run,
-    validate_target,
 )
 from infra.live_targets import PerformanceError, fill_route, request_target, validate_origin, validate_route
+from infra.target_settings import validate_login, validate_target
 
 PROJECT = "pizza"
 REVISION = {"revision_id": "rev_" + "a" * 32, "commit_sha": "c" * 40, "source_ref": "c" * 40}
@@ -115,7 +115,7 @@ def test_script_runs_one_scenario_per_route_and_counts_redirects_as_unsuccessful
 
 
 def test_laravel_login_uses_the_xsrf_header_and_detects_redirects_back_to_the_form():
-    login = performance._validate_login({"login_path": "/login", "username_field": "email", "password_field": "password",
+    login = validate_login({"login_path": "/login", "username_field": "email", "password_field": "password",
                                          "csrf_mode": "header", "csrf_path": "/login", "csrf_cookie_name": "XSRF-TOKEN"})
     assert login["csrf_header_name"] == "X-XSRF-TOKEN"
     script = build_script("http://host.docker.internal:8080", ["/dashboard"], performance.validate_workload({}),
@@ -124,7 +124,7 @@ def test_laravel_login_uses_the_xsrf_header_and_detects_redirects_back_to_the_fo
     assert "Referer: cfg.origin + a.login_path" in script
     assert "pathOf(location) !== pathOf(a.login_path)" in script
     # Settings saved before CSRF modes existed keep the form-field behaviour.
-    legacy = performance._validate_login({"login_path": "/login", "username_field": "email", "password_field": "password",
+    legacy = validate_login({"login_path": "/login", "username_field": "email", "password_field": "password",
                                           "csrf_cookie_name": "XSRF-TOKEN", "csrf_field_name": "_token"})
     assert legacy["csrf_mode"] == "field"
 

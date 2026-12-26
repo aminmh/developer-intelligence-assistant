@@ -358,6 +358,8 @@ from telemetry.http import (
     host_router as telemetry_host_router,
     git_router as telemetry_git_router,
     chat_router as telemetry_chat_router,
+    project_list_router as telemetry_project_list_router,
+    report_revision_activity,
     working_tree_router as telemetry_working_tree_router,
 )
 from telemetry.runtime_http import runtime_router as telemetry_runtime_router  # noqa: E402 — after app exists
@@ -366,6 +368,7 @@ app.include_router(telemetry_host_router)
 app.include_router(telemetry_runtime_router)
 app.include_router(telemetry_git_router)
 app.include_router(telemetry_chat_router)
+app.include_router(telemetry_project_list_router)
 app.include_router(telemetry_working_tree_router)
 
 from inspection.http import router as inspection_router  # noqa: E402 — after app exists
@@ -374,6 +377,8 @@ from routers.chat_prompt import router as chat_prompt_router  # noqa: E402 — a
 from routers.system import router as system_router  # noqa: E402 — after app exists
 from routers.evaluator import router as evaluator_router  # noqa: E402 — after app exists
 from routers.embedding_jobs import router as embedding_jobs_router  # noqa: E402 — after app exists
+from routers.revisions import router as revisions_router  # noqa: E402 — after app exists
+from routers.project_settings import router as project_settings_router  # noqa: E402 — after app exists
 from code_quality.http import router as code_quality_router  # noqa: E402 — after app exists
 from code_quality.business_rules_http import router as business_rules_router  # noqa: E402 — after app exists
 from analysis.schema_draft_routes import router as schema_draft_router  # noqa: E402 — after app exists
@@ -386,6 +391,8 @@ app.include_router(evaluator_router)
 app.include_router(embedding_jobs_router)
 from rag.feedback_http import router as route_feedback_router  # noqa: E402 — after app exists
 app.include_router(route_feedback_router)
+app.include_router(revisions_router)
+app.include_router(project_settings_router)
 app.include_router(code_quality_router)
 app.include_router(business_rules_router)
 app.include_router(schema_draft_router)
@@ -442,6 +449,7 @@ app.include_router(data_checks_router)
 from api_contracts.service import contract_service  # noqa: E402 — after app exists
 from index import revision_hooks  # noqa: E402 — after app exists
 from release.auto import record_deployed_quietly, start_checks_quietly  # noqa: E402 — after app exists
+from telemetry.revision_activity import with_activity  # noqa: E402 — after app exists
 from telemetry.events import publish_runtime_update  # noqa: E402 — after app exists
 revision_hooks.on_ready("api-contracts", contract_service.on_revision_ready)
 revision_hooks.on_ready("release-gate", start_checks_quietly)
@@ -469,6 +477,7 @@ register_recovery("regression_check", on_checks_interrupted)
 register_recovery("regression_replay", on_replays_interrupted)
 register_recovery("performance", on_runs_interrupted)
 report_symbol_errors(recent_symbol_errors)
+report_revision_activity(with_activity)
 
 app.add_middleware(
     CORSMiddleware,

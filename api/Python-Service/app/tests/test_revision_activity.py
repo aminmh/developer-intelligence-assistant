@@ -67,3 +67,22 @@ def test_traces_under_a_revision_the_registry_does_not_know_are_reported_as_unin
     assert unindexed_revisions(projects, runtime=runtime) == [
         {"project_id": "skiplanner", "revision_id": gone, "last_span_at": "2026-12-17T10:00:00Z", "server_spans": 38}]
     assert unindexed_revisions([], runtime=Runtime([])) == []
+
+
+def test_the_project_list_works_without_the_runtime_module(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from telemetry import http
+
+    projects = [{"project_id": "shop", "revision_id": "rev_" + "a" * 32}]
+    monkeypatch.setenv("RAG_CALLBACK_SECRET", "s" * 40)
+    monkeypatch.setattr(http, "get_registry", lambda: type("Registry", (), {"runtime_projects": lambda self: projects})())
+    app = FastAPI()
+    app.include_router(http.project_list_router)
+    client = TestClient(app, headers={"X-Internal-Secret": "s" * 40})
+
+    monkeypatch.setattr(http, "_revision_activity", None)
+    assert client.get("/telemetry/runtime/projects").json() == projects
+    http.report_revision_activity(lambda rows: [{**row, "telemetry": None} for row in rows])
+    assert client.get("/telemetry/runtime/projects").json() == [{**projects[0], "telemetry": None}]

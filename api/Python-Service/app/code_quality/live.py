@@ -91,7 +91,8 @@ def prepare(target: dict[str, Any] | None, level: Any, *, bearer_token: str | No
 
     The plan holds credentials for the run and must never be persisted; ``provenance`` gives what a report keeps.
     """
-    from code_quality.performance import _auth_config, ownership_statement, _validate_login
+    from code_quality.performance import _auth_config, ownership_statement
+    from infra.target_settings import validate_login
     from infra.live_targets import (
         PerformanceError, is_local_origin, request_target, validate_host_override, validate_origin,
     )
@@ -113,7 +114,7 @@ def prepare(target: dict[str, Any] | None, level: Any, *, bearer_token: str | No
             raise LiveError("Level 2 (active testing) sends writes and attacks; it needs a target marked disposable.")
         if (auth_mode == "bearer" and not bearer_token) or (auth_mode == "http_login" and not login_credentials):
             # Nothing to authenticate with yet: the run pauses and asks the developer (live_auth).
-            auth = {**(_validate_login(target.get("login")) if auth_mode == "http_login" else {}),
+            auth = {**(validate_login(target.get("login")) if auth_mode == "http_login" else {}),
                     "mode": auth_mode, "missing": True}
         else:
             auth = _auth_config(target, bearer_token, login_credentials)
