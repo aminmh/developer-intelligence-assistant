@@ -35,7 +35,7 @@ def model_provider(project_id: str, index: RuleIndex | None = None) -> str:
 
 def _call_model(project_id: str, prompt: dict, system: str, max_tokens: int,
                 model_call: Callable[..., Any] | None, index: RuleIndex) -> tuple[dict, str, str]:
-    from telemetry.analysis import _parse_model_json, AnalysisError
+    from runtime.model_json import parse_model_json, AnalysisError
     if model_call is None:
         from runtime.llm import complete_with_model
         model_call = complete_with_model
@@ -58,7 +58,7 @@ def _call_model(project_id: str, prompt: dict, system: str, max_tokens: int,
     if provider == "local" and used != "local":
         raise RuleAssistError("Business rules may only be sent to the local model for this project.")
     try:
-        return _parse_model_json(content), model, used
+        return parse_model_json(content), model, used
     except AnalysisError as exc:
         raise RuleAssistError(str(exc)) from exc
 
@@ -163,9 +163,9 @@ def check_impact(project_id: str, revision: Revision, diff: str, *, index: RuleI
             item.update(indirect=True, via=indirect[link["symbol_id"]])
         return item
 
-    from telemetry.analysis import _source_context
+    from inspection.source_context import source_context
     try:
-        source = _source_context(revision.archive_loader(), revision.definitions,
+        source = source_context(revision.archive_loader(), revision.definitions,
                                  [symbol for symbol in touched if symbol in revision.definitions])
     except Exception:
         source = {}
@@ -306,8 +306,8 @@ def generate_tests(project_id: str, revision: Revision, doc_id: str, *, index: R
     links = index.links(project_id, doc_ids=[doc_id], states=("confirmed", "manual", "suggested"))
     symbols = [link["symbol_id"] for link in links if link["symbol_id"] in revision.definitions][:8]
     archive = revision.archive_loader()
-    from telemetry.analysis import _source_context
-    source = _source_context(archive, revision.definitions, symbols) if symbols else {}
+    from inspection.source_context import source_context
+    source = source_context(archive, revision.definitions, symbols) if symbols else {}
     framework = _framework(archive)
     group = f"rule-{doc_id}"
     task = TEST_TASK.replace("{framework}", "Pest" if framework == "pest" else "PHPUnit").replace("{group}", group)

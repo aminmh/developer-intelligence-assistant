@@ -79,7 +79,8 @@ def test_failed_model_is_uncertain_and_not_cached(tmp_path):
 
 def test_design_mode_evaluator_does_not_score_clean_code(monkeypatch):
     import runtime.llm as llm
-    from code_quality.service import CATEGORIES, _score
+    from code_quality.service import _score
+    from static_rules.categories import CATEGORIES
     categories = [category for category in CATEGORIES if category != "clean_code"]
     evidence = [{"evidence_id": f"ev_{category}", "category": category, "kind": "finding", "file": "a.php", "line": 1, "message": "Evidence."} for category in CATEGORIES]
     captured = []
@@ -150,7 +151,7 @@ def test_assessment_uses_metric_score_and_persists_no_card_source(monkeypatch, t
     import code_quality.flow_tracing as flow
     import analyzer_worker.settings as external
     import code_quality.outline as outline
-    import code_quality.rules as rules
+    import static_rules.rules as rules
     import runtime.llm as llm
     revision = "rev_" + "b" * 32
     snapshot = {"commit_sha": "a" * 40, "source_archive_sha256": "c" * 64}

@@ -51,8 +51,8 @@ def suggest_links(project_id: str, revision: Revision, doc_ids: list[str] | None
         if result.get("failure_code"):
             logger.warning("business_rule_link_search_failed project=%s failure_code=%s detail=%s",
                            project_id, result.get("failure_code"), str(result.get("failure_detail") or "")[:200])
-            from code_quality.semantic_context import _FAILURE_REASONS
-            raise RevisionUnavailable(_FAILURE_REASONS.get(result.get("failure_code"),
+            from inspection.revisions import SEARCH_FAILURE_REASONS
+            raise RevisionUnavailable(SEARCH_FAILURE_REASONS.get(result.get("failure_code"),
                                       "Code search is unavailable for this revision.") + " Retry in a moment.")
         items = []
         for hit in result.get("results") or []:

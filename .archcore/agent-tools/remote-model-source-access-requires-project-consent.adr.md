@@ -8,7 +8,7 @@ tags:
 
 ## Context
 
-Chat already sends retrieved code chunks to the remote model: `use_remote` defaults to true in @api/Python-Service/app/rag/answer_service.py. Agent tool calls add more source excerpts (search hits, outlines, symbol references). Business-rule text already has a per-project `allow_remote` setting (@api/Python-Service/app/code_quality/http.py, @api/Python-Service/app/code_quality/rule_assist.py). Local models are out of scope, so the remote model is the only answer path.
+Chat already sends retrieved code chunks to the remote model: `use_remote` defaults to true in @api/Python-Service/app/rag/answer_service.py. Agent tool calls add more source excerpts (search hits, outlines, symbol references). Business-rule text already has a per-project `allow_remote` setting (@api/Python-Service/app/code_quality/business_rules_http.py, @api/Python-Service/app/code_quality/rule_assist.py). Local models are out of scope, so the remote model is the only answer path.
 
 ## Decision
 

@@ -15,10 +15,10 @@ Not covered: making front-end facts block a release. The gate blocks only on the
 
 ## Surface
 
-- Deprecated API findings: rule ids `deprecated/<api>` in `maintainability` with severity `WARNING`, from @api/Python-Service/app/code_quality/frontend_checks.py.
+- Deprecated API findings: rule ids `deprecated/<api>` in `maintainability` with severity `WARNING`, from @api/Python-Service/app/projects/ui_source/frontend_checks.py.
 - UI map additions in @api/Python-Service/app/projects/ui_source/ui_map.py: `env_vars` (names read through `process.env` or `import.meta.env`), and per route `guards` (the names its hooks reference).
 - Release facts: `frontend_release_facts(...)` in @api/Python-Service/app/regression/frontend_release.py, stored in the regression report under `frontend` by @api/Python-Service/app/regression/service.py.
-- Gate category `frontend` and check row `frontend` in @api/Python-Service/app/release/gate.py; shown by @web/src/components/release/ReleaseGate.vue and `get_release_gate` in @ide/mcp/dia_mcp.py.
+- Gate category `frontend` and check row `frontend` in @api/Python-Service/app/regression/findings.py; shown by @web/src/components/release/ReleaseGate.vue and `get_release_gate` in @ide/mcp/dia_mcp.py.
 - Effects: `needs_acceptance` for a new `high` or `critical` vulnerable package, bundle growth of 10% or 100 kB and more, a new environment variable, a removed route, and a changed route guard; `advisory` for everything else.
 
 ## Normative Behavior

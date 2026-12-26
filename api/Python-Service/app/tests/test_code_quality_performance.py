@@ -4,21 +4,12 @@ import sqlite3
 import pytest
 
 import code_quality.performance as performance
+from infra import live_targets
 from code_quality.performance import (
-    PerformanceBusy,
-    PerformanceError,
-    PerformanceStore,
-    build_script,
-    compare_runs,
-    export_script,
-    fill_route,
-    interpret_output,
-    request_target,
-    start_run,
-    validate_origin,
-    validate_route,
+    PerformanceBusy, PerformanceStore, build_script, compare_runs, export_script, interpret_output, start_run,
     validate_target,
 )
+from infra.live_targets import PerformanceError, fill_route, request_target, validate_origin, validate_route
 
 PROJECT = "pizza"
 REVISION = {"revision_id": "rev_" + "a" * 32, "commit_sha": "c" * 40, "source_ref": "c" * 40}
@@ -27,7 +18,7 @@ REVISION = {"revision_id": "rev_" + "a" * 32, "commit_sha": "c" * 40, "source_re
 @pytest.fixture(autouse=True)
 def developer_mode(monkeypatch):
     monkeypatch.setenv("APP_DEPLOYMENT_MODE", "developer")
-    monkeypatch.setattr(performance, "_validate_resolved_target", lambda _origin: None)
+    monkeypatch.setattr(live_targets, "_validate_resolved_target", lambda _origin: None)
 
 
 def _target(**overrides):
@@ -331,7 +322,7 @@ def test_host_override_is_a_bare_host_name_on_local_docker_targets_only():
 
 
 def test_request_target_addresses_the_override_but_connects_to_the_docker_host(monkeypatch):
-    monkeypatch.setattr(performance, "_local_docker_address", lambda: "192.168.65.254")
+    monkeypatch.setattr(live_targets, "_local_docker_address", lambda: "192.168.65.254")
     assert request_target("https://host.docker.internal", HOST) == (f"https://{HOST}", "192.168.65.254")
     assert request_target("http://host.docker.internal:8080", HOST) == (f"http://{HOST}:8080", "192.168.65.254")
     assert request_target("https://host.docker.internal:443", HOST)[0] == f"https://{HOST}"  # no default port in Host
@@ -342,7 +333,7 @@ def test_request_target_addresses_the_override_but_connects_to_the_docker_host(m
 
 
 def test_run_with_host_override_sends_the_host_name_and_pins_the_docker_address(tmp_path, monkeypatch):
-    monkeypatch.setattr(performance, "_local_docker_address", lambda: "192.168.65.254")
+    monkeypatch.setattr(live_targets, "_local_docker_address", lambda: "192.168.65.254")
     store = PerformanceStore(tmp_path / "quality.sqlite")
     saved = store.save_target("alice", PROJECT, _target(origin="https://host.docker.internal", host_override=HOST))
     assert saved["host_override"] == HOST and saved["origin"] == "https://host.docker.internal"

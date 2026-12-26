@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable
 
 from api_contracts.ai_drift import Candidates, Reviewer, end_unreviewed, review
-from api_contracts.breaking import MAX_ITEMS
+from projects.contract_breaks import MAX_ITEMS
 from api_contracts.store import ContractStore
 
 log = logging.getLogger(__name__)

@@ -31,7 +31,7 @@ API_ONLY = {
 
 
 def _names(path: Path, package: list[str], files: dict[str, Path]) -> set[str]:
-    return set(imported_names(ast.parse(path.read_text(encoding="utf-8")), package, files))
+    return set(imported_names(ast.walk(ast.parse(path.read_text(encoding="utf-8"))), package, files))
 
 
 def test_image_copies_every_imported_file():

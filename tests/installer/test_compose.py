@@ -47,8 +47,10 @@ class ComposeTest(unittest.TestCase):
                     self.assertFalse(api[service].get('ports'))
                     self.assertIn('devassistant_net', api[service]['networks'])
                 self.assertIn('-behind-proxy', api['tusd']['command'])
-                php_mount = next(v for v in api['python-api']['volumes'] if v['target'] == '/opt/php-cli')
-                self.assertEqual(php_mount['type'], 'volume')
+                # Only the PHP source is mounted: a mount on the parent or on vendor/ hides the image's own copy.
+                php_mounts = {v['target']: v['type'] for v in api['python-api']['volumes']
+                              if v['target'].startswith('/opt/php-cli')}
+                self.assertEqual(php_mounts, {'/opt/php-cli/bin': 'bind', '/opt/php-cli/src': 'bind'})
                 self.assertIn('${NEO4J_AUTH%%/*}', api['neo4j']['healthcheck']['test'][1])
                 for document in (api, web):
                     for service in document.values():

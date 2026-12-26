@@ -12,9 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
-SOURCE_CATEGORIES = ("security", "clean_code", "maintainability", "reliability", "performance")
-EVIDENCE_CATEGORIES = ("process", "testing", "documentation", "localization", "accessibility")
-CATEGORIES = SOURCE_CATEGORIES + EVIDENCE_CATEGORIES
+from static_rules.categories import CATEGORIES, EVIDENCE_CATEGORIES, SOURCE_CATEGORIES
 
 LABELS = {
     "security": "Security", "clean_code": "Architecture and design", "maintainability": "Maintainability",

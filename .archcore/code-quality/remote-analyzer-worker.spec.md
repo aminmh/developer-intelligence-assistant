@@ -16,7 +16,7 @@ This specification defines the optional, isolated analyzer worker that a project
 - Worker transport: @api/Python-Service/app/analyzer_worker/client.py; SCIP and language-server jobs with their validation: @api/Python-Service/app/analyzer_worker/index_jobs.py
 - Assessment jobs and their validation: @api/Python-Service/app/code_quality/remote_worker.py; analyzer capabilities and the SonarQube runner: @api/Python-Service/app/code_quality/external_analyzers.py
 - Worker runtime and image: @api/analyzer-worker/
-- Remote SonarQube services and the networks: @api/analyzer-worker/sonarqube-only.compose.yaml; the worker and its relay: @api/analyzer-worker/remote-worker.compose.yaml and @api/analyzer-worker/relay.py
+- Remote SonarQube services and the networks: @api/analyzer-worker/sonarqube-only.compose.yaml; the worker and its relay: @api/analyzer-worker/remote-worker.compose.yaml; the program both relays run: @api/analyzer-worker/relay.py
 - Setup and deployment guidance: @web/src/components/checkins/ExternalAnalyzerSetup.vue and @README.md
 
 ## Normative Behavior
@@ -38,22 +38,24 @@ This specification defines the optional, isolated analyzer worker that a project
 16. WHEN the API receives results, the API MUST validate schema, size, revision identity, paths, and line ranges.
 19. WHEN a worker image is built, the build MUST pin analyzer versions and verify downloaded artifacts.
 20. WHILE a worker job executes, the worker MUST NOT download analyzer binaries or rules.
-26. WHEN the remote services start, the Compose files MUST attach the worker only to internal networks in isolated gateway mode.
-27. WHEN the API connects to the published worker port, the relay MUST pass the encrypted bytes to the worker unchanged.
-28. WHEN the relay starts, the Compose files MUST give it no certificate, key, or credential.
+26. WHEN the remote services start, the Compose files MUST attach the worker, SonarQube, and its database only to internal networks in isolated gateway mode.
+27. WHEN a client connects to a published port, the relay MUST pass the bytes unchanged to the one service it was started for.
+28. WHEN a relay starts, the Compose files MUST give it no certificate, key, or credential.
+29. WHEN SonarQube reports any status other than `UP`, its health check MUST fail.
 
 Rules 7, 8, 12, 19 and 20 also apply to language fact producers the worker runs (`ts-facts`): the API uses the worker's producer only at exactly its own version (@.archcore/code-quality/language-fact-producers.spec.md, rules 14–16).
 
 ## Constraints & Invariants
 
-- The remote host runs SonarQube, PostgreSQL, the isolated analyzer-worker container, and its relay, not the Developer Assistant API or repository checkout.
+- The remote host runs SonarQube, PostgreSQL, the isolated analyzer-worker container, and a relay for each published port, not the Developer Assistant API or repository checkout.
 - Fingerprint discovery verifies the worker certificate chain and endpoint hostname before returning only its SHA-256 fingerprint; it sends no source.
 - Only an explicitly consented selected source bundle crosses from the application host to the remote worker.
 - SonarQube source upload requires separate per-project consent.
 - The remote worker API is reachable only over a private approved network and mutual TLS.
 - The worker can open connections only to the colocated SonarQube service and the relay: not to the internet, public DNS, or the remote host (@.archcore/code-quality/analyzer-worker-has-no-way-out-except-sonarqube.adr.md). Checked by @api/Python-Service/app/tests/test_analyzer_worker_network.py.
 - The remote host runs Docker Engine 28.0 or newer, which added the isolated gateway mode.
-- SonarQube keeps a network with an exit for its loopback management port; nothing here limits its outbound access.
+- SonarQube can open connections only to its database and to containers on the worker's and its relay's networks. Its management page stays on the remote host's loopback address, published by `sonarqube-relay`.
+- SonarQube's telemetry and update checks are off, because they need the internet.
 - Worker execution remains non-root, read-only where applicable, and resource-limited.
 - SonarQube credentials remain in the application host OS credential store and are omitted from reports and logs.
 - Worker results are untrusted until the API validates and normalizes them.

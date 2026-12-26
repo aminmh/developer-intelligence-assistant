@@ -27,7 +27,7 @@ Licences checked 2026-11-16:
 | gitleaks/gitleaks | MIT, but "feature complete" since May 2026: security patches only, rules no longer updated | n/a | yes, but its rules go stale |
 | trufflehog | AGPL-3.0 | n/a | avoided (network-use obligations) |
 
-The engine already shipped, Semgrep CE 1.181.0 (@api/Python-Service/app/code_quality/analyzers.py), is LGPL 2.1 and runs as a separate binary. The SonarQube integration (@.archcore/code-quality/external-static-analyzer-integrations.spec.md) is optional and uses the customer's own server, so it cannot be the default.
+The engine already shipped, Semgrep CE 1.181.0 (@api/Python-Service/app/static_rules/analyzers.py), is LGPL 2.1 and runs as a separate binary. The SonarQube integration (@.archcore/code-quality/external-static-analyzer-integrations.spec.md) is optional and uses the customer's own server, so it cannot be the default.
 
 ## Decision
 

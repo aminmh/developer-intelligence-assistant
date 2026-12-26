@@ -14,7 +14,8 @@ Defines Outline-backed plain-language business rules and their evidence-grounded
 ## Surface
 
 - Outline connection, read-only synchronization, and assessment evidence: @api/Python-Service/app/code_quality/.
-- Outline connection policy, collection mapping, and report snapshots: @api/Python-Service/app/code_quality/http.py and @web/src/server/codeQualityRoutes.ts.
+- Outline connection policy and collection mapping: @api/Python-Service/app/code_quality/business_rules_http.py and @web/src/server/codeQualityRoutes.ts.
+- Report snapshots: @api/Python-Service/app/code_quality/http.py and @web/src/server/codeQualityRoutes.ts.
 - Outline connection and collection selection, plus review results: @web/src/components/CodeQualityView.vue and @web/src/components/code-quality/.
 - Revision-scoped semantic retrieval and call tracing: @api/Python-Service/app/code_quality/semantic_context.py and @api/Python-Service/app/code_quality/flow_tracing.py.
 

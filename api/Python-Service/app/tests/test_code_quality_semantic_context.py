@@ -227,7 +227,7 @@ def test_retrieval_skips_queries_when_inventory_has_no_business_files(monkeypatc
 
 
 def test_assessment_sends_snippets_to_model_but_does_not_persist_source(monkeypatch, tmp_path):
-    import code_quality.rules as rules
+    import static_rules.rules as rules
     import code_quality.service as service
 
     source = "<?php class PasswordController { public function save() {} }"
@@ -281,7 +281,7 @@ def test_assessment_scores_overall_only_when_all_ten_categories_are_assessed(mon
     import analyzer_worker.settings as external
     import code_quality.flow_tracing as flow_tracing
     import code_quality.outline as outline
-    import code_quality.rules as rules
+    import static_rules.rules as rules
     import code_quality.service as service
 
     monkeypatch.setattr(service, "inventory_archive", lambda *_args: (

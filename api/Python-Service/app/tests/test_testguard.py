@@ -431,7 +431,7 @@ def test_coverage_excluded_on_changed_lines_only(tmp_path):
 
 def test_behavior_change_marks_rewritten_expectations():
     """Clause 15: replay differences on a route the test reaches mark the rewrite as a behavior change."""
-    from testguard.compare import link_behavior
+    from regression.behavior_links import link_behavior
 
     report = {"routes": [{"method": "GET", "path": "/cart", "verdict": "unchanged", "replay": {"differing": 2}}],
               "test_changes": {"findings": [{"signal": "expectation_changed", "reaches": ["GET /cart"]},

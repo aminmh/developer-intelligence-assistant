@@ -242,7 +242,7 @@ def _prompt(description: str, target: dict[str, Any], tables: list[dict[str, Any
 
 def _ask(prompt: str, model_call: Callable[..., Any] | None) -> tuple[dict[str, Any], str, str]:
     """The answer, its text and the model's name."""
-    from telemetry.analysis import AnalysisError, _parse_model_json
+    from runtime.model_json import AnalysisError, parse_model_json
 
     if model_call is None:
         from runtime.llm import complete_with_model as model_call
@@ -250,7 +250,7 @@ def _ask(prompt: str, model_call: Callable[..., Any] | None) -> tuple[dict[str, 
         with without_text():               # administrators of other projects can read the log
             content, model, _ = model_call(prompt, system=SYSTEM, temperature=0.1, max_tokens=4_000, provider="remote",
                                            timeout=MODEL_SECONDS, fallback_to_local=False, max_retries=0)
-        return _parse_model_json(content), content, model
+        return parse_model_json(content), content, model
     except AnalysisError as exc:
         raise DraftFailed("The model returned no readable draft. Try again, or write the check by hand.") from exc
     except Exception as exc:  # noqa: BLE001 — the error text can hold the prompt, so only its type is kept

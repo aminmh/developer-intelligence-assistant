@@ -16,7 +16,7 @@ Excluded: splitting the repository or services, Kubernetes packaging, the multi-
 
 ## Surface
 
-- @api/Python-Service/app/config/modules.yml: the module manifest. It lists each module's files, audience and `requires` today; nothing reads it at run time yet.
+- @api/Python-Service/app/config/modules.yml: the module manifest. It lists each module's files, audience, `requires` and `uses` today; nothing reads it at run time yet. `uses` lists, for each other module, the exact files this module may read when that module is on.
 - @api/Python-Service/app/modules/registry.py (new): loads the manifest, resolves `DIA_MODULES`, mounts routers, serves `GET /modules`.
 - @api/Python-Service/app/main.py: calls the registry instead of registering every router.
 - @api/Python-Service/app/agent_tools/catalog.py: offers only enabled modules' tools.
@@ -76,18 +76,24 @@ Installer question (fresh interactive installs):
 16. WHEN a module is turned off, the install MUST keep the module's data; WHEN it is turned on again, the module MUST read that data.
 17. WHEN `release-gate` is enabled, developers MUST see gate outcomes and findings for their own commits, read-only, under My commits and in the IDE.
 18. WHEN a user without the operator role views a gate, the web app MUST NOT offer accepting findings or recording baselines.
-19. WHEN the import check runs, it MUST fail for any import from one module's package into another's that the manifest does not declare as `requires`, and for any import from the core into a module.
+19. WHEN the import check runs, it MUST fail for:
+    - an import from the core into a module;
+    - an import from one module into another that the manifest declares neither as `requires` nor, by exact file, as `uses`;
+    - an import of a `uses` file outside a function;
+    - a `uses` entry that no import needs, or that names no file of that module.
 20. WHEN a fresh interactive install starts, the installer MUST ask what the install is for, with the four answers in Surface, and MUST NOT ask for the person's job or role.
 21. WHEN the answer is own development work, the installer MUST ask separately whether to add `runtime`, name the containers it adds, and default to no.
 22. WHEN a selection is made, the review step MUST list its modules (required ones included), containers, expected memory and missing required settings before anything is changed, and MUST say that `just up-modules` changes the selection later and data is kept.
 23. WHEN the user approves the review, the installer MUST save the selection as `modules` in `.install/choices.json` and set `DIA_MODULES` from it; a resumed install MUST use the saved selection without asking again.
 24. WHEN an install runs without a terminal, the installer MUST use `modules` from `.install/choices.json`, or `all` when it is absent, and MUST NOT wait for an answer.
 25. WHEN an existing install has no saved selection, the installer MUST NOT ask and MUST keep every module on.
+26. WHEN a module is enabled, the registry MUST NOT enable another module because of a `uses` entry.
+27. WHEN a module would read a `uses` file of a disabled module, it MUST report that part as off, with the module's name, instead of reading it.
 
 ## Constraints & Invariants
 
 - The manifest is the single list of modules; API, web, installer, planner and agent-tool catalog read it, never their own copies.
-- The core imports no module; a module imports the core, `infra/`, and only the modules it requires.
+- The core imports no module; a module imports the core, `infra/`, the modules it requires, and the exact files it lists under `uses`.
 - Module selection changes containers, routes, views and tools, never database schemas or stored data.
 - Audience decides what is shown, never what is allowed; access stays with roles and project membership.
 - The installer question decides which modules exist in an install. Who sees which view is decided at sign-in (clause 7), never by the installer's answer.
@@ -120,7 +126,8 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 - 10: test_agent_tools_catalog.py::test_tools_follow_modules
 - 11–15: `python3 -m unittest scripts/installer/tests/test_modules_plan.py`
 - 16: test_modules_registry.py::test_toggle_keeps_data
-- 19: test_module_boundaries.py::test_imports_follow_requires
+- 19: test_module_boundaries.py::test_imports_follow_requires_and_uses, test_core_imports_no_module, test_uses_names_each_link_once_and_inside_a_function; test_modules_registry.py::test_uses_names_files_of_other_optional_modules
+- 26–27: test_modules_registry.py::test_uses_of_a_disabled_module_is_reported_off
 - 20–25, F6: `python3 -m unittest scripts/installer/tests/test_modules_choice.py`
 
 ## Clarifications
@@ -132,4 +139,5 @@ Check map (`docker compose run --rm --no-deps python-api python -m pytest tests/
 - 2026-12-25: correction: Outline is optional for `business-rules`, not its own container, so `all` does not start Outline on installs that run without it.
 - 2026-12-25: the user confirmed the 13 modules of the manifest. The catalog gained `data-checks`, `check-ins`, `handoff` and `test-checks`; data management and change impact belong to the core.
 - 2026-12-25: the core keeps Qdrant, because a revision becomes `ready` only after its vectors are stored (@docs/architecture.md).
+- 2026-12-25: the user chose `uses` with exact files for a module that reads another only when it is on. `requires` would form cycles and switch on nearly every module; a list of whole modules would let links grow unnoticed.
 - Open: which bundles besides `all` hold `data-checks`, `check-ins`, `handoff`, `test-checks` and `business-rules`; to settle before Phase 4 of the plan.

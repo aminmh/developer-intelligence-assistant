@@ -21,7 +21,7 @@ Facts checked against Semgrep 1.181.0 in the API image:
 
 - **One engine.** `@api/Python-Service/app/static_rules/engine.py` defines a `RuleEngine` protocol, implemented by `SemgrepCE`. Every caller uses it: assessments, previews, rule tests, chat tools and regression diff scans. Opengrep (same rule format) could replace it.
 - **Offline sandbox, unchanged.** Metrics off, local config only, rlimits, a process-group kill. Validation runs the rules over a one-line file instead of `--validate`.
-- **Wider rule format.** `@api/Python-Service/app/code_quality/rules.py` accepts:
+- **Wider rule format.** `@api/Python-Service/app/static_rules/rules.py` accepts:
   - taint mode (sources, sinks, sanitizers, propagators)
   - extract mode
   - all pattern operators

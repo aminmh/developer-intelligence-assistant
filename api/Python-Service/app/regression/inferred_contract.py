@@ -4,7 +4,7 @@ Spec: @.archcore/release/release-gate-gap-handling.spec.md (clauses 1-3, F5); de
 @.archcore/release/ai-derived-gate-evidence-needs-acceptance-and-never-blocks.adr.md.
 
 When no provider contract has a version on both revisions, each revision's routes (capability
-``route_analysis``) become a contract model that ``api_contracts.breaking.classify`` can diff. The
+``route_analysis``) become a contract model that ``projects.contract_breaks.classify`` can diff. The
 model holds operations only: method and path shape, no parameters, bodies or responses, because
 route analysis does not see them. So it catches a removed or re-pathed endpoint, nothing finer.
 
@@ -78,7 +78,7 @@ def infer(base: Any, candidate: Any, *,
 
     ``state`` is ``done`` with ``changes`` (``classify`` items), or ``unavailable`` with a ``reason``.
     """
-    from api_contracts.breaking import classify
+    from projects.contract_breaks import classify
 
     try:
         base_routes, candidate_routes = routes(base), routes(candidate)

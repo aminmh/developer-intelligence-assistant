@@ -22,7 +22,7 @@ class Storage:
 def archive(text: str) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as bundle:
-        bundle.writestr("app.py", text)
+        bundle.writestr(zipfile.ZipInfo("app.py"), text)  # a fixed date: the same text gives the same bytes
     return buffer.getvalue()
 
 

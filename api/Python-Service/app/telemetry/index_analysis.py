@@ -14,9 +14,9 @@ from typing import Any, Callable
 from guardrails.injection import quote_data
 from guardrails.secrets import GuardrailError, redact_or_block
 from inspection.revisions import definition_map
-from telemetry.analysis import (
-    AnalysisError, _log_model_failure, _parse_model_json, _require_remote_consent, _source_context,
-)
+from inspection.source_context import source_context
+from runtime.model_json import AnalysisError, parse_model_json
+from telemetry.analysis import _log_model_failure, _require_remote_consent
 
 MAX_INDEX_GROUPS = 12
 MAX_INDEX_FINDINGS = 12
@@ -144,7 +144,7 @@ def analyze_indexes(
             definitions = definition_map(definitions_loader(project_id, commit_sha))
             symbols = [g["symbol_id"] for g in groups if g.get("symbol_id") in definitions]
             if symbols:
-                source = _source_context(archive_loader(revision["archive_key"]), definitions, symbols)
+                source = source_context(archive_loader(revision["archive_key"]), definitions, symbols)
         except Exception:  # Source is optional context.
             source = {}
     evidence = _evidence(groups, baseline, source)
@@ -172,7 +172,7 @@ def analyze_indexes(
     except Exception as exc:
         _log_model_failure("index analysis", provider, exc)
         raise AnalysisError("The configured model could not complete index analysis. Retry the request.") from exc
-    validated = _validate(_parse_model_json(content), evidence, gaps)
+    validated = _validate(parse_model_json(content), evidence, gaps)
     return {
         **validated, "status": "ok", "groups": evidence["groups"], "provider": used_provider,
         "requested_provider": provider, "model": model, "revision_id": revision.get("revision_id"),

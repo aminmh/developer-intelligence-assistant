@@ -827,7 +827,7 @@ class ContractService:
               origin_project_id: str | None = None, origin: dict[str, Any] | None = None, lane: str = "",
               **refs: Any) -> dict[str, Any] | None:
         """Store a change event and push it to whoever it can affect."""
-        from api_contracts.breaking import max_severity, summarize
+        from projects.contract_breaks import max_severity, summarize
 
         if not items:
             return None
@@ -864,7 +864,7 @@ class ContractService:
 
     def _emit_contract_change(self, source: dict[str, Any], previous: dict[str, Any], version: dict[str, Any],
                               model: dict[str, Any], *, lane: str = "") -> None:
-        from api_contracts.breaking import classify
+        from projects.contract_breaks import classify
 
         try:
             self._emit(source, "contract", classify(previous["model"], model), lane=lane,
@@ -927,7 +927,7 @@ class ContractService:
 
     def _finish_review(self, event_id: str, items: list[dict[str, Any]]) -> None:
         """Store the outcome of a review and tell everyone who may see the event."""
-        from api_contracts.breaking import max_severity, summarize
+        from projects.contract_breaks import max_severity, summarize
 
         effect = any(item["code"] == "ai_inferred_change" and item["severity"] != "safe" for item in items)
         event = self.store.finish_review(event_id, items, max_severity=max_severity(items), summary=summarize(items),
@@ -1190,7 +1190,7 @@ class ContractService:
     def preview_draft(self, source_id: str, data: bytes, *, ui_map_loader: Any = None) -> dict[str, Any]:
         """Classify an uncommitted contract document against the newest version, and find the consumer calls it
         would break. Nothing is stored."""
-        from api_contracts.breaking import classify, max_severity, summarize
+        from projects.contract_breaks import classify, max_severity, summarize
 
         source = self.store.get_source(source_id)
         if len(data) > MAX_DRAFT_BYTES:

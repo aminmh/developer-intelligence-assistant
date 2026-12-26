@@ -14,8 +14,8 @@ import json
 import logging
 from typing import Any, Callable
 
-from code_quality.rules import CATEGORIES, SUPPORTED_SEMGREP_LANGUAGES, validate_rule_yaml, validate_test_files
-from code_quality.service import AssessmentError
+from static_rules.rules import CATEGORIES, SUPPORTED_SEMGREP_LANGUAGES, validate_rule_yaml, validate_test_files
+from inspection.source_inventory import AssessmentError
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +69,7 @@ def _provider() -> str:
 
 
 def _ask(messages: list[dict[str, Any]], model_call: Callable[..., Any] | None) -> tuple[dict[str, Any], str]:
-    from telemetry.analysis import AnalysisError, _parse_model_json
+    from runtime.model_json import AnalysisError, parse_model_json
 
     if model_call is None:
         from runtime.llm import complete_with_model as model_call
@@ -81,7 +81,7 @@ def _ask(messages: list[dict[str, Any]], model_call: Callable[..., Any] | None) 
         logger.warning("rule_generation_model_failed error_type=%s", type(exc).__name__)
         raise RuleGenerationError("The configured model is unavailable. Check Settings → Models and providers, then retry.") from exc
     try:
-        return _parse_model_json(content), str(model)[:200]
+        return parse_model_json(content), str(model)[:200]
     except AnalysisError as exc:
         raise RuleGenerationError("The model did not return a rule draft. Retry, or describe the rule more concretely.") from exc
 

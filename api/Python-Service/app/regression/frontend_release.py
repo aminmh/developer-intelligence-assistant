@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
-from code_quality.frontend_reports import growth_between
+from projects.ui_source.frontend_reports import growth_between
 
 MAX_ROWS = 50
 

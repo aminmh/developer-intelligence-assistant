@@ -5,7 +5,8 @@ import zipfile
 
 import pytest
 
-from code_quality.service import ReportStore, inventory_archive
+from code_quality.service import ReportStore
+from inspection.source_inventory import inventory_archive
 from infra.exclusions import matches_exclusion, normalize_exclusion_patterns
 
 
@@ -91,7 +92,7 @@ def test_source_reads_use_the_saved_patterns_and_never_open_excluded_files_on_a_
 def test_assessment_shares_filtered_inventory_and_persists_exclusion_provenance(monkeypatch, tmp_path):
     import code_quality.flow_tracing as flow_tracing
     import code_quality.php_design as php_design
-    import code_quality.rules as rules
+    import static_rules.rules as rules
     import code_quality.semantic_context as semantic_context
     import code_quality.service as service
 

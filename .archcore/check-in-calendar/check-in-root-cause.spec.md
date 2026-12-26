@@ -14,7 +14,7 @@ On request, a remote model proposes a probable root cause, a confidence level an
 ## Surface
 
 - Analysis: `gather_sources`, `build_prompt`, `normalize_analysis`, `analyze` in @api/Python-Service/app/checkins/root_cause.py; the model call is `runtime.llm.complete_with_model` with `provider="remote"`.
-- Inputs: the stored issue row of `SentryIssueStore` (@api/Python-Service/app/telemetry/sentry/store.py); definitions through `snapshot_definitions` with `runtime_reference`, source from the revision's snapshot archive, redacted as in @api/Python-Service/app/telemetry/analysis.py.
+- Inputs: the stored issue row of `SentryIssueStore` (@api/Python-Service/app/telemetry/sentry/store.py); definitions through `snapshot_definitions` with `runtime_reference`, source from the revision's snapshot archive, redacted as in @api/Python-Service/app/inspection/source_context.py.
 - Storage: table `check_in_analyses` in `checkins.sqlite`, one row per check-in.
 - Internal API (@api/Python-Service/app/checkins/http.py): `GET|POST /checkins/{id}/analysis`, `PUT /checkins/{id}/analysis/rating`.
 - Web: forwarded under `/api/runtime/projects/{projectId}/checkins/{id}/analysis` (@web/src/server/checkinRoutes.ts); shown in @web/src/components/checkins/CheckInDetail.vue.

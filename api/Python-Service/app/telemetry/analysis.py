@@ -4,31 +4,18 @@ from __future__ import annotations
 import difflib
 import json
 import logging
-import re
 import zipfile
 from io import BytesIO
 from typing import Any, Callable
 
 from inspection.revisions import definition_map
+from inspection.source_context import source_context
+from runtime.model_json import AnalysisError, parse_model_json
 
-MAX_SOURCE_FILES = 8
-MAX_SOURCE_FILE_BYTES = 64 * 1024
-MAX_SOURCE_CONTEXT_CHARS = 24_000
-# Lines of a method shown around its definition: its docblock or attributes above, one line below. Wider windows
-# mostly repeated neighbouring methods and made up over half of the prompt.
-SOURCE_LINES_BEFORE = 4
-SOURCE_LINES_AFTER = 1
 MAX_DATABASE_CALL_DURATIONS = 10
-MAX_MODEL_RESPONSE_CHARS = 80_000
 MAX_DIFF_CHARS = 40_000
 MAX_DATABASE_GROUPS = 15
 FINDING_CATEGORIES = {"database", "methods", "profile", "general"}
-_CREDENTIAL_ASSIGNMENT = re.compile(
-    r"(?i)(\b(?:password|passwd|secret|token|api[_-]?key|client[_-]?secret|private[_-]?key)\b\s*[:=]\s*)(?:['\"][^'\"]{3,}['\"]|[^\s,;]{8,})"
-)
-_CREDENTIAL_BEARER = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{12,}")
-_PRIVATE_KEY_BLOCK = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S)
-
 
 logger = logging.getLogger(__name__)
 
@@ -52,95 +39,6 @@ def _log_model_failure(stage: str, provider: str, exc: Exception) -> None:
         causes.append(f"{type(current).__name__}: {str(current)[:300]}")
         current = current.__cause__ or current.__context__
     logger.warning("Runtime %s model call failed (provider=%s): %s", stage, provider, " <- ".join(causes))
-
-
-class AnalysisError(ValueError):
-    """A safe, client-actionable Runtime analysis error."""
-
-
-def _redact_source(source: str) -> str:
-    source = _CREDENTIAL_ASSIGNMENT.sub(r"\1[REDACTED]", source)
-    source = _CREDENTIAL_BEARER.sub("Bearer [REDACTED]", source)
-    return _PRIVATE_KEY_BLOCK.sub("[REDACTED PRIVATE KEY]", source)
-
-
-def _last_json_object(content: str) -> dict | None:
-    """The last complete JSON object in a reply that mixes reasoning prose with JSON drafts.
-
-    Some models think aloud in the answer and revise: the final object is the one they settled on.
-    """
-    decoder, found, index = json.JSONDecoder(), None, 0
-    while True:
-        index = content.find("{", index)
-        if index < 0:
-            return found
-        try:
-            value, end = decoder.raw_decode(content, index)
-        except ValueError:
-            index += 1
-            continue
-        if isinstance(value, dict):
-            found = value
-        index = end
-
-
-def _parse_model_json(content: str) -> dict:
-    if not isinstance(content, str) or len(content) > MAX_MODEL_RESPONSE_CHARS:
-        raise AnalysisError("The configured model returned an invalid response. Retry the analysis.")
-    candidate = content.strip()
-    if candidate.startswith("```"):
-        candidate = re.sub(r"^```(?:json)?\s*|\s*```$", "", candidate, flags=re.I)
-    try:
-        result = json.loads(candidate)
-    except (TypeError, ValueError) as exc:
-        result = _last_json_object(content)
-        if result is None:
-            raise AnalysisError("The configured model returned invalid structured data. Retry the analysis.") from exc
-    if not isinstance(result, dict):
-        raise AnalysisError("The configured model returned invalid structured data. Retry the analysis.")
-    return result
-
-
-def _source_context(archive: bytes, definitions: dict[str, dict], symbol_ids: list[str]) -> dict[str, dict]:
-    paths = []
-    for symbol_id in symbol_ids:
-        definition = definitions.get(symbol_id)
-        if definition and definition["file"] not in paths:
-            paths.append(definition["file"])
-    paths = paths[:MAX_SOURCE_FILES]
-    extracted: dict[str, str] = {}
-    try:
-        with zipfile.ZipFile(BytesIO(archive)) as bundle:
-            for path in paths:
-                try:
-                    info = bundle.getinfo(path)
-                    if info.file_size > MAX_SOURCE_FILE_BYTES:
-                        continue
-                    extracted[path] = _redact_source(bundle.read(path).decode("utf-8", errors="replace"))
-                except KeyError:
-                    continue
-    except (zipfile.BadZipFile, OSError) as exc:
-        raise AnalysisError("Indexed source is unavailable for this revision.") from exc
-    output: dict[str, dict] = {}
-    emitted: dict[str, set[int]] = {}
-    budget = MAX_SOURCE_CONTEXT_CHARS
-    for symbol_id in symbol_ids:
-        definition = definitions.get(symbol_id)
-        if not definition or definition["file"] not in extracted or budget <= 0:
-            continue
-        lines = extracted[definition["file"]].splitlines()
-        start = max(1, definition["line"] - SOURCE_LINES_BEFORE)
-        end = min(len(lines), max(definition["line"], definition["end_line"]) + SOURCE_LINES_AFTER)
-        shown = emitted.setdefault(definition["file"], set())
-        # Line numbers stay on every line, so omitting blank lines and lines already sent loses nothing.
-        rows = [f"{number}: {lines[number - 1].rstrip()}" for number in range(start, end + 1)
-                if number not in shown and lines[number - 1].strip()]
-        shown.update(range(start, end + 1))
-        text = "\n".join(rows) or f"(lines {start}-{end} are shown with an earlier symbol)"
-        text = text[:budget]
-        budget -= len(text)
-        output[symbol_id] = {**definition, "source": text}
-    return output
 
 
 def _database_evidence(detail: dict) -> dict | None:
@@ -363,7 +261,7 @@ def analyze_request(
     source = {}
     if symbol_ids:
         try:
-            source = _source_context(archive_loader(revision["archive_key"]), definitions, symbol_ids)
+            source = source_context(archive_loader(revision["archive_key"]), definitions, symbol_ids)
         except (KeyError, OSError, ValueError):
             source = {}
     assembled, gaps = _evidence(detail, source)
@@ -379,7 +277,7 @@ def analyze_request(
     except Exception as exc:
         _log_model_failure("analysis", provider, exc)
         raise AnalysisError("The configured model could not complete analysis. Retry the request.") from exc
-    validated = _validate_findings(_parse_model_json(content), assembled, gaps)
+    validated = _validate_findings(parse_model_json(content), assembled, gaps)
     return {**validated, "provider": used_provider, "requested_provider": provider, "model": model,
             "revision_id": revision.get("revision_id"), "source_available": bool(source)}
 
@@ -424,7 +322,7 @@ def preview_diff(
     if not paths:
         raise AnalysisError("The finding's source mapping is stale. Analyze the request again.")
     archive = archive_loader(revision["archive_key"])
-    source = _source_context(archive, definitions, source_refs)
+    source = source_context(archive, definitions, source_refs)
     if not source:
         raise AnalysisError("The finding's source mapping is stale. Analyze the request again.")
     if model_call is None:
@@ -438,7 +336,7 @@ def preview_diff(
     except Exception as exc:
         _log_model_failure("diff preview", provider, exc)
         raise AnalysisError("The configured model could not generate a diff preview. Retry the request.") from exc
-    proposal = _parse_model_json(content)
+    proposal = parse_model_json(content)
     path, old_text, new_text = proposal.get("file_path"), proposal.get("old_text"), proposal.get("new_text")
     if (path not in paths or not isinstance(old_text, str) or not old_text or len(old_text) > 10_000
             or not isinstance(new_text, str) or len(new_text) > 10_000):

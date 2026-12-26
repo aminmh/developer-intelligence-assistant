@@ -1,14 +1,11 @@
 """Bounded, read-only assessment of immutable source archives."""
 from __future__ import annotations
 
-import ast
 from collections import Counter
 from datetime import datetime, timezone
 from hashlib import sha256
-import io
 import json
 import logging
-import os
 from pathlib import Path
 import re
 import sqlite3
@@ -17,14 +14,15 @@ from typing import Any
 from uuid import uuid4
 import zipfile
 
+from data_admin.paths import code_quality_store
 from infra.settings import settings
 from infra.source_archive import (
-    LANGUAGE_BY_SUFFIX, MAX_ARCHIVE_BYTES, MAX_ARCHIVE_ENTRIES, MAX_FILES, MAX_FILE_BYTES, MAX_SCAN_BYTES,
-    is_excluded_source_path, safe_archive_path,
+    LANGUAGE_BY_SUFFIX, MAX_ARCHIVE_BYTES, MAX_FILE_BYTES, MAX_SCAN_BYTES, safe_archive_path,
 )
+from inspection.source_inventory import MAX_FINDINGS, AssessmentError, file_finding, inventory_archive
 
 from code_quality.false_positives import FalsePositiveStore, prompt_notes, split_false_positives
-from code_quality.categories import (  # noqa: E402 — re-exported for rules, business rules and the API
+from code_quality.categories import (
     CATEGORIES, DEFAULT_WEIGHTS, EVIDENCE_CATEGORIES, OPTIONAL_CATEGORIES, SOURCE_CATEGORIES, label as category_label,
     migrate_weights, overall_score,
 )
@@ -39,7 +37,6 @@ BUSINESS_RULE_RUBRIC_VERSION = "code-quality-rubric-11"
 AI_CLEAN_CODE_REVIEW_VERSION = "ai-clean-code-review-2"
 DETERMINISTIC_SCORING_VERSION = "deterministic-category-score-1"
 SCORING_PARAMETERS = {"temperature": 0.0, "top_p": 1.0}
-MAX_FINDINGS = 500
 MAX_AI_CLEAN_CODE_FINDINGS = 8
 MAX_AI_CLEAN_CODE_CONTEXTS = 4
 MAX_MODEL_CONTEXT_BYTES = 12_000
@@ -49,19 +46,6 @@ MAX_MODEL_OUTPUT = 24_000
 ASSESSMENT_MODEL_TIMEOUT_SECONDS = 120
 
 SUPPORTED_LANGUAGES = sorted(set(LANGUAGE_BY_SUFFIX.values()))
-NON_SOURCE_SUFFIXES = {".md", ".json", ".json5", ".yaml", ".yml", ".toml", ".xml", ".txt",
-                       ".csv", ".lock", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp",
-                       ".woff", ".woff2", ".ttf", ".ico", ".pdf", ".map", ".zip", ".gz",
-                       ".br", ".wasm", ".bin", ".mp4", ".mp3", ".mov", ".sqlite", ".db",
-                       ".pem", ".key", ".log", ".out", ".tmp", ".temp", ".cache",
-                       ".gradle", ".class", ".jar", ".war", ".ear", ".pyc", ".pyo",
-                       ".tsbuildinfo", ".o", ".so", ".dylib", ".dll", ".exe"}
-
-
-class AssessmentError(ValueError):
-    """Safe, client-actionable assessment error."""
-
-
 class AssessmentModelUnavailable(RuntimeError):
     """The configured model could not complete the scoring request."""
 
@@ -113,12 +97,6 @@ class AssessmentCancelled(RuntimeError):
     """The user cancelled the assessment; no report is saved (live-target-evidence spec failure clause 7)."""
 
 
-def _store_path() -> Path:
-    root = Path(os.environ.get("TELEMETRY_SNAPSHOT_ROOT") or Path(settings.workspace_root).parent / "snapshots")
-    root.mkdir(parents=True, exist_ok=True)
-    return root / "code_quality.sqlite"
-
-
 def _live_summary(live: Any) -> dict | None:
     """The live part of a report as history lists it: enough to tell runs with live evidence apart."""
     if not isinstance(live, dict):
@@ -132,7 +110,7 @@ class ReportStore:
     """Own immutable assessment reports and per-user weight preferences."""
 
     def __init__(self, path: Path | None = None):
-        self.path = path or _store_path()
+        self.path = path or code_quality_store()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS assessment_reports (
@@ -234,98 +212,6 @@ def _validate_weights(value: Any) -> dict[str, int]:
     return {key: value[key] for key in CATEGORIES}
 
 
-def _archive_wrapper(entries: list[zipfile.ZipInfo]) -> str:
-    """The wrapper folder(s) above the project, by the rule the evidence inventory and agent tools use."""
-    from inspection.evidence_files import wrapper_of
-
-    paths = [path for entry in entries if not entry.is_dir() for path in [safe_archive_path(entry.filename)] if path]
-    return wrapper_of(paths)
-
-
-def inventory_archive(archive_data: bytes, exclusion_patterns: list[str] | None = None) -> tuple[dict[str, int], list[dict], list[str], dict[str, int], list[dict]]:
-    from infra.exclusions import matches_exclusion_in_archive, normalize_exclusion_patterns
-
-    if not archive_data or len(archive_data) > MAX_ARCHIVE_BYTES:
-        raise AssessmentError("The indexed source archive is empty or exceeds the assessment limit.")
-    patterns = normalize_exclusion_patterns(exclusion_patterns or [])
-    languages: Counter[str] = Counter()
-    unsupported_extensions: Counter[str] = Counter()
-    findings: list[dict] = []
-    inventory: list[str] = []
-    scanned_bytes = 0
-    scanned_files = 0
-    skipped_files = 0
-    excluded_files = 0
-    user_excluded_files = 0
-    supported_files = 0
-    analyzer_failures: list[dict] = []
-    try:
-        with zipfile.ZipFile(io.BytesIO(archive_data)) as archive:
-            entries = archive.infolist()
-            if len(entries) > MAX_ARCHIVE_ENTRIES:
-                raise AssessmentError("The indexed source archive exceeds assessment limits.")
-            wrapper = _archive_wrapper(entries) if patterns else ""
-            for entry in entries:
-                relative = safe_archive_path(entry.filename.rstrip("/"))
-                if not relative or entry.is_dir():
-                    continue
-                suffix = Path(relative).suffix.lower()
-                language = LANGUAGE_BY_SUFFIX.get(suffix)
-                if language and is_excluded_source_path(relative):
-                    excluded_files += 1
-                    continue
-                source_like = bool(language) or bool(suffix and suffix not in NON_SOURCE_SUFFIXES)
-                if source_like and matches_exclusion_in_archive(relative, patterns, wrapper):
-                    user_excluded_files += 1
-                    continue
-                if not language:
-                    if suffix and suffix not in NON_SOURCE_SUFFIXES:
-                        unsupported_extensions[suffix] += 1
-                    continue
-                if supported_files >= MAX_FILES:
-                    raise AssessmentError("The indexed source archive exceeds assessment limits.")
-                supported_files += 1
-                languages[language] += 1
-                if entry.file_size > MAX_FILE_BYTES or scanned_bytes + entry.file_size > MAX_SCAN_BYTES:
-                    skipped_files += 1
-                    continue
-                source = archive.read(entry).decode("utf-8", errors="replace")
-                scanned_bytes += entry.file_size
-                scanned_files += 1
-                inventory.append(relative)
-                lines = source.splitlines()
-                if language == "python":
-                    try:
-                        ast.parse(source, filename=relative)
-                    except SyntaxError as exc:
-                        findings.append(_finding(relative, exc.lineno or 1, "python-syntax-error", "reliability", "Python source has a syntax error."))
-                    except RecursionError:
-                        if not any(item["name"] == "python-ast" for item in analyzer_failures):
-                            analyzer_failures.append({"name": "python-ast", "reason": "A file exceeded the parser recursion limit."})
-                measures = {
-                    "large-file": (len(lines) > 800, "maintainability", f"File contains {len(lines)} lines; review responsibility boundaries."),
-                    "long-lines": (sum(1 for line in lines if len(line) > 160) > 10, "clean_code", "File contains more than ten lines over 160 characters."),
-                }
-                for rule, (matched, category, message) in measures.items():
-                    if matched:
-                        findings.append(_finding(relative, 1, rule, category, message))
-                if len(findings) >= MAX_FINDINGS:
-                    break
-    except AssessmentError:
-        raise
-    except (OSError, zipfile.BadZipFile, RuntimeError) as exc:
-        raise AssessmentError("The indexed source archive could not be read safely.") from exc
-    unsupported_file_count = sum(unsupported_extensions.values())
-    unsupported_extensions = dict(unsupported_extensions.most_common(100))
-    scan_stats = {"detected_files": supported_files + unsupported_file_count + user_excluded_files,
-                  "supported_files": supported_files, "scanned_files": scanned_files,
-                  "skipped_files": skipped_files, "excluded_files": excluded_files,
-                  "user_excluded_files": user_excluded_files,
-                  "scanned_bytes": scanned_bytes}
-    scan_stats["unsupported_extensions"] = dict(sorted(unsupported_extensions.items()))
-    return dict(sorted(languages.items())), findings[:MAX_FINDINGS], inventory, scan_stats, analyzer_failures
-
-
 def _design_summary_finding(units: list[dict], provenance: dict, metric_category: dict) -> dict:
     """The design-metric result as one citeable Architecture finding for the scoring model."""
     counts = provenance.get("principles") or {}
@@ -335,7 +221,7 @@ def _design_summary_finding(units: list[dict], provenance: dict, metric_category
     message = (f"Class-level design metrics over {len(units)} classes score {metric_category.get('score')}; "
                f"{total('judged')} judged ({total('violations')} violations, {total('acceptable')} acceptable, "
                f"{total('uncertain')} uncertain), {estimated} estimated. They do not see layering or module boundaries.")
-    return _finding(lowest.get("file") or "", int(lowest.get("line") or 1), "design-metrics-summary", "clean_code", message) | {
+    return file_finding(lowest.get("file") or "", int(lowest.get("line") or 1), "design-metrics-summary", "clean_code", message) | {
         "severity": "info", "kind": "finding", "tool": provenance.get("rubric_version"), "tool_version": provenance.get("metric_schema")}
 
 
@@ -351,7 +237,7 @@ def high_branching_findings(chunks: list[dict[str, Any]]) -> list[dict[str, Any]
             path = chunk.get("file_path") or chunk.get("file")
             if isinstance(path, str) and path:
                 decisions[path] += max(0, chunk["cyclomatic"] - 1)
-    return [_finding(path, 1, "high-branching", "maintainability",
+    return [file_finding(path, 1, "high-branching", "maintainability",
                      f"File has {count} decision points across its functions and methods; review complexity.")
             for path, count in sorted(decisions.items()) if count > HIGH_BRANCHING_DECISIONS]
 
@@ -470,12 +356,6 @@ def _run_category_reviews(project_id: str, revision_id: str, snapshot: dict, lan
         return {**skipped(f"Category reviews failed to start ({type(exc).__name__})."), "status": "unavailable"}
 
 
-def _finding(file: str, line: int, rule: str, category: str, message: str, offset: int = 0) -> dict:
-    identifier = "ev_" + sha256(f"{file}:{line}:{rule}:{offset}".encode()).hexdigest()[:16]
-    return {"evidence_id": identifier, "kind": "finding", "category": category, "rule": rule,
-            "file": file[:300], "line": line, "message": message[:240]}
-
-
 def _framework_findings(rows: list[dict]) -> list[dict]:
     """Framework check rows as findings. Two rows on one line (two routes to one handler) keep separate ids."""
     seen: Counter = Counter()
@@ -484,7 +364,7 @@ def _framework_findings(rows: list[dict]) -> list[dict]:
         if row.get("category") not in CATEGORIES:
             continue
         place = (row["file"], row["line"], row["rule"])
-        found.append(_finding(row["file"], row["line"], row["rule"], row["category"], row["message"], seen[place])
+        found.append(file_finding(row["file"], row["line"], row["rule"], row["category"], row["message"], seen[place])
                      | {"severity": row.get("severity", "warning"), "kind": "finding", "tool": row.get("tool"),
                         "tool_version": row.get("tool_version")})
         seen[place] += 1
@@ -523,7 +403,7 @@ def _normalize_ai_clean_code_findings(raw: dict[str, Any], evidence: list[dict[s
         if not isinstance(severity, str) or severity not in {"INFO", "WARNING"}:
             continue
         message = " ".join(message.split())[:240]
-        finding = _finding(source["file"], source["line"], "ai-clean-code-review", "clean_code", message)
+        finding = file_finding(source["file"], source["line"], "ai-clean-code-review", "clean_code", message)
         finding.update({
             "evidence_id": evidence_id,
             "severity": severity,
@@ -1001,14 +881,14 @@ def _score(
 
 
 def _run_static_rules(archive_data: bytes, files: list[str], custom_rules: list[dict[str, Any]]) -> tuple[list[dict], list[dict], dict | None]:
-    from code_quality.analyzers import AnalyzerUnavailable, run_semgrep
+    from static_rules.analyzers import AnalyzerUnavailable, run_semgrep
 
     try:
         result = run_semgrep(archive_data, files, custom_rules)
     except AnalyzerUnavailable as exc:
         return [], [{"name": "semgrep", "reason": str(exc)[:240]}], None
     findings = [
-        _finding(row["file"], row["line"], row["rule"], row["category"], row["message"])
+        file_finding(row["file"], row["line"], row["rule"], row["category"], row["message"])
         | {"severity": row["severity"], "kind": "finding", "tool": "semgrep", "tool_version": result["version"],
            "fingerprint": row.get("fingerprint")}
         | ({"fix_diff": row["fix_diff"]} if row.get("fix_diff") else {})
@@ -1021,7 +901,7 @@ def preview_custom_rule(project_id: str, revision_id: str, snapshot: dict, archi
                         user_rule: dict[str, Any], exclusion_patterns: list[str] | None = None,
                         sarif: bool = False) -> dict[str, Any]:
     """Run one unsaved user rule against a selected immutable revision."""
-    from code_quality.analyzers import AnalyzerUnavailable, run_semgrep
+    from static_rules.analyzers import AnalyzerUnavailable, run_semgrep
 
     _, _, files, scan_stats, _ = inventory_archive(archive_data, exclusion_patterns)
     if scan_stats["scanned_files"] == 0:
@@ -1186,7 +1066,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     if sonar_result["status"] not in {"complete", "disabled"}:
         analyzer_failures.append({"name": "sonarqube", "reason": str(sonar_result.get("reason") or "SonarQube analysis did not complete.")[:240]})
     sonar_findings = [
-        _finding(row["file"], row["line"], row["rule"], row["category"], row["message"])
+        file_finding(row["file"], row["line"], row["rule"], row["category"], row["message"])
         | {"severity": row["severity"], "kind": "finding", "tool": row["tool"],
            "tool_version": row["version"]}
         for row in sonar_result.get("findings", [])
@@ -1207,7 +1087,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     if psalm_result["status"] not in {"complete", "disabled"}:
         analyzer_failures.append({"name": "psalm", "reason": str(psalm_result.get("reason") or "Psalm taint analysis did not complete.")[:240]})
     psalm_findings = [
-        _finding(row["file"], row["line"], row["rule"], row["category"], row["message"])
+        file_finding(row["file"], row["line"], row["rule"], row["category"], row["message"])
         | {"severity": row["severity"], "kind": "finding", "tool": row["tool"],
            "tool_version": row["version"]}
         for row in psalm_result.get("findings", [])
@@ -1243,13 +1123,13 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
                                   "reason": str(history_result.get("reason") or "The history secret scan did not complete.")[:240]})
     # Committed secrets go first so the finding limit never drops them.
     findings = ([
-        _finding(row["file"], row["line"], row["rule"], row["category"], row["message"])
+        file_finding(row["file"], row["line"], row["rule"], row["category"], row["message"])
         | {"severity": row["severity"], "kind": "finding", "tool": "betterleaks",
            "tool_version": history_result.get("version", "unknown")}
         for row in history_secrets.findings(history_result)
     ] + findings)[:MAX_FINDINGS] if history_result.get("findings") else findings
     run_progress.step("Static analysis", "Running static rules")
-    from code_quality.rules import CustomRuleStore
+    from static_rules.rules import CustomRuleStore
     custom_rule_sets = CustomRuleStore().enabled(user_id, project_id)
     semgrep_findings, semgrep_failures, semgrep_result = _run_static_rules(archive_data, files, custom_rule_sets)
     findings = (findings + semgrep_findings)[:MAX_FINDINGS]
@@ -1259,14 +1139,14 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
     # maintainability findings join the assessment.
     frontend_result = None
     try:
-        from code_quality.frontend_checks import run_on_archive as run_frontend_checks
+        from projects.ui_source.frontend_checks import run_on_archive as run_frontend_checks
         frontend_result = run_frontend_checks(archive_data, files)
     except Exception as exc:  # noqa: BLE001 — a failing analyzer is reported, never fatal
         analyzer_failures.append({"name": "frontend-checks", "reason": f"Front-end checks failed ({type(exc).__name__})."})
     if frontend_result:
         eslint_status = frontend_result.get("eslint") or {}
         findings = (findings + [
-            _finding(row["file"], row["line"], row["rule"], row["area"], row["message"])
+            file_finding(row["file"], row["line"], row["rule"], row["area"], row["message"])
             | {"severity": row["severity"], "kind": "finding", "tool": row.get("tool") or "frontend-checks",
                "tool_version": (eslint_status.get("eslint") if row.get("tool") == "eslint" else None)
                or frontend_result["version"]}
@@ -1338,7 +1218,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
                                              "categories": [row["category"]] if row else ["maintainability"]})
         if row:
             findings = (findings + [
-                _finding(row["file"], row["line"], row["rule"], row["category"], row["message"])
+                file_finding(row["file"], row["line"], row["rule"], row["category"], row["message"])
                 | {"severity": row["severity"], "kind": "finding", "tool": (summary or {}).get("name"),
                    "tool_version": (summary or {}).get("version")}])[:MAX_FINDINGS]
     from producers.provenance import registered_specs
@@ -1648,7 +1528,7 @@ def assess_revision(project_id: str, revision_id: str, snapshot: dict, archive_d
                           "categories": ["reliability"],
                           "limits": {"file_bytes": MAX_FILE_BYTES, "total_source_bytes": MAX_SCAN_BYTES}})
     if semgrep_result is not None:
-        from code_quality.analyzers import BUILTIN_RULESET_VERSION
+        from static_rules.analyzers import BUILTIN_RULESET_VERSION
         analyzers.append({"name": "semgrep", "version": semgrep_result["version"],
                           "rules_version": BUILTIN_RULESET_VERSION,
                           "languages": semgrep_result["languages"], "selected_languages": semgrep_result["languages"],

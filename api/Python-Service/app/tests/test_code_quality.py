@@ -8,7 +8,9 @@ import zipfile
 import pytest
 
 import runtime.llm as llm
-from code_quality.service import AssessmentError, SOURCE_CATEGORIES as CATEGORIES, ReportStore, _finding, _score, inventory_archive, model_failure_diagnostic
+from code_quality.service import ReportStore, _score, model_failure_diagnostic
+from inspection.source_inventory import AssessmentError, file_finding, inventory_archive
+from static_rules.categories import SOURCE_CATEGORIES as CATEGORIES
 from code_quality.deterministic_scoring import SCORING_VERSION, score_categories
 from code_quality.source_view import SourceViewError, read_source_window
 
@@ -22,7 +24,7 @@ def _zip_sources(files: dict[str, str]) -> bytes:
 
 
 def test_normalized_findings_include_the_evidence_kind():
-    finding = _finding("app/Controller.php", 12, "unsafe-call", "security", "Review this call.")
+    finding = file_finding("app/Controller.php", 12, "unsafe-call", "security", "Review this call.")
 
     assert finding["kind"] == "finding"
 

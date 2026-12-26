@@ -25,7 +25,7 @@ Token rules are decided in @.archcore/frontend-assist/ide-tokens-are-personal-re
 ## Surface
 
 **Python service**
-- Classifier: @api/Python-Service/app/api_contracts/breaking.py (`classify`, `max_severity`).
+- Classifier: @api/Python-Service/app/projects/contract_breaks.py (`classify`, `max_severity`).
 - Code drift: @api/Python-Service/app/api_contracts/code_drift.py (`drift_items`, `changed_handlers`, `handlers_by_operation`).
 - Usage drift: @api/Python-Service/app/api_contracts/usage_drift.py (`usage_items`).
 - Commit metadata: @api/Python-Service/app/telemetry/commit_meta.py. It is stored as `commit` in the revision metadata.

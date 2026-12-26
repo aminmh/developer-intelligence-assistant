@@ -21,7 +21,7 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
-from api_contracts.breaking import MAX_ITEMS
+from projects.contract_breaks import MAX_ITEMS
 from api_contracts.conformance import ContractIndex, _segments, infer_prefix
 
 _MAX_HANDLER_BYTES = 2_000_000

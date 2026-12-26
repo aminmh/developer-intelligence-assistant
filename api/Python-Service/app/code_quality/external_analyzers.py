@@ -24,12 +24,6 @@ import zipfile
 from analyzer_worker.settings import SONAR_KEY, ExternalAnalyzerError, effective_worker_target, normalize_sonar_url
 
 
-def deployment_mode() -> str:
-    """Return the explicit application deployment mode, failing closed on unknown values."""
-    value = os.environ.get("APP_DEPLOYMENT_MODE", "developer").strip().lower()
-    return value if value in {"developer", "production"} else "invalid"
-
-
 def _limit_analyzer_process() -> None:
     if resource is None:
         return

@@ -32,7 +32,7 @@ BUNDLE = {"assets": [{"name": "main.3f2a1b9c.js", "size": 204800}, {"name": "ven
 
 
 def test_parse_and_store(tmp_path, monkeypatch):
-    from code_quality.frontend_reports import ToolReportStore, parse_report
+    from projects.ui_source.frontend_reports import ToolReportStore, parse_report
 
     rows = parse_report("eslint", ESLINT)
     assert [(r["file"], r["line"], r["rule"], r["severity"]) for r in rows] == [
@@ -93,7 +93,7 @@ class Registry:
 def test_checks_include_uploads(tmp_path):
     from types import SimpleNamespace
 
-    from code_quality.frontend_reports import ToolReportStore, parse_report
+    from projects.ui_source.frontend_reports import ToolReportStore, parse_report
     from projects.frontend.service import checks_for_revision
 
     source = tmp_path / "source"
@@ -129,7 +129,7 @@ def test_checks_include_uploads(tmp_path):
 
 
 def test_bundle_growth(tmp_path):
-    from code_quality.frontend_reports import ToolReportStore, bundle_growth, parse_report, stable_asset_name
+    from projects.ui_source.frontend_reports import ToolReportStore, bundle_growth, parse_report, stable_asset_name
 
     assert stable_asset_name("main.3f2a1b9c.js") == "main.js"
     assert stable_asset_name("assets/index-BkX9z2aQ.js") == "assets/index.js"          # a Vite hash
@@ -179,7 +179,7 @@ COBERTURA = """<?xml version="1.0" ?>
 
 def test_coverage_reports():
     """frontend-tests-and-vitals clause 3 and F1: lcov, Istanbul summary and Cobertura give lines per source file."""
-    from code_quality.frontend_reports import parse_report
+    from projects.ui_source.frontend_reports import parse_report
     expected = [{"file": "src/api/orders.ts", "lines_total": 10, "lines_covered": 10},
                 {"file": "src/components/OrderRow.vue", "lines_total": 40, "lines_covered": 30}]
     assert sorted(parse_report("coverage", LCOV), key=lambda r: r["file"]) == expected
@@ -197,7 +197,7 @@ def test_component_coverage(tmp_path):
     measured: false (never 0%) when the commit has none."""
     from types import SimpleNamespace
 
-    from code_quality.frontend_reports import ToolReportStore, parse_report
+    from projects.ui_source.frontend_reports import ToolReportStore, parse_report
     from projects.frontend.service import ui_map_for_revision
     from tests.test_frontend_ui_map import VUE, FakeRegistry, write
 

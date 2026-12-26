@@ -91,8 +91,10 @@ def prepare(target: dict[str, Any] | None, level: Any, *, bearer_token: str | No
 
     The plan holds credentials for the run and must never be persisted; ``provenance`` gives what a report keeps.
     """
-    from code_quality.performance import (PerformanceError, _auth_config, is_local_origin, ownership_statement,
-                                          _validate_login, request_target, validate_host_override, validate_origin)
+    from code_quality.performance import _auth_config, ownership_statement, _validate_login
+    from infra.live_targets import (
+        PerformanceError, is_local_origin, request_target, validate_host_override, validate_origin,
+    )
 
     if target is None:
         raise LookupError("The live-check target was not found for this project.")
@@ -142,12 +144,12 @@ def send(origin: str, pinned: str | None, method: str, path: str, headers: dict[
 
     Only level 2 write probes on disposable targets send a ``body``.
     """
-    from regression.replay import _PinnedHTTPS
+    from infra.live_targets import PinnedHTTPS
 
     parts = urlsplit(origin)
     host, port = parts.hostname or "", parts.port or (443 if parts.scheme == "https" else 80)
     if parts.scheme == "https":
-        conn: http.client.HTTPConnection = _PinnedHTTPS(host, port, pinned or host, timeout)
+        conn: http.client.HTTPConnection = PinnedHTTPS(host, port, pinned or host, timeout)
     else:
         conn = http.client.HTTPConnection(pinned or host, port, timeout=timeout)
     started = time.monotonic()

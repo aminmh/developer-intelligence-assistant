@@ -397,7 +397,7 @@ class RegressionStore:
         run_id = str(uuid4())  # UUID-shaped: the collector keeps only such benchmark ids on spans
         limits = [(f"regression:replay:{project_id}", 1)]
         if user_id:
-            from code_quality.performance import replay_user_key
+            from infra.live_targets import replay_user_key
 
             limits.append((replay_user_key(user_id), REPLAY_USER_MARK_LIMIT))
         try:

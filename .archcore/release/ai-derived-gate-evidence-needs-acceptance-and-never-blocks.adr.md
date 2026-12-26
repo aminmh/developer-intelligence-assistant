@@ -10,7 +10,7 @@ tags:
 
 The release gate reads a regression check and blocks only on deterministic evidence from sources a person defined: a breaking diff between two contract versions, a Semgrep finding of blocking severity introduced by the candidate, and a broken boundary rule of severity `error` (@.archcore/release/release-gate-blocks-only-on-confirmed-findings.adr.md, @.archcore/release/release-readiness-gate.spec.md).
 
-Projects often define none of these. With no contract file, no enabled rule pack and no boundary rules, the contract diff, rule diff and boundary diff have nothing to compare, so the gate has little to say. The chat agent already searches code with Semgrep tools (@api/Python-Service/app/agent_tools/static_rules.py), and the app can draft and self-test a rule from plain language (@api/Python-Service/app/code_quality/rule_generation.py). Route analysis already lists a revision's routes and handlers (@.archcore/regression/regression-check.spec.md).
+Projects often define none of these. With no contract file, no enabled rule pack and no boundary rules, the contract diff, rule diff and boundary diff have nothing to compare, so the gate has little to say. The chat agent already searches code with Semgrep tools (@api/Python-Service/app/agent_tools/static_rules.py), and the app can draft and self-test a rule from plain language (@api/Python-Service/app/static_rules/rule_generation.py). Route analysis already lists a revision's routes and handlers (@.archcore/regression/regression-check.spec.md).
 
 ## Decision
 

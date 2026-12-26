@@ -15,8 +15,10 @@ from fastapi import HTTPException
 import code_quality.http as quality_http
 import code_quality.live as live
 import code_quality.performance as performance
+from infra import live_targets
 import runs.store as run_store
-from code_quality.performance import PerformanceBusy, PerformanceError, PerformanceStore, validate_target
+from code_quality.performance import PerformanceBusy, PerformanceStore, validate_target
+from infra.live_targets import PerformanceError
 
 PROJECT = "pizza"
 REVISION = "rev_" + "a" * 32
@@ -25,7 +27,7 @@ REVISION = "rev_" + "a" * 32
 @pytest.fixture(autouse=True)
 def developer_mode(monkeypatch):
     monkeypatch.setenv("APP_DEPLOYMENT_MODE", "developer")
-    monkeypatch.setattr(performance, "_validate_resolved_target", lambda _origin: None)
+    monkeypatch.setattr(live_targets, "_validate_resolved_target", lambda _origin: None)
 
 
 def _target(**overrides):
@@ -354,7 +356,7 @@ def _zip(files):
 def assess(monkeypatch, tmp_path):
     import code_quality.flow_tracing as flow_tracing
     import code_quality.php_design as php_design
-    import code_quality.rules as rules
+    import static_rules.rules as rules
     import code_quality.semantic_context as semantic_context
     import code_quality.service as service
 

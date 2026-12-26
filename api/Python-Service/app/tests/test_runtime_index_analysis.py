@@ -3,7 +3,7 @@ import json
 import pytest
 
 from analysis.index_baseline import resolve_baseline
-from telemetry.analysis import AnalysisError
+from runtime.model_json import AnalysisError
 from telemetry.index_analysis import analyze_indexes
 from telemetry.runtime import MAX_GROUP_SHAPES, _database_summary, query_shape, query_shape_hash
 

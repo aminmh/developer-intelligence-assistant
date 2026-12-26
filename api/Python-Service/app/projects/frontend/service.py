@@ -115,7 +115,7 @@ def _with_coverage(components: list[dict[str, Any]], project_id: str, commit_sha
     when either path ends with the other at a folder boundary, since CI and the app root may start at different folders."""
     try:
         if report_store is None:
-            from code_quality.frontend_reports import ToolReportStore
+            from projects.ui_source.frontend_reports import ToolReportStore
             report_store = ToolReportStore()
         rows = ((report_store.get(project_id, commit_sha).get("coverage") or {}).get("rows") if commit_sha else None)
     except Exception:  # noqa: BLE001 — the map stands on its own
@@ -198,7 +198,7 @@ def checks_for_revision(project_id: str, revision_id: str | None = None, *, regi
                         report_store: Any = None) -> dict[str, Any]:
     """Front-end static checks (accessibility, security, reliability, performance) for one revision, cached like the UI map."""
     from agent_tools.types import ToolCallRejected, ToolContext
-    from code_quality.frontend_checks import CHECKS_VERSION, run_on_directory
+    from projects.ui_source.frontend_checks import CHECKS_VERSION, run_on_directory
 
     if registry is None:
         from telemetry.registry import default_registry
@@ -234,11 +234,11 @@ def checks_for_revision(project_id: str, revision_id: str | None = None, *, regi
 def _with_uploads(result: dict[str, Any], project_id: str, commit_sha: str | None, report_store: Any) -> dict[str, Any]:
     """The cached source checks plus the findings of the tool reports CI uploaded for the revision's commit, read on
     every request so a report uploaded after the checks were cached still shows."""
-    from code_quality.frontend_checks import AREAS, uploaded_findings
+    from projects.ui_source.frontend_checks import AREAS, uploaded_findings
 
     try:
         if report_store is None:
-            from code_quality.frontend_reports import ToolReportStore
+            from projects.ui_source.frontend_reports import ToolReportStore
             report_store = ToolReportStore()
         reports = report_store.get(project_id, commit_sha) if commit_sha else {}
     except Exception:  # noqa: BLE001 — the source checks stand on their own

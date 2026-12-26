@@ -41,8 +41,8 @@ def _engine():
 
 
 def _validate(document: str) -> list[dict[str, Any]]:
-    from code_quality.rules import validate_rule_yaml
-    from code_quality.service import AssessmentError
+    from static_rules.rules import validate_rule_yaml
+    from inspection.source_inventory import AssessmentError
 
     try:
         return validate_rule_yaml(document)
@@ -135,8 +135,8 @@ def _explain(args: dict[str, Any], _context: ToolContext) -> dict[str, Any]:
 
 
 def _test(args: dict[str, Any], _context: ToolContext) -> dict[str, Any]:
-    from code_quality.rules import validate_test_files
-    from code_quality.service import AssessmentError
+    from static_rules.rules import validate_test_files
+    from inspection.source_inventory import AssessmentError
 
     document = str(args["rule_yaml"])
     _validate(document)
@@ -151,8 +151,8 @@ def _test(args: dict[str, Any], _context: ToolContext) -> dict[str, Any]:
 
 def _save(args: dict[str, Any], context: ToolContext) -> dict[str, Any]:
     """Save a tested rule set as a project pack. Side-effecting: the user approves each call."""
-    from code_quality.rules import CustomRuleStore, validate_test_files
-    from code_quality.service import AssessmentError
+    from static_rules.rules import CustomRuleStore, validate_test_files
+    from inspection.source_inventory import AssessmentError
 
     if not context.project_id:
         raise ToolCallRejected("unavailable", "Saving a rule set needs a project.")

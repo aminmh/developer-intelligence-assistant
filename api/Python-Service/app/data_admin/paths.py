@@ -41,6 +41,13 @@ def sqlite_files() -> dict[str, Path]:
     }
 
 
+def code_quality_store() -> Path:
+    """The database Assessment, custom rules, business rules and live targets share; its folder is created."""
+    path = sqlite_files()["code_quality"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def directories() -> dict[str, Path]:
     """Logical name -> directory whose direct children are listed as items."""
     from infra.log_paths import configured_log_dir

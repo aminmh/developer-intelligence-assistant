@@ -8,8 +8,8 @@ import zipfile
 
 import pytest
 
-from code_quality.rules import CustomRuleStore, validate_rule_yaml
-from code_quality.service import AssessmentError
+from static_rules.rules import CustomRuleStore, validate_rule_yaml
+from inspection.source_inventory import AssessmentError
 from static_rules.engine import _suppressed, default_engine, match_fingerprint
 
 needs_semgrep = pytest.mark.skipif(shutil.which("semgrep") is None, reason="Semgrep is not installed here")

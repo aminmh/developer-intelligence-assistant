@@ -175,7 +175,7 @@ def rank(evidence: Evidence) -> dict[str, Any]:
     for index, unit in enumerate(units, start=1):
         unit["rank"] = index
     handler_files = {u["file"] for u in units}
-    files = _file_rows(evidence, handler_files, churn, errors, weights, total_weight)
+    files = _file_rows(evidence, handler_files, churn, errors, weights)
     return {"routes": [u for u in units if u["kind"] == "route"][:MAX_ROWS],
             "pages": [u for u in units if u["kind"] == "page"][:MAX_ROWS],
             "files": files, "factors": {name: name in weights for name in (*WEIGHTS, *(
@@ -221,8 +221,13 @@ def _consumers(unit: dict[str, Any], views: list[dict[str, Any]] | None) -> list
 
 
 def _file_rows(evidence: Evidence, handler_files: set[str], churn: dict[str, FileChurn],
-               errors: dict[str, dict[str, int]], weights: dict[str, float], total_weight: float) -> list[dict[str, Any]]:
-    """Risky source files that no route or page reaches (jobs, commands, services): candidates for symbol tests."""
+               errors: dict[str, dict[str, int]], weights: dict[str, float]) -> list[dict[str, Any]]:
+    """Risky source files that no route or page reaches (jobs, commands, services): candidates for symbol tests.
+
+    Front ends call routes, so the consumer weight does not apply here (spec agent-written-test-checks#41).
+    """
+    weights = {name: weight for name, weight in weights.items() if name in WEIGHTS}
+    total_weight = sum(weights.values())
     candidates = [path for path in evidence.files if path.endswith(SOURCE_SUFFIXES) and not _TEST_PATH.search(path)
                   and path not in handler_files]
     rows = []

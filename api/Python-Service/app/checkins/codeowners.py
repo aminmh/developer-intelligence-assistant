@@ -9,15 +9,11 @@ from __future__ import annotations
 
 import logging
 import re
-import zipfile
-from io import BytesIO
 from typing import Any, Callable
 
-logger = logging.getLogger(__name__)
+from inspection.codeowners import read_codeowners
 
-# GitHub looks in this order and uses the first file it finds.
-CODEOWNERS_PATHS = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
-MAX_CODEOWNERS_BYTES = 128 * 1024
+logger = logging.getLogger(__name__)
 
 
 def _pattern_regex(pattern: str) -> re.Pattern[str]:
@@ -61,18 +57,6 @@ def owners_for(entries: list[tuple[re.Pattern[str], list[str]]], path: str) -> l
     return []
 
 
-def _read_codeowners(archive: bytes) -> str | None:
-    with zipfile.ZipFile(BytesIO(archive)) as bundle:
-        for path in CODEOWNERS_PATHS:
-            try:
-                info = bundle.getinfo(path)
-            except KeyError:
-                continue
-            if info.file_size <= MAX_CODEOWNERS_BYTES:
-                return bundle.read(path).decode("utf-8", errors="replace")
-    return None
-
-
 def codeowners_resolver(project_id: str, store: Any, *, registry: Any,
                         archive_loader: Callable[[str], bytes]) -> Callable[[dict[str, Any]], str | None]:
     """A function from an issue to the mapped member owning its innermost in-app frame, or None.
@@ -86,7 +70,7 @@ def codeowners_resolver(project_id: str, store: Any, *, registry: Any,
         if revision_id not in cache:
             try:
                 row = registry.get_by_revision_id(project_id, revision_id)
-                text = _read_codeowners(archive_loader(row["archive_key"])) if row and row.get("archive_key") else None
+                text = read_codeowners(archive_loader(row["archive_key"])) if row and row.get("archive_key") else None
                 cache[revision_id] = parse_codeowners(text) if text else []
             except Exception:  # noqa: BLE001 — F2: assignment falls through to the next source
                 logger.warning("checkin_codeowners_unavailable project=%s revision=%s", project_id, revision_id,

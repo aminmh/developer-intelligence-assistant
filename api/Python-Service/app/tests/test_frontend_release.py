@@ -46,8 +46,8 @@ def app(root: Path, *, guard: str, extra: str, env: str, toPromise: bool) -> Pat
 
 
 def test_release_facts(tmp_path):
-    from code_quality.frontend_checks import run_on_directory
-    from code_quality.frontend_reports import parse_report
+    from projects.ui_source.frontend_checks import run_on_directory
+    from projects.ui_source.frontend_reports import parse_report
     from regression.frontend_release import frontend_release_facts
 
     base_root = app(tmp_path / "base", guard="AuthGuard", extra="{ path: 'admin', component: AdminComponent },",
