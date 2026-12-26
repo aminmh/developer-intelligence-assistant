@@ -83,6 +83,7 @@ Not covered: the regression check's own evidence (@.archcore/regression/regressi
 8a. IF the module `check-ins` did not run at the time of the check, THEN the reason of the `runtime` check MUST name that module instead of a failed read.
 9. IF a CI token requests a route outside its three allowed actions, THEN the web server MUST refuse it with 403.
 10. IF the repository URL matches no project or several, THEN the CI step MUST fail and name the matching projects.
+- While the module `release-gate` is off, the CI step reports `incomplete` with the reason `module_disabled`: @.archcore/modules/optional-modules.spec.md clauses 5 and 28.
 
 ## Conformance
 

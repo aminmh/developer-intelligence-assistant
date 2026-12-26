@@ -257,16 +257,16 @@ T40 and T41 move routes with no change to behavior. T42 to T45 add the selection
 
 Measured on `4c8fffcc`: every API path belongs to exactly one module, and the web server has 377 routes. Nearly every web route calls the API paths of one module, so a route can name its module where it is registered. No list of web addresses is kept next to the manifest.
 
-1. [ ] T46 Answer `module_disabled` for every web route of a module that is off
+1. [x] T46 Answer `module_disabled` for every web route of a module that is off
 
    - files: @web/src/server/modules.ts (new: reads and briefly keeps `GET /modules`, serves `GET /api/modules`, and wraps the routes of one module) @web/server.ts (chat, runtime and schema routes) @web/src/server/ideRoutes.ts @web/src/server/checkinIngress.ts @web/src/server/checkinRoutes.ts @web/src/server/sentryRoutes.ts @web/src/server/githubCheckins.ts @web/src/server/contractRoutes.ts @web/src/server/frontendRoutes.ts @web/src/server/handoffRoutes.ts @web/src/server/regressionRoutes.ts @web/src/server/releaseGateRoutes.ts @web/src/server/releaseStatusPublisher.ts @web/src/server/codeQualityRoutes.ts (holds core, `code-quality` and `business-rules` routes) @web/src/server/dataCheckRoutes.ts @web/src/server/schemaDraftRoutes.ts @web/src/server/runtimeSchemaRoutes.ts @web/tests/modules.test.ts (new)
-   - also: `/code-tools/impact` and `/code-tools/read` move from `chat` to the core, paths unchanged, because change impact belongs to the core: @api/Python-Service/app/config/modules.yml @api/Python-Service/app/rag/module.py @api/Python-Service/app/main.py @api/Python-Service/app/tests/test_module_boundaries.py
+   - also: `/code-tools/impact` and `/code-tools/read` move from `chat` to the core, paths unchanged, because change impact belongs to the core; the revision resolver they share with `chat` moves along (@api/Python-Service/app/index/revision_source.py): @api/Python-Service/app/config/modules.yml @api/Python-Service/app/rag/module.py @api/Python-Service/app/main.py @api/Python-Service/app/tests/test_module_boundaries.py
    - rule: the check runs after sign-in or the token check, so nobody signed out learns which modules run
    - rule: the test keeps the list of core addresses; a new route that is neither on it nor names a module fails
    - rule: timed jobs skip their round while their module is off; today Handoff would log a false warning every 10 minutes
    - covers: optional-modules#4, optional-modules#32, optional-modules#F7
    - done when: `npx tsx --test --test-name-pattern="disabled module answers module_disabled for browser, IDE and CI" tests/modules.test.ts` in @web/ passes
-   - proof: —
+   - proof: `npx tsx --test --test-name-pattern="disabled module answers module_disabled for browser, IDE and CI" tests/modules.test.ts` @ c031354e
 
 2. [ ] T47 Report a switched-off gate as `incomplete` in the CI step instead of a curl error
 
